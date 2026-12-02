@@ -65,14 +65,17 @@ final class ChatState {
     }
 
     /// The server dropped our subscriptions with the old socket and replays presence on connect,
-    /// so start presence from scratch and resubscribe to what is open.
+    /// so start presence from scratch, resubscribe to what is open, and fetch what was sent there
+    /// while the socket was down (on a phone, typically while the app was in the background).
     func gatewayDidConnect() {
         onlineUsers = []
         if let channelId = selectedChannelId {
             socket.send(.joinChannel(channelId: channelId))
+            Task { await loadLatestMessages(channelId: channelId) }
         }
         if let dmChannelId = selectedDMChannelId {
             socket.send(.joinDM(dmChannelId: dmChannelId))
+            Task { await loadLatestDMs(dmChannelId: dmChannelId) }
         }
     }
 
@@ -210,15 +213,7 @@ final class ChatState {
         selectedDMChannelId = dmChannelId
         dmMessages = []
         socket.send(.joinDM(dmChannelId: dmChannelId))
-
-        do {
-            let page = try await DMAPI.getDMMessages(dmChannelId: dmChannelId)
-            guard dmChannelId == selectedDMChannelId else { return }
-            let pageIds = Set(page.items.map(\.id))
-            dmMessages = page.items + dmMessages.filter { !pageIds.contains($0.id) }
-        } catch {
-            Logger.chat.error("Loading DM messages failed: \(error.localizedDescription, privacy: .public)")
-        }
+        await loadLatestDMs(dmChannelId: dmChannelId)
     }
 
     func sendDM(_ plaintext: String, dmChannelId: String, key: SymmetricKey) {
@@ -392,6 +387,21 @@ final class ChatState {
         messageCursor = snapshot.cursor
         hasMoreMessages = snapshot.hasMore
         reactions = snapshot.reactions
+    }
+
+    /// Replaces the conversation with its newest page, keeping messages that arrived over the
+    /// gateway while the request was in flight.
+    private func loadLatestDMs(dmChannelId: String) async {
+        let shownBeforeLoad = Set(dmMessages.map(\.id))
+        do {
+            let page = try await DMAPI.getDMMessages(dmChannelId: dmChannelId)
+            guard dmChannelId == selectedDMChannelId else { return }
+            let pageIds = Set(page.items.map(\.id))
+            let arrivedDuringLoad = dmMessages.filter { !shownBeforeLoad.contains($0.id) && !pageIds.contains($0.id) }
+            dmMessages = page.items + arrivedDuringLoad
+        } catch {
+            Logger.chat.error("Loading DM messages failed: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     /// Replaces the channel's history with its newest page, keeping messages that arrived over
