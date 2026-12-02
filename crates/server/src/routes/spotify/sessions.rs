@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
+use crate::membership::{channel_server_members, require_channel_access};
 use crate::models::{ListeningSession, QueueItem};
 use crate::ws::events::ServerEvent;
 use crate::AppState;
@@ -34,11 +35,27 @@ pub struct AddToQueueRequest {
     source: String,
 }
 
-async fn session_channel(db: &sqlx::SqlitePool, session_id: &str) -> sqlx::Result<Option<String>> {
-    sqlx::query_scalar(r#"SELECT voice_channel_id FROM "listening_sessions" WHERE id = ?"#)
-        .bind(session_id)
-        .fetch_optional(db)
-        .await
+/// The session's voice channel, after checking the caller belongs to its server.
+async fn session_channel(state: &AppState, user_id: &str, session_id: &str) -> AppResult<String> {
+    let channel: Option<String> =
+        sqlx::query_scalar(r#"SELECT voice_channel_id FROM "listening_sessions" WHERE id = ?"#)
+            .bind(session_id)
+            .fetch_optional(&state.db)
+            .await?;
+    let channel = channel.ok_or_else(|| AppError::not_found("Session not found"))?;
+    require_channel_access(&state.db, user_id, &channel).await?;
+    Ok(channel)
+}
+
+/// Session events go only to the members of the server that owns the channel.
+async fn notify_server(
+    state: &AppState,
+    voice_channel_id: &str,
+    event: &ServerEvent,
+) -> AppResult<()> {
+    let members = channel_server_members(&state.db, voice_channel_id).await?;
+    state.gateway.send_to_users(&members, event, None).await;
+    Ok(())
 }
 
 /// POST /api/spotify/sessions. Returns the channel's existing session if it has one.
@@ -47,6 +64,7 @@ pub async fn create_session(
     State(state): State<Arc<AppState>>,
     Json(body): Json<CreateSessionRequest>,
 ) -> AppResult<Json<Value>> {
+    require_channel_access(&state.db, &user.id, &body.voice_channel_id).await?;
     let existing: Option<String> =
         sqlx::query_scalar(r#"SELECT id FROM "listening_sessions" WHERE voice_channel_id = ?"#)
             .bind(&body.voice_channel_id)
@@ -75,10 +93,11 @@ pub async fn create_session(
 
 /// GET /api/spotify/sessions/channel/{voiceChannelId}
 pub async fn get_session(
-    _user: AuthUser,
+    user: AuthUser,
     State(state): State<Arc<AppState>>,
     Path(voice_channel_id): Path<String>,
 ) -> AppResult<Json<Value>> {
+    require_channel_access(&state.db, &user.id, &voice_channel_id).await?;
     let session: Option<ListeningSession> =
         sqlx::query_as(r#"SELECT * FROM "listening_sessions" WHERE voice_channel_id = ?"#)
             .bind(&voice_channel_id)
@@ -104,9 +123,7 @@ pub async fn add_to_queue(
     Path(session_id): Path<String>,
     Json(body): Json<AddToQueueRequest>,
 ) -> AppResult<Json<Value>> {
-    let voice_channel_id = session_channel(&state.db, &session_id)
-        .await?
-        .ok_or_else(|| AppError::not_found("Session not found"))?;
+    let voice_channel_id = session_channel(&state, &user.id, &session_id).await?;
 
     // Position is assigned in the INSERT itself so concurrent adds can't collide.
     let item: QueueItem = sqlx::query_as(
@@ -132,46 +149,34 @@ pub async fn add_to_queue(
     .await?;
 
     let item_id = item.id.clone();
-    state
-        .gateway
-        .broadcast_all(
-            &ServerEvent::SpotifyQueueUpdate {
-                session_id,
-                voice_channel_id,
-                queue_item: item,
-            },
-            None,
-        )
-        .await;
+    let event = ServerEvent::SpotifyQueueUpdate {
+        session_id,
+        voice_channel_id: voice_channel_id.clone(),
+        queue_item: item,
+    };
+    notify_server(&state, &voice_channel_id, &event).await?;
     Ok(Json(json!({ "id": item_id })))
 }
 
 /// DELETE /api/spotify/sessions/{sessionId}/queue/{itemId}
 pub async fn remove_from_queue(
-    _user: AuthUser,
+    user: AuthUser,
     State(state): State<Arc<AppState>>,
     Path((session_id, item_id)): Path<(String, String)>,
 ) -> AppResult<Json<Value>> {
-    let voice_channel_id = session_channel(&state.db, &session_id)
-        .await?
-        .unwrap_or_default();
+    let voice_channel_id = session_channel(&state, &user.id, &session_id).await?;
     sqlx::query(r#"DELETE FROM "session_queue" WHERE id = ? AND session_id = ?"#)
         .bind(&item_id)
         .bind(&session_id)
         .execute(&state.db)
         .await?;
 
-    state
-        .gateway
-        .broadcast_all(
-            &ServerEvent::SpotifyQueueRemove {
-                session_id,
-                voice_channel_id,
-                item_id,
-            },
-            None,
-        )
-        .await;
+    let event = ServerEvent::SpotifyQueueRemove {
+        session_id,
+        voice_channel_id: voice_channel_id.clone(),
+        item_id,
+    };
+    notify_server(&state, &voice_channel_id, &event).await?;
     Ok(Json(json!({ "success": true })))
 }
 
@@ -195,15 +200,10 @@ pub async fn delete_session(
         .execute(&state.db)
         .await?;
 
-    state
-        .gateway
-        .broadcast_all(
-            &ServerEvent::SpotifySessionEnded {
-                session_id,
-                voice_channel_id: session.voice_channel_id,
-            },
-            None,
-        )
-        .await;
+    let event = ServerEvent::SpotifySessionEnded {
+        session_id,
+        voice_channel_id: session.voice_channel_id.clone(),
+    };
+    notify_server(&state, &session.voice_channel_id, &event).await?;
     Ok(Json(json!({ "success": true })))
 }

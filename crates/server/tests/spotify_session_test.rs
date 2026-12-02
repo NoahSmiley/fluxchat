@@ -8,9 +8,10 @@ use serde_json::json;
 async fn create_session() {
     let (server, pool) = setup().await;
 
-    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
 
-    let voice_channel_id = uuid::Uuid::new_v4().to_string();
+    let (_server_id, voice_channel_id) =
+        common::create_server_with_voice_channel(&pool, &user_id).await;
 
     let res = server
         .post("/api/spotify/sessions")
@@ -30,9 +31,10 @@ async fn create_session() {
 async fn create_session_returns_existing() {
     let (server, pool) = setup().await;
 
-    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
 
-    let voice_channel_id = uuid::Uuid::new_v4().to_string();
+    let (_server_id, voice_channel_id) =
+        common::create_server_with_voice_channel(&pool, &user_id).await;
 
     // Create first session
     let res = server
@@ -62,9 +64,10 @@ async fn create_session_returns_existing() {
 async fn get_session_exists() {
     let (server, pool) = setup().await;
 
-    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
 
-    let voice_channel_id = uuid::Uuid::new_v4().to_string();
+    let (_server_id, voice_channel_id) =
+        common::create_server_with_voice_channel(&pool, &user_id).await;
 
     // Create session
     let res = server
@@ -95,15 +98,13 @@ async fn get_session_exists() {
 async fn get_session_not_found() {
     let (server, pool) = setup().await;
 
-    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
 
-    let random_channel_id = uuid::Uuid::new_v4().to_string();
+    // A real channel with no session yet.
+    let (_server_id, channel_id) = common::create_server_with_voice_channel(&pool, &user_id).await;
 
     let res = server
-        .get(&format!(
-            "/api/spotify/sessions/channel/{}",
-            random_channel_id
-        ))
+        .get(&format!("/api/spotify/sessions/channel/{}", channel_id))
         .authorization_bearer(&token)
         .await;
 

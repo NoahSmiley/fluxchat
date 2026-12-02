@@ -1,5 +1,7 @@
 //! Server membership and role checks.
 
+use std::collections::HashSet;
+
 use sqlx::SqlitePool;
 
 use crate::error::{AppError, AppResult};
@@ -48,4 +50,31 @@ pub async fn can_access_channel(
     .bind(channel_id)
     .fetch_optional(db)
     .await
+}
+
+/// 404 if the channel does not exist, 403 if the caller is not a member of its server.
+pub async fn require_channel_access(
+    db: &SqlitePool,
+    user_id: &str,
+    channel_id: &str,
+) -> AppResult<()> {
+    match can_access_channel(db, user_id, channel_id).await? {
+        Some(true) => Ok(()),
+        Some(false) => Err(AppError::forbidden("Not a member of this server")),
+        None => Err(AppError::not_found("Channel not found")),
+    }
+}
+
+/// Everyone in the server that owns the channel.
+pub async fn channel_server_members(
+    db: &SqlitePool,
+    channel_id: &str,
+) -> sqlx::Result<HashSet<String>> {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT m.user_id FROM memberships m JOIN channels c ON c.server_id = m.server_id WHERE c.id = ?",
+    )
+    .bind(channel_id)
+    .fetch_all(db)
+    .await?;
+    Ok(ids.into_iter().collect())
 }

@@ -9,9 +9,10 @@ use serde_json::json;
 async fn add_to_queue_and_get() {
     let (server, pool) = setup().await;
 
-    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
 
-    let voice_channel_id = uuid::Uuid::new_v4().to_string();
+    let (_server_id, voice_channel_id) =
+        common::create_server_with_voice_channel(&pool, &user_id).await;
 
     // Create session
     let res = server
@@ -63,8 +64,9 @@ async fn add_to_queue_and_get() {
 #[tokio::test]
 async fn queue_positions_follow_insertion_order() {
     let (server, pool) = setup().await;
-    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
-    let voice_channel_id = uuid::Uuid::new_v4().to_string();
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
+    let (_server_id, voice_channel_id) =
+        common::create_server_with_voice_channel(&pool, &user_id).await;
 
     let session_id = server
         .post("/api/spotify/sessions")
@@ -134,9 +136,10 @@ async fn add_to_unknown_session_is_404() {
 async fn remove_from_queue() {
     let (server, pool) = setup().await;
 
-    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
 
-    let voice_channel_id = uuid::Uuid::new_v4().to_string();
+    let (_server_id, voice_channel_id) =
+        common::create_server_with_voice_channel(&pool, &user_id).await;
 
     // Create session
     let res = server
@@ -197,10 +200,12 @@ async fn remove_from_queue() {
 async fn delete_session_only_host() {
     let (server, pool) = setup().await;
 
-    let (_user_a_id, token_a) = common::create_test_user(&pool, "alice").await;
-    let (_user_b_id, token_b) = common::create_test_user(&pool, "bob").await;
+    let (user_a_id, token_a) = common::create_test_user(&pool, "alice").await;
+    let (user_b_id, token_b) = common::create_test_user(&pool, "bob").await;
 
-    let voice_channel_id = uuid::Uuid::new_v4().to_string();
+    let (server_id, voice_channel_id) =
+        common::create_server_with_voice_channel(&pool, &user_a_id).await;
+    common::add_member(&pool, &user_b_id, &server_id, "member").await;
 
     // User A creates session (becomes host)
     let res = server

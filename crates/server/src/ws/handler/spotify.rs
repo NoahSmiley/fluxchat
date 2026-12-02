@@ -1,9 +1,11 @@
 use super::Connection;
+use crate::membership::{can_access_channel, channel_server_members};
 use crate::ws::events::{PlaybackControl, ServerEvent};
 use crate::AppState;
 
 /// Applies a playback change to the session's stored state and relays it to
-/// everyone else. Unknown actions are ignored.
+/// the other members of the channel's server. Unknown actions, and changes
+/// from people outside that server, are ignored.
 pub(super) async fn playback_control(
     state: &AppState,
     conn: &Connection,
@@ -20,6 +22,9 @@ pub(super) async fn playback_control(
     let Some(voice_channel_id) = voice_channel_id else {
         return Ok(());
     };
+    if can_access_channel(&state.db, &conn.user.id, &voice_channel_id).await? != Some(true) {
+        return Ok(());
+    }
 
     // Listeners stay in sync through the relay below; the stored state only
     // serves clients that load the session later. So a failed update is
@@ -28,11 +33,15 @@ pub(super) async fn playback_control(
         tracing::error!("Updating listening session {}: {e}", playback.session_id);
     }
 
+    let members = channel_server_members(&state.db, &voice_channel_id).await?;
     let event = ServerEvent::SpotifyPlaybackSync {
         voice_channel_id,
         playback,
     };
-    state.gateway.broadcast_all(&event, Some(conn.id)).await;
+    state
+        .gateway
+        .send_to_users(&members, &event, Some(conn.id))
+        .await;
     Ok(())
 }
 

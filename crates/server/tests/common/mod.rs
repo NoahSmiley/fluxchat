@@ -170,3 +170,13 @@ pub async fn link_spotify_account(pool: &SqlitePool, user_id: &str, display_name
     .bind(&account_id).bind(user_id).bind(display_name).bind(&expires).bind(&now).bind(&now)
     .execute(pool).await.unwrap();
 }
+
+/// A server owned by `owner_id` with one voice channel; returns `(server_id, voice_channel_id)`.
+pub async fn create_server_with_voice_channel(
+    pool: &SqlitePool,
+    owner_id: &str,
+) -> (String, String) {
+    let server_id = create_test_server(pool, owner_id, "Test Server").await;
+    let channel_id = create_voice_channel(pool, &server_id, "Lounge").await;
+    (server_id, channel_id)
+}
