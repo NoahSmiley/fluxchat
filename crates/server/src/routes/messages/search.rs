@@ -81,8 +81,10 @@ pub async fn search_messages(
             .into_response();
     }
 
-    // Sanitize query for FTS5: strip special chars, append * for prefix matching
     let fts_query = sanitize_fts_query(&search_query);
+    if fts_query.is_empty() {
+        return Json(serde_json::json!({"items": []})).into_response();
+    }
 
     // Server-side full-text search via FTS5
     let items = match sqlx::query_as::<_, Message>(
@@ -254,19 +256,17 @@ pub async fn search_server_messages(
     Json(serde_json::json!({"items": items_with_attachments})).into_response()
 }
 
+/// Turns free text into an FTS5 query that prefix-matches every word. Each word
+/// is quoted: bare punctuation such as an apostrophe is an FTS5 syntax error.
 fn sanitize_fts_query(raw: &str) -> String {
     raw.split_whitespace()
-        .filter_map(|word| {
-            let clean: String = word
-                .chars()
+        .map(|word| {
+            word.chars()
                 .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '\'')
-                .collect();
-            if clean.is_empty() {
-                None
-            } else {
-                Some(format!("{}*", clean))
-            }
+                .collect::<String>()
         })
+        .filter(|word| word.chars().any(char::is_alphanumeric))
+        .map(|word| format!("\"{word}\"*"))
         .collect::<Vec<_>>()
         .join(" ")
 }

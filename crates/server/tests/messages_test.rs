@@ -167,6 +167,34 @@ async fn search_messages_fts() {
 }
 
 #[tokio::test]
+async fn search_matches_words_with_apostrophes() {
+    let (server, pool, user_id, token, server_id, channel_id) = setup_with_channel().await;
+    insert_message(&pool, &channel_id, &user_id, "I don't know").await;
+    insert_message(&pool, &channel_id, &user_id, "unrelated").await;
+
+    for path in [
+        format!("/api/channels/{channel_id}/messages/search?q=don't"),
+        format!("/api/servers/{server_id}/messages/search?q=don't"),
+    ] {
+        let (h, v) = auth_header(&token);
+        let res = server.get(&path).add_header(h, v).await;
+        res.assert_status_ok();
+        let items = res.json::<serde_json::Value>()["items"].as_array().unwrap().clone();
+        assert_eq!(items.len(), 1, "{path}");
+        assert_eq!(items[0]["content"], "I don't know");
+    }
+
+    // Terms with nothing searchable in them are dropped rather than sent to FTS.
+    let (h, v) = auth_header(&token);
+    let res = server
+        .get(&format!("/api/channels/{channel_id}/messages/search?q=%27+%21%21"))
+        .add_header(h, v)
+        .await;
+    res.assert_status_ok();
+    assert!(res.json::<serde_json::Value>()["items"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn search_server_messages_with_sender_filter() {
     let (server, pool, user_id, token, server_id, channel_id) =
         setup_with_channel().await;
