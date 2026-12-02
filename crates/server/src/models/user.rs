@@ -45,13 +45,6 @@ pub struct VoiceParticipant {
     pub exit_sound_url: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct VoiceTokenRequest {
-    pub channel_id: String,
-    pub viewer: Option<bool>,
-}
-
 /// SQL selecting `intro_sound_url` and `exit_sound_url`, the paths clients fetch
 /// a user's voice join/leave sounds from, for the user aliased `u`. Needs
 /// [`SOUND_URL_JOINS`] in the FROM clause.
@@ -60,16 +53,3 @@ pub const SOUND_URL_COLUMNS: &str = "'/files/' || intro_sound.id || '/' || intro
 
 pub const SOUND_URL_JOINS: &str = "LEFT JOIN attachments intro_sound ON intro_sound.id = u.intro_sound_attachment_id \
      LEFT JOIN attachments exit_sound ON exit_sound.id = u.exit_sound_attachment_id";
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SetPublicKeyRequest {
-    pub public_key: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StoreServerKeyRequest {
-    pub encrypted_key: String,
-    pub sender_id: String,
-}
