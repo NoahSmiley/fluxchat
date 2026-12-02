@@ -1,31 +1,38 @@
 import Foundation
 
+/// Sign-in goes through Athion SSO (crates/server/src/routes/sso.rs): the server hands out a
+/// one-time code and a login page, the user signs in there in a browser, and the client polls
+/// with the code until the server returns a Flux session.
 enum AuthAPI {
-    static func signIn(email: String, password: String) async throws -> AuthResponse {
-        struct Body: Encodable {
-            let email: String
-            let password: String
-        }
-        return try await APIClient.shared.request(
-            "POST",
-            "/auth/sign-in/email",
-            body: Body(email: email, password: password)
-        )
+    struct SSOLogin: Decodable {
+        let code: String
+        let loginUrl: String
     }
 
-    /// The display name is set to the username.
-    static func signUp(email: String, password: String, username: String) async throws -> AuthResponse {
+    enum SSOStatus {
+        case pending
+        case expired
+        case complete(user: User, token: String)
+    }
+
+    static func startSSO() async throws -> SSOLogin {
+        try await APIClient.shared.request("POST", "/auth/sso/initiate")
+    }
+
+    static func pollSSO(code: String) async throws -> SSOStatus {
         struct Body: Encodable {
-            let email: String
-            let password: String
-            let name: String
-            let username: String
+            let code: String
         }
-        return try await APIClient.shared.request(
-            "POST",
-            "/auth/sign-up/email",
-            body: Body(email: email, password: password, name: username, username: username)
-        )
+        struct Response: Decodable {
+            let status: String?
+            let user: User?
+            let token: String?
+        }
+        let response: Response = try await APIClient.shared.request("POST", "/auth/sso/poll", body: Body(code: code))
+        if let user = response.user, let token = response.token {
+            return .complete(user: user, token: token)
+        }
+        return response.status == "expired" ? .expired : .pending
     }
 
     static func signOut() async throws {

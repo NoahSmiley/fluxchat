@@ -7,11 +7,6 @@ struct User: Decodable, Identifiable {
     let image: String?
 }
 
-struct AuthResponse: Decodable {
-    let user: User
-    let token: String
-}
-
 struct SessionResponse: Decodable {
     let user: User?
 }

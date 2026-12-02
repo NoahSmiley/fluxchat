@@ -9,10 +9,11 @@ final class AuthState {
     var error: String?
     /// True until the stored token has been checked at launch.
     private(set) var isRestoringSession = true
-    /// True while a sign-in or sign-up request is in flight.
-    private(set) var isSubmitting = false
+    /// True from the moment sign-in starts until the browser login completes, expires or is cancelled.
+    private(set) var isSigningIn = false
     private(set) var session: Session?
     private var hasRestored = false
+    private var signInPolling: Task<Void, Never>?
 
     /// Checks the token saved by a previous launch. Later calls do nothing, so a re-run `.task`
     /// cannot start a second session.
@@ -36,12 +37,35 @@ final class AuthState {
         }
     }
 
-    func signIn(email: String, password: String) async {
-        await submit { try await AuthAPI.signIn(email: email, password: password) }
+    /// Starts Athion sign-in and returns the login page for the caller to open in the browser.
+    /// Polls in the background like the web client: every 2 seconds, for up to 10 minutes.
+    func startSignIn() async -> URL? {
+        cancelSignIn()
+        isSigningIn = true
+
+        let login: AuthAPI.SSOLogin
+        do {
+            login = try await AuthAPI.startSSO()
+        } catch {
+            self.error = error.localizedDescription
+            isSigningIn = false
+            return nil
+        }
+        guard let url = URL(string: login.loginUrl) else {
+            error = "Received an invalid sign-in link"
+            isSigningIn = false
+            return nil
+        }
+
+        signInPolling = Task { await pollSignIn(code: login.code) }
+        return url
     }
 
-    func signUp(email: String, password: String, username: String) async {
-        await submit { try await AuthAPI.signUp(email: email, password: password, username: username) }
+    func cancelSignIn() {
+        signInPolling?.cancel()
+        signInPolling = nil
+        isSigningIn = false
+        error = nil
     }
 
     func signOut() async {
@@ -59,18 +83,41 @@ final class AuthState {
         error = nil
     }
 
-    private func submit(_ request: () async throws -> AuthResponse) async {
-        error = nil
-        isSubmitting = true
-        defer { isSubmitting = false }
+    private func pollSignIn(code: String) async {
+        for _ in 0..<300 {
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
 
-        do {
-            let response = try await request()
-            KeychainStore.sessionToken = response.token
-            beginSession(for: response.user)
-        } catch {
-            self.error = error.localizedDescription
+            let status: AuthAPI.SSOStatus
+            do {
+                status = try await AuthAPI.pollSSO(code: code)
+            } catch {
+                // Transient failures (offline, server hiccup) are retried on the next tick.
+                Logger.auth.error("Sign-in poll failed: \(error.localizedDescription, privacy: .public)")
+                continue
+            }
+            guard !Task.isCancelled else { return }
+
+            switch status {
+            case .pending:
+                continue
+            case .expired:
+                finishSignIn(error: "Login expired. Please try again.")
+                return
+            case .complete(let user, let token):
+                finishSignIn(error: nil)
+                KeychainStore.sessionToken = token
+                beginSession(for: user)
+                return
+            }
         }
+        finishSignIn(error: "Login timed out. Please try again.")
+    }
+
+    private func finishSignIn(error: String?) {
+        self.error = error
+        isSigningIn = false
+        signInPolling = nil
     }
 
     private func beginSession(for user: User) {

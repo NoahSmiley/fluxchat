@@ -1,27 +1,12 @@
 import SwiftUI
 
+/// Sign-in through Athion, as on desktop: the login page opens in the browser and the app
+/// signs in on its own once the browser login completes. Accounts are created on first sign-in.
 struct LoginView: View {
     @Environment(AuthState.self) private var authState
+    @Environment(\.openURL) private var openURL
 
-    @State private var email = ""
-    @State private var password = ""
-    @State private var showRegister = false
-    @FocusState private var focusedField: Field?
-
-    private enum Field: Hashable {
-        case email, password
-    }
     var body: some View {
-        if showRegister {
-            RegisterView(showRegister: $showRegister)
-        } else {
-            loginContent
-        }
-    }
-
-    // MARK: - Login Content
-
-    private var loginContent: some View {
         ZStack {
             Theme.bgPrimary.ignoresSafeArea()
 
@@ -29,164 +14,95 @@ struct LoginView: View {
                 VStack(spacing: 0) {
                     Spacer().frame(height: 80)
 
-                    // Auth Card
                     VStack(spacing: 24) {
-
-                        // Logo
                         FluxLogoView(size: 40)
                             .foregroundStyle(.white)
 
-                        // Title & Subtitle
                         VStack(spacing: 8) {
                             Text("Welcome to Flux")
                                 .font(.system(size: 24, weight: .bold))
                                 .foregroundStyle(Theme.textPrimary)
-
                             Text("Sign in to continue")
                                 .font(.system(size: 14))
                                 .foregroundStyle(Theme.textSecondary)
                         }
 
-                        // Error Banner
                         if let error = authState.error {
-                            HStack(spacing: 8) {
-                                Image(systemName: "exclamationmark.circle.fill")
-                                    .font(.system(size: 13))
-                                Text(error)
-                                    .font(.system(size: 13))
-                                    .multilineTextAlignment(.leading)
-                            }
-                            .foregroundStyle(Theme.danger)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
-                            .background(
-                                RoundedRectangle(cornerRadius: 12)
-                                    .fill(Color(red: 0.906, green: 0.298, blue: 0.235).opacity(0.15))
-                            )
+                            errorBanner(error)
                         }
 
-                        // Form Fields
-                        VStack(spacing: 16) {
-                            // Email Field
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("EMAIL")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(Theme.textSecondary)
-                                    .tracking(0.5)
-
-                                TextField("", text: $email)
-                                    .textContentType(.emailAddress)
-                                    .keyboardType(.emailAddress)
-                                    .autocorrectionDisabled()
-                                    .textInputAutocapitalization(.never)
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(Theme.textPrimary)
-                                    .padding(.horizontal, 16)
-                                    .padding(.vertical, 10)
-                                    .background(Theme.bgInput)
-                                    .clipShape(RoundedRectangle(cornerRadius: 18))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 18)
-                                            .stroke(
-                                                focusedField == .email ? .white : Theme.border,
-                                                lineWidth: 1
-                                            )
-                                    )
-                                    .focused($focusedField, equals: .email)
-                            }
-
-                            // Password Field
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("PASSWORD")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(Theme.textSecondary)
-                                    .tracking(0.5)
-
-                                SecureField("", text: $password)
-                                    .textContentType(.password)
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(Theme.textPrimary)
-                                    .padding(.horizontal, 16)
-                                    .padding(.vertical, 10)
-                                    .background(Theme.bgInput)
-                                    .clipShape(RoundedRectangle(cornerRadius: 18))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 18)
-                                            .stroke(
-                                                focusedField == .password ? .white : Theme.border,
-                                                lineWidth: 1
-                                            )
-                                    )
-                                    .focused($focusedField, equals: .password)
-                            }
+                        if authState.isSigningIn {
+                            waitingForBrowser
+                        } else {
+                            signInButton
                         }
-
-                        // Sign In Button
-                        Button {
-                            focusedField = nil
-                            Task {
-                                await authState.signIn(
-                                    email: email.trimmingCharacters(in: .whitespacesAndNewlines),
-                                    password: password
-                                )
-                            }
-                        } label: {
-                            Group {
-                                if authState.isSubmitting {
-                                    ProgressView()
-                                        .tint(.black)
-                                } else {
-                                    Text("Sign In")
-                                        .font(.system(size: 15, weight: .semibold))
-                                }
-                            }
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 44)
-                            .background(.white)
-                            .foregroundStyle(.black)
-                            .clipShape(RoundedRectangle(cornerRadius: 18))
-                        }
-                        .disabled(email.isEmpty || password.isEmpty || authState.isSubmitting)
-                        .opacity(email.isEmpty || password.isEmpty ? 0.5 : 1.0)
                     }
                     .padding(40)
                     .background(
                         RoundedRectangle(cornerRadius: 18)
                             .fill(Theme.bgSecondary.opacity(0.9))
-                            .background(
-                                RoundedRectangle(cornerRadius: 18)
-                                    .fill(.ultraThinMaterial)
-                            )
+                            .background(RoundedRectangle(cornerRadius: 18).fill(.ultraThinMaterial))
                     )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18)
-                            .stroke(Theme.border, lineWidth: 1)
-                    )
+                    .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.border, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 18))
                     .padding(.horizontal, 24)
-
-                    // Footer Link
-                    Spacer().frame(height: 24)
-
-                    Button {
-                        showRegister = true
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text("Don't have an account?")
-                                .foregroundStyle(Theme.textSecondary)
-                            Text("Register")
-                                .foregroundStyle(.white)
-                                .fontWeight(.medium)
-                        }
-                        .font(.system(size: 14))
-                    }
 
                     Spacer()
                 }
             }
-            .scrollDismissesKeyboard(.interactively)
         }
         .preferredColorScheme(.dark)
+    }
+
+    private var signInButton: some View {
+        Button {
+            Task {
+                if let url = await authState.startSignIn() {
+                    openURL(url)
+                }
+            }
+        } label: {
+            Text("Sign in with Athion")
+                .font(.system(size: 15, weight: .semibold))
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .background(.white)
+                .foregroundStyle(.black)
+                .clipShape(RoundedRectangle(cornerRadius: 18))
+        }
+    }
+
+    private var waitingForBrowser: some View {
+        VStack(spacing: 16) {
+            ProgressView()
+                .tint(Theme.textSecondary)
+            Text("Complete sign-in in your browser, then return here.")
+                .font(.system(size: 14))
+                .foregroundStyle(Theme.textSecondary)
+                .multilineTextAlignment(.center)
+            Button("Cancel") {
+                authState.cancelSignIn()
+            }
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(Theme.textPrimary)
+        }
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.circle.fill")
+                .font(.system(size: 13))
+            Text(message)
+                .font(.system(size: 13))
+                .multilineTextAlignment(.leading)
+        }
+        .foregroundStyle(Theme.danger)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 12)
+                .fill(Color(red: 0.906, green: 0.298, blue: 0.235).opacity(0.15))
+        )
     }
 }
 
