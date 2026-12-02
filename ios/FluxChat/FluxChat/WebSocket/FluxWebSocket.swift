@@ -17,11 +17,9 @@ final class FluxWebSocket {
     private var reconnectTask: Task<Void, Never>?
     private var reconnectAttempt = 0
 
-    private let session: URLSession = {
-        let config = URLSessionConfiguration.default
-        config.waitsForConnectivity = true
-        return URLSession(configuration: config)
-    }()
+    /// Not `waitsForConnectivity`: with it, a refused connection (server restarting) parks the
+    /// task in "waiting to connect" indefinitely instead of failing, and the backoff never retries.
+    private let session = URLSession(configuration: .default)
 
     func connect(token: String) {
         guard task == nil else { return }
