@@ -6,7 +6,6 @@ import {
   selectChannel,
   sendMessage,
   waitForMessage,
-  whitelistEmailViaAPI,
   waitForAppReady,
 } from "./helpers";
 
@@ -15,7 +14,7 @@ test.describe("Messaging", () => {
 
   test("send a message and see it appear", async ({ page }) => {
     const user = uniqueUser("msg");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     // The "general" text channel is auto-created; select it
     await selectChannel(page, "general");
@@ -27,7 +26,7 @@ test.describe("Messaging", () => {
 
   test("message appears in the message list area", async ({ page }) => {
     const user = uniqueUser("msglist");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     await selectChannel(page, "general");
 
@@ -40,7 +39,7 @@ test.describe("Messaging", () => {
 
   test("send multiple messages in sequence", async ({ page }) => {
     const user = uniqueUser("multi");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     await selectChannel(page, "general");
 
@@ -61,7 +60,7 @@ test.describe("Messaging", () => {
 
   test("message input clears after sending", async ({ page }) => {
     const user = uniqueUser("clear");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     await selectChannel(page, "general");
 
@@ -77,7 +76,7 @@ test.describe("Messaging", () => {
 
   test("empty message is not sent", async ({ page }) => {
     const user = uniqueUser("empty");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     // Create a fresh channel with no prior messages
     await createChannel(page, "empty-test", "text");
@@ -109,18 +108,14 @@ test.describe("Messaging", () => {
       const alice = uniqueUser("rtAlice");
       const bob = uniqueUser("rtBob");
 
-      // Register Alice (first user bypasses whitelist, auto-creates "flux" server)
-      await registerUser(pageA, alice.email, alice.username, alice.password);
+      await registerUser(pageA, alice);
 
       // Create a channel and select it
       await createChannel(pageA, "rt-chat", "text");
       await selectChannel(pageA, "rt-chat");
 
-      // Alice whitelists Bob
-      await whitelistEmailViaAPI(pageA, bob.email);
-
       // Register Bob and navigate to the same channel
-      await registerUser(pageB, bob.email, bob.username, bob.password);
+      await registerUser(pageB, bob);
       await selectChannel(pageB, "rt-chat");
 
       // Alice sends a message
@@ -144,7 +139,7 @@ test.describe("Messaging", () => {
 
   test("messages persist after page reload", async ({ page }) => {
     const user = uniqueUser("persist");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     await createChannel(page, "persist-chat", "text");
     await selectChannel(page, "persist-chat");
@@ -163,7 +158,7 @@ test.describe("Messaging", () => {
 
   test("switching channels shows correct messages", async ({ page }) => {
     const user = uniqueUser("switch");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     // Create two channels
     await createChannel(page, "channel-a", "text");

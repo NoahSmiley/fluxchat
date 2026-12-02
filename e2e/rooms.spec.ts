@@ -1,11 +1,5 @@
 import { test, expect } from "@playwright/test";
-import {
-  uniqueUser,
-  registerUser,
-  createChannel,
-  createChannelViaAPI,
-  rightClickElement,
-} from "./helpers";
+import { uniqueUser, registerUser, createChannelViaAPI, rightClickElement } from "./helpers";
 
 test.describe("Rooms", () => {
   test.describe.configure({ mode: "serial" });
@@ -16,7 +10,7 @@ test.describe("Rooms", () => {
     test.skip();
     test("room appears in sidebar after API creation", async ({ page }) => {
       const user = uniqueUser("room");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await createChannelViaAPI(page, "Room Alpha", "voice", { isRoom: true });
       await page.waitForTimeout(1500);
@@ -27,7 +21,7 @@ test.describe("Rooms", () => {
 
     test("room context menu shows Rename and Delete for admin", async ({ page }) => {
       const user = uniqueUser("roomctx");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await createChannelViaAPI(page, "Room Beta", "voice", { isRoom: true });
       await page.waitForTimeout(1500);
@@ -42,7 +36,7 @@ test.describe("Rooms", () => {
 
     test("delete room via context menu removes it", async ({ page }) => {
       const user = uniqueUser("roomdel");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await createChannelViaAPI(page, "Room Delete", "voice", { isRoom: true });
       await page.waitForTimeout(1500);
@@ -59,7 +53,7 @@ test.describe("Rooms", () => {
 
     test("room shows bitrate submenu in context menu", async ({ page }) => {
       const user = uniqueUser("roombr");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await createChannelViaAPI(page, "Room Bitrate", "voice", { isRoom: true });
       await page.waitForTimeout(1500);
@@ -74,7 +68,7 @@ test.describe("Rooms", () => {
 
     test("lock/unlock room toggle in context menu", async ({ page }) => {
       const user = uniqueUser("roomlock");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await createChannelViaAPI(page, "Room Lock", "voice", { isRoom: true });
       await page.waitForTimeout(1500);
@@ -96,7 +90,7 @@ test.describe("Rooms", () => {
 
     test("multiple rooms can coexist", async ({ page }) => {
       const user = uniqueUser("roommulti");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await createChannelViaAPI(page, "Room One", "voice", { isRoom: true });
       await createChannelViaAPI(page, "Room Two", "voice", { isRoom: true });
@@ -108,7 +102,7 @@ test.describe("Rooms", () => {
 
     test("rename room via context menu", async ({ page }) => {
       const user = uniqueUser("roomren");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await createChannelViaAPI(page, "Room Rename", "voice", { isRoom: true });
       await page.waitForTimeout(1500);
@@ -131,38 +125,12 @@ test.describe("Rooms", () => {
     });
   });
 
-  test.describe("Room via Create Room button", () => {
-    // Skip: Create Room button auto-joins via LiveKit, requires voice infrastructure
-    test.skip();
-    test("Create Room button creates a room when voice channel is selected", async ({ page }) => {
-      const user = uniqueUser("roomcr");
-      await registerUser(page, user.email, user.username, user.password);
-
-      // Create a voice channel first
-      await createChannel(page, "vc-room-test", "voice");
-
-      // Look for the Create Room button
-      const createRoomBtn = page.locator('button:has-text("Create Room"), button[title="Create Room"]').first();
-
-      // It may only be visible in the voice channel view
-      if (await createRoomBtn.isVisible()) {
-        await createRoomBtn.click();
-        await page.waitForTimeout(1500);
-
-        // A new room should appear
-        const rooms = page.locator('.room-item, .voice-room-group');
-        const count = await rooms.count();
-        expect(count).toBeGreaterThanOrEqual(1);
-      }
-    });
-  });
-
   test.describe("Room join/leave behavior", () => {
     // Skip: These tests require LiveKit voice infrastructure to be running.
     test.skip();
     test("joining a room shows user avatar in the room card", async ({ page }) => {
       const user = uniqueUser("roomjoin");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await createChannelViaAPI(page, "Room Join Test", "voice", { isRoom: true });
       await page.waitForTimeout(1500);
@@ -180,7 +148,7 @@ test.describe("Rooms", () => {
 
     test("disconnecting from a room removes the room card from sidebar", async ({ page }) => {
       const user = uniqueUser("roomleave");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await createChannelViaAPI(page, "Room Leave Test", "voice", { isRoom: true });
       await page.waitForTimeout(1500);
@@ -203,7 +171,7 @@ test.describe("Rooms", () => {
 
     test("user avatar is not shown in the room after leaving", async ({ page }) => {
       const user = uniqueUser("roomavatar");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await createChannelViaAPI(page, "Room Avatar Test", "voice", { isRoom: true });
       await page.waitForTimeout(1500);

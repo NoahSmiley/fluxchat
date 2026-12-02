@@ -1,231 +1,177 @@
-import { type Page, type Locator } from "@playwright/test";
+import type { Browser, Locator, Page } from "@playwright/test";
 
 const API_BASE = `http://127.0.0.1:${process.env.CI ? "3001" : "3002"}`;
 
-// Cached admin token for whitelisting test users.
-// The admin is the "first user" who bypasses the whitelist gate.
-let adminToken: string | null = null;
-let adminBootstrapped = false;
-
-/**
- * Bootstrap the admin user if not already done.
- * The admin is registered via direct API call (bypasses the whitelist as first user).
- * On reused servers where the admin already exists, we sign in instead.
- */
-async function bootstrapAdmin(): Promise<void> {
-  if (adminBootstrapped) return;
-  adminBootstrapped = true;
-
-  const adminEmail = "e2e-admin@test.com";
-  const adminUsername = "e2e_admin";
-  const adminPassword = "TestPass123!";
-
-  try {
-    // Register or get existing user via test-only endpoint
-    const signUpRes = await fetch(`${API_BASE}/api/auth/test-signup`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        email: adminEmail,
-        username: adminUsername,
-      }),
-    });
-
-    if (signUpRes.ok) {
-      const data = await signUpRes.json();
-      adminToken = data.token;
-    }
-  } catch {
-    // Server might not be ready; admin bootstrapping failed
-  }
-}
-
-/**
- * Whitelist an email using the admin token via direct HTTP call.
- * Bootstraps the admin user on first call.
- */
-async function ensureWhitelisted(email: string): Promise<void> {
-  await bootstrapAdmin();
-  if (!adminToken) return;
-
-  try {
-    await fetch(`${API_BASE}/api/whitelist`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${adminToken}`,
-      },
-      body: JSON.stringify({ emails: [email] }),
-    });
-  } catch {
-    // Best effort
-  }
-}
-
-/**
- * Promote a user to "admin" role using the admin token.
- * This gives them permission to create/delete channels and manage the server.
- */
-async function promoteToAdmin(userId: string): Promise<void> {
-  if (!adminToken) return;
-
-  try {
-    await fetch(`${API_BASE}/api/members/${userId}/role`, {
-      method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${adminToken}`,
-      },
-      body: JSON.stringify({ role: "admin" }),
-    });
-  } catch {
-    // Best effort
-  }
+export interface TestUser {
+  email: string;
+  username: string;
 }
 
 let userCounter = 0;
 
-export function uniqueUser(prefix = "user") {
+export function uniqueUser(prefix = "user"): TestUser {
   userCounter++;
   const id = `${prefix}${userCounter}_${Date.now()}`;
-  return {
-    email: `${id}@test.com`,
-    username: id.slice(0, 20),
-    password: "TestPass123!",
-  };
+  return { email: `${id}@test.com`, username: id.slice(0, 20) };
 }
 
 /**
- * Register a new user via direct API call and inject the session token.
- *
- * The SSO-only UI doesn't have email/password fields, so e2e tests bypass
- * the UI and use the backend sign-up API directly, then set the token in
- * localStorage and navigate to the app.
+ * Sign-in is SSO-only, so tests use the server's test-signup route (enabled because the
+ * e2e auth secret contains "e2e"). It creates the user, joins them to the default server
+ * and returns a session; for an existing email it just returns a new session.
  */
-export async function registerUser(
-  page: Page,
-  email: string,
-  username: string,
-  password: string,
-) {
-  // Pre-whitelist this email so registration succeeds
-  await ensureWhitelisted(email);
-
-  // Register via test-only API endpoint (bypasses SSO)
-  const signUpRes = await fetch(`${API_BASE}/api/auth/test-signup`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, username, password }),
-  });
-
-  let token: string | null = null;
-  let userId: string | null = null;
-
-  if (signUpRes.ok) {
-    const data = await signUpRes.json();
-    token = data.token;
-    userId = data.user?.id ?? null;
-  }
-
-  // Inject session token into the browser and navigate to the app
-  await page.goto("/");
-  if (token) {
-    await page.evaluate((t) => localStorage.setItem("flux-session-token", t), token);
-    await page.reload();
-  }
-
-  // Wait for the main app UI to appear
-  await page.locator(".server-sidebar").first().waitFor({ state: "visible", timeout: 15000 });
-  await page.waitForTimeout(500);
-
-  // Promote this user to admin so they can create channels, manage server, etc.
-  if (userId) {
-    await promoteToAdmin(userId);
-  }
-}
-
-/**
- * Login an existing user via test-only API and inject the session token.
- */
-export async function loginUser(page: Page, email: string, _password: string) {
-  // test-signup returns a fresh session for existing users too
-  const signInRes = await fetch(`${API_BASE}/api/auth/test-signup`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, username: email.split("@")[0] }),
-  });
-
-  let token: string | null = null;
-  if (signInRes.ok) {
-    const data = await signInRes.json();
-    token = data.token;
-  }
-
-  await page.goto("/");
-  if (token) {
-    await page.evaluate((t) => localStorage.setItem("flux-session-token", t), token);
-    await page.reload();
-  }
-
-  // Wait for the main app UI to appear
-  await page.locator(".server-sidebar").first().waitFor({ state: "visible", timeout: 15000 });
-  await page.waitForTimeout(500);
-}
-
-/**
- * Fetch the list of servers the current user belongs to via API.
- * Returns the parsed JSON array of servers.
- */
-async function getServersViaAPI(page: Page) {
-  return await page.evaluate(async () => {
-    const token = localStorage.getItem("flux-session-token");
-    const headers: Record<string, string> = {};
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-    const res = await fetch("/api/servers", {
-      credentials: "include",
-      headers,
+async function testSignup(user: TestUser): Promise<{ token: string; userId: string } | null> {
+  try {
+    const res = await fetch(`${API_BASE}/api/auth/test-signup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(user),
     });
-    if (!res.ok) return [];
-    return res.json();
-  });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return { token: data.token, userId: data.user.id };
+  } catch {
+    return null;
+  }
+}
+
+// On a fresh database the first account creates and owns the default server. Signing this
+// one up first lets it promote every test user to admin, so tests can manage channels.
+const SERVER_OWNER: TestUser = { email: "e2e-admin@test.com", username: "e2e_admin" };
+let ownerToken: Promise<string | null> | undefined;
+
+function serverOwnerToken() {
+  ownerToken ??= testSignup(SERVER_OWNER).then((session) => session?.token ?? null);
+  return ownerToken;
+}
+
+async function promoteToAdmin(userId: string) {
+  const token = await serverOwnerToken();
+  if (!token) return;
+  await fetch(`${API_BASE}/api/members/${userId}/role`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ role: "admin" }),
+  }).catch(() => {});
+}
+
+async function openAppWithSession(page: Page, token: string | undefined) {
+  await page.goto("/");
+  if (token) {
+    await page.evaluate((t) => localStorage.setItem("flux-session-token", t), token);
+    await page.reload();
+  }
+  await page.locator(".server-sidebar").first().waitFor({ state: "visible", timeout: 15000 });
+  await page.waitForTimeout(500);
+}
+
+/** Signs up a new user, opens the app as them, and makes them a server admin. Returns their id. */
+export async function registerUser(page: Page, user: TestUser): Promise<string | null> {
+  await serverOwnerToken();
+  const session = await testSignup(user);
+  await openAppWithSession(page, session?.token);
+  if (!session) return null;
+  await promoteToAdmin(session.userId);
+  return session.userId;
+}
+
+export interface SignedInUser {
+  page: Page;
+  user: TestUser;
 }
 
 /**
- * Wait for the app to be fully loaded with the server view visible.
- * Useful after reload or navigation.
+ * Signs two new users up in separate browser contexts and runs `body` with both. The first
+ * page reloads once the second user exists: test-signup doesn't announce new members over
+ * the gateway (the SSO path does), so that is how the first sidebar learns about them.
  */
+export async function withTwoUsers(
+  browser: Browser,
+  prefix: string,
+  body: (first: SignedInUser, second: SignedInUser) => Promise<void>,
+) {
+  const contexts = [await browser.newContext(), await browser.newContext()];
+  try {
+    const [first, second] = await Promise.all(
+      contexts.map(async (context, i) => ({ page: await context.newPage(), user: uniqueUser(`${prefix}${i + 1}`) })),
+    );
+    await registerUser(first.page, first.user);
+    await registerUser(second.page, second.user);
+    await first.page.reload();
+    await waitForAppReady(first.page);
+    await body(first, second);
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+}
+
+/**
+ * The first avatar in the server sidebar that isn't you. The sidebar lists you, then online
+ * members, then offline ones; in a two-user test that is the other user.
+ */
+export function otherMemberAvatar(page: Page): Locator {
+  return page.locator(".sidebar-member-avatar:not(.sticky-self)").first();
+}
+
+/** Opens the app as an existing user. */
+export async function loginUser(page: Page, user: TestUser) {
+  const session = await testSignup(user);
+  await openAppWithSession(page, session?.token);
+}
+
 export async function waitForAppReady(page: Page, timeout = 10000) {
   await page.locator(".channel-sidebar").first().waitFor({ state: "visible", timeout });
 }
 
 /**
- * Click the Create Channel button (+) in the channel sidebar and fill out the modal.
+ * Creates a top-level channel through the Create Channel modal, opened from the sidebar's
+ * floating button. (The Games header has a Create Channel button too; it nests the new
+ * channel inside the Games category.)
  */
 export async function createChannel(page: Page, channelName: string, type: "text" | "category" = "text") {
-  const addBtn = page.locator('button[title="Create Channel"]').first();
-  await addBtn.click();
+  await page.locator(".channel-add-floating-btn").click();
   await page.waitForTimeout(500);
-
   if (type === "category") {
     await page.locator('button.channel-type-option:has-text("Category")').click();
   }
-
   await page.locator('.modal input[type="text"]').fill(channelName);
   await page.locator('.modal button[type="submit"]').click();
   await page.waitForTimeout(1000);
 }
 
-/**
- * Select a channel from the channel sidebar by name.
- */
+/** Calls the API from the page as its signed-in user; null when the request fails. */
+export async function apiRequest<T>(page: Page, path: string, init: { method?: string; body?: unknown } = {}): Promise<T | null> {
+  return page.evaluate(async ({ path, method, body }) => {
+    const token = localStorage.getItem("flux-session-token");
+    const res = await fetch(`/api${path}`, {
+      method,
+      headers: { "Content-Type": "application/json", ...(token && { Authorization: `Bearer ${token}` }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = res.ok ? await res.text() : "";
+    return text ? JSON.parse(text) : null;
+  }, { path, method: init.method ?? "GET", body: init.body });
+}
+
+/** Creates a channel through the API, in the user's first server. */
+export async function createChannelViaAPI(
+  page: Page,
+  name: string,
+  type: "text" | "voice" | "category" = "text",
+  options: { parentId?: string; isRoom?: boolean } = {},
+) {
+  const servers = await apiRequest<{ id: string }[]>(page, "/servers");
+  const serverId = servers?.[0]?.id;
+  if (!serverId) return null;
+  return apiRequest<{ id: string; name: string }>(page, `/servers/${serverId}/channels`, { method: "POST", body: { name, type, ...options } });
+}
+
 export async function selectChannel(page: Page, channelName: string) {
   await page.locator(`.channel-item:has-text("${channelName}")`).first().click();
   await page.waitForTimeout(500);
 }
 
-/**
- * Send a message in the current chat view by typing into the message input and pressing Enter.
- */
+/** Types a message into the composer and sends it with Enter. */
 export async function sendMessage(page: Page, text: string) {
   const input = page.locator('[data-testid="message-input"], input.message-input').first();
   await input.click();
@@ -234,178 +180,35 @@ export async function sendMessage(page: Page, text: string) {
   await page.waitForTimeout(500);
 }
 
-/**
- * Wait for a message containing the given text to appear on the page.
- */
 export async function waitForMessage(page: Page, text: string, timeout = 5000) {
   await page.locator(`text=${text}`).first().waitFor({ timeout });
 }
 
-/**
- * Open the user settings modal by clicking the settings gear button in the server sidebar.
- */
 export async function openSettings(page: Page) {
   await page.locator('button[title="User Settings"]').click();
   await page.waitForTimeout(500);
 }
 
-/**
- * Close the settings modal.
- */
 export async function closeSettings(page: Page) {
-  await page.locator('.settings-nav-close').click();
+  await page.locator(".settings-nav-close").click();
   await page.waitForTimeout(300);
 }
 
-/**
- * Open server settings via the settings modal (sidebar header was removed).
- */
+/** Server settings live in the settings modal, starting at the Overview tab. */
 export async function openServerSettings(page: Page) {
-  await page.locator('button[title="User Settings"]').click();
-  await page.waitForTimeout(500);
-  await page.locator('.settings-nav-item:has-text("Overview")').click();
-  await page.waitForTimeout(300);
+  await openSettings(page);
+  await navigateToSettingsTab(page, "Overview");
 }
 
-/**
- * Whitelist an email via the API using the current page's session token.
- */
-export async function whitelistEmailViaAPI(page: Page, email: string) {
-  return await page.evaluate(async (emailToAdd) => {
-    const token = localStorage.getItem("flux-session-token");
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-    const res = await fetch("/api/whitelist", {
-      method: "POST",
-      credentials: "include",
-      headers,
-      body: JSON.stringify({ emails: [emailToAdd] }),
-    });
-    if (!res.ok) return { error: `HTTP ${res.status}` };
-    const text = await res.text();
-    if (!text) return { ok: true };
-    try {
-      return JSON.parse(text);
-    } catch {
-      return { ok: true, body: text };
-    }
-  }, email);
-}
-
-/**
- * Navigate to a settings tab within the settings modal.
- * Assumes settings modal is already open.
- */
+/** Assumes the settings modal is open. */
 export async function navigateToSettingsTab(page: Page, tabName: string) {
   await page.locator(`.settings-nav-item:has-text("${tabName}")`).click();
   await page.waitForTimeout(300);
 }
 
-/**
- * Set a localStorage value.
- */
-export async function setLocalStorage(page: Page, key: string, value: string) {
-  await page.evaluate(([k, v]) => localStorage.setItem(k, v), [key, value]);
-}
-
-/**
- * Get a localStorage value.
- */
-export async function getLocalStorage(page: Page, key: string): Promise<string | null> {
-  return await page.evaluate((k) => localStorage.getItem(k), key);
-}
-
-/**
- * Remove a localStorage key.
- */
-export async function removeLocalStorage(page: Page, key: string) {
-  await page.evaluate((k) => localStorage.removeItem(k), key);
-}
-
-/**
- * Execute the Konami code sequence (↑↑↓↓←→←→).
- */
-export async function enterKonamiCode(page: Page) {
-  const keys = ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowRight", "ArrowLeft", "ArrowRight"];
-  for (const key of keys) {
-    await page.keyboard.press(key);
-    await page.waitForTimeout(50);
-  }
-}
-
-/**
- * Right-click an element to trigger the context menu.
- * Returns a locator for the `.context-menu` that appears (portalled to body).
- */
+/** Right-clicks and returns the context menu that opens (portalled to <body>). */
 export async function rightClickElement(page: Page, locator: Locator) {
   await locator.click({ button: "right" });
   await page.waitForTimeout(300);
   return page.locator(".context-menu").first();
-}
-
-/**
- * Get the current user's ID from the session API.
- */
-export async function getUserIdViaAPI(page: Page): Promise<string | null> {
-  return await page.evaluate(async () => {
-    const token = localStorage.getItem("flux-session-token");
-    if (!token) return null;
-    const res = await fetch("/api/auth/get-session", {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    return data?.user?.id || null;
-  });
-}
-
-/**
- * Get the first server ID the current user belongs to.
- */
-export async function getServerIdViaAPI(page: Page): Promise<string | null> {
-  return await page.evaluate(async () => {
-    const token = localStorage.getItem("flux-session-token");
-    const headers: Record<string, string> = {};
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-    const res = await fetch("/api/servers", { credentials: "include", headers });
-    if (!res.ok) return null;
-    const servers = await res.json();
-    return servers?.[0]?.id || null;
-  });
-}
-
-/**
- * Create a channel via direct API call (bypasses UI).
- * Returns the created channel object.
- */
-export async function createChannelViaAPI(
-  page: Page,
-  name: string,
-  type: "text" | "voice" | "category" = "text",
-  options?: { parentId?: string; isRoom?: boolean },
-) {
-  return await page.evaluate(async ({ name, type, parentId, isRoom }) => {
-    const token = localStorage.getItem("flux-session-token");
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-
-    // Get first server
-    const serversRes = await fetch("/api/servers", { credentials: "include", headers });
-    const servers = await serversRes.json();
-    const serverId = servers?.[0]?.id;
-    if (!serverId) return null;
-
-    const body: Record<string, unknown> = { name, type };
-    if (parentId) body.parentId = parentId;
-    if (isRoom) body.isRoom = true;
-
-    const res = await fetch(`/api/servers/${serverId}/channels`, {
-      method: "POST",
-      credentials: "include",
-      headers,
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) return null;
-    return res.json();
-  }, { name, type, parentId: options?.parentId, isRoom: options?.isRoom });
 }

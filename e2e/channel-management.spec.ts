@@ -1,12 +1,5 @@
 import { test, expect } from "@playwright/test";
-import {
-  uniqueUser,
-  registerUser,
-  createChannel,
-  selectChannel,
-  rightClickElement,
-  waitForAppReady,
-} from "./helpers";
+import { uniqueUser, registerUser, createChannel, rightClickElement } from "./helpers";
 
 test.describe("Channel Management", () => {
   test.describe.configure({ mode: "serial" });
@@ -14,7 +7,7 @@ test.describe("Channel Management", () => {
   test.describe("Channel Settings Modal", () => {
     test("open channel settings via context menu", async ({ page }) => {
       const user = uniqueUser("chset");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await createChannel(page, "settings-chan", "text");
 
@@ -28,7 +21,7 @@ test.describe("Channel Management", () => {
 
     test("can rename a text channel via settings", async ({ page }) => {
       const user = uniqueUser("chrename");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await createChannel(page, "rename-me", "text");
 
@@ -51,7 +44,7 @@ test.describe("Channel Management", () => {
 
     test("close button dismisses settings modal", async ({ page }) => {
       const user = uniqueUser("chclose");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       const channel = page.locator('.channel-item:has-text("general")').first();
       const menu = await rightClickElement(page, channel);
@@ -71,7 +64,7 @@ test.describe("Channel Management", () => {
   test.describe("Delete channel flow", () => {
     test("delete from context menu opens confirm dialog", async ({ page }) => {
       const user = uniqueUser("chdel");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await createChannel(page, "del-chan", "text");
 
@@ -85,7 +78,7 @@ test.describe("Channel Management", () => {
 
     test("confirming delete removes channel from sidebar", async ({ page }) => {
       const user = uniqueUser("chdelconf");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       const chanName = `bye-${Date.now()}${Math.floor(Math.random() * 1000)}`;
       await createChannel(page, chanName, "text");
@@ -116,7 +109,7 @@ test.describe("Channel Management", () => {
   test.describe("Category channels", () => {
     test("can create a category channel", async ({ page }) => {
       const user = uniqueUser("catcreate");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await createChannel(page, "my-category", "category");
 
@@ -127,7 +120,7 @@ test.describe("Channel Management", () => {
 
     test("can create text channel inside a category", async ({ page }) => {
       const user = uniqueUser("catchild");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       const catName = `pcat-${Date.now()}`;
       const childName = `child-${Date.now()}`;
@@ -150,7 +143,7 @@ test.describe("Channel Management", () => {
 
     test("collapsing a category toggles chevron and hides children", async ({ page }) => {
       const user = uniqueUser("catcoll");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       // Use the default "general" channel's parent category or create one
       const catName = `co-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -181,9 +174,9 @@ test.describe("Channel Management", () => {
 
     test("Create Channel modal type selector works", async ({ page }) => {
       const user = uniqueUser("chtype");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
-      const addBtn = page.locator('button[title="Create Channel"]').first();
+      const addBtn = page.locator(".channel-add-floating-btn");
       await addBtn.click();
       await page.waitForTimeout(500);
 

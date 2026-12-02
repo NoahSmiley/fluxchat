@@ -1,17 +1,9 @@
 import { test, expect } from "@playwright/test";
-import { uniqueUser, registerUser, createChannel, selectChannel, openServerSettings } from "./helpers";
+import { uniqueUser, registerUser, createChannel, selectChannel } from "./helpers";
 
 test.describe("Server and Channel Management", () => {
-  let email: string;
-  let username: string;
-  let password: string;
-
   test.beforeEach(async ({ page }) => {
-    const user = uniqueUser("srv");
-    email = user.email;
-    username = user.username;
-    password = user.password;
-    await registerUser(page, email, username, password);
+    await registerUser(page, uniqueUser("srv"));
   });
 
   test("auto-creates and auto-selects server for first user", async ({ page }) => {
@@ -40,14 +32,6 @@ test.describe("Server and Channel Management", () => {
     await expect(page.locator(`.channel-item:has-text("${channelName}")`).first()).toBeVisible({ timeout: 5000 });
   });
 
-  // Voice channels no longer exist as standalone sidebar items — only rooms.
-  test.skip("create a voice channel via the UI", async ({ page }) => {
-    const channelName = "voice-room";
-    await createChannel(page, channelName, "voice");
-
-    await expect(page.locator(`.channel-item:has-text("${channelName}")`).first()).toBeVisible({ timeout: 5000 });
-  });
-
   test("select a channel and see the chat view", async ({ page }) => {
     await createChannel(page, "chat-room", "text");
     await selectChannel(page, "chat-room");
@@ -57,7 +41,4 @@ test.describe("Server and Channel Management", () => {
       page.locator('[data-testid="message-input"], input.message-input').first(),
     ).toBeVisible({ timeout: 5000 });
   });
-
-  // Skip: Sidebar header was removed. Server rename is verified through settings UI.
-  test.skip("rename server via API and see updated name", () => {});
 });

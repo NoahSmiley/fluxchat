@@ -1,17 +1,12 @@
 import { test, expect } from "@playwright/test";
-import {
-  uniqueUser,
-  registerUser,
-  openSettings,
-  navigateToSettingsTab,
-} from "./helpers";
+import { uniqueUser, registerUser, openSettings, navigateToSettingsTab } from "./helpers";
 
 test.describe("Keybinds Settings", () => {
   test.describe.configure({ mode: "serial" });
 
   test("keybinds tab shows all four actions", async ({ page }) => {
     const user = uniqueUser("keybind");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     await openSettings(page);
     await navigateToSettingsTab(page, "Keybinds");
@@ -25,7 +20,7 @@ test.describe("Keybinds Settings", () => {
 
   test("each keybind shows current value or Not set", async ({ page }) => {
     const user = uniqueUser("keybindval");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     await openSettings(page);
     await navigateToSettingsTab(page, "Keybinds");
@@ -38,7 +33,7 @@ test.describe("Keybinds Settings", () => {
 
   test("clicking Record enters recording mode", async ({ page }) => {
     const user = uniqueUser("keybindrec");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     await openSettings(page);
     await navigateToSettingsTab(page, "Keybinds");
@@ -54,7 +49,7 @@ test.describe("Keybinds Settings", () => {
 
   test("pressing Escape cancels recording", async ({ page }) => {
     const user = uniqueUser("keybindesc");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     await openSettings(page);
     await navigateToSettingsTab(page, "Keybinds");
@@ -72,7 +67,7 @@ test.describe("Keybinds Settings", () => {
 
   test("pressing a key sets the keybind", async ({ page }) => {
     const user = uniqueUser("keybindset");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     await openSettings(page);
     await navigateToSettingsTab(page, "Keybinds");

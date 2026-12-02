@@ -6,7 +6,6 @@ import {
   selectChannel,
   sendMessage,
   waitForMessage,
-  whitelistEmailViaAPI,
 } from "./helpers";
 
 test.describe("Message Editing and Deleting", () => {
@@ -15,7 +14,7 @@ test.describe("Message Editing and Deleting", () => {
   test.describe("Edit message", () => {
     test("clicking edit pencil icon enters edit mode", async ({ page }) => {
       const user = uniqueUser("edit");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await selectChannel(page, "general");
       const msgText = `edit-me-${Date.now()}`;
@@ -39,7 +38,7 @@ test.describe("Message Editing and Deleting", () => {
 
     test("edit form shows Save and Cancel buttons", async ({ page }) => {
       const user = uniqueUser("editsave");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await selectChannel(page, "general");
       const msgText = `editbtn-${Date.now()}`;
@@ -58,7 +57,7 @@ test.describe("Message Editing and Deleting", () => {
 
     test("pressing Escape cancels edit", async ({ page }) => {
       const user = uniqueUser("editesc");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await selectChannel(page, "general");
       const msgText = `editesc-${Date.now()}`;
@@ -81,7 +80,7 @@ test.describe("Message Editing and Deleting", () => {
 
     test("pressing Enter saves edited message and shows (edited)", async ({ page }) => {
       const user = uniqueUser("editsub");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await selectChannel(page, "general");
       const origText = `original-${Date.now()}`;
@@ -113,7 +112,7 @@ test.describe("Message Editing and Deleting", () => {
   test.describe("Delete message", () => {
     test("delete button opens confirmation modal", async ({ page }) => {
       const user = uniqueUser("del");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await selectChannel(page, "general");
       const msgText = `delete-me-${Date.now()}`;
@@ -134,7 +133,7 @@ test.describe("Message Editing and Deleting", () => {
 
     test("confirmation modal shows message preview", async ({ page }) => {
       const user = uniqueUser("delpreview");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await selectChannel(page, "general");
       const msgText = `preview-del-${Date.now()}`;
@@ -152,7 +151,7 @@ test.describe("Message Editing and Deleting", () => {
 
     test("Cancel on delete modal closes without deleting", async ({ page }) => {
       const user = uniqueUser("delcancel");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await selectChannel(page, "general");
       const msgText = `cancel-del-${Date.now()}`;
@@ -176,7 +175,7 @@ test.describe("Message Editing and Deleting", () => {
 
     test("confirm delete removes the message", async ({ page }) => {
       const user = uniqueUser("delconfirm");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await createChannel(page, "del-test", "text");
       await selectChannel(page, "del-test");
@@ -209,9 +208,8 @@ test.describe("Message Editing and Deleting", () => {
         const alice = uniqueUser("editAlice");
         const bob = uniqueUser("editBob");
 
-        await registerUser(pageA, alice.email, alice.username, alice.password);
-        await whitelistEmailViaAPI(pageA, bob.email);
-        await registerUser(pageB, bob.email, bob.username, bob.password);
+        await registerUser(pageA, alice);
+        await registerUser(pageB, bob);
 
         await selectChannel(pageA, "general");
         await selectChannel(pageB, "general");

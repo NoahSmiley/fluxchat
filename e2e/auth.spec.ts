@@ -2,9 +2,9 @@ import { test, expect } from "@playwright/test";
 import { uniqueUser, registerUser, loginUser } from "./helpers";
 
 test.describe("Authentication", () => {
-  test("register first user and land on main view", async ({ page }) => {
-    const user = uniqueUser("first");
-    await registerUser(page, user.email, user.username, user.password);
+  test("a new user lands on the main view", async ({ page }) => {
+    const user = uniqueUser("newuser");
+    await registerUser(page, user);
 
     // Should be on main app view (not login/register)
     await expect(page).not.toHaveURL(/login|register/);
@@ -12,28 +12,28 @@ test.describe("Authentication", () => {
     await expect(page.locator(".server-sidebar").first()).toBeVisible({ timeout: 10000 });
   });
 
-  // Skip: SSO-only auth has no email/password registration form
-  test.skip("sign-up with existing email shows error", () => {});
-  test.skip("sign-up with short username shows validation error", () => {});
-  test.skip("sign-in with wrong password shows error", () => {});
+  test("signed-out visitors see the SSO sign-in page", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.locator(".auth-btn-sign-in")).toHaveText("Sign in with Athion", { timeout: 10000 });
+  });
 
   test("sign-in with valid credentials", async ({ page }) => {
     const user = uniqueUser("signin");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     // Clear session
     await page.evaluate(() => {
       localStorage.removeItem("flux-session-token");
     });
 
-    await loginUser(page, user.email, user.password);
+    await loginUser(page, user);
     await expect(page).not.toHaveURL(/login|register/);
     await expect(page.locator(".server-sidebar").first()).toBeVisible({ timeout: 10000 });
   });
 
   test("sign-out returns to login page", async ({ page }) => {
     const user = uniqueUser("signout");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     // Open settings modal
     await page.locator('button[title="User Settings"]').click();
@@ -49,7 +49,7 @@ test.describe("Authentication", () => {
 
   test("session persists after page reload", async ({ page }) => {
     const user = uniqueUser("persist");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     await page.reload();
     await page.waitForTimeout(2000);

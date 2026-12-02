@@ -2,17 +2,8 @@ import { test, expect } from "@playwright/test";
 import { uniqueUser, registerUser, openSettings, closeSettings } from "./helpers";
 
 test.describe("Settings UI", () => {
-  let email: string;
-  let username: string;
-  let password: string;
-
   test.beforeEach(async ({ page }) => {
-    const user = uniqueUser("set");
-    email = user.email;
-    username = user.username;
-    password = user.password;
-    await registerUser(page, email, username, password);
-    // Server "flux" is auto-created on first user registration; no manual creation needed
+    await registerUser(page, uniqueUser("set"));
   });
 
   test("settings modal can be opened and closed", async ({ page }) => {

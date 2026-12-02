@@ -6,7 +6,6 @@ import {
   selectChannel,
   sendMessage,
   waitForMessage,
-  whitelistEmailViaAPI,
   waitForAppReady,
 } from "./helpers";
 
@@ -22,11 +21,9 @@ test.describe("Real-time Multi-user Features", () => {
       const alice = uniqueUser("rtJoinA");
       const bob = uniqueUser("rtJoinB");
 
-      // Register Alice (first user, auto-creates "flux" server)
-      await registerUser(pageA, alice.email, alice.username, alice.password);
+      await registerUser(pageA, alice);
 
-      await whitelistEmailViaAPI(pageA, bob.email);
-      await registerUser(pageB, bob.email, bob.username, bob.password);
+      await registerUser(pageB, bob);
 
       // Both users should see the channel sidebar
       await expect(pageA.locator(".channel-sidebar").first()).toBeVisible({ timeout: 10000 });
@@ -48,11 +45,9 @@ test.describe("Real-time Multi-user Features", () => {
       const alice = uniqueUser("rtMemA");
       const bob = uniqueUser("rtMemB");
 
-      // Register Alice (first user, auto-creates "flux" server)
-      await registerUser(pageA, alice.email, alice.username, alice.password);
+      await registerUser(pageA, alice);
 
-      await whitelistEmailViaAPI(pageA, bob.email);
-      await registerUser(pageB, bob.email, bob.username, bob.password);
+      await registerUser(pageB, bob);
 
       // Alice's page should eventually show Bob in the sidebar members
       // The server sidebar shows member avatars; we can check the sidebar-members section
@@ -83,13 +78,11 @@ test.describe("Real-time Multi-user Features", () => {
       const alice = uniqueUser("rtMsgA");
       const bob = uniqueUser("rtMsgB");
 
-      // Register Alice (first user, auto-creates "flux" server)
-      await registerUser(pageA, alice.email, alice.username, alice.password);
+      await registerUser(pageA, alice);
       await createChannel(pageA, "realtime-chat", "text");
       await selectChannel(pageA, "realtime-chat");
 
-      await whitelistEmailViaAPI(pageA, bob.email);
-      await registerUser(pageB, bob.email, bob.username, bob.password);
+      await registerUser(pageB, bob);
       await selectChannel(pageB, "realtime-chat");
 
       // Alice sends a message
@@ -115,13 +108,11 @@ test.describe("Real-time Multi-user Features", () => {
       const alice = uniqueUser("biA");
       const bob = uniqueUser("biB");
 
-      // Register Alice (first user, auto-creates "flux" server)
-      await registerUser(pageA, alice.email, alice.username, alice.password);
+      await registerUser(pageA, alice);
       await createChannel(pageA, "bi-chat", "text");
       await selectChannel(pageA, "bi-chat");
 
-      await whitelistEmailViaAPI(pageA, bob.email);
-      await registerUser(pageB, bob.email, bob.username, bob.password);
+      await registerUser(pageB, bob);
       await selectChannel(pageB, "bi-chat");
 
       // Rapid back-and-forth
@@ -153,11 +144,9 @@ test.describe("Real-time Multi-user Features", () => {
       const alice = uniqueUser("presA");
       const bob = uniqueUser("presB");
 
-      // Register Alice (first user, auto-creates "flux" server)
-      await registerUser(pageA, alice.email, alice.username, alice.password);
+      await registerUser(pageA, alice);
 
-      await whitelistEmailViaAPI(pageA, bob.email);
-      await registerUser(pageB, bob.email, bob.username, bob.password);
+      await registerUser(pageB, bob);
 
       // Wait for presence events
       await pageA.waitForTimeout(3000);
@@ -174,8 +163,7 @@ test.describe("Real-time Multi-user Features", () => {
 
   test("WebSocket reconnects and recovers state", async ({ page }) => {
     const user = uniqueUser("wsRecon");
-    await registerUser(page, user.email, user.username, user.password);
-    // Server "flux" is auto-created; no manual creation needed
+    await registerUser(page, user);
 
     await createChannel(page, "recon-chat", "text");
     await selectChannel(page, "recon-chat");
