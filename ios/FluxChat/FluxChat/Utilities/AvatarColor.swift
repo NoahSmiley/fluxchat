@@ -18,13 +18,13 @@ enum AvatarColor {
     static func color(for name: String?) -> Color {
         guard let name, !name.isEmpty else { return palette[0] }
 
-        var hash: Int = 0
-        for scalar in name.unicodeScalars {
-            let code = Int(scalar.value)
-            hash = code &+ ((hash &<< 5) &- hash)
+        // JavaScript's `hash = c + ((hash << 5) - hash)`: the shift truncates to Int32,
+        // the add and subtract do not, and charCodeAt walks UTF-16 units.
+        var hash: Int64 = 0
+        for unit in name.utf16 {
+            let shifted = Int64(Int32(truncatingIfNeeded: hash) &<< 5)
+            hash = Int64(unit) + shifted - hash
         }
-
-        let index = abs(hash) % palette.count
-        return palette[index]
+        return palette[Int(hash.magnitude % UInt64(palette.count))]
     }
 }
