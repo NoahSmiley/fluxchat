@@ -1,8 +1,48 @@
 mod common;
 
+use axum::http::StatusCode;
+use axum_test::TestServer;
 use common::setup;
+use flux_server::{config::Config, routes};
+use serde_json::json;
 
+#[tokio::test]
+async fn test_signup_signs_in_and_reuses_the_account() {
+    let (server, _pool) = setup().await;
 
+    let first: serde_json::Value = server
+        .post("/api/auth/test-signup")
+        .json(&json!({ "email": " Alice@Test.com ", "username": "alice" }))
+        .await
+        .json();
+    assert_eq!(first["user"]["email"], "alice@test.com");
+    let token = first["token"].as_str().unwrap();
+    let me: serde_json::Value = server.get("/api/users/me").authorization_bearer(token).await.json();
+    assert_eq!(me["username"], "alice");
+
+    let again: serde_json::Value = server
+        .post("/api/auth/test-signup")
+        .json(&json!({ "email": "alice@test.com", "username": "ignored" }))
+        .await
+        .json();
+    assert_eq!(again["user"]["id"], first["user"]["id"]);
+}
+
+/// The endpoint signs anyone in as any email, so a production secret must
+/// never enable it, including random ones that happen to contain "e2e".
+#[tokio::test]
+async fn test_signup_is_off_unless_the_secret_marks_a_test_deployment() {
+    for secret in ["3fa9e2e0c47d81b5", "my-test-key", "change-me-to-a-random-string"] {
+        let pool = common::setup_test_db().await;
+        let config = Config { auth_secret: secret.into(), ..common::test_config() };
+        let server = TestServer::new(routes::build_router(common::test_state(pool, config))).unwrap();
+        server
+            .post("/api/auth/test-signup")
+            .json(&json!({ "email": "a@b.c", "username": "ab" }))
+            .await
+            .assert_status(StatusCode::NOT_FOUND);
+    }
+}
 
 #[tokio::test]
 async fn sign_out_deletes_session() {

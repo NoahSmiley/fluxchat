@@ -14,16 +14,22 @@ pub struct TestSignupRequest {
     username: String,
 }
 
+/// Test deployments use auth secrets like "e2e-test-secret". Only a prefix
+/// counts: a random production secret can contain "e2e" (a hex one does about
+/// 1.5% of the time), and this endpoint signs anyone in as any email.
+fn is_test_deployment(auth_secret: &str) -> bool {
+    auth_secret.starts_with("e2e-") || auth_secret.starts_with("test-")
+}
+
 /// POST /api/auth/test-signup
 ///
 /// Signs in (creating the user if needed) without SSO, for end-to-end tests.
-/// Only exists when the auth secret marks a test deployment.
+/// Only exists in test deployments.
 pub async fn test_signup(
     State(state): State<Arc<AppState>>,
     Json(body): Json<TestSignupRequest>,
 ) -> AppResult<Json<SessionResponse>> {
-    let secret = &state.config.auth_secret;
-    if !secret.contains("e2e") && !secret.contains("test") {
+    if !is_test_deployment(&state.config.auth_secret) {
         return Err(AppError::new(StatusCode::NOT_FOUND, "not found"));
     }
 

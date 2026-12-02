@@ -7,7 +7,7 @@ pub struct Config {
     pub port: u16,
     pub database_path: String,
     /// Only used to gate `/api/auth/test-signup`, which is enabled when the
-    /// secret contains "e2e" or "test".
+    /// secret starts with "e2e-" or "test-".
     pub auth_secret: String,
     pub livekit_api_key: String,
     pub livekit_api_secret: String,
