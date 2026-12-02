@@ -1,8 +1,6 @@
 import type { DMMessage } from "@/types/shared.js";
-import * as api from "@/lib/api/index.js";
 import { decryptMessage } from "@/lib/crypto.js";
 import { gateway } from "@/lib/ws.js";
-import { dbg } from "@/lib/debug.js";
 import { playMessageSound, showDesktopNotification } from "@/lib/notifications.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/store.js";
@@ -22,13 +20,8 @@ async function receiveDM(message: DMMessage) {
   let dm = dmChannels.find((d) => d.id === message.dmChannelId);
   if (!dm) {
     // First message of a conversation we haven't loaded yet; we need it to derive the key.
-    try {
-      const channels = await api.getDMChannels();
-      useDMStore.setState({ dmChannels: channels });
-      dm = channels.find((d) => d.id === message.dmChannelId);
-    } catch (e) {
-      dbg("chat", "Failed to refresh DM channels", e);
-    }
+    await useDMStore.getState().loadDMChannels();
+    dm = useDMStore.getState().dmChannels.find((d) => d.id === message.dmChannelId);
   }
   const text = await decryptMessage(message.ciphertext, dm ? await getDMKey(dm.id, dm.otherUser.id) : null);
   rememberDecrypted({ [message.id]: text });

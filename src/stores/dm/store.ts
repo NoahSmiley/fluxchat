@@ -92,8 +92,14 @@ export const useDMStore = create<DMState>((set, get) => ({
   },
 
   loadDMChannels: async () => {
+    const known = new Set(get().dmChannels.map((d) => d.id));
     try {
-      set({ dmChannels: await api.getDMChannels() });
+      const fetched = await api.getDMChannels();
+      // showDMs() and openDM() run together: a DM created while this request was in
+      // flight is missing from the response, so keep the ones added meanwhile.
+      set((s) => ({
+        dmChannels: [...fetched, ...s.dmChannels.filter((d) => !known.has(d.id) && !fetched.some((f) => f.id === d.id))],
+      }));
     } catch (e) {
       dbg("chat", "Failed to load DM channels", e);
     }
