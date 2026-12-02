@@ -212,9 +212,7 @@ struct DMChatView: View {
 
         messageText = ""
 
-        Task {
-            await chatState.sendDM(text, dmChannelId: dmChannel.id, key: key)
-        }
+        chatState.sendDM(text, dmChannelId: dmChannel.id, key: key)
     }
 }
 
@@ -279,16 +277,4 @@ private struct DMMessageRow: View {
     private var decryptedText: String {
         MessageCrypto.decryptMessage(message.ciphertext, key: dmKey, mlsEpoch: message.mlsEpoch)
     }
-}
-
-#Preview {
-    DMChatView(
-        dmChannel: DMChannel(
-            id: "dm-1",
-            otherUser: DMUser(id: "u-2", username: "alice", image: nil)
-        )
-    )
-    .environment(AuthState())
-    .environment(ChatState())
-    .environment(CryptoState())
 }

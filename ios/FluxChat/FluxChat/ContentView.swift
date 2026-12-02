@@ -6,7 +6,6 @@ struct ContentView: View {
     var body: some View {
         Group {
             if authState.isLoading && authState.user == nil {
-                // Launch / session-restore spinner
                 ZStack {
                     Color.black.ignoresSafeArea()
                     ProgressView()
@@ -14,8 +13,11 @@ struct ContentView: View {
                         .tint(.white)
                         .scaleEffect(1.4)
                 }
-            } else if authState.isAuthenticated {
+            } else if let session = authState.session {
                 MainView()
+                    .environment(session.chat)
+                    .environment(session.crypto)
+                    .environment(session.voice)
             } else {
                 LoginView()
             }
@@ -25,12 +27,4 @@ struct ContentView: View {
             await authState.initialize()
         }
     }
-}
-
-#Preview {
-    ContentView()
-        .environment(AuthState())
-        .environment(ChatState())
-        .environment(CryptoState())
-        .environment(VoiceState())
 }

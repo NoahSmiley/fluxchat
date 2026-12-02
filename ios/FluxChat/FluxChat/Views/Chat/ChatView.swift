@@ -148,13 +148,7 @@ struct ChatView: View {
                     channelId: channel.id,
                     channelName: channel.name,
                     onSend: { text, attachmentIds in
-                        Task {
-                            await chatState.sendMessage(
-                                text,
-                                channelId: channel.id,
-                                attachmentIds: attachmentIds
-                            )
-                        }
+                        chatState.sendMessage(text, channelId: channel.id, attachmentIds: attachmentIds)
                     },
                     editingMessage: editingMessage,
                     editingText: editingText,
@@ -475,9 +469,7 @@ struct ChatView: View {
 
     private func submitEdit(_ newText: String) {
         guard let message = editingMessage else { return }
-        Task {
-            await chatState.editMessage(message.id, newText: newText)
-        }
+        chatState.editMessage(message.id, newText: newText)
         cancelEdit()
     }
 

@@ -110,18 +110,3 @@ struct VoiceBar: View {
         }
     }
 }
-
-#Preview {
-    ZStack {
-        Color(red: 0.07, green: 0.07, blue: 0.09)
-            .ignoresSafeArea()
-
-        VStack {
-            Spacer()
-            VoiceBar {
-                print("Navigate to voice channel")
-            }
-        }
-    }
-    .environment(VoiceState())
-}

@@ -1,10 +1,10 @@
 import CryptoKit
+import OSLog
 import SwiftUI
 
-/// Manages all chat-related state: servers, channels, messages, typing indicators,
-/// presence, reactions, DMs, and member lists. Acts as the central hub for
-/// real-time data flowing from the WebSocket via EventRouter, as well as
-/// data fetched from REST endpoints.
+/// Servers, channels, members, messages, typing, presence, reactions and DMs: what the REST API
+/// loads and the gateway keeps current. One instance per signed-in session.
+@MainActor
 @Observable
 final class ChatState {
 
@@ -12,13 +12,13 @@ final class ChatState {
 
     var servers: [Server] = []
     var selectedServerId: String?
-    var channelsByServer: [String: [Channel]] = [:]   // serverId -> channels
-    var membersByServer: [String: [Member]] = [:]     // serverId -> members
+    var channelsByServer: [String: [Channel]] = [:]
+    var membersByServer: [String: [Member]] = [:]
 
     // MARK: - Active Channel
 
     var selectedChannelId: String?
-    var messages: [Message] = []        // current channel messages
+    var messages: [Message] = []
     var hasMoreMessages = false
     var messageCursor: String?
     var isLoadingMessages = false
@@ -62,10 +62,23 @@ final class ChatState {
         var reactions: [String: [(emoji: String, userIds: [String])]]
     }
 
-    // MARK: - WebSocket Reference
+    private let socket: FluxWebSocket
 
-    /// Set by MainView after auth so ChatState can send client events.
-    var ws: FluxWebSocket?
+    init(socket: FluxWebSocket) {
+        self.socket = socket
+    }
+
+    /// The server dropped our subscriptions along with the old socket, and it re-sends presence
+    /// for everyone online on connect, so start presence from scratch and resubscribe.
+    func gatewayDidConnect() {
+        onlineUsers = []
+        if let channelId = selectedChannelId {
+            socket.send(.joinChannel(channelId: channelId))
+        }
+        if let dmChannelId = selectedDMChannelId {
+            socket.send(.joinDM(dmChannelId: dmChannelId))
+        }
+    }
 
     // =========================================================================
     // MARK: - Server & Channel Loading
@@ -74,101 +87,79 @@ final class ChatState {
     /// Fetch all servers, then load channels and members for each.
     func loadServers() async {
         do {
-            let fetched = try await ServerAPI.getServers()
-            await MainActor.run { self.servers = fetched }
-
-            // Load channels + members for each server in parallel
-            await withTaskGroup(of: Void.self) { group in
-                for server in fetched {
-                    group.addTask { [weak self] in
-                        await self?.loadChannels(serverId: server.id)
-                        await self?.loadMembers(serverId: server.id)
-                    }
-                }
-            }
-
-            // Auto-select first server if none selected
-            if selectedServerId == nil, let first = fetched.first {
-                await selectServer(first.id)
-            }
+            servers = try await ServerAPI.getServers()
         } catch {
-            print("[ChatState] loadServers error: \(error.localizedDescription)")
+            Logger.chat.error("Loading servers failed: \(error.localizedDescription, privacy: .public)")
+            return
+        }
+
+        await withTaskGroup(of: Void.self) { group in
+            for server in servers {
+                group.addTask { await self.loadChannels(serverId: server.id) }
+                group.addTask { await self.loadMembers(serverId: server.id) }
+            }
+        }
+
+        if selectedServerId == nil, let first = servers.first {
+            selectServer(first.id)
         }
     }
 
     func loadChannels(serverId: String) async {
         do {
             let channels = try await ServerAPI.getChannels(serverId: serverId)
-            await MainActor.run {
-                self.channelsByServer[serverId] = channels.sorted { $0.position < $1.position }
-            }
+            channelsByServer[serverId] = channels.sorted { $0.position < $1.position }
         } catch {
-            print("[ChatState] loadChannels error: \(error.localizedDescription)")
+            Logger.chat.error("Loading channels failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 
     func loadMembers(serverId: String) async {
         do {
-            let members = try await ServerAPI.getMembers(serverId: serverId)
-            await MainActor.run {
-                self.membersByServer[serverId] = members
-            }
+            membersByServer[serverId] = try await ServerAPI.getMembers(serverId: serverId)
         } catch {
-            print("[ChatState] loadMembers error: \(error.localizedDescription)")
+            Logger.chat.error("Loading members failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 
-    func selectServer(_ serverId: String) async {
+    func selectServer(_ serverId: String) {
         guard serverId != selectedServerId else { return }
 
-        // Save current channel state to cache
         saveCurrentChannelToCache()
-
-        await MainActor.run {
-            self.selectedServerId = serverId
-            self.selectedChannelId = nil
-            self.messages = []
-            self.reactions = [:]
-            self.hasMoreMessages = false
-            self.messageCursor = nil
-        }
+        selectedServerId = serverId
+        selectedChannelId = nil
+        messages = []
+        reactions = [:]
+        hasMoreMessages = false
+        messageCursor = nil
     }
 
     func selectChannel(_ channelId: String) async {
         guard channelId != selectedChannelId else { return }
 
-        // Leave old channel on WS
         if let old = selectedChannelId {
-            ws?.send(.leaveChannel(channelId: old))
+            socket.send(.leaveChannel(channelId: old))
         }
-
-        // Save current channel state to cache
         saveCurrentChannelToCache()
 
-        // Check if we have cached data for the new channel
         if let cached = channelMessageCache[channelId] {
-            await MainActor.run {
-                self.selectedChannelId = channelId
-                self.messages = cached.messages
-                self.messageCursor = cached.cursor
-                self.hasMoreMessages = cached.hasMore
-                self.reactions = cached.reactions
-                self.unreadChannels.remove(channelId)
-            }
+            selectedChannelId = channelId
+            messages = cached.messages
+            messageCursor = cached.cursor
+            hasMoreMessages = cached.hasMore
+            reactions = cached.reactions
+            unreadChannels.remove(channelId)
         } else {
-            await MainActor.run {
-                self.selectedChannelId = channelId
-                self.messages = []
-                self.reactions = [:]
-                self.hasMoreMessages = false
-                self.messageCursor = nil
-                self.unreadChannels.remove(channelId)
-            }
+            selectedChannelId = channelId
+            messages = []
+            reactions = [:]
+            hasMoreMessages = false
+            messageCursor = nil
+            unreadChannels.remove(channelId)
             await loadMessages(channelId: channelId)
         }
 
-        // Join new channel on WS
-        ws?.send(.joinChannel(channelId: channelId))
+        socket.send(.joinChannel(channelId: channelId))
     }
 
     // MARK: - Cache Helpers
@@ -189,41 +180,28 @@ final class ChatState {
 
     func loadMessages(channelId: String, cursor: String? = nil) async {
         guard !isLoadingMessages else { return }
-
-        await MainActor.run { self.isLoadingMessages = true }
+        isLoadingMessages = true
+        defer { isLoadingMessages = false }
 
         do {
             let page = try await MessageAPI.getMessages(channelId: channelId, cursor: cursor)
 
-            // Fetch reactions for these messages
             let messageIds = page.items.map(\.id)
             var reactionMap: [String: [(emoji: String, userIds: [String])]] = [:]
             if !messageIds.isEmpty {
-                let rxns = try await MessageAPI.getReactions(messageIds: messageIds)
-                reactionMap = Self.groupReactions(rxns)
+                reactionMap = Self.groupReactions(try await MessageAPI.getReactions(messageIds: messageIds))
             }
 
-            await MainActor.run {
-                if cursor == nil {
-                    // Initial load: items come newest-first from API, reverse for display
-                    self.messages = page.items.reversed()
-                } else {
-                    // Pagination: prepend older messages
-                    self.messages = page.items.reversed() + self.messages
-                }
-                self.messageCursor = page.cursor
-                self.hasMoreMessages = page.hasMore
-
-                // Merge reactions
-                for (msgId, groups) in reactionMap {
-                    self.reactions[msgId] = groups
-                }
-
-                self.isLoadingMessages = false
+            if cursor == nil {
+                messages = page.items.reversed()
+            } else {
+                messages = page.items.reversed() + messages
             }
+            messageCursor = page.cursor
+            hasMoreMessages = page.hasMore
+            reactions.merge(reactionMap) { _, new in new }
         } catch {
-            print("[ChatState] loadMessages error: \(error.localizedDescription)")
-            await MainActor.run { self.isLoadingMessages = false }
+            Logger.chat.error("Loading messages failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -232,44 +210,44 @@ final class ChatState {
         await loadMessages(channelId: channelId, cursor: messageCursor)
     }
 
-    /// Send a plaintext message via WebSocket.
-    func sendMessage(_ text: String, channelId: String, attachmentIds: [String] = []) async {
+    /// The server rejects empty content, so an attachment-only message is sent as a single space.
+    func sendMessage(_ text: String, channelId: String, attachmentIds: [String] = []) {
         let content = text.isEmpty && !attachmentIds.isEmpty ? " " : text
         guard !content.isEmpty else { return }
-        ws?.send(.sendMessage(
+        socket.send(.sendMessage(
             channelId: channelId,
             content: content,
             attachmentIds: attachmentIds.isEmpty ? nil : attachmentIds
         ))
     }
 
-    func editMessage(_ messageId: String, newText: String) async {
+    func editMessage(_ messageId: String, newText: String) {
         guard !newText.isEmpty else { return }
-        ws?.send(.editMessage(messageId: messageId, content: newText))
+        socket.send(.editMessage(messageId: messageId, content: newText))
     }
 
     func deleteMessage(_ messageId: String) {
-        ws?.send(.deleteMessage(messageId: messageId))
+        socket.send(.deleteMessage(messageId: messageId))
     }
 
     // MARK: - Typing
 
     func startTyping(channelId: String) {
-        ws?.send(.typingStart(channelId: channelId))
+        socket.send(.typingStart(channelId: channelId))
     }
 
     func stopTyping(channelId: String) {
-        ws?.send(.typingStop(channelId: channelId))
+        socket.send(.typingStop(channelId: channelId))
     }
 
     // MARK: - Reactions
 
     func addReaction(messageId: String, emoji: String) {
-        ws?.send(.addReaction(messageId: messageId, emoji: emoji))
+        socket.send(.addReaction(messageId: messageId, emoji: emoji))
     }
 
     func removeReaction(messageId: String, emoji: String) {
-        ws?.send(.removeReaction(messageId: messageId, emoji: emoji))
+        socket.send(.removeReaction(messageId: messageId, emoji: emoji))
     }
 
     // =========================================================================
@@ -278,49 +256,39 @@ final class ChatState {
 
     func loadDMChannels() async {
         do {
-            let channels = try await DMAPI.getDMChannels()
-            await MainActor.run {
-                self.dmChannels = channels
-            }
+            dmChannels = try await DMAPI.getDMChannels()
         } catch {
-            print("[ChatState] loadDMChannels error: \(error.localizedDescription)")
+            Logger.chat.error("Loading DM channels failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 
     func selectDM(_ dmChannelId: String) async {
-        // Leave old DM
         if let old = selectedDMChannelId {
-            ws?.send(.leaveDM(dmChannelId: old))
+            socket.send(.leaveDM(dmChannelId: old))
         }
-
-        await MainActor.run {
-            self.selectedDMChannelId = dmChannelId
-            self.dmMessages = []
-        }
+        selectedDMChannelId = dmChannelId
+        dmMessages = []
 
         do {
-            let page = try await DMAPI.getDMMessages(dmChannelId: dmChannelId)
-            await MainActor.run {
-                self.dmMessages = page.items.reversed()
-            }
+            dmMessages = try await DMAPI.getDMMessages(dmChannelId: dmChannelId).items.reversed()
         } catch {
-            print("[ChatState] selectDM error: \(error.localizedDescription)")
+            Logger.chat.error("Loading DM messages failed: \(error.localizedDescription, privacy: .public)")
         }
 
-        ws?.send(.joinDM(dmChannelId: dmChannelId))
+        socket.send(.joinDM(dmChannelId: dmChannelId))
     }
 
-    func sendDM(_ plaintext: String, dmChannelId: String, key: SymmetricKey) async {
+    func sendDM(_ plaintext: String, dmChannelId: String, key: SymmetricKey) {
         do {
             let ciphertext = try MessageCrypto.encrypt(plaintext, key: key)
-            ws?.send(.sendDM(dmChannelId: dmChannelId, ciphertext: ciphertext, mlsEpoch: 1))
+            socket.send(.sendDM(dmChannelId: dmChannelId, ciphertext: ciphertext, mlsEpoch: 1))
         } catch {
-            print("[ChatState] sendDM encrypt error: \(error.localizedDescription)")
+            Logger.chat.error("Encrypting a DM failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 
     // =========================================================================
-    // MARK: - WS Event Handlers (called by EventRouter)
+    // MARK: - Gateway Event Handlers
     // =========================================================================
 
     func handleNewMessage(_ event: MessageEvent) {

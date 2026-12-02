@@ -3,6 +3,7 @@ import SwiftUI
 
 /// Manages end-to-end encryption state: identity key pair, server group keys,
 /// DM key derivation, and key exchange over WebSocket.
+@MainActor
 @Observable
 final class CryptoState {
 
@@ -19,9 +20,11 @@ final class CryptoState {
 
     var dmKeys: [String: SymmetricKey] = [:]
 
-    // MARK: - WebSocket Reference
+    private let socket: FluxWebSocket
 
-    var ws: FluxWebSocket?
+    init(socket: FluxWebSocket) {
+        self.socket = socket
+    }
 
     // =========================================================================
     // MARK: - Initialization
@@ -89,9 +92,7 @@ final class CryptoState {
                     myPrivate: privateKey
                 )
 
-                await MainActor.run {
-                    self.serverKeys[event.serverId] = groupKey
-                }
+                serverKeys[event.serverId] = groupKey
             } catch {
                 print("[CryptoState] handleKeyShared error: \(error.localizedDescription)")
             }
@@ -113,7 +114,7 @@ final class CryptoState {
                     myPrivate: privateKey
                 )
 
-                ws?.send(.shareServerKey(
+                socket.send(.shareServerKey(
                     serverId: event.serverId,
                     userId: event.userId,
                     encryptedKey: wrapped

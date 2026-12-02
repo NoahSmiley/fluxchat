@@ -42,7 +42,7 @@ struct ChannelDrawerView: View {
             Button {
                 // Logo tap -> select first server (home)
                 if let first = chatState.servers.first {
-                    Task { await chatState.selectServer(first.id) }
+                    chatState.selectServer(first.id)
                 }
             } label: {
                 FluxLogoView(size: 36)

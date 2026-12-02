@@ -1,98 +1,80 @@
+import OSLog
 import SwiftUI
 
+/// Who is signed in, and the `Session` that exists while they are.
+@MainActor
 @Observable
 final class AuthState {
-
-    // MARK: - Published State
-
     var user: User?
     var isLoading = true
     var error: String?
+    private(set) var session: Session?
+    private var hasRestored = false
 
-    var isAuthenticated: Bool { user != nil }
-
-    // MARK: - Session Bootstrap
-
-    /// Called once on app launch to restore a persisted session.
+    /// Restores the persisted session on launch. Later calls do nothing, so a re-run `.task`
+    /// cannot start a second session.
     func initialize() async {
-        guard let token = KeychainStore.sessionToken else {
-            await MainActor.run { isLoading = false }
+        guard !hasRestored else { return }
+        hasRestored = true
+
+        guard KeychainStore.sessionToken != nil else {
+            isLoading = false
             return
         }
 
         do {
-            let session = try await AuthAPI.getSession()
-            await MainActor.run {
-                self.user = session.user
-                self.isLoading = false
+            if let user = try await AuthAPI.getSession().user {
+                beginSession(for: user)
             }
         } catch {
-            // Token expired or invalid -- wipe it so the user gets the login screen.
+            // Token expired or invalid: drop it so the login screen shows.
             KeychainStore.sessionToken = nil
-            await MainActor.run {
-                self.user = nil
-                self.isLoading = false
-            }
+            user = nil
         }
+        isLoading = false
     }
-
-    // MARK: - Sign In
 
     func signIn(email: String, password: String) async {
-        await MainActor.run {
-            self.error = nil
-            self.isLoading = true
-        }
-
+        error = nil
+        isLoading = true
         do {
-            let response = try await AuthAPI.signIn(email: email, password: password)
-            await MainActor.run {
-                self.user = response.user
-                self.isLoading = false
-            }
+            beginSession(for: try await AuthAPI.signIn(email: email, password: password).user)
         } catch {
-            await MainActor.run {
-                self.error = error.localizedDescription
-                self.isLoading = false
-            }
+            self.error = error.localizedDescription
         }
+        isLoading = false
     }
-
-    // MARK: - Sign Up
 
     func signUp(email: String, password: String, username: String) async {
-        await MainActor.run {
-            self.error = nil
-            self.isLoading = true
-        }
-
+        error = nil
+        isLoading = true
         do {
-            let response = try await AuthAPI.signUp(email: email, password: password, username: username)
-            await MainActor.run {
-                self.user = response.user
-                self.isLoading = false
-            }
+            beginSession(for: try await AuthAPI.signUp(email: email, password: password, username: username).user)
         } catch {
-            await MainActor.run {
-                self.error = error.localizedDescription
-                self.isLoading = false
-            }
+            self.error = error.localizedDescription
         }
+        isLoading = false
     }
 
-    // MARK: - Sign Out
-
     func signOut() async {
+        await session?.end()
+        session = nil
+
         do {
             try await AuthAPI.signOut()
         } catch {
-            // Best-effort; clear local state regardless.
-            print("[AuthState] signOut error: \(error.localizedDescription)")
+            Logger.auth.error("Sign-out request failed: \(error.localizedDescription, privacy: .public)")
         }
+        user = nil
+        error = nil
+    }
 
-        await MainActor.run {
-            self.user = nil
-            self.error = nil
+    private func beginSession(for user: User) {
+        self.user = user
+        let session = Session()
+        self.session = session
+        if let token = KeychainStore.sessionToken {
+            Task { await session.start(token: token) }
         }
     }
 }

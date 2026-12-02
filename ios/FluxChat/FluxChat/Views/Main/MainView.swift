@@ -11,11 +11,8 @@ import SwiftUI
 struct MainView: View {
     @Environment(AuthState.self) private var authState
     @Environment(ChatState.self) private var chatState
-    @Environment(CryptoState.self) private var cryptoState
     @Environment(VoiceState.self) private var voiceState
 
-    @State private var ws = FluxWebSocket()
-    @State private var router = EventRouter()
 
     // MARK: - Drawer State
 
@@ -114,8 +111,6 @@ struct MainView: View {
         .onAppear {
             configureNavBarAppearance()
         }
-        .task { await setup() }
-        .onDisappear { disconnect() }
         .sheet(isPresented: $showSettings) {
             NavigationStack {
                 settingsView
@@ -536,7 +531,6 @@ struct MainView: View {
 
                 // Sign Out Button
                 Button {
-                    disconnect()
                     showSettings = false
                     Task { await authState.signOut() }
                 } label: {
@@ -577,17 +571,13 @@ struct MainView: View {
 
         do {
             let updated = try await UserAPI.updateProfile(username: trimmed)
-            await MainActor.run {
-                authState.user = updated
-                isEditingUsername = false
-                editedUsername = ""
-                isSavingProfile = false
-            }
+            authState.user = updated
+            isEditingUsername = false
+            editedUsername = ""
+            isSavingProfile = false
         } catch {
-            await MainActor.run {
-                profileError = error.localizedDescription
-                isSavingProfile = false
-            }
+            profileError = error.localizedDescription
+            isSavingProfile = false
         }
     }
 
@@ -597,11 +587,9 @@ struct MainView: View {
 
         do {
             guard let data = try await item.loadTransferable(type: Data.self) else {
-                await MainActor.run {
-                    profileError = "Could not load image"
-                    isUploadingAvatar = false
-                    selectedPhotoItem = nil
-                }
+                profileError = "Could not load image"
+                isUploadingAvatar = false
+                selectedPhotoItem = nil
                 return
             }
 
@@ -609,17 +597,13 @@ struct MainView: View {
             let dataURL = "data:image/jpeg;base64,\(base64)"
 
             let updated = try await UserAPI.updateProfile(image: dataURL)
-            await MainActor.run {
-                authState.user = updated
-                isUploadingAvatar = false
-                selectedPhotoItem = nil
-            }
+            authState.user = updated
+            isUploadingAvatar = false
+            selectedPhotoItem = nil
         } catch {
-            await MainActor.run {
-                profileError = error.localizedDescription
-                isUploadingAvatar = false
-                selectedPhotoItem = nil
-            }
+            profileError = error.localizedDescription
+            isUploadingAvatar = false
+            selectedPhotoItem = nil
         }
     }
 
@@ -636,53 +620,5 @@ struct MainView: View {
         UINavigationBar.appearance().standardAppearance = navAppearance
         UINavigationBar.appearance().scrollEdgeAppearance = navAppearance
         UINavigationBar.appearance().compactAppearance = navAppearance
-    }
-
-    // MARK: - Setup & Teardown
-
-    private func setup() async {
-        guard let token = KeychainStore.sessionToken else { return }
-
-        chatState.ws = ws
-        cryptoState.ws = ws
-        voiceState.ws = ws
-
-        ws.connect(token: token)
-        router.start(ws: ws, chatState: chatState, cryptoState: cryptoState, voiceState: voiceState)
-
-        await cryptoState.initialize()
-        await chatState.loadServers()
-
-        // Auto-select first server
-        if chatState.selectedServerId == nil, let first = chatState.servers.first {
-            await chatState.selectServer(first.id)
-        }
-    }
-
-    private func disconnect() {
-        router.stop()
-        ws.disconnect()
-    }
-}
-
-// MARK: - Hashable Conformance for fullScreenCover(item:)
-
-extension Channel: Hashable {
-    static func == (lhs: Channel, rhs: Channel) -> Bool {
-        lhs.id == rhs.id
-    }
-
-    func hash(into hasher: inout Hasher) {
-        hasher.combine(id)
-    }
-}
-
-extension DMChannel: Hashable {
-    static func == (lhs: DMChannel, rhs: DMChannel) -> Bool {
-        lhs.id == rhs.id
-    }
-
-    func hash(into hasher: inout Hasher) {
-        hasher.combine(id)
     }
 }

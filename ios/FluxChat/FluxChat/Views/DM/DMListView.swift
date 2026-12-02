@@ -219,10 +219,3 @@ private struct DMRowView: View {
         .contentShape(Rectangle())
     }
 }
-
-#Preview {
-    DMListView()
-        .environment(AuthState())
-        .environment(ChatState())
-        .environment(CryptoState())
-}
