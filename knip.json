@@ -1,7 +1,8 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "ignore": [
-    "scripts/launcher.mjs"
+    "scripts/launcher.mjs",
+    "crates/flux-voice/interop/browser-receive.mjs"
   ],
   "ignoreDependencies": [
     "onnxruntime-web"

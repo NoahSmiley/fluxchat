@@ -10,11 +10,17 @@
 //!
 //! ```text
 //! livekit-server --config <yaml with port 7890>      # a local, throwaway SFU
+//! FLUX_AUDIO_MODELS_DIR=~/projects/fluxchat-testdata/models \
 //! cargo run --release -p flux-voice --example voice_e2e -- \
 //!     --url ws://127.0.0.1:7890 --key KEY --secret SECRET \
 //!     --clips ~/projects/fluxchat-testdata/dns5/V5_dev_testset/Track1_Headset/noisy \
 //!     --dnsmos ~/projects/fluxchat-testdata/dnsmos --out /tmp/e2e
 //! ```
+//!
+//! A runs the app's default noise model (DPDFNet-2, whose weights come from
+//! `$FLUX_AUDIO_MODELS_DIR`) unless `--model` says otherwise. B's microphone
+//! is silent, so its capture chain runs without a noise model (`--b-model`)
+//! to keep the shared machine's load realistic.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -41,6 +47,7 @@ struct Args {
     count: usize,
     dnsmos: Option<PathBuf>,
     model: String,
+    b_model: String,
     bitrate: u32,
     out: Option<PathBuf>,
     scenario: Option<String>,
@@ -54,7 +61,8 @@ fn parse_args() -> Result<Args, String> {
         clips: Vec::new(),
         count: 8,
         dnsmos: None,
-        model: "deepfilternet3".into(),
+        model: flux_audio::engine::default_model().id().into(),
+        b_model: "off".into(),
         bitrate: 256_000,
         out: None,
         scenario: None,
@@ -70,6 +78,7 @@ fn parse_args() -> Result<Args, String> {
             "--count" => a.count = val()?.parse().map_err(|e| format!("{e}"))?,
             "--dnsmos" => a.dnsmos = Some(val()?.into()),
             "--model" => a.model = val()?,
+            "--b-model" => a.b_model = val()?,
             "--bitrate" => a.bitrate = val()?.parse().map_err(|e| format!("{e}"))?,
             "--out" => a.out = Some(val()?.into()),
             "--scenario" => a.scenario = Some(val()?),
@@ -258,14 +267,15 @@ fn run_scenario(
     let sim_a = SimBackend::new(sc.a);
     let sim_b = SimBackend::new(sc.b);
     let b_events: Arc<Mutex<Vec<VoiceEvent>>> = Arc::default();
-    let settings = VoiceSettings {
-        noise_model: args.model.clone(),
+    let settings = |model: &str| VoiceSettings {
+        noise_model: model.into(),
+        noise_model_manual: true,
         ..VoiceSettings::default()
     };
     let ns_options = flux_audio::ns::NsOptions::default();
     let mut a = VoiceClient::new(ClientConfig {
         backend: Arc::new(sim_a.clone()),
-        settings: settings.clone(),
+        settings: settings(&args.model),
         ns_options: ns_options.clone(),
         playout: PlayoutConfig::default(),
         events: Arc::new(|_| {}),
@@ -273,7 +283,7 @@ fn run_scenario(
     .map_err(|e| e.to_string())?;
     let mut b = VoiceClient::new(ClientConfig {
         backend: Arc::new(sim_b.clone()),
-        settings,
+        settings: settings(&args.b_model),
         ns_options,
         playout: PlayoutConfig::default(),
         events: {
@@ -581,12 +591,17 @@ fn real_main() -> Result<(), String> {
                 rb.playout_dropped_samples
             ),
             format!(
-                "A capture: frames sent {}, send failures {}, input overflows {}, engine {:.2} ms/frame (peak {:.2})",
+                "A capture: frames sent {}, send failures {}, input overflows {}, engine {:.2} ms/frame (peak {:.2}){}",
                 run.stats_a.frames_sent,
                 run.stats_a.send_failures,
                 run.stats_a.input_overflows,
                 run.stats_a.process_ms,
-                run.stats_a.process_max_ms
+                run.stats_a.process_max_ms,
+                run.stats_a
+                    .noise_fallback
+                    .as_ref()
+                    .map(|f| format!("; fallback: {f}"))
+                    .unwrap_or_default()
             ),
             format!(
                 "B saw A in its participant list: {}; A speaking spans seen by B: {}",

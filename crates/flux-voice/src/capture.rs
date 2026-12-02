@@ -51,17 +51,25 @@ pub struct CaptureShared {
     pub process_max_us: AtomicU32,
     pub sent_frames: AtomicU64,
     pub send_failures: AtomicU64,
-    /// Latched when a 2 s window was too slow for real time (p99 frame time
-    /// over [`SLOW_FRAME_US`], or the input ring overflowed); the control side
-    /// clears it. `slow_model` is the model that was running.
+    /// Latched when the running model could not keep up for
+    /// [`SLOW_WINDOWS`] consecutive 2 s windows (p99 frame time over
+    /// [`SLOW_FRAME_US`], or the input ring overflowed); the control side
+    /// clears it. `slow_model` is the model that was running, `slow_frames`
+    /// how many frames of the last window were over budget and
+    /// `slow_overflow` whether the capture fell behind the microphone.
     pub too_slow: AtomicBool,
     pub slow_model: AtomicU32,
+    pub slow_frames: AtomicU32,
+    pub slow_overflow: AtomicBool,
 }
 
 /// Frame time above which a frame counts as slow: 7 ms of the 10 ms budget.
 pub const SLOW_FRAME_US: f32 = 7_000.0;
 /// Frames per watchdog window (2 s).
 const WINDOW_FRAMES: u32 = 200;
+/// Consecutive slow windows before the model counts as too slow: one bad
+/// window is what another app starting up does to a fast computer.
+const SLOW_WINDOWS: u32 = 2;
 
 impl Default for CaptureShared {
     fn default() -> Self {
@@ -78,6 +86,8 @@ impl Default for CaptureShared {
             send_failures: AtomicU64::new(0),
             too_slow: AtomicBool::new(false),
             slow_model: AtomicU32::new(0),
+            slow_frames: AtomicU32::new(0),
+            slow_overflow: AtomicBool::new(false),
         }
     }
 }
@@ -140,6 +150,8 @@ struct Processor {
     window_slow: u32,
     /// Windows still to ignore (start-up, model switches, device changes).
     window_skip: u32,
+    /// Consecutive slow windows so far.
+    slow_windows: u32,
     overflows_seen: u64,
 }
 
@@ -198,10 +210,11 @@ impl Processor {
 }
 
 impl Processor {
-    /// The real-time watchdog: in each 2 s window, more than 1 % of frames
-    /// over 7 ms (a p99 above 7 ms) or any input overflow (the capture fell
-    /// behind the microphone) flags the running model as too slow. Windows
-    /// during start-up and model switches (two models run while they
+    /// The real-time watchdog: a 2 s window is slow when more than 1 % of
+    /// its frames take over 7 ms (a p99 above 7 ms) or the input ring
+    /// overflowed (the capture fell behind the microphone); two slow windows
+    /// in a row flag the running model as too slow. Windows during start-up,
+    /// device changes and model switches (two models run while they
     /// crossfade) are ignored.
     fn watch(&mut self, us: f32, switching: bool, model: flux_audio::NsModel) {
         if switching {
@@ -222,15 +235,25 @@ impl Processor {
         self.overflows_seen = overflows;
         if self.window_skip > 0 {
             self.window_skip -= 1;
+            self.slow_windows = 0;
         } else if self.window_slow > WINDOW_FRAMES / 100 || overflowed {
-            let index = flux_audio::NsModel::ALL
-                .iter()
-                .position(|&m| m == model)
-                .unwrap_or(0);
-            self.shared
-                .slow_model
-                .store(index as u32, Ordering::Relaxed);
-            self.shared.too_slow.store(true, Ordering::Relaxed);
+            self.slow_windows += 1;
+            if self.slow_windows >= SLOW_WINDOWS {
+                self.slow_windows = 0;
+                let index = flux_audio::NsModel::ALL
+                    .iter()
+                    .position(|&m| m == model)
+                    .unwrap_or(0);
+                let shared = &self.shared;
+                shared.slow_model.store(index as u32, Ordering::Relaxed);
+                shared
+                    .slow_frames
+                    .store(self.window_slow, Ordering::Relaxed);
+                shared.slow_overflow.store(overflowed, Ordering::Relaxed);
+                shared.too_slow.store(true, Ordering::Relaxed);
+            }
+        } else {
+            self.slow_windows = 0;
         }
         self.window_frames = 0;
         self.window_slow = 0;
@@ -278,6 +301,7 @@ pub fn run(engine: VoiceEngine, shared: Arc<CaptureShared>, commands: Receiver<C
         window_frames: 0,
         window_slow: 0,
         window_skip: 1,
+        slow_windows: 0,
         overflows_seen: 0,
     };
     loop {

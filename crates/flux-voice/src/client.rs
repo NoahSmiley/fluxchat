@@ -1154,8 +1154,18 @@ async fn ticker(inner: Weak<Inner>) {
         }
         if let Some(audio) = &audio {
             if audio.capture.too_slow.swap(false, Ordering::Relaxed) {
-                let index = audio.capture.slow_model.load(Ordering::Relaxed) as usize;
+                let c = &audio.capture;
+                let index = c.slow_model.load(Ordering::Relaxed) as usize;
                 let slow = NsModel::ALL[index % NsModel::ALL.len()];
+                log::warn!(
+                    "{slow} too slow: {} of 200 frames over 7 ms{}",
+                    c.slow_frames.load(Ordering::Relaxed),
+                    if c.slow_overflow.load(Ordering::Relaxed) {
+                        ", capture overflowed"
+                    } else {
+                        ""
+                    }
+                );
                 inner.on_too_slow(audio.clone(), slow);
             }
         }
