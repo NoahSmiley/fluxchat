@@ -6,7 +6,7 @@ const { authState, chatState } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/stores/auth.js", () => ({ useAuthStore: { getState: () => authState } }));
-vi.mock("@/stores/chat/index.js", () => ({ useChatStore: { getState: () => chatState } }));
+vi.mock("@/stores/chat/store.js", () => ({ useChatStore: { getState: () => chatState } }));
 
 const audioContexts: MockAudioContext[] = [];
 class MockAudioContext {
@@ -40,7 +40,9 @@ import {
   playMessageSound,
   showDesktopNotification,
   requestNotificationPermission,
+  shouldNotifyChannel,
 } from "@/lib/notifications.js";
+import { useNotifStore } from "@/stores/notifications.js";
 
 describe("notifications", () => {
   beforeEach(() => {
@@ -116,5 +118,44 @@ describe("notifications", () => {
     requestNotificationPermission();
 
     expect(NotificationMock.requestPermission).toHaveBeenCalled();
+  });
+
+  describe("shouldNotifyChannel", () => {
+    beforeEach(() => {
+      useNotifStore.setState({
+        channelSettings: {},
+        categorySettings: {},
+        mutedChannels: {},
+        mutedCategories: {},
+        mutedUsers: [],
+        defaultChannelSetting: "only_mentions",
+      });
+    });
+
+    it("notifies only for mentions by default", () => {
+      expect(shouldNotifyChannel("ch1", "u2", "hello", null, "alice")).toBe(false);
+      expect(shouldNotifyChannel("ch1", "u2", "hi @alice!", null, "alice")).toBe(true);
+      expect(shouldNotifyChannel("ch1", "u2", "@everyone look", null, "alice")).toBe(true);
+      expect(shouldNotifyChannel("ch1", "u2", "@here look", null, "alice")).toBe(true);
+      expect(shouldNotifyChannel("ch1", "u2", "email bob@alice.com", null, "alice")).toBe(false);
+    });
+
+    it("follows channel and category settings", () => {
+      useNotifStore.setState({ channelSettings: { ch1: "all" }, categorySettings: { cat: "none" } });
+
+      expect(shouldNotifyChannel("ch1", "u2", "hello", "cat", "alice")).toBe(true);
+      expect(shouldNotifyChannel("ch2", "u2", "@alice", "cat", "alice")).toBe(false);
+    });
+
+    it("never notifies for muted senders, channels or categories, or while DND", () => {
+      useNotifStore.setState({ mutedUsers: ["u3"], mutedChannels: { ch2: -1 }, mutedCategories: { cat: -1 } });
+
+      expect(shouldNotifyChannel("ch1", "u3", "@alice", null, "alice")).toBe(false);
+      expect(shouldNotifyChannel("ch2", "u2", "@alice", null, "alice")).toBe(false);
+      expect(shouldNotifyChannel("ch1", "u2", "@alice", "cat", "alice")).toBe(false);
+
+      chatState.userStatuses = { u1: "dnd" };
+      expect(shouldNotifyChannel("ch1", "u2", "@alice", null, "alice")).toBe(false);
+    });
   });
 });

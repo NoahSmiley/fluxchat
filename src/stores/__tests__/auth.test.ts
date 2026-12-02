@@ -1,41 +1,46 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { useAuthStore } from "@/stores/auth.js";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import type { SessionUser } from "@/types/shared.js";
 
-// Mock the api module
 vi.mock("../../lib/api/index.js", () => ({
-  getSession: vi.fn(),
+  getSession: vi.fn(() => Promise.resolve(null)),
   ssoInitiate: vi.fn(),
   ssoPoll: vi.fn(),
   signOut: vi.fn(),
   updateUserProfile: vi.fn(),
   getStoredToken: vi.fn(() => null),
-  setStoredToken: vi.fn(),
 }));
 
+vi.mock("../../lib/tauri.js", () => ({ isTauri: false, openExternal: vi.fn() }));
+
+import { useAuthStore } from "@/stores/auth.js";
 import * as api from "@/lib/api/index.js";
 
 const mockedApi = vi.mocked(api);
 
+const alice: SessionUser = {
+  id: "u1",
+  email: "alice@test.com",
+  username: "alice",
+  ringStyle: "default",
+  ringSpin: false,
+};
+
 describe("useAuthStore", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // Reset store to initial state
     useAuthStore.setState({ user: null, loading: true, error: null, ssoPolling: false, ssoCode: null });
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("initialize sets user from session", async () => {
-    const mockUser = {
-      id: "u1",
-      email: "alice@test.com",
-      username: "alice",
-      ringStyle: "default" as const,
-      ringSpin: false,
-    };
-    mockedApi.getSession.mockResolvedValue({ user: mockUser });
+    mockedApi.getSession.mockResolvedValue(alice);
 
     await useAuthStore.getState().initialize();
 
-    expect(useAuthStore.getState().user).toEqual(mockUser);
+    expect(useAuthStore.getState().user).toEqual(alice);
     expect(useAuthStore.getState().loading).toBe(false);
   });
 
@@ -58,20 +63,64 @@ describe("useAuthStore", () => {
   });
 
   it("logout clears user", async () => {
-    useAuthStore.setState({
-      user: {
-        id: "u1",
-        email: "alice@test.com",
-        username: "alice",
-        ringStyle: "default",
-        ringSpin: false,
-      },
-    });
-
+    useAuthStore.setState({ user: alice });
     mockedApi.signOut.mockResolvedValue(undefined);
 
     await useAuthStore.getState().logout();
 
     expect(useAuthStore.getState().user).toBeNull();
+  });
+
+  it("logout clears user even when the sign-out request fails", async () => {
+    useAuthStore.setState({ user: alice });
+    mockedApi.signOut.mockRejectedValue(new Error("offline"));
+
+    await useAuthStore.getState().logout();
+
+    expect(useAuthStore.getState().user).toBeNull();
+  });
+
+  describe("startSSO", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      mockedApi.ssoInitiate.mockResolvedValue({ code: "code-1", expiresAt: "", loginUrl: "https://login" });
+    });
+
+    it("signs in once the code is redeemed", async () => {
+      mockedApi.ssoPoll
+        .mockResolvedValueOnce({ status: "pending" })
+        .mockResolvedValueOnce({ token: "t", user: alice });
+      mockedApi.getSession.mockResolvedValue(alice);
+
+      const login = useAuthStore.getState().startSSO();
+      await vi.advanceTimersByTimeAsync(4_000);
+      await login;
+
+      expect(mockedApi.ssoPoll).toHaveBeenCalledTimes(2);
+      expect(useAuthStore.getState()).toMatchObject({ user: alice, ssoPolling: false, ssoCode: null, error: null });
+    });
+
+    it("reports an expired code", async () => {
+      mockedApi.ssoPoll.mockResolvedValue({ status: "expired" });
+
+      const login = useAuthStore.getState().startSSO();
+      await vi.advanceTimersByTimeAsync(2_000);
+      await login;
+
+      expect(useAuthStore.getState()).toMatchObject({ error: "Login expired. Please try again.", ssoPolling: false });
+    });
+
+    it("stops polling after cancel", async () => {
+      mockedApi.ssoPoll.mockResolvedValue({ status: "pending" });
+
+      const login = useAuthStore.getState().startSSO();
+      await vi.advanceTimersByTimeAsync(2_000);
+      useAuthStore.getState().cancelSSO();
+      await vi.advanceTimersByTimeAsync(10_000);
+      await login;
+
+      expect(mockedApi.ssoPoll).toHaveBeenCalledTimes(1);
+      expect(useAuthStore.getState().ssoPolling).toBe(false);
+    });
   });
 });

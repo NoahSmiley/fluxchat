@@ -1,12 +1,12 @@
-import type { PresenceStatus } from "@/types/shared.js";
-import type { StoreApi, UseBoundStore } from "zustand";
+import type { ActivityInfo } from "@/types/shared.js";
 import { gateway } from "@/lib/ws.js";
 import { broadcastState, onCommand, isPopout } from "@/lib/broadcast.js";
-import { useCryptoStore } from "@/stores/crypto.js";
 import { dbg } from "@/lib/debug.js";
+import { useAuthStore } from "@/stores/auth.js";
+import { useCryptoStore } from "@/stores/crypto.js";
+import { useChatStore } from "./store.js";
 import type { ChatState } from "./types.js";
-
-// ── Message handlers ──
+import { voiceStore } from "./voice.js";
 import {
   handleMessage,
   handleTyping,
@@ -14,32 +14,20 @@ import {
   handleMessageDelete,
   handleReactionAdd,
   handleReactionRemove,
-  handleDMMessage,
 } from "./events-messages.js";
-
-// ── Member / presence handlers ──
 import {
   handlePresence,
   handleActivityUpdate,
   handleMemberJoined,
-  handleServerKeyShared,
-  handleServerKeyRequested,
   handleMemberLeft,
   handleServerUpdated,
   handleServerDeleted,
   handleMemberRoleUpdated,
   handleProfileUpdate,
+  handleServerKeyShared,
+  handleServerKeyRequested,
 } from "./events-members.js";
-
-// ── Channel / room handlers ──
-import {
-  handleChannelUpdate,
-  handleRoomCreated,
-  handleRoomDeleted,
-  handleRoomLockToggled,
-} from "./events-channels.js";
-
-// ── Voice / room interaction handlers ──
+import { handleChannelUpdate, handleRoomCreated, handleRoomDeleted, handleRoomLockToggled } from "./events-channels.js";
 import {
   handleRoomKnock,
   handleRoomKnockAccepted,
@@ -49,259 +37,119 @@ import {
   handleVoiceJoinLeave,
 } from "./events-voice.js";
 
-// ── Lazy store refs (shared with domain modules via exported types) ──
+const ACTIVITY_POLL_MS = 15_000;
 
-export type AuthStoreRef = typeof import("@/stores/auth.js").useAuthStore | null;
-export type NotifStoreRef = typeof import("@/stores/notifications.js").useNotifStore | null;
-export type DMStoreRef = typeof import("@/stores/dm/store.js").useDMStore | null;
-
-let authStoreRef: AuthStoreRef = null;
-import("@/stores/auth.js").then((m) => { authStoreRef = m.useAuthStore; });
-
-let notifStoreRef: NotifStoreRef = null;
-import("@/stores/notifications.js").then((m) => { notifStoreRef = m.useNotifStore; });
-
-let dmStoreRef: DMStoreRef = null;
-import("@/stores/dm/store.js").then((m) => { dmStoreRef = m.useDMStore; });
-
-// ── Shared helpers (exported for domain modules) ──
-
-export type IsChannelOrCategoryMutedFn = typeof isChannelOrCategoryMuted;
-export type IsMentionMutedFn = typeof isMentionMuted;
-
-/** Check whether a channel (or its parent category) is muted. */
-function isChannelOrCategoryMuted(
-  channelId: string,
-  parentId: string | undefined,
-  notif: { isChannelMuted: (id: string) => boolean; isCategoryMuted: (id: string) => boolean } | null,
-): boolean {
-  if (!notif) return false;
-  if (notif.isChannelMuted(channelId)) return true;
-  if (parentId && notif.isCategoryMuted(parentId)) return true;
-  return false;
-}
-
-/** Check whether @mention notifications are muted for a channel (or its parent category). */
-function isMentionMuted(
-  channelId: string,
-  parentId: string | undefined,
-  notif: { isChannelMentionMuted: (id: string) => boolean; isCategoryMentionMuted: (id: string) => boolean } | null,
-): boolean {
-  if (!notif) return false;
-  return notif.isChannelMentionMuted(channelId) ||
-    (!!parentId && notif.isCategoryMentionMuted(parentId));
-}
-
-// ── Activity polling state ──
-
-let activityPollInterval: ReturnType<typeof setInterval> | null = null;
+let activityPoll: ReturnType<typeof setInterval> | null = null;
 let lastActivityName: string | null = null;
 
-// ── Main setup ──
+/** Reports the game/app detected by the desktop shell as our activity, while in voice. */
+async function pollActivity() {
+  try {
+    if (!(await voiceStore()).connectedChannelId) return;
+    const { invoke } = await import("@tauri-apps/api/core");
+    const detected = await invoke<Pick<ActivityInfo, "name" | "activityType"> | null>("detect_activity");
+    const name = detected?.name ?? null;
+    if (name === lastActivityName) return;
+    lastActivityName = name;
+    gateway.send({ type: "update_activity", activity: detected && { name: detected.name, activityType: detected.activityType } });
+  } catch {
+    // Outside Tauri, or the shell couldn't inspect running processes.
+  }
+}
 
-export function setupChatEvents(useChatStore: UseBoundStore<StoreApi<ChatState>>) {
+function stopActivityPolling() {
+  if (activityPoll) clearInterval(activityPoll);
+  activityPoll = null;
+  lastActivityName = null;
+}
 
-// On WS connect/reconnect: clear stale presence, mark self online
 gateway.onConnect(() => {
-  const user = authStoreRef?.getState()?.user;
+  // Presence is re-sent by the server after (re)connect; start from just ourselves.
+  const user = useAuthStore.getState().user;
   useChatStore.setState({
     onlineUsers: new Set(user ? [user.id] : []),
-    userStatuses: user ? { [user.id]: (user.status as PresenceStatus) ?? "online" } : {},
+    userStatuses: user ? { [user.id]: user.status ?? "online" } : {},
     userActivities: {},
   });
 
-  // Re-subscribe to all text channels for unread tracking, plus the active DM
   const { channels, activeChannelId } = useChatStore.getState();
-  const activeDMChannelId = dmStoreRef?.getState()?.activeDMChannelId ?? null;
   const textChannels = channels.filter((c) => c.type === "text");
   if (textChannels.length > 0) {
-    for (const ch of textChannels) gateway.send({ type: "join_channel", channelId: ch.id });
+    for (const channel of textChannels) gateway.send({ type: "join_channel", channelId: channel.id });
   } else if (activeChannelId) {
-    // Fallback: no channels loaded yet, just rejoin the active one
     gateway.send({ type: "join_channel", channelId: activeChannelId });
   }
-  if (activeDMChannelId) gateway.send({ type: "join_dm", dmChannelId: activeDMChannelId });
 
-  // Initialize E2EE crypto
   useCryptoStore.getState().initialize().catch((e) => dbg("chat", "Crypto init failed:", e));
-
-  // Pre-fetch DM channels for instant DM switching
-  dmStoreRef?.getState().loadDMChannels();
-
-  // Initialize Spotify
   import("@/stores/spotify/store.js").then(({ useSpotifyStore }) => {
     useSpotifyStore.getState().loadAccount().catch((e) => dbg("chat", "Spotify init failed:", e));
   });
 
-  // Start activity polling (detect running games/apps via Tauri)
-  if (activityPollInterval) clearInterval(activityPollInterval);
-  lastActivityName = null;
-
-  async function pollActivity() {
-    try {
-      // Skip activity detection when not in a voice channel
-      const voiceMod = await import("@/stores/voice/store.js");
-      if (!voiceMod.useVoiceStore.getState().connectedChannelId) return;
-      const { invoke } = await import("@tauri-apps/api/core");
-      const result = await invoke<{ name: string; activityType: string } | null>("detect_activity");
-      const newName = result?.name ?? null;
-      if (newName !== lastActivityName) {
-        lastActivityName = newName;
-        gateway.send({
-          type: "update_activity",
-          activity: result ? { name: result.name, activityType: result.activityType as "playing" | "listening" } : null,
-        });
-      }
-    } catch { /* Tauri not available or command failed */ }
-  }
-
+  stopActivityPolling();
   pollActivity();
-  activityPollInterval = setInterval(pollActivity, 15_000);
+  activityPoll = setInterval(pollActivity, ACTIVITY_POLL_MS);
 });
-
-// ── Event dispatcher ──
 
 gateway.on((event) => {
-  const state = useChatStore.getState();
-
   switch (event.type) {
-    // Messages
-    case "message":
-      handleMessage(event, state, useChatStore, authStoreRef, notifStoreRef, isChannelOrCategoryMuted, isMentionMuted);
-      break;
-    case "typing":
-      handleTyping(event, useChatStore);
-      break;
-    case "message_edit":
-      handleMessageEdit(event, useChatStore);
-      break;
-    case "message_delete":
-      handleMessageDelete(event, useChatStore);
-      break;
-    case "reaction_add":
-      handleReactionAdd(event, useChatStore);
-      break;
-    case "reaction_remove":
-      handleReactionRemove(event, useChatStore);
-      break;
-    case "dm_message":
-      handleDMMessage(event, useChatStore, authStoreRef, notifStoreRef, dmStoreRef);
-      break;
+    case "message": return handleMessage(event);
+    case "typing": return handleTyping(event);
+    case "message_edit": return handleMessageEdit(event);
+    case "message_delete": return handleMessageDelete(event);
+    case "reaction_add": return handleReactionAdd(event);
+    case "reaction_remove": return handleReactionRemove(event);
 
-    // Members & presence
-    case "presence":
-      handlePresence(event, useChatStore, authStoreRef);
-      break;
-    case "activity_update":
-      handleActivityUpdate(event, useChatStore);
-      break;
-    case "member_joined":
-      handleMemberJoined(event, state, useChatStore);
-      break;
-    case "server_key_shared":
-      handleServerKeyShared(event);
-      break;
-    case "server_key_requested":
-      handleServerKeyRequested(event);
-      break;
-    case "member_left":
-      handleMemberLeft(event, state, useChatStore);
-      break;
-    case "server_updated":
-      handleServerUpdated(event, useChatStore);
-      break;
-    case "server_deleted":
-      handleServerDeleted(event, useChatStore);
-      break;
-    case "member_role_updated":
-      handleMemberRoleUpdated(event, useChatStore, authStoreRef);
-      break;
-    case "profile_update":
-      handleProfileUpdate(event, useChatStore);
-      break;
+    case "presence": return handlePresence(event);
+    case "activity_update": return handleActivityUpdate(event);
+    case "member_joined": return handleMemberJoined(event);
+    case "member_left": return handleMemberLeft(event);
+    case "member_role_updated": return handleMemberRoleUpdated(event);
+    case "profile_update": return handleProfileUpdate(event);
+    case "server_updated": return handleServerUpdated(event);
+    case "server_deleted": return handleServerDeleted(event);
+    case "server_key_shared": return handleServerKeyShared(event);
+    case "server_key_requested": return handleServerKeyRequested(event);
 
-    // Channels & rooms
-    case "channel_update":
-      handleChannelUpdate(event, useChatStore);
-      break;
-    case "room_created":
-      handleRoomCreated(event, state, useChatStore);
-      break;
-    case "room_deleted":
-      handleRoomDeleted(event, state, useChatStore);
-      break;
-    case "room_lock_toggled":
-      handleRoomLockToggled(event, useChatStore);
-      break;
+    case "channel_update": return handleChannelUpdate(event);
+    case "room_created": return handleRoomCreated(event);
+    case "room_deleted": return handleRoomDeleted(event);
+    case "room_lock_toggled": return handleRoomLockToggled(event);
 
-    // Voice / room interactions
-    case "room_knock":
-      handleRoomKnock(event, useChatStore);
-      break;
-    case "room_knock_accepted":
-      handleRoomKnockAccepted(event);
-      break;
-    case "room_invite":
-      handleRoomInvite(event, useChatStore);
-      break;
-    case "room_force_move":
-      handleRoomForceMove(event);
-      break;
-    case "soundboard_play":
-      handleSoundboardPlay(event);
-      break;
-    case "voice_join_leave":
-      handleVoiceJoinLeave(event);
-      break;
+    case "room_knock": return handleRoomKnock(event);
+    case "room_knock_accepted": return handleRoomKnockAccepted(event);
+    case "room_invite": return handleRoomInvite(event);
+    case "room_force_move": return handleRoomForceMove(event);
+    case "soundboard_play": return handleSoundboardPlay(event);
+    case "voice_join_leave": return handleVoiceJoinLeave(event);
 
-    // Server errors
-    case "error":
-      dbg("chat", `Server error: ${event.message}`);
-      break;
+    case "error": return dbg("chat", `Server error: ${event.message}`);
   }
 });
 
-// ── BroadcastChannel: publish state to popout windows ──
-
-if (!isPopout()) {
-  useChatStore.subscribe((state, prevState) => {
-    // Only broadcast when the fields popout windows care about actually changed
-    if (state.messages === prevState.messages &&
-        state.activeChannelId === prevState.activeChannelId &&
-        state.channels === prevState.channels) return;
-    const channel = state.channels.find((c) => c.id === state.activeChannelId);
-    broadcastState({
-      type: "chat-state",
-      messages: state.messages,
-      activeChannelId: state.activeChannelId,
-      channelName: channel?.name ?? null,
-    });
-  });
-
-  onCommand((cmd) => {
-    if (cmd.type === "send-message") {
-      useChatStore.getState().sendMessage(cmd.content);
-    }
-    if (cmd.type === "request-state") {
-      const state = useChatStore.getState();
-      const channel = state.channels.find((c) => c.id === state.activeChannelId);
-      broadcastState({
-        type: "chat-state",
-        messages: state.messages,
-        activeChannelId: state.activeChannelId,
-        channelName: channel?.name ?? null,
-      });
-    }
+// Popout chat windows mirror the active channel through broadcast.ts.
+function publishChatState(state: ChatState) {
+  broadcastState({
+    type: "chat-state",
+    messages: state.messages,
+    activeChannelId: state.activeChannelId,
+    channelName: state.channels.find((c) => c.id === state.activeChannelId)?.name ?? null,
   });
 }
 
-} // end setupChatEvents
+if (!isPopout()) {
+  useChatStore.subscribe((state, prev) => {
+    if (state.messages !== prev.messages || state.activeChannelId !== prev.activeChannelId || state.channels !== prev.channels) {
+      publishChatState(state);
+    }
+  });
 
-/** Clean up resources owned by setupChatEvents (call before gateway.disconnect). */
+  onCommand((cmd) => {
+    if (cmd.type === "send-message") useChatStore.getState().sendMessage(cmd.content);
+    if (cmd.type === "request-state") publishChatState(useChatStore.getState());
+  });
+}
+
+/** Stops background work started on connect; call before `gateway.disconnect()`. */
 export function teardownChatEvents() {
-  if (activityPollInterval) {
-    clearInterval(activityPollInterval);
-    activityPollInterval = null;
-  }
-  lastActivityName = null;
+  stopActivityPolling();
 }

@@ -1,112 +1,76 @@
-import type { StoreApi, UseBoundStore } from "zustand";
-import type { ChatState } from "./types.js";
+import type { WSServerEventOf } from "@/types/shared.js";
 import { API_BASE } from "@/lib/serverUrl.js";
+import { playJoinBeep, playJoinSound, playLeaveBeep, playLeaveSound } from "@/lib/sounds.js";
+import { useAuthStore } from "@/stores/auth.js";
+import { useChatStore } from "./store.js";
+import { voiceStore } from "./voice.js";
 
-// Lazy ref to auth store (avoids circular import)
-let _authStore: { getState: () => { user?: { id: string } | null } } | null = null;
-import("@/stores/auth.js").then((m) => { _authStore = m.useAuthStore; });
+const TOAST_TTL_MS = 15_000;
+/** Lets the join/leave beep finish before a custom intro/exit sound starts. */
+const CUSTOM_SOUND_DELAY_MS = 180;
 
-// ── Voice / room interaction event handlers ──
+export function handleRoomKnock({ channelId, userId, username }: WSServerEventOf<"room_knock">) {
+  const timestamp = Date.now();
+  useChatStore.setState((s) => ({ roomKnocks: [...s.roomKnocks, { channelId, userId, username, timestamp }] }));
+  setTimeout(() => useChatStore.getState().dismissKnock(timestamp), TOAST_TTL_MS);
+}
 
-export function handleRoomKnock(
-  event: any,
-  useChatStore: UseBoundStore<StoreApi<ChatState>>,
-) {
+export function handleRoomInvite({ channelId, channelName, inviterUsername, serverId }: WSServerEventOf<"room_invite">) {
   const timestamp = Date.now();
   useChatStore.setState((s) => ({
-    roomKnocks: [...s.roomKnocks, { channelId: event.channelId, userId: event.userId, username: event.username, timestamp }],
+    roomInvites: [...s.roomInvites, { channelId, channelName, inviterUsername, serverId, timestamp }],
   }));
-  // Auto-dismiss after 15s
-  setTimeout(() => {
-    useChatStore.getState().dismissKnock(timestamp);
-  }, 15000);
+  setTimeout(() => useChatStore.getState().dismissRoomInvite(timestamp), TOAST_TTL_MS);
 }
 
-export function handleRoomKnockAccepted(event: any) {
-  // Auto-join the room
-  import("@/stores/voice/store.js").then((mod) => {
-    mod.useVoiceStore.getState().joinVoiceChannel(event.channelId);
-  });
+export function handleRoomKnockAccepted({ channelId }: WSServerEventOf<"room_knock_accepted">) {
+  voiceStore().then((voice) => voice.joinVoiceChannel(channelId));
 }
 
-export function handleRoomInvite(
-  event: any,
-  useChatStore: UseBoundStore<StoreApi<ChatState>>,
-) {
-  const timestamp = Date.now();
-  useChatStore.setState((s) => ({
-    roomInvites: [...s.roomInvites, { channelId: event.channelId, channelName: event.channelName, inviterUsername: event.inviterUsername, serverId: event.serverId, timestamp }],
-  }));
-  // Auto-dismiss after 15s
-  setTimeout(() => {
-    useChatStore.getState().dismissRoomInvite(timestamp);
-  }, 15000);
+export function handleRoomForceMove({ targetChannelId }: WSServerEventOf<"room_force_move">) {
+  voiceStore().then((voice) => voice.joinVoiceChannel(targetChannelId));
 }
 
-export function handleRoomForceMove(event: any) {
-  import("@/stores/voice/store.js").then((mod) => {
-    mod.useVoiceStore.getState().joinVoiceChannel(event.targetChannelId);
-  });
-}
-
-export function handleSoundboardPlay(event: any) {
-  import("@/stores/voice/store.js").then((mod) => {
-    const store = mod.useVoiceStore.getState();
-    if (store.connectedChannelId !== event.channelId) return;
-    store.stopLobbyMusicAction();
-    const audioUrl = `${API_BASE}/files/${event.audioAttachmentId}/${event.audioFilename}`;
+export function handleSoundboardPlay(event: WSServerEventOf<"soundboard_play">) {
+  voiceStore().then((voice) => {
+    if (voice.connectedChannelId !== event.channelId) return;
+    voice.stopLobbyMusicAction();
     const masterVolume = parseFloat(localStorage.getItem("soundboard-master-volume") ?? "1");
-    const audio = new Audio(audioUrl);
+    const audio = new Audio(`${API_BASE}/files/${event.audioAttachmentId}/${event.audioFilename}`);
     audio.volume = Math.min(1, event.volume * masterVolume);
     audio.play().catch(() => {});
   });
 }
 
-export function handleVoiceJoinLeave(event: { channelId: string; userId: string; username: string; action: "join" | "leave"; soundUrl?: string }) {
-  import("@/stores/voice/store.js").then((mod) => {
-    const store = mod.useVoiceStore.getState();
-    // Only play sounds if we're in the same voice channel
-    if (store.connectedChannelId !== event.channelId) return;
-    // Don't play sounds for ourselves — local sounds in connection.ts handle the self case.
-    // Use both auth store user ID and LiveKit local participant identity for robustness.
-    const myId = _authStore?.getState()?.user?.id;
-    const localIdentity = store.room?.localParticipant?.identity;
-    if (myId && event.userId === myId) return;
-    if (localIdentity && event.userId === localIdentity) return;
-    // Respect deafen state
-    if (store.isDeafened) return;
+export function handleVoiceJoinLeave({ channelId, userId, action, soundUrl }: WSServerEventOf<"voice_join_leave">) {
+  voiceStore().then((voice) => {
+    if (voice.connectedChannelId !== channelId || voice.isDeafened) return;
+    // Our own join/leave sounds are played locally by the voice connection.
+    if (userId === useAuthStore.getState().user?.id || userId === voice.room?.localParticipant?.identity) return;
 
-    if (event.soundUrl) {
-      // Play beep/boop indicator first, then the custom sound after a short gap
-      // to avoid simultaneous playback causing audio artifacts
-      import("@/lib/sounds.js").then((sounds) => {
-        if (event.action === "join") sounds.playJoinBeep();
-        else sounds.playLeaveBeep();
-      });
-      // Delay custom sound so the beep finishes cleanly before it starts
-      setTimeout(() => {
-        const audioUrl = `${API_BASE}${event.soundUrl}`;
-        fetch(audioUrl)
-          .then((res) => {
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            return res.blob();
-          })
-          .then((blob) => {
-            const blobUrl = URL.createObjectURL(blob);
-            const audio = new Audio(blobUrl);
-            audio.volume = 0.5;
-            audio.onended = () => URL.revokeObjectURL(blobUrl);
-            audio.onerror = () => URL.revokeObjectURL(blobUrl);
-            return audio.play();
-          })
-          .catch(() => {});
-      }, 180);
-    } else {
-      // Fall back to procedural sounds for other users
-      import("@/lib/sounds.js").then((sounds) => {
-        if (event.action === "join") sounds.playJoinSound();
-        else sounds.playLeaveSound();
-      });
+    if (!soundUrl) {
+      if (action === "join") playJoinSound();
+      else playLeaveSound();
+      return;
     }
+    if (action === "join") playJoinBeep();
+    else playLeaveBeep();
+    setTimeout(() => playRemoteSound(`${API_BASE}${soundUrl}`), CUSTOM_SOUND_DELAY_MS);
   });
+}
+
+async function playRemoteSound(url: string) {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blobUrl = URL.createObjectURL(await res.blob());
+    const revoke = () => URL.revokeObjectURL(blobUrl);
+    const audio = new Audio(blobUrl);
+    audio.volume = 0.5;
+    audio.onended = revoke;
+    audio.onerror = revoke;
+    await audio.play();
+  } catch {
+    // A missing or unplayable custom sound just stays silent.
+  }
 }
