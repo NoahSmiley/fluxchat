@@ -97,7 +97,8 @@ fn default_source() -> String {
     "spotify".to_string()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+/// A cached link preview.
+#[derive(sqlx::FromRow)]
 pub struct LinkPreview {
     pub url: String,
     pub title: Option<String>,
