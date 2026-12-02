@@ -1,4 +1,24 @@
+import { useState } from "react";
 import { useAuthStore } from "@/stores/auth.js";
+
+/** Dev builds only: sign in without Athion against a server started with a `test-` secret. */
+function LocalSignIn() {
+  const localSignIn = useAuthStore((s) => s.localSignIn);
+  const [username, setUsername] = useState("");
+  const name = username.trim();
+  return (
+    <form
+      className="auth-local"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (name) void localSignIn(name);
+      }}
+    >
+      <input type="text" placeholder="Username" value={username} onChange={(e) => setUsername(e.target.value)} />
+      <button type="submit" className="auth-btn-cancel" disabled={!name}>Sign in locally (dev)</button>
+    </form>
+  );
+}
 
 export function LoginPage() {
   const { error, ssoPolling, startSSO, cancelSSO } = useAuthStore();
@@ -23,6 +43,7 @@ export function LoginPage() {
         ) : (
           <button className="auth-btn-sign-in" onClick={startSSO}>Sign in with Athion</button>
         )}
+        {import.meta.env.DEV && !ssoPolling && <LocalSignIn />}
       </div>
     </div>
   );

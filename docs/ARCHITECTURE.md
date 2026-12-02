@@ -48,7 +48,8 @@ Sign-in is single sign-on through Athion (`ATHION_URL`); Flux has no passwords.
 Flux does not restrict who may join: anyone Athion lets through gets an account in the community.
 
 `POST /api/auth/test-signup` creates a user and session without Athion. It only answers when
-`BETTER_AUTH_SECRET` contains `test` or `e2e`; the Playwright suite and local development rely on it.
+`BETTER_AUTH_SECRET` starts with `test-` or `e2e-`; the Playwright suite, local development and the
+dev-only "Sign in locally" field on the login screen rely on it.
 
 ## Web client (`src/`)
 

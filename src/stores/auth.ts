@@ -16,6 +16,7 @@ interface AuthState {
   initialize: () => Promise<void>;
   startSSO: () => Promise<void>;
   cancelSSO: () => void;
+  localSignIn: (username: string) => Promise<void>;
   logout: () => Promise<void>;
   updateProfile: (update: ProfileUpdate) => Promise<void>;
 }
@@ -79,6 +80,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   cancelSSO: () => set({ ssoPolling: false, ssoCode: null, error: null }),
+
+  localSignIn: async (username) => {
+    set({ error: null });
+    try {
+      await api.localSignIn(username);
+      set({ user: await api.getSession() });
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : "Local sign-in failed" });
+    }
+  },
 
   logout: async () => {
     try {

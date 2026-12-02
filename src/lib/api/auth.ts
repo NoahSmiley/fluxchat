@@ -22,6 +22,20 @@ export async function ssoPoll(code: string) {
   return result;
 }
 
+/**
+ * Development only: signs in through the server's test-signup route, which exists only when the
+ * server runs with a `test-` or `e2e-` auth secret. The UI that calls this is compiled out of
+ * release builds.
+ */
+export async function localSignIn(username: string) {
+  const result = await post<{ user: SessionUser; token: string }>("/auth/test-signup", {
+    email: `${username.toLowerCase()}@flux.local`,
+    username,
+  });
+  setStoredToken(result.token);
+  return result.user;
+}
+
 export async function signOut() {
   try {
     await post("/auth/sign-out");

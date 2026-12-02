@@ -30,6 +30,9 @@
   transition: background 0.15s, color 0.15s;
 }
 .auth-btn-cancel:hover { background: var(--bg-tertiary); color: var(--text-primary); }
+.auth-btn-cancel:disabled { opacity: 0.5; cursor: default; }
+
+.auth-local { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; }
 
 /* ── Form Fields ── */
 .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }

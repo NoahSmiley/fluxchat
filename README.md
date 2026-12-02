@@ -56,8 +56,9 @@ The sign-in button starts the Athion SSO flow (`ATHION_URL`, https://www.athion.
 browser opens Athion, and the app finishes signing in once you approve there. The first account to sign
 in becomes the owner of the community; everyone after joins it.
 
-Without access to Athion, give `BETTER_AUTH_SECRET` a value containing `test`, restart the server, and
-create a session directly:
+Without access to Athion, give `BETTER_AUTH_SECRET` a value starting with `test-` (or `e2e-`) and restart
+the server. Development builds (`npm run tauri dev`, `npm run dev`) then show a "Sign in locally" field on
+the login screen. Or create a session directly:
 
 ```sh
 curl -s localhost:3001/api/auth/test-signup -H 'content-type: application/json' \
