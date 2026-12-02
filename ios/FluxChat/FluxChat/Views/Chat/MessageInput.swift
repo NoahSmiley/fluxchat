@@ -1,10 +1,12 @@
 import OSLog
 import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The composer under the message list: a growing text field, an attachment picker whose files
 /// upload as soon as they are chosen, and an edit mode for changing one of your messages.
-/// Typing start/stop is sent as the field gains and loses text.
+/// Typing is announced like the web client does: refreshed while text changes, stopped after
+/// three idle seconds, on send, or when the field empties.
 struct MessageInput: View {
     @Environment(ChatState.self) private var chatState
 
@@ -17,7 +19,8 @@ struct MessageInput: View {
     let onCancelEdit: () -> Void
 
     @State private var text = ""
-    @State private var isTyping = false
+    @State private var lastTypingStart: Date?
+    @State private var typingIdleTimer: Task<Void, Never>?
     @FocusState private var isFocused: Bool
     @State private var attachments: [PendingAttachment] = []
     @State private var showAttachmentOptions = false
@@ -107,6 +110,7 @@ struct MessageInput: View {
             Button("Choose File") { showFilePicker = true }
             Button("Cancel", role: .cancel) {}
         }
+        .onDisappear(perform: stopTyping)
     }
 
     // MARK: - Subviews
@@ -220,48 +224,68 @@ struct MessageInput: View {
     }
 
     private var canSend: Bool {
-        let uploadsFinished = !attachments.isEmpty && attachments.allSatisfy { !$0.isUploading && !$0.uploadFailed }
-        return !trimmedText.isEmpty || uploadsFinished
+        if editingMessage != nil {
+            return !trimmedText.isEmpty
+        }
+        // Sending mid-upload would silently drop the files that had not finished.
+        guard !attachments.contains(where: \.isUploading) else { return false }
+        let attachmentsReady = !attachments.isEmpty && attachments.allSatisfy { $0.uploadedId != nil }
+        return !trimmedText.isEmpty || attachmentsReady
     }
 
     private func send() {
-        let message = trimmedText
+        guard canSend else { return }
         if editingMessage != nil {
-            guard !message.isEmpty else { return }
-            onSubmitEdit(message)
+            onSubmitEdit(trimmedText)
         } else {
-            let uploadedIds = attachments.compactMap(\.uploadedId)
-            guard !message.isEmpty || !uploadedIds.isEmpty else { return }
-            onSend(message, uploadedIds)
+            onSend(trimmedText, attachments.compactMap(\.uploadedId))
             attachments = []
         }
         text = ""
         stopTyping()
     }
 
+    /// Receivers drop a typing user after a few seconds without a fresh event, so typing_start
+    /// is repeated every 2 seconds while the text keeps changing.
     private func textChanged(_ value: String) {
-        let hasContent = !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if hasContent && !isTyping {
-            isTyping = true
+        guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            stopTyping()
+            return
+        }
+        if lastTypingStart.map({ Date().timeIntervalSince($0) >= 2 }) ?? true {
             chatState.startTyping(channelId: channelId)
-        } else if !hasContent {
+            lastTypingStart = Date()
+        }
+        typingIdleTimer?.cancel()
+        typingIdleTimer = Task {
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
             stopTyping()
         }
     }
 
     private func stopTyping() {
-        guard isTyping else { return }
-        isTyping = false
+        typingIdleTimer?.cancel()
+        typingIdleTimer = nil
+        guard lastTypingStart != nil else { return }
+        lastTypingStart = nil
         chatState.stopTyping(channelId: channelId)
     }
 
     // MARK: - Attachments
 
+    /// HEIC, the camera's default, is re-encoded as JPEG: desktop clients cannot display it.
     private func stagePhotos(_ items: [PhotosPickerItem]) async {
         for item in items {
-            guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
-            let contentType = item.supportedContentTypes.first?.preferredMIMEType ?? "image/jpeg"
-            await stage(data, filename: "photo_\(Date().timeIntervalSince1970).jpg", contentType: contentType)
+            guard var data = try? await item.loadTransferable(type: Data.self) else { continue }
+            var type = item.supportedContentTypes.first ?? .jpeg
+            if type.conforms(to: .heic) || type.conforms(to: .heif),
+               let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.9) {
+                data = jpeg
+                type = .jpeg
+            }
+            let filename = "photo_\(Date().timeIntervalSince1970).\(type.preferredFilenameExtension ?? "jpg")"
+            await stage(data, filename: filename, contentType: type.preferredMIMEType ?? "image/jpeg")
         }
     }
 
@@ -272,7 +296,8 @@ struct MessageInput: View {
             let data = try? Data(contentsOf: url)
             url.stopAccessingSecurityScopedResource()
             guard let data else { continue }
-            await stage(data, filename: url.lastPathComponent, contentType: mimeType(for: url.pathExtension))
+            let contentType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+            await stage(data, filename: url.lastPathComponent, contentType: contentType)
         }
     }
 
@@ -302,21 +327,6 @@ struct MessageInput: View {
     private func updateAttachment(_ id: UUID, _ change: (inout PendingAttachment) -> Void) {
         guard let index = attachments.firstIndex(where: { $0.id == id }) else { return }
         change(&attachments[index])
-    }
-
-    private func mimeType(for pathExtension: String) -> String {
-        switch pathExtension.lowercased() {
-        case "jpg", "jpeg": "image/jpeg"
-        case "png": "image/png"
-        case "gif": "image/gif"
-        case "webp": "image/webp"
-        case "mp4": "video/mp4"
-        case "mov": "video/quicktime"
-        case "pdf": "application/pdf"
-        case "zip": "application/zip"
-        case "txt": "text/plain"
-        default: "application/octet-stream"
-        }
     }
 }
 
