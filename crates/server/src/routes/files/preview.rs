@@ -1,10 +1,11 @@
 use axum::{
     extract::{Query, State},
-    http::header::USER_AGENT,
+    http::header::{LOCATION, USER_AGENT},
     Json,
 };
 use regex_lite::{Captures, Regex};
 use serde::{Deserialize, Serialize};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -17,6 +18,7 @@ const CACHE_HOURS: i64 = 24;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
 /// Only the start of a page is read; the metadata lives in `<head>`.
 const MAX_PAGE_BYTES: usize = 512 * 1024;
+const MAX_REDIRECTS: usize = 5;
 
 static OG_PROPERTY_FIRST: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"<meta[^>]*property\s*=\s*["']og:(\w+)["'][^>]*content\s*=\s*["']([^"']*)["']"#)
@@ -87,7 +89,7 @@ pub async fn link_preview(
 
     let metadata = match youtube_oembed(&state.http, &url).await {
         Some(metadata) => metadata,
-        None => scrape(&state.http, &url).await.unwrap_or_default(),
+        None => scrape(&url).await.unwrap_or_default(),
     };
 
     if !metadata.is_empty() {
@@ -152,15 +154,10 @@ async fn youtube_oembed(http: &reqwest::Client, url: &str) -> Option<Metadata> {
     })
 }
 
-/// Open Graph metadata from the start of the page. `None` if the page could not be fetched.
-async fn scrape(http: &reqwest::Client, url: &str) -> Option<Metadata> {
-    let mut response = http
-        .get(url)
-        .header(USER_AGENT, "Mozilla/5.0 (compatible; FluxBot/1.0)")
-        .timeout(FETCH_TIMEOUT)
-        .send()
-        .await
-        .ok()?;
+/// Open Graph metadata from the start of the page. `None` if the page could not
+/// be fetched, or lives on a private network.
+async fn scrape(url: &str) -> Option<Metadata> {
+    let mut response = fetch_public(url).await?;
 
     let mut page = Vec::new();
     while page.len() < MAX_PAGE_BYTES {
@@ -177,6 +174,100 @@ async fn scrape(http: &reqwest::Client, url: &str) -> Option<Metadata> {
         description: og_tag(&html, "description"),
         image: og_tag(&html, "image"),
     })
+}
+
+/// GETs a URL only if it and every redirect it leads to resolve to public
+/// addresses, so link previews can't be used to reach the server's own network.
+/// Each request is pinned to the address that was checked, which closes the
+/// window for DNS rebinding between the check and the connection.
+async fn fetch_public(url: &str) -> Option<reqwest::Response> {
+    let mut url = url::Url::parse(url).ok()?;
+    for _ in 0..=MAX_REDIRECTS {
+        let addr = public_address(&url).await?;
+        let mut client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(FETCH_TIMEOUT);
+        if let Some(url::Host::Domain(domain)) = url.host() {
+            client = client.resolve(domain, addr);
+        }
+        let response = client
+            .build()
+            .ok()?
+            .get(url.clone())
+            .header(USER_AGENT, "Mozilla/5.0 (compatible; FluxBot/1.0)")
+            .send()
+            .await
+            .ok()?;
+        if !response.status().is_redirection() {
+            return Some(response);
+        }
+        let location = response.headers().get(LOCATION)?.to_str().ok()?;
+        url = url.join(location).ok()?;
+    }
+    None
+}
+
+/// The address to connect to, if the URL is http(s) and every address its host
+/// resolves to is public.
+async fn public_address(url: &url::Url) -> Option<SocketAddr> {
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    let port = url.port_or_known_default()?;
+    let addrs: Vec<SocketAddr> = match url.host()? {
+        url::Host::Ipv4(ip) => vec![SocketAddr::new(ip.into(), port)],
+        url::Host::Ipv6(ip) => vec![SocketAddr::new(ip.into(), port)],
+        url::Host::Domain(domain) => tokio::net::lookup_host((domain, port))
+            .await
+            .ok()?
+            .collect(),
+    };
+    if addrs.is_empty() || !addrs.iter().all(|addr| is_public(addr.ip())) {
+        return None;
+    }
+    addrs.first().copied()
+}
+
+/// False for loopback, private, link-local, shared, documentation, multicast and
+/// other special-purpose ranges, including IPv4 addresses embedded in IPv6.
+fn is_public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => is_public_v4(ip),
+        IpAddr::V6(ip) => is_public_v6(ip),
+    }
+}
+
+fn is_public_v4(ip: Ipv4Addr) -> bool {
+    let [a, b, c, _] = ip.octets();
+    !(ip.is_unspecified()
+        || ip.is_loopback()
+        || ip.is_private()
+        || ip.is_link_local()
+        || ip.is_broadcast()
+        || ip.is_documentation()
+        || ip.is_multicast()
+        || a == 0
+        || a >= 240
+        || (a == 100 && (64..128).contains(&b)) // shared address space (CGNAT)
+        || (a == 192 && b == 0 && c == 0) // IETF protocol assignments
+        || (a == 198 && (b == 18 || b == 19))) // benchmarking
+}
+
+fn is_public_v6(ip: Ipv6Addr) -> bool {
+    if let Some(v4) = ip.to_ipv4_mapped() {
+        return is_public_v4(v4);
+    }
+    let s = ip.segments();
+    !(ip.is_unspecified()
+        || ip.is_loopback()
+        || ip.is_multicast()
+        || (s[0] & 0xfe00) == 0xfc00 // unique local
+        || (s[0] & 0xffc0) == 0xfe80 // link local
+        || (s[0] == 0x2001 && s[1] == 0x0db8) // documentation
+        || (s[0] == 0x2001 && s[1] == 0) // Teredo
+        || s[0] == 0x2002 // 6to4
+        || (s[0] == 0x0064 && s[1] == 0xff9b) // NAT64
+        || (s[0] == 0x0100 && s[1..4] == [0, 0, 0])) // discard
 }
 
 /// The first `<meta property="og:{name}" content="...">`, with attributes in either order.
@@ -212,6 +303,58 @@ fn html_decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_and_special_addresses_are_not_public() {
+        for ip in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.0.43",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "255.255.255.255",
+            "224.0.0.1",
+            "198.18.0.1",
+            "::1",
+            "::",
+            "fe80::1",
+            "fd00::1",
+            "::ffff:192.168.0.1",
+            "64:ff9b::a00:1",
+            "2002:c0a8:1::1",
+        ] {
+            assert!(!is_public(ip.parse().unwrap()), "{ip} should not be public");
+        }
+        for ip in [
+            "1.1.1.1",
+            "76.181.193.138",
+            "2606:4700:4700::1111",
+            "::ffff:8.8.8.8",
+        ] {
+            assert!(is_public(ip.parse().unwrap()), "{ip} should be public");
+        }
+    }
+
+    #[tokio::test]
+    async fn refuses_urls_on_private_networks() {
+        for url in [
+            "http://127.0.0.1:3001/api/health",
+            "http://localhost/",
+            "http://[::1]/",
+            "http://192.168.0.1/",
+            "http://169.254.169.254/latest/meta-data/",
+            "file:///etc/passwd",
+            "ftp://example.com/",
+        ] {
+            let parsed = url::Url::parse(url).unwrap();
+            assert!(
+                public_address(&parsed).await.is_none(),
+                "{url} should be refused"
+            );
+        }
+    }
 
     #[test]
     fn reads_open_graph_tags_in_either_attribute_order() {
