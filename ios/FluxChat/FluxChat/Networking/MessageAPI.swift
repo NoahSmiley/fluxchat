@@ -1,7 +1,6 @@
 import Foundation
 
 struct LinkPreview: Decodable {
-    let url: String
     let title: String?
     let description: String?
     let image: String?
