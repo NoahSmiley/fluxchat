@@ -52,31 +52,14 @@ pub struct VoiceTokenRequest {
     pub viewer: Option<bool>,
 }
 
-/// Deserializer that keeps JSON null as Some(Value::Null) instead of None.
-fn nullable_value<'de, D>(deserializer: D) -> Result<Option<serde_json::Value>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Ok(Some(serde_json::Value::deserialize(deserializer)?))
-}
+/// SQL selecting `intro_sound_url` and `exit_sound_url`, the paths clients fetch
+/// a user's voice join/leave sounds from, for the user aliased `u`. Needs
+/// [`SOUND_URL_JOINS`] in the FROM clause.
+pub const SOUND_URL_COLUMNS: &str = "'/files/' || intro_sound.id || '/' || intro_sound.filename AS intro_sound_url, \
+     '/files/' || exit_sound.id || '/' || exit_sound.filename AS exit_sound_url";
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateUserRequest {
-    pub username: Option<String>,
-    #[serde(default, deserialize_with = "nullable_value")]
-    pub image: Option<serde_json::Value>,
-    pub ring_style: Option<String>,
-    pub ring_spin: Option<bool>,
-    #[serde(default, deserialize_with = "nullable_value")]
-    pub steam_id: Option<serde_json::Value>,
-    #[serde(default, deserialize_with = "nullable_value")]
-    pub intro_sound_attachment_id: Option<serde_json::Value>,
-    #[serde(default, deserialize_with = "nullable_value")]
-    pub exit_sound_attachment_id: Option<serde_json::Value>,
-    #[serde(default, deserialize_with = "nullable_value")]
-    pub banner_css: Option<serde_json::Value>,
-}
+pub const SOUND_URL_JOINS: &str = "LEFT JOIN attachments intro_sound ON intro_sound.id = u.intro_sound_attachment_id \
+     LEFT JOIN attachments exit_sound ON exit_sound.id = u.exit_sound_attachment_id";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

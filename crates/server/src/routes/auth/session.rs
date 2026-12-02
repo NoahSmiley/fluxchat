@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use crate::auth;
 use crate::error::AppResult;
+use crate::models::{SOUND_URL_COLUMNS, SOUND_URL_JOINS};
 use crate::AppState;
 
 /// POST /api/auth/sign-out
@@ -52,17 +53,14 @@ pub async fn get_session(
         return Ok(Json(None));
     };
 
-    let user = sqlx::query_as::<_, SessionUser>(
+    let user = sqlx::query_as::<_, SessionUser>(&format!(
         r#"SELECT u.id, u.email, u.username, u.image, u.ring_style, u.ring_spin, u.status,
-                  '/files/' || intro_sound.id || '/' || intro_sound.filename AS intro_sound_url,
-                  '/files/' || exit_sound.id || '/' || exit_sound.filename AS exit_sound_url,
-                  s.expiresAt AS expires_at
+                  {SOUND_URL_COLUMNS}, s.expiresAt AS expires_at
            FROM "session" s
            JOIN "user" u ON u.id = s.userId
-           LEFT JOIN attachments intro_sound ON intro_sound.id = u.intro_sound_attachment_id
-           LEFT JOIN attachments exit_sound ON exit_sound.id = u.exit_sound_attachment_id
-           WHERE s.token = ?"#,
-    )
+           {SOUND_URL_JOINS}
+           WHERE s.token = ?"#
+    ))
     .bind(token)
     .fetch_optional(&state.db)
     .await?

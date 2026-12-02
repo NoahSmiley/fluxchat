@@ -202,3 +202,62 @@ async fn update_no_fields_returns_400() {
     let body: serde_json::Value = res.json();
     assert_eq!(body["error"], "No fields to update");
 }
+
+#[tokio::test]
+async fn rejected_update_changes_nothing() {
+    let (server, pool) = setup().await;
+    let (_, token) = common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+
+    let (h, v) = auth_header(&token);
+    let res = server
+        .patch("/api/users/me")
+        .add_header(h, v)
+        .json(&json!({ "username": "renamed", "ringStyle": "garbage" }))
+        .await;
+    res.assert_status(StatusCode::BAD_REQUEST);
+
+    let (h, v) = auth_header(&token);
+    let me: serde_json::Value = server.get("/api/users/me").add_header(h, v).await.json();
+    assert_eq!(me["username"], "alice");
+}
+
+#[tokio::test]
+async fn update_sound_and_steam_fields() {
+    let (server, pool) = setup().await;
+    let (user_id, token) = common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let (other_id, _) = common::create_test_user(&pool, "bob@test.com", "bob", "pass123").await;
+    let mine = common::create_test_attachment(&pool, &user_id, "hi.mp3", "audio/mpeg").await;
+    let theirs = common::create_test_attachment(&pool, &other_id, "yo.mp3", "audio/mpeg").await;
+
+    let (h, v) = auth_header(&token);
+    let res = server
+        .patch("/api/users/me")
+        .add_header(h, v)
+        .json(&json!({ "introSoundAttachmentId": mine, "steamId": "  7656  " }))
+        .await;
+    res.assert_status_ok();
+    let body: serde_json::Value = res.json();
+    assert_eq!(body["introSoundUrl"], format!("/files/{mine}/hi.mp3"));
+    assert!(body["exitSoundUrl"].is_null());
+    assert_eq!(body["steamId"], "7656");
+
+    let (h, v) = auth_header(&token);
+    let res = server
+        .patch("/api/users/me")
+        .add_header(h, v)
+        .json(&json!({ "exitSoundAttachmentId": theirs }))
+        .await;
+    res.assert_status(StatusCode::BAD_REQUEST);
+    assert_eq!(res.json::<serde_json::Value>()["error"], "Invalid attachment");
+
+    let (h, v) = auth_header(&token);
+    let res = server
+        .patch("/api/users/me")
+        .add_header(h, v)
+        .json(&json!({ "introSoundAttachmentId": null, "steamId": null }))
+        .await;
+    res.assert_status_ok();
+    let body: serde_json::Value = res.json();
+    assert!(body["introSoundUrl"].is_null());
+    assert!(body["steamId"].is_null());
+}
