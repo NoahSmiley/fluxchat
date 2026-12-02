@@ -217,14 +217,34 @@ struct SettingsView: View {
         }
 
         do {
-            guard let data = try await item.loadTransferable(type: Data.self) else {
+            guard let data = try await item.loadTransferable(type: Data.self),
+                  let image = UIImage(data: data),
+                  let jpeg = Self.avatarJPEG(from: image) else {
                 profileError = "Could not load image"
                 return
             }
-            let dataURL = "data:image/jpeg;base64,\(data.base64EncodedString())"
+            let dataURL = "data:image/jpeg;base64,\(jpeg.base64EncodedString())"
             authState.user = try await UserAPI.updateProfile(image: dataURL)
         } catch {
             profileError = error.localizedDescription
         }
+    }
+
+    /// A 256px center square, the size the web client's avatar crop produces. Uploading the
+    /// photo itself sent multi-megabyte, often HEIC, data labeled image/jpeg: the server rejects
+    /// images over 5 MB and desktop clients cannot display HEIC.
+    private static func avatarJPEG(from image: UIImage) -> Data? {
+        let side: CGFloat = 256
+        let scale = side / min(image.size.width, image.size.height)
+        let drawn = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let square = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
+            image.draw(in: CGRect(
+                origin: CGPoint(x: (side - drawn.width) / 2, y: (side - drawn.height) / 2),
+                size: drawn
+            ))
+        }
+        return square.jpegData(compressionQuality: 0.85)
     }
 }
