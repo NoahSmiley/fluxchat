@@ -1,13 +1,13 @@
 # Flux architecture
 
 ```
- Desktop app (Tauri webview) ─┐
-   └ web client, React        │   REST  /api/*           ┌──────────────┐   SQLite (flux.db)
- Browser (development, e2e) ──┼─────────────────────────▶│ flux-server  │── uploads/ on disk
-                              │   WebSocket /gateway     │ Axum, Tokio  │── Athion (SSO)
- iOS app (SwiftUI) ───────────┘                          └──────┬───────┘── Spotify API, yt-dlp
+ Desktop app ─────────────────┐
+   ├ webview: web client      │   REST  /api/*           ┌──────────────┐   SQLite (flux.db)
+   └ native voice engine      │                          │ flux-server  │── uploads/ on disk
+ Browser (development, e2e) ──┼─────────────────────────▶│ Axum, Tokio  │── Athion (SSO)
+ iOS app (SwiftUI) ───────────┘   WebSocket /gateway     └──────┬───────┘── Spotify API, yt-dlp
         │                                                       │ signs access tokens
-        └──────── WebRTC: voice and screen share ───────▶ LiveKit SFU (self-hosted and/or Cloud)
+        └──────── WebRTC: voice and screen share ───────▶ LiveKit SFU (self-hosted)
 ```
 
 One `flux-server` process serves one community. Clients use REST for request/response work (sign-in,
@@ -78,7 +78,8 @@ process (relaunch) and notification plugins, plus these commands:
 | `get_system_idle_ms` | Time since the last input anywhere on the system (`GetLastInputInfo` on Windows, CoreGraphics on macOS); drives automatic idle status |
 | `detect_activity` | Matches running processes against known games and Spotify; the client polls it every 15 seconds while in a voice room and publishes the result as the user's activity |
 | `start_oauth_listener` | Receives the Spotify OAuth redirect on `127.0.0.1:29170` and forwards it to the server's callback |
-| `start_global_key_listen`, `stop_global_key_listen` | Windows only: low-level keyboard/mouse hook for push-to-talk and push-to-mute while Flux is unfocused, reported as `global-key-down` / `global-key-up` |
+| `start_global_key_listen`, `stop_global_key_listen` | Windows only: low-level keyboard/mouse hook for push-to-talk and push-to-mute while Flux is unfocused; each press mutes or unmutes the native voice engine directly, then is reported as `global-key-down` / `global-key-up` |
+| `voice_*` | The native voice engine (next section): `voice_join`, `voice_leave`, `voice_set_muted`, `voice_set_deafened`, `voice_set_participant_volume`, `voice_set_bitrate`, `voice_configure` (devices, noise model, echo cancellation, gain control, gating, volumes), `voice_devices`, `voice_models`, `voice_mic_test`, `voice_stats`, `voice_receive_stats`; everything it reports arrives as `voice-event` events |
 
 `capabilities/default.json` grants the main and popout windows only what the client uses: window
 controls, zoom, opening URLs, relaunching and notifications. The webview sends
@@ -87,6 +88,59 @@ controls, zoom, opening URLs, relaunching and notifications. The webview sends
 Windows the shell registers its AppUserModelID so toast notifications are attributed to Flux. On macOS,
 `Info.plist` adds the microphone and camera usage strings and allows plain-HTTP loads, which release
 builds need while the server URL is `http://`.
+
+## Native voice engine (`crates/flux-voice`, `crates/flux-audio`)
+
+The desktop app splits voice the way Discord does: the UI stays in the webview, voice runs in a native
+engine in the Tauri process, and the webview never captures, publishes or plays voice. The engine is
+`crates/flux-voice` (device audio, mixing, the LiveKit transport) on top of `crates/flux-audio` (the
+capture chain). Everything runs locally; nothing but the LiveKit server is contacted at runtime.
+
+```
+mic ─► device callback ─► ring ─► capture thread: resample to 48 kHz ─► flux-audio
+       (80 Hz high-pass + AEC3, noise model, AGC2, limiter, speech detector)
+       ─► NativeAudioSource (libwebrtc's own AEC/NS/AGC off) ─► Opus ─► SFU
+
+SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─► ring per source
+    ─► device callback: per-user gain, mix, master volume / deafen, limiter
+       ├─► flux-audio render sink: the echo reference, exactly what is played
+       └─► resample 48 kHz to the device rate, with clock drift correction ─► speakers
+```
+
+- **Threads.** The OS audio threads run the device callbacks, which only move samples through lock-free
+  rings and never lock or allocate. The capture thread runs the flux-audio engine and hands each 10 ms
+  frame straight to the LiveKit source (no queue: the microphone's clock paces the stream). A device
+  thread owns the cpal streams: it switches devices mid-call, falls back to the system default when a
+  chosen device disappears (and back when it returns), follows the default device when none is
+  chosen, and keeps AEC3's delay hint at the measured output plus input latency. A small Tokio runtime
+  runs LiveKit (signalling, room events, one task per remote track) and a 20 Hz ticker for speaking
+  indicators and stats.
+- **Playout.** Remote audio arrives in 10 ms blocks on libwebrtc's playout clock while the output device
+  runs on its own crystal, so the resampler that converts 48 kHz to the device rate also runs a
+  critically damped PI loop on the source buffers (at most 0.3 %, inaudible). Each source is held at a
+  20 ms fill that grows by 10 ms after an underrun and relaxes back over time. The mic test's loopback
+  is mixed in but kept out of the echo reference, or the canceller would remove the user's own voice.
+- **Noise models.** DPDFNet-2 is the default: on the full capture chain it scores DNSMOS OVRL 2.63
+  against 2.58 for DeepFilterNet3 on the DNS5 headset set, and keeps speech intact under keyboard
+  noise (typing 2.17 against 1.83, the raw microphone's 1.80). It costs about 3.9 ms per 10 ms frame
+  on an M4 Pro (one thread) and adds 50 ms of delay, against 0.65 ms and 30 ms for DeepFilterNet3.
+  Its weights (Apache-2.0, 10.5 MB) ship as a bundled resource; `src-tauri/build.rs` puts them in
+  `src-tauri/resources/models` at build time (copied from `$FLUX_AUDIO_MODELS_DIR` or downloaded once
+  from a pinned revision and checked by SHA-256). If they are missing the engine runs DeepFilterNet3. A
+  watchdog on the capture thread flags a model that cannot keep up (more than 1 % of frames over 7 ms
+  in a 2 s window, or any capture overflow); when that is the automatic default, the engine switches
+  to DeepFilterNet3 for the session and settings say so in plain words. A model the user picks is
+  never replaced. Settings list DPDFNet-2 (default), DeepFilterNet3 (light), RNNoise, WebRTC and Off,
+  each with its delay and processing cost; switches crossfade without clicks.
+- **The web client's side.** In the desktop app the voice store gets tokens from the server, hands the
+  voice-room token to `voice_join`, and joins only the screen room itself. Participants, speaking
+  indicators and disconnects come from the engine's `voice-event` stream; mute, deafen, volumes,
+  bitrate and audio settings go to it as commands. Browsers keep the livekit-client voice path.
+- **Verification.** `cargo run --release -p flux-voice --example voice_e2e` runs two native clients
+  through a LiveKit server with simulated, real-time devices (one fed WAV clips, one recording) and
+  reports mouth-to-ear latency, underruns, NetEq concealment and DNSMOS of what was heard.
+  `examples/voice_publish.rs` with `interop/browser-receive.mjs` checks that a livekit-client receiver
+  in Chromium hears the native client.
 
 ## Realtime gateway (`crates/server/src/ws`)
 
@@ -136,13 +190,18 @@ browser and the desktop app makes the DM history unreadable for both participant
 **Group key for voice (not active).** The design gives each community an AES-256-GCM key, wrapped for
 each member with ECDH and HKDF (`flux-server-key-wrap` / `flux-wrap`), stored through
 `/api/servers/{id}/keys` and handed to members who ask over the gateway (`request_server_key`,
-`share_server_key`). On joining a room the client passes the key to LiveKit's
-`ExternalE2EEKeyProvider`. Two gaps keep this from taking effect today:
+`share_server_key`). On joining, the web client passes the key to LiveKit's `ExternalE2EEKeyProvider`
+for the screen room (and, in a browser, the voice room). Three gaps keep this from taking effect today:
 
 - No code path creates the key any more. It used to be generated when a user created a server, and
   server creation moved to the backend's first sign-in.
 - Even with a key, the client never calls `room.setE2EEEnabled(true)`, and LiveKit publishes unencrypted
   tracks until that call.
+- The desktop app's native voice engine does not take the key yet. The seam is `room_options()` in
+  `crates/flux-voice/src/client.rs`: set `encryption` to LiveKit's GCM frame encryption with
+  `KeyProvider::with_shared_key` and the same key bytes the web client gives `setKey` (the UTF-8 of
+  the base64 key) and iOS gives its shared-key provider, then pass the key through `voice_join`. Frame
+  encryption sits after all of flux-audio's processing, so nothing else in the audio path changes.
 
 Voice and screen share are therefore protected only by the DTLS-SRTP hop between each client and the SFU.
 
@@ -154,38 +213,28 @@ of them to accept. Any member can invite people into a room, and owners and admi
 between rooms. An empty room is deleted after `ROOM_CLEANUP_DELAY_SECS` (120 by default), and every
 room is deleted when the server starts.
 
-**Joining.** The client asks `POST /api/voice/token` for a LiveKit access token. The server checks
-membership and signs a JWT for the LiveKit room named after the channel ID, with the user's ID as
-identity. The client connects with `livekit-client` and announces the join on the gateway. The gateway's
-occupancy list is what everyone's sidebar shows, and the join and leave events trigger the users'
-intro and exit sounds. Deafen state travels as LiveKit participant metadata.
-
-**Hybrid LiveKit.** When `LIVEKIT_CLOUD_*` is configured, voice runs on LiveKit Cloud. If the
-self-hosted credentials are set as well, the token response carries a second token and URL, and the
-client connects a second room on the self-hosted SFU that carries screen shares only.
+**Joining.** The client asks `POST /api/voice/token` for LiveKit access tokens. The server checks
+membership and signs two JWTs for the self-hosted LiveKit server, both with the user's ID as identity:
+one for the voice room (named after the channel ID, microphone only) and one for the screen room
+(`<channel>:screen`, screen share and its audio). The desktop app's native engine and iOS join the voice
+room; the browser client joins it with `livekit-client`. Every web client, desktop or browser, joins the
+screen room for video, so all screen shares live there. Pop-out viewer tokens only reach the screen room.
+The client then announces the join on the gateway. The gateway's occupancy list is what everyone's
+sidebar shows, and the join and leave events trigger the users' intro and exit sounds. Deafen state
+travels as LiveKit participant metadata in the voice room.
 
 **Media.** Voice is Opus at the channel's bitrate with RED, plus optional DTX. Screen share is H.264 up
 to 6 Mbps at 60 fps, with VP8 as the backup codec.
 
 **Audio processing.**
 
-- Echo cancellation and auto gain come from the browser.
-- Noise suppression is Krisp, through `@livekit/krisp-noise-filter`, attached when the microphone track
-  is published. Krisp validates against LiveKit Cloud, so it only works when voice runs there. While it
-  is on, the browser's own suppression is switched off, because stacking both dulls voices.
-- Voice gating uses the Silero VAD model through `@ricky0123/vad-web` and the ONNX runtime's wasm, which
+- In the desktop app: the native engine above (AEC3, the noise model, AGC2, a limiter and its own speech
+  gate for voice gating), with libwebrtc's processing switched off so nothing runs twice.
+- In a browser: the browser's own echo cancellation, gain control and noise suppression, and voice
+  gating with the Silero VAD model through `@ricky0123/vad-web` and the ONNX runtime's wasm, which
   `scripts/copy-vad-assets.js` copies into `public/` on install.
 - Push-to-talk and push-to-mute work from the app window everywhere, and globally on Windows through
   the shell's input hook.
-
-**Krisp patches.** `scripts/patch-krisp.js` runs on `npm install` and patches the SDK's ESM bundle in
-three places. It removes the Safari version gate, which rejects WKWebView. It swaps `force-cache` for
-`no-cache` on model downloads. And it starts the SharedArrayBuffer noise-suppression level at 100
-instead of 0, an SDK bug that made Krisp report ACTIVE while passing audio through untouched. The last
-patch only matters on cross-origin isolated pages, which Flux pages currently are not. The script says
-whether each patch applied, was already applied or no longer matches the installed SDK. If Krisp seems
-inactive, rerun `node scripts/patch-krisp.js`, then turn on debug logging
-(`localStorage.setItem("flux-debug", "true")`) and look for `Krisp: ACTIVE` when joining a room.
 
 ## Listening sessions, soundboard and emoji
 

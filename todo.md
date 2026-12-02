@@ -3,7 +3,15 @@
 ## Known issues
 
 - Voice and screen share are not end-to-end encrypted: no code path creates the community group key
-  any more, and the client never calls `room.setE2EEEnabled(true)`. See docs/ARCHITECTURE.md.
+  any more, the client never calls `room.setE2EEEnabled(true)`, and the native voice engine has only
+  the seam for it (`room_options()` in crates/flux-voice). See docs/ARCHITECTURE.md.
+- Native voice: only macOS has been run. Windows (WASAPI, the global push-to-talk path into the
+  engine) and Linux (the APM shim and libwebrtc link) are untested.
+- Native voice: sound the webview plays (screen-share audio, the soundboard, join cues, lobby music)
+  is not part of the echo canceller's reference, so on open speakers its echo is not removed.
+  Screen-share audio could move into the engine as a subscribe-only screen-room participant.
+- Native voice: changing a room's bitrate republishes the microphone (LiveKit has no in-place Opus
+  bitrate change), a short gap for listeners; adaptive bitrate applies to browsers only.
 - Release builds reach the server over plain `http://` and `ws://`; it needs TLS.
 - DM keys are per install and the server keeps one public key per user, so a new device or cleared
   storage makes DM history unreadable for both sides. Needs per-device keys or key backup.

@@ -14,6 +14,8 @@ How the pieces fit together, the encryption design and the deployment model are 
 | --- | --- |
 | `crates/server` | `flux-server`: Axum REST API, WebSocket gateway, SQLite storage, LiveKit token signing |
 | `crates/shared` | Limits and validation helpers used by the server |
+| `crates/flux-audio` | The desktop app's voice processing: echo cancellation, noise models, gain control |
+| `crates/flux-voice` | The desktop app's native voice client: devices, mixing, the LiveKit transport |
 | `src/` | Web client: React 19, TypeScript, Zustand, Vite |
 | `src-tauri/` | Desktop shell: Tauri 2 config plus the native commands the client calls |
 | `ios/FluxChat` | Native SwiftUI client (XcodeGen project) |
@@ -30,7 +32,7 @@ the desktop app the [Tauri prerequisites](https://v2.tauri.app/start/prerequisit
 
 ```sh
 cp .env.example .env     # the defaults work for local development
-npm install              # also patches the Krisp SDK and copies the VAD assets into public/
+npm install              # also copies the VAD assets into public/
 ```
 
 Then start the three processes, each in its own terminal:
@@ -46,9 +48,16 @@ Or run `node scripts/launcher.mjs`, which starts all three and shows their logs,
 restart buttons, at http://localhost:9000.
 
 `npm run dev` serves the client to a normal browser at http://127.0.0.1:1420 instead; Vite proxies
-`/api` and `/gateway` to the server. The desktop-only pieces are then missing: global push-to-talk
-(Windows), game and music activity detection, system-wide idle detection (the browser only sees input
-to the page), popout windows, and auto-update.
+`/api` and `/gateway` to the server. The desktop-only pieces are then missing: the native voice engine
+(the browser uses its own audio processing instead), global push-to-talk (Windows), game and music
+activity detection, system-wide idle detection (the browser only sees input to the page), popout
+windows, and auto-update.
+
+The desktop app's default noise model, DPDFNet-2, needs its weights file (10.5 MB, Apache-2.0). The
+first build of `src-tauri` fetches it into `src-tauri/resources/models` (pinned revision, SHA-256
+checked) unless `FLUX_AUDIO_MODELS_DIR` already holds `dpdfnet/dpdfnet2_48khz_hr.onnx`; it is bundled
+with the app from there. Without network access, run `crates/flux-audio/scripts/fetch-dpdfnet.sh
+src-tauri/resources/models` once beforehand.
 
 ### Signing in
 
@@ -75,6 +84,16 @@ npm test                    # Vitest unit tests for the client
 npm run test:e2e            # Playwright; starts its own server on :3002 with a throwaway database
 cargo test -p flux-server   # server integration tests
 cargo test -p flux-tauri    # desktop shell unit tests
+cargo test -p flux-voice    # native voice client (playout, settings, models)
+cargo test --release -p flux-audio   # voice processing; release, the models must run in real time
+```
+
+The native voice path also has an end-to-end check that needs a LiveKit server (any port; keep it off
+the dev stack's):
+
+```sh
+FLUX_AUDIO_MODELS_DIR=<dir with dpdfnet/> cargo run --release -p flux-voice --example voice_e2e -- \
+  --url ws://127.0.0.1:7890 --clips <wav dir> --dnsmos <dnsmos onnx dir>
 ```
 
 ## Releasing the desktop app
