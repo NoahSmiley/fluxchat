@@ -81,7 +81,7 @@ pub async fn search(
     let output = match tokio::time::timeout(
         Duration::from_secs(15),
         tokio::process::Command::new(yt_dlp_path())
-            .args(["--dump-json", "--flat-playlist", "--no-warnings", &search_query])
+            .args(["--dump-json", "--flat-playlist", "--no-warnings", "--", &search_query])
             .output(),
     )
     .await
@@ -143,7 +143,7 @@ async fn resolve_audio_url(state: &AppState, video_id: &str) -> Result<String, S
     let output = tokio::time::timeout(
         Duration::from_secs(15),
         tokio::process::Command::new(yt_dlp_path())
-            .args(["-f", "bestaudio", "--get-url", "--no-warnings", &yt_url])
+            .args(["-f", "bestaudio", "--get-url", "--no-warnings", "--", &yt_url])
             .output(),
     )
     .await
@@ -182,14 +182,14 @@ pub async fn stream_audio(
     Query(query): Query<AudioQuery>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    // Validate auth — check Authorization header or query token
-    let token = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .map(|v| v.trim_start_matches("Bearer ").to_string())
-        .or(query.token);
-
-    if token.is_none() {
+    let token = crate::auth::session_token(&headers)
+        .or(query.token.as_deref())
+        .filter(|t| !t.is_empty());
+    let authenticated = match token {
+        Some(token) => crate::auth::authenticate(&state.db, token).await.is_ok(),
+        None => false,
+    };
+    if !authenticated {
         return (StatusCode::UNAUTHORIZED, "Authentication required").into_response();
     }
 
