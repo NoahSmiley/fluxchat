@@ -286,6 +286,14 @@
   padding: 2px 8px 2px 4px;
   transition: color 0.2s;
 }
+.voice-room-group-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .voice-room-group-label-joinable:hover,
 .voice-room-group:hover .voice-room-group-label-joinable { color: var(--accent); }
 .voice-room-locked .voice-room-group-label-joinable:hover,

@@ -1,76 +1,43 @@
+import { useState } from "react";
 import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
-import type { Channel } from "@/types/shared.js";
+import type { Channel, ChannelType } from "@/types/shared.js";
+import * as api from "@/lib/api/index.js";
+import { dbg } from "@/lib/debug.js";
+import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
-import { useVoiceStore } from "@/stores/voice/index.js";
 import { useNotifStore, type ChannelNotifSetting, type CategoryNotifSetting } from "@/stores/notifications.js";
+import { useVoiceStore } from "@/stores/voice/index.js";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu.js";
 import { ChannelSettingsModal, DeleteConfirmDialog } from "@/components/modals/ChannelSettingsModal.js";
 import { CreateChannelModal } from "@/components/modals/CreateChannelModal.js";
-import * as api from "@/lib/api/index.js";
-import { dbg } from "@/lib/debug.js";
 import { toggleRoomLock } from "./JoinVoiceHelpers.js";
 
-/** Build the mute duration submenu entries for channel/category context menus. */
-function buildMuteSubmenu(
-  isMuted: boolean,
-  isMentionMuted: boolean,
-  onMute: (ms: number) => void,
-  onUnmute: () => void,
-  onToggleMentionMute: () => void,
-  onClose: () => void,
-): ContextMenuEntry[] {
-  function muteMs(minutes: number) { return minutes === -1 ? -1 : Date.now() + minutes * 60_000; }
+/** The one menu or modal the channel sidebar has open. */
+export type SidebarOverlay =
+  | { kind: "create"; type: ChannelType; parentId?: string }
+  | { kind: "settings"; channel: Channel }
+  | { kind: "delete"; channel: Channel }
+  | { kind: "channelMenu"; x: number; y: number; channel: Channel }
+  | { kind: "sidebarMenu"; x: number; y: number }
+  | { kind: "roomMenu"; x: number; y: number; room: Channel }
+  | { kind: "userMenu"; x: number; y: number; userId: string; username: string; roomId: string };
 
-  const opts: [number, string][] = [
-    [15, "15 minutes"], [60, "1 hour"], [480, "8 hours"], [1440, "24 hours"], [-1, "Until I turn it back on"],
-  ];
-  const entries: ContextMenuEntry[] = opts.map(([m, label]) => ({
-    label,
-    onClick: () => { onMute(muteMs(m)); onClose(); },
-  }));
-  entries.push({ type: "separator" });
-  entries.push({ label: "Mute @mentions", checked: isMentionMuted, onClick: onToggleMentionMute });
-  if (isMuted) {
-    entries.push({ type: "separator" });
-    entries.push({ label: "Unmute", onClick: () => { onUnmute(); onClose(); } });
-  }
-  return entries;
-}
+const DEFAULT_ROOM_BITRATE = 256_000;
+const ROOM_BITRATES_KBPS = [64, 96, 128, 192, 256, 320, 384, 512];
+const MUTE_DURATIONS: [minutes: number, label: string][] = [
+  [15, "15 minutes"], [60, "1 hour"], [480, "8 hours"], [1440, "24 hours"], [-1, "Until I turn it back on"],
+];
+const CHANNEL_NOTIFY_OPTIONS: [ChannelNotifSetting, string][] = [
+  ["all", "All messages"], ["only_mentions", "Only @mentions"], ["none", "Nothing"], ["default", "Default (category)"],
+];
+const CATEGORY_NOTIFY_OPTIONS: [CategoryNotifSetting, string][] = [
+  ["all", "All messages"], ["only_mentions", "Only @mentions"], ["none", "Nothing"],
+];
+/** Lets LiveKit finish leaving the room before the server deletes it. */
+const LEAVE_BEFORE_DELETE_MS = 300;
 
-interface ChannelSidebarMenusProps {
-  activeServerId: string;
-  isOwnerOrAdmin: boolean;
-  connectedChannelId: string | null;
-  rooms: Channel[];
-  unreadChannels: Set<string>;
-  collapsed: Set<string>;
-  toggleCollapse: (id: string) => void;
-  // Modal state
-  createModal: { type: import("@/types/shared.js").ChannelType; parentId?: string } | null;
-  setCreateModal: (v: { type: import("@/types/shared.js").ChannelType; parentId?: string } | null) => void;
-  settingsChannel: Channel | null;
-  setSettingsChannel: (ch: Channel | null) => void;
-  channelCtxMenu: { x: number; y: number; channel: Channel } | null;
-  setChannelCtxMenu: (v: { x: number; y: number; channel: Channel } | null) => void;
-  sidebarCtxMenu: { x: number; y: number } | null;
-  setSidebarCtxMenu: (v: { x: number; y: number } | null) => void;
-  deletingChannel: Channel | null;
-  setDeletingChannel: (ch: Channel | null) => void;
-  isDeleting: boolean;
-  setIsDeleting: (v: boolean) => void;
-  contextMenu: { x: number; y: number; userId: string; username: string; channelId: string } | null;
-  setContextMenu: (v: { x: number; y: number; userId: string; username: string; channelId: string } | null) => void;
-  roomCtxMenu: { x: number; y: number; room: Channel } | null;
-  setRoomCtxMenu: (v: { x: number; y: number; room: Channel } | null) => void;
-  renamingRoomId: string | null;
-  setRenamingRoomId: (id: string | null) => void;
-  markChannelRead: (id: string) => void;
-  user: { id: string } | null;
-}
-
-/** Delete a channel/room via API and update local state. */
-async function performDeleteChannel(serverId: string, channelId: string) {
+async function deleteChannel(serverId: string, channelId: string) {
   await api.deleteChannel(serverId, channelId);
   const { channels, activeChannelId, selectChannel } = useChatStore.getState();
   const remaining = channels.filter((c) => c.id !== channelId);
@@ -78,226 +45,235 @@ async function performDeleteChannel(serverId: string, channelId: string) {
   if (activeChannelId === channelId && remaining.length > 0) selectChannel(remaining[0].id);
 }
 
-export function ChannelSidebarMenus(props: ChannelSidebarMenusProps) {
-  const {
-    activeServerId, isOwnerOrAdmin, connectedChannelId, rooms, unreadChannels, collapsed, toggleCollapse,
-    createModal, setCreateModal, settingsChannel, setSettingsChannel,
-    channelCtxMenu, setChannelCtxMenu, sidebarCtxMenu, setSidebarCtxMenu,
-    deletingChannel, setDeletingChannel, isDeleting, setIsDeleting,
-    contextMenu, setContextMenu, roomCtxMenu, setRoomCtxMenu,
-    renamingRoomId, setRenamingRoomId, markChannelRead, user,
-  } = props;
+/** Mute-for-a-while submenu, plus the @mention mute and (when muted) Unmute. */
+function muteSubmenu(muted: boolean, mentionsMuted: boolean, actions: {
+  mute: (untilMs: number) => void;
+  unmute: () => void;
+  toggleMentions: () => void;
+  close: () => void;
+}): ContextMenuEntry[] {
+  return [
+    ...MUTE_DURATIONS.map(([minutes, label]) => ({
+      label,
+      onClick: () => {
+        actions.mute(minutes === -1 ? -1 : Date.now() + minutes * 60_000);
+        actions.close();
+      },
+    })),
+    { type: "separator" },
+    { label: "Mute @mentions", checked: mentionsMuted, onClick: actions.toggleMentions },
+    ...(muted ? [{ type: "separator" } as const, { label: "Unmute", onClick: () => { actions.unmute(); actions.close(); } }] : []),
+  ];
+}
 
-  const channelParticipants = useVoiceStore((s) => s.channelParticipants);
+function useChannelMenuItems(channel: Channel, isOwnerOrAdmin: boolean, collapsed: Set<string>, onToggleCollapse: (id: string) => void, open: (overlay: SidebarOverlay | null) => void) {
+  const notif = useNotifStore();
+  const isUnread = useChatStore((s) => s.unreadChannels.has(channel.id));
+  const close = () => open(null);
+  const then = (fn: () => void) => () => { fn(); close(); };
 
-  const notifStore = useNotifStore(useShallow((s) => ({
-    isChannelMuted: s.isChannelMuted, isCategoryMuted: s.isCategoryMuted,
-    channelSettings: s.channelSettings, categorySettings: s.categorySettings,
-    setChannelSetting: s.setChannelSetting, setCategorySetting: s.setCategorySetting,
-    muteChannel: s.muteChannel, unmuteChannel: s.unmuteChannel,
-    muteCategory: s.muteCategory, unmuteCategory: s.unmuteCategory,
-    isChannelMentionMuted: s.isChannelMentionMuted, isCategoryMentionMuted: s.isCategoryMentionMuted,
-    setMuteChannelMentions: s.setMuteChannelMentions, setMuteCategoryMentions: s.setMuteCategoryMentions,
-  })));
+  if (channel.type === "category") {
+    const muted = notif.isCategoryMuted(channel.id);
+    const setting = notif.categorySettings[channel.id] ?? "all";
+    const items: ContextMenuEntry[] = [
+      { label: collapsed.has(channel.id) ? "Expand" : "Collapse", onClick: then(() => onToggleCollapse(channel.id)) },
+      { type: "separator" },
+      {
+        label: "Notification settings",
+        submenu: CATEGORY_NOTIFY_OPTIONS.map(([value, label]) => ({
+          label, checked: setting === value, onClick: then(() => notif.setCategorySetting(channel.id, value)),
+        })),
+      },
+      {
+        label: muted ? "Muted" : "Mute category",
+        onClick: then(() => (muted ? notif.unmuteCategory(channel.id) : notif.muteCategory(channel.id, -1))),
+        submenu: muteSubmenu(muted, notif.isCategoryMentionMuted(channel.id), {
+          mute: (until) => notif.muteCategory(channel.id, until),
+          unmute: () => notif.unmuteCategory(channel.id),
+          toggleMentions: () => notif.setMuteCategoryMentions(channel.id, !notif.isCategoryMentionMuted(channel.id)),
+          close,
+        }),
+      },
+    ];
+    if (isOwnerOrAdmin) {
+      items.push(
+        { type: "separator" },
+        { label: "Create channel", onClick: () => open({ kind: "create", type: "text", parentId: channel.id }) },
+        { label: "Edit category", onClick: () => open({ kind: "settings", channel }) },
+        { label: "Delete category", danger: true, onClick: () => open({ kind: "delete", channel }) },
+      );
+    }
+    return items;
+  }
 
-  return (
-    <>
-      {/* --- Modals --- */}
-      {createModal && activeServerId && createPortal(
-        <CreateChannelModal
-          serverId={activeServerId}
-          defaultType={createModal.type}
-          parentId={createModal.parentId}
-          onClose={() => setCreateModal(null)}
-        />,
-        document.body
-      )}
+  const muted = notif.isChannelMuted(channel.id);
+  const setting = notif.channelSettings[channel.id] ?? "default";
+  const items: ContextMenuEntry[] = [
+    ...(isUnread ? [
+      { label: "Mark as read", onClick: then(() => useChatStore.getState().markChannelRead(channel.id)) },
+      { type: "separator" } as const,
+    ] : []),
+    {
+      label: "Notification settings",
+      submenu: CHANNEL_NOTIFY_OPTIONS.map(([value, label]) => ({
+        label, checked: setting === value, onClick: then(() => notif.setChannelSetting(channel.id, value)),
+      })),
+    },
+    {
+      label: muted ? "Muted" : "Mute channel",
+      onClick: then(() => (muted ? notif.unmuteChannel(channel.id) : notif.muteChannel(channel.id, -1))),
+      submenu: muteSubmenu(muted, notif.isChannelMentionMuted(channel.id), {
+        mute: (until) => notif.muteChannel(channel.id, until),
+        unmute: () => notif.unmuteChannel(channel.id),
+        toggleMentions: () => notif.setMuteChannelMentions(channel.id, !notif.isChannelMentionMuted(channel.id)),
+        close,
+      }),
+    },
+  ];
+  if (isOwnerOrAdmin) {
+    items.push(
+      { type: "separator" },
+      { label: "Edit channel", onClick: () => open({ kind: "settings", channel }) },
+      { label: "Delete channel", danger: true, onClick: () => open({ kind: "delete", channel }) },
+    );
+  }
+  return items;
+}
 
-      {settingsChannel && activeServerId && createPortal(
-        <ChannelSettingsModal
-          channel={settingsChannel}
-          serverId={activeServerId}
-          onClose={() => setSettingsChannel(null)}
-        />,
-        document.body
-      )}
+function ChannelMenu({ overlay, isOwnerOrAdmin, collapsed, onToggleCollapse, open }: {
+  overlay: Extract<SidebarOverlay, { kind: "channelMenu" }>;
+  isOwnerOrAdmin: boolean;
+  collapsed: Set<string>;
+  onToggleCollapse: (id: string) => void;
+  open: (overlay: SidebarOverlay | null) => void;
+}) {
+  const items = useChannelMenuItems(overlay.channel, isOwnerOrAdmin, collapsed, onToggleCollapse, open);
+  return <ContextMenu x={overlay.x} y={overlay.y} onClose={() => open(null)} items={items} />;
+}
 
-      {/* --- Voice user move context menu --- */}
-      {contextMenu && (() => {
-        const otherRooms = rooms.filter((r) => r.id !== contextMenu.channelId && (channelParticipants[r.id]?.length ?? 0) > 0);
-        const items: ContextMenuEntry[] = otherRooms.length > 0
-          ? [
-              { label: `Move ${contextMenu.username} to:`, disabled: true },
-              ...otherRooms.map((r) => ({
-                label: r.name,
-                onClick: () => {
-                  if (activeServerId) {
-                    api.moveUserToRoom(activeServerId, contextMenu.channelId, contextMenu.userId, r.id).catch((err) => dbg("ui", "[move-user] failed:", err));
-                  }
-                  setContextMenu(null);
-                },
-              })),
-            ]
-          : [{ label: "No other active rooms", disabled: true }];
-        return (
-          <ContextMenu
-            x={contextMenu.x}
-            y={contextMenu.y}
-            onClose={() => setContextMenu(null)}
-            items={items}
-          />
-        );
-      })()}
+function roomMenuItems(room: Channel, serverId: string, actions: { rename: () => void; close: () => void }): ContextMenuEntry[] {
+  const { close } = actions;
+  const bitrate = room.bitrate ?? DEFAULT_ROOM_BITRATE;
+  const setBitrate = (bps: number) => {
+    useChatStore.setState((s) => ({ channels: s.channels.map((c) => (c.id === room.id ? { ...c, bitrate: bps } : c)) }));
+    api.updateChannel(serverId, room.id, { bitrate: bps }).catch(() => {
+      useChatStore.setState((s) => ({ channels: s.channels.map((c) => (c.id === room.id ? { ...c, bitrate: room.bitrate } : c)) }));
+    });
+    const voice = useVoiceStore.getState();
+    if (voice.connectedChannelId === room.id) voice.applyBitrate(bps);
+  };
+  const remove = async () => {
+    close();
+    try {
+      const voice = useVoiceStore.getState();
+      if (voice.connectedChannelId === room.id) {
+        voice.leaveVoiceChannel();
+        await new Promise((resolve) => setTimeout(resolve, LEAVE_BEFORE_DELETE_MS));
+      }
+      await deleteChannel(serverId, room.id);
+    } catch (err) {
+      dbg("ui", "Failed to delete room:", err);
+    }
+  };
 
-      {/* --- Channel context menu --- */}
-      {channelCtxMenu && (() => {
-        const ch = channelCtxMenu.channel;
-        const isCategory = ch.type === "category";
-        const channelMuted = notifStore.isChannelMuted(ch.id);
-        const categoryMuted = notifStore.isCategoryMuted(ch.id);
-        const channelSetting: ChannelNotifSetting = notifStore.channelSettings[ch.id] ?? "default";
-        const categorySetting: CategoryNotifSetting = notifStore.categorySettings[ch.id] ?? "all";
-        const isUnread = unreadChannels.has(ch.id);
+  return [
+    { label: "Rename room", onClick: () => { actions.rename(); close(); } },
+    { label: room.isLocked ? "Unlock room" : "Lock room", onClick: () => { toggleRoomLock(room.id, serverId); close(); } },
+    {
+      label: `Bitrate: ${bitrate / 1000} kbps`,
+      submenu: ROOM_BITRATES_KBPS.map((kbps) => ({
+        label: `${kbps} kbps`,
+        checked: bitrate === kbps * 1000,
+        onClick: () => { setBitrate(kbps * 1000); close(); },
+      })),
+    },
+    { type: "separator" },
+    { label: "Delete room", danger: true, onClick: remove },
+  ];
+}
 
-        const closeCtxMenu = () => setChannelCtxMenu(null);
-
-        function buildChannelNotifSubmenu(current: ChannelNotifSetting): ContextMenuEntry[] {
-          const opts: [ChannelNotifSetting, string][] = [
-            ["all", "All messages"], ["only_mentions", "Only @mentions"], ["none", "Nothing"], ["default", "Default (category)"],
-          ];
-          return opts.map(([val, label]) => ({
-            label, checked: current === val,
-            onClick: () => { notifStore.setChannelSetting(ch.id, val); closeCtxMenu(); },
-          }));
+function DeleteChannelDialog({ channel, serverId, onClose }: { channel: Channel; serverId: string; onClose: () => void }) {
+  const [deleting, setDeleting] = useState(false);
+  return createPortal(
+    <DeleteConfirmDialog
+      channelName={channel.name}
+      isCategory={channel.type === "category"}
+      deleting={deleting}
+      onCancel={onClose}
+      onConfirm={async () => {
+        setDeleting(true);
+        try {
+          await deleteChannel(serverId, channel.id);
+          onClose();
+        } catch (err) {
+          dbg("ui", "Failed to delete channel:", err);
+        } finally {
+          setDeleting(false);
         }
-
-        function buildCategoryNotifSubmenu(current: CategoryNotifSetting): ContextMenuEntry[] {
-          const opts: [CategoryNotifSetting, string][] = [
-            ["all", "All messages"], ["only_mentions", "Only @mentions"], ["none", "Nothing"],
-          ];
-          return opts.map(([val, label]) => ({
-            label, checked: current === val,
-            onClick: () => { notifStore.setCategorySetting(ch.id, val); closeCtxMenu(); },
-          }));
-        }
-
-        const items: ContextMenuEntry[] = isCategory
-          ? [
-              { label: collapsed.has(ch.id) ? "Expand" : "Collapse", onClick: () => { toggleCollapse(ch.id); closeCtxMenu(); } },
-              { type: "separator" },
-              { label: "Notification settings", submenu: buildCategoryNotifSubmenu(categorySetting) },
-              { label: categoryMuted ? "Muted" : "Mute category", onClick: categoryMuted ? () => { notifStore.unmuteCategory(ch.id); closeCtxMenu(); } : () => { notifStore.muteCategory(ch.id, -1); closeCtxMenu(); }, submenu: buildMuteSubmenu(categoryMuted, notifStore.isCategoryMentionMuted(ch.id), (ms) => notifStore.muteCategory(ch.id, ms), () => notifStore.unmuteCategory(ch.id), () => notifStore.setMuteCategoryMentions(ch.id, !notifStore.isCategoryMentionMuted(ch.id)), closeCtxMenu) },
-              ...(isOwnerOrAdmin ? [
-                { type: "separator" as const },
-                { label: "Create channel", onClick: () => { setCreateModal({ type: "text", parentId: ch.id }); closeCtxMenu(); } },
-                { label: "Edit category", onClick: () => { setSettingsChannel(ch); closeCtxMenu(); } },
-                { label: "Delete category", danger: true, onClick: () => { setDeletingChannel(ch); closeCtxMenu(); } },
-              ] : []),
-            ]
-          : [
-              ...(isUnread ? [{ label: "Mark as read", onClick: () => { markChannelRead(ch.id); closeCtxMenu(); } } as ContextMenuEntry, { type: "separator" as const }] : []),
-              { label: "Notification settings", submenu: buildChannelNotifSubmenu(channelSetting) },
-              { label: channelMuted ? "Muted" : "Mute channel", onClick: channelMuted ? () => { notifStore.unmuteChannel(ch.id); closeCtxMenu(); } : () => { notifStore.muteChannel(ch.id, -1); closeCtxMenu(); }, submenu: buildMuteSubmenu(channelMuted, notifStore.isChannelMentionMuted(ch.id), (ms) => notifStore.muteChannel(ch.id, ms), () => notifStore.unmuteChannel(ch.id), () => notifStore.setMuteChannelMentions(ch.id, !notifStore.isChannelMentionMuted(ch.id)), closeCtxMenu) },
-              ...(isOwnerOrAdmin ? [
-                { type: "separator" as const },
-                { label: "Edit channel", onClick: () => { setSettingsChannel(ch); closeCtxMenu(); } },
-                { label: "Delete channel", danger: true, onClick: () => { setDeletingChannel(ch); closeCtxMenu(); } },
-              ] : []),
-            ];
-        return (
-          <ContextMenu
-            x={channelCtxMenu.x}
-            y={channelCtxMenu.y}
-            onClose={() => setChannelCtxMenu(null)}
-            items={items}
-          />
-        );
-      })()}
-
-      {/* --- Sidebar background context menu --- */}
-      {sidebarCtxMenu && isOwnerOrAdmin && (
-        <ContextMenu
-          x={sidebarCtxMenu.x}
-          y={sidebarCtxMenu.y}
-          onClose={() => setSidebarCtxMenu(null)}
-          items={[
-            { label: "Create channel", onClick: () => { setCreateModal({ type: "text" }); setSidebarCtxMenu(null); } },
-          ]}
-        />
-      )}
-
-      {/* --- Room context menu --- */}
-      {roomCtxMenu && (() => {
-        const room = roomCtxMenu.room;
-        const canManage = room.creatorId === user?.id || isOwnerOrAdmin;
-        const items: ContextMenuEntry[] = [
-          ...(canManage ? [
-            { label: "Rename room", onClick: () => { setRenamingRoomId(room.id); setRoomCtxMenu(null); } },
-            { label: room.isLocked ? "Unlock room" : "Lock room", onClick: () => {
-              if (activeServerId) toggleRoomLock(room.id, activeServerId);
-              setRoomCtxMenu(null);
-            }},
-            { label: `Bitrate: ${(room.bitrate ?? 256_000) / 1000} kbps`, submenu: [64, 96, 128, 192, 256, 320, 384, 512].map((kbps) => ({
-              label: `${kbps} kbps`,
-              checked: (room.bitrate ?? 256_000) === kbps * 1000,
-              onClick: () => {
-                if (!activeServerId) return;
-                const bps = kbps * 1000;
-                useChatStore.setState((s) => ({ channels: s.channels.map((c) => c.id === room.id ? { ...c, bitrate: bps } : c) }));
-                api.updateChannel(activeServerId, room.id, { bitrate: bps }).catch(() => {
-                  useChatStore.setState((s) => ({ channels: s.channels.map((c) => c.id === room.id ? { ...c, bitrate: room.bitrate } : c) }));
-                });
-                if (connectedChannelId === room.id) {
-                  useVoiceStore.getState().applyBitrate(bps);
-                }
-                setRoomCtxMenu(null);
-              },
-            })) },
-            { type: "separator" as const },
-            { label: "Delete room", danger: true, onClick: async () => {
-              setRoomCtxMenu(null);
-              if (!activeServerId) return;
-              try {
-                if (connectedChannelId === room.id) {
-                  useVoiceStore.getState().leaveVoiceChannel();
-                  await new Promise((r) => setTimeout(r, 300));
-                }
-                await performDeleteChannel(activeServerId, room.id);
-              } catch (err) {
-                dbg("ui", "Failed to delete room:", err);
-              }
-            }},
-          ] : []),
-        ];
-        if (items.length === 0) return null;
-        return (
-          <ContextMenu
-            x={roomCtxMenu.x}
-            y={roomCtxMenu.y}
-            onClose={() => setRoomCtxMenu(null)}
-            items={items}
-          />
-        );
-      })()}
-
-      {/* --- Delete confirmation dialog --- */}
-      {deletingChannel && activeServerId && createPortal(
-        <DeleteConfirmDialog
-          channelName={deletingChannel.name}
-          isCategory={deletingChannel.type === "category"}
-          deleting={isDeleting}
-          onCancel={() => setDeletingChannel(null)}
-          onConfirm={async () => {
-            setIsDeleting(true);
-            try {
-              await performDeleteChannel(activeServerId, deletingChannel.id);
-              setDeletingChannel(null);
-            } catch { /* ignore */ }
-            finally { setIsDeleting(false); }
-          }}
-        />,
-        document.body
-      )}
-    </>
+      }}
+    />,
+    document.body,
   );
+}
+
+export function ChannelSidebarMenus({ overlay, open, serverId, isOwnerOrAdmin, collapsed, onToggleCollapse, onRenameRoom }: {
+  overlay: SidebarOverlay | null;
+  open: (overlay: SidebarOverlay | null) => void;
+  serverId: string;
+  isOwnerOrAdmin: boolean;
+  collapsed: Set<string>;
+  onToggleCollapse: (id: string) => void;
+  onRenameRoom: (roomId: string) => void;
+}) {
+  const selfId = useAuthStore((s) => s.user?.id);
+  const rooms = useChatStore(useShallow((s) => s.channels.filter((c) => c.isRoom)));
+  const channelParticipants = useVoiceStore((s) => s.channelParticipants);
+  const close = () => open(null);
+  if (!overlay) return null;
+
+  switch (overlay.kind) {
+    case "create":
+      return createPortal(
+        <CreateChannelModal serverId={serverId} defaultType={overlay.type} parentId={overlay.parentId} onClose={close} />,
+        document.body,
+      );
+    case "settings":
+      return createPortal(<ChannelSettingsModal channel={overlay.channel} serverId={serverId} onClose={close} />, document.body);
+    case "delete":
+      return <DeleteChannelDialog channel={overlay.channel} serverId={serverId} onClose={close} />;
+    case "channelMenu":
+      return <ChannelMenu overlay={overlay} isOwnerOrAdmin={isOwnerOrAdmin} collapsed={collapsed} onToggleCollapse={onToggleCollapse} open={open} />;
+    case "sidebarMenu":
+      if (!isOwnerOrAdmin) return null;
+      return (
+        <ContextMenu
+          x={overlay.x}
+          y={overlay.y}
+          onClose={close}
+          items={[{ label: "Create channel", onClick: () => open({ kind: "create", type: "text" }) }]}
+        />
+      );
+    case "roomMenu": {
+      const { room } = overlay;
+      if (room.creatorId !== selfId && !isOwnerOrAdmin) return null;
+      const items = roomMenuItems(room, serverId, { rename: () => onRenameRoom(room.id), close });
+      return <ContextMenu x={overlay.x} y={overlay.y} onClose={close} items={items} />;
+    }
+    case "userMenu": {
+      const otherRooms = rooms.filter((r) => r.id !== overlay.roomId && (channelParticipants[r.id]?.length ?? 0) > 0);
+      const items: ContextMenuEntry[] = otherRooms.length > 0
+        ? [
+            { label: `Move ${overlay.username} to:`, disabled: true },
+            ...otherRooms.map((r) => ({
+              label: r.name,
+              onClick: () => {
+                api.moveUserToRoom(serverId, overlay.roomId, overlay.userId, r.id).catch((err) => dbg("ui", "[move-user] failed:", err));
+                close();
+              },
+            })),
+          ]
+        : [{ label: "No other active rooms", disabled: true }];
+      return <ContextMenu x={overlay.x} y={overlay.y} onClose={close} items={items} />;
+    }
+  }
 }
