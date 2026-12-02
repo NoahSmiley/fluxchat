@@ -215,8 +215,11 @@ impl HookThread {
 
     fn stop(self) {
         // SAFETY: posting a message by thread id involves no pointers.
-        let _ = unsafe { PostThreadMessageW(self.thread_id, WM_QUIT, WPARAM(0), LPARAM(0)) };
-        let _ = self.handle.join();
+        let posted = unsafe { PostThreadMessageW(self.thread_id, WM_QUIT, WPARAM(0), LPARAM(0)) };
+        // Without WM_QUIT the thread never exits, so only wait for it when the post succeeded.
+        if posted.is_ok() {
+            let _ = self.handle.join();
+        }
     }
 }
 
