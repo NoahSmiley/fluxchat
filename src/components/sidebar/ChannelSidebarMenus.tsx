@@ -7,7 +7,7 @@ import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useNotifStore, type ChannelNotifSetting, type CategoryNotifSetting } from "@/stores/notifications.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
-import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu.js";
+import { ContextMenu, type ContextMenuEntry } from "@/components/ContextMenu.js";
 import { ChannelSettingsModal, DeleteChannelDialog, deleteChannel } from "@/components/modals/ChannelSettingsModal.js";
 import { CreateChannelModal } from "@/components/modals/CreateChannelModal.js";
 import { toggleRoomLock } from "./JoinVoiceHelpers.js";

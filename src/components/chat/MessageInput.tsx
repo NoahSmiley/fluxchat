@@ -15,7 +15,7 @@ import {
   setEditableText,
   twemojifyKeepingCaret,
 } from "@/lib/contentEditable.js";
-import ContextMenu from "@/components/ContextMenu.js";
+import { ContextMenu } from "@/components/ContextMenu.js";
 
 const EmojiPicker = lazy(() => import("@/components/EmojiPicker.js"));
 

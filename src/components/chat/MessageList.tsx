@@ -10,7 +10,7 @@ import { extractUrls, getEmojiLabel, isEmojiOnly, renderEmoji, renderMessageCont
 import { isUserMentioned } from "@/lib/mention.js";
 import { API_BASE } from "@/lib/serverUrl.js";
 import { getDivPlainText, setEditableText } from "@/lib/contentEditable.js";
-import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu.js";
+import { ContextMenu, type ContextMenuEntry } from "@/components/ContextMenu.js";
 import { MessageItem, type RenderedMessage } from "./MessageItem.js";
 import { TypingIndicator } from "./TypingIndicator.js";
 

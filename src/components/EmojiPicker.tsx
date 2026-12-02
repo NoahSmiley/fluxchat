@@ -5,7 +5,7 @@ import { useAuthStore } from "@/stores/auth.js";
 import * as api from "@/lib/api/index.js";
 import { emojiData } from "@/lib/emoji.js";
 import { favoritesCache } from "@/lib/emojiCache.js";
-import ContextMenu from "./ContextMenu.js";
+import { ContextMenu } from "./ContextMenu.js";
 import { EmojiPickerTabs } from "./EmojiPickerTabs.js";
 import { EmojiSearchInput, EmojiSearchResults, type EmojiSearchMatches } from "./EmojiSearch.js";
 import { EmojiGrid, type EmojiMenuTarget, type UploaderGroup } from "./EmojiGrid.js";
