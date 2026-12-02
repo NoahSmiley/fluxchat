@@ -58,7 +58,7 @@ pub async fn spotify_callback_get(
         return Html(format!(
             r#"<html><body style="background:#1a1a2e;color:#fff;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
             <div style="text-align:center"><h2>Spotify Authorization Failed</h2><p>{}</p><p>You can close this tab.</p></div></body></html>"#,
-            error
+            escape_html(error)
         ))
         .into_response();
     }
@@ -146,7 +146,7 @@ pub async fn spotify_callback_get(
             return Html(format!(
                 r#"<html><body style="background:#1a1a2e;color:#fff;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
                 <div style="text-align:center"><h2>Spotify token exchange failed</h2><p style="color:#888">{}</p></div></body></html>"#,
-                body
+                escape_html(&body)
             ))
             .into_response();
         }
@@ -154,7 +154,7 @@ pub async fn spotify_callback_get(
             return Html(format!(
                 r#"<html><body style="background:#1a1a2e;color:#fff;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
                 <div style="text-align:center"><h2>Network error</h2><p>{}</p></div></body></html>"#,
-                e
+                escape_html(&e.to_string())
             ))
             .into_response();
         }
@@ -173,7 +173,7 @@ pub async fn spotify_callback_get(
 <script>setTimeout(function(){{ try {{ window.close(); }} catch(e) {{}} }}, 3000);</script>
 </div>
 </body></html>"#,
-        if display_name.is_empty() { "there" } else { &display_name }
+        if display_name.is_empty() { "there".to_string() } else { escape_html(&display_name) }
     ))
     .into_response()
 }
@@ -292,4 +292,20 @@ async fn upsert_spotify_account(
     .bind(&now)
     .execute(db)
     .await;
+}
+
+/// Escapes text for interpolation into an HTML page.
+fn escape_html(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&#39;"),
+            c => escaped.push(c),
+        }
+    }
+    escaped
 }

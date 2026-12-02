@@ -58,6 +58,21 @@ async fn auth_info_with_spotify_linked() {
 }
 
 #[tokio::test]
+async fn oauth_callback_escapes_the_reflected_error() {
+    let (server, _pool) = setup().await;
+
+    let res = server
+        .get("/api/spotify/callback")
+        .add_query_param("error", "<script>alert(1)</script>")
+        .await;
+
+    res.assert_status_ok();
+    let page = res.text();
+    assert!(!page.contains("<script>alert(1)</script>"), "{page}");
+    assert!(page.contains("&lt;script&gt;alert(1)&lt;/script&gt;"), "{page}");
+}
+
+#[tokio::test]
 async fn init_auth_returns_state_and_redirect() {
     let (server, pool) = setup().await;
 
