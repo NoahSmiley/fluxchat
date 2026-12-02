@@ -151,7 +151,7 @@ struct RegisterView: View {
                             }
                         } label: {
                             Group {
-                                if authState.isLoading {
+                                if authState.isSubmitting {
                                     ProgressView()
                                         .tint(.black)
                                 } else {
@@ -165,7 +165,7 @@ struct RegisterView: View {
                             .foregroundStyle(.black)
                             .clipShape(RoundedRectangle(cornerRadius: 18))
                         }
-                        .disabled(formIncomplete || authState.isLoading)
+                        .disabled(formIncomplete || authState.isSubmitting)
                         .opacity(formIncomplete ? 0.5 : 1.0)
                     }
                     .padding(40)

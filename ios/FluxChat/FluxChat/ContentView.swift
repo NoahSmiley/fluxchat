@@ -5,7 +5,7 @@ struct ContentView: View {
 
     var body: some View {
         Group {
-            if authState.isLoading && authState.user == nil {
+            if authState.isRestoringSession {
                 ZStack {
                     Color.black.ignoresSafeArea()
                     ProgressView()
@@ -24,7 +24,7 @@ struct ContentView: View {
         }
         .preferredColorScheme(.dark)
         .task {
-            await authState.initialize()
+            await authState.restoreSession()
         }
     }
 }

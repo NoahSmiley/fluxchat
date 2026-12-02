@@ -132,7 +132,7 @@ struct LoginView: View {
                             }
                         } label: {
                             Group {
-                                if authState.isLoading {
+                                if authState.isSubmitting {
                                     ProgressView()
                                         .tint(.black)
                                 } else {
@@ -146,7 +146,7 @@ struct LoginView: View {
                             .foregroundStyle(.black)
                             .clipShape(RoundedRectangle(cornerRadius: 18))
                         }
-                        .disabled(email.isEmpty || password.isEmpty || authState.isLoading)
+                        .disabled(email.isEmpty || password.isEmpty || authState.isSubmitting)
                         .opacity(email.isEmpty || password.isEmpty ? 0.5 : 1.0)
                     }
                     .padding(40)
