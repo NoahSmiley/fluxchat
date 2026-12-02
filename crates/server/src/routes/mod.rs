@@ -71,7 +71,6 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/spotify/auth-info", get(spotify::get_auth_info))
         .route("/spotify/init-auth", post(spotify::init_auth))
         .route("/spotify/callback", get(spotify::spotify_callback_get))
-        .route("/spotify/callback", post(spotify::spotify_callback_post))
         .route("/spotify/unlink", post(spotify::unlink_spotify))
         .route("/spotify/token", get(spotify::get_token))
         .route("/spotify/search", get(spotify::search_tracks))

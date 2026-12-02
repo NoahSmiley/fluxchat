@@ -1,277 +1,169 @@
+//! Linking a Spotify account with the OAuth authorization-code flow (PKCE).
+//!
+//! The client registers a PKCE verifier with `init-auth` and gets back the
+//! OAuth `state` to use. Spotify redirects the browser to the callback here,
+//! or on desktop to a local listener that forwards to it, and the callback
+//! exchanges the code for tokens.
+
 use axum::{
     extract::{Query, State},
-    http::StatusCode,
-    response::{Html, IntoResponse},
+    response::Html,
     Json,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+use super::token::{TokenResponse, TOKEN_URL};
 use crate::auth::AuthUser;
-use crate::models::SpotifyCallbackRequest;
 use crate::AppState;
 
-use super::token::{SpotifyProfile, SpotifyTokenResponse, SPOTIFY_TOKEN_URL};
-
-/// POST /api/spotify/init-auth
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InitAuthRequest {
-    pub code_verifier: String,
+    code_verifier: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InitAuthResponse {
+    state: String,
+    redirect_uri: String,
+}
+
+#[derive(Deserialize)]
+pub struct OAuthCallbackQuery {
+    code: Option<String>,
+    state: Option<String>,
+    error: Option<String>,
+    /// The redirect URI used to start the flow, when it was not the server's own.
+    redirect_uri: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Profile {
+    display_name: Option<String>,
+}
+
+/// POST /api/spotify/init-auth
 pub async fn init_auth(
     user: AuthUser,
     State(state): State<Arc<AppState>>,
     Json(body): Json<InitAuthRequest>,
-) -> impl IntoResponse {
+) -> Json<InitAuthResponse> {
     let nonce = uuid::Uuid::new_v4().to_string();
     let mut pending = state.spotify_auth_pending.write().await;
-    pending.retain(|_, (uid, _)| uid != &user.id);
-    pending.insert(nonce.clone(), (user.id.clone(), body.code_verifier));
-    drop(pending);
+    pending.retain(|_, (user_id, _)| *user_id != user.id);
+    pending.insert(nonce.clone(), (user.id, body.code_verifier));
 
-    let redirect_uri = std::env::var("SPOTIFY_REDIRECT_URI")
-        .unwrap_or_else(|_| "http://127.0.0.1:3001/api/spotify/callback".to_string());
-
-    Json(serde_json::json!({
-        "state": nonce,
-        "redirectUri": redirect_uri,
-    }))
-    .into_response()
+    Json(InitAuthResponse {
+        state: nonce,
+        redirect_uri: state.config.spotify_redirect_uri.clone(),
+    })
 }
 
-/// GET /api/spotify/callback
-#[derive(Deserialize)]
-pub struct SpotifyOAuthQuery {
-    pub code: Option<String>,
-    pub state: Option<String>,
-    pub error: Option<String>,
-    pub redirect_uri: Option<String>,
-}
-
+/// GET /api/spotify/callback. Renders a page for the browser tab the user
+/// signed in with.
 pub async fn spotify_callback_get(
-    Query(query): Query<SpotifyOAuthQuery>,
+    Query(query): Query<OAuthCallbackQuery>,
     State(state): State<Arc<AppState>>,
-) -> impl IntoResponse {
+) -> Html<String> {
     if let Some(error) = &query.error {
-        return Html(format!(
-            r#"<html><body style="background:#1a1a2e;color:#fff;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
-            <div style="text-align:center"><h2>Spotify Authorization Failed</h2><p>{}</p><p>You can close this tab.</p></div></body></html>"#,
+        return page(&format!(
+            "<h2>Spotify Authorization Failed</h2><p>{}</p><p>You can close this tab.</p>",
             escape_html(error)
-        ))
-        .into_response();
+        ));
     }
-
-    let code = match &query.code {
-        Some(c) => c.clone(),
-        None => {
-            return Html(
-                r#"<html><body style="background:#1a1a2e;color:#fff;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
-                <div style="text-align:center"><h2>Missing authorization code</h2></div></body></html>"#.to_string(),
-            )
-            .into_response();
-        }
+    let Some(code) = &query.code else {
+        return page("<h2>Missing authorization code</h2>");
     };
-
-    let nonce = match &query.state {
-        Some(s) => s.clone(),
-        None => {
-            return Html(
-                r#"<html><body style="background:#1a1a2e;color:#fff;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
-                <div style="text-align:center"><h2>Missing state parameter</h2></div></body></html>"#.to_string(),
-            )
-            .into_response();
-        }
+    let Some(nonce) = &query.state else {
+        return page("<h2>Missing state parameter</h2>");
     };
-
-    let pending_entry = {
-        let mut pending = state.spotify_auth_pending.write().await;
-        pending.remove(&nonce)
+    let Some((user_id, code_verifier)) = state.spotify_auth_pending.write().await.remove(nonce) else {
+        return page("<h2>Auth session expired</h2><p>Please try linking again from the app.</p>");
     };
-
-    let (user_id, code_verifier) = match pending_entry {
-        Some(entry) => entry,
-        None => {
-            return Html(
-                r#"<html><body style="background:#1a1a2e;color:#fff;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
-                <div style="text-align:center"><h2>Auth session expired</h2><p>Please try linking again from the app.</p></div></body></html>"#.to_string(),
-            )
-            .into_response();
-        }
+    let Some(client_id) = state.config.spotify_client_id.as_deref() else {
+        return page("<h2>Server misconfigured</h2><p>SPOTIFY_CLIENT_ID not set.</p>");
     };
+    let redirect_uri = query
+        .redirect_uri
+        .as_deref()
+        .unwrap_or(&state.config.spotify_redirect_uri);
 
-    let client_id = std::env::var("SPOTIFY_CLIENT_ID").unwrap_or_default();
-    // Use the redirect_uri from the query (Tauri local listener) if provided,
-    // otherwise fall back to the env var (direct browser flow).
-    let redirect_uri = query.redirect_uri.clone().unwrap_or_else(|| {
-        std::env::var("SPOTIFY_REDIRECT_URI")
-            .unwrap_or_else(|_| "http://127.0.0.1:3001/api/spotify/callback".to_string())
-    });
-
-    if client_id.is_empty() {
-        return Html(
-            r#"<html><body style="background:#1a1a2e;color:#fff;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
-            <div style="text-align:center"><h2>Server misconfigured</h2><p>SPOTIFY_CLIENT_ID not set.</p></div></body></html>"#.to_string(),
-        )
-        .into_response();
-    }
-
-    let client = reqwest::Client::new();
-    let res = client
-        .post(SPOTIFY_TOKEN_URL)
+    let response = state
+        .http
+        .post(TOKEN_URL)
         .form(&[
             ("grant_type", "authorization_code"),
-            ("code", code.as_str()),
-            ("redirect_uri", redirect_uri.as_str()),
-            ("client_id", client_id.as_str()),
-            ("code_verifier", code_verifier.as_str()),
+            ("code", code),
+            ("redirect_uri", redirect_uri),
+            ("client_id", client_id),
+            ("code_verifier", &code_verifier),
         ])
         .send()
         .await;
-
-    let token_data: SpotifyTokenResponse = match res {
+    let token: TokenResponse = match response {
         Ok(r) if r.status().is_success() => match r.json().await {
-            Ok(t) => t,
-            Err(_) => {
-                return Html(
-                    r#"<html><body style="background:#1a1a2e;color:#fff;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
-                    <div style="text-align:center"><h2>Failed to parse Spotify response</h2></div></body></html>"#.to_string(),
-                )
-                .into_response();
-            }
+            Ok(token) => token,
+            Err(_) => return page("<h2>Failed to parse Spotify response</h2>"),
         },
         Ok(r) => {
             let body = r.text().await.unwrap_or_default();
-            return Html(format!(
-                r#"<html><body style="background:#1a1a2e;color:#fff;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
-                <div style="text-align:center"><h2>Spotify token exchange failed</h2><p style="color:#888">{}</p></div></body></html>"#,
+            return page(&format!(
+                r#"<h2>Spotify token exchange failed</h2><p style="color:#888">{}</p>"#,
                 escape_html(&body)
-            ))
-            .into_response();
+            ));
         }
         Err(e) => {
-            return Html(format!(
-                r#"<html><body style="background:#1a1a2e;color:#fff;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
-                <div style="text-align:center"><h2>Network error</h2><p>{}</p></div></body></html>"#,
-                escape_html(&e.to_string())
-            ))
-            .into_response();
+            return page(&format!("<h2>Network error</h2><p>{}</p>", escape_html(&e.to_string())));
         }
     };
 
-    let display_name = fetch_display_name(&client, &token_data.access_token).await;
-    upsert_spotify_account(&state.db, &user_id, &display_name, &token_data).await;
+    let display_name = display_name(&state.http, &token.access_token).await;
+    if let Err(e) = save_account(&state.db, &user_id, &display_name, &token).await {
+        tracing::error!("Saving Spotify account for {user_id}: {e}");
+        return page("<h2>Failed to save Spotify account</h2><p>Please try linking again.</p>");
+    }
 
+    let greeting = if display_name.is_empty() {
+        "there".to_string()
+    } else {
+        escape_html(&display_name)
+    };
     Html(format!(
         r#"<html>
 <head><title>Spotify — Flux</title></head>
-<body style="background:#1a1a2e;color:#fff;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
+<body style="{PAGE_STYLE}">
 <div style="text-align:center">
 <h2 style="color:#1db954">Spotify Linked Successfully!</h2>
-<p>Welcome, {}! You can close this tab and return to Flux.</p>
+<p>Welcome, {greeting}! You can close this tab and return to Flux.</p>
 <script>setTimeout(function(){{ try {{ window.close(); }} catch(e) {{}} }}, 3000);</script>
 </div>
-</body></html>"#,
-        if display_name.is_empty() { "there".to_string() } else { escape_html(&display_name) }
+</body></html>"#
     ))
-    .into_response()
 }
 
-/// POST /api/spotify/callback
-pub async fn spotify_callback_post(
-    user: AuthUser,
-    State(state): State<Arc<AppState>>,
-    Json(body): Json<SpotifyCallbackRequest>,
-) -> impl IntoResponse {
-    let client_id = std::env::var("SPOTIFY_CLIENT_ID").unwrap_or_default();
-    if client_id.is_empty() {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"error": "SPOTIFY_CLIENT_ID not configured"})),
-        )
-            .into_response();
-    }
-
-    let client = reqwest::Client::new();
-
-    let res = client
-        .post(SPOTIFY_TOKEN_URL)
-        .form(&[
-            ("grant_type", "authorization_code"),
-            ("code", &body.code),
-            ("redirect_uri", &body.redirect_uri),
-            ("client_id", &client_id),
-            ("code_verifier", &body.code_verifier),
-        ])
-        .send()
-        .await;
-
-    let token_data: SpotifyTokenResponse = match res {
-        Ok(r) if r.status().is_success() => match r.json().await {
-            Ok(t) => t,
-            Err(_) => {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(serde_json::json!({"error": "Failed to parse token response"})),
-                )
-                    .into_response()
-            }
-        },
-        Ok(r) => {
-            let status = r.status();
-            let body = r.text().await.unwrap_or_default();
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({"error": format!("Spotify token error ({}): {}", status, body)})),
-            )
-                .into_response();
-        }
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({"error": format!("Network error: {}", e)})),
-            )
-                .into_response()
-        }
+/// The Spotify display name, or empty if it can't be fetched.
+async fn display_name(http: &reqwest::Client, access_token: &str) -> String {
+    let profile = match http.get("https://api.spotify.com/v1/me").bearer_auth(access_token).send().await {
+        Ok(response) => response.json::<Profile>().await.ok(),
+        Err(_) => None,
     };
-
-    let display_name = fetch_display_name(&client, &token_data.access_token).await;
-    upsert_spotify_account(&state.db, &user.id, &display_name, &token_data).await;
-
-    Json(serde_json::json!({"success": true, "displayName": display_name})).into_response()
+    profile.and_then(|p| p.display_name).unwrap_or_default()
 }
 
-async fn fetch_display_name(client: &reqwest::Client, access_token: &str) -> String {
-    match client
-        .get("https://api.spotify.com/v1/me")
-        .bearer_auth(access_token)
-        .send()
-        .await
-    {
-        Ok(r) => r
-            .json::<SpotifyProfile>()
-            .await
-            .ok()
-            .and_then(|p| p.display_name)
-            .unwrap_or_default(),
-        Err(_) => String::new(),
-    }
-}
-
-async fn upsert_spotify_account(
+/// Stores the tokens, keeping the old refresh token if Spotify did not issue a
+/// new one. The display name goes in `accountId`.
+async fn save_account(
     db: &sqlx::SqlitePool,
     user_id: &str,
     display_name: &str,
-    token_data: &SpotifyTokenResponse,
-) {
-    let expires_at = chrono::Utc::now() + chrono::Duration::seconds(token_data.expires_in);
-    let now = chrono::Utc::now().to_rfc3339();
-    let account_id = uuid::Uuid::new_v4().to_string();
-
-    let _ = sqlx::query(
+    token: &TokenResponse,
+) -> sqlx::Result<()> {
+    let now = chrono::Utc::now();
+    sqlx::query(
         r#"INSERT INTO "account"
-           (id, userId, accountId, providerId, accessToken, refreshToken, accessTokenExpiresAt, scope, createdAt, updatedAt)
+             (id, userId, accountId, providerId, accessToken, refreshToken, accessTokenExpiresAt, scope, createdAt, updatedAt)
            VALUES (?, ?, ?, 'spotify', ?, ?, ?, ?, ?, ?)
            ON CONFLICT(userId, providerId) DO UPDATE SET
              accessToken = excluded.accessToken,
@@ -281,17 +173,27 @@ async fn upsert_spotify_account(
              accountId = excluded.accountId,
              updatedAt = excluded.updatedAt"#,
     )
-    .bind(&account_id)
+    .bind(uuid::Uuid::new_v4().to_string())
     .bind(user_id)
     .bind(display_name)
-    .bind(&token_data.access_token)
-    .bind(&token_data.refresh_token)
-    .bind(expires_at.to_rfc3339())
-    .bind(&token_data.scope)
-    .bind(&now)
-    .bind(&now)
+    .bind(&token.access_token)
+    .bind(&token.refresh_token)
+    .bind((now + chrono::Duration::seconds(token.expires_in)).to_rfc3339())
+    .bind(&token.scope)
+    .bind(now.to_rfc3339())
+    .bind(now.to_rfc3339())
     .execute(db)
-    .await;
+    .await?;
+    Ok(())
+}
+
+const PAGE_STYLE: &str = "background:#1a1a2e;color:#fff;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0";
+
+/// A centered message page. `body` must already be escaped.
+fn page(body: &str) -> Html<String> {
+    Html(format!(
+        r#"<html><body style="{PAGE_STYLE}"><div style="text-align:center">{body}</div></body></html>"#
+    ))
 }
 
 /// Escapes text for interpolation into an HTML page.

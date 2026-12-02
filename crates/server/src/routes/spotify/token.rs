@@ -1,9 +1,16 @@
 use serde::Deserialize;
 
-pub const SPOTIFY_TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
+use crate::error::AppError;
+use crate::AppState;
+
+pub const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
+
+/// Tokens are refreshed this long before they expire, so callers never get one
+/// that dies mid-request.
+const REFRESH_MARGIN: chrono::Duration = chrono::Duration::minutes(5);
 
 #[derive(Deserialize)]
-pub struct SpotifyTokenResponse {
+pub struct TokenResponse {
     pub access_token: String,
     pub refresh_token: Option<String>,
     pub expires_in: i64,
@@ -11,101 +18,98 @@ pub struct SpotifyTokenResponse {
     pub scope: String,
 }
 
-#[derive(Deserialize)]
-pub struct SpotifyProfile {
-    pub display_name: Option<String>,
+/// Why no Spotify access token is available.
+#[derive(Debug)]
+pub enum TokenError {
+    /// The account is not linked or cannot be refreshed. The message is shown to the user.
+    Unavailable(String),
+    Database(sqlx::Error),
 }
 
-pub async fn get_valid_token(db: &sqlx::SqlitePool, user_id: &str) -> Result<String, String> {
-    let row = sqlx::query_as::<_, (String, String)>(
-        r#"SELECT accessToken, COALESCE(accessTokenExpiresAt, '') FROM "account"
-           WHERE userId = ? AND providerId = 'spotify'"#,
-    )
-    .bind(user_id)
-    .fetch_optional(db)
-    .await
-    .map_err(|_| "Database error".to_string())?
-    .ok_or_else(|| "Spotify not linked".to_string())?;
-
-    let (token, expires_at) = row;
-
-    let now = chrono::Utc::now();
-    let is_expired = if expires_at.is_empty() {
-        true
-    } else {
-        chrono::DateTime::parse_from_rfc3339(&expires_at)
-            .map(|e| now > e - chrono::Duration::minutes(5))
-            .unwrap_or(true)
-    };
-
-    if is_expired {
-        refresh_user_token(db, user_id).await?;
-        let new_token = sqlx::query_scalar::<_, String>(
-            r#"SELECT accessToken FROM "account" WHERE userId = ? AND providerId = 'spotify'"#,
-        )
-        .bind(user_id)
-        .fetch_one(db)
-        .await
-        .map_err(|_| "Failed to fetch refreshed token".to_string())?;
-        Ok(new_token)
-    } else {
-        Ok(token)
+impl From<sqlx::Error> for TokenError {
+    fn from(err: sqlx::Error) -> Self {
+        Self::Database(err)
     }
 }
 
-async fn refresh_user_token(db: &sqlx::SqlitePool, user_id: &str) -> Result<(), String> {
-    let refresh_token = sqlx::query_scalar::<_, String>(
-        r#"SELECT refreshToken FROM "account" WHERE userId = ? AND providerId = 'spotify'"#,
-    )
-    .bind(user_id)
-    .fetch_optional(db)
-    .await
-    .map_err(|_| "Database error".to_string())?
-    .ok_or_else(|| "No refresh token".to_string())?;
+impl From<TokenError> for AppError {
+    fn from(err: TokenError) -> Self {
+        match err {
+            TokenError::Unavailable(reason) => AppError::unauthorized(reason),
+            TokenError::Database(e) => e.into(),
+        }
+    }
+}
 
-    let client_id =
-        std::env::var("SPOTIFY_CLIENT_ID").map_err(|_| "No SPOTIFY_CLIENT_ID".to_string())?;
+fn unavailable(reason: impl Into<String>) -> TokenError {
+    TokenError::Unavailable(reason.into())
+}
 
-    let client = reqwest::Client::new();
-    let res = client
-        .post(SPOTIFY_TOKEN_URL)
+/// The user's Spotify access token, refreshed first if it is about to expire.
+pub async fn valid_token(state: &AppState, user_id: &str) -> Result<String, TokenError> {
+    let (access_token, expires_at, refresh_token) =
+        sqlx::query_as::<_, (Option<String>, Option<String>, Option<String>)>(
+            r#"SELECT accessToken, accessTokenExpiresAt, refreshToken FROM "account"
+               WHERE userId = ? AND providerId = 'spotify'"#,
+        )
+        .bind(user_id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| unavailable("Spotify not linked"))?;
+
+    let fresh = expires_at
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(&at).ok())
+        .is_some_and(|at| chrono::Utc::now() <= at - REFRESH_MARGIN);
+    match access_token {
+        Some(token) if fresh => Ok(token),
+        _ => {
+            let refresh_token = refresh_token.ok_or_else(|| unavailable("No refresh token"))?;
+            refresh(state, user_id, &refresh_token).await
+        }
+    }
+}
+
+async fn refresh(state: &AppState, user_id: &str, refresh_token: &str) -> Result<String, TokenError> {
+    let client_id = state
+        .config
+        .spotify_client_id
+        .as_deref()
+        .ok_or_else(|| unavailable("No SPOTIFY_CLIENT_ID"))?;
+
+    let response = state
+        .http
+        .post(TOKEN_URL)
         .form(&[
             ("grant_type", "refresh_token"),
-            ("refresh_token", refresh_token.as_str()),
-            ("client_id", client_id.as_str()),
+            ("refresh_token", refresh_token),
+            ("client_id", client_id),
         ])
         .send()
         .await
-        .map_err(|e| format!("Network error: {}", e))?;
-
-    if !res.status().is_success() {
-        let status = res.status();
-        let body = res.text().await.unwrap_or_default();
-        tracing::error!("Spotify token refresh failed ({}): {}", status, body);
-        return Err(format!("Token refresh failed ({})", status));
+        .map_err(|e| unavailable(format!("Network error: {e}")))?;
+    if !response.status().is_success() {
+        let status = response.status();
+        let body = response.text().await.unwrap_or_default();
+        tracing::error!("Spotify token refresh failed ({status}): {body}");
+        return Err(unavailable(format!("Token refresh failed ({status})")));
     }
+    let token: TokenResponse = response.json().await.map_err(|_| unavailable("Parse error"))?;
 
-    let token_data: SpotifyTokenResponse =
-        res.json().await.map_err(|_| "Parse error".to_string())?;
-
-    let expires_at = chrono::Utc::now() + chrono::Duration::seconds(token_data.expires_in);
-    let now = chrono::Utc::now().to_rfc3339();
-
-    let _ = sqlx::query(
+    let now = chrono::Utc::now();
+    sqlx::query(
         r#"UPDATE "account" SET
-           accessToken = ?,
-           refreshToken = COALESCE(?, refreshToken),
-           accessTokenExpiresAt = ?,
-           updatedAt = ?
+             accessToken = ?,
+             refreshToken = COALESCE(?, refreshToken),
+             accessTokenExpiresAt = ?,
+             updatedAt = ?
            WHERE userId = ? AND providerId = 'spotify'"#,
     )
-    .bind(&token_data.access_token)
-    .bind(&token_data.refresh_token)
-    .bind(expires_at.to_rfc3339())
-    .bind(&now)
+    .bind(&token.access_token)
+    .bind(&token.refresh_token)
+    .bind((now + chrono::Duration::seconds(token.expires_in)).to_rfc3339())
+    .bind(now.to_rfc3339())
     .bind(user_id)
-    .execute(db)
-    .await;
-
-    Ok(())
+    .execute(&state.db)
+    .await?;
+    Ok(token.access_token)
 }

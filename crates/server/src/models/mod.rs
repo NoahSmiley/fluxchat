@@ -6,7 +6,7 @@ pub use message::*;
 pub use server::*;
 pub use user::*;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 /// A page of a time-ordered list, oldest item first. `cursor` is the oldest
 /// item's timestamp; pass it back to fetch the page before this one.
@@ -34,23 +34,7 @@ impl<T> PaginatedResponse<T> {
     }
 }
 
-// Spotify
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SpotifyCallbackRequest {
-    pub code: String,
-    pub code_verifier: String,
-    pub redirect_uri: String,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SpotifyAccountInfo {
-    pub linked: bool,
-    pub display_name: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+#[derive(Debug, Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct ListeningSession {
     pub id: String,
@@ -63,7 +47,7 @@ pub struct ListeningSession {
     pub updated_at: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueItem {
     pub id: String,
@@ -78,23 +62,6 @@ pub struct QueueItem {
     pub position: i64,
     pub created_at: String,
     pub source: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AddToQueueRequest {
-    pub track_uri: String,
-    pub track_name: String,
-    pub track_artist: String,
-    pub track_album: Option<String>,
-    pub track_image_url: Option<String>,
-    pub track_duration_ms: i64,
-    #[serde(default = "default_source")]
-    pub source: String,
-}
-
-fn default_source() -> String {
-    "spotify".to_string()
 }
 
 /// A cached link preview.

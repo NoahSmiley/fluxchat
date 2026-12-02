@@ -78,6 +78,70 @@ async fn add_to_queue_and_get() {
 }
 
 #[tokio::test]
+async fn queue_positions_follow_insertion_order() {
+    let (server, pool) = setup().await;
+    let (_user_id, token) = common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let voice_channel_id = uuid::Uuid::new_v4().to_string();
+
+    let (h, v) = auth_header(&token);
+    let session_id = server
+        .post("/api/spotify/sessions")
+        .add_header(h, v)
+        .json(&json!({ "voiceChannelId": voice_channel_id }))
+        .await
+        .json::<serde_json::Value>()["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    for name in ["first", "second", "third"] {
+        let (h, v) = auth_header(&token);
+        server
+            .post(&format!("/api/spotify/sessions/{session_id}/queue"))
+            .add_header(h, v)
+            .json(&json!({
+                "trackUri": format!("yt:{name}"),
+                "trackName": name,
+                "trackArtist": "Artist",
+                "trackDurationMs": 1000,
+                "source": "youtube"
+            }))
+            .await
+            .assert_status_ok();
+    }
+
+    let (h, v) = auth_header(&token);
+    let body: serde_json::Value = server
+        .get(&format!("/api/spotify/sessions/channel/{voice_channel_id}"))
+        .add_header(h, v)
+        .await
+        .json();
+    let queue = body["queue"].as_array().unwrap();
+    let order: Vec<_> = queue.iter().map(|item| (item["trackName"].clone(), item["position"].clone())).collect();
+    assert_eq!(order, [(json!("first"), json!(0)), (json!("second"), json!(1)), (json!("third"), json!(2))]);
+    assert_eq!(queue[0]["source"], "youtube");
+}
+
+#[tokio::test]
+async fn add_to_unknown_session_is_404() {
+    let (server, pool) = setup().await;
+    let (_user_id, token) = common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+
+    let (h, v) = auth_header(&token);
+    let res = server
+        .post("/api/spotify/sessions/nope/queue")
+        .add_header(h, v)
+        .json(&json!({
+            "trackUri": "spotify:track:x",
+            "trackName": "x",
+            "trackArtist": "x",
+            "trackDurationMs": 1
+        }))
+        .await;
+    res.assert_status_not_found();
+}
+
+#[tokio::test]
 async fn remove_from_queue() {
     let (server, pool) = setup().await;
 
