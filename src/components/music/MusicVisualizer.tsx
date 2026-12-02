@@ -2,8 +2,6 @@ import { useState, useRef, useEffect } from "react";
 import { X, Shuffle } from "lucide-react";
 import { dbg } from "@/lib/debug.js";
 
-// ── Kaleidoscopic Shader Visualizer (Easter Egg) ──
-
 const VERT_SRC = `#version 300 es
 in vec2 a_pos;
 void main(){ gl_Position = vec4(a_pos, 0.0, 1.0); }`;
@@ -114,11 +112,11 @@ function randomParams(): VisualizerParams {
 
 interface MusicVisualizerProps {
   isPaused: boolean;
-  albumArtUrl?: string;
   onClose: () => void;
 }
 
-export function MusicVisualizer({ isPaused, albumArtUrl, onClose }: MusicVisualizerProps) {
+/** Fullscreen kaleidoscopic Julia-set shader for vibe mode. */
+export function MusicVisualizer({ isPaused, onClose }: MusicVisualizerProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const glRef = useRef<{ gl: WebGL2RenderingContext; prog: WebGLProgram; locs: Record<string, WebGLUniformLocation | null> } | null>(null);
   const animRef = useRef<number>(0);
@@ -129,7 +127,6 @@ export function MusicVisualizer({ isPaused, albumArtUrl, onClose }: MusicVisuali
   const paramsRef = useRef(params);
   paramsRef.current = params;
 
-  // WebGL init
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -175,7 +172,6 @@ export function MusicVisualizer({ isPaused, albumArtUrl, onClose }: MusicVisuali
 
     glRef.current = { gl, prog, locs };
 
-    // Cleanup
     return () => {
       gl.deleteProgram(prog);
       gl.deleteShader(vs);
@@ -185,7 +181,6 @@ export function MusicVisualizer({ isPaused, albumArtUrl, onClose }: MusicVisuali
     };
   }, []);
 
-  // Render loop
   useEffect(() => {
     function frame() {
       const g = glRef.current;
@@ -193,7 +188,6 @@ export function MusicVisualizer({ isPaused, albumArtUrl, onClose }: MusicVisuali
       if (!g || !canvas) return;
       const { gl, locs } = g;
 
-      // Resize
       const dpr = window.devicePixelRatio || 1;
       const rect = canvas.getBoundingClientRect();
       const w = Math.round(rect.width * dpr);

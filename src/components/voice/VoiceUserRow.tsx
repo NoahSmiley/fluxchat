@@ -10,7 +10,7 @@ import { UserCard } from "@/components/sidebar/MemberList.js";
 import { Mic, MicOff, HeadphoneOff, Radio } from "lucide-react";
 import { avatarColor } from "@/lib/avatarColor.js";
 
-/** Tiny component so only the mic icon re-renders when speaking state changes, not the whole sidebar */
+/** Subscribes to its own speaking flag so a speaking change re-renders only this icon. */
 function SpeakingMic({ userId, isMuted, isDeafened }: { userId: string; isMuted?: boolean; isDeafened?: boolean }) {
   const isSpeaking = useVoiceStore((s) => s.speakingUserIds.has(userId));
   if (isDeafened) {
@@ -22,7 +22,7 @@ function SpeakingMic({ userId, isMuted, isDeafened }: { userId: string; isMuted?
   return <Mic size={14} className={`voice-speaking-mic ${isSpeaking ? "active" : ""}`} />;
 }
 
-/** Voice user row with hover-to-inspect UserCard */
+/** A sidebar voice user; hovering opens their user card. */
 export const VoiceUserRow = memo(function VoiceUserRow({
   userId, username, image, member, banner, ringStyle, ringClassName,
   isMuted, isDeafened, isStreaming, onContextMenu,
@@ -42,12 +42,11 @@ export const VoiceUserRow = memo(function VoiceUserRow({
   const [showCard, setShowCard] = useState(false);
   const [cardPos, setCardPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
   const rowRef = useRef<HTMLDivElement>(null);
-  const cardRef = useRef<HTMLDivElement>(null);
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dismissTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isHovered = useRef(false);
   const mountedAt = useRef(Date.now());
-  const { user } = useAuthStore();
+  const myUserId = useAuthStore((s) => s.user?.id);
   const { onlineUsers, userStatuses, userActivities } = useChatStore(useShallow((s) => ({
     onlineUsers: s.onlineUsers, userStatuses: s.userStatuses, userActivities: s.userActivities,
   })));
@@ -55,7 +54,6 @@ export const VoiceUserRow = memo(function VoiceUserRow({
     openDM: s.openDM, showDMs: s.showDMs,
   })));
 
-  // Cleanup timers on unmount to prevent stale popups when switching rooms
   useEffect(() => {
     mountedAt.current = Date.now();
     return () => {
@@ -82,7 +80,7 @@ export const VoiceUserRow = memo(function VoiceUserRow({
     isHovered.current = true;
     cancelDismiss();
     if (!member) return;
-    // Suppress hover-to-inspect if row just mounted (e.g. room expanding under cursor)
+    // A row that just appeared under the cursor (a room expanding) is not a hover.
     if (Date.now() - mountedAt.current < 400) return;
     hoverTimer.current = setTimeout(() => {
       if (rowRef.current && isHovered.current) {
@@ -96,14 +94,6 @@ export const VoiceUserRow = memo(function VoiceUserRow({
   const handleMouseLeave = () => {
     isHovered.current = false;
     if (hoverTimer.current) clearTimeout(hoverTimer.current);
-    scheduleDismiss();
-  };
-
-  const handleCardEnter = () => {
-    cancelDismiss();
-  };
-
-  const handleCardLeave = () => {
     scheduleDismiss();
   };
 
@@ -138,12 +128,7 @@ export const VoiceUserRow = memo(function VoiceUserRow({
         <SpeakingMic userId={userId} isMuted={isMuted} isDeafened={isDeafened} />
       </div>
       {showCard && member && createPortal(
-        <div
-          ref={cardRef}
-          className="voice-user-card-overlay"
-          onMouseEnter={handleCardEnter}
-          onMouseLeave={handleCardLeave}
-        >
+        <div className="voice-user-card-overlay" onMouseEnter={cancelDismiss} onMouseLeave={scheduleDismiss}>
           <UserCard
             member={member}
             activity={userActivities[userId]}
@@ -151,7 +136,7 @@ export const VoiceUserRow = memo(function VoiceUserRow({
             status={userStatuses[userId]}
             position={{ top: cardPos.top, left: cardPos.left }}
             onDM={() => { openDM(userId); showDMs(); setShowCard(false); }}
-            isSelf={userId === user?.id}
+            isSelf={userId === myUserId}
           />
         </div>,
         document.body

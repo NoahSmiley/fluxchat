@@ -1,57 +1,32 @@
-import { Volume2, Volume1, VolumeX, MicOff, HeadphoneOff, Radio } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
+import { Volume1, VolumeX, MicOff, HeadphoneOff, Radio } from "lucide-react";
 import { useVoiceStore } from "@/stores/voice/index.js";
-import { ParticipantTile } from "./ParticipantTile.js";
-import { LobbyMusicBar } from "./LobbyMusicBar.js";
+import { useSpotifyStore } from "@/stores/spotify/index.js";
+import { useNowPlaying } from "@/components/music/useNowPlaying.js";
 import { avatarColor, ringClass, ringGradientStyle, bannerBackground } from "@/lib/avatarColor.js";
-import type { SpotifyPlayerState } from "@/stores/spotify/types.js";
-import type { ListeningSession, QueueItem } from "@/types/user.js";
 import type { MemberWithUser } from "@/types/shared.js";
 import type { VoiceUser } from "@/stores/voice/types.js";
+import { ParticipantTile } from "./ParticipantTile.js";
+import { LobbyMusicBar } from "./LobbyMusicBar.js";
 
-// ── Types ──
-
-interface NowPlayingTrack {
-  name: string;
-  artist: string;
-  imageUrl?: string;
-}
-
-interface VoiceParticipantGridProps {
-  participants: VoiceUser[];
-  members: MemberWithUser[];
-  localParticipantIdentity: string | undefined;
-  participantVolumes: Record<string, number>;
-  setParticipantVolume: (userId: string, volume: number) => void;
-  screenSharerIds: Set<string>;
-  // Now-playing props
-  session: ListeningSession | null;
-  playerState: SpotifyPlayerState | null;
-  youtubeTrack: NowPlayingTrack | null;
-  queue: QueueItem[];
-  volume: number;
-  setVolume: (v: number) => void;
-}
-
-// ── Speaking Avatar ──
-// The glow ring animates via rAF reading audio levels directly from the store (no re-render).
-// Only the binary speaking boolean triggers a React re-render.
-function SpeakingAvatar({ userId, username, image, large, role, memberRingStyle, memberRingSpin, memberRingPatternSeed, isStreaming }: {
-  userId: string; username: string; image?: string | null; large?: boolean; role?: string;
-  memberRingStyle?: string; memberRingSpin?: boolean; memberRingPatternSeed?: number | null;
-  isStreaming?: boolean;
+/** Subscribes to its own speaking flag so only this avatar re-renders when it changes. */
+function SpeakingAvatar({ userId, username, member, isStreaming }: {
+  userId: string;
+  username: string;
+  member: MemberWithUser | undefined;
+  isStreaming: boolean;
 }) {
   const speaking = useVoiceStore((s) => s.speakingUserIds.has(userId));
-  const rc = ringClass(memberRingStyle, memberRingSpin, role, false, memberRingPatternSeed);
+  const ring = ringClass(member?.ringStyle, member?.ringSpin, member?.role, false, member?.ringPatternSeed);
 
   return (
-    <div className={`voice-avatar-wrapper ${large ? "large" : ""}`}>
-      <div className={`voice-participant-ring ${rc}`} style={{ "--ring-color": avatarColor(username), ...ringGradientStyle(memberRingPatternSeed, memberRingStyle) } as React.CSSProperties}>
-        <div className={`voice-participant-avatar ${speaking ? "speaking" : ""} ${large ? "large" : ""}`}>
-          {image ? (
-            <img src={image} alt={username} className="avatar-img" />
-          ) : (
-            username.charAt(0).toUpperCase()
-          )}
+    <div className="voice-avatar-wrapper large">
+      <div
+        className={`voice-participant-ring ${ring}`}
+        style={{ "--ring-color": avatarColor(username), ...ringGradientStyle(member?.ringPatternSeed, member?.ringStyle) } as React.CSSProperties}
+      >
+        <div className={`voice-participant-avatar ${speaking ? "speaking" : ""} large`}>
+          {member?.image ? <img src={member.image} alt={username} className="avatar-img" /> : username.charAt(0).toUpperCase()}
         </div>
       </div>
       {isStreaming && (
@@ -63,32 +38,23 @@ function SpeakingAvatar({ userId, username, image, large, role, memberRingStyle,
   );
 }
 
-// ── Now-Playing Bar ──
-function NowPlayingBar({ session, playerState, youtubeTrack, queue, volume, setVolume }: {
-  session: ListeningSession | null;
-  playerState: SpotifyPlayerState | null;
-  youtubeTrack: NowPlayingTrack | null;
-  queue: { trackName: string }[];
-  volume: number;
-  setVolume: (v: number) => void;
-}) {
-  if (!session) return null;
-
-  const spotifyTrack = playerState?.track_window?.current_track;
-  const npName = youtubeTrack ? youtubeTrack.name : spotifyTrack?.name;
-  const npArtist = youtubeTrack ? youtubeTrack.artist : spotifyTrack?.artists.map(a => a.name).join(", ");
-  const npArt = youtubeTrack ? youtubeTrack.imageUrl : spotifyTrack?.album.images[0]?.url;
-  if (!npName) return null;
-  const nextTrack = queue[0];
+/** The jam session's current track (Spotify or YouTube), with a music volume control. */
+function NowPlayingBar() {
+  const { hasSession, nextTrack, volume, setVolume } = useSpotifyStore(useShallow((s) => ({
+    hasSession: !!s.session,
+    nextTrack: s.queue[0],
+    volume: s.volume,
+    setVolume: s.setVolume,
+  })));
+  const track = useNowPlaying();
+  if (!hasSession || !track?.name) return null;
 
   return (
     <div className="voice-now-playing">
-      {npArt && (
-        <img src={npArt} alt="" className="voice-np-art" crossOrigin="anonymous" />
-      )}
+      {track.albumArtUrl && <img src={track.albumArtUrl} alt="" className="voice-np-art" crossOrigin="anonymous" />}
       <div className="voice-np-info">
-        <span className="voice-np-name">{npName}</span>
-        <span className="voice-np-artist">{npArtist}</span>
+        <span className="voice-np-name">{track.name}</span>
+        <span className="voice-np-artist">{track.artist}</span>
       </div>
       <div className="voice-np-volume">
         <button
@@ -116,41 +82,33 @@ function NowPlayingBar({ session, playerState, youtubeTrack, queue, volume, setV
   );
 }
 
-// ── Main Export ──
-export function VoiceParticipantGrid({
-  participants,
-  members,
-  localParticipantIdentity,
-  participantVolumes,
-  setParticipantVolume,
-  screenSharerIds,
-  session,
-  playerState,
-  youtubeTrack,
-  queue,
-  volume,
-  setVolume,
-}: VoiceParticipantGridProps) {
+interface VoiceParticipantGridProps {
+  participants: VoiceUser[];
+  members: MemberWithUser[];
+  screenSharerIds: Set<string>;
+}
+
+export function VoiceParticipantGrid({ participants, members, screenSharerIds }: VoiceParticipantGridProps) {
+  const { localIdentity, participantVolumes, setParticipantVolume } = useVoiceStore(useShallow((s) => ({
+    localIdentity: s.room?.localParticipant.identity,
+    participantVolumes: s.participantVolumes,
+    setParticipantVolume: s.setParticipantVolume,
+  })));
+
   return (
     <>
-      {/* Participants */}
       <div className="voice-participants-grid">
         {participants.map((user) => {
           const member = members.find((m) => m.userId === user.userId);
-          const tileBanner = bannerBackground(member?.bannerCss, member?.bannerPatternSeed);
+          const volume = participantVolumes[user.userId] ?? 1;
           return (
-            <ParticipantTile key={user.userId} userId={user.userId} username={user.username} banner={tileBanner}>
-              <SpeakingAvatar
-                userId={user.userId}
-                username={user.username}
-                image={member?.image}
-                role={member?.role}
-                memberRingStyle={member?.ringStyle}
-                memberRingSpin={member?.ringSpin}
-                memberRingPatternSeed={member?.ringPatternSeed}
-                isStreaming={screenSharerIds.has(user.userId)}
-                large
-              />
+            <ParticipantTile
+              key={user.userId}
+              userId={user.userId}
+              username={user.username}
+              banner={bannerBackground(member?.bannerCss, member?.bannerPatternSeed)}
+            >
+              <SpeakingAvatar userId={user.userId} username={user.username} member={member} isStreaming={screenSharerIds.has(user.userId)} />
               <span className="voice-tile-name">
                 {user.username}
                 {(user.isMuted || user.isDeafened) && (
@@ -160,16 +118,16 @@ export function VoiceParticipantGrid({
                   </span>
                 )}
               </span>
-              {user.userId !== localParticipantIdentity && (
+              {user.userId !== localIdentity && (
                 <div className="voice-tile-volume">
                   <input
                     type="range"
                     min="0"
                     max="200"
-                    value={Math.round((participantVolumes[user.userId] ?? 1.0) * 100)}
+                    value={Math.round(volume * 100)}
                     onChange={(e) => setParticipantVolume(user.userId, parseInt(e.target.value) / 100)}
                     className="volume-slider"
-                    title={`Volume: ${Math.round((participantVolumes[user.userId] ?? 1.0) * 100)}%`}
+                    title={`Volume: ${Math.round(volume * 100)}%`}
                   />
                 </div>
               )}
@@ -178,18 +136,8 @@ export function VoiceParticipantGrid({
         })}
       </div>
 
-      {/* Lobby music bar (easter egg) */}
       <LobbyMusicBar />
-
-      {/* Mini now-playing bar (Spotify or YouTube) */}
-      <NowPlayingBar
-        session={session}
-        playerState={playerState}
-        youtubeTrack={youtubeTrack}
-        queue={queue}
-        volume={volume}
-        setVolume={setVolume}
-      />
+      <NowPlayingBar />
     </>
   );
 }
