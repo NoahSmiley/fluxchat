@@ -398,7 +398,7 @@ impl DeviceLoop {
                     if self.output.is_none() {
                         self.playout.apply_pending();
                     }
-                    if ticks % POLL_DEVICES_EVERY == 0 {
+                    if ticks.is_multiple_of(POLL_DEVICES_EVERY) {
                         self.poll_devices();
                     }
                 }

@@ -295,6 +295,9 @@ struct Playout {
     target_min: usize,
     target: usize,
     clean_chunks: u32,
+    /// Boxed so a removed slot goes back to the control side as garbage
+    /// (`Box<dyn Any>`) without an allocation on the audio thread.
+    #[allow(clippy::vec_box)]
     slots: Vec<Box<Slot>>,
     cmd_rx: Consumer<Cmd>,
     garbage_tx: Producer<Garbage>,

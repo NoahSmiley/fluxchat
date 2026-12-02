@@ -1176,7 +1176,7 @@ async fn ticker(inner: Weak<Inner>) {
         } else {
             0
         };
-        if audio.is_some() && every > 0 && n % every == 0 {
+        if audio.is_some() && every > 0 && n.is_multiple_of(every) {
             inner.emit(VoiceEvent::Stats {
                 stats: Box::new(inner.stats()),
             });
