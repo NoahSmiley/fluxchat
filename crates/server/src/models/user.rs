@@ -45,27 +45,6 @@ pub struct VoiceParticipant {
     pub exit_sound_url: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DmChannelResponse {
-    pub id: String,
-    pub other_user: DmOtherUser,
-    pub created_at: String,
-}
-
-#[derive(Debug, Serialize)]
-pub struct DmOtherUser {
-    pub id: String,
-    pub username: String,
-    pub image: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreateDmRequest {
-    pub user_id: String,
-}
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceTokenRequest {

@@ -1,134 +1,87 @@
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
-    response::IntoResponse,
     Json,
 };
+use flux_shared::constants::MESSAGE_PAGE_SIZE;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+use super::dm_participants;
 use crate::auth::AuthUser;
+use crate::error::{AppError, AppResult};
 use crate::models::{DmMessage, PaginatedResponse};
 use crate::AppState;
 
-use super::{DmMessageQuery, UserSearchQuery};
+/// DM search happens on the client, which alone can decrypt; the server only
+/// hands over the most recent messages to search through.
+const SEARCH_WINDOW: i64 = 500;
 
-/// GET /api/dms/:dmChannelId/messages
+#[derive(Deserialize)]
+pub struct DmMessageQuery {
+    cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct DmSearchQuery {
+    q: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct DmSearchResults {
+    items: Vec<DmMessage>,
+}
+
+async fn require_participant(db: &sqlx::SqlitePool, dm_channel_id: &str, user_id: &str) -> AppResult<()> {
+    match dm_participants(db, dm_channel_id).await? {
+        Some((user1, user2)) if user1 == user_id || user2 == user_id => Ok(()),
+        _ => Err(AppError::forbidden("Not a participant")),
+    }
+}
+
+/// GET /api/dms/{dmChannelId}/messages
 pub async fn list_dm_messages(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(dm_channel_id): Path<String>,
     Query(query): Query<DmMessageQuery>,
-) -> impl IntoResponse {
-    // Verify user is participant
-    let channel = sqlx::query_as::<_, (String, String)>(
-        "SELECT user1_id, user2_id FROM dm_channels WHERE id = ?",
+) -> AppResult<Json<PaginatedResponse<DmMessage>>> {
+    require_participant(&state.db, &dm_channel_id, &user.id).await?;
+
+    let rows: Vec<DmMessage> = sqlx::query_as(
+        "SELECT * FROM dm_messages
+         WHERE dm_channel_id = ?1 AND (?2 IS NULL OR created_at < ?2)
+         ORDER BY created_at DESC LIMIT ?3",
     )
     .bind(&dm_channel_id)
-    .fetch_optional(&state.db)
-    .await
-    .ok()
-    .flatten();
+    .bind(&query.cursor)
+    .bind(MESSAGE_PAGE_SIZE + 1)
+    .fetch_all(&state.db)
+    .await?;
 
-    match channel {
-        Some((u1, u2)) if u1 == user.id || u2 == user.id => {}
-        _ => {
-            return (
-                StatusCode::FORBIDDEN,
-                Json(serde_json::json!({"error": "Not a participant"})),
-            )
-                .into_response()
-        }
-    }
-
-    let limit: i64 = 50;
-
-    let items = if let Some(cursor) = &query.cursor {
-        sqlx::query_as::<_, DmMessage>(
-            "SELECT * FROM dm_messages WHERE dm_channel_id = ? AND created_at < ? ORDER BY created_at DESC LIMIT ?",
-        )
-        .bind(&dm_channel_id)
-        .bind(cursor)
-        .bind(limit + 1)
-        .fetch_all(&state.db)
-        .await
-        .unwrap_or_default()
-    } else {
-        sqlx::query_as::<_, DmMessage>(
-            "SELECT * FROM dm_messages WHERE dm_channel_id = ? ORDER BY created_at DESC LIMIT ?",
-        )
-        .bind(&dm_channel_id)
-        .bind(limit + 1)
-        .fetch_all(&state.db)
-        .await
-        .unwrap_or_default()
-    };
-
-    let has_more = items.len() as i64 > limit;
-    let mut items = items;
-    if has_more {
-        items.pop();
-    }
-    items.reverse();
-
-    let cursor = items.first().map(|m| m.created_at.clone());
-
-    Json(PaginatedResponse {
-        items,
-        cursor,
-        has_more,
-    })
-    .into_response()
+    Ok(Json(PaginatedResponse::from_newest_first(rows, MESSAGE_PAGE_SIZE, |m| &m.created_at)))
 }
 
-/// GET /api/dms/:dmChannelId/messages/search
+/// GET /api/dms/{dmChannelId}/messages/search?q=...
+///
+/// Returns the latest messages, oldest first, for the client to decrypt and search.
 pub async fn search_dm_messages(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(dm_channel_id): Path<String>,
-    Query(query): Query<UserSearchQuery>,
-) -> impl IntoResponse {
-    match query.q.as_deref() {
-        Some(q) if !q.trim().is_empty() => {},
-        _ => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({"error": "Missing query"})),
-            )
-                .into_response()
-        }
-    };
-
-    // Verify user is participant
-    let channel = sqlx::query_as::<_, (String, String)>(
-        "SELECT user1_id, user2_id FROM dm_channels WHERE id = ?",
-    )
-    .bind(&dm_channel_id)
-    .fetch_optional(&state.db)
-    .await
-    .ok()
-    .flatten();
-
-    match channel {
-        Some((u1, u2)) if u1 == user.id || u2 == user.id => {}
-        _ => {
-            return (
-                StatusCode::FORBIDDEN,
-                Json(serde_json::json!({"error": "Not a participant"})),
-            )
-                .into_response()
-        }
+    Query(query): Query<DmSearchQuery>,
+) -> AppResult<Json<DmSearchResults>> {
+    if query.q.as_deref().is_none_or(|q| q.trim().is_empty()) {
+        return Err(AppError::bad_request("Missing query"));
     }
+    require_participant(&state.db, &dm_channel_id, &user.id).await?;
 
-    // Return raw messages for client-side decryption and filtering (E2EE)
-    let mut items = sqlx::query_as::<_, DmMessage>(
-        "SELECT * FROM dm_messages WHERE dm_channel_id = ? ORDER BY created_at DESC LIMIT 500",
+    let mut items: Vec<DmMessage> = sqlx::query_as(
+        "SELECT * FROM dm_messages WHERE dm_channel_id = ? ORDER BY created_at DESC LIMIT ?",
     )
     .bind(&dm_channel_id)
+    .bind(SEARCH_WINDOW)
     .fetch_all(&state.db)
-    .await
-    .unwrap_or_default();
-
+    .await?;
     items.reverse();
-
-    Json(serde_json::json!({"items": items})).into_response()
+    Ok(Json(DmSearchResults { items }))
 }

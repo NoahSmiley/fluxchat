@@ -1,206 +1,139 @@
 mod search;
 
-pub use search::*;
+pub use search::{search_messages, search_server_messages};
 
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
-    response::IntoResponse,
     Json,
 };
+use flux_shared::constants::MESSAGE_PAGE_SIZE;
 use serde::{Deserialize, Serialize};
+use sqlx::{QueryBuilder, Sqlite, SqlitePool};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::auth::AuthUser;
-use crate::models::{Attachment, Message, Reaction};
+use crate::error::{AppError, AppResult};
+use crate::membership;
+use crate::models::{Attachment, Message, PaginatedResponse, Reaction};
 use crate::AppState;
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct MessageWithAttachments {
+const MAX_PAGE_SIZE: i64 = 100;
+
+#[derive(Serialize)]
+pub struct MessageWithAttachments {
     #[serde(flatten)]
     message: Message,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     attachments: Vec<Attachment>,
 }
 
 #[derive(Deserialize)]
 pub struct MessageQuery {
-    pub cursor: Option<String>,
-    pub limit: Option<i64>,
+    cursor: Option<String>,
+    limit: Option<i64>,
 }
 
 #[derive(Deserialize)]
 pub struct ReactionQuery {
-    pub ids: Option<String>,
+    /// Comma-separated message ids.
+    ids: Option<String>,
 }
 
-/// Batch-fetch attachments for a list of messages and combine them.
-pub(super) fn attach_to_messages(
-    mut items: Vec<Message>,
-    mut attachment_map: std::collections::HashMap<String, Vec<Attachment>>,
-) -> Vec<MessageWithAttachments> {
-    items
-        .drain(..)
-        .map(|msg| {
-            let attachments = attachment_map.remove(&msg.id).unwrap_or_default();
-            MessageWithAttachments {
-                message: msg,
-                attachments,
-            }
-        })
-        .collect()
+/// Fails unless the channel exists and the user is a member of its server.
+async fn require_channel_access(
+    db: &SqlitePool,
+    user_id: &str,
+    channel_id: &str,
+    not_member: &'static str,
+) -> AppResult<()> {
+    match membership::can_access_channel(db, user_id, channel_id).await? {
+        None => Err(AppError::not_found("Channel not found")),
+        Some(false) => Err(AppError::forbidden(not_member)),
+        Some(true) => Ok(()),
+    }
 }
 
-/// Build an attachment map from a list of messages.
-pub(super) async fn fetch_attachment_map(
-    db: &sqlx::SqlitePool,
-    items: &[Message],
-) -> std::collections::HashMap<String, Vec<Attachment>> {
-    let mut attachment_map: std::collections::HashMap<String, Vec<Attachment>> =
-        std::collections::HashMap::new();
-    if !items.is_empty() {
-        let msg_ids: Vec<&str> = items.iter().map(|m| m.id.as_str()).collect();
-        let placeholders: Vec<String> = msg_ids.iter().map(|_| "?".to_string()).collect();
-        let in_clause = placeholders.join(",");
-        let sql = format!(
-            "SELECT * FROM attachments WHERE message_id IN ({})",
-            in_clause
-        );
-        let mut query = sqlx::query_as::<_, Attachment>(&sql);
-        for id in &msg_ids {
-            query = query.bind(id);
+/// Pairs each message with its attachments, loaded in one query.
+async fn with_attachments(
+    db: &SqlitePool,
+    messages: Vec<Message>,
+) -> sqlx::Result<Vec<MessageWithAttachments>> {
+    let mut by_message: HashMap<String, Vec<Attachment>> = HashMap::new();
+    if !messages.is_empty() {
+        let mut query = QueryBuilder::<Sqlite>::new("SELECT * FROM attachments WHERE message_id IN (");
+        let mut ids = query.separated(", ");
+        for message in &messages {
+            ids.push_bind(&message.id);
         }
-        let all_attachments = query.fetch_all(db).await.unwrap_or_default();
-        for att in all_attachments {
-            if let Some(ref mid) = att.message_id {
-                attachment_map.entry(mid.clone()).or_default().push(att);
+        ids.push_unseparated(")");
+        for attachment in query.build_query_as::<Attachment>().fetch_all(db).await? {
+            if let Some(message_id) = attachment.message_id.clone() {
+                by_message.entry(message_id).or_default().push(attachment);
             }
         }
     }
-    attachment_map
+
+    Ok(messages
+        .into_iter()
+        .map(|message| MessageWithAttachments {
+            attachments: by_message.remove(&message.id).unwrap_or_default(),
+            message,
+        })
+        .collect())
 }
 
-/// GET /api/channels/:channelId/messages
+/// GET /api/channels/{channelId}/messages
 pub async fn list_messages(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(channel_id): Path<String>,
     Query(query): Query<MessageQuery>,
-) -> impl IntoResponse {
-    let limit = query.limit.unwrap_or(50).min(100);
+) -> AppResult<Json<PaginatedResponse<MessageWithAttachments>>> {
+    require_channel_access(&state.db, &user.id, &channel_id, "Not a member of this server").await?;
 
-    // Verify access: channel exists and user is a member of its server
-    let server_id = sqlx::query_scalar::<_, String>(
-        "SELECT server_id FROM channels WHERE id = ?",
+    let limit = query.limit.unwrap_or(MESSAGE_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE);
+    let rows: Vec<Message> = sqlx::query_as(
+        "SELECT * FROM messages
+         WHERE channel_id = ?1 AND (?2 IS NULL OR created_at < ?2)
+         ORDER BY created_at DESC LIMIT ?3",
     )
     .bind(&channel_id)
-    .fetch_optional(&state.db)
-    .await
-    .ok()
-    .flatten();
+    .bind(&query.cursor)
+    .bind(limit + 1)
+    .fetch_all(&state.db)
+    .await?;
 
-    let server_id = match server_id {
-        Some(s) => s,
-        None => {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(serde_json::json!({"error": "Channel not found"})),
-            )
-                .into_response()
-        }
-    };
-
-    let is_member = sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(*) FROM memberships WHERE user_id = ? AND server_id = ?",
-    )
-    .bind(&user.id)
-    .bind(&server_id)
-    .fetch_one(&state.db)
-    .await
-    .unwrap_or(0);
-
-    if is_member == 0 {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(serde_json::json!({"error": "Not a member of this server"})),
-        )
-            .into_response();
-    }
-
-    let items = if let Some(cursor) = &query.cursor {
-        sqlx::query_as::<_, Message>(
-            "SELECT * FROM messages WHERE channel_id = ? AND created_at < ? ORDER BY created_at DESC LIMIT ?",
-        )
-        .bind(&channel_id)
-        .bind(cursor)
-        .bind(limit + 1)
-        .fetch_all(&state.db)
-        .await
-        .unwrap_or_default()
-    } else {
-        sqlx::query_as::<_, Message>(
-            "SELECT * FROM messages WHERE channel_id = ? ORDER BY created_at DESC LIMIT ?",
-        )
-        .bind(&channel_id)
-        .bind(limit + 1)
-        .fetch_all(&state.db)
-        .await
-        .unwrap_or_default()
-    };
-
-    let has_more = items.len() as i64 > limit;
-    let mut items = items;
-    if has_more {
-        items.pop();
-    }
-    items.reverse(); // chronological order
-
-    let cursor = items.first().map(|m| m.created_at.clone());
-
-    let attachment_map = fetch_attachment_map(&state.db, &items).await;
-    let items_with_attachments = attach_to_messages(items, attachment_map);
-
-    Json(serde_json::json!({
-        "items": items_with_attachments,
-        "cursor": cursor,
-        "hasMore": has_more,
+    let page = PaginatedResponse::from_newest_first(rows, limit, |m| &m.created_at);
+    Ok(Json(PaginatedResponse {
+        items: with_attachments(&state.db, page.items).await?,
+        cursor: page.cursor,
+        has_more: page.has_more,
     }))
-    .into_response()
 }
 
-/// GET /api/messages/reactions
+/// GET /api/messages/reactions?ids=a,b,c
 pub async fn get_reactions(
     State(state): State<Arc<AppState>>,
     _user: AuthUser,
     Query(query): Query<ReactionQuery>,
-) -> impl IntoResponse {
-    let ids: Vec<String> = query
+) -> AppResult<Json<Vec<Reaction>>> {
+    let ids: Vec<&str> = query
         .ids
         .as_deref()
-        .unwrap_or("")
+        .unwrap_or_default()
         .split(',')
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
+        .filter(|id| !id.is_empty())
         .collect();
-
     if ids.is_empty() {
-        return Json(Vec::<Reaction>::new()).into_response();
+        return Ok(Json(Vec::new()));
     }
 
-    let placeholders: Vec<String> = ids.iter().map(|_| "?".to_string()).collect();
-    let in_clause = placeholders.join(",");
-    let sql = format!(
-        "SELECT * FROM reactions WHERE message_id IN ({})",
-        in_clause
-    );
-
-    let mut query_builder = sqlx::query_as::<_, Reaction>(&sql);
-    for id in &ids {
-        query_builder = query_builder.bind(id);
+    let mut sql = QueryBuilder::<Sqlite>::new("SELECT * FROM reactions WHERE message_id IN (");
+    let mut binds = sql.separated(", ");
+    for id in ids {
+        binds.push_bind(id);
     }
-
-    let items = query_builder.fetch_all(&state.db).await.unwrap_or_default();
-
-    Json(items).into_response()
+    binds.push_unseparated(")");
+    Ok(Json(sql.build_query_as().fetch_all(&state.db).await?))
 }

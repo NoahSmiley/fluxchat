@@ -8,12 +8,30 @@ pub use user::*;
 
 use serde::{Deserialize, Serialize};
 
+/// A page of a time-ordered list, oldest item first. `cursor` is the oldest
+/// item's timestamp; pass it back to fetch the page before this one.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct PaginatedResponse<T: Serialize> {
+pub struct PaginatedResponse<T> {
     pub items: Vec<T>,
     pub cursor: Option<String>,
     pub has_more: bool,
+}
+
+impl<T> PaginatedResponse<T> {
+    /// Builds a page from up to `limit + 1` rows fetched newest first; the
+    /// extra row only signals that older items exist.
+    pub fn from_newest_first(mut rows: Vec<T>, limit: i64, created_at: impl Fn(&T) -> &str) -> Self {
+        let limit = usize::try_from(limit).unwrap_or(0);
+        let has_more = rows.len() > limit;
+        rows.truncate(limit);
+        rows.reverse();
+        Self {
+            cursor: rows.first().map(|row| created_at(row).to_string()),
+            items: rows,
+            has_more,
+        }
+    }
 }
 
 // Spotify
