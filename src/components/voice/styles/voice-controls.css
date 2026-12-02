@@ -167,68 +167,6 @@
   flex-shrink: 0;
 }
 
-/* ── Stats Overlay ── */
-
-:root {
-  --stats-good: #22d3ee;
-  --stats-warn: #fbbf24;
-  --stats-bad: #f87171;
-}
-
-.stats-overlay {
-  position: absolute;
-  top: 48px;
-  right: 12px;
-  z-index: 50;
-  background: rgba(10, 10, 10, 0.92);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 10px;
-  padding: 12px 14px;
-  min-width: 200px;
-  font-size: 12px;
-  color: var(--text-secondary);
-  backdrop-filter: blur(8px);
-  pointer-events: auto;
-}
-
-.stats-overlay-title {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  margin-bottom: 8px;
-}
-
-.stats-overlay-section {
-  margin-bottom: 8px;
-}
-
-.stats-overlay-label {
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
-  margin-bottom: 4px;
-}
-
-.stats-overlay-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 2px 0;
-}
-
-.stats-overlay-row span:first-child {
-  color: var(--text-muted);
-}
-
-.stats-overlay-row span:last-child {
-  font-variant-numeric: tabular-nums;
-  color: var(--text-primary);
-}
-
 .voice-controls-bar {
   display: flex;
   justify-content: center;
