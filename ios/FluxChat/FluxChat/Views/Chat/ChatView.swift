@@ -51,6 +51,9 @@ struct ChatView: View {
                     },
                     onCancelEdit: { editingMessage = nil }
                 )
+                // A fresh composer per channel, so a draft, pending uploads or typing state
+                // never carry over into the next channel.
+                .id(channel.id)
             }
             .background(Theme.bgSecondary)
 
@@ -68,6 +71,11 @@ struct ChatView: View {
                 )
                 .transition(.opacity)
             }
+        }
+        .onChange(of: channel.id) {
+            editingMessage = nil
+            actionSheetMessage = nil
+            search.close()
         }
     }
 

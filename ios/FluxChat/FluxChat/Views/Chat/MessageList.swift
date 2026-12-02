@@ -34,7 +34,8 @@ struct MessageList: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: chatState.messages.count) {
+            // Follow new messages, but not older pages prepended by "Load earlier messages".
+            .onChange(of: chatState.messages.last?.id) {
                 withAnimation(.easeOut(duration: 0.2)) {
                     proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
                 }
