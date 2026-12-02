@@ -151,7 +151,7 @@ describe("useSpotifyStore", () => {
           sessionId: "s1",
           voiceChannelId: "vc1",
           queueItem: newItem,
-        } as any);
+        });
 
         expect(useSpotifyStore.getState().queue).toHaveLength(1);
         expect(useSpotifyStore.getState().queue[0]).toEqual(newItem);
@@ -168,7 +168,7 @@ describe("useSpotifyStore", () => {
           sessionId: "s1",
           voiceChannelId: "vc1",
           queueItem: newItem,
-        } as any);
+        });
 
         expect(useSpotifyStore.getState().queue).toHaveLength(2);
         expect(useSpotifyStore.getState().queue[1].id).toBe("qi2");
@@ -184,7 +184,7 @@ describe("useSpotifyStore", () => {
           sessionId: "s2",
           voiceChannelId: "vc1",
           queueItem: newItem,
-        } as any);
+        });
 
         expect(useSpotifyStore.getState().queue).toEqual([]);
       });
@@ -197,7 +197,7 @@ describe("useSpotifyStore", () => {
           sessionId: "s1",
           voiceChannelId: "vc1",
           queueItem: makeQueueItem(),
-        } as any);
+        });
 
         expect(useSpotifyStore.getState().queue).toEqual([]);
       });
@@ -214,9 +214,10 @@ describe("useSpotifyStore", () => {
 
         useSpotifyStore.getState().handleWSEvent({
           type: "spotify_queue_remove",
+          voiceChannelId: "vc1",
           sessionId: "s1",
           itemId: "qi1",
-        } as any);
+        });
 
         expect(useSpotifyStore.getState().queue).toHaveLength(1);
         expect(useSpotifyStore.getState().queue[0].id).toBe("qi2");
@@ -229,9 +230,10 @@ describe("useSpotifyStore", () => {
 
         useSpotifyStore.getState().handleWSEvent({
           type: "spotify_queue_remove",
+          voiceChannelId: "vc1",
           sessionId: "s2",
           itemId: "qi1",
-        } as any);
+        });
 
         expect(useSpotifyStore.getState().queue).toHaveLength(1);
       });
@@ -243,9 +245,10 @@ describe("useSpotifyStore", () => {
 
         useSpotifyStore.getState().handleWSEvent({
           type: "spotify_queue_remove",
+          voiceChannelId: "vc1",
           sessionId: "s1",
           itemId: "nonexistent",
-        } as any);
+        });
 
         expect(useSpotifyStore.getState().queue).toHaveLength(1);
       });
@@ -262,8 +265,9 @@ describe("useSpotifyStore", () => {
 
         useSpotifyStore.getState().handleWSEvent({
           type: "spotify_session_ended",
+          voiceChannelId: "vc1",
           sessionId: "s1",
-        } as any);
+        });
 
         expect(useSpotifyStore.getState().session).toBeNull();
         expect(useSpotifyStore.getState().queue).toEqual([]);
@@ -277,8 +281,9 @@ describe("useSpotifyStore", () => {
 
         useSpotifyStore.getState().handleWSEvent({
           type: "spotify_session_ended",
+          voiceChannelId: "vc1",
           sessionId: "s1",
-        } as any);
+        });
 
         expect(mockedGateway.send).toHaveBeenCalledWith({
           type: "update_activity",
@@ -296,8 +301,9 @@ describe("useSpotifyStore", () => {
 
         useSpotifyStore.getState().handleWSEvent({
           type: "spotify_session_ended",
+          voiceChannelId: "vc1",
           sessionId: "s2",
-        } as any);
+        });
 
         // State should remain unchanged
         expect(useSpotifyStore.getState().session).toEqual(session);

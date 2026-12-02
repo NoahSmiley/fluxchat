@@ -1,8 +1,7 @@
 import type { StoreApi } from "zustand";
 import type { SpotifyAccount, ListeningSession, QueueItem, SpotifyTrack, WSServerEvent } from "@/types/shared.js";
 
-// ── Spotify Web Playback SDK ──
-
+/** Spotify Web Playback SDK (https://sdk.scdn.co/spotify-player.js), as far as we use it. */
 export interface SpotifyPlayerState {
   paused: boolean;
   position: number;
@@ -56,8 +55,6 @@ declare global {
     __fluxSpotifyDeviceId?: string | null;
   }
 }
-
-// ── Store ──
 
 export type MusicSource = "spotify" | "youtube";
 

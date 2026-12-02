@@ -1,10 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-let mockChannels: any[] = [];
-
 class MockBroadcastChannel {
   name: string;
-  onmessage: ((e: any) => void) | null = null;
+  onmessage: ((e: { data: unknown }) => void) | null = null;
   constructor(name: string) {
     this.name = name;
     mockChannels.push(this);
@@ -12,6 +10,8 @@ class MockBroadcastChannel {
   postMessage = vi.fn();
   close = vi.fn();
 }
+
+let mockChannels: MockBroadcastChannel[] = [];
 
 vi.stubGlobal("BroadcastChannel", MockBroadcastChannel);
 

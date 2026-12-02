@@ -62,7 +62,7 @@ vi.mock("../voice/store.js", () => ({
   },
 }));
 
-import { useSpotifyStore } from "@/stores/spotify/index.js";
+import { useSpotifyStore, type SpotifyPlayer } from "@/stores/spotify/index.js";
 import { useYouTubeStore } from "@/stores/youtube.js";
 import { gateway } from "@/lib/ws.js";
 
@@ -122,7 +122,7 @@ describe("useSpotifyStore", () => {
         nextTrack: vi.fn(),
       };
       useSpotifyStore.setState({
-        player: mockPlayer as any,
+        player: mockPlayer as unknown as SpotifyPlayer,
         deviceId: "device-123",
         playerState: {
           paused: false,

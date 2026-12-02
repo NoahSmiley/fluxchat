@@ -1,34 +1,21 @@
 import { useKeybindsStore } from "@/stores/keybinds.js";
 
-// ── Environment Detection ────────────────────────────────────────────────────
-
 export const isTauri = "__TAURI_INTERNALS__" in window;
 
-// ── Input Detection ──────────────────────────────────────────────────────────
-
 export function isTextInput(el: EventTarget | null): boolean {
-  if (!el || !(el instanceof HTMLElement)) return false;
-  const tag = el.tagName;
-  if (tag === "INPUT" || tag === "TEXTAREA") return true;
-  if (el.isContentEditable) return true;
-  return false;
+  return el instanceof HTMLElement && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
 }
 
-// ── Key Label Formatting ─────────────────────────────────────────────────────
-
+/** "KeyV" → "V", "Digit1" → "1"; other codes ("Space", "F1") read fine as they are. */
 export function formatKeyLabel(e: KeyboardEvent): string {
-  if (e.code.startsWith("Key")) return e.code.slice(3);
-  if (e.code.startsWith("Digit")) return e.code.slice(5);
-  if (e.code === "Space") return "Space";
-  return e.code;
+  return e.code.replace(/^(Key|Digit)/, "");
 }
 
-// ── Mouse Button Config ──────────────────────────────────────────────────────
-
+/** Gamer numbering: right click is "Mouse 2", middle click "Mouse 3". */
 const MOUSE_LABELS: Record<number, string> = {
   0: "Mouse 1",
-  1: "Mouse 3", // middle click is conventionally "mouse 3"
-  2: "Mouse 2", // right click is conventionally "mouse 2"
+  1: "Mouse 3",
+  2: "Mouse 2",
   3: "Mouse 4",
   4: "Mouse 5",
 };
@@ -41,9 +28,7 @@ export function mouseLabel(button: number): string {
   return MOUSE_LABELS[button] ?? `Mouse ${button + 1}`;
 }
 
-// ── Hold-Keybind Lookup ──────────────────────────────────────────────────────
-
-/** Find the PTT or PTM keybind that has a key assigned. */
+/** The bound push-to-talk or push-to-mute keybind, if any. */
 export function getHoldKeybind() {
   const { keybinds } = useKeybindsStore.getState();
   return keybinds.find(
@@ -52,8 +37,6 @@ export function getHoldKeybind() {
       kb.key !== null
   );
 }
-
-// ── Global Key Hook Management (Tauri / Windows) ─────────────────────────────
 
 let globalHookActive = false;
 
@@ -77,8 +60,6 @@ export async function stopGlobalHook() {
   try {
     const { invoke } = await import("@tauri-apps/api/core");
     await invoke("stop_global_key_listen");
-  } catch {
-    // ignore
-  }
+  } catch { /* the hook is gone either way */ }
   globalHookActive = false;
 }
