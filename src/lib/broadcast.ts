@@ -12,7 +12,6 @@ export interface ChatStateMessage {
 export interface VoiceStateMessage {
   type: "voice-state";
   connectedChannelId: string | null;
-  watchingScreenShare: string | null;
   screenSharerParticipantId: string | null;
   screenSharerUsername: string | null;
 }
@@ -21,25 +20,9 @@ export type StateMessage = ChatStateMessage | VoiceStateMessage;
 
 // ── Command messages (popout → main) ──
 
-interface SendMessageCommand {
-  type: "send-message";
-  content: string;
-}
-
-interface WatchScreenShareCommand {
-  type: "watch-screenshare";
-  participantId: string;
-}
-
-interface StopWatchingCommand {
-  type: "stop-watching";
-}
-
-interface RequestStateCommand {
-  type: "request-state";
-}
-
-type CommandMessage = SendMessageCommand | WatchScreenShareCommand | StopWatchingCommand | RequestStateCommand;
+type CommandMessage =
+  | { type: "send-message"; content: string }
+  | { type: "request-state" };
 
 // ── Tauri event names ──
 const TAURI_STATE_EVENT = "flux-state";
@@ -56,7 +39,7 @@ let _tauriReady = false;
 let _tauriFailed = false;
 
 function hasTauriRuntime(): boolean {
-  return typeof window !== "undefined" && !!(window as any).__TAURI_INTERNALS__;
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
 async function ensureTauri() {

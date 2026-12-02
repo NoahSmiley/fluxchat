@@ -1,92 +1,62 @@
-import type { VoiceParticipant } from "@/types/shared.js";
+import type { WSServerEvent } from "@/types/shared.js";
 import { gateway } from "@/lib/ws.js";
 import { broadcastState, onCommand, isPopout } from "@/lib/broadcast.js";
-import { dbg } from "@/lib/debug.js";
-import type { StoreApi } from "zustand";
-import type { VoiceState } from "./types.js";
-import { checkLobbyMusic } from "./lobby.js";
+import { useAuthStore } from "@/stores/auth.js";
+import { updateLobbyMusic } from "./lobby.js";
+import { displayName } from "./participants.js";
+import { reannounceVoiceState } from "./session.js";
+import type { VoiceState, VoiceStore } from "./types.js";
 
-// ═══════════════════════════════════════════════════════════════════
-// WebSocket Event Handlers
-// ═══════════════════════════════════════════════════════════════════
+type VoiceStateEvent = Extract<WSServerEvent, { type: "voice_state" }>;
 
-// Lazy ref to auth store (avoids circular import)
-let _authStore: { getState: () => { user?: { id: string } | null } } | null = null;
-import("@/stores/auth.js").then((m) => { _authStore = m.useAuthStore; });
+function handleVoiceState(store: VoiceStore, { channelId, participants }: VoiceStateEvent) {
+  const { connectedChannelId, room } = store.getState();
+  const connectedHere = connectedChannelId === channelId;
+  let occupants = participants;
+  if (connectedHere) {
+    const local = room?.localParticipant;
+    if (local && !occupants.some((p) => p.userId === local.identity)) {
+      // The server lost track of us (e.g. it restarted): keep our tile and tell it again.
+      occupants = [...occupants, { userId: local.identity, username: displayName(local) }];
+      reannounceVoiceState();
+    }
+  } else {
+    // A stale broadcast must not put us back into a channel we left.
+    const userId = useAuthStore.getState().user?.id;
+    if (userId) occupants = occupants.filter((p) => p.userId !== userId);
+  }
+  store.setState((s) => ({ channelParticipants: { ...s.channelParticipants, [channelId]: occupants } }));
+  if (connectedHere) updateLobbyMusic(store);
+}
 
-export function initVoiceEvents(store: StoreApi<VoiceState>) {
-  // Listen for voice_state events from WebSocket (for sidebar display)
+function broadcastVoiceState({ connectedChannelId, screenSharers, pinnedScreenShare }: VoiceState) {
+  const sharer = screenSharers.find((s) => s.participantId === pinnedScreenShare);
+  broadcastState({
+    type: "voice-state",
+    connectedChannelId,
+    screenSharerParticipantId: sharer?.participantId ?? null,
+    screenSharerUsername: sharer?.username ?? null,
+  });
+}
+
+/** Gateway voice presence, plus voice state for popout windows (from the main window only). */
+export function initVoiceEvents(store: VoiceStore) {
   gateway.on((event) => {
-    if (event.type === "voice_state") {
-      const { connectedChannelId, room } = store.getState();
-      let { participants } = event;
-      dbg("voice", `voice_state received ch=${event.channelId} participants=${participants.length} connectedCh=${connectedChannelId}`, participants);
+    if (event.type === "voice_state") handleVoiceState(store, event);
+  });
+  gateway.onConnect(reannounceVoiceState);
 
-      if (connectedChannelId === event.channelId) {
-        // We're connected to this channel — if the server sent an empty list
-        // (e.g. after backend restart), ensure our own entry is preserved
-        // and re-announce so the server catches up.
-        const localId = room?.localParticipant?.identity;
-        if (localId && !participants.some((p: VoiceParticipant) => p.userId === localId)) {
-          const localName = room?.localParticipant?.name ?? localId.slice(0, 8);
-          participants = [...participants, { userId: localId, username: localName }];
-          // Re-announce our presence so the server adds us
-          gateway.send({ type: "voice_state_update", channelId: event.channelId, action: "join" });
-          dbg("voice", "voice_state: self missing from connected channel — re-announcing join");
-        }
-      } else {
-        // Not connected to this channel — filter out our own userId
-        // so stale backend broadcasts don't re-add our avatar after leaving
-        const userId = _authStore?.getState()?.user?.id;
-        if (userId) {
-          participants = participants.filter((p: VoiceParticipant) => p.userId !== userId);
-        }
-      }
-      store.getState()._setChannelParticipants(event.channelId, participants);
-      // Re-check lobby music when participants change in our connected channel
-      if (connectedChannelId === event.channelId) {
-        checkLobbyMusic();
-      }
+  if (isPopout()) return;
+  store.subscribe((state, prev) => {
+    if (
+      state.connectedChannelId !== prev.connectedChannelId ||
+      state.screenSharers !== prev.screenSharers ||
+      state.pinnedScreenShare !== prev.pinnedScreenShare
+    ) {
+      broadcastVoiceState(state);
     }
   });
-
-  // Re-announce voice state on WebSocket reconnect (e.g. after server restart)
-  // Only re-announce if the LiveKit room is still connected — prevents stale
-  // ghost entries when the WS reconnects after the user already left voice.
-  gateway.onConnect(() => {
-    const { connectedChannelId, room } = store.getState();
-    if (connectedChannelId && room) {
-      gateway.send({ type: "voice_state_update", channelId: connectedChannelId, action: "join" });
-    }
+  onCommand((command) => {
+    if (command.type === "request-state") broadcastVoiceState(store.getState());
   });
-
-  // ═══════════════════════════════════════════════════════════════════
-  // BroadcastChannel Sync (Popout Windows)
-  // ═══════════════════════════════════════════════════════════════════
-
-  function broadcastVoiceState() {
-    const state = store.getState();
-    const pinnedSharer = state.screenSharers.find(
-      (s) => s.participantId === state.pinnedScreenShare,
-    );
-    broadcastState({
-      type: "voice-state",
-      connectedChannelId: state.connectedChannelId,
-      watchingScreenShare: state.pinnedScreenShare,
-      screenSharerParticipantId: pinnedSharer?.participantId ?? null,
-      screenSharerUsername: pinnedSharer?.username ?? null,
-    });
-  }
-
-  if (!isPopout()) {
-    // Broadcast voice state on changes
-    store.subscribe(() => broadcastVoiceState());
-
-    // Respond to request-state from popout windows
-    onCommand((cmd) => {
-      if (cmd.type === "request-state") {
-        broadcastVoiceState();
-      }
-    });
-  }
 }

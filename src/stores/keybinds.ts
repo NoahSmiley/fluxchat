@@ -63,3 +63,8 @@ export const useKeybindsStore = create<KeybindsState>()(
     }
   )
 );
+
+/** With push-to-talk bound, the mic idles muted and voice gating stands down. */
+export function hasPushToTalk(): boolean {
+  return useKeybindsStore.getState().keybinds.some((kb) => kb.action === "push-to-talk" && kb.key !== null);
+}
