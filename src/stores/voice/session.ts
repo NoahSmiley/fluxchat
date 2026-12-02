@@ -231,7 +231,8 @@ export async function joinVoiceChannel(store: VoiceStore, channelId: string) {
     const muted = hasPushToTalk();
     if (muted) room.localParticipant.setMicrophoneEnabled(false).catch((e) => dbg("voice", "Muting for push-to-talk failed", e));
     room.switchActiveDevice("audiooutput", audioSettings.audioOutputDeviceId || "default").catch(() => {});
-    session.startLocalAudio(room, audioSettings, bitrate);
+    // Settings may have changed while we were connecting.
+    session.startLocalAudio(room, store.getState().audioSettings, bitrate);
 
     const local = room.localParticipant;
     const channelParticipants = { ...store.getState().channelParticipants };
