@@ -2,177 +2,77 @@ import { create } from "zustand";
 import * as api from "@/lib/api/index.js";
 import { gateway } from "@/lib/ws.js";
 import { dbg } from "@/lib/debug.js";
-
-// Types are exported from index.ts — no re-export needed here
-
+import { startOAuthFlow } from "./account.js";
+import { handleWSEvent } from "./events.js";
+import { pause, play, seek, setVolume, skip, updateActivity } from "./playback.js";
+import { connectPlayer, disconnectPlayer, ensureDeviceId, initializeSDK } from "./player.js";
+import { searchTracks, setSearchSource } from "./search.js";
+import { addTrackToQueue, endSession, leaveSession, loadSession, removeFromQueue, startSession } from "./session.js";
 import type { SpotifyState } from "./types.js";
-import { persistPlayer, yt } from "./types.js";
 
-// Action creators
-import { createEnsureDeviceId, createUpdateActivity, createPlay, createPause, createSkip, createSeek, createSetVolume } from "./playback.js";
-import { createAddTrackToQueue, createRemoveFromQueue } from "./queue.js";
-import { createSearchTracks, createSetSearchInput, createSetSearchSource } from "./search.js";
-import { createStartSession, createLoadSession, createLeaveSession, createEndSession } from "./session.js";
-import { createHandleWSEvent } from "./events.js";
-import { createStartOAuthFlow, createConnectPlayer } from "./lifecycle.js";
+let listeningToGateway = false;
 
-// ═══════════════════════════════════════════════════════════════════
-// Module-level state
-// ═══════════════════════════════════════════════════════════════════
+export const useSpotifyStore = create<SpotifyState>()((set, get, store) => ({
+  account: null,
+  player: null,
+  deviceId: null,
+  playerState: null,
+  volume: 0.5,
+  session: null,
+  queue: [],
+  isHost: false,
+  searchResults: [],
+  searchLoading: false,
+  polling: false,
+  oauthError: null,
+  searchSource: "spotify",
+  searchInput: "",
 
-let wsUnsub: (() => void) | null = null;
-let sdkReady = false;
+  loadAccount: async () => {
+    try {
+      const account = await api.getSpotifyAuthInfo();
+      set({ account });
+      if (account.linked) initializeSDK(store);
+    } catch (e) {
+      dbg("spotify", "Loading the Spotify account failed", e);
+      set({ account: null });
+    }
+    if (!listeningToGateway) {
+      listeningToGateway = true;
+      gateway.on((event) => get().handleWSEvent(event));
+    }
+  },
 
-// ═══════════════════════════════════════════════════════════════════
-// Store Definition
-// ═══════════════════════════════════════════════════════════════════
+  startOAuthFlow: () => startOAuthFlow(store),
 
-export const useSpotifyStore = create<SpotifyState>()((set, get, storeApi) => {
-  // Create action implementations bound to the store
-  const ensureDeviceId = createEnsureDeviceId(storeApi);
-  const updateActivity = createUpdateActivity(storeApi);
-  const play = createPlay(storeApi);
-  const pause = createPause(storeApi);
-  const skip = createSkip(storeApi);
-  const seek = createSeek(storeApi);
-  const setVolume = createSetVolume(storeApi);
-  const addTrackToQueue = createAddTrackToQueue(storeApi);
-  const removeFromQueue = createRemoveFromQueue(storeApi);
-  const searchTracks = createSearchTracks(storeApi);
-  const setSearchInput = createSetSearchInput(storeApi);
-  const setSearchSource = createSetSearchSource(storeApi);
-  const startSession = createStartSession(storeApi);
-  const loadSession = createLoadSession(storeApi);
-  const leaveSession = createLeaveSession(storeApi);
-  const endSession = createEndSession(storeApi);
-  const handleWSEvent = createHandleWSEvent(storeApi);
-  const startOAuthFlow = createStartOAuthFlow(storeApi);
-  const connectPlayer = createConnectPlayer(storeApi);
+  unlinkAccount: async () => {
+    disconnectPlayer(store);
+    await api.unlinkSpotify();
+    set({ account: { linked: false } });
+  },
 
-  return {
-    // ── Initial State ──
-    account: null,
-    player: null,
-    deviceId: null,
-    playerState: null,
-    volume: 0.5,
-    session: null,
-    queue: [],
-    isHost: false,
-    searchResults: [],
-    searchLoading: false,
-    polling: false,
-    oauthError: null,
-    searchSource: "spotify" as const,
-    searchInput: "",
+  initializeSDK: () => initializeSDK(store),
+  connectPlayer: () => connectPlayer(store),
+  disconnectPlayer: () => disconnectPlayer(store),
+  ensureDeviceId: () => ensureDeviceId(store),
+  updateActivity: () => updateActivity(store),
 
-    // ── Extracted Actions ──
-    ensureDeviceId,
-    updateActivity,
-    play,
-    pause,
-    skip,
-    seek,
-    setVolume,
-    addTrackToQueue,
-    removeFromQueue,
-    searchTracks,
-    setSearchInput,
-    setSearchSource,
-    startSession,
-    loadSession,
-    leaveSession,
-    endSession,
-    handleWSEvent,
-    startOAuthFlow,
-    connectPlayer,
+  searchTracks: (query) => searchTracks(store, query),
+  setSearchInput: (searchInput) => set({ searchInput }),
+  setSearchSource: (source) => setSearchSource(store, source),
 
-    // ── Inline Actions (account / SDK lifecycle) ──
+  startSession: (voiceChannelId) => startSession(store, voiceChannelId),
+  loadSession: (voiceChannelId) => loadSession(store, voiceChannelId),
+  leaveSession: () => leaveSession(store),
+  endSession: () => endSession(store),
+  addTrackToQueue: (track) => addTrackToQueue(store, track),
+  removeFromQueue: (itemId) => removeFromQueue(store, itemId),
 
-    loadAccount: async () => {
-      dbg("spotify", "loadAccount");
-      try {
-        const info = await api.getSpotifyAuthInfo();
-        dbg("spotify", "loadAccount result", { linked: info.linked, displayName: info.displayName });
-        set({ account: info });
-        if (info.linked) {
-          get().initializeSDK();
-        }
-      } catch (e) {
-        dbg("spotify", "loadAccount failed", e);
-        set({ account: null });
-      }
+  play: (trackUri, source) => play(store, trackUri, source),
+  pause: () => pause(store),
+  skip: (trackUri) => void skip(store, trackUri),
+  seek: (ms) => seek(store, ms),
+  setVolume: (volume) => setVolume(store, volume),
 
-      if (!wsUnsub) {
-        wsUnsub = gateway.on((event) => get().handleWSEvent(event));
-      }
-    },
-
-    unlinkAccount: async () => {
-      get().disconnectPlayer();
-      await api.unlinkSpotify();
-      set({ account: { linked: false }, deviceId: null, playerState: null });
-      persistPlayer(null, null);
-    },
-
-    initializeSDK: () => {
-      if (sdkReady && get().player && get().deviceId) {
-        dbg("spotify", "initializeSDK skipped — already ready", { deviceId: get().deviceId });
-        return;
-      }
-      dbg("spotify", "initializeSDK", { sdkReady, hasPlayer: !!get().player, hasSpotifyGlobal: !!window.Spotify });
-
-      if (window.Spotify) {
-        dbg("spotify", "SDK already loaded, calling connectPlayer");
-        sdkReady = true;
-        get().connectPlayer();
-        return;
-      }
-
-      if (document.getElementById("spotify-sdk-script")) {
-        dbg("spotify", "SDK script tag exists, waiting for ready callback");
-        window.onSpotifyWebPlaybackSDKReady = () => {
-          dbg("spotify", "onSpotifyWebPlaybackSDKReady fired (existing script)");
-          sdkReady = true;
-          get().connectPlayer();
-        };
-        return;
-      }
-
-      window.onSpotifyWebPlaybackSDKReady = () => {
-        dbg("spotify", "onSpotifyWebPlaybackSDKReady fired");
-        sdkReady = true;
-        get().connectPlayer();
-      };
-
-      const script = document.createElement("script");
-      script.id = "spotify-sdk-script";
-      script.src = "https://sdk.scdn.co/spotify-player.js";
-      script.async = true;
-      script.crossOrigin = "anonymous"; // Required for COEP credentialless
-      script.onload = () => dbg("spotify", "SDK script loaded successfully");
-      script.onerror = (e) => dbg("spotify", "SDK script FAILED to load", e);
-      document.body.appendChild(script);
-      dbg("spotify", "SDK script tag appended to DOM");
-    },
-
-    disconnectPlayer: () => {
-      const { player } = get();
-      if (player) {
-        player.disconnect();
-        sdkReady = false;
-        set({ player: null, deviceId: null, playerState: null });
-        persistPlayer(null, null);
-      }
-    },
-
-    cleanup: () => {
-      get().disconnectPlayer();
-      yt().stopYouTube();
-      if (wsUnsub) {
-        wsUnsub();
-        wsUnsub = null;
-      }
-    },
-  };
-});
+  handleWSEvent: (event) => handleWSEvent(store, event),
+}));

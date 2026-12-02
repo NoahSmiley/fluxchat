@@ -1,277 +1,171 @@
-import type { StoreApi } from "zustand";
-import type { SpotifyState } from "./types.js";
-import { playOnDevice, yt, getYouTubeAudio, useYouTubeStore, dbg } from "./types.js";
 import * as api from "@/lib/api/index.js";
 import { gateway } from "@/lib/ws.js";
+import { useYouTubeStore, type YouTubeTrackInfo } from "@/stores/youtube.js";
+import { ensureDeviceId, playOnDevice } from "./player.js";
+import type { SpotifyStore } from "./types.js";
 
-// ═══════════════════════════════════════════════════════════════════
-// Playback action creators
-// ═══════════════════════════════════════════════════════════════════
+const youtube = () => useYouTubeStore.getState();
 
-export function createEnsureDeviceId(store: StoreApi<SpotifyState>) {
-  return async (): Promise<string | null> => {
-    let { deviceId } = store.getState();
-    if (deviceId) {
-      dbg("spotify", `ensureDeviceId already have ${deviceId}`);
-      return deviceId;
-    }
+/** Display info for a YouTube video: from the session queue, else from our search results. */
+export function youtubeTrackInfo(store: SpotifyStore, videoId: string): YouTubeTrackInfo | undefined {
+  const queued = store.getState().queue.find((item) => item.trackUri === videoId);
+  if (queued) {
+    return { name: queued.trackName, artist: queued.trackArtist, imageUrl: queued.trackImageUrl ?? "", durationMs: queued.trackDurationMs };
+  }
+  const found = youtube().youtubeSearchResults.find((track) => track.id === videoId);
+  return found && { name: found.title, artist: found.channel, imageUrl: found.thumbnail, durationMs: found.durationMs };
+}
 
-    // Try reconnecting the existing player
-    const { player } = store.getState();
-    if (player) {
-      dbg("spotify", "ensureDeviceId reconnecting player...");
-      player.connect();
-      for (let i = 0; i < 10; i++) {
-        await new Promise((r) => setTimeout(r, 500));
-        deviceId = store.getState().deviceId;
-        if (deviceId) {
-          dbg("spotify", `ensureDeviceId got deviceId=${deviceId} after ${i + 1} polls`);
-          return deviceId;
-        }
-      }
-    }
-
-    dbg("spotify", "ensureDeviceId FAILED — no deviceId after 10 polls", { hasPlayer: !!player });
-    return null;
+/** Sync messages carry YouTube metadata so other members need no lookup of their own. */
+function trackMetadata(info: YouTubeTrackInfo | undefined) {
+  return info && {
+    trackName: info.name,
+    trackArtist: info.artist,
+    trackImageUrl: info.imageUrl,
+    trackDurationMs: info.durationMs,
   };
 }
 
-export function createUpdateActivity(store: StoreApi<SpotifyState>) {
-  return () => {
-    const { playerState } = store.getState();
-    const { youtubeTrack, youtubePaused } = yt();
-
-    // YouTube activity
-    if (youtubeTrack && !youtubePaused) {
-      yt().updateYouTubeActivity();
-      return;
-    }
-
-    // Spotify activity
-    if (!playerState || !playerState.track_window.current_track) {
-      gateway.send({ type: "update_activity", activity: null });
-      return;
-    }
-
-    const track = playerState.track_window.current_track;
-    if (playerState.paused) {
-      gateway.send({ type: "update_activity", activity: null });
-      return;
-    }
-
-    gateway.send({
-      type: "update_activity",
-      activity: {
-        name: track.name,
-        activityType: "listening",
-        artist: track.artists.map((a) => a.name).join(", "),
-        albumArt: track.album.images[0]?.url,
-        durationMs: track.duration_ms,
-        progressMs: playerState.position,
-      },
-    });
-  };
+export async function playSpotifyTrack(store: SpotifyStore, trackUri: string, positionMs?: number) {
+  const deviceId = await ensureDeviceId(store);
+  if (deviceId) await playOnDevice(deviceId, [trackUri], positionMs);
 }
 
-export function createPlay(store: StoreApi<SpotifyState>) {
-  return async (trackUri?: string, source?: string) => {
-    const { session, player, queue } = store.getState();
-    const { youtubeTrack } = yt();
-    if (!session) return;
+/** Our presence activity: the YouTube or Spotify track playing, or nothing. */
+export function updateActivity(store: SpotifyStore) {
+  const { youtubeTrack, youtubePaused, updateYouTubeActivity } = youtube();
+  if (youtubeTrack && !youtubePaused) {
+    updateYouTubeActivity();
+    return;
+  }
+  const { playerState } = store.getState();
+  const track = playerState?.track_window.current_track;
+  if (!playerState || !track || playerState.paused) {
+    gateway.send({ type: "update_activity", activity: null });
+    return;
+  }
+  gateway.send({
+    type: "update_activity",
+    activity: {
+      name: track.name,
+      activityType: "listening",
+      artist: track.artists.map((a) => a.name).join(", "),
+      albumArt: track.album.images[0]?.url,
+      durationMs: track.duration_ms,
+      progressMs: playerState.position,
+    },
+  });
+}
 
-    // Determine the effective source
-    let effectiveSource = source ?? queue.find(i => i.trackUri === trackUri)?.source ?? undefined;
+export async function play(store: SpotifyStore, trackUri?: string, source?: string) {
+  const { session, player, queue, playerState } = store.getState();
+  if (!session) return;
 
-    // Resume case: no trackUri means resume whatever is currently active
-    if (!trackUri) {
-      if (youtubeTrack) {
-        // Resume YouTube
-        dbg("spotify", "play: resuming YouTube");
-        const audio = getYouTubeAudio();
-        if (audio) {
-          audio.play();
-          useYouTubeStore.setState({ youtubePaused: false });
-        }
-        gateway.send({
-          type: "spotify_playback_control",
-          sessionId: session.id,
-          action: "play",
-          positionMs: Math.round(yt().youtubeProgress),
-          source: "youtube",
-        });
-        store.getState().updateActivity();
-        return;
-      }
-      // Resume Spotify
-      dbg("spotify", "play: resuming Spotify");
+  if (!trackUri) {
+    if (youtube().youtubeTrack) {
+      youtube().resumeYouTube();
+      gateway.send({ type: "spotify_playback_control", sessionId: session.id, action: "play", positionMs: Math.round(youtube().youtubeProgress), source: "youtube" });
+      updateActivity(store);
+    } else {
       player?.resume();
-      gateway.send({
-        type: "spotify_playback_control",
-        sessionId: session.id,
-        action: "play",
-        positionMs: store.getState().playerState?.position ?? 0,
-        source: "spotify",
-      });
-      return;
+      gateway.send({ type: "spotify_playback_control", sessionId: session.id, action: "play", positionMs: playerState?.position ?? 0, source: "spotify" });
     }
+    return;
+  }
 
-    // Default source to spotify if still unknown
-    if (!effectiveSource) effectiveSource = "spotify";
+  const queued = queue.find((item) => item.trackUri === trackUri);
+  const trackSource = source ?? queued?.source ?? "spotify";
+  const info = trackSource === "youtube" ? youtubeTrackInfo(store, trackUri) : undefined;
+  if (queued) {
+    store.setState((s) => ({ queue: s.queue.filter((item) => item.trackUri !== trackUri) }));
+    api.removeFromQueue(session.id, queued.id).catch(() => {});
+  }
+  gateway.send({
+    type: "spotify_playback_control",
+    sessionId: session.id,
+    action: "play",
+    trackUri,
+    positionMs: 0,
+    source: trackSource,
+    ...trackMetadata(info),
+  });
 
-    const queueItem = queue.find((item) => item.trackUri === trackUri);
-    if (queueItem) {
-      store.setState((s) => ({ queue: s.queue.filter((item) => item.trackUri !== trackUri) }));
-      api.removeFromQueue(session.id, queueItem.id);
-    }
-
-    // Build track info from queue or search results (needed for both send and local playback)
-    const searchItem = effectiveSource === "youtube" ? yt().youtubeSearchResults.find(t => t.id === trackUri) : undefined;
-    const trackInfo = effectiveSource === "youtube"
-      ? queueItem
-        ? { name: queueItem.trackName, artist: queueItem.trackArtist, imageUrl: queueItem.trackImageUrl ?? "", durationMs: queueItem.trackDurationMs }
-        : searchItem
-        ? { name: searchItem.title, artist: searchItem.channel, imageUrl: searchItem.thumbnail, durationMs: searchItem.durationMs }
-        : undefined
-      : undefined;
-
-    // Broadcast to other session members (include metadata so they don't need local lookup)
-    gateway.send({
-      type: "spotify_playback_control",
-      sessionId: session.id,
-      action: "play",
-      trackUri,
-      positionMs: 0,
-      source: effectiveSource,
-      ...(trackInfo && {
-        trackName: trackInfo.name,
-        trackArtist: trackInfo.artist,
-        trackImageUrl: trackInfo.imageUrl,
-        trackDurationMs: trackInfo.durationMs,
-      }),
-    });
-
-    if (effectiveSource === "youtube") {
-      yt().playYouTube(trackUri, trackInfo);
-    } else {
-      // Switch to Spotify
-      yt().stopYouTube();
-      const deviceId = await store.getState().ensureDeviceId();
-      if (deviceId) await playOnDevice(deviceId, [trackUri]);
-    }
-  };
+  if (trackSource === "youtube") {
+    youtube().playYouTube(trackUri, info);
+  } else {
+    youtube().stopYouTube();
+    await playSpotifyTrack(store, trackUri);
+  }
 }
 
-export function createPause(store: StoreApi<SpotifyState>) {
-  return () => {
-    const { session, player, playerState } = store.getState();
-    const { youtubeTrack, youtubePaused, youtubeProgress } = yt();
-    if (!session) return;
+export function pause(store: SpotifyStore) {
+  const { session, player, playerState } = store.getState();
+  if (!session) return;
+  const { youtubeTrack, youtubePaused, youtubeProgress } = youtube();
+  const youtubePlaying = !!youtubeTrack && !youtubePaused;
 
-    const ytActive = youtubeTrack && !youtubePaused;
-
-    gateway.send({
-      type: "spotify_playback_control",
-      sessionId: session.id,
-      action: "pause",
-      positionMs: ytActive ? Math.round(youtubeProgress) : playerState?.position,
-      source: ytActive ? "youtube" : "spotify",
-    });
-
-    if (ytActive) {
-      const audio = getYouTubeAudio();
-      if (audio) audio.pause();
-      useYouTubeStore.setState({ youtubePaused: true });
-    } else {
-      player?.pause();
-    }
-    store.getState().updateActivity();
-  };
+  gateway.send({
+    type: "spotify_playback_control",
+    sessionId: session.id,
+    action: "pause",
+    positionMs: youtubePlaying ? Math.round(youtubeProgress) : playerState?.position,
+    source: youtubePlaying ? "youtube" : "spotify",
+  });
+  if (youtubePlaying) youtube().pauseYouTube();
+  else player?.pause();
+  updateActivity(store);
 }
 
-export function createSkip(store: StoreApi<SpotifyState>) {
-  return async (trackUri?: string) => {
-    const { session, player, queue } = store.getState();
-    if (!session) return;
+export async function skip(store: SpotifyStore, trackUri?: string) {
+  const { session, player, queue } = store.getState();
+  if (!session) return;
 
-    const nextItem = trackUri ? queue.find(i => i.trackUri === trackUri) : queue[0];
-    const nextTrack = trackUri ?? queue[0]?.trackUri;
-    const nextSource = nextItem?.source ?? "spotify";
+  const next = trackUri ? queue.find((item) => item.trackUri === trackUri) : queue[0];
+  const nextUri = trackUri ?? next?.trackUri;
+  if (!nextUri) {
+    gateway.send({ type: "spotify_playback_control", sessionId: session.id, action: "pause", positionMs: 0, source: "spotify" });
+    player?.pause();
+    youtube().stopYouTube();
+    store.setState({ playerState: null });
+    gateway.send({ type: "update_activity", activity: null });
+    return;
+  }
 
-    // Nothing to skip to — stop everything
-    if (!nextTrack) {
-      gateway.send({ type: "spotify_playback_control", sessionId: session.id, action: "pause", positionMs: 0, source: "spotify" });
-      player?.pause();
-      yt().stopYouTube();
-      store.setState({ playerState: null });
-      gateway.send({ type: "update_activity", activity: null });
-      return;
-    }
+  const nextSource = next?.source ?? "spotify";
+  const info = nextSource === "youtube" && next
+    ? { name: next.trackName, artist: next.trackArtist, imageUrl: next.trackImageUrl ?? "", durationMs: next.trackDurationMs }
+    : undefined;
+  gateway.send({
+    type: "spotify_playback_control",
+    sessionId: session.id,
+    action: "skip",
+    trackUri: nextUri,
+    source: nextSource,
+    ...trackMetadata(info),
+  });
+  // The server drops a skipped-to track from the queue itself.
+  store.setState((s) => ({ queue: s.queue.filter((item) => item.trackUri !== nextUri) }));
 
-    const skipTrackInfo = nextItem && nextSource === "youtube" ? {
-      trackName: nextItem.trackName,
-      trackArtist: nextItem.trackArtist,
-      trackImageUrl: nextItem.trackImageUrl ?? "",
-      trackDurationMs: nextItem.trackDurationMs,
-    } : undefined;
-
-    gateway.send({
-      type: "spotify_playback_control",
-      sessionId: session.id,
-      action: "skip",
-      trackUri: nextTrack,
-      source: nextSource,
-      ...skipTrackInfo,
-    });
-
-    store.setState((s) => ({ queue: s.queue.filter((item) => item.trackUri !== nextTrack) }));
-
-    if (nextSource === "youtube") {
-      player?.pause();
-      yt().playYouTube(nextTrack, nextItem ? {
-        name: nextItem.trackName,
-        artist: nextItem.trackArtist,
-        imageUrl: nextItem.trackImageUrl ?? "",
-        durationMs: nextItem.trackDurationMs,
-      } : undefined);
-    } else {
-      yt().stopYouTube();
-      const deviceId = await store.getState().ensureDeviceId();
-      if (deviceId) await playOnDevice(deviceId, [nextTrack]);
-    }
-  };
+  if (nextSource === "youtube") {
+    player?.pause();
+    youtube().playYouTube(nextUri, info);
+  } else {
+    youtube().stopYouTube();
+    await playSpotifyTrack(store, nextUri);
+  }
 }
 
-export function createSeek(store: StoreApi<SpotifyState>) {
-  return (ms: number) => {
-    const { session, player } = store.getState();
-    const { youtubeTrack } = yt();
-    if (!session) return;
-    dbg("spotify", `seek ms=${ms}`);
-
-    const ytActive = !!youtubeTrack;
-
-    gateway.send({
-      type: "spotify_playback_control",
-      sessionId: session.id,
-      action: "seek",
-      positionMs: ms,
-      source: ytActive ? "youtube" : "spotify",
-    });
-
-    if (ytActive) {
-      const audio = getYouTubeAudio();
-      if (audio) audio.currentTime = ms / 1000;
-    } else {
-      player?.seek(ms);
-    }
-  };
+export function seek(store: SpotifyStore, ms: number) {
+  const { session, player } = store.getState();
+  if (!session) return;
+  const onYouTube = !!youtube().youtubeTrack;
+  gateway.send({ type: "spotify_playback_control", sessionId: session.id, action: "seek", positionMs: ms, source: onYouTube ? "youtube" : "spotify" });
+  if (onYouTube) youtube().seekYouTube(ms);
+  else player?.seek(ms);
 }
 
-export function createSetVolume(store: StoreApi<SpotifyState>) {
-  return (vol: number) => {
-    const { player } = store.getState();
-    store.setState({ volume: vol });
-    player?.setVolume(vol);
-    yt().setYouTubeVolume(vol);
-  };
+export function setVolume(store: SpotifyStore, volume: number) {
+  store.setState({ volume });
+  store.getState().player?.setVolume(volume);
+  youtube().setYouTubeVolume(volume);
 }
