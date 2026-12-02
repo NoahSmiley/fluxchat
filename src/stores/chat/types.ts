@@ -20,14 +20,14 @@ export interface SearchFilters {
   after?: string;
 }
 
-export interface RoomKnock {
+interface RoomKnock {
   channelId: string;
   userId: string;
   username: string;
   timestamp: number;
 }
 
-export interface RoomInvite {
+interface RoomInvite {
   channelId: string;
   channelName: string;
   inviterUsername: string;
