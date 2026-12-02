@@ -33,6 +33,34 @@ async fn columns(pool: &SqlitePool) -> BTreeMap<String, BTreeSet<String>> {
 }
 
 #[tokio::test]
+async fn every_pooled_connection_enforces_foreign_keys() {
+    let path = std::env::temp_dir().join(format!("flux-db-test-{}.db", uuid::Uuid::new_v4()));
+    let pool = db::connect(path.to_str().unwrap()).await.unwrap();
+
+    // Hold every connection at once so each one in the pool is checked.
+    let mut connections = Vec::new();
+    for _ in 0..pool.options().get_max_connections() {
+        connections.push(pool.acquire().await.unwrap());
+    }
+    for conn in &mut connections {
+        let enabled: bool = sqlx::query_scalar("PRAGMA foreign_keys").fetch_one(&mut **conn).await.unwrap();
+        assert!(enabled);
+        let orphan = sqlx::query(
+            "INSERT INTO memberships (user_id, server_id, role, joined_at) VALUES ('nobody', 'nowhere', 'member', '')",
+        )
+        .execute(&mut **conn)
+        .await;
+        assert!(orphan.is_err(), "foreign key violation was accepted");
+    }
+
+    drop(connections);
+    pool.close().await;
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+    }
+}
+
+#[tokio::test]
 async fn migrate_is_idempotent() {
     let pool = empty_db().await;
     db::migrate(&pool).await.unwrap();

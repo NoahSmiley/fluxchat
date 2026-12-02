@@ -31,9 +31,12 @@ pub async fn connect(path: &str) -> sqlx::Result<SqlitePool> {
     if let Some(parent) = Path::new(path).parent() {
         std::fs::create_dir_all(parent)?;
     }
+    // Connection options apply to every connection the pool opens; a PRAGMA run
+    // through the pool would reach only one of them.
     let options = SqliteConnectOptions::new()
         .filename(path)
         .create_if_missing(true)
+        .foreign_keys(true)
         .journal_mode(SqliteJournalMode::Wal);
     let pool = SqlitePoolOptions::new()
         .max_connections(5)
