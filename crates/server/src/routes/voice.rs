@@ -12,25 +12,38 @@ use crate::AppState;
 #[serde(rename_all = "camelCase")]
 pub struct VoiceTokenRequest {
     channel_id: String,
-    /// Viewers join to watch a screen share and cannot publish.
+    /// Viewers (pop-out windows) watch screen shares and cannot publish.
     viewer: Option<bool>,
 }
 
+/// Two rooms per voice channel, both on the self-hosted LiveKit server:
+///
+/// * the voice room, named after the channel: microphones only. The desktop app's native
+///   voice engine, the iOS app and the browser client's voice connection join it;
+/// * the screen room (`<channel>:screen`): screen share video and its audio, joined by the
+///   web client (in the desktop app that is the webview, which then carries no voice at all).
+///
+/// Viewers only ever get the screen room, in both pairs.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceTokenResponse {
     token: String,
     url: String,
-    /// Set only in hybrid mode, where screen share uses the self-hosted server.
-    screen_token: Option<String>,
-    screen_url: Option<String>,
+    screen_token: String,
+    screen_url: String,
+}
+
+/// LiveKit room carrying a channel's screen shares.
+pub fn screen_room(channel_id: &str) -> String {
+    format!("{channel_id}:screen")
 }
 
 struct Participant<'a> {
     identity: &'a str,
     name: &'a str,
     room: &'a str,
-    can_publish: bool,
+    /// Track sources the participant may publish (empty: none).
+    sources: &'a [&'a str],
 }
 
 fn livekit_token(
@@ -44,7 +57,8 @@ fn livekit_token(
         .with_grants(VideoGrants {
             room_join: true,
             room: who.room.to_string(),
-            can_publish: who.can_publish,
+            can_publish: !who.sources.is_empty(),
+            can_publish_sources: who.sources.iter().map(|s| s.to_string()).collect(),
             can_subscribe: true,
             can_update_own_metadata: true,
             ..Default::default()
@@ -70,54 +84,56 @@ pub async fn get_token(
     membership::require_member(&state.db, &user.id, &server_id).await?;
 
     let config = &state.config;
-    let (api_key, api_secret, url) = config.effective_livekit();
-    if api_key.is_empty() || api_secret.is_empty() {
+    if config.livekit_api_key.is_empty() || config.livekit_api_secret.is_empty() {
         return Err(AppError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "LiveKit not configured. Set LIVEKIT_API_KEY and LIVEKIT_API_SECRET in .env",
         ));
     }
-
-    let viewer = body.viewer.unwrap_or(false);
-    let (identity, name) = if viewer {
-        (
-            format!("{}-viewer", user.id),
-            format!("{} (viewer)", user.username),
-        )
-    } else {
-        (user.id.clone(), user.username.clone())
+    let sign = |who: &Participant| {
+        livekit_token(&config.livekit_api_key, &config.livekit_api_secret, who).map_err(|e| {
+            tracing::error!("LiveKit token generation failed: {e}");
+            AppError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to generate token",
+            )
+        })
     };
-    let participant = Participant {
-        identity: &identity,
-        name: &name,
+
+    let screen_room = screen_room(&body.channel_id);
+    if body.viewer.unwrap_or(false) {
+        let identity = format!("{}-viewer", user.id);
+        let name = format!("{} (viewer)", user.username);
+        let token = sign(&Participant {
+            identity: &identity,
+            name: &name,
+            room: &screen_room,
+            sources: &[],
+        })?;
+        return Ok(Json(VoiceTokenResponse {
+            screen_token: token.clone(),
+            screen_url: config.livekit_url.clone(),
+            token,
+            url: config.livekit_url.clone(),
+        }));
+    }
+
+    let token = sign(&Participant {
+        identity: &user.id,
+        name: &user.username,
         room: &body.channel_id,
-        can_publish: !viewer,
-    };
-
-    let token = livekit_token(api_key, api_secret, &participant).map_err(|e| {
-        tracing::error!("LiveKit token generation failed: {e}");
-        AppError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to generate token",
-        )
+        sources: &["microphone"],
     })?;
-
-    let screen_token = if config.is_hybrid_livekit() {
-        livekit_token(
-            &config.livekit_api_key,
-            &config.livekit_api_secret,
-            &participant,
-        )
-        .inspect_err(|e| tracing::warn!("LiveKit screen share token generation failed: {e}"))
-        .ok()
-    } else {
-        None
-    };
-
+    let screen_token = sign(&Participant {
+        identity: &user.id,
+        name: &user.username,
+        room: &screen_room,
+        sources: &["screen_share", "screen_share_audio"],
+    })?;
     Ok(Json(VoiceTokenResponse {
         token,
-        url: url.to_string(),
-        screen_url: screen_token.as_ref().map(|_| config.livekit_url.clone()),
+        url: config.livekit_url.clone(),
         screen_token,
+        screen_url: config.livekit_url.clone(),
     }))
 }

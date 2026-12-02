@@ -9,12 +9,10 @@ pub struct Config {
     /// Only used to gate `/api/auth/test-signup`, which is enabled when the
     /// secret starts with "e2e-" or "test-".
     pub auth_secret: String,
+    /// The self-hosted LiveKit server that carries voice and screen share.
     pub livekit_api_key: String,
     pub livekit_api_secret: String,
     pub livekit_url: String,
-    pub livekit_cloud_api_key: Option<String>,
-    pub livekit_cloud_api_secret: Option<String>,
-    pub livekit_cloud_url: Option<String>,
     pub upload_dir: String,
     pub max_upload_bytes: u64,
     pub room_cleanup_delay_secs: u64,
@@ -46,9 +44,6 @@ impl Default for Config {
             livekit_api_key: String::new(),
             livekit_api_secret: String::new(),
             livekit_url: "ws://localhost:7880".into(),
-            livekit_cloud_api_key: None,
-            livekit_cloud_api_secret: None,
-            livekit_cloud_url: None,
             upload_dir: "./uploads".into(),
             max_upload_bytes: 1024 * 1024 * 1024,
             room_cleanup_delay_secs: 120,
@@ -72,9 +67,6 @@ impl Config {
             livekit_api_key: string("LIVEKIT_API_KEY", defaults.livekit_api_key),
             livekit_api_secret: string("LIVEKIT_API_SECRET", defaults.livekit_api_secret),
             livekit_url: string("LIVEKIT_URL", defaults.livekit_url),
-            livekit_cloud_api_key: non_empty("LIVEKIT_CLOUD_API_KEY"),
-            livekit_cloud_api_secret: non_empty("LIVEKIT_CLOUD_API_SECRET"),
-            livekit_cloud_url: non_empty("LIVEKIT_CLOUD_URL"),
             upload_dir: string("UPLOAD_DIR", defaults.upload_dir),
             max_upload_bytes: parsed("MAX_UPLOAD_BYTES", defaults.max_upload_bytes),
             room_cleanup_delay_secs: parsed(
@@ -99,34 +91,6 @@ impl Config {
                 None => defaults.cors_origins,
             },
         })
-    }
-
-    /// True when both cloud and self-hosted LiveKit are configured: voice goes
-    /// through the cloud (for Krisp noise suppression) while screen share stays
-    /// on the self-hosted server.
-    pub fn is_hybrid_livekit(&self) -> bool {
-        self.livekit_cloud_api_key.is_some()
-            && self.livekit_cloud_api_secret.is_some()
-            && self.livekit_cloud_url.is_some()
-            && !self.livekit_api_key.is_empty()
-            && !self.livekit_api_secret.is_empty()
-    }
-
-    /// `(api_key, api_secret, url)` for voice: the cloud server when fully
-    /// configured, otherwise the self-hosted one.
-    pub fn effective_livekit(&self) -> (&str, &str, &str) {
-        match (
-            &self.livekit_cloud_api_key,
-            &self.livekit_cloud_api_secret,
-            &self.livekit_cloud_url,
-        ) {
-            (Some(key), Some(secret), Some(url)) => (key, secret, url),
-            _ => (
-                &self.livekit_api_key,
-                &self.livekit_api_secret,
-                &self.livekit_url,
-            ),
-        }
     }
 }
 

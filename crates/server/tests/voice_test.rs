@@ -87,34 +87,99 @@ async fn voice_token_livekit_not_configured() {
         .contains("LiveKit not configured"));
 }
 
-#[tokio::test]
-async fn voice_token_with_livekit_configured() {
+/// The claims of a JWT (signature not checked: the server signed it).
+fn claims(jwt: &serde_json::Value) -> serde_json::Value {
+    let payload = jwt.as_str().unwrap().split('.').nth(1).unwrap();
+    // base64url without padding
+    let mut bits = 0u32;
+    let mut n = 0;
+    let mut bytes = Vec::new();
+    for c in payload.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'-' => 62,
+            b'_' => 63,
+            _ => continue,
+        } as u32;
+        bits = (bits << 6) | v;
+        n += 6;
+        if n >= 8 {
+            n -= 8;
+            bytes.push((bits >> n) as u8);
+            bits &= (1 << n) - 1;
+        }
+    }
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+async fn configured_server() -> (TestServer, String, String) {
     use flux_server::{config::Config, routes};
 
     let pool = common::setup_test_db().await;
-
     let (user_id, token) = common::create_test_user(&pool, "alice").await;
-
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let voice_channel_id = common::create_voice_channel(&pool, &server_id, "Voice").await;
-
     let config = Config {
         livekit_api_key: "devkey".into(),
         livekit_api_secret: "secret-that-is-at-least-256-bits-long-for-hmac".into(),
         ..common::test_config()
     };
     let state = common::test_state(pool.clone(), config);
-    let server = TestServer::new(routes::build_router(state)).unwrap();
+    (
+        TestServer::new(routes::build_router(state)).unwrap(),
+        token,
+        voice_channel_id,
+    )
+}
 
+#[tokio::test]
+async fn voice_token_issues_a_voice_room_and_a_screen_room() {
+    let (server, token, channel) = configured_server().await;
     let res = server
         .post("/api/voice/token")
         .authorization_bearer(&token)
-        .json(&json!({ "channelId": voice_channel_id }))
+        .json(&json!({ "channelId": channel }))
         .await;
 
     res.assert_status_ok();
     let body: serde_json::Value = res.json();
-    assert!(body["token"].as_str().is_some());
-    assert!(!body["token"].as_str().unwrap().is_empty());
+    // Both rooms live on the self-hosted server.
     assert_eq!(body["url"], "ws://localhost:7880");
+    assert_eq!(body["screenUrl"], "ws://localhost:7880");
+
+    // The voice room (the native client's, iOS's, the browser's voice) carries microphones only.
+    let voice = claims(&body["token"]);
+    assert_eq!(voice["video"]["room"], channel.as_str());
+    assert_eq!(voice["video"]["canPublish"], true);
+    assert_eq!(voice["video"]["canPublishSources"], json!(["microphone"]));
+
+    // The screen room (the webview's) carries screen share and its audio, never voice.
+    let screen = claims(&body["screenToken"]);
+    assert_eq!(screen["video"]["room"], format!("{channel}:screen"));
+    assert_eq!(
+        screen["video"]["canPublishSources"],
+        json!(["screen_share", "screen_share_audio"])
+    );
+    assert_eq!(voice["sub"], screen["sub"]);
+}
+
+#[tokio::test]
+async fn viewer_tokens_only_watch_the_screen_room() {
+    let (server, token, channel) = configured_server().await;
+    let res = server
+        .post("/api/voice/token")
+        .authorization_bearer(&token)
+        .json(&json!({ "channelId": channel, "viewer": true }))
+        .await;
+
+    res.assert_status_ok();
+    let body: serde_json::Value = res.json();
+    for key in ["token", "screenToken"] {
+        let c = claims(&body[key]);
+        assert_eq!(c["video"]["room"], format!("{channel}:screen"));
+        assert!(c["sub"].as_str().unwrap().ends_with("-viewer"));
+        assert_ne!(c["video"]["canPublish"], true);
+    }
 }
