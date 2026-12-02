@@ -124,4 +124,22 @@ mod tests {
         assert_eq!(dfn.latency_ms, 30.0);
         assert!(dfn.available);
     }
+
+    /// Debug builds (`npm run tauri dev`, these tests) must load the neural
+    /// models too: unoptimized tract rejects their graphs in debug-only
+    /// checks, which the workspace's dev-profile overrides keep out.
+    #[test]
+    fn neural_models_load_in_this_build() {
+        let opts = NsOptions::default();
+        for m in [NsModel::DeepFilterNet3, NsModel::RnNoise, NsModel::WebRtc] {
+            if let Err(e) = m.build(&opts) {
+                panic!("{m} does not load: {e}");
+            }
+        }
+        if NsModel::DpdfNet2.is_available(&opts) {
+            if let Err(e) = NsModel::DpdfNet2.build(&opts) {
+                panic!("dpdfnet2 does not load: {e}");
+            }
+        }
+    }
 }
