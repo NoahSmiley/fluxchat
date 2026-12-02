@@ -1,9 +1,6 @@
 import SwiftUI
 
-/// Reusable avatar component matching the desktop Flux design.
-/// Displays a deterministic-color circle with the first letter of the username,
-/// optionally overlaid with the user's profile image loaded from the API.
-/// Default size is 36pt to match desktop message layout.
+/// A user's avatar image, over a circle in their avatar color with their initial.
 struct AvatarView: View {
     let username: String
     let image: String?
@@ -11,25 +8,19 @@ struct AvatarView: View {
 
     var body: some View {
         ZStack {
-            // Background circle with deterministic color
             Circle()
                 .fill(AvatarColor.color(for: username))
 
-            // First letter
             Text(initial)
                 .font(.system(size: size * 0.42, weight: .semibold, design: .rounded))
                 .foregroundStyle(.white)
 
-            // Profile image overlay
-            if let image, !image.isEmpty {
-                AsyncImage(url: avatarURL(image)) { phase in
-                    switch phase {
-                    case .success(let img):
-                        img
+            if let url = imageURL {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image {
+                        image
                             .resizable()
                             .scaledToFill()
-                    default:
-                        EmptyView()
                     }
                 }
                 .clipShape(Circle())
@@ -39,18 +30,16 @@ struct AvatarView: View {
         .clipShape(Circle())
     }
 
-    // MARK: - Helpers
-
     private var initial: String {
-        let trimmed = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let first = trimmed.first else { return "?" }
-        return String(first).uppercased()
+        username.trimmingCharacters(in: .whitespacesAndNewlines).first.map { String($0).uppercased() } ?? "?"
     }
 
-    private func avatarURL(_ path: String) -> URL? {
-        if path.hasPrefix("http") {
-            return URL(string: path)
+    /// Avatars are stored as data URLs (uploads) or absolute URLs; anything else is a server path.
+    private var imageURL: URL? {
+        guard let image, !image.isEmpty else { return nil }
+        if image.hasPrefix("data:") || image.hasPrefix("http") {
+            return URL(string: image)
         }
-        return URL(string: "\(Config.apiBase)/\(path)")
+        return URL(string: "\(Config.apiBase)/\(image)")
     }
 }
