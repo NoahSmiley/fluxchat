@@ -4,14 +4,12 @@ use axum::http::StatusCode;
 use axum_test::TestServer;
 use serde_json::json;
 
-
 async fn setup_with_server() -> (TestServer, sqlx::SqlitePool, String, String, String) {
     let pool = common::setup_test_db().await;
     let app = common::create_test_app(pool.clone());
     let server = TestServer::new(app).unwrap();
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "owner").await;
+    let (user_id, token) = common::create_test_user(&pool, "owner").await;
 
     // Create a server + membership
     let server_id = uuid::Uuid::new_v4().to_string();
@@ -99,8 +97,7 @@ async fn list_members_with_user_details() {
 async fn leave_server_as_member() {
     let (server, pool, _user_id, _token, server_id) = setup_with_server().await;
 
-    let (member_id, member_token) =
-        common::create_test_user(&pool, "member").await;
+    let (member_id, member_token) = common::create_test_user(&pool, "member").await;
 
     let now = chrono::Utc::now().to_rfc3339();
     sqlx::query(
@@ -137,8 +134,7 @@ async fn leave_server_as_owner_blocked() {
 async fn update_member_role() {
     let (server, pool, _owner_id, owner_token, server_id) = setup_with_server().await;
 
-    let (member_id, _) =
-        common::create_test_user(&pool, "member").await;
+    let (member_id, _) = common::create_test_user(&pool, "member").await;
 
     let now = chrono::Utc::now().to_rfc3339();
     sqlx::query(

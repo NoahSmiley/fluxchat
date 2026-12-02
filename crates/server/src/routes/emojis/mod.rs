@@ -57,10 +57,12 @@ pub async fn list_emojis(
     Path(server_id): Path<String>,
 ) -> AppResult<Json<Vec<CustomEmoji>>> {
     membership::require_member(&state.db, &user.id, &server_id).await?;
-    let emojis = sqlx::query_as(&format!("{SELECT_EMOJI} WHERE ce.server_id = ? ORDER BY ce.created_at ASC"))
-        .bind(&server_id)
-        .fetch_all(&state.db)
-        .await?;
+    let emojis = sqlx::query_as(&format!(
+        "{SELECT_EMOJI} WHERE ce.server_id = ? ORDER BY ce.created_at ASC"
+    ))
+    .bind(&server_id)
+    .fetch_all(&state.db)
+    .await?;
     Ok(Json(emojis))
 }
 
@@ -78,10 +80,15 @@ pub async fn create_emoji(
         && name.len() <= MAX_EMOJI_NAME_LENGTH
         && name.chars().all(|c| c.is_alphanumeric() || c == '_');
     if !valid_name {
-        return Err(AppError::bad_request("Name must be 1-32 alphanumeric/underscore characters"));
+        return Err(AppError::bad_request(
+            "Name must be 1-32 alphanumeric/underscore characters",
+        ));
     }
 
-    let (attachment_id, filename, content_type, size) = sqlx::query_as::<_, (String, String, String, i64)>(
+    let (attachment_id, filename, content_type, size) = sqlx::query_as::<
+        _,
+        (String, String, String, i64),
+    >(
         "SELECT id, filename, content_type, size FROM attachments WHERE id = ? AND uploader_id = ?",
     )
     .bind(&body.attachment_id)

@@ -32,13 +32,17 @@ pub struct SearchQuery {
 }
 
 /// GET /api/spotify/auth-info
-pub async fn get_auth_info(user: AuthUser, State(state): State<Arc<AppState>>) -> AppResult<Json<AccountInfo>> {
+pub async fn get_auth_info(
+    user: AuthUser,
+    State(state): State<Arc<AppState>>,
+) -> AppResult<Json<AccountInfo>> {
     // The account id of a Spotify link is the user's Spotify display name.
-    let display_name: Option<String> =
-        sqlx::query_scalar(r#"SELECT accountId FROM "account" WHERE userId = ? AND providerId = 'spotify'"#)
-            .bind(&user.id)
-            .fetch_optional(&state.db)
-            .await?;
+    let display_name: Option<String> = sqlx::query_scalar(
+        r#"SELECT accountId FROM "account" WHERE userId = ? AND providerId = 'spotify'"#,
+    )
+    .bind(&user.id)
+    .fetch_optional(&state.db)
+    .await?;
     Ok(Json(AccountInfo {
         linked: display_name.is_some(),
         display_name,
@@ -46,7 +50,10 @@ pub async fn get_auth_info(user: AuthUser, State(state): State<Arc<AppState>>) -
 }
 
 /// POST /api/spotify/unlink
-pub async fn unlink_spotify(user: AuthUser, State(state): State<Arc<AppState>>) -> AppResult<Json<Value>> {
+pub async fn unlink_spotify(
+    user: AuthUser,
+    State(state): State<Arc<AppState>>,
+) -> AppResult<Json<Value>> {
     sqlx::query(r#"DELETE FROM "account" WHERE userId = ? AND providerId = 'spotify'"#)
         .bind(&user.id)
         .execute(&state.db)
@@ -55,7 +62,10 @@ pub async fn unlink_spotify(user: AuthUser, State(state): State<Arc<AppState>>) 
 }
 
 /// GET /api/spotify/token: an access token for the Web Playback SDK.
-pub async fn get_token(user: AuthUser, State(state): State<Arc<AppState>>) -> AppResult<Json<Value>> {
+pub async fn get_token(
+    user: AuthUser,
+    State(state): State<Arc<AppState>>,
+) -> AppResult<Json<Value>> {
     let token = valid_token(&state, &user.id).await?;
     Ok(Json(json!({ "accessToken": token })))
 }
@@ -76,7 +86,9 @@ pub async fn search_tracks(
         Ok(token) => token,
         Err(TokenError::Unavailable(reason)) => {
             tracing::error!("Spotify token error for search: {reason}");
-            return Err(AppError::unauthorized(format!("Spotify token error: {reason}")));
+            return Err(AppError::unauthorized(format!(
+                "Spotify token error: {reason}"
+            )));
         }
         Err(e) => return Err(e.into()),
     };
@@ -128,7 +140,10 @@ pub async fn search_tracks(
         }
         Err(e) => {
             tracing::error!("Spotify search network error: {e}");
-            Err(AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "Search failed"))
+            Err(AppError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Search failed",
+            ))
         }
     }
 }

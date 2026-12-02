@@ -118,8 +118,12 @@ pub async fn link_preview(
 }
 
 fn is_fresh(preview: &LinkPreview) -> bool {
-    chrono::DateTime::parse_from_rfc3339(&preview.fetched_at)
-        .is_ok_and(|fetched| chrono::Utc::now().signed_duration_since(fetched).num_hours() < CACHE_HOURS)
+    chrono::DateTime::parse_from_rfc3339(&preview.fetched_at).is_ok_and(|fetched| {
+        chrono::Utc::now()
+            .signed_duration_since(fetched)
+            .num_hours()
+            < CACHE_HOURS
+    })
 }
 
 /// Title, author and thumbnail for YouTube links, which serve no useful Open Graph tags.
@@ -217,7 +221,10 @@ mod tests {
             <title>Fallback</title>
         </head>"#;
         assert_eq!(og_tag(html, "title").as_deref(), Some("Tom & Jerry"));
-        assert_eq!(og_tag(html, "description").as_deref(), Some("A cat and a mouse"));
+        assert_eq!(
+            og_tag(html, "description").as_deref(),
+            Some("A cat and a mouse")
+        );
         assert_eq!(og_tag(html, "image"), None);
         assert_eq!(html_title(html).as_deref(), Some("Fallback"));
     }

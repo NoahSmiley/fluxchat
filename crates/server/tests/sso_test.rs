@@ -17,7 +17,9 @@ async fn mock_athion() -> String {
     let app = Router::new()
         .route(
             "/api/auth/ide/initiate",
-            post(|| async { Json(json!({ "code": "abc123", "expiresAt": "2030-01-01T00:00:00Z" })) }),
+            post(|| async {
+                Json(json!({ "code": "abc123", "expiresAt": "2030-01-01T00:00:00Z" }))
+            }),
         )
         .route(
             "/api/auth/ide/poll",
@@ -37,7 +39,9 @@ async fn mock_athion() -> String {
                 if !authorized {
                     return Err(StatusCode::UNAUTHORIZED);
                 }
-                Ok(Json(json!({ "email": "  Jane@Example.com ", "displayName": "Jane Doe" })))
+                Ok(Json(
+                    json!({ "email": "  Jane@Example.com ", "displayName": "Jane Doe" }),
+                ))
             }),
         );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -48,8 +52,15 @@ async fn mock_athion() -> String {
 
 async fn setup() -> (TestServer, sqlx::SqlitePool) {
     let pool = common::setup_test_db().await;
-    let config = Config { athion_url: mock_athion().await, ..common::test_config() };
-    let server = TestServer::new(routes::build_router(common::test_state(pool.clone(), config))).unwrap();
+    let config = Config {
+        athion_url: mock_athion().await,
+        ..common::test_config()
+    };
+    let server = TestServer::new(routes::build_router(common::test_state(
+        pool.clone(),
+        config,
+    )))
+    .unwrap();
     (server, pool)
 }
 
@@ -63,13 +74,19 @@ async fn initiate_returns_a_login_url() {
     let body: Value = server.post("/api/auth/sso/initiate").await.json();
     assert_eq!(body["code"], "abc123");
     assert_eq!(body["expiresAt"], "2030-01-01T00:00:00Z");
-    assert!(body["loginUrl"].as_str().unwrap().ends_with("/auth/ide-login?code=abc123&app=flux"));
+    assert!(body["loginUrl"]
+        .as_str()
+        .unwrap()
+        .ends_with("/auth/ide-login?code=abc123&app=flux"));
 }
 
 #[tokio::test]
 async fn poll_passes_through_pending_status() {
     let (server, _pool) = setup().await;
-    let res = server.post("/api/auth/sso/poll").json(&json!({ "code": "pending" })).await;
+    let res = server
+        .post("/api/auth/sso/poll")
+        .json(&json!({ "code": "pending" }))
+        .await;
     res.assert_status_ok();
     assert_eq!(res.json::<Value>(), json!({ "status": "pending" }));
 }
@@ -78,12 +95,18 @@ async fn poll_passes_through_pending_status() {
 async fn first_sign_in_provisions_the_user_and_a_server() {
     let (server, pool) = setup().await;
 
-    let res = server.post("/api/auth/sso/poll").json(&json!({ "code": "ok" })).await;
+    let res = server
+        .post("/api/auth/sso/poll")
+        .json(&json!({ "code": "ok" }))
+        .await;
     res.assert_status_ok();
     let cookie = res.header("set-cookie");
     let body: Value = res.json();
     let token = body["token"].as_str().unwrap();
-    assert!(cookie.to_str().unwrap().starts_with(&format!("better-auth.session_token={token};")));
+    assert!(cookie
+        .to_str()
+        .unwrap()
+        .starts_with(&format!("better-auth.session_token={token};")));
     assert_eq!(body["user"]["email"], "jane@example.com");
     assert_eq!(body["user"]["username"], "JaneDoe");
 
@@ -102,16 +125,31 @@ async fn first_sign_in_provisions_the_user_and_a_server() {
     assert_eq!(channels, ["general", "Lobby"]);
 
     // The session works for the API.
-    let me: Value = server.get("/api/users/me").authorization_bearer(token).await.json();
+    let me: Value = server
+        .get("/api/users/me")
+        .authorization_bearer(token)
+        .await
+        .json();
     assert_eq!(me["id"], user_id);
 
     // Signing in again reuses the account.
-    let again: Value = server.post("/api/auth/sso/poll").json(&json!({ "code": "ok" })).await.json();
+    let again: Value = server
+        .post("/api/auth/sso/poll")
+        .json(&json!({ "code": "ok" }))
+        .await
+        .json();
     assert_eq!(again["user"]["id"], user_id);
     assert_ne!(again["token"], body["token"]);
     assert_eq!(count(&pool, r#"SELECT COUNT(*) FROM "user""#).await, 1);
     assert_eq!(count(&pool, "SELECT COUNT(*) FROM servers").await, 1);
-    assert_eq!(count(&pool, r#"SELECT COUNT(*) FROM "account" WHERE providerId = 'athion'"#).await, 1);
+    assert_eq!(
+        count(
+            &pool,
+            r#"SELECT COUNT(*) FROM "account" WHERE providerId = 'athion'"#
+        )
+        .await,
+        1
+    );
 }
 
 #[tokio::test]
@@ -120,7 +158,11 @@ async fn later_users_join_the_existing_server() {
     let (owner_id, _) = common::create_test_user(&pool, "owner").await;
     let server_id = common::create_test_server(&pool, &owner_id, "Home").await;
 
-    let body: Value = server.post("/api/auth/sso/poll").json(&json!({ "code": "ok" })).await.json();
+    let body: Value = server
+        .post("/api/auth/sso/poll")
+        .json(&json!({ "code": "ok" }))
+        .await
+        .json();
 
     let (joined, role): (String, String) =
         sqlx::query_as("SELECT server_id, role FROM memberships WHERE user_id = ?")

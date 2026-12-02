@@ -69,7 +69,11 @@ pub async fn valid_token(state: &AppState, user_id: &str) -> Result<String, Toke
     }
 }
 
-async fn refresh(state: &AppState, user_id: &str, refresh_token: &str) -> Result<String, TokenError> {
+async fn refresh(
+    state: &AppState,
+    user_id: &str,
+    refresh_token: &str,
+) -> Result<String, TokenError> {
     let client_id = state
         .config
         .spotify_client_id
@@ -93,7 +97,10 @@ async fn refresh(state: &AppState, user_id: &str, refresh_token: &str) -> Result
         tracing::error!("Spotify token refresh failed ({status}): {body}");
         return Err(unavailable(format!("Token refresh failed ({status})")));
     }
-    let token: TokenResponse = response.json().await.map_err(|_| unavailable("Parse error"))?;
+    let token: TokenResponse = response
+        .json()
+        .await
+        .map_err(|_| unavailable("Parse error"))?;
 
     let now = chrono::Utc::now();
     sqlx::query(

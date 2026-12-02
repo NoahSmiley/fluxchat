@@ -9,10 +9,8 @@ use serde_json::json;
 async fn room_knock_on_locked_room_notifies_creator() {
     let (base, pool) = start_server().await;
 
-    let (owner_id, owner_token) =
-        common::create_test_user(&pool, "owner").await;
-    let (knocker_id, knocker_token) =
-        common::create_test_user(&pool, "knocker").await;
+    let (owner_id, owner_token) = common::create_test_user(&pool, "owner").await;
+    let (knocker_id, knocker_token) = common::create_test_user(&pool, "knocker").await;
     let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
     common::add_member(&pool, &knocker_id, &server_id, "member").await;
     let room_id = common::create_room(&pool, &server_id, "Private", &owner_id).await;
@@ -39,9 +37,7 @@ async fn room_knock_on_locked_room_notifies_creator() {
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let msgs = drain_messages(&mut ws_owner).await;
     let has_knock = msgs.iter().any(|m| {
-        m["type"] == "room_knock"
-            && m["channelId"] == room_id
-            && m["userId"] == knocker_id
+        m["type"] == "room_knock" && m["channelId"] == room_id && m["userId"] == knocker_id
     });
     assert!(has_knock, "Creator should receive room_knock event");
 }
@@ -50,10 +46,8 @@ async fn room_knock_on_locked_room_notifies_creator() {
 async fn room_knock_on_unlocked_room_ignored() {
     let (base, pool) = start_server().await;
 
-    let (owner_id, owner_token) =
-        common::create_test_user(&pool, "owner").await;
-    let (knocker_id, knocker_token) =
-        common::create_test_user(&pool, "knocker").await;
+    let (owner_id, owner_token) = common::create_test_user(&pool, "owner").await;
+    let (knocker_id, knocker_token) = common::create_test_user(&pool, "knocker").await;
     let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
     common::add_member(&pool, &knocker_id, &server_id, "member").await;
     let room_id = common::create_room(&pool, &server_id, "Open Room", &owner_id).await;
@@ -74,19 +68,19 @@ async fn room_knock_on_unlocked_room_ignored() {
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let msgs = drain_messages(&mut ws_owner).await;
     let has_knock = msgs.iter().any(|m| m["type"] == "room_knock");
-    assert!(!has_knock, "Knock on unlocked room should be silently ignored");
+    assert!(
+        !has_knock,
+        "Knock on unlocked room should be silently ignored"
+    );
 }
 
 #[tokio::test]
 async fn room_knock_notifies_all_admins() {
     let (base, pool) = start_server().await;
 
-    let (owner_id, owner_token) =
-        common::create_test_user(&pool, "owner").await;
-    let (admin_id, admin_token) =
-        common::create_test_user(&pool, "admin").await;
-    let (knocker_id, knocker_token) =
-        common::create_test_user(&pool, "knocker").await;
+    let (owner_id, owner_token) = common::create_test_user(&pool, "owner").await;
+    let (admin_id, admin_token) = common::create_test_user(&pool, "admin").await;
+    let (knocker_id, knocker_token) = common::create_test_user(&pool, "knocker").await;
     let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
     common::add_member(&pool, &admin_id, &server_id, "admin").await;
     common::add_member(&pool, &knocker_id, &server_id, "member").await;

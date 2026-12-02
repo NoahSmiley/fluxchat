@@ -27,7 +27,10 @@ pub fn validate_channel_name(name: &str) -> Result<(), String> {
         .chars()
         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
     {
-        return Err("Channel name can only contain lowercase letters, numbers, hyphens, and underscores".into());
+        return Err(
+            "Channel name can only contain lowercase letters, numbers, hyphens, and underscores"
+                .into(),
+        );
     }
     Ok(())
 }
@@ -90,7 +93,10 @@ mod tests {
     fn usernames() {
         assert!(validate_username("al").is_ok());
         assert!(validate_username("a-b_C9").is_ok());
-        assert_eq!(validate_username("a").unwrap_err(), "Username must be 2-32 characters");
+        assert_eq!(
+            validate_username("a").unwrap_err(),
+            "Username must be 2-32 characters"
+        );
         assert!(validate_username(&"a".repeat(33)).is_err());
         assert!(validate_username("josé").is_err());
         assert!(validate_username("a b").is_err());

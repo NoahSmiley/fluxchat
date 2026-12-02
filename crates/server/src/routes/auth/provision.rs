@@ -11,7 +11,10 @@ pub(super) struct User {
     pub image: Option<String>,
 }
 
-pub(super) async fn find_by_email(conn: &mut SqliteConnection, email: &str) -> sqlx::Result<Option<User>> {
+pub(super) async fn find_by_email(
+    conn: &mut SqliteConnection,
+    email: &str,
+) -> sqlx::Result<Option<User>> {
     sqlx::query_as(r#"SELECT id, username, image FROM "user" WHERE LOWER(email) = ?"#)
         .bind(email)
         .fetch_optional(conn)
@@ -69,11 +72,15 @@ impl DefaultServer {
 
 /// Adds the user to the oldest server. If there is none, founds a "flux" server
 /// with a #general channel.
-pub(super) async fn join_default_server(conn: &mut SqliteConnection, user_id: &str) -> sqlx::Result<DefaultServer> {
+pub(super) async fn join_default_server(
+    conn: &mut SqliteConnection,
+    user_id: &str,
+) -> sqlx::Result<DefaultServer> {
     let now = chrono::Utc::now().to_rfc3339();
-    let oldest: Option<String> = sqlx::query_scalar("SELECT id FROM servers ORDER BY created_at ASC LIMIT 1")
-        .fetch_optional(&mut *conn)
-        .await?;
+    let oldest: Option<String> =
+        sqlx::query_scalar("SELECT id FROM servers ORDER BY created_at ASC LIMIT 1")
+            .fetch_optional(&mut *conn)
+            .await?;
 
     let server = match oldest {
         Some(id) => DefaultServer::Joined(id),
@@ -114,7 +121,10 @@ pub(super) async fn join_default_server(conn: &mut SqliteConnection, user_id: &s
 
 /// A valid username derived from a display name: its username characters, cut
 /// to length, with "-1", "-2", ... appended while taken.
-pub(super) async fn unique_username(conn: &mut SqliteConnection, display_name: &str) -> sqlx::Result<String> {
+pub(super) async fn unique_username(
+    conn: &mut SqliteConnection,
+    display_name: &str,
+) -> sqlx::Result<String> {
     let mut base: String = display_name
         .chars()
         .filter(|&c| is_username_char(c))
@@ -147,7 +157,12 @@ async fn username_taken(conn: &mut SqliteConnection, username: &str) -> sqlx::Re
 }
 
 fn random_hex(len: usize) -> String {
-    uuid::Uuid::new_v4().simple().to_string().chars().take(len).collect()
+    uuid::Uuid::new_v4()
+        .simple()
+        .to_string()
+        .chars()
+        .take(len)
+        .collect()
 }
 
 #[cfg(test)]
@@ -157,15 +172,24 @@ mod tests {
 
     async fn db() -> SqliteConnection {
         let mut conn = SqliteConnection::connect("sqlite::memory:").await.unwrap();
-        sqlx::query(r#"CREATE TABLE "user" (username TEXT)"#).execute(&mut conn).await.unwrap();
+        sqlx::query(r#"CREATE TABLE "user" (username TEXT)"#)
+            .execute(&mut conn)
+            .await
+            .unwrap();
         conn
     }
 
     #[tokio::test]
     async fn usernames_keep_only_valid_characters() {
         let mut conn = db().await;
-        assert_eq!(unique_username(&mut conn, "Jane Doe!").await.unwrap(), "JaneDoe");
-        assert_eq!(unique_username(&mut conn, "ab_c-d").await.unwrap(), "ab_c-d");
+        assert_eq!(
+            unique_username(&mut conn, "Jane Doe!").await.unwrap(),
+            "JaneDoe"
+        );
+        assert_eq!(
+            unique_username(&mut conn, "ab_c-d").await.unwrap(),
+            "ab_c-d"
+        );
     }
 
     #[tokio::test]
@@ -183,7 +207,10 @@ mod tests {
     #[tokio::test]
     async fn taken_usernames_get_a_numeric_suffix() {
         let mut conn = db().await;
-        sqlx::query(r#"INSERT INTO "user" VALUES ('jane'), ('jane-1')"#).execute(&mut conn).await.unwrap();
+        sqlx::query(r#"INSERT INTO "user" VALUES ('jane'), ('jane-1')"#)
+            .execute(&mut conn)
+            .await
+            .unwrap();
         assert_eq!(unique_username(&mut conn, "jane").await.unwrap(), "jane-2");
     }
 }

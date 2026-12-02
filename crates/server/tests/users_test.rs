@@ -5,15 +5,16 @@ use common::setup;
 use axum::http::StatusCode;
 use serde_json::json;
 
-
 #[tokio::test]
 async fn get_me_returns_profile() {
     let (server, pool) = setup().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
 
-    let res = server.get("/api/users/me").authorization_bearer(&token).await;
+    let res = server
+        .get("/api/users/me")
+        .authorization_bearer(&token)
+        .await;
 
     res.assert_status_ok();
     let body: serde_json::Value = res.json();
@@ -38,8 +39,7 @@ async fn get_me_without_auth_returns_401() {
 async fn update_username() {
     let (server, pool) = setup().await;
 
-    let (_, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
 
     let res = server
         .patch("/api/users/me")
@@ -56,8 +56,7 @@ async fn update_username() {
 async fn update_username_too_short() {
     let (server, pool) = setup().await;
 
-    let (_, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
 
     let res = server
         .patch("/api/users/me")
@@ -74,8 +73,7 @@ async fn update_username_too_short() {
 async fn update_username_invalid_chars() {
     let (server, pool) = setup().await;
 
-    let (_, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
 
     let res = server
         .patch("/api/users/me")
@@ -96,8 +94,7 @@ async fn update_username_already_taken() {
     let (server, pool) = setup().await;
 
     common::create_test_user(&pool, "alice").await;
-    let (_, token2) =
-        common::create_test_user(&pool, "bob").await;
+    let (_, token2) = common::create_test_user(&pool, "bob").await;
 
     let res = server
         .patch("/api/users/me")
@@ -114,8 +111,7 @@ async fn update_username_already_taken() {
 async fn update_ring_style() {
     let (server, pool) = setup().await;
 
-    let (_, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
 
     let res = server
         .patch("/api/users/me")
@@ -132,8 +128,7 @@ async fn update_ring_style() {
 async fn update_ring_style_invalid() {
     let (server, pool) = setup().await;
 
-    let (_, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
 
     let res = server
         .patch("/api/users/me")
@@ -150,8 +145,7 @@ async fn update_ring_style_invalid() {
 async fn update_image_to_null() {
     let (server, pool) = setup().await;
 
-    let (_, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
 
     let res = server
         .patch("/api/users/me")
@@ -168,8 +162,7 @@ async fn update_image_to_null() {
 async fn update_no_fields_returns_400() {
     let (server, pool) = setup().await;
 
-    let (_, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
 
     let res = server
         .patch("/api/users/me")
@@ -194,7 +187,11 @@ async fn rejected_update_changes_nothing() {
         .await;
     res.assert_status(StatusCode::BAD_REQUEST);
 
-    let me: serde_json::Value = server.get("/api/users/me").authorization_bearer(&token).await.json();
+    let me: serde_json::Value = server
+        .get("/api/users/me")
+        .authorization_bearer(&token)
+        .await
+        .json();
     assert_eq!(me["username"], "alice");
 }
 
@@ -223,7 +220,10 @@ async fn update_sound_and_steam_fields() {
         .json(&json!({ "exitSoundAttachmentId": theirs }))
         .await;
     res.assert_status(StatusCode::BAD_REQUEST);
-    assert_eq!(res.json::<serde_json::Value>()["error"], "Invalid attachment");
+    assert_eq!(
+        res.json::<serde_json::Value>()["error"],
+        "Invalid attachment"
+    );
 
     let res = server
         .patch("/api/users/me")

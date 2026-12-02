@@ -6,13 +6,11 @@ use axum::http::StatusCode;
 use axum_test::TestServer;
 use serde_json::json;
 
-
 #[tokio::test]
 async fn voice_token_channel_not_found() {
     let (server, pool) = setup().await;
 
-    let (_, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
 
     let res = server
         .post("/api/voice/token")
@@ -29,8 +27,7 @@ async fn voice_token_channel_not_found() {
 async fn voice_token_not_a_voice_channel() {
     let (server, pool) = setup().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let text_channel_id = common::create_text_channel(&pool, &server_id, "chat").await;
@@ -50,10 +47,8 @@ async fn voice_token_not_a_voice_channel() {
 async fn voice_token_not_a_member() {
     let (server, pool) = setup().await;
 
-    let (owner_id, _) =
-        common::create_test_user(&pool, "owner").await;
-    let (_, outsider_token) =
-        common::create_test_user(&pool, "outsider").await;
+    let (owner_id, _) = common::create_test_user(&pool, "owner").await;
+    let (_, outsider_token) = common::create_test_user(&pool, "outsider").await;
 
     let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
     let voice_channel_id = common::create_voice_channel(&pool, &server_id, "Voice").await;
@@ -73,8 +68,7 @@ async fn voice_token_not_a_member() {
 async fn voice_token_livekit_not_configured() {
     let (server, pool) = setup().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let voice_channel_id = common::create_voice_channel(&pool, &server_id, "Voice").await;
@@ -87,7 +81,10 @@ async fn voice_token_livekit_not_configured() {
 
     res.assert_status(StatusCode::SERVICE_UNAVAILABLE);
     let body: serde_json::Value = res.json();
-    assert!(body["error"].as_str().unwrap().contains("LiveKit not configured"));
+    assert!(body["error"]
+        .as_str()
+        .unwrap()
+        .contains("LiveKit not configured"));
 }
 
 #[tokio::test]
@@ -96,8 +93,7 @@ async fn voice_token_with_livekit_configured() {
 
     let pool = common::setup_test_db().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let voice_channel_id = common::create_voice_channel(&pool, &server_id, "Voice").await;

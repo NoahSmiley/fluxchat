@@ -4,13 +4,11 @@ use common::setup;
 
 use serde_json::json;
 
-
 #[tokio::test]
 async fn create_session() {
     let (server, pool) = setup().await;
 
-    let (_user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let voice_channel_id = uuid::Uuid::new_v4().to_string();
 
@@ -32,8 +30,7 @@ async fn create_session() {
 async fn create_session_returns_existing() {
     let (server, pool) = setup().await;
 
-    let (_user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let voice_channel_id = uuid::Uuid::new_v4().to_string();
 
@@ -65,8 +62,7 @@ async fn create_session_returns_existing() {
 async fn get_session_exists() {
     let (server, pool) = setup().await;
 
-    let (_user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let voice_channel_id = uuid::Uuid::new_v4().to_string();
 
@@ -99,8 +95,7 @@ async fn get_session_exists() {
 async fn get_session_not_found() {
     let (server, pool) = setup().await;
 
-    let (_user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let random_channel_id = uuid::Uuid::new_v4().to_string();
 

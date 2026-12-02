@@ -5,13 +5,11 @@ use common::setup;
 use axum::http::StatusCode;
 use serde_json::json;
 
-
 #[tokio::test]
 async fn auth_info_no_spotify_account() {
     let (server, pool) = setup().await;
 
-    let (_user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let res = server
         .get("/api/spotify/auth-info")
@@ -28,8 +26,7 @@ async fn auth_info_no_spotify_account() {
 async fn auth_info_with_spotify_linked() {
     let (server, pool) = setup().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
     common::link_spotify_account(&pool, &user_id, "SpotifyUser").await;
 
     let res = server
@@ -55,15 +52,17 @@ async fn oauth_callback_escapes_the_reflected_error() {
     res.assert_status_ok();
     let page = res.text();
     assert!(!page.contains("<script>alert(1)</script>"), "{page}");
-    assert!(page.contains("&lt;script&gt;alert(1)&lt;/script&gt;"), "{page}");
+    assert!(
+        page.contains("&lt;script&gt;alert(1)&lt;/script&gt;"),
+        "{page}"
+    );
 }
 
 #[tokio::test]
 async fn init_auth_returns_state_and_redirect() {
     let (server, pool) = setup().await;
 
-    let (_user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let res = server
         .post("/api/spotify/init-auth")
@@ -83,8 +82,7 @@ async fn init_auth_returns_state_and_redirect() {
 async fn init_auth_cleans_previous_entries() {
     let (server, pool) = setup().await;
 
-    let (_user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
 
     // First call
     let res = server
@@ -116,8 +114,7 @@ async fn init_auth_cleans_previous_entries() {
 async fn unlink_spotify() {
     let (server, pool) = setup().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
     common::link_spotify_account(&pool, &user_id, "SpotifyUser").await;
 
     // Verify linked
@@ -155,8 +152,7 @@ async fn unlink_spotify() {
 async fn unlink_spotify_no_account() {
     let (server, pool) = setup().await;
 
-    let (_user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
 
     // Unlink when not linked should still succeed (idempotent)
     let res = server
@@ -173,8 +169,7 @@ async fn unlink_spotify_no_account() {
 async fn get_token_not_linked() {
     let (server, pool) = setup().await;
 
-    let (_user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let res = server
         .get("/api/spotify/token")

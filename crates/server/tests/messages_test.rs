@@ -3,14 +3,12 @@ mod common;
 use axum::http::StatusCode;
 use axum_test::TestServer;
 
-
 async fn setup_with_channel() -> (TestServer, sqlx::SqlitePool, String, String, String, String) {
     let pool = common::setup_test_db().await;
     let app = common::create_test_app(pool.clone());
     let server = TestServer::new(app).unwrap();
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let server_id = uuid::Uuid::new_v4().to_string();
     let channel_id = uuid::Uuid::new_v4().to_string();
@@ -49,7 +47,12 @@ async fn setup_with_channel() -> (TestServer, sqlx::SqlitePool, String, String, 
     (server, pool, user_id, token, server_id, channel_id)
 }
 
-async fn insert_message(pool: &sqlx::SqlitePool, channel_id: &str, sender_id: &str, content: &str) -> String {
+async fn insert_message(
+    pool: &sqlx::SqlitePool,
+    channel_id: &str,
+    sender_id: &str,
+    content: &str,
+) -> String {
     let id = uuid::Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
     sqlx::query(
@@ -77,8 +80,7 @@ async fn insert_message(pool: &sqlx::SqlitePool, channel_id: &str, sender_id: &s
 
 #[tokio::test]
 async fn list_messages_empty_channel() {
-    let (server, _pool, _user_id, token, _server_id, channel_id) =
-        setup_with_channel().await;
+    let (server, _pool, _user_id, token, _server_id, channel_id) = setup_with_channel().await;
 
     let res = server
         .get(&format!("/api/channels/{}/messages", channel_id))
@@ -93,8 +95,7 @@ async fn list_messages_empty_channel() {
 
 #[tokio::test]
 async fn list_messages_with_pagination() {
-    let (server, pool, user_id, token, _server_id, channel_id) =
-        setup_with_channel().await;
+    let (server, pool, user_id, token, _server_id, channel_id) = setup_with_channel().await;
 
     // Insert messages (more than default limit to test pagination logic)
     for i in 0..5 {
@@ -118,11 +119,9 @@ async fn list_messages_with_pagination() {
 
 #[tokio::test]
 async fn list_messages_non_member_returns_403() {
-    let (server, pool, _user_id, _token, _server_id, channel_id) =
-        setup_with_channel().await;
+    let (server, pool, _user_id, _token, _server_id, channel_id) = setup_with_channel().await;
 
-    let (_, outsider_token) =
-        common::create_test_user(&pool, "outsider").await;
+    let (_, outsider_token) = common::create_test_user(&pool, "outsider").await;
 
     let res = server
         .get(&format!("/api/channels/{}/messages", channel_id))
@@ -134,8 +133,7 @@ async fn list_messages_non_member_returns_403() {
 
 #[tokio::test]
 async fn search_messages_fts() {
-    let (server, pool, user_id, token, _server_id, channel_id) =
-        setup_with_channel().await;
+    let (server, pool, user_id, token, _server_id, channel_id) = setup_with_channel().await;
 
     insert_message(&pool, &channel_id, &user_id, "hello world").await;
     insert_message(&pool, &channel_id, &user_id, "goodbye world").await;
@@ -168,27 +166,33 @@ async fn search_matches_words_with_apostrophes() {
     ] {
         let res = server.get(&path).authorization_bearer(&token).await;
         res.assert_status_ok();
-        let items = res.json::<serde_json::Value>()["items"].as_array().unwrap().clone();
+        let items = res.json::<serde_json::Value>()["items"]
+            .as_array()
+            .unwrap()
+            .clone();
         assert_eq!(items.len(), 1, "{path}");
         assert_eq!(items[0]["content"], "I don't know");
     }
 
     // Terms with nothing searchable in them are dropped rather than sent to FTS.
     let res = server
-        .get(&format!("/api/channels/{channel_id}/messages/search?q=%27+%21%21"))
+        .get(&format!(
+            "/api/channels/{channel_id}/messages/search?q=%27+%21%21"
+        ))
         .authorization_bearer(&token)
         .await;
     res.assert_status_ok();
-    assert!(res.json::<serde_json::Value>()["items"].as_array().unwrap().is_empty());
+    assert!(res.json::<serde_json::Value>()["items"]
+        .as_array()
+        .unwrap()
+        .is_empty());
 }
 
 #[tokio::test]
 async fn search_server_messages_with_sender_filter() {
-    let (server, pool, user_id, token, server_id, channel_id) =
-        setup_with_channel().await;
+    let (server, pool, user_id, token, server_id, channel_id) = setup_with_channel().await;
 
-    let (user2_id, _) =
-        common::create_test_user(&pool, "bob").await;
+    let (user2_id, _) = common::create_test_user(&pool, "bob").await;
 
     // Add user2 as member
     let now = chrono::Utc::now().to_rfc3339();
@@ -222,8 +226,7 @@ async fn search_server_messages_with_sender_filter() {
 
 #[tokio::test]
 async fn get_reactions_for_messages() {
-    let (server, pool, user_id, token, _server_id, channel_id) =
-        setup_with_channel().await;
+    let (server, pool, user_id, token, _server_id, channel_id) = setup_with_channel().await;
 
     let msg_id = insert_message(&pool, &channel_id, &user_id, "react to me").await;
 

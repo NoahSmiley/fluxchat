@@ -39,7 +39,10 @@ pub async fn list_emoji_favorites(
     .bind(&user.id)
     .fetch_all(&state.db)
     .await?;
-    Ok(Json(EmojiFavorites { standard, custom_ids }))
+    Ok(Json(EmojiFavorites {
+        standard,
+        custom_ids,
+    }))
 }
 
 /// POST /api/me/emoji-favorites/standard
@@ -77,10 +80,11 @@ pub async fn add_custom_favorite(
     user: AuthUser,
     Path(emoji_id): Path<String>,
 ) -> AppResult<StatusCode> {
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM custom_emojis WHERE id = ?)")
-        .bind(&emoji_id)
-        .fetch_one(&state.db)
-        .await?;
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM custom_emojis WHERE id = ?)")
+            .bind(&emoji_id)
+            .fetch_one(&state.db)
+            .await?;
     if !exists {
         return Err(AppError::not_found("Emoji not found"));
     }

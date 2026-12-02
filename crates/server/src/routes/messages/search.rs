@@ -56,7 +56,9 @@ pub async fn search_messages(
     Path(channel_id): Path<String>,
     Query(query): Query<SearchQuery>,
 ) -> AppResult<Json<SearchResults<Message>>> {
-    let text = query.text().ok_or_else(|| AppError::bad_request("Missing query"))?;
+    let text = query
+        .text()
+        .ok_or_else(|| AppError::bad_request("Missing query"))?;
     require_channel_access(&state.db, &user.id, &channel_id, "Not a member").await?;
 
     let fts_query = fts_query(text);
@@ -89,13 +91,18 @@ pub async fn search_server_messages(
     Path(server_id): Path<String>,
     Query(query): Query<SearchQuery>,
 ) -> AppResult<Json<SearchResults<MessageWithAttachments>>> {
-    if membership::role(&state.db, &user.id, &server_id).await?.is_none() {
+    if membership::role(&state.db, &user.id, &server_id)
+        .await?
+        .is_none()
+    {
         return Err(AppError::forbidden("Not a member"));
     }
 
     let fts_query = query.text().map(fts_query).filter(|q| !q.is_empty());
     if fts_query.is_none() && !query.has_filters() {
-        return Err(AppError::bad_request("Provide a search query or at least one filter"));
+        return Err(AppError::bad_request(
+            "Provide a search query or at least one filter",
+        ));
     }
 
     let mut sql = QueryBuilder::<Sqlite>::new(
@@ -121,7 +128,8 @@ pub async fn search_server_messages(
         sql.push(condition);
     }
     if let Some(username) = &query.mentions_username {
-        sql.push(" AND m.content LIKE ").push_bind(format!("%@{username}%"));
+        sql.push(" AND m.content LIKE ")
+            .push_bind(format!("%@{username}%"));
     }
     if let Some(day) = query.before.as_deref().filter(|d| is_date(d)) {
         sql.push(" AND m.created_at < ").push_bind(day);
@@ -134,9 +142,12 @@ pub async fn search_server_messages(
             .push(", '+1 day')");
     }
     if let Some(day) = query.after.as_deref().filter(|d| is_date(d)) {
-        sql.push(" AND m.created_at >= date(").push_bind(day).push(", '+1 day')");
+        sql.push(" AND m.created_at >= date(")
+            .push_bind(day)
+            .push(", '+1 day')");
     }
-    sql.push(" ORDER BY m.created_at DESC LIMIT ").push_bind(MAX_RESULTS);
+    sql.push(" ORDER BY m.created_at DESC LIMIT ")
+        .push_bind(MAX_RESULTS);
 
     let messages = sql.build_query_as::<Message>().fetch_all(&state.db).await?;
     Ok(Json(SearchResults {

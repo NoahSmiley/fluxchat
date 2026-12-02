@@ -19,14 +19,25 @@ pub(super) async fn share_server_key(
     encrypted_key: String,
 ) -> sqlx::Result<()> {
     let db = &state.db;
-    if membership::role(db, &conn.user.id, &server_id).await?.is_none()
-        || membership::role(db, &target_user_id, &server_id).await?.is_none()
+    if membership::role(db, &conn.user.id, &server_id)
+        .await?
+        .is_none()
+        || membership::role(db, &target_user_id, &server_id)
+            .await?
+            .is_none()
     {
         return Ok(());
     }
 
     // Delivered even if storing fails: the recipient is waiting for it now.
-    let stored = store_wrapped_key(db, &server_id, &target_user_id, &encrypted_key, &conn.user.id).await;
+    let stored = store_wrapped_key(
+        db,
+        &server_id,
+        &target_user_id,
+        &encrypted_key,
+        &conn.user.id,
+    )
+    .await;
     if let Err(e) = stored {
         tracing::error!("Storing server key for {target_user_id}: {e}");
     }
@@ -42,13 +53,18 @@ pub(super) async fn share_server_key(
 
 /// Asks the server's other members (including the requester's other devices)
 /// for the key.
-pub(super) async fn request_server_key(state: &AppState, conn: &Connection, server_id: String) -> sqlx::Result<()> {
-    let members: HashSet<String> = sqlx::query_scalar("SELECT user_id FROM memberships WHERE server_id = ?")
-        .bind(&server_id)
-        .fetch_all(&state.db)
-        .await?
-        .into_iter()
-        .collect();
+pub(super) async fn request_server_key(
+    state: &AppState,
+    conn: &Connection,
+    server_id: String,
+) -> sqlx::Result<()> {
+    let members: HashSet<String> =
+        sqlx::query_scalar("SELECT user_id FROM memberships WHERE server_id = ?")
+            .bind(&server_id)
+            .fetch_all(&state.db)
+            .await?
+            .into_iter()
+            .collect();
     if !members.contains(&conn.user.id) {
         return Ok(());
     }
@@ -57,6 +73,9 @@ pub(super) async fn request_server_key(state: &AppState, conn: &Connection, serv
         server_id,
         user_id: conn.user.id.clone(),
     };
-    state.gateway.send_to_users(&members, &event, Some(conn.id)).await;
+    state
+        .gateway
+        .send_to_users(&members, &event, Some(conn.id))
+        .await;
     Ok(())
 }

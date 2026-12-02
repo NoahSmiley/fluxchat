@@ -21,7 +21,11 @@ pub struct PaginatedResponse<T> {
 impl<T> PaginatedResponse<T> {
     /// Builds a page from up to `limit + 1` rows fetched newest first; the
     /// extra row only signals that older items exist.
-    pub fn from_newest_first(mut rows: Vec<T>, limit: i64, created_at: impl Fn(&T) -> &str) -> Self {
+    pub fn from_newest_first(
+        mut rows: Vec<T>,
+        limit: i64,
+        created_at: impl Fn(&T) -> &str,
+    ) -> Self {
         let limit = usize::try_from(limit).unwrap_or(0);
         let has_more = rows.len() > limit;
         rows.truncate(limit);
@@ -80,4 +84,3 @@ pub struct LinkPreview {
     pub domain: Option<String>,
     pub fetched_at: String,
 }
-

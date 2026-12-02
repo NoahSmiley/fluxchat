@@ -33,7 +33,11 @@ struct Participant<'a> {
     can_publish: bool,
 }
 
-fn livekit_token(api_key: &str, api_secret: &str, who: &Participant) -> Result<String, AccessTokenError> {
+fn livekit_token(
+    api_key: &str,
+    api_secret: &str,
+    who: &Participant,
+) -> Result<String, AccessTokenError> {
     AccessToken::with_api_key(api_key, api_secret)
         .with_identity(who.identity)
         .with_name(who.name)
@@ -76,7 +80,10 @@ pub async fn get_token(
 
     let viewer = body.viewer.unwrap_or(false);
     let (identity, name) = if viewer {
-        (format!("{}-viewer", user.id), format!("{} (viewer)", user.username))
+        (
+            format!("{}-viewer", user.id),
+            format!("{} (viewer)", user.username),
+        )
     } else {
         (user.id.clone(), user.username.clone())
     };
@@ -89,13 +96,20 @@ pub async fn get_token(
 
     let token = livekit_token(api_key, api_secret, &participant).map_err(|e| {
         tracing::error!("LiveKit token generation failed: {e}");
-        AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "Failed to generate token")
+        AppError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to generate token",
+        )
     })?;
 
     let screen_token = if config.is_hybrid_livekit() {
-        livekit_token(&config.livekit_api_key, &config.livekit_api_secret, &participant)
-            .inspect_err(|e| tracing::warn!("LiveKit screen share token generation failed: {e}"))
-            .ok()
+        livekit_token(
+            &config.livekit_api_key,
+            &config.livekit_api_secret,
+            &participant,
+        )
+        .inspect_err(|e| tracing::warn!("LiveKit screen share token generation failed: {e}"))
+        .ok()
     } else {
         None
     };

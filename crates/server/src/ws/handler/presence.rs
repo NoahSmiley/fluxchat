@@ -4,7 +4,11 @@ use crate::AppState;
 
 const STATUSES: &[&str] = &["online", "idle", "dnd", "invisible"];
 
-pub(super) async fn update_activity(state: &AppState, conn: &Connection, activity: Option<ActivityInfo>) {
+pub(super) async fn update_activity(
+    state: &AppState,
+    conn: &Connection,
+    activity: Option<ActivityInfo>,
+) {
     state.gateway.set_activity(conn.id, activity.clone()).await;
     let event = ServerEvent::ActivityUpdate {
         user_id: conn.user.id.clone(),
@@ -28,7 +32,11 @@ pub(super) async fn update_status(state: &AppState, conn: &Connection, status: S
         tracing::error!("Saving status of {}: {e}", conn.user.id);
     }
 
-    let public_status = if status == "invisible" { "offline" } else { &status };
+    let public_status = if status == "invisible" {
+        "offline"
+    } else {
+        &status
+    };
     let event = ServerEvent::Presence {
         user_id: conn.user.id.clone(),
         status: public_status.to_string(),

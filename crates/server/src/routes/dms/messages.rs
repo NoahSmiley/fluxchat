@@ -31,7 +31,11 @@ pub struct DmSearchResults {
     items: Vec<DmMessage>,
 }
 
-async fn require_participant(db: &sqlx::SqlitePool, dm_channel_id: &str, user_id: &str) -> AppResult<()> {
+async fn require_participant(
+    db: &sqlx::SqlitePool,
+    dm_channel_id: &str,
+    user_id: &str,
+) -> AppResult<()> {
     match dm_participants(db, dm_channel_id).await? {
         Some((user1, user2)) if user1 == user_id || user2 == user_id => Ok(()),
         _ => Err(AppError::forbidden("Not a participant")),
@@ -58,7 +62,11 @@ pub async fn list_dm_messages(
     .fetch_all(&state.db)
     .await?;
 
-    Ok(Json(PaginatedResponse::from_newest_first(rows, MESSAGE_PAGE_SIZE, |m| &m.created_at)))
+    Ok(Json(PaginatedResponse::from_newest_first(
+        rows,
+        MESSAGE_PAGE_SIZE,
+        |m| &m.created_at,
+    )))
 }
 
 /// GET /api/dms/{dmChannelId}/messages/search?q=...

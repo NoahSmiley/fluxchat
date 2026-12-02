@@ -5,13 +5,11 @@ use common::setup;
 use axum::http::StatusCode;
 use serde_json::json;
 
-
 #[tokio::test]
 async fn set_public_key() {
     let (server, pool) = setup().await;
 
-    let (_, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
 
     let res = server
         .put("/api/users/me/public-key")
@@ -26,8 +24,7 @@ async fn set_public_key() {
 async fn get_public_key_existing() {
     let (server, pool) = setup().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
 
     // Set the public key first
     server
@@ -52,8 +49,7 @@ async fn get_public_key_existing() {
 async fn get_public_key_not_set() {
     let (server, pool) = setup().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let res = server
         .get(&format!("/api/users/{}/public-key", user_id))
@@ -69,8 +65,7 @@ async fn get_public_key_not_set() {
 async fn get_public_key_user_not_found() {
     let (server, pool) = setup().await;
 
-    let (_, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
 
     let res = server
         .get("/api/users/nonexistent-user-id/public-key")
@@ -86,8 +81,7 @@ async fn get_public_key_user_not_found() {
 async fn store_server_key() {
     let (server, pool) = setup().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
 
@@ -107,10 +101,8 @@ async fn store_server_key() {
 async fn store_server_key_not_member() {
     let (server, pool) = setup().await;
 
-    let (owner_id, _) =
-        common::create_test_user(&pool, "owner").await;
-    let (outsider_id, outsider_token) =
-        common::create_test_user(&pool, "outsider").await;
+    let (owner_id, _) = common::create_test_user(&pool, "owner").await;
+    let (outsider_id, outsider_token) = common::create_test_user(&pool, "outsider").await;
 
     let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
 
@@ -132,8 +124,7 @@ async fn store_server_key_not_member() {
 async fn get_my_server_key_exists() {
     let (server, pool) = setup().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
 
@@ -199,19 +190,14 @@ async fn wrapped_keys_record_the_caller_as_sender() {
 async fn share_server_key_with_member() {
     let (server, pool) = setup().await;
 
-    let (owner_id, owner_token) =
-        common::create_test_user(&pool, "owner").await;
-    let (member_id, _) =
-        common::create_test_user(&pool, "member").await;
+    let (owner_id, owner_token) = common::create_test_user(&pool, "owner").await;
+    let (member_id, _) = common::create_test_user(&pool, "member").await;
 
     let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
     common::add_member(&pool, &member_id, &server_id, "member").await;
 
     let res = server
-        .post(&format!(
-            "/api/servers/{}/keys/{}",
-            server_id, member_id
-        ))
+        .post(&format!("/api/servers/{}/keys/{}", server_id, member_id))
         .authorization_bearer(&owner_token)
         .json(&json!({
             "encryptedKey": "wrapped-key-for-member",

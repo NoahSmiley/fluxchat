@@ -51,10 +51,11 @@ pub async fn update_member_role(
     Path(target_user_id): Path<String>,
     Json(body): Json<UpdateMemberRoleRequest>,
 ) -> AppResult<StatusCode> {
-    let server_id: String = sqlx::query_scalar("SELECT id FROM servers ORDER BY created_at ASC LIMIT 1")
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or_else(|| AppError::not_found("No server found"))?;
+    let server_id: String =
+        sqlx::query_scalar("SELECT id FROM servers ORDER BY created_at ASC LIMIT 1")
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or_else(|| AppError::not_found("No server found"))?;
 
     let caller_role = membership::role(&state.db, &user.id, &server_id).await?;
     if !caller_role.as_deref().is_some_and(membership::is_admin) {
@@ -84,7 +85,8 @@ pub async fn update_member_role(
             return Err(AppError::forbidden("Only the owner can demote this admin"));
         };
         if let Ok(promoted_at) = chrono::DateTime::parse_from_rfc3339(&promoted_at) {
-            if (chrono::Utc::now() - promoted_at.to_utc()).num_hours() > ADMIN_DEMOTION_WINDOW_HOURS {
+            if (chrono::Utc::now() - promoted_at.to_utc()).num_hours() > ADMIN_DEMOTION_WINDOW_HOURS
+            {
                 return Err(AppError::forbidden(
                     "Admins can only demote other admins within 72 hours of their promotion. Only the owner can demote after that.",
                 ));
@@ -92,13 +94,15 @@ pub async fn update_member_role(
         }
     }
 
-    sqlx::query("UPDATE memberships SET role = ?, role_updated_at = ? WHERE user_id = ? AND server_id = ?")
-        .bind(&body.role)
-        .bind(chrono::Utc::now().to_rfc3339())
-        .bind(&target_user_id)
-        .bind(&server_id)
-        .execute(&state.db)
-        .await?;
+    sqlx::query(
+        "UPDATE memberships SET role = ?, role_updated_at = ? WHERE user_id = ? AND server_id = ?",
+    )
+    .bind(&body.role)
+    .bind(chrono::Utc::now().to_rfc3339())
+    .bind(&target_user_id)
+    .bind(&server_id)
+    .execute(&state.db)
+    .await?;
 
     state
         .gateway

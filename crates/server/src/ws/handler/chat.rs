@@ -15,7 +15,10 @@ async fn send_error(state: &AppState, conn: &Connection, message: impl Into<Stri
 }
 
 /// The sender and channel of a message, if it exists.
-async fn message_origin(db: &SqlitePool, message_id: &str) -> sqlx::Result<Option<(String, String)>> {
+async fn message_origin(
+    db: &SqlitePool,
+    message_id: &str,
+) -> sqlx::Result<Option<(String, String)>> {
     sqlx::query_as("SELECT sender_id, channel_id FROM messages WHERE id = ?")
         .bind(message_id)
         .fetch_optional(db)
@@ -23,7 +26,11 @@ async fn message_origin(db: &SqlitePool, message_id: &str) -> sqlx::Result<Optio
 }
 
 /// Subscribes to a channel's messages and typing, if the user belongs to its server.
-pub(super) async fn join_channel(state: &AppState, conn: &Connection, channel_id: String) -> sqlx::Result<()> {
+pub(super) async fn join_channel(
+    state: &AppState,
+    conn: &Connection,
+    channel_id: String,
+) -> sqlx::Result<()> {
     if membership::can_access_channel(&state.db, &conn.user.id, &channel_id).await? == Some(true) {
         state.gateway.subscribe_channel(conn.id, &channel_id).await;
     }
@@ -73,14 +80,25 @@ pub(super) async fn send_message(
     let channel_id = message.channel_id.clone();
     state
         .gateway
-        .broadcast_channel(&channel_id, &ServerEvent::Message { message, attachments }, None)
+        .broadcast_channel(
+            &channel_id,
+            &ServerEvent::Message {
+                message,
+                attachments,
+            },
+            None,
+        )
         .await;
     Ok(())
 }
 
 /// Saves the message, indexes it for search and claims the sender's pending
 /// uploads as its attachments, which are returned.
-async fn store_message(db: &SqlitePool, message: &Message, attachment_ids: &[String]) -> sqlx::Result<Vec<Attachment>> {
+async fn store_message(
+    db: &SqlitePool,
+    message: &Message,
+    attachment_ids: &[String],
+) -> sqlx::Result<Vec<Attachment>> {
     let mut tx = db.begin().await?;
     sqlx::query("INSERT INTO messages (id, channel_id, sender_id, content, created_at) VALUES (?, ?, ?, ?, ?)")
         .bind(&message.id)
@@ -159,11 +177,18 @@ pub(super) async fn edit_message(
         content,
         edited_at,
     };
-    state.gateway.broadcast_channel(&channel_id, &event, None).await;
+    state
+        .gateway
+        .broadcast_channel(&channel_id, &event, None)
+        .await;
     Ok(())
 }
 
-pub(super) async fn delete_message(state: &AppState, conn: &Connection, message_id: String) -> sqlx::Result<()> {
+pub(super) async fn delete_message(
+    state: &AppState,
+    conn: &Connection,
+    message_id: String,
+) -> sqlx::Result<()> {
     let Some((sender_id, channel_id)) = message_origin(&state.db, &message_id).await? else {
         return Ok(());
     };
@@ -187,7 +212,10 @@ pub(super) async fn delete_message(state: &AppState, conn: &Connection, message_
         message_id,
         channel_id: channel_id.clone(),
     };
-    state.gateway.broadcast_channel(&channel_id, &event, None).await;
+    state
+        .gateway
+        .broadcast_channel(&channel_id, &event, None)
+        .await;
     Ok(())
 }
 
@@ -197,7 +225,10 @@ pub(super) async fn typing(state: &AppState, conn: &Connection, channel_id: Stri
         user_id: conn.user.id.clone(),
         active,
     };
-    state.gateway.broadcast_channel(&channel_id, &event, Some(conn.id)).await;
+    state
+        .gateway
+        .broadcast_channel(&channel_id, &event, Some(conn.id))
+        .await;
 }
 
 pub(super) async fn add_reaction(
@@ -232,7 +263,10 @@ pub(super) async fn add_reaction(
         user_id: conn.user.id.clone(),
         emoji,
     };
-    state.gateway.broadcast_channel(&channel_id, &event, None).await;
+    state
+        .gateway
+        .broadcast_channel(&channel_id, &event, None)
+        .await;
     Ok(())
 }
 
@@ -257,6 +291,9 @@ pub(super) async fn remove_reaction(
         user_id: conn.user.id.clone(),
         emoji,
     };
-    state.gateway.broadcast_channel(&channel_id, &event, None).await;
+    state
+        .gateway
+        .broadcast_channel(&channel_id, &event, None)
+        .await;
     Ok(())
 }

@@ -50,7 +50,12 @@ pub(super) async fn send_dm(
     let dm_channel_id = message.dm_channel_id.clone();
     let event = ServerEvent::DmMessage { message };
     state.gateway.broadcast_dm(&dm_channel_id, &event).await;
-    if recipient != *sender && !state.gateway.is_user_subscribed_to_dm(&recipient, &dm_channel_id).await {
+    if recipient != *sender
+        && !state
+            .gateway
+            .is_user_subscribed_to_dm(&recipient, &dm_channel_id)
+            .await
+    {
         state.gateway.send_to_user(&recipient, &event).await;
     }
     Ok(())

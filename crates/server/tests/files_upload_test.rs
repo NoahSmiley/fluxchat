@@ -6,14 +6,11 @@ use axum::http::StatusCode;
 use axum_test::multipart::{MultipartForm, Part};
 use axum_test::TestServer;
 
-
-
 #[tokio::test]
 async fn upload_file_creates_attachment_record() {
     let (server, pool) = setup().await;
 
-    let (_user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let form = MultipartForm::new().add_part(
         "file",
@@ -43,7 +40,10 @@ async fn uploads_are_limited_by_max_upload_bytes_not_the_json_body_limit() {
     let pool = common::setup_test_db().await;
     std::fs::create_dir_all(common::UPLOAD_DIR).ok();
     let (_user_id, token) = common::create_test_user(&pool, "alice").await;
-    let config = Config { max_upload_bytes: 12 * 1024 * 1024, ..common::test_config() };
+    let config = Config {
+        max_upload_bytes: 12 * 1024 * 1024,
+        ..common::test_config()
+    };
     let server = TestServer::new(routes::build_router(common::test_state(pool, config))).unwrap();
 
     // Larger than the 10 MB limit on other request bodies.
@@ -51,15 +51,23 @@ async fn uploads_are_limited_by_max_upload_bytes_not_the_json_body_limit() {
     let res = server
         .post("/api/upload")
         .authorization_bearer(&token)
-        .multipart(MultipartForm::new().add_part(
-            "file",
-            Part::bytes(vec![7u8; size]).file_name("big.bin").mime_type("application/octet-stream"),
-        ))
+        .multipart(
+            MultipartForm::new().add_part(
+                "file",
+                Part::bytes(vec![7u8; size])
+                    .file_name("big.bin")
+                    .mime_type("application/octet-stream"),
+            ),
+        )
         .await;
     res.assert_status_ok();
     let body: serde_json::Value = res.json();
     assert_eq!(body["size"], size);
-    let stored = format!("{}/{}.bin", common::UPLOAD_DIR, body["id"].as_str().unwrap());
+    let stored = format!(
+        "{}/{}.bin",
+        common::UPLOAD_DIR,
+        body["id"].as_str().unwrap()
+    );
     assert_eq!(std::fs::metadata(&stored).unwrap().len(), size as u64);
     std::fs::remove_file(stored).unwrap();
 
@@ -76,8 +84,7 @@ async fn uploads_are_limited_by_max_upload_bytes_not_the_json_body_limit() {
 async fn upload_file_no_file_returns_400() {
     let (server, pool) = setup().await;
 
-    let (_user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let form = MultipartForm::new(); // No parts added
 
@@ -99,10 +106,12 @@ async fn upload_file_too_large() {
     let pool = common::setup_test_db().await;
     std::fs::create_dir_all(common::UPLOAD_DIR).ok();
 
-    let (_user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
 
-    let config = Config { max_upload_bytes: 100, ..common::test_config() };
+    let config = Config {
+        max_upload_bytes: 100,
+        ..common::test_config()
+    };
     let state = common::test_state(pool.clone(), config);
     let server = TestServer::new(routes::build_router(state)).unwrap();
 
@@ -153,8 +162,7 @@ async fn upload_without_auth_returns_401() {
 async fn serve_file_existing() {
     let (server, pool) = setup().await;
 
-    let (_user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let form = MultipartForm::new().add_part(
         "file",
@@ -187,9 +195,7 @@ async fn serve_file_existing() {
 async fn serve_file_not_found() {
     let (server, _pool) = setup().await;
 
-    let res = server
-        .get("/api/files/nonexistent-id/foo.txt")
-        .await;
+    let res = server.get("/api/files/nonexistent-id/foo.txt").await;
 
     res.assert_status(StatusCode::NOT_FOUND);
     let body: serde_json::Value = res.json();
@@ -200,8 +206,7 @@ async fn serve_file_not_found() {
 async fn serve_file_correct_disposition_inline() {
     let (server, pool) = setup().await;
 
-    let (_user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let form = MultipartForm::new().add_part(
         "file",

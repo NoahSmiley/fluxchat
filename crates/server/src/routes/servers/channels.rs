@@ -104,7 +104,11 @@ pub async fn create_channel(
         return Err(AppError::forbidden("Insufficient permissions"));
     }
 
-    let channel_type = if body.is_room { "voice" } else { body.channel_type.as_str() };
+    let channel_type = if body.is_room {
+        "voice"
+    } else {
+        body.channel_type.as_str()
+    };
     if !CHANNEL_TYPES.contains(&channel_type) {
         return Err(AppError::bad_request("Invalid channel type"));
     }
@@ -115,10 +119,15 @@ pub async fn create_channel(
             return Err(AppError::bad_request("Room name must be 1-64 characters"));
         }
     } else {
-        flux_shared::validation::validate_channel_name(&body.name).map_err(AppError::bad_request)?;
+        flux_shared::validation::validate_channel_name(&body.name)
+            .map_err(AppError::bad_request)?;
     }
 
-    let parent_id = if body.is_room { None } else { body.parent_id.clone() };
+    let parent_id = if body.is_room {
+        None
+    } else {
+        body.parent_id.clone()
+    };
     if let Some(parent_id) = &parent_id {
         let parent = find_channel(&state.db, &server_id, parent_id)
             .await?
@@ -144,7 +153,11 @@ pub async fn create_channel(
         server_id,
         name: name.to_string(),
         channel_type: channel_type.to_string(),
-        bitrate: if channel_type == "voice" { body.bitrate } else { None },
+        bitrate: if channel_type == "voice" {
+            body.bitrate
+        } else {
+            None
+        },
         parent_id,
         position: max_position.map_or(0, |p| p + 1),
         is_room: i64::from(body.is_room),
@@ -173,7 +186,12 @@ pub async fn create_channel(
 
     state
         .gateway
-        .broadcast_all(&ServerEvent::RoomCreated { channel: channel.clone() }, None)
+        .broadcast_all(
+            &ServerEvent::RoomCreated {
+                channel: channel.clone(),
+            },
+            None,
+        )
         .await;
     Ok((StatusCode::CREATED, Json(channel)))
 }
@@ -187,11 +205,12 @@ async fn check_category_depth(db: &sqlx::SqlitePool, parent_id: &str) -> AppResu
         if depth > MAX_CATEGORY_DEPTH {
             return Err(AppError::bad_request("Maximum category nesting depth is 3"));
         }
-        ancestor = sqlx::query_scalar::<_, Option<String>>("SELECT parent_id FROM channels WHERE id = ?")
-            .bind(&id)
-            .fetch_optional(db)
-            .await?
-            .flatten();
+        ancestor =
+            sqlx::query_scalar::<_, Option<String>>("SELECT parent_id FROM channels WHERE id = ?")
+                .bind(&id)
+                .fetch_optional(db)
+                .await?
+                .flatten();
     }
     Ok(())
 }
@@ -215,11 +234,17 @@ pub async fn update_channel(
         flux_shared::validation::validate_channel_name(name).map_err(AppError::bad_request)?;
     }
     if body.bitrate.is_some() && channel.channel_type != "voice" {
-        return Err(AppError::bad_request("Bitrate can only be set on voice channels"));
+        return Err(AppError::bad_request(
+            "Bitrate can only be set on voice channels",
+        ));
     }
 
     let updated = Channel {
-        name: body.name.as_deref().map_or(&*channel.name, str::trim).to_string(),
+        name: body
+            .name
+            .as_deref()
+            .map_or(&*channel.name, str::trim)
+            .to_string(),
         bitrate: body.bitrate.or(channel.bitrate),
         is_locked: body.is_locked.map_or(channel.is_locked, i64::from),
         ..channel.clone()
@@ -290,7 +315,13 @@ pub async fn delete_channel(
 
     state
         .gateway
-        .broadcast_all(&ServerEvent::RoomDeleted { channel_id, server_id }, None)
+        .broadcast_all(
+            &ServerEvent::RoomDeleted {
+                channel_id,
+                server_id,
+            },
+            None,
+        )
         .await;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -312,7 +343,10 @@ pub async fn reorder_channels(
 
     for item in &body.items {
         let Some(channel) = by_id.get(item.id.as_str()) else {
-            return Err(AppError::bad_request(format!("Channel {} not found in server", item.id)));
+            return Err(AppError::bad_request(format!(
+                "Channel {} not found in server",
+                item.id
+            )));
         };
         if let Some(parent_id) = &item.parent_id {
             match by_id.get(parent_id.as_str()) {
@@ -320,7 +354,11 @@ pub async fn reorder_channels(
                     return Err(AppError::bad_request("Parent must be a category"));
                 }
                 Some(_) => {}
-                None => return Err(AppError::bad_request(format!("Parent {parent_id} not found"))),
+                None => {
+                    return Err(AppError::bad_request(format!(
+                        "Parent {parent_id} not found"
+                    )))
+                }
             }
         }
         let has_children = body
@@ -334,13 +372,15 @@ pub async fn reorder_channels(
 
     let mut tx = state.db.begin().await?;
     for item in &body.items {
-        sqlx::query("UPDATE channels SET parent_id = ?, position = ? WHERE id = ? AND server_id = ?")
-            .bind(&item.parent_id)
-            .bind(item.position)
-            .bind(&item.id)
-            .bind(&server_id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE channels SET parent_id = ?, position = ? WHERE id = ? AND server_id = ?",
+        )
+        .bind(&item.parent_id)
+        .bind(item.position)
+        .bind(&item.id)
+        .bind(&server_id)
+        .execute(&mut *tx)
+        .await?;
     }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)

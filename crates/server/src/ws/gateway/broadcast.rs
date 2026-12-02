@@ -13,7 +13,12 @@ fn encode(event: &ServerEvent) -> Option<String> {
 // failures are ignored.
 impl GatewayState {
     /// Sends to the clients subscribed to a channel.
-    pub async fn broadcast_channel(&self, channel_id: &str, event: &ServerEvent, exclude: Option<ClientId>) {
+    pub async fn broadcast_channel(
+        &self,
+        channel_id: &str,
+        event: &ServerEvent,
+        exclude: Option<ClientId>,
+    ) {
         let Some(text) = encode(event) else { return };
         let subs = self.channel_subs.read().await;
         let clients = self.clients.read().await;
@@ -65,7 +70,12 @@ impl GatewayState {
     }
 
     /// Sends to every connection of the given users, except `exclude`.
-    pub async fn send_to_users(&self, user_ids: &HashSet<String>, event: &ServerEvent, exclude: Option<ClientId>) {
+    pub async fn send_to_users(
+        &self,
+        user_ids: &HashSet<String>,
+        event: &ServerEvent,
+        exclude: Option<ClientId>,
+    ) {
         let Some(text) = encode(event) else { return };
         for (id, client) in self.clients.read().await.iter() {
             if Some(*id) != exclude && user_ids.contains(&client.user_id) {

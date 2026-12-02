@@ -6,17 +6,14 @@ use axum::http::StatusCode;
 use common::ws_helpers::{drain_messages, send_json, start_server, ws_connect, WsStream};
 use serde_json::json;
 
-
 // ── Room Update/Lock Tests (5) ──
 
 #[tokio::test]
 async fn update_room_lock_as_creator() {
     let (server, pool) = setup().await;
 
-    let (owner_id, _) =
-        common::create_test_user(&pool, "owner").await;
-    let (creator_id, creator_token) =
-        common::create_test_user(&pool, "creator").await;
+    let (owner_id, _) = common::create_test_user(&pool, "owner").await;
+    let (creator_id, creator_token) = common::create_test_user(&pool, "creator").await;
 
     let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
     common::add_member(&pool, &creator_id, &server_id, "member").await;
@@ -37,12 +34,9 @@ async fn update_room_lock_as_creator() {
 async fn update_room_lock_as_admin() {
     let (server, pool) = setup().await;
 
-    let (owner_id, _) =
-        common::create_test_user(&pool, "owner").await;
-    let (creator_id, _) =
-        common::create_test_user(&pool, "creator").await;
-    let (admin_id, admin_token) =
-        common::create_test_user(&pool, "admin").await;
+    let (owner_id, _) = common::create_test_user(&pool, "owner").await;
+    let (creator_id, _) = common::create_test_user(&pool, "creator").await;
+    let (admin_id, admin_token) = common::create_test_user(&pool, "admin").await;
 
     let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
     common::add_member(&pool, &creator_id, &server_id, "member").await;
@@ -64,12 +58,9 @@ async fn update_room_lock_as_admin() {
 async fn update_room_lock_as_member_returns_403() {
     let (server, pool) = setup().await;
 
-    let (owner_id, _) =
-        common::create_test_user(&pool, "owner").await;
-    let (creator_id, _) =
-        common::create_test_user(&pool, "creator").await;
-    let (member_id, member_token) =
-        common::create_test_user(&pool, "member").await;
+    let (owner_id, _) = common::create_test_user(&pool, "owner").await;
+    let (creator_id, _) = common::create_test_user(&pool, "creator").await;
+    let (member_id, member_token) = common::create_test_user(&pool, "member").await;
 
     let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
     common::add_member(&pool, &creator_id, &server_id, "member").await;
@@ -89,10 +80,8 @@ async fn update_room_lock_as_member_returns_403() {
 async fn update_room_rename_as_creator() {
     let (server, pool) = setup().await;
 
-    let (owner_id, _) =
-        common::create_test_user(&pool, "owner").await;
-    let (creator_id, creator_token) =
-        common::create_test_user(&pool, "creator").await;
+    let (owner_id, _) = common::create_test_user(&pool, "owner").await;
+    let (creator_id, creator_token) = common::create_test_user(&pool, "creator").await;
 
     let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
     common::add_member(&pool, &creator_id, &server_id, "member").await;
@@ -113,12 +102,9 @@ async fn update_room_rename_as_creator() {
 async fn update_room_rename_as_member_returns_403() {
     let (server, pool) = setup().await;
 
-    let (owner_id, _) =
-        common::create_test_user(&pool, "owner").await;
-    let (creator_id, _) =
-        common::create_test_user(&pool, "creator").await;
-    let (member_id, member_token) =
-        common::create_test_user(&pool, "member").await;
+    let (owner_id, _) = common::create_test_user(&pool, "owner").await;
+    let (creator_id, _) = common::create_test_user(&pool, "creator").await;
+    let (member_id, member_token) = common::create_test_user(&pool, "member").await;
 
     let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
     common::add_member(&pool, &creator_id, &server_id, "member").await;
@@ -140,8 +126,7 @@ async fn update_room_rename_as_member_returns_403() {
 async fn delete_empty_room_as_creator() {
     let (server, pool) = setup().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let room_id = common::create_room(&pool, &server_id, "Temp Room", &user_id).await;
 
@@ -153,12 +138,11 @@ async fn delete_empty_room_as_creator() {
     res.assert_status(StatusCode::NO_CONTENT);
 
     // Verify room is gone from DB
-    let count =
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM channels WHERE id = ?")
-            .bind(&room_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let count = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM channels WHERE id = ?")
+        .bind(&room_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(count, 0, "Room should be deleted from database");
 }
 
@@ -188,8 +172,7 @@ async fn room_participant_count(base: &str, token: &str, room_id: &str) -> usize
 #[tokio::test]
 async fn delete_occupied_room_clears_its_participants() {
     let (base, pool) = start_server().await;
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let room_id = common::create_room(&pool, &server_id, "Active Room", &user_id).await;
 
@@ -210,10 +193,8 @@ async fn delete_occupied_room_clears_its_participants() {
 #[tokio::test]
 async fn rejected_room_delete_leaves_participants_alone() {
     let (base, pool) = start_server().await;
-    let (owner_id, owner_token) =
-        common::create_test_user(&pool, "owner").await;
-    let (member_id, member_token) =
-        common::create_test_user(&pool, "member").await;
+    let (owner_id, owner_token) = common::create_test_user(&pool, "owner").await;
+    let (member_id, member_token) = common::create_test_user(&pool, "member").await;
     let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
     common::add_member(&pool, &member_id, &server_id, "member").await;
     let room_id = common::create_room(&pool, &server_id, "Owner Room", &owner_id).await;
@@ -228,19 +209,19 @@ async fn rejected_room_delete_leaves_participants_alone() {
         .unwrap();
 
     assert_eq!(res.status(), 403);
-    assert_eq!(room_participant_count(&base, &owner_token, &room_id).await, 1);
+    assert_eq!(
+        room_participant_count(&base, &owner_token, &room_id).await,
+        1
+    );
 }
 
 #[tokio::test]
 async fn delete_room_as_member_returns_403() {
     let (server, pool) = setup().await;
 
-    let (owner_id, _) =
-        common::create_test_user(&pool, "owner").await;
-    let (creator_id, _) =
-        common::create_test_user(&pool, "creator").await;
-    let (member_id, member_token) =
-        common::create_test_user(&pool, "member").await;
+    let (owner_id, _) = common::create_test_user(&pool, "owner").await;
+    let (creator_id, _) = common::create_test_user(&pool, "creator").await;
+    let (member_id, member_token) = common::create_test_user(&pool, "member").await;
 
     let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
     common::add_member(&pool, &creator_id, &server_id, "member").await;

@@ -2,7 +2,10 @@ use flux_server::ws::events::ServerEvent;
 use flux_server::ws::gateway::GatewayState;
 use tokio::sync::mpsc;
 
-fn make_tx() -> (mpsc::UnboundedSender<String>, mpsc::UnboundedReceiver<String>) {
+fn make_tx() -> (
+    mpsc::UnboundedSender<String>,
+    mpsc::UnboundedReceiver<String>,
+) {
     mpsc::unbounded_channel()
 }
 
@@ -46,7 +49,11 @@ async fn subscribe_channel() {
     assert!(subs.get("ch1").unwrap().contains(&cid));
 
     let clients = gw.clients.read().await;
-    assert!(clients.get(&cid).unwrap().subscribed_channels.contains("ch1"));
+    assert!(clients
+        .get(&cid)
+        .unwrap()
+        .subscribed_channels
+        .contains("ch1"));
 }
 
 #[tokio::test]

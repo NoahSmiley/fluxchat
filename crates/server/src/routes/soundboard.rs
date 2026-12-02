@@ -62,10 +62,12 @@ fn required_name(name: &str) -> AppResult<&str> {
 
 /// The sound with `favorited` false, as returned after creating or editing it.
 async fn fetch_sound(db: &sqlx::SqlitePool, sound_id: &str) -> sqlx::Result<Option<Sound>> {
-    sqlx::query_as(&format!("SELECT {SOUND_COLUMNS}, FALSE AS favorited {SOUND_JOINS} WHERE s.id = ?"))
-        .bind(sound_id)
-        .fetch_optional(db)
-        .await
+    sqlx::query_as(&format!(
+        "SELECT {SOUND_COLUMNS}, FALSE AS favorited {SOUND_JOINS} WHERE s.id = ?"
+    ))
+    .bind(sound_id)
+    .fetch_optional(db)
+    .await
 }
 
 /// GET /api/servers/{serverId}/soundboard
@@ -98,12 +100,13 @@ pub async fn create_sound(
     membership::require_admin(&state.db, &user.id, &server_id).await?;
     let name = required_name(&body.name)?;
 
-    let owns_audio: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM attachments WHERE id = ? AND uploader_id = ?)")
-            .bind(&body.audio_attachment_id)
-            .bind(&user.id)
-            .fetch_one(&state.db)
-            .await?;
+    let owns_audio: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM attachments WHERE id = ? AND uploader_id = ?)",
+    )
+    .bind(&body.audio_attachment_id)
+    .bind(&user.id)
+    .fetch_one(&state.db)
+    .await?;
     if !owns_audio {
         return Err(AppError::bad_request("Invalid audio attachment"));
     }

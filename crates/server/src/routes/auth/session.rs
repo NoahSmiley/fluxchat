@@ -24,7 +24,10 @@ pub async fn sign_out(
             .execute(&state.db)
             .await?;
     }
-    Ok(([(SET_COOKIE, auth::expired_session_cookie())], Json(json!({}))))
+    Ok((
+        [(SET_COOKIE, auth::expired_session_cookie())],
+        Json(json!({})),
+    ))
 }
 
 #[derive(Serialize, sqlx::FromRow)]

@@ -37,9 +37,15 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 
     let api_routes = Router::new()
         .route("/servers", get(servers::list_servers))
-        .route("/servers/{serverId}", get(servers::get_server).patch(servers::update_server))
+        .route(
+            "/servers/{serverId}",
+            get(servers::get_server).patch(servers::update_server),
+        )
         .route("/servers/{serverId}/members", get(servers::list_members))
-        .route("/servers/{serverId}/members/me", delete(servers::leave_server))
+        .route(
+            "/servers/{serverId}/members/me",
+            delete(servers::leave_server),
+        )
         .route("/members/{userId}/role", patch(servers::update_member_role))
         .route(
             "/servers/{serverId}/channels",
@@ -49,23 +55,50 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/servers/{serverId}/channels/{channelId}",
             patch(servers::update_channel).delete(servers::delete_channel),
         )
-        .route("/servers/{serverId}/channels/reorder", put(servers::reorder_channels))
-        .route("/servers/{serverId}/rooms/{channelId}/accept-knock", post(servers::accept_knock))
-        .route("/servers/{serverId}/rooms/{channelId}/invite", post(servers::invite_to_room))
-        .route("/servers/{serverId}/rooms/{channelId}/move", post(servers::move_user))
-        .route("/channels/{channelId}/messages", get(messages::list_messages))
-        .route("/channels/{channelId}/messages/search", get(messages::search_messages))
-        .route("/servers/{serverId}/messages/search", get(messages::search_server_messages))
+        .route(
+            "/servers/{serverId}/channels/reorder",
+            put(servers::reorder_channels),
+        )
+        .route(
+            "/servers/{serverId}/rooms/{channelId}/accept-knock",
+            post(servers::accept_knock),
+        )
+        .route(
+            "/servers/{serverId}/rooms/{channelId}/invite",
+            post(servers::invite_to_room),
+        )
+        .route(
+            "/servers/{serverId}/rooms/{channelId}/move",
+            post(servers::move_user),
+        )
+        .route(
+            "/channels/{channelId}/messages",
+            get(messages::list_messages),
+        )
+        .route(
+            "/channels/{channelId}/messages/search",
+            get(messages::search_messages),
+        )
+        .route(
+            "/servers/{serverId}/messages/search",
+            get(messages::search_server_messages),
+        )
         .route("/messages/reactions", get(messages::get_reactions))
         .route("/dms", get(dms::list_dms).post(dms::create_dm))
         .route("/dms/{dmChannelId}/messages", get(dms::list_dm_messages))
-        .route("/dms/{dmChannelId}/messages/search", get(dms::search_dm_messages))
+        .route(
+            "/dms/{dmChannelId}/messages/search",
+            get(dms::search_dm_messages),
+        )
         .route("/users/me", get(users::get_me).patch(users::update_me))
         .route("/users/me/public-key", put(keys::set_public_key))
         .route("/users/{userId}/public-key", get(keys::get_public_key))
         .route("/servers/{serverId}/keys", post(keys::store_server_key))
         .route("/servers/{serverId}/keys/me", get(keys::get_my_server_key))
-        .route("/servers/{serverId}/keys/{userId}", post(keys::share_server_key))
+        .route(
+            "/servers/{serverId}/keys/{userId}",
+            post(keys::share_server_key),
+        )
         .route("/voice/token", post(voice::get_token))
         .route(
             "/upload",
@@ -80,10 +113,22 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/spotify/token", get(spotify::get_token))
         .route("/spotify/search", get(spotify::search_tracks))
         .route("/spotify/sessions", post(spotify::create_session))
-        .route("/spotify/sessions/channel/{voiceChannelId}", get(spotify::get_session))
-        .route("/spotify/sessions/{sessionId}/queue", post(spotify::add_to_queue))
-        .route("/spotify/sessions/{sessionId}/queue/{itemId}", delete(spotify::remove_from_queue))
-        .route("/spotify/sessions/{sessionId}/end", delete(spotify::delete_session))
+        .route(
+            "/spotify/sessions/channel/{voiceChannelId}",
+            get(spotify::get_session),
+        )
+        .route(
+            "/spotify/sessions/{sessionId}/queue",
+            post(spotify::add_to_queue),
+        )
+        .route(
+            "/spotify/sessions/{sessionId}/queue/{itemId}",
+            delete(spotify::remove_from_queue),
+        )
+        .route(
+            "/spotify/sessions/{sessionId}/end",
+            delete(spotify::delete_session),
+        )
         .route("/youtube/search", get(youtube::search))
         .route("/youtube/audio/{videoId}", get(youtube::stream_audio))
         .route(
@@ -102,7 +147,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/servers/{serverId}/emojis",
             get(emojis::list_emojis).post(emojis::create_emoji),
         )
-        .route("/servers/{serverId}/emojis/{emojiId}", delete(emojis::delete_emoji))
+        .route(
+            "/servers/{serverId}/emojis/{emojiId}",
+            delete(emojis::delete_emoji),
+        )
         .route("/me/emoji-favorites", get(emojis::list_emoji_favorites))
         .route(
             "/me/emoji-favorites/standard",

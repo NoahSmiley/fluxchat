@@ -2,7 +2,9 @@ mod channels;
 mod members;
 mod rooms;
 
-pub use channels::{create_channel, delete_channel, list_channels, reorder_channels, update_channel};
+pub use channels::{
+    create_channel, delete_channel, list_channels, reorder_channels, update_channel,
+};
 pub use members::{list_members, update_member_role};
 pub use rooms::{accept_knock, invite_to_room, move_user};
 

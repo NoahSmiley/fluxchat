@@ -5,13 +5,11 @@ use common::setup;
 use axum::http::StatusCode;
 use serde_json::json;
 
-
 #[tokio::test]
 async fn update_sound() {
     let (server, pool) = setup().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "owner").await;
+    let (user_id, token) = common::create_test_user(&pool, "owner").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
 
     let attachment_id =
@@ -55,8 +53,7 @@ async fn update_sound() {
 async fn delete_sound() {
     let (server, pool) = setup().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "owner").await;
+    let (user_id, token) = common::create_test_user(&pool, "owner").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
 
     let attachment_id =
@@ -103,8 +100,7 @@ async fn delete_sound() {
 async fn favorite_and_unfavorite_sound() {
     let (server, pool) = setup().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "owner").await;
+    let (user_id, token) = common::create_test_user(&pool, "owner").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
 
     let attachment_id =
@@ -152,8 +148,7 @@ async fn favorite_and_unfavorite_sound() {
 async fn favorite_not_member() {
     let (server, pool) = setup().await;
 
-    let (owner_id, owner_token) =
-        common::create_test_user(&pool, "owner").await;
+    let (owner_id, owner_token) = common::create_test_user(&pool, "owner").await;
     let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
 
     let attachment_id =
@@ -175,8 +170,7 @@ async fn favorite_not_member() {
     let sound_id = body["id"].as_str().unwrap().to_string();
 
     // Outsider tries to favorite
-    let (_outsider_id, outsider_token) =
-        common::create_test_user(&pool, "outsider").await;
+    let (_outsider_id, outsider_token) = common::create_test_user(&pool, "outsider").await;
 
     let res = server
         .post(&format!(

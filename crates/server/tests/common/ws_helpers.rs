@@ -31,9 +31,7 @@ pub async fn ws_connect(base: &str, token: &str) -> WsStream {
 }
 
 /// Read next text message parsed as JSON, with timeout.
-pub async fn recv_json(
-    ws: &mut WsStream,
-) -> Option<Value> {
+pub async fn recv_json(ws: &mut WsStream) -> Option<Value> {
     let timeout = tokio::time::timeout(std::time::Duration::from_secs(3), ws.next()).await;
     match timeout {
         Ok(Some(Ok(Message::Text(text)))) => serde_json::from_str(&text).ok(),
@@ -42,13 +40,10 @@ pub async fn recv_json(
 }
 
 /// Drain all pending messages until timeout.
-pub async fn drain_messages(
-    ws: &mut WsStream,
-) -> Vec<Value> {
+pub async fn drain_messages(ws: &mut WsStream) -> Vec<Value> {
     let mut messages = Vec::new();
     loop {
-        let timeout =
-            tokio::time::timeout(std::time::Duration::from_millis(200), ws.next()).await;
+        let timeout = tokio::time::timeout(std::time::Duration::from_millis(200), ws.next()).await;
         match timeout {
             Ok(Some(Ok(Message::Text(text)))) => {
                 if let Ok(v) = serde_json::from_str::<Value>(&text) {
@@ -62,10 +57,7 @@ pub async fn drain_messages(
 }
 
 /// Send a JSON message over WebSocket.
-pub async fn send_json(
-    ws: &mut WsStream,
-    value: &Value,
-) {
+pub async fn send_json(ws: &mut WsStream, value: &Value) {
     ws.send(Message::Text(serde_json::to_string(value).unwrap().into()))
         .await
         .unwrap();

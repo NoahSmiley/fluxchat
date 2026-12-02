@@ -85,11 +85,12 @@ pub async fn get_public_key(
     _user: AuthUser,
     Path(user_id): Path<String>,
 ) -> AppResult<Json<Value>> {
-    let public_key: Option<String> = sqlx::query_scalar(r#"SELECT public_key FROM "user" WHERE id = ?"#)
-        .bind(&user_id)
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or_else(|| AppError::not_found("User not found"))?;
+    let public_key: Option<String> =
+        sqlx::query_scalar(r#"SELECT public_key FROM "user" WHERE id = ?"#)
+            .bind(&user_id)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or_else(|| AppError::not_found("User not found"))?;
     Ok(Json(json!({ "publicKey": public_key })))
 }
 
@@ -103,7 +104,14 @@ pub async fn store_server_key(
     if !is_member(&state.db, &user.id, &server_id).await? {
         return Err(AppError::forbidden("Not a member"));
     }
-    store_wrapped_key(&state.db, &server_id, &user.id, &body.encrypted_key, &user.id).await?;
+    store_wrapped_key(
+        &state.db,
+        &server_id,
+        &user.id,
+        &body.encrypted_key,
+        &user.id,
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -113,11 +121,13 @@ pub async fn get_my_server_key(
     user: AuthUser,
     Path(server_id): Path<String>,
 ) -> AppResult<Json<Option<WrappedKey>>> {
-    let key = sqlx::query_as("SELECT encrypted_key, sender_id FROM server_keys WHERE server_id = ? AND user_id = ?")
-        .bind(&server_id)
-        .bind(&user.id)
-        .fetch_optional(&state.db)
-        .await?;
+    let key = sqlx::query_as(
+        "SELECT encrypted_key, sender_id FROM server_keys WHERE server_id = ? AND user_id = ?",
+    )
+    .bind(&server_id)
+    .bind(&user.id)
+    .fetch_optional(&state.db)
+    .await?;
     Ok(Json(key))
 }
 
@@ -133,6 +143,13 @@ pub async fn share_server_key(
     {
         return Err(AppError::forbidden("Not a member"));
     }
-    store_wrapped_key(&state.db, &server_id, &target_user_id, &body.encrypted_key, &user.id).await?;
+    store_wrapped_key(
+        &state.db,
+        &server_id,
+        &target_user_id,
+        &body.encrypted_key,
+        &user.id,
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }

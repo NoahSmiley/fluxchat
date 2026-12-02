@@ -215,12 +215,22 @@ impl GatewayState {
     }
 
     pub async fn voice_channel_of(&self, client_id: ClientId) -> Option<String> {
-        self.clients.read().await.get(&client_id)?.voice_channel_id.clone()
+        self.clients
+            .read()
+            .await
+            .get(&client_id)?
+            .voice_channel_id
+            .clone()
     }
 
     /// Deletes the room once it has stayed empty for `delay` (plus a few
     /// seconds' recheck), unless cancelled by someone joining.
-    pub async fn schedule_room_cleanup(self: &Arc<Self>, channel_id: String, delay: Duration, db: sqlx::SqlitePool) {
+    pub async fn schedule_room_cleanup(
+        self: &Arc<Self>,
+        channel_id: String,
+        delay: Duration,
+        db: sqlx::SqlitePool,
+    ) {
         let mut timers = self.cleanup_timers.write().await;
         if let Some(previous) = timers.remove(&channel_id) {
             previous.abort();
@@ -231,7 +241,11 @@ impl GatewayState {
         let timer = tokio::spawn(async move {
             for wait in [delay, Duration::from_secs(5)] {
                 tokio::time::sleep(wait).await;
-                if !gateway.voice_channel_participants(&room_id).await.is_empty() {
+                if !gateway
+                    .voice_channel_participants(&room_id)
+                    .await
+                    .is_empty()
+                {
                     return;
                 }
             }
@@ -244,10 +258,11 @@ impl GatewayState {
     }
 
     async fn delete_room(&self, db: &sqlx::SqlitePool, channel_id: &str) -> sqlx::Result<()> {
-        let room: Option<(i64, String)> = sqlx::query_as("SELECT is_room, server_id FROM channels WHERE id = ?")
-            .bind(channel_id)
-            .fetch_optional(db)
-            .await?;
+        let room: Option<(i64, String)> =
+            sqlx::query_as("SELECT is_room, server_id FROM channels WHERE id = ?")
+                .bind(channel_id)
+                .fetch_optional(db)
+                .await?;
         let Some((1, server_id)) = room else {
             return Ok(());
         };

@@ -6,12 +6,17 @@ use crate::AppState;
 
 /// Registers the connection, announces the user as online (unless invisible),
 /// and sends the new client the current voice, presence and activity state.
-pub(super) async fn connect(state: &AppState, conn: &Connection, tx: mpsc::UnboundedSender<String>) {
+pub(super) async fn connect(
+    state: &AppState,
+    conn: &Connection,
+    tx: mpsc::UnboundedSender<String>,
+) {
     let user = &conn.user;
-    let stored: sqlx::Result<Option<String>> = sqlx::query_scalar(r#"SELECT status FROM "user" WHERE id = ?"#)
-        .bind(&user.id)
-        .fetch_optional(&state.db)
-        .await;
+    let stored: sqlx::Result<Option<String>> =
+        sqlx::query_scalar(r#"SELECT status FROM "user" WHERE id = ?"#)
+            .bind(&user.id)
+            .fetch_optional(&state.db)
+            .await;
     let status = stored
         .inspect_err(|e| tracing::error!("Loading status of {}: {e}", user.id))
         .ok()
@@ -20,7 +25,13 @@ pub(super) async fn connect(state: &AppState, conn: &Connection, tx: mpsc::Unbou
 
     let gateway = &state.gateway;
     gateway
-        .register(conn.id, user.id.clone(), user.username.clone(), tx, status.clone())
+        .register(
+            conn.id,
+            user.id.clone(),
+            user.username.clone(),
+            tx,
+            status.clone(),
+        )
         .await;
 
     if status != "invisible" {
@@ -33,12 +44,20 @@ pub(super) async fn connect(state: &AppState, conn: &Connection, tx: mpsc::Unbou
 
     for (channel_id, participants) in gateway.voice_states().await {
         gateway
-            .send_to(conn.id, &ServerEvent::VoiceState { channel_id, participants })
+            .send_to(
+                conn.id,
+                &ServerEvent::VoiceState {
+                    channel_id,
+                    participants,
+                },
+            )
             .await;
     }
     for (user_id, status) in gateway.online_user_statuses().await {
         if user_id != user.id {
-            gateway.send_to(conn.id, &ServerEvent::Presence { user_id, status }).await;
+            gateway
+                .send_to(conn.id, &ServerEvent::Presence { user_id, status })
+                .await;
         }
     }
     // Invisible users still see their own status.

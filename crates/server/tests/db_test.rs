@@ -43,7 +43,10 @@ async fn every_pooled_connection_enforces_foreign_keys() {
         connections.push(pool.acquire().await.unwrap());
     }
     for conn in &mut connections {
-        let enabled: bool = sqlx::query_scalar("PRAGMA foreign_keys").fetch_one(&mut **conn).await.unwrap();
+        let enabled: bool = sqlx::query_scalar("PRAGMA foreign_keys")
+            .fetch_one(&mut **conn)
+            .await
+            .unwrap();
         assert!(enabled);
         let orphan = sqlx::query(
             "INSERT INTO memberships (user_id, server_id, role, joined_at) VALUES ('nobody', 'nowhere', 'member', '')",

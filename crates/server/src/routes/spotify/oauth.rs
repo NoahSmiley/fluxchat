@@ -79,7 +79,8 @@ pub async fn spotify_callback_get(
     let Some(nonce) = &query.state else {
         return page("<h2>Missing state parameter</h2>");
     };
-    let Some((user_id, code_verifier)) = state.spotify_auth_pending.write().await.remove(nonce) else {
+    let Some((user_id, code_verifier)) = state.spotify_auth_pending.write().await.remove(nonce)
+    else {
         return page("<h2>Auth session expired</h2><p>Please try linking again from the app.</p>");
     };
     let Some(client_id) = state.config.spotify_client_id.as_deref() else {
@@ -115,7 +116,10 @@ pub async fn spotify_callback_get(
             ));
         }
         Err(e) => {
-            return page(&format!("<h2>Network error</h2><p>{}</p>", escape_html(&e.to_string())));
+            return page(&format!(
+                "<h2>Network error</h2><p>{}</p>",
+                escape_html(&e.to_string())
+            ));
         }
     };
 
@@ -145,7 +149,12 @@ pub async fn spotify_callback_get(
 
 /// The Spotify display name, or empty if it can't be fetched.
 async fn display_name(http: &reqwest::Client, access_token: &str) -> String {
-    let profile = match http.get("https://api.spotify.com/v1/me").bearer_auth(access_token).send().await {
+    let profile = match http
+        .get("https://api.spotify.com/v1/me")
+        .bearer_auth(access_token)
+        .send()
+        .await
+    {
         Ok(response) => response.json::<Profile>().await.ok(),
         Err(_) => None,
     };

@@ -19,8 +19,7 @@ async fn room_exists(pool: &sqlx::SqlitePool, room_id: &str) -> bool {
 async fn cleanup_timer_scheduled_on_last_leave() {
     let (base, pool) = start_server().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let room_id = common::create_room(&pool, &server_id, "Temp Room", &user_id).await;
 
@@ -55,8 +54,7 @@ async fn cleanup_timer_scheduled_on_last_leave() {
 async fn cleanup_cancelled_on_rejoin() {
     let (base, pool) = start_server().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let room_id = common::create_room(&pool, &server_id, "Resilient Room", &user_id).await;
 
@@ -101,8 +99,7 @@ async fn cleanup_deletes_room_and_broadcasts() {
     // Test config uses 2s delay + 5s re-check grace period.
     let (base, pool) = start_server().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let room_id = common::create_room(&pool, &server_id, "Doomed Room", &user_id).await;
 
@@ -135,9 +132,11 @@ async fn cleanup_deletes_room_and_broadcasts() {
 
     // Check for room_deleted broadcast
     let msgs = drain_messages(&mut ws).await;
-    let has_deleted = msgs.iter().any(|m| {
-        m["type"] == "room_deleted" && m["channelId"] == room_id
-    });
-    assert!(has_deleted, "Should receive room_deleted event after cleanup");
+    let has_deleted = msgs
+        .iter()
+        .any(|m| m["type"] == "room_deleted" && m["channelId"] == room_id);
+    assert!(
+        has_deleted,
+        "Should receive room_deleted event after cleanup"
+    );
 }
-

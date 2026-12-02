@@ -52,11 +52,17 @@ struct AthionUser {
 }
 
 fn unavailable() -> AppError {
-    AppError::new(StatusCode::BAD_GATEWAY, "Authentication service unavailable")
+    AppError::new(
+        StatusCode::BAD_GATEWAY,
+        "Authentication service unavailable",
+    )
 }
 
 fn invalid_response() -> AppError {
-    AppError::new(StatusCode::BAD_GATEWAY, "Invalid response from authentication service")
+    AppError::new(
+        StatusCode::BAD_GATEWAY,
+        "Invalid response from authentication service",
+    )
 }
 
 /// POST /api/auth/sso/initiate
@@ -119,7 +125,10 @@ pub async fn sso_poll(
         return Ok(Json(json!({ "status": poll.status })).into_response());
     }
     let athion_token = poll.token.ok_or_else(|| {
-        AppError::new(StatusCode::BAD_GATEWAY, "Auth completed but no token received")
+        AppError::new(
+            StatusCode::BAD_GATEWAY,
+            "Auth completed but no token received",
+        )
     })?;
 
     let athion_user = athion_user(&state, &athion_token).await?;
@@ -216,7 +225,11 @@ async fn create_lobby(conn: &mut sqlx::SqliteConnection, server_id: &str) -> sql
 }
 
 /// Records that the user signs in through Athion, unless already recorded.
-async fn link_athion_account(conn: &mut sqlx::SqliteConnection, user_id: &str, email: &str) -> sqlx::Result<()> {
+async fn link_athion_account(
+    conn: &mut sqlx::SqliteConnection,
+    user_id: &str,
+    email: &str,
+) -> sqlx::Result<()> {
     let now = chrono::Utc::now().to_rfc3339();
     sqlx::query(
         r#"INSERT INTO "account" (id, userId, accountId, providerId, createdAt, updatedAt)

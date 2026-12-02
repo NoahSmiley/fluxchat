@@ -37,9 +37,16 @@ static YT_DLP: LazyLock<PathBuf> = LazyLock::new(|| {
 
 /// Logs which yt-dlp the YouTube routes will use, or warns that they will fail.
 pub async fn log_yt_dlp_version() {
-    match tokio::process::Command::new(&*YT_DLP).arg("--version").output().await {
+    match tokio::process::Command::new(&*YT_DLP)
+        .arg("--version")
+        .output()
+        .await
+    {
         Ok(output) if output.status.success() => {
-            tracing::info!("yt-dlp found: {}", String::from_utf8_lossy(&output.stdout).trim());
+            tracing::info!(
+                "yt-dlp found: {}",
+                String::from_utf8_lossy(&output.stdout).trim()
+            );
         }
         _ => tracing::warn!("yt-dlp not found; YouTube audio features will be unavailable"),
     }
@@ -104,7 +111,9 @@ impl Track {
                 .unwrap_or("Unknown")
                 .to_string(),
             thumbnail: thumbnail.unwrap_or_default().to_string(),
-            duration_ms: v["duration"].as_f64().map_or(0, |seconds| (seconds * 1000.0) as i64),
+            duration_ms: v["duration"]
+                .as_f64()
+                .map_or(0, |seconds| (seconds * 1000.0) as i64),
         })
     }
 }
@@ -121,15 +130,20 @@ pub async fn search(_user: AuthUser, Query(query): Query<SearchQuery>) -> AppRes
     };
 
     tracing::info!("YouTube search: q=\"{q}\"");
-    let output = yt_dlp(&["--dump-json", "--flat-playlist", "--no-warnings"], &target)
-        .await
-        .map_err(|e| {
-            tracing::error!("YouTube search for \"{q}\": {e}");
-            match e {
-                YtDlpError::TimedOut => AppError::new(StatusCode::GATEWAY_TIMEOUT, "YouTube search timed out"),
-                e => AppError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    let output = yt_dlp(
+        &["--dump-json", "--flat-playlist", "--no-warnings"],
+        &target,
+    )
+    .await
+    .map_err(|e| {
+        tracing::error!("YouTube search for \"{q}\": {e}");
+        match e {
+            YtDlpError::TimedOut => {
+                AppError::new(StatusCode::GATEWAY_TIMEOUT, "YouTube search timed out")
             }
-        })?;
+            e => AppError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        }
+    })?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         tracing::error!("yt-dlp search failed ({}): {stderr}", output.status);
@@ -157,11 +171,17 @@ async fn stream_url(state: &AppState, video_id: &str) -> Result<String, String> 
     }
 
     let watch_url = format!("https://www.youtube.com/watch?v={video_id}");
-    let output = yt_dlp(&["-f", "bestaudio", "--get-url", "--no-warnings"], &watch_url)
-        .await
-        .map_err(|e| e.to_string())?;
+    let output = yt_dlp(
+        &["-f", "bestaudio", "--get-url", "--no-warnings"],
+        &watch_url,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
     if !output.status.success() {
-        return Err(format!("yt-dlp failed: {}", String::from_utf8_lossy(&output.stderr)));
+        return Err(format!(
+            "yt-dlp failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
     }
     let url = String::from_utf8_lossy(&output.stdout).trim().to_string();
     if url.is_empty() {
@@ -217,7 +237,11 @@ pub async fn stream_audio(
         Ok(url) => url,
         Err(e) => {
             tracing::error!("Resolving audio for {video_id}: {e}");
-            return Ok((StatusCode::INTERNAL_SERVER_ERROR, "Failed to get audio stream").into_response());
+            return Ok((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to get audio stream",
+            )
+                .into_response());
         }
     };
 
@@ -251,5 +275,10 @@ pub async fn stream_audio(
         .or_insert(HeaderValue::from_static("audio/webm"));
 
     let status = upstream.status();
-    Ok((status, response_headers, Body::from_stream(upstream.bytes_stream())).into_response())
+    Ok((
+        status,
+        response_headers,
+        Body::from_stream(upstream.bytes_stream()),
+    )
+        .into_response())
 }

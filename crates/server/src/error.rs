@@ -55,7 +55,9 @@ where
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         match self {
-            Self::Client(status, message) => (status, Json(json!({ "error": message }))).into_response(),
+            Self::Client(status, message) => {
+                (status, Json(json!({ "error": message }))).into_response()
+            }
             Self::Status(status) => status.into_response(),
             Self::Internal(err) => {
                 tracing::error!("request failed: {err}");

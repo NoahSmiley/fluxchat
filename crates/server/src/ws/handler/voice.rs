@@ -8,12 +8,22 @@ use crate::ws::gateway::LeftVoice;
 use crate::AppState;
 
 /// `action` is `join` or `leave`; anything else is ignored.
-pub(super) async fn voice_state(state: &AppState, conn: &Connection, channel_id: &str, action: &str) -> sqlx::Result<()> {
+pub(super) async fn voice_state(
+    state: &AppState,
+    conn: &Connection,
+    channel_id: &str,
+    action: &str,
+) -> sqlx::Result<()> {
     match action {
         "join" => join(state, conn, channel_id).await,
         "leave" => {
             if let Some(left) = state.gateway.voice_leave(conn.id).await {
-                if state.gateway.voice_channel_participants(&left.channel_id).await.is_empty() {
+                if state
+                    .gateway
+                    .voice_channel_participants(&left.channel_id)
+                    .await
+                    .is_empty()
+                {
                     pause_listening(state, &left.channel_id).await;
                 }
                 announce_leave(state, &conn.user, left).await;
@@ -28,7 +38,10 @@ async fn join(state: &AppState, conn: &Connection, channel_id: &str) {
     state.gateway.cancel_room_cleanup(channel_id).await;
 
     let (intro_sound_url, exit_sound_url) = sound_urls(state, &conn.user.id).await;
-    state.gateway.voice_join(conn.id, channel_id, exit_sound_url).await;
+    state
+        .gateway
+        .voice_join(conn.id, channel_id, exit_sound_url)
+        .await;
 
     let participants = state.gateway.voice_channel_participants(channel_id).await;
     let voice_state = ServerEvent::VoiceState {
@@ -49,10 +62,12 @@ async fn join(state: &AppState, conn: &Connection, channel_id: &str) {
 /// The user's join and leave sound URLs. Voice works without them, so a
 /// failed lookup only loses the sounds.
 async fn sound_urls(state: &AppState, user_id: &str) -> (Option<String>, Option<String>) {
-    let urls = sqlx::query_as(&format!(r#"SELECT {SOUND_URL_COLUMNS} FROM "user" u {SOUND_URL_JOINS} WHERE u.id = ?"#))
-        .bind(user_id)
-        .fetch_optional(&state.db)
-        .await;
+    let urls = sqlx::query_as(&format!(
+        r#"SELECT {SOUND_URL_COLUMNS} FROM "user" u {SOUND_URL_JOINS} WHERE u.id = ?"#
+    ))
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await;
     match urls {
         Ok(urls) => urls.unwrap_or_default(),
         Err(e) => {
@@ -79,12 +94,16 @@ async fn pause_listening(state: &AppState, channel_id: &str) {
 /// Tells everyone a user left a voice channel, and schedules the channel for
 /// deletion if it is a room that is now empty.
 pub(super) async fn announce_leave(state: &AppState, user: &AuthUser, left: LeftVoice) {
-    let participants = state.gateway.voice_channel_participants(&left.channel_id).await;
+    let participants = state
+        .gateway
+        .voice_channel_participants(&left.channel_id)
+        .await;
     if participants.is_empty() {
-        let is_room: sqlx::Result<Option<bool>> = sqlx::query_scalar("SELECT is_room = 1 FROM channels WHERE id = ?")
-            .bind(&left.channel_id)
-            .fetch_optional(&state.db)
-            .await;
+        let is_room: sqlx::Result<Option<bool>> =
+            sqlx::query_scalar("SELECT is_room = 1 FROM channels WHERE id = ?")
+                .bind(&left.channel_id)
+                .fetch_optional(&state.db)
+                .await;
         match is_room {
             Ok(Some(true)) => {
                 let delay = Duration::from_secs(state.config.room_cleanup_delay_secs);
@@ -113,17 +132,36 @@ pub(super) async fn announce_leave(state: &AppState, user: &AuthUser, left: Left
     state.gateway.broadcast_all(&voice_state, None).await;
 }
 
-pub(super) async fn drink_update(state: &AppState, conn: &Connection, channel_id: String, drink_count: i32) {
-    state.gateway.update_drink_count(&conn.user.id, &channel_id, drink_count).await;
+pub(super) async fn drink_update(
+    state: &AppState,
+    conn: &Connection,
+    channel_id: String,
+    drink_count: i32,
+) {
+    state
+        .gateway
+        .update_drink_count(&conn.user.id, &channel_id, drink_count)
+        .await;
     let participants = state.gateway.voice_channel_participants(&channel_id).await;
     state
         .gateway
-        .broadcast_all(&ServerEvent::VoiceState { channel_id, participants }, None)
+        .broadcast_all(
+            &ServerEvent::VoiceState {
+                channel_id,
+                participants,
+            },
+            None,
+        )
         .await;
 }
 
 /// Plays a soundboard sound for everyone. The sender must be in that voice channel.
-pub(super) async fn play_sound(state: &AppState, conn: &Connection, channel_id: String, sound_id: String) -> sqlx::Result<()> {
+pub(super) async fn play_sound(
+    state: &AppState,
+    conn: &Connection,
+    channel_id: String,
+    sound_id: String,
+) -> sqlx::Result<()> {
     if state.gateway.voice_channel_of(conn.id).await.as_deref() != Some(channel_id.as_str()) {
         return Ok(());
     }
@@ -153,7 +191,11 @@ pub(super) async fn play_sound(state: &AppState, conn: &Connection, channel_id: 
 }
 
 /// Asks to enter a locked room: notifies its creator and the server's admins.
-pub(super) async fn room_knock(state: &AppState, conn: &Connection, channel_id: String) -> sqlx::Result<()> {
+pub(super) async fn room_knock(
+    state: &AppState,
+    conn: &Connection,
+    channel_id: String,
+) -> sqlx::Result<()> {
     let room: Option<(Option<String>, bool, String)> =
         sqlx::query_as("SELECT creator_id, is_locked != 0, server_id FROM channels WHERE id = ?")
             .bind(&channel_id)
@@ -172,11 +214,12 @@ pub(super) async fn room_knock(state: &AppState, conn: &Connection, channel_id: 
         state.gateway.send_to_user(creator_id, &event).await;
     }
 
-    let admins: Vec<String> =
-        sqlx::query_scalar("SELECT user_id FROM memberships WHERE server_id = ? AND role IN ('admin', 'owner')")
-            .bind(&server_id)
-            .fetch_all(&state.db)
-            .await?;
+    let admins: Vec<String> = sqlx::query_scalar(
+        "SELECT user_id FROM memberships WHERE server_id = ? AND role IN ('admin', 'owner')",
+    )
+    .bind(&server_id)
+    .fetch_all(&state.db)
+    .await?;
     for admin_id in admins {
         if Some(&admin_id) != creator_id.as_ref() && admin_id != conn.user.id {
             state.gateway.send_to_user(&admin_id, &event).await;

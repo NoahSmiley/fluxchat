@@ -85,15 +85,20 @@ struct ProfileChanges<'a> {
 impl<'a> ProfileChanges<'a> {
     /// Validates every field before anything is written, so a bad field
     /// rejects the whole request.
-    async fn validate(db: &SqlitePool, user_id: &str, body: &'a UpdateUserRequest) -> AppResult<Self> {
+    async fn validate(
+        db: &SqlitePool,
+        user_id: &str,
+        body: &'a UpdateUserRequest,
+    ) -> AppResult<Self> {
         let mut changes = Self::default();
 
         if let Some(username) = body.username.as_deref().map(str::trim) {
             flux_shared::validation::validate_username(username).map_err(AppError::bad_request)?;
-            let owner: Option<String> = sqlx::query_scalar(r#"SELECT id FROM "user" WHERE username = ?"#)
-                .bind(username)
-                .fetch_optional(db)
-                .await?;
+            let owner: Option<String> =
+                sqlx::query_scalar(r#"SELECT id FROM "user" WHERE username = ?"#)
+                    .bind(username)
+                    .fetch_optional(db)
+                    .await?;
             if owner.is_some_and(|id| id != user_id) {
                 return Err(username_taken());
             }
@@ -129,8 +134,10 @@ impl<'a> ProfileChanges<'a> {
             changes.banner_css = Some(banner);
         }
 
-        changes.intro_sound_attachment_id = own_attachment(db, user_id, &body.intro_sound_attachment_id).await?;
-        changes.exit_sound_attachment_id = own_attachment(db, user_id, &body.exit_sound_attachment_id).await?;
+        changes.intro_sound_attachment_id =
+            own_attachment(db, user_id, &body.intro_sound_attachment_id).await?;
+        changes.exit_sound_attachment_id =
+            own_attachment(db, user_id, &body.exit_sound_attachment_id).await?;
 
         Ok(changes)
     }
@@ -185,12 +192,13 @@ async fn own_attachment<'a>(
 ) -> AppResult<Option<Option<&'a str>>> {
     let value = nullable_text(field);
     if let Some(Some(attachment_id)) = value {
-        let owned: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM attachments WHERE id = ? AND uploader_id = ?)")
-                .bind(attachment_id)
-                .bind(user_id)
-                .fetch_one(db)
-                .await?;
+        let owned: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM attachments WHERE id = ? AND uploader_id = ?)",
+        )
+        .bind(attachment_id)
+        .bind(user_id)
+        .fetch_one(db)
+        .await?;
         if !owned {
             return Err(AppError::bad_request("Invalid attachment"));
         }
@@ -216,7 +224,10 @@ async fn fetch_profile(db: &SqlitePool, user_id: &str) -> sqlx::Result<Option<Pr
 }
 
 /// GET /api/users/me
-pub async fn get_me(State(state): State<Arc<AppState>>, user: AuthUser) -> AppResult<Json<Profile>> {
+pub async fn get_me(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+) -> AppResult<Json<Profile>> {
     fetch_profile(&state.db, &user.id)
         .await?
         .map(Json)
@@ -233,14 +244,20 @@ pub async fn update_me(
     if changes.is_empty() {
         return Err(AppError::bad_request("No fields to update"));
     }
-    changes.apply(&state.db, &user.id).await.map_err(|e| match e {
-        // Someone else claimed the username between the check and the update.
-        sqlx::Error::Database(db) if db.is_unique_violation() => username_taken(),
-        e => e.into(),
-    })?;
+    changes
+        .apply(&state.db, &user.id)
+        .await
+        .map_err(|e| match e {
+            // Someone else claimed the username between the check and the update.
+            sqlx::Error::Database(db) if db.is_unique_violation() => username_taken(),
+            e => e.into(),
+        })?;
 
     let profile = fetch_profile(&state.db, &user.id).await?.ok_or_else(|| {
-        AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "Failed to fetch updated profile")
+        AppError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to fetch updated profile",
+        )
     })?;
 
     state

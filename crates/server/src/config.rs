@@ -63,7 +63,10 @@ impl Config {
             livekit_cloud_url: non_empty("LIVEKIT_CLOUD_URL"),
             upload_dir: string("UPLOAD_DIR", defaults.upload_dir),
             max_upload_bytes: parsed("MAX_UPLOAD_BYTES", defaults.max_upload_bytes),
-            room_cleanup_delay_secs: parsed("ROOM_CLEANUP_DELAY_SECS", defaults.room_cleanup_delay_secs),
+            room_cleanup_delay_secs: parsed(
+                "ROOM_CLEANUP_DELAY_SECS",
+                defaults.room_cleanup_delay_secs,
+            ),
             athion_url: string("ATHION_URL", defaults.athion_url),
             spotify_client_id: non_empty("SPOTIFY_CLIENT_ID"),
             spotify_redirect_uri: string("SPOTIFY_REDIRECT_URI", defaults.spotify_redirect_uri),
@@ -84,9 +87,17 @@ impl Config {
     /// `(api_key, api_secret, url)` for voice: the cloud server when fully
     /// configured, otherwise the self-hosted one.
     pub fn effective_livekit(&self) -> (&str, &str, &str) {
-        match (&self.livekit_cloud_api_key, &self.livekit_cloud_api_secret, &self.livekit_cloud_url) {
+        match (
+            &self.livekit_cloud_api_key,
+            &self.livekit_cloud_api_secret,
+            &self.livekit_cloud_url,
+        ) {
             (Some(key), Some(secret), Some(url)) => (key, secret, url),
-            _ => (&self.livekit_api_key, &self.livekit_api_secret, &self.livekit_url),
+            _ => (
+                &self.livekit_api_key,
+                &self.livekit_api_secret,
+                &self.livekit_url,
+            ),
         }
     }
 }
@@ -96,7 +107,10 @@ fn string(name: &str, default: String) -> String {
 }
 
 fn parsed<T: FromStr>(name: &str, default: T) -> T {
-    env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+    env::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
 }
 
 fn non_empty(name: &str) -> Option<String> {

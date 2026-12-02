@@ -5,7 +5,11 @@ use crate::models::{Attachment, Channel, DmMessage, Message, QueueItem, VoicePar
 
 /// Events the server pushes to clients over the gateway.
 #[derive(Debug, Serialize)]
-#[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
 pub enum ServerEvent {
     Message {
         message: Message,

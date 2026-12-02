@@ -77,9 +77,17 @@ pub async fn create_test_server(pool: &SqlitePool, owner_id: &str, name: &str) -
     let server_id = uuid::Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
 
-    sqlx::query("INSERT INTO servers (id, name, owner_id, invite_code, created_at) VALUES (?, ?, ?, ?, ?)")
-        .bind(&server_id).bind(name).bind(owner_id).bind(uuid::Uuid::new_v4().to_string()).bind(&now)
-        .execute(pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO servers (id, name, owner_id, invite_code, created_at) VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(&server_id)
+    .bind(name)
+    .bind(owner_id)
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(&now)
+    .execute(pool)
+    .await
+    .unwrap();
 
     sqlx::query("INSERT INTO memberships (user_id, server_id, role, joined_at, role_updated_at) VALUES (?, ?, 'owner', ?, ?)")
         .bind(owner_id).bind(&server_id).bind(&now).bind(&now)
@@ -113,7 +121,12 @@ pub async fn create_text_channel(pool: &SqlitePool, server_id: &str, name: &str)
 }
 
 /// Create a room (voice channel with is_room=1) in a server.
-pub async fn create_room(pool: &SqlitePool, server_id: &str, name: &str, creator_id: &str) -> String {
+pub async fn create_room(
+    pool: &SqlitePool,
+    server_id: &str,
+    name: &str,
+    creator_id: &str,
+) -> String {
     let channel_id = uuid::Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
     sqlx::query("INSERT INTO channels (id, server_id, name, type, position, created_at, is_room, creator_id) VALUES (?, ?, ?, 'voice', 99, ?, 1, ?)")
@@ -131,7 +144,12 @@ pub async fn add_member(pool: &SqlitePool, user_id: &str, server_id: &str, role:
 }
 
 /// Create a test attachment record (no actual file on disk).
-pub async fn create_test_attachment(pool: &SqlitePool, uploader_id: &str, filename: &str, content_type: &str) -> String {
+pub async fn create_test_attachment(
+    pool: &SqlitePool,
+    uploader_id: &str,
+    filename: &str,
+    content_type: &str,
+) -> String {
     let id = uuid::Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
     sqlx::query("INSERT INTO attachments (id, message_id, uploader_id, filename, content_type, size, created_at) VALUES (?, NULL, ?, ?, ?, 1024, ?)")

@@ -5,13 +5,11 @@ use common::setup;
 use axum::http::StatusCode;
 use serde_json::json;
 
-
 #[tokio::test]
 async fn list_sounds_empty() {
     let (server, pool) = setup().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "owner").await;
+    let (user_id, token) = common::create_test_user(&pool, "owner").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
 
     let res = server
@@ -28,12 +26,10 @@ async fn list_sounds_empty() {
 async fn list_sounds_not_member() {
     let (server, pool) = setup().await;
 
-    let (owner_id, _owner_token) =
-        common::create_test_user(&pool, "owner").await;
+    let (owner_id, _owner_token) = common::create_test_user(&pool, "owner").await;
     let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
 
-    let (_outsider_id, outsider_token) =
-        common::create_test_user(&pool, "outsider").await;
+    let (_outsider_id, outsider_token) = common::create_test_user(&pool, "outsider").await;
 
     let res = server
         .get(&format!("/api/servers/{}/soundboard", server_id))
@@ -49,8 +45,7 @@ async fn list_sounds_not_member() {
 async fn create_sound_as_admin() {
     let (server, pool) = setup().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "owner").await;
+    let (user_id, token) = common::create_test_user(&pool, "owner").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
 
     let attachment_id =
@@ -78,12 +73,10 @@ async fn create_sound_as_admin() {
 async fn create_sound_not_admin() {
     let (server, pool) = setup().await;
 
-    let (owner_id, _owner_token) =
-        common::create_test_user(&pool, "owner").await;
+    let (owner_id, _owner_token) = common::create_test_user(&pool, "owner").await;
     let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
 
-    let (member_id, member_token) =
-        common::create_test_user(&pool, "member").await;
+    let (member_id, member_token) = common::create_test_user(&pool, "member").await;
     common::add_member(&pool, &member_id, &server_id, "member").await;
 
     let attachment_id =
@@ -108,8 +101,7 @@ async fn create_sound_not_admin() {
 async fn create_sound_empty_name() {
     let (server, pool) = setup().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "owner").await;
+    let (user_id, token) = common::create_test_user(&pool, "owner").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
 
     let attachment_id =
@@ -134,8 +126,7 @@ async fn create_sound_empty_name() {
 async fn create_sound_invalid_attachment() {
     let (server, pool) = setup().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "owner").await;
+    let (user_id, token) = common::create_test_user(&pool, "owner").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
 
     let res = server

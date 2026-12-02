@@ -5,15 +5,12 @@ use common::setup;
 use axum::http::StatusCode;
 use serde_json::json;
 
-
 #[tokio::test]
 async fn create_dm_channel() {
     let (server, pool) = setup().await;
 
-    let (_user1_id, user1_token) =
-        common::create_test_user(&pool, "alice").await;
-    let (user2_id, _) =
-        common::create_test_user(&pool, "bob").await;
+    let (_user1_id, user1_token) = common::create_test_user(&pool, "alice").await;
+    let (user2_id, _) = common::create_test_user(&pool, "bob").await;
 
     let res = server
         .post("/api/dms")
@@ -42,10 +39,8 @@ async fn create_dm_channel() {
 async fn list_dm_channels() {
     let (server, pool) = setup().await;
 
-    let (user1_id, user1_token) =
-        common::create_test_user(&pool, "alice").await;
-    let (user2_id, _) =
-        common::create_test_user(&pool, "bob").await;
+    let (user1_id, user1_token) = common::create_test_user(&pool, "alice").await;
+    let (user2_id, _) = common::create_test_user(&pool, "bob").await;
 
     // Create a DM channel directly
     let now = chrono::Utc::now().to_rfc3339();
@@ -54,18 +49,19 @@ async fn list_dm_channels() {
     } else {
         (&user2_id, &user1_id)
     };
-    sqlx::query(
-        "INSERT INTO dm_channels (id, user1_id, user2_id, created_at) VALUES (?, ?, ?, ?)",
-    )
-    .bind(uuid::Uuid::new_v4().to_string())
-    .bind(id1)
-    .bind(id2)
-    .bind(&now)
-    .execute(&pool)
-    .await
-    .unwrap();
+    sqlx::query("INSERT INTO dm_channels (id, user1_id, user2_id, created_at) VALUES (?, ?, ?, ?)")
+        .bind(uuid::Uuid::new_v4().to_string())
+        .bind(id1)
+        .bind(id2)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
 
-    let res = server.get("/api/dms").authorization_bearer(&user1_token).await;
+    let res = server
+        .get("/api/dms")
+        .authorization_bearer(&user1_token)
+        .await;
 
     res.assert_status_ok();
     let body: Vec<serde_json::Value> = res.json();
@@ -77,10 +73,8 @@ async fn list_dm_channels() {
 async fn list_dm_messages_paginated() {
     let (server, pool) = setup().await;
 
-    let (user1_id, user1_token) =
-        common::create_test_user(&pool, "alice").await;
-    let (user2_id, _) =
-        common::create_test_user(&pool, "bob").await;
+    let (user1_id, user1_token) = common::create_test_user(&pool, "alice").await;
+    let (user2_id, _) = common::create_test_user(&pool, "bob").await;
 
     // Create DM channel
     let dm_channel_id = uuid::Uuid::new_v4().to_string();
@@ -90,16 +84,14 @@ async fn list_dm_messages_paginated() {
     } else {
         (&user2_id, &user1_id)
     };
-    sqlx::query(
-        "INSERT INTO dm_channels (id, user1_id, user2_id, created_at) VALUES (?, ?, ?, ?)",
-    )
-    .bind(&dm_channel_id)
-    .bind(id1)
-    .bind(id2)
-    .bind(&now)
-    .execute(&pool)
-    .await
-    .unwrap();
+    sqlx::query("INSERT INTO dm_channels (id, user1_id, user2_id, created_at) VALUES (?, ?, ?, ?)")
+        .bind(&dm_channel_id)
+        .bind(id1)
+        .bind(id2)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
 
     // Insert DM messages
     for i in 0..3 {
@@ -131,12 +123,9 @@ async fn list_dm_messages_paginated() {
 async fn dm_messages_non_participant_returns_403() {
     let (server, pool) = setup().await;
 
-    let (user1_id, _) =
-        common::create_test_user(&pool, "alice").await;
-    let (user2_id, _) =
-        common::create_test_user(&pool, "bob").await;
-    let (_, outsider_token) =
-        common::create_test_user(&pool, "outsider").await;
+    let (user1_id, _) = common::create_test_user(&pool, "alice").await;
+    let (user2_id, _) = common::create_test_user(&pool, "bob").await;
+    let (_, outsider_token) = common::create_test_user(&pool, "outsider").await;
 
     let dm_channel_id = uuid::Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
@@ -145,16 +134,14 @@ async fn dm_messages_non_participant_returns_403() {
     } else {
         (&user2_id, &user1_id)
     };
-    sqlx::query(
-        "INSERT INTO dm_channels (id, user1_id, user2_id, created_at) VALUES (?, ?, ?, ?)",
-    )
-    .bind(&dm_channel_id)
-    .bind(id1)
-    .bind(id2)
-    .bind(&now)
-    .execute(&pool)
-    .await
-    .unwrap();
+    sqlx::query("INSERT INTO dm_channels (id, user1_id, user2_id, created_at) VALUES (?, ?, ?, ?)")
+        .bind(&dm_channel_id)
+        .bind(id1)
+        .bind(id2)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let res = server
         .get(&format!("/api/dms/{}/messages", dm_channel_id))

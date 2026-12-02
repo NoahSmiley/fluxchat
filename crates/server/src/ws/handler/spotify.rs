@@ -4,7 +4,11 @@ use crate::AppState;
 
 /// Applies a playback change to the session's stored state and relays it to
 /// everyone else. Unknown actions are ignored.
-pub(super) async fn playback_control(state: &AppState, conn: &Connection, playback: PlaybackControl) -> sqlx::Result<()> {
+pub(super) async fn playback_control(
+    state: &AppState,
+    conn: &Connection,
+    playback: PlaybackControl,
+) -> sqlx::Result<()> {
     if !matches!(playback.action.as_str(), "play" | "pause" | "seek" | "skip") {
         return Ok(());
     }
@@ -89,11 +93,13 @@ async fn record(db: &sqlx::SqlitePool, playback: &PlaybackControl) -> sqlx::Resu
             .await?;
             // The skipped-to track leaves the queue.
             if let Some(track_uri) = &playback.track_uri {
-                sqlx::query(r#"DELETE FROM "session_queue" WHERE session_id = ? AND track_uri = ?"#)
-                    .bind(session_id)
-                    .bind(track_uri)
-                    .execute(db)
-                    .await?;
+                sqlx::query(
+                    r#"DELETE FROM "session_queue" WHERE session_id = ? AND track_uri = ?"#,
+                )
+                .bind(session_id)
+                .bind(track_uri)
+                .execute(db)
+                .await?;
             }
         }
         _ => {}

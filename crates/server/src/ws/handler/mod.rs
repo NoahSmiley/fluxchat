@@ -105,9 +105,14 @@ async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser) {
 
 async fn dispatch(state: &AppState, conn: &Connection, event: ClientEvent) {
     let result = match event {
-        ClientEvent::JoinChannel { channel_id } => chat::join_channel(state, conn, channel_id).await,
+        ClientEvent::JoinChannel { channel_id } => {
+            chat::join_channel(state, conn, channel_id).await
+        }
         ClientEvent::LeaveChannel { channel_id } => {
-            state.gateway.unsubscribe_channel(conn.id, &channel_id).await;
+            state
+                .gateway
+                .unsubscribe_channel(conn.id, &channel_id)
+                .await;
             Ok(())
         }
         ClientEvent::JoinDm { dm_channel_id } => {
@@ -118,11 +123,18 @@ async fn dispatch(state: &AppState, conn: &Connection, event: ClientEvent) {
             state.gateway.unsubscribe_dm(conn.id, &dm_channel_id).await;
             Ok(())
         }
-        ClientEvent::SendMessage { channel_id, content, attachment_ids } => {
-            chat::send_message(state, conn, channel_id, content, attachment_ids).await
+        ClientEvent::SendMessage {
+            channel_id,
+            content,
+            attachment_ids,
+        } => chat::send_message(state, conn, channel_id, content, attachment_ids).await,
+        ClientEvent::EditMessage {
+            message_id,
+            content,
+        } => chat::edit_message(state, conn, message_id, content).await,
+        ClientEvent::DeleteMessage { message_id } => {
+            chat::delete_message(state, conn, message_id).await
         }
-        ClientEvent::EditMessage { message_id, content } => chat::edit_message(state, conn, message_id, content).await,
-        ClientEvent::DeleteMessage { message_id } => chat::delete_message(state, conn, message_id).await,
         ClientEvent::TypingStart { channel_id } => {
             chat::typing(state, conn, channel_id, true).await;
             Ok(())
@@ -131,19 +143,35 @@ async fn dispatch(state: &AppState, conn: &Connection, event: ClientEvent) {
             chat::typing(state, conn, channel_id, false).await;
             Ok(())
         }
-        ClientEvent::AddReaction { message_id, emoji } => chat::add_reaction(state, conn, message_id, emoji).await,
-        ClientEvent::RemoveReaction { message_id, emoji } => chat::remove_reaction(state, conn, message_id, emoji).await,
-        ClientEvent::SendDm { dm_channel_id, ciphertext, mls_epoch } => {
-            dm::send_dm(state, conn, dm_channel_id, ciphertext, mls_epoch).await
+        ClientEvent::AddReaction { message_id, emoji } => {
+            chat::add_reaction(state, conn, message_id, emoji).await
         }
-        ClientEvent::VoiceStateUpdate { channel_id, action } => voice::voice_state(state, conn, &channel_id, &action).await,
-        ClientEvent::VoiceDrinkUpdate { channel_id, drink_count } => {
+        ClientEvent::RemoveReaction { message_id, emoji } => {
+            chat::remove_reaction(state, conn, message_id, emoji).await
+        }
+        ClientEvent::SendDm {
+            dm_channel_id,
+            ciphertext,
+            mls_epoch,
+        } => dm::send_dm(state, conn, dm_channel_id, ciphertext, mls_epoch).await,
+        ClientEvent::VoiceStateUpdate { channel_id, action } => {
+            voice::voice_state(state, conn, &channel_id, &action).await
+        }
+        ClientEvent::VoiceDrinkUpdate {
+            channel_id,
+            drink_count,
+        } => {
             voice::drink_update(state, conn, channel_id, drink_count).await;
             Ok(())
         }
-        ClientEvent::PlaySound { channel_id, sound_id } => voice::play_sound(state, conn, channel_id, sound_id).await,
+        ClientEvent::PlaySound {
+            channel_id,
+            sound_id,
+        } => voice::play_sound(state, conn, channel_id, sound_id).await,
         ClientEvent::RoomKnock { channel_id } => voice::room_knock(state, conn, channel_id).await,
-        ClientEvent::SpotifyPlaybackControl(playback) => spotify::playback_control(state, conn, playback).await,
+        ClientEvent::SpotifyPlaybackControl(playback) => {
+            spotify::playback_control(state, conn, playback).await
+        }
         ClientEvent::UpdateActivity { activity } => {
             presence::update_activity(state, conn, activity).await;
             Ok(())
@@ -152,10 +180,14 @@ async fn dispatch(state: &AppState, conn: &Connection, event: ClientEvent) {
             presence::update_status(state, conn, status).await;
             Ok(())
         }
-        ClientEvent::ShareServerKey { server_id, user_id, encrypted_key } => {
-            keys::share_server_key(state, conn, server_id, user_id, encrypted_key).await
+        ClientEvent::ShareServerKey {
+            server_id,
+            user_id,
+            encrypted_key,
+        } => keys::share_server_key(state, conn, server_id, user_id, encrypted_key).await,
+        ClientEvent::RequestServerKey { server_id } => {
+            keys::request_server_key(state, conn, server_id).await
         }
-        ClientEvent::RequestServerKey { server_id } => keys::request_server_key(state, conn, server_id).await,
         ClientEvent::Ping => Ok(()),
     };
     if let Err(e) = result {

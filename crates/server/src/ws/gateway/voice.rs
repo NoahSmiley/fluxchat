@@ -42,7 +42,12 @@ impl GatewayState {
     }
 
     /// Moves the client into `channel_id`, out of any voice channel it was in.
-    pub async fn voice_join(&self, client_id: ClientId, channel_id: &str, exit_sound_url: Option<String>) {
+    pub async fn voice_join(
+        &self,
+        client_id: ClientId,
+        channel_id: &str,
+        exit_sound_url: Option<String>,
+    ) {
         let mut clients = self.clients.write().await;
         let mut voice = self.voice_participants.write().await;
         let Some(client) = clients.get_mut(&client_id) else {
@@ -77,12 +82,17 @@ impl GatewayState {
 
         let mut exit_sound_url = None;
         if let Some(participants) = voice.get_mut(&channel_id) {
-            exit_sound_url = participants.remove(&client.user_id).and_then(|p| p.exit_sound_url);
+            exit_sound_url = participants
+                .remove(&client.user_id)
+                .and_then(|p| p.exit_sound_url);
             if participants.is_empty() {
                 voice.remove(&channel_id);
             }
         }
-        Some(LeftVoice { channel_id, exit_sound_url })
+        Some(LeftVoice {
+            channel_id,
+            exit_sound_url,
+        })
     }
 
     /// Empties a voice channel, including entries left behind by clients that

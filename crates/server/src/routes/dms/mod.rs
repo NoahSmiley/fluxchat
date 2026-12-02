@@ -59,11 +59,17 @@ pub async fn list_dms(
 
     let dms = rows
         .into_iter()
-        .map(|(id, created_at, other_id, username, image)| DmChannelResponse {
-            id,
-            other_user: DmOtherUser { id: other_id, username, image },
-            created_at,
-        })
+        .map(
+            |(id, created_at, other_id, username, image)| DmChannelResponse {
+                id,
+                other_user: DmOtherUser {
+                    id: other_id,
+                    username,
+                    image,
+                },
+                created_at,
+            },
+        )
         .collect();
     Ok(Json(dms))
 }
@@ -74,11 +80,12 @@ pub async fn create_dm(
     user: AuthUser,
     Json(body): Json<CreateDmRequest>,
 ) -> AppResult<Json<DmChannelResponse>> {
-    let other_user = sqlx::query_as::<_, DmOtherUser>(r#"SELECT id, username, image FROM "user" WHERE id = ?"#)
-        .bind(&body.user_id)
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or_else(|| AppError::not_found("User not found"))?;
+    let other_user =
+        sqlx::query_as::<_, DmOtherUser>(r#"SELECT id, username, image FROM "user" WHERE id = ?"#)
+            .bind(&body.user_id)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or_else(|| AppError::not_found("User not found"))?;
 
     // Each pair is stored once, lowest id first; idx_dm_channels_pair keeps it unique.
     let (user1, user2) = if user.id < body.user_id {
@@ -101,5 +108,9 @@ pub async fn create_dm(
     .fetch_one(&state.db)
     .await?;
 
-    Ok(Json(DmChannelResponse { id, other_user, created_at }))
+    Ok(Json(DmChannelResponse {
+        id,
+        other_user,
+        created_at,
+    }))
 }

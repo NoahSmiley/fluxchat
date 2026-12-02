@@ -61,7 +61,8 @@ async fn with_attachments(
 ) -> sqlx::Result<Vec<MessageWithAttachments>> {
     let mut by_message: HashMap<String, Vec<Attachment>> = HashMap::new();
     if !messages.is_empty() {
-        let mut query = QueryBuilder::<Sqlite>::new("SELECT * FROM attachments WHERE message_id IN (");
+        let mut query =
+            QueryBuilder::<Sqlite>::new("SELECT * FROM attachments WHERE message_id IN (");
         let mut ids = query.separated(", ");
         for message in &messages {
             ids.push_bind(&message.id);
@@ -90,9 +91,18 @@ pub async fn list_messages(
     Path(channel_id): Path<String>,
     Query(query): Query<MessageQuery>,
 ) -> AppResult<Json<PaginatedResponse<MessageWithAttachments>>> {
-    require_channel_access(&state.db, &user.id, &channel_id, "Not a member of this server").await?;
+    require_channel_access(
+        &state.db,
+        &user.id,
+        &channel_id,
+        "Not a member of this server",
+    )
+    .await?;
 
-    let limit = query.limit.unwrap_or(MESSAGE_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE);
+    let limit = query
+        .limit
+        .unwrap_or(MESSAGE_PAGE_SIZE)
+        .clamp(1, MAX_PAGE_SIZE);
     let rows: Vec<Message> = sqlx::query_as(
         "SELECT * FROM messages
          WHERE channel_id = ?1 AND (?2 IS NULL OR created_at < ?2)

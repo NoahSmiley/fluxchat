@@ -5,17 +5,14 @@ use common::setup;
 use axum::http::StatusCode;
 use serde_json::json;
 
-
 // ── Room Creation Tests (6) ──
 
 #[tokio::test]
 async fn create_room_as_member() {
     let (server, pool) = setup().await;
 
-    let (owner_id, _) =
-        common::create_test_user(&pool, "owner").await;
-    let (member_id, member_token) =
-        common::create_test_user(&pool, "member").await;
+    let (owner_id, _) = common::create_test_user(&pool, "owner").await;
+    let (member_id, member_token) = common::create_test_user(&pool, "member").await;
 
     let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
     common::add_member(&pool, &member_id, &server_id, "member").await;
@@ -42,10 +39,8 @@ async fn create_room_as_member() {
 async fn create_room_as_nonmember_returns_403() {
     let (server, pool) = setup().await;
 
-    let (owner_id, _) =
-        common::create_test_user(&pool, "owner").await;
-    let (_, outsider_token) =
-        common::create_test_user(&pool, "outsider").await;
+    let (owner_id, _) = common::create_test_user(&pool, "owner").await;
+    let (_, outsider_token) = common::create_test_user(&pool, "outsider").await;
 
     let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
 
@@ -66,8 +61,7 @@ async fn create_room_as_nonmember_returns_403() {
 async fn create_room_forces_voice_type() {
     let (server, pool) = setup().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
 
     let res = server
@@ -89,8 +83,7 @@ async fn create_room_forces_voice_type() {
 async fn create_room_ignores_parent_id() {
     let (server, pool) = setup().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
 
     let res = server
@@ -106,15 +99,17 @@ async fn create_room_ignores_parent_id() {
 
     res.assert_status(StatusCode::CREATED);
     let body: serde_json::Value = res.json();
-    assert!(body["parentId"].is_null(), "Room parentId should always be null");
+    assert!(
+        body["parentId"].is_null(),
+        "Room parentId should always be null"
+    );
 }
 
 #[tokio::test]
 async fn create_room_name_validation() {
     let (server, pool) = setup().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
 
     // Empty name
@@ -147,8 +142,7 @@ async fn create_room_name_validation() {
 async fn create_room_defaults() {
     let (server, pool) = setup().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
 
     let res = server

@@ -95,13 +95,18 @@ pub fn session_cookie(token: &str) -> AppResult<HeaderValue> {
 
 /// `Set-Cookie` value that deletes the session cookie.
 pub fn expired_session_cookie() -> HeaderValue {
-    HeaderValue::from_static("better-auth.session_token=; HttpOnly; SameSite=None; Path=/; Max-Age=0")
+    HeaderValue::from_static(
+        "better-auth.session_token=; HttpOnly; SameSite=None; Path=/; Max-Age=0",
+    )
 }
 
 impl FromRequestParts<Arc<AppState>> for AuthUser {
     type Rejection = AppError;
 
-    async fn from_request_parts(parts: &mut Parts, state: &Arc<AppState>) -> Result<Self, AppError> {
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &Arc<AppState>,
+    ) -> Result<Self, AppError> {
         let token = session_token(&parts.headers)
             .filter(|t| !t.is_empty())
             .ok_or_else(|| AppError::unauthorized("Not authenticated"))?;

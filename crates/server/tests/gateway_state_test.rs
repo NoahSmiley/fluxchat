@@ -2,7 +2,10 @@ use flux_server::ws::events::{ActivityInfo, ServerEvent};
 use flux_server::ws::gateway::GatewayState;
 use tokio::sync::mpsc;
 
-fn make_tx() -> (mpsc::UnboundedSender<String>, mpsc::UnboundedReceiver<String>) {
+fn make_tx() -> (
+    mpsc::UnboundedSender<String>,
+    mpsc::UnboundedReceiver<String>,
+) {
     mpsc::unbounded_channel()
 }
 
@@ -72,7 +75,8 @@ async fn voice_leave() {
     gw.register(cid, "u1".into(), "alice".into(), tx, "online".into())
         .await;
 
-    gw.voice_join(cid, "vc1", Some("/files/a/bye.mp3".into())).await;
+    gw.voice_join(cid, "vc1", Some("/files/a/bye.mp3".into()))
+        .await;
     let left = gw.voice_leave(cid).await.unwrap();
 
     assert_eq!(left.channel_id, "vc1");
@@ -179,10 +183,16 @@ async fn set_status() {
     gw.register(cid, "u1".into(), "alice".into(), tx, "online".into())
         .await;
 
-    assert_eq!(gw.online_user_statuses().await, [("u1".to_string(), "online".to_string())]);
+    assert_eq!(
+        gw.online_user_statuses().await,
+        [("u1".to_string(), "online".to_string())]
+    );
 
     gw.set_status(cid, "dnd".into()).await;
-    assert_eq!(gw.online_user_statuses().await, [("u1".to_string(), "dnd".to_string())]);
+    assert_eq!(
+        gw.online_user_statuses().await,
+        [("u1".to_string(), "dnd".to_string())]
+    );
 
     gw.set_status(cid, "invisible".into()).await;
     assert!(gw.online_user_statuses().await.is_empty());

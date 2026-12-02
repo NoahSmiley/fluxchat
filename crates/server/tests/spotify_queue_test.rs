@@ -5,13 +5,11 @@ use common::setup;
 use axum::http::StatusCode;
 use serde_json::json;
 
-
 #[tokio::test]
 async fn add_to_queue_and_get() {
     let (server, pool) = setup().await;
 
-    let (_user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let voice_channel_id = uuid::Uuid::new_v4().to_string();
 
@@ -99,8 +97,18 @@ async fn queue_positions_follow_insertion_order() {
         .await
         .json();
     let queue = body["queue"].as_array().unwrap();
-    let order: Vec<_> = queue.iter().map(|item| (item["trackName"].clone(), item["position"].clone())).collect();
-    assert_eq!(order, [(json!("first"), json!(0)), (json!("second"), json!(1)), (json!("third"), json!(2))]);
+    let order: Vec<_> = queue
+        .iter()
+        .map(|item| (item["trackName"].clone(), item["position"].clone()))
+        .collect();
+    assert_eq!(
+        order,
+        [
+            (json!("first"), json!(0)),
+            (json!("second"), json!(1)),
+            (json!("third"), json!(2))
+        ]
+    );
     assert_eq!(queue[0]["source"], "youtube");
 }
 
@@ -126,8 +134,7 @@ async fn add_to_unknown_session_is_404() {
 async fn remove_from_queue() {
     let (server, pool) = setup().await;
 
-    let (_user_id, token) =
-        common::create_test_user(&pool, "alice").await;
+    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let voice_channel_id = uuid::Uuid::new_v4().to_string();
 
@@ -190,10 +197,8 @@ async fn remove_from_queue() {
 async fn delete_session_only_host() {
     let (server, pool) = setup().await;
 
-    let (_user_a_id, token_a) =
-        common::create_test_user(&pool, "alice").await;
-    let (_user_b_id, token_b) =
-        common::create_test_user(&pool, "bob").await;
+    let (_user_a_id, token_a) = common::create_test_user(&pool, "alice").await;
+    let (_user_b_id, token_b) = common::create_test_user(&pool, "bob").await;
 
     let voice_channel_id = uuid::Uuid::new_v4().to_string();
 

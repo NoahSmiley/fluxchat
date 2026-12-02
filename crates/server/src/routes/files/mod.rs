@@ -96,7 +96,12 @@ pub async fn upload(
         ));
     }
 
-    Ok(Json(UploadResponse { id, filename, content_type, size }))
+    Ok(Json(UploadResponse {
+        id,
+        filename,
+        content_type,
+        size,
+    }))
 }
 
 /// Streams an upload to `path`, failing once it exceeds `max` bytes. Returns
@@ -159,7 +164,10 @@ pub async fn serve_file(
         [
             (header::CONTENT_TYPE, attachment.content_type),
             (header::CONTENT_DISPOSITION, disposition),
-            (header::CACHE_CONTROL, "public, max-age=31536000, immutable".to_string()),
+            (
+                header::CACHE_CONTROL,
+                "public, max-age=31536000, immutable".to_string(),
+            ),
         ],
         Body::from_stream(ReaderStream::new(file)),
     )

@@ -88,11 +88,12 @@ pub async fn get_session(
         return Ok(Json(json!({ "session": null, "queue": [] })));
     };
 
-    let queue: Vec<QueueItem> =
-        sqlx::query_as(r#"SELECT * FROM "session_queue" WHERE session_id = ? ORDER BY position ASC"#)
-            .bind(&session.id)
-            .fetch_all(&state.db)
-            .await?;
+    let queue: Vec<QueueItem> = sqlx::query_as(
+        r#"SELECT * FROM "session_queue" WHERE session_id = ? ORDER BY position ASC"#,
+    )
+    .bind(&session.id)
+    .fetch_all(&state.db)
+    .await?;
     Ok(Json(json!({ "session": session, "queue": queue })))
 }
 
@@ -151,7 +152,9 @@ pub async fn remove_from_queue(
     State(state): State<Arc<AppState>>,
     Path((session_id, item_id)): Path<(String, String)>,
 ) -> AppResult<Json<Value>> {
-    let voice_channel_id = session_channel(&state.db, &session_id).await?.unwrap_or_default();
+    let voice_channel_id = session_channel(&state.db, &session_id)
+        .await?
+        .unwrap_or_default();
     sqlx::query(r#"DELETE FROM "session_queue" WHERE id = ? AND session_id = ?"#)
         .bind(&item_id)
         .bind(&session_id)
@@ -178,10 +181,11 @@ pub async fn delete_session(
     State(state): State<Arc<AppState>>,
     Path(session_id): Path<String>,
 ) -> AppResult<Json<Value>> {
-    let session: Option<ListeningSession> = sqlx::query_as(r#"SELECT * FROM "listening_sessions" WHERE id = ?"#)
-        .bind(&session_id)
-        .fetch_optional(&state.db)
-        .await?;
+    let session: Option<ListeningSession> =
+        sqlx::query_as(r#"SELECT * FROM "listening_sessions" WHERE id = ?"#)
+            .bind(&session_id)
+            .fetch_optional(&state.db)
+            .await?;
     let session = session
         .filter(|s| s.host_user_id == user.id)
         .ok_or_else(|| AppError::forbidden("Not the host"))?;

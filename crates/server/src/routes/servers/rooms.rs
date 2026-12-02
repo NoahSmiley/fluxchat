@@ -43,7 +43,10 @@ pub async fn accept_knock(
 
     state
         .gateway
-        .send_to_user(&body.user_id, &ServerEvent::RoomKnockAccepted { channel_id })
+        .send_to_user(
+            &body.user_id,
+            &ServerEvent::RoomKnockAccepted { channel_id },
+        )
         .await;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -55,19 +58,26 @@ pub async fn invite_to_room(
     Path((server_id, channel_id)): Path<(String, String)>,
     Json(body): Json<TargetUser>,
 ) -> AppResult<StatusCode> {
-    if membership::role(&state.db, &user.id, &server_id).await?.is_none() {
+    if membership::role(&state.db, &user.id, &server_id)
+        .await?
+        .is_none()
+    {
         return Err(AppError::forbidden("Not a member"));
     }
 
-    let room_name: String =
-        sqlx::query_scalar("SELECT name FROM channels WHERE id = ? AND server_id = ? AND is_room = 1")
-            .bind(&channel_id)
-            .bind(&server_id)
-            .fetch_optional(&state.db)
-            .await?
-            .ok_or_else(|| AppError::not_found("Room not found"))?;
+    let room_name: String = sqlx::query_scalar(
+        "SELECT name FROM channels WHERE id = ? AND server_id = ? AND is_room = 1",
+    )
+    .bind(&channel_id)
+    .bind(&server_id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::not_found("Room not found"))?;
 
-    if membership::role(&state.db, &body.user_id, &server_id).await?.is_none() {
+    if membership::role(&state.db, &body.user_id, &server_id)
+        .await?
+        .is_none()
+    {
         return Err(AppError::bad_request("Target user is not a server member"));
     }
 
@@ -99,7 +109,10 @@ pub async fn move_user(
 ) -> AppResult<StatusCode> {
     membership::require_admin(&state.db, &user.id, &server_id).await?;
 
-    if find_channel(&state.db, &server_id, &channel_id).await?.is_none() {
+    if find_channel(&state.db, &server_id, &channel_id)
+        .await?
+        .is_none()
+    {
         return Err(AppError::not_found("Source channel not found"));
     }
     let target = find_channel(&state.db, &server_id, &body.target_channel_id)
