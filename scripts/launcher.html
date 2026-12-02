@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Flux launcher</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  :root {
+    --bg: #0c0c10;
+    --bg-card: #14141c;
+    --bg-raised: #1a1a26;
+    --border: #2a2a3a;
+    --text: #e0e0ec;
+    --text-dim: #6a6a80;
+    --accent: #a855f7;
+    --amber: #f59e0b;
+    --green: #22c55e;
+    --red: #ef4444;
+    --mono: "SF Mono", "Cascadia Code", Consolas, monospace;
+  }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+  }
+
+  button { font: inherit; cursor: pointer; }
+
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 24px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-card);
+  }
+
+  .title { font-size: 15px; font-weight: 700; }
+
+  .header-actions { display: flex; gap: 8px; }
+
+  .btn {
+    padding: 7px 16px;
+    font-size: 12px;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg-raised);
+    color: var(--text);
+  }
+
+  .btn.start { color: var(--green); }
+  .btn.stop { color: var(--red); }
+  .btn:hover { border-color: currentColor; }
+
+  .main { display: flex; height: calc(100vh - 53px); }
+
+  .sidebar {
+    width: 320px;
+    flex-shrink: 0;
+    border-right: 1px solid var(--border);
+    overflow-y: auto;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+    cursor: pointer;
+  }
+
+  .card:hover { border-color: #3a3a4e; }
+  .card.active { border-color: var(--accent); background: var(--bg-raised); }
+
+  .card-top { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+
+  .dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; background: var(--text-dim); }
+  .dot.running { background: var(--green); }
+  .dot.stopping { background: var(--amber); animation: pulse 1s infinite; }
+  .dot.crashed { background: var(--red); }
+
+  @keyframes pulse { 50% { opacity: 0.4; } }
+
+  .name { font-size: 14px; font-weight: 700; flex: 1; }
+
+  .status {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 2px 8px;
+    border-radius: 4px;
+    color: var(--text-dim);
+    background: rgba(106, 106, 128, 0.1);
+  }
+
+  .status.running { color: var(--green); background: rgba(34, 197, 94, 0.1); }
+  .status.stopping { color: var(--amber); background: rgba(245, 158, 11, 0.1); }
+  .status.crashed { color: var(--red); background: rgba(239, 68, 68, 0.1); }
+
+  .meta { display: flex; gap: 16px; font-size: 11px; color: var(--text-dim); }
+  .meta span { display: inline-flex; align-items: center; gap: 4px; }
+  .meta b { font-family: var(--mono); font-weight: 500; color: var(--text); }
+
+  .port-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-dim); }
+  .port-dot.listening { background: var(--green); }
+
+  .card-actions {
+    display: flex;
+    gap: 6px;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+  }
+
+  .card-actions button {
+    flex: 1;
+    padding: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: transparent;
+  }
+
+  .card-actions .start { color: var(--green); }
+  .card-actions .stop { color: var(--red); }
+  .card-actions .restart { color: var(--amber); }
+  .card-actions button:hover { border-color: currentColor; }
+
+  .log-panel { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+
+  .log-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-card);
+  }
+
+  .tabs { display: flex; gap: 2px; }
+
+  .tab {
+    padding: 6px 14px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-dim);
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: transparent;
+  }
+
+  .tab:hover { color: var(--text); }
+  .tab.active { color: var(--text); background: var(--bg-raised); border-color: var(--border); }
+
+  .log-actions { display: flex; gap: 10px; align-items: center; font-size: 11px; color: var(--text-dim); }
+  .log-actions label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+
+  .log-actions button {
+    padding: 4px 10px;
+    font-size: 11px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-dim);
+  }
+
+  .logs {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px 0;
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.6;
+  }
+
+  .line { padding: 1px 20px; display: flex; gap: 10px; white-space: pre-wrap; word-break: break-all; }
+  .line:hover { background: rgba(255, 255, 255, 0.02); }
+  .source { width: 65px; flex-shrink: 0; font-size: 10px; font-weight: 600; text-transform: uppercase; }
+  .time { color: var(--text-dim); flex-shrink: 0; font-size: 10px; padding-top: 1px; user-select: none; }
+  .text { flex: 1; min-width: 0; }
+  .text.stderr { color: var(--red); opacity: 0.85; }
+  .text.system { color: var(--accent); font-style: italic; }
+
+  .empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    color: var(--text-dim);
+    font-family: inherit;
+    font-size: 13px;
+  }
+
+  ::-webkit-scrollbar { width: 6px; }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <span class="title">Flux dev launcher</span>
+  <div class="header-actions">
+    <button class="btn start" data-action="start-all">Start all</button>
+    <button class="btn stop" data-action="stop-all">Stop all</button>
+  </div>
+</div>
+
+<div class="main">
+  <div class="sidebar" id="cards"></div>
+  <div class="log-panel">
+    <div class="log-header">
+      <div class="tabs" id="tabs"></div>
+      <div class="log-actions">
+        <label><input type="checkbox" id="autoScroll" checked /> Auto-scroll</label>
+        <button id="clear">Clear</button>
+      </div>
+    </div>
+    <div class="logs" id="logs"></div>
+  </div>
+</div>
+
+<script>
+const MAX_LINES = 500;
+let services = [];        // [{ id, name, port, color, status, pid, startedAt, restarts, listening }]
+const logs = {};          // id -> [{ ts, stream, text }]
+let activeTab = "all";
+
+const $ = (id) => document.getElementById(id);
+const serviceById = (id) => services.find((s) => s.id === id);
+
+function post(action, id) {
+  fetch(`/api/${action}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(id ? { id } : {}),
+  });
+}
+
+function escapeHtml(text) {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function formatUptime(ms) {
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${s % 60}s`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+function renderCards() {
+  $("cards").innerHTML = services.map((s) => {
+    const uptime = s.status === "running" && s.startedAt ? formatUptime(Date.now() - s.startedAt) : "--";
+    return `
+      <div class="card ${activeTab === s.id ? "active" : ""}" data-tab="${s.id}">
+        <div class="card-top">
+          <div class="dot ${s.status}"></div>
+          <span class="name">${s.name}</span>
+          <span class="status ${s.status}">${s.status}</span>
+        </div>
+        <div class="meta">
+          <span>Port <span class="port-dot ${s.listening ? "listening" : ""}"></span><b>${s.port}</b></span>
+          <span>PID <b>${s.pid ?? "--"}</b></span>
+          <span>Uptime <b>${uptime}</b></span>
+        </div>
+        <div class="card-actions">
+          <button class="start" data-action="start" data-id="${s.id}">Start</button>
+          <button class="stop" data-action="stop" data-id="${s.id}">Stop</button>
+          <button class="restart" data-action="restart" data-id="${s.id}">Restart</button>
+        </div>
+      </div>`;
+  }).join("");
+}
+
+function renderTabs() {
+  const tabs = [{ id: "all", name: "All", color: "#a855f7" }, ...services];
+  $("tabs").innerHTML = tabs.map((t) => {
+    const active = activeTab === t.id;
+    return `<button class="tab ${active ? "active" : ""}" style="${active ? `border-color:${t.color}` : ""}" data-tab="${t.id}">${t.name}</button>`;
+  }).join("");
+}
+
+function lineHtml(id, entry) {
+  const time = new Date(entry.ts).toLocaleTimeString("en-US", { hour12: false });
+  const service = serviceById(id);
+  const source = activeTab === "all"
+    ? `<span class="source" style="color:${service?.color}">${id}</span>`
+    : "";
+  return `<div class="line">${source}<span class="time">${time}</span><span class="text ${entry.stream}">${escapeHtml(entry.text)}</span></div>`;
+}
+
+function visibleEntries() {
+  const ids = activeTab === "all" ? services.map((s) => s.id) : [activeTab];
+  return ids
+    .flatMap((id) => (logs[id] ?? []).map((entry) => ({ id, entry })))
+    .sort((a, b) => a.entry.ts - b.entry.ts)
+    .slice(-MAX_LINES);
+}
+
+function scrollToEnd() {
+  if ($("autoScroll").checked) $("logs").scrollTop = $("logs").scrollHeight;
+}
+
+function renderLogs() {
+  const entries = visibleEntries();
+  $("logs").innerHTML = entries.length
+    ? entries.map(({ id, entry }) => lineHtml(id, entry)).join("")
+    : '<div class="empty">No output yet.</div>';
+  scrollToEnd();
+}
+
+function appendLog(id, entry) {
+  (logs[id] ??= []).push(entry);
+  if (logs[id].length > 2000) logs[id].shift();
+  if (activeTab !== "all" && activeTab !== id) return;
+
+  const container = $("logs");
+  container.querySelector(".empty")?.remove();
+  container.insertAdjacentHTML("beforeend", lineHtml(id, entry));
+  while (container.children.length > MAX_LINES) container.firstChild.remove();
+  scrollToEnd();
+}
+
+function setTab(id) {
+  activeTab = id;
+  renderTabs();
+  renderCards();
+  renderLogs();
+}
+
+function updateService(update) {
+  const index = services.findIndex((s) => s.id === update.id);
+  if (index >= 0) services[index] = { ...services[index], ...update };
+  renderCards();
+}
+
+function connect() {
+  const ws = new WebSocket(`ws://${location.host}`);
+  ws.onmessage = (event) => {
+    const message = JSON.parse(event.data);
+    if (message.type === "snapshot") {
+      services = message.services;
+      for (const s of services) logs[s.id] = message.logs[s.id] ?? [];
+      renderTabs();
+      renderCards();
+      renderLogs();
+    } else if (message.type === "status") {
+      updateService(message.service);
+    } else if (message.type === "log") {
+      appendLog(message.id, { ts: message.ts, stream: message.stream, text: message.text });
+    } else if (message.type === "health") {
+      for (const update of Object.values(message.services)) updateService(update);
+    }
+  };
+  ws.onclose = () => setTimeout(connect, 2000);
+}
+
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-action]");
+  if (button) {
+    event.stopPropagation();
+    post(button.dataset.action, button.dataset.id);
+    return;
+  }
+  const tab = event.target.closest("[data-tab]");
+  if (tab) setTab(tab.dataset.tab);
+});
+
+$("clear").addEventListener("click", () => {
+  for (const id of activeTab === "all" ? Object.keys(logs) : [activeTab]) logs[id] = [];
+  renderLogs();
+});
+
+setInterval(renderCards, 1000);
+connect();
+</script>
+</body>
+</html>

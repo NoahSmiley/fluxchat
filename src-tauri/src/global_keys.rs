@@ -1,263 +1,349 @@
+//! Global push-to-talk on Windows.
+//!
+//! Webview key events only fire while Flux is focused, so the key or mouse button bound to
+//! push-to-talk/push-to-mute is watched with a low-level input hook instead, and its presses and
+//! releases are forwarded to the client as `global-key-down` / `global-key-up` events.
+
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::OnceLock;
-use tauri::Emitter;
-use windows::Win32::Foundation::*;
+use std::sync::{mpsc, Mutex, OnceLock, PoisonError};
+use std::thread::{self, JoinHandle};
+
+use tauri::{AppHandle, Emitter};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CallNextHookEx, GetMessageW, PeekMessageW, PostThreadMessageW, SetWindowsHookExW,
+    UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, WH_KEYBOARD_LL,
+    WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+    WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_USER, WM_XBUTTONDOWN,
+    WM_XBUTTONUP, XBUTTON1, XBUTTON2,
+};
 
-static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
-/// Non-zero when the target is a keyboard key (stores the VK code).
-static TARGET_VK: AtomicU32 = AtomicU32::new(0);
-/// Non-zero when the target is a mouse button (1=left, 2=middle, 3=right, 4=X1, 5=X2).
-static TARGET_MOUSE: AtomicU32 = AtomicU32::new(0);
-static IS_PRESSED: AtomicBool = AtomicBool::new(false);
-static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
+static APP: OnceLock<AppHandle> = OnceLock::new();
+/// Virtual-key code the keyboard hook reports; 0 while a mouse button is bound.
+static BOUND_KEY: AtomicU32 = AtomicU32::new(0);
+/// `MouseButton` the mouse hook reports; 0 while a key is bound.
+static BOUND_BUTTON: AtomicU32 = AtomicU32::new(0);
+/// Whether the bound input is held, so keyboard auto-repeat sends a single key-down.
+static HELD: AtomicBool = AtomicBool::new(false);
+static HOOK: Mutex<Option<HookThread>> = Mutex::new(None);
 
-/// Store the AppHandle so the hook callbacks can emit events.
-pub fn init(app: &tauri::AppHandle) {
-    let _ = APP_HANDLE.set(app.clone());
-}
-
-/// Convert a KeyboardEvent.code string to a Windows virtual key code.
-fn code_to_vk(code: &str) -> Option<u32> {
-    // Letters: "KeyA" .. "KeyZ"
-    if code.starts_with("Key") && code.len() == 4 {
-        let ch = code.as_bytes()[3];
-        if ch.is_ascii_uppercase() {
-            return Some(ch as u32); // VK_A=0x41 .. VK_Z=0x5A
-        }
-    }
-    // Digits: "Digit0" .. "Digit9"
-    if code.starts_with("Digit") && code.len() == 6 {
-        let ch = code.as_bytes()[5];
-        if ch.is_ascii_digit() {
-            return Some(ch as u32); // VK_0=0x30 .. VK_9=0x39
-        }
-    }
-    // Function keys: "F1" .. "F24"
-    if code.starts_with('F') && code.len() >= 2 {
-        if let Ok(n) = code[1..].parse::<u32>() {
-            if (1..=24).contains(&n) {
-                return Some(0x70 + n - 1); // VK_F1=0x70
-            }
-        }
-    }
-    // Named keys
-    match code {
-        "Space" => Some(0x20),
-        "Enter" => Some(0x0D),
-        "Tab" => Some(0x09),
-        "CapsLock" => Some(0x14),
-        "ShiftLeft" | "ShiftRight" => Some(0x10),
-        "ControlLeft" | "ControlRight" => Some(0x11),
-        "AltLeft" | "AltRight" => Some(0x12),
-        "Backquote" => Some(0xC0),    // ` ~
-        "Minus" => Some(0xBD),
-        "Equal" => Some(0xBB),
-        "BracketLeft" => Some(0xDB),
-        "BracketRight" => Some(0xDD),
-        "Backslash" => Some(0xDC),
-        "Semicolon" => Some(0xBA),
-        "Quote" => Some(0xDE),
-        "Comma" => Some(0xBC),
-        "Period" => Some(0xBE),
-        "Slash" => Some(0xBF),
-        "Insert" => Some(0x2D),
-        "Delete" => Some(0x2E),
-        "Home" => Some(0x24),
-        "End" => Some(0x23),
-        "PageUp" => Some(0x21),
-        "PageDown" => Some(0x22),
-        "ArrowUp" => Some(0x26),
-        "ArrowDown" => Some(0x28),
-        "ArrowLeft" => Some(0x25),
-        "ArrowRight" => Some(0x27),
-        "NumpadMultiply" => Some(0x6A),
-        "NumpadAdd" => Some(0x6B),
-        "NumpadSubtract" => Some(0x6D),
-        "NumpadDecimal" => Some(0x6E),
-        "NumpadDivide" => Some(0x6F),
-        "Numpad0" => Some(0x60),
-        "Numpad1" => Some(0x61),
-        "Numpad2" => Some(0x62),
-        "Numpad3" => Some(0x63),
-        "Numpad4" => Some(0x64),
-        "Numpad5" => Some(0x65),
-        "Numpad6" => Some(0x66),
-        "Numpad7" => Some(0x67),
-        "Numpad8" => Some(0x68),
-        "Numpad9" => Some(0x69),
-        "NumLock" => Some(0x90),
-        "ScrollLock" => Some(0x91),
-        _ => None,
-    }
-}
-
-/// Convert a "Mouse0".."Mouse4" code to our internal mouse button id (1-5).
-fn code_to_mouse(code: &str) -> Option<u32> {
-    match code {
-        "Mouse0" => Some(1), // left
-        "Mouse1" => Some(2), // middle
-        "Mouse2" => Some(3), // right
-        "Mouse3" => Some(4), // X1 (back / thumb)
-        "Mouse4" => Some(5), // X2 (forward / thumb)
-        _ => None,
-    }
-}
-
-fn emit(event: &str) {
-    if let Some(app) = APP_HANDLE.get() {
-        let _ = app.emit(event, ());
-    }
-}
-
-// ── Keyboard hook ───────────────────────────────────────────────────────────
-
-unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code >= 0 {
-        let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
-        let target = TARGET_VK.load(Ordering::Relaxed);
-
-        if target != 0 && kb.vkCode == target {
-            let msg = wparam.0 as u32;
-            if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
-                if !IS_PRESSED.swap(true, Ordering::Relaxed) {
-                    emit("global-key-down");
-                }
-            } else if msg == WM_KEYUP || msg == WM_SYSKEYUP {
-                IS_PRESSED.store(false, Ordering::Relaxed);
-                emit("global-key-up");
-            }
-        }
-    }
-    unsafe { CallNextHookEx(HHOOK::default(), code, wparam, lparam) }
-}
-
-// ── Mouse hook ──────────────────────────────────────────────────────────────
-
-/// Map a WM_*BUTTON* message to our internal mouse button id, and whether it's a down event.
-/// Returns (button_id, is_down).
-fn classify_mouse_msg(msg: u32, mouse_data: u32) -> Option<(u32, bool)> {
-    match msg {
-        WM_LBUTTONDOWN => Some((1, true)),
-        WM_LBUTTONUP   => Some((1, false)),
-        WM_MBUTTONDOWN => Some((2, true)),
-        WM_MBUTTONUP   => Some((2, false)),
-        WM_RBUTTONDOWN => Some((3, true)),
-        WM_RBUTTONUP   => Some((3, false)),
-        WM_XBUTTONDOWN => {
-            let xbutton = (mouse_data >> 16) & 0xFFFF;
-            if xbutton == 1 { Some((4, true)) } else if xbutton == 2 { Some((5, true)) } else { None }
-        }
-        WM_XBUTTONUP => {
-            let xbutton = (mouse_data >> 16) & 0xFFFF;
-            if xbutton == 1 { Some((4, false)) } else if xbutton == 2 { Some((5, false)) } else { None }
-        }
-        _ => None,
-    }
-}
-
-unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code >= 0 {
-        let target = TARGET_MOUSE.load(Ordering::Relaxed);
-        if target != 0 {
-            let ms = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
-            if let Some((btn, is_down)) = classify_mouse_msg(wparam.0 as u32, ms.mouseData) {
-                if btn == target {
-                    if is_down {
-                        if !IS_PRESSED.swap(true, Ordering::Relaxed) {
-                            emit("global-key-down");
-                        }
-                    } else {
-                        IS_PRESSED.store(false, Ordering::Relaxed);
-                        emit("global-key-up");
-                    }
-                }
-            }
-        }
-    }
-    unsafe { CallNextHookEx(HHOOK::default(), code, wparam, lparam) }
-}
-
-// ── Hook lifecycle ──────────────────────────────────────────────────────────
-
-fn start_hook() {
-    // Stop any existing hook first
-    stop_hook();
-
-    IS_PRESSED.store(false, Ordering::Relaxed);
-
-    let need_keyboard = TARGET_VK.load(Ordering::Relaxed) != 0;
-    let need_mouse = TARGET_MOUSE.load(Ordering::Relaxed) != 0;
-    if !need_keyboard && !need_mouse {
-        return;
-    }
-
-    std::thread::spawn(move || {
-        unsafe {
-            let thread_id = windows::Win32::System::Threading::GetCurrentThreadId();
-            HOOK_THREAD_ID.store(thread_id, Ordering::Relaxed);
-
-            let hmod = GetModuleHandleW(None).unwrap_or_default();
-
-            let kb_hook = if need_keyboard {
-                SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), hmod, 0).ok()
-            } else {
-                None
-            };
-
-            let mouse_hook = if need_mouse {
-                SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), hmod, 0).ok()
-            } else {
-                None
-            };
-
-            // Message pump — required for low-level hooks
-            let mut msg = MSG::default();
-            while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
-                // We only need the pump running; no dispatch needed
-            }
-
-            if let Some(h) = kb_hook { let _ = UnhookWindowsHookEx(h); }
-            if let Some(h) = mouse_hook { let _ = UnhookWindowsHookEx(h); }
-
-            HOOK_THREAD_ID.store(0, Ordering::Relaxed);
-            TARGET_VK.store(0, Ordering::Relaxed);
-            TARGET_MOUSE.store(0, Ordering::Relaxed);
-            IS_PRESSED.store(false, Ordering::Relaxed);
-        }
-    });
-}
-
-fn stop_hook() {
-    let tid = HOOK_THREAD_ID.load(Ordering::Relaxed);
-    if tid != 0 {
-        unsafe {
-            windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0)).ok();
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-}
-
-// ── Tauri commands ──────────────────────────────────────────────────────────
-
+/// Starts reporting presses of `key_code`: a `KeyboardEvent.code` such as `"KeyV"`, or
+/// `"Mouse<n>"` for `MouseEvent.button` n. Replaces any previous binding.
 #[tauri::command]
-pub fn start_global_key_listen(key_code: String) -> Result<(), String> {
-    // Determine if this is a keyboard key or mouse button
-    if let Some(vk) = code_to_vk(&key_code) {
-        TARGET_VK.store(vk, Ordering::Relaxed);
-        TARGET_MOUSE.store(0, Ordering::Relaxed);
-    } else if let Some(mb) = code_to_mouse(&key_code) {
-        TARGET_VK.store(0, Ordering::Relaxed);
-        TARGET_MOUSE.store(mb, Ordering::Relaxed);
-    } else {
-        return Err(format!("Unknown key code: {key_code}"));
+pub fn start_global_key_listen(app: AppHandle, key_code: String) -> Result<(), String> {
+    let binding =
+        Binding::parse(&key_code).ok_or_else(|| format!("unsupported key code: {key_code}"))?;
+    APP.get_or_init(|| app);
+
+    let mut hook = HOOK.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(previous) = hook.take() {
+        previous.stop();
     }
-    start_hook();
+    *hook = Some(HookThread::start(binding)?);
     Ok(())
 }
 
 #[tauri::command]
 pub fn stop_global_key_listen() {
-    stop_hook();
+    if let Some(hook) = HOOK.lock().unwrap_or_else(PoisonError::into_inner).take() {
+        hook.stop();
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Binding {
+    Key(VIRTUAL_KEY),
+    Mouse(MouseButton),
+}
+
+impl Binding {
+    fn parse(code: &str) -> Option<Self> {
+        MouseButton::from_code(code)
+            .map(Self::Mouse)
+            .or_else(|| virtual_key(code).map(Self::Key))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MouseButton {
+    Left = 1,
+    Middle,
+    Right,
+    Back,
+    Forward,
+}
+
+impl MouseButton {
+    /// The client stores mouse bindings as `"Mouse"` + `MouseEvent.button`.
+    fn from_code(code: &str) -> Option<Self> {
+        Some(match code {
+            "Mouse0" => Self::Left,
+            "Mouse1" => Self::Middle,
+            "Mouse2" => Self::Right,
+            "Mouse3" => Self::Back,
+            "Mouse4" => Self::Forward,
+            _ => return None,
+        })
+    }
+
+    /// The button and whether it went down, for a low-level mouse hook message.
+    fn from_message(message: u32, mouse_data: u32) -> Option<(Self, bool)> {
+        let x_button = || match (mouse_data >> 16) as u16 {
+            XBUTTON1 => Some(Self::Back),
+            XBUTTON2 => Some(Self::Forward),
+            _ => None,
+        };
+        match message {
+            WM_LBUTTONDOWN => Some((Self::Left, true)),
+            WM_LBUTTONUP => Some((Self::Left, false)),
+            WM_MBUTTONDOWN => Some((Self::Middle, true)),
+            WM_MBUTTONUP => Some((Self::Middle, false)),
+            WM_RBUTTONDOWN => Some((Self::Right, true)),
+            WM_RBUTTONUP => Some((Self::Right, false)),
+            WM_XBUTTONDOWN => x_button().map(|button| (button, true)),
+            WM_XBUTTONUP => x_button().map(|button| (button, false)),
+            _ => None,
+        }
+    }
+}
+
+/// The virtual-key code a low-level keyboard hook reports for a `KeyboardEvent.code`. Modifiers
+/// map to their left/right-specific codes, because that is what the hook sees.
+fn virtual_key(code: &str) -> Option<VIRTUAL_KEY> {
+    let offset_from = |base: VIRTUAL_KEY, offset: u8| VIRTUAL_KEY(base.0 + u16::from(offset));
+    if let Some(letter) = code.strip_prefix("Key") {
+        return match letter.as_bytes() {
+            [c @ b'A'..=b'Z'] => Some(VIRTUAL_KEY(u16::from(*c))),
+            _ => None,
+        };
+    }
+    if let Some(digit) = code.strip_prefix("Digit") {
+        return match digit.as_bytes() {
+            [c @ b'0'..=b'9'] => Some(VIRTUAL_KEY(u16::from(*c))),
+            _ => None,
+        };
+    }
+    if let Some(number) = code.strip_prefix('F').and_then(|n| n.parse::<u8>().ok()) {
+        return (1..=24)
+            .contains(&number)
+            .then(|| offset_from(VK_F1, number - 1));
+    }
+    if let [c @ b'0'..=b'9'] = code.strip_prefix("Numpad").unwrap_or_default().as_bytes() {
+        return Some(offset_from(VK_NUMPAD0, c - b'0'));
+    }
+    Some(match code {
+        "Space" => VK_SPACE,
+        "Enter" => VK_RETURN,
+        "Tab" => VK_TAB,
+        "CapsLock" => VK_CAPITAL,
+        "ShiftLeft" => VK_LSHIFT,
+        "ShiftRight" => VK_RSHIFT,
+        "ControlLeft" => VK_LCONTROL,
+        "ControlRight" => VK_RCONTROL,
+        "AltLeft" => VK_LMENU,
+        "AltRight" => VK_RMENU,
+        "Backquote" => VK_OEM_3,
+        "Minus" => VK_OEM_MINUS,
+        "Equal" => VK_OEM_PLUS,
+        "BracketLeft" => VK_OEM_4,
+        "BracketRight" => VK_OEM_6,
+        "Backslash" => VK_OEM_5,
+        "Semicolon" => VK_OEM_1,
+        "Quote" => VK_OEM_7,
+        "Comma" => VK_OEM_COMMA,
+        "Period" => VK_OEM_PERIOD,
+        "Slash" => VK_OEM_2,
+        "Insert" => VK_INSERT,
+        "Delete" => VK_DELETE,
+        "Home" => VK_HOME,
+        "End" => VK_END,
+        "PageUp" => VK_PRIOR,
+        "PageDown" => VK_NEXT,
+        "ArrowUp" => VK_UP,
+        "ArrowDown" => VK_DOWN,
+        "ArrowLeft" => VK_LEFT,
+        "ArrowRight" => VK_RIGHT,
+        "NumpadMultiply" => VK_MULTIPLY,
+        "NumpadAdd" => VK_ADD,
+        "NumpadSubtract" => VK_SUBTRACT,
+        "NumpadDecimal" => VK_DECIMAL,
+        "NumpadDivide" => VK_DIVIDE,
+        "NumLock" => VK_NUMLOCK,
+        "ScrollLock" => VK_SCROLL,
+        _ => return None,
+    })
+}
+
+/// A thread owning one low-level hook. Low-level hooks are called on the installing thread, so
+/// it runs a message loop until [`HookThread::stop`] posts `WM_QUIT`.
+struct HookThread {
+    thread_id: u32,
+    handle: JoinHandle<()>,
+}
+
+impl HookThread {
+    fn start(binding: Binding) -> Result<Self, String> {
+        let (key, button) = match binding {
+            Binding::Key(key) => (u32::from(key.0), 0),
+            Binding::Mouse(button) => (0, button as u32),
+        };
+        BOUND_KEY.store(key, Ordering::Relaxed);
+        BOUND_BUTTON.store(button, Ordering::Relaxed);
+        HELD.store(false, Ordering::Relaxed);
+
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let handle = thread::Builder::new()
+            .name("global-key-hook".into())
+            .spawn(move || run_hook(binding, &ready_tx))
+            .map_err(|e| format!("cannot start the input hook thread: {e}"))?;
+
+        match ready_rx.recv() {
+            Ok(Ok(thread_id)) => Ok(Self { thread_id, handle }),
+            Ok(Err(e)) => {
+                let _ = handle.join();
+                Err(e)
+            }
+            Err(_) => {
+                let _ = handle.join();
+                Err("the input hook thread exited during startup".into())
+            }
+        }
+    }
+
+    fn stop(self) {
+        // SAFETY: posting a message by thread id involves no pointers.
+        let posted = unsafe { PostThreadMessageW(self.thread_id, WM_QUIT, WPARAM(0), LPARAM(0)) };
+        // Without WM_QUIT the thread never exits, so only wait for it when the post succeeded.
+        if posted.is_ok() {
+            let _ = self.handle.join();
+        }
+    }
+}
+
+fn run_hook(binding: Binding, ready: &mpsc::Sender<Result<u32, String>>) {
+    let mut msg = MSG::default();
+    // SAFETY: `msg` outlives every call that writes to it, the hook procedures match the
+    // signatures their hook types require, and the hook is removed on this same thread.
+    unsafe {
+        // Create the message queue before publishing the thread id, so WM_QUIT cannot be lost.
+        let _ = PeekMessageW(&mut msg, HWND::default(), WM_USER, WM_USER, PM_NOREMOVE);
+
+        let module = GetModuleHandleW(None).unwrap_or_default();
+        let hook = match binding {
+            Binding::Key(_) => SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), module, 0),
+            Binding::Mouse(_) => SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), module, 0),
+        };
+        let hook = match hook {
+            Ok(hook) => hook,
+            Err(e) => {
+                let _ = ready.send(Err(format!("cannot install the input hook: {e}")));
+                return;
+            }
+        };
+        let _ = ready.send(Ok(GetCurrentThreadId()));
+
+        // GetMessageW returns 0 for WM_QUIT and -1 on failure; both end the loop.
+        while GetMessageW(&mut msg, HWND::default(), 0, 0).0 > 0 {}
+        let _ = UnhookWindowsHookEx(hook);
+    }
+}
+
+unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code >= 0 {
+        // SAFETY: for non-negative codes, `lparam` points to a KBDLLHOOKSTRUCT.
+        let event = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
+        if event.vkCode == BOUND_KEY.load(Ordering::Relaxed) {
+            match wparam.0 as u32 {
+                WM_KEYDOWN | WM_SYSKEYDOWN => press(),
+                WM_KEYUP | WM_SYSKEYUP => release(),
+                _ => {}
+            }
+        }
+    }
+    unsafe { CallNextHookEx(HHOOK::default(), code, wparam, lparam) }
+}
+
+unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code >= 0 {
+        // SAFETY: for non-negative codes, `lparam` points to an MSLLHOOKSTRUCT.
+        let event = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
+        if let Some((button, down)) = MouseButton::from_message(wparam.0 as u32, event.mouseData) {
+            if button as u32 == BOUND_BUTTON.load(Ordering::Relaxed) {
+                if down {
+                    press();
+                } else {
+                    release();
+                }
+            }
+        }
+    }
+    unsafe { CallNextHookEx(HHOOK::default(), code, wparam, lparam) }
+}
+
+fn press() {
+    if !HELD.swap(true, Ordering::Relaxed) {
+        emit("global-key-down");
+    }
+}
+
+fn release() {
+    if HELD.swap(false, Ordering::Relaxed) {
+        emit("global-key-up");
+    }
+}
+
+fn emit(event: &str) {
+    if let Some(app) = APP.get() {
+        let _ = app.emit(event, ());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_keyboard_codes() {
+        assert_eq!(Binding::parse("KeyV"), Some(Binding::Key(VK_V)));
+        assert_eq!(Binding::parse("Digit7"), Some(Binding::Key(VK_7)));
+        assert_eq!(Binding::parse("F13"), Some(Binding::Key(VK_F13)));
+        assert_eq!(Binding::parse("Numpad4"), Some(Binding::Key(VK_NUMPAD4)));
+        assert_eq!(Binding::parse("NumpadAdd"), Some(Binding::Key(VK_ADD)));
+        assert_eq!(Binding::parse("ShiftLeft"), Some(Binding::Key(VK_LSHIFT)));
+        assert_eq!(Binding::parse("Backquote"), Some(Binding::Key(VK_OEM_3)));
+    }
+
+    #[test]
+    fn parses_mouse_codes() {
+        assert_eq!(
+            Binding::parse("Mouse0"),
+            Some(Binding::Mouse(MouseButton::Left))
+        );
+        assert_eq!(
+            Binding::parse("Mouse4"),
+            Some(Binding::Mouse(MouseButton::Forward))
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_codes() {
+        for code in [
+            "", "Key", "Keyab", "Digit10", "F0", "F25", "Mouse5", "Escape",
+        ] {
+            assert_eq!(Binding::parse(code), None, "{code}");
+        }
+    }
+
+    #[test]
+    fn decodes_x_buttons() {
+        let x2 = u32::from(XBUTTON2) << 16;
+        assert_eq!(
+            MouseButton::from_message(WM_XBUTTONUP, x2),
+            Some((MouseButton::Forward, false))
+        );
+        assert_eq!(MouseButton::from_message(WM_XBUTTONDOWN, 0), None);
+    }
 }
