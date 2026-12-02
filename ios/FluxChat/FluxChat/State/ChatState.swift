@@ -31,6 +31,11 @@ final class ChatState {
         selectedChannelId.map { pendingLoads[$0, default: 0] > 0 } ?? false
     }
 
+    var selectedChannel: Channel? {
+        guard let serverId = selectedServerId, let channelId = selectedChannelId else { return nil }
+        return channelsByServer[serverId]?.first { $0.id == channelId }
+    }
+
     // MARK: DMs
 
     var dmChannels: [DMChannel] = []

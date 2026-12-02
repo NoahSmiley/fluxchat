@@ -14,6 +14,14 @@ enum Theme {
     static let danger = Color(hex: 0xFF4444)
 }
 
+extension View {
+    /// A rounded panel filled with `fill` and outlined with the 1pt border color.
+    func card(_ fill: Color, cornerRadius: CGFloat = 12) -> some View {
+        background(RoundedRectangle(cornerRadius: cornerRadius).fill(fill))
+            .overlay(RoundedRectangle(cornerRadius: cornerRadius).stroke(Theme.border, lineWidth: 1))
+    }
+}
+
 extension Color {
     init(hex: UInt32) {
         self.init(
