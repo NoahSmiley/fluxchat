@@ -9,15 +9,14 @@ export type MicSettings = Pick<
   "audioInputDeviceId" | "noiseSuppression" | "echoCancellation" | "autoGainControl" | "voiceGating" | "sensitivity" | "micVolume"
 >;
 
-/** Capture constraints for the microphone; the browser's suppression only runs without Krisp. */
+/** Capture constraints for the microphone: the browser's own processing, as configured. */
 export function captureOptions(
-  settings: Pick<AudioSettings, "echoCancellation" | "autoGainControl">,
-  browserNoiseSuppression: boolean,
+  settings: Pick<AudioSettings, "echoCancellation" | "autoGainControl" | "noiseSuppression">,
 ): AudioCaptureOptions {
   return {
     echoCancellation: settings.echoCancellation,
     autoGainControl: settings.autoGainControl,
-    noiseSuppression: browserNoiseSuppression,
+    noiseSuppression: settings.noiseSuppression,
     sampleRate: 48000,
     channelCount: 1,
   };
@@ -50,21 +49,19 @@ interface Vad {
 }
 
 /**
- * The local microphone path for one voice session:
+ * The local microphone path for one voice session in a browser (the desktop app runs voice in its
+ * native engine instead):
  *
- *   capture → Krisp (track processor) → track.mediaStreamTrack → mic gain stage → RTP sender
+ *   capture (browser echo cancellation, noise suppression, gain control) → mic gain stage → RTP sender
  *
- * - LiveKit owns capture and mute; mute disables the raw capture track.
- * - Noise suppression is Krisp in the track's processor slot, falling back to the browser's own
- *   suppression when Krisp is off or unavailable; never both.
- * - Voice gating flips `enabled` on the processed track, so others hear silence without a
- *   TrackMuted signal. The VAD listens to a clone, which still hears the mic while the gate is shut.
+ * - LiveKit owns capture and mute; mute disables the capture track.
+ * - Voice gating flips `enabled` on the sent track, so others hear silence without a TrackMuted
+ *   signal. The VAD listens to a clone, which still hears the mic while the gate is shut.
  * - Mic volume is a Web Audio stage swapped onto the RTP sender. LiveKit re-points the sender
- *   whenever the processor or capture changes, so the gate, gain stage, VAD and level meter follow
- *   every TrackProcessorUpdate and Restarted event.
+ *   whenever the capture restarts, so the gate, gain stage, VAD and level meter follow every
+ *   TrackProcessorUpdate and Restarted event.
  * - Capture changes restart the track with the full constraint set (applyConstraints would drop
- *   the others, and Chromium cannot change audio processing on a live track), then re-attach Krisp:
- *   the processor does not survive LiveKit's in-place restart reliably.
+ *   the others, and Chromium cannot change audio processing on a live track).
  */
 export class MicChain {
   private readonly ctx: AudioContext | null;
@@ -93,29 +90,22 @@ export class MicChain {
     this.tapMeter();
   }
 
-  /**
-   * Attaches Krisp, the gain stage and the VAD. Capture already started with the browser's
-   * suppression off whenever Krisp is wanted.
-   */
+  /** Attaches the gain stage and the VAD (capture already runs with the configured processing). */
   start(): Promise<void> {
     return this.serialize(async () => {
-      if (this.settings.noiseSuppression && !(await this.attachKrisp())) {
-        await this.restartCapture(true);
-      }
       this.syncGainStage();
       await this.syncVad();
     });
   }
 
-  /** Resolves false when Krisp was wanted but unavailable; the browser's suppression runs instead. */
-  setNoiseSuppression(enabled: boolean): Promise<boolean> {
+  setNoiseSuppression(enabled: boolean): Promise<void> {
     this.settings = { ...this.settings, noiseSuppression: enabled };
-    return this.serialize(() => this.reconfigureCapture());
+    return this.serialize(() => this.restartCapture());
   }
 
   setCapture(settings: Pick<MicSettings, "audioInputDeviceId" | "echoCancellation" | "autoGainControl">): Promise<void> {
     this.settings = { ...this.settings, ...settings };
-    return this.serialize(async () => { await this.reconfigureCapture(); });
+    return this.serialize(() => this.restartCapture());
   }
 
   setGating(voiceGating: boolean, sensitivity: number): Promise<void> {
@@ -163,10 +153,6 @@ export class MicChain {
     this.ctx?.close().catch(() => {});
   }
 
-  private get krispActive() {
-    return this.track.getProcessor() !== undefined;
-  }
-
   private readonly handleTrackChange = () => {
     if (this.disposed) return;
     this.tapMeter();
@@ -179,8 +165,7 @@ export class MicChain {
     if (this.disposed) return;
     const target = this.track.mediaStreamTrack;
     if (this.gateTarget && this.gateTarget !== target) {
-      // Hand the previous target back; once Krisp takes over it is the raw capture track, which
-      // must carry exactly LiveKit's mute state.
+      // Hand the previous target back carrying exactly LiveKit's mute state.
       this.gateTarget.enabled = !this.track.isMuted;
     }
     this.gateTarget = target;
@@ -195,48 +180,16 @@ export class MicChain {
     return run;
   }
 
-  /** Restarts capture with the current settings, re-attaching Krisp when it is wanted. */
-  private async reconfigureCapture(): Promise<boolean> {
-    if (this.disposed) return true;
-    if (this.krispActive) await this.track.stopProcessor().catch((e) => dbg("voice", "Stopping Krisp failed", e));
-    const wantKrisp = this.settings.noiseSuppression;
-    await this.restartCapture(!wantKrisp);
-    if (!wantKrisp || (await this.attachKrisp())) return true;
-    await this.restartCapture(true);
-    return false;
-  }
-
-  private async restartCapture(browserNoiseSuppression: boolean) {
+  /** Restarts capture with the current settings. */
+  private async restartCapture() {
     if (this.disposed) return;
     try {
       await this.track.restartTrack({
-        ...captureOptions(this.settings, browserNoiseSuppression),
+        ...captureOptions(this.settings),
         deviceId: this.settings.audioInputDeviceId || undefined,
       });
     } catch (e) {
       dbg("voice", "Restarting mic capture failed", e);
-    }
-  }
-
-  private async attachKrisp(): Promise<boolean> {
-    if (this.disposed) return false;
-    try {
-      const { KrispNoiseFilter, isKrispNoiseFilterSupported } = await import("@livekit/krisp-noise-filter");
-      if (!isKrispNoiseFilterSupported()) {
-        dbg("voice", "Krisp is not supported here");
-        return false;
-      }
-      // Background voice cancellation strips too much high end from the speaker's own voice.
-      const processor = KrispNoiseFilter({ useBVC: false });
-      await this.track.setProcessor(processor);
-      await processor.setEnabled(true);
-      if (!processor.isEnabled()) throw new Error("Krisp did not enable");
-      dbg("voice", "Krisp active");
-      return true;
-    } catch (e) {
-      dbg("voice", "Krisp unavailable", e);
-      await this.track.stopProcessor().catch(() => {});
-      return false;
     }
   }
 

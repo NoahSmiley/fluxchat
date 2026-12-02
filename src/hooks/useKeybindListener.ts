@@ -35,13 +35,14 @@ function holdKeybind() {
 }
 
 // On the desktop app a native hook reports the hold key even while Flux is in the
-// background. It runs only while in voice with a hold key bound.
+// background, and mutes or unmutes the native voice engine itself. It runs only while in
+// voice with a hold key bound.
 let globalHookActive = false;
 
-async function startGlobalHook(keyCode: string) {
+async function startGlobalHook(keyCode: string, action: HoldAction) {
   try {
     const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("start_global_key_listen", { keyCode });
+    await invoke("start_global_key_listen", { keyCode, action });
     globalHookActive = true;
   } catch {
     globalHookActive = false;
@@ -55,10 +56,12 @@ async function stopGlobalHook() {
   await invoke("stop_global_key_listen").catch(() => {});
 }
 
+const inVoice = () => !!useVoiceStore.getState().connectedChannelId;
+
 function syncGlobalHook() {
   if (!isTauri) return;
   const kb = holdKeybind();
-  if (useVoiceStore.getState().room && kb) startGlobalHook(kb.key);
+  if (inVoice() && kb) startGlobalHook(kb.key, kb.action);
   else stopGlobalHook();
 }
 
@@ -76,14 +79,14 @@ export function listenForKeybinds(): () => void {
       const unlisten = await Promise.all([
         listen("global-key-down", () => {
           const kb = holdKeybind();
-          if (!kb || !useVoiceStore.getState().room) return;
+          if (!kb || !inVoice()) return;
           globalHold = kb.action;
           hold(kb.action, true);
         }),
         listen("global-key-up", () => {
           const action = globalHold;
           globalHold = null;
-          if (action && useVoiceStore.getState().room) hold(action, false);
+          if (action && inVoice()) hold(action, false);
         }),
       ]);
       if (disposed) {
@@ -95,11 +98,11 @@ export function listenForKeybinds(): () => void {
     });
   }
 
-  let prevRoom = useVoiceStore.getState().room;
-  const unsubVoice = useVoiceStore.subscribe(({ room }) => {
-    if (room === prevRoom) return;
-    prevRoom = room;
-    if (!room) {
+  let prevChannel = useVoiceStore.getState().connectedChannelId;
+  const unsubVoice = useVoiceStore.subscribe(({ connectedChannelId }) => {
+    if (connectedChannelId === prevChannel) return;
+    prevChannel = connectedChannelId;
+    if (!connectedChannelId) {
       held.clear();
       globalHold = null;
     }
@@ -128,7 +131,7 @@ export function listenForKeybinds(): () => void {
 
   /** Runs the keybinds bound to `code`; returns whether any matched. */
   function press(code: string) {
-    if (!useVoiceStore.getState().room) return false;
+    if (!inVoice()) return false;
     let matched = false;
     for (const kb of useKeybindsStore.getState().keybinds) {
       if (kb.key !== code) continue;
@@ -148,7 +151,7 @@ export function listenForKeybinds(): () => void {
   }
 
   function release(codes: string[]) {
-    if (!useVoiceStore.getState().room) return;
+    if (!inVoice()) return;
     for (const kb of useKeybindsStore.getState().keybinds) {
       if (kb.key && codes.includes(kb.key) && isHoldAction(kb.action)) hold(kb.action, false);
     }

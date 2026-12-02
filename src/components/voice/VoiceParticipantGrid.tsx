@@ -90,7 +90,7 @@ interface VoiceParticipantGridProps {
 
 export function VoiceParticipantGrid({ participants, members, screenSharerIds }: VoiceParticipantGridProps) {
   const { localIdentity, participantVolumes, setParticipantVolume } = useVoiceStore(useShallow((s) => ({
-    localIdentity: s.room?.localParticipant.identity,
+    localIdentity: s.localIdentity,
     participantVolumes: s.participantVolumes,
     setParticipantVolume: s.setParticipantVolume,
   })));

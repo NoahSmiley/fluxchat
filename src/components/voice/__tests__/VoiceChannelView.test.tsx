@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { Room } from "livekit-client";
 import type { Channel } from "@/types/shared.js";
 
 vi.mock("@/lib/api/index.js", () => ({
@@ -31,7 +30,7 @@ const button = (label: string) =>
 function connect() {
   useVoiceStore.setState({
     connectedChannelId: "vc",
-    room: { localParticipant: { identity: "me" } } as unknown as Room,
+    localIdentity: "me",
     participants: [
       { userId: "me", username: "Me", isMuted: false, isDeafened: false },
       { userId: "bob", username: "Bob", isMuted: true, isDeafened: false },

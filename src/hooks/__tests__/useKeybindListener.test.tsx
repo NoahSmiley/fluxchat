@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { Room } from "livekit-client";
 
 vi.mock("@/lib/ws.js", () => ({ gateway: { on: vi.fn(), onConnect: vi.fn(), send: vi.fn() } }));
 
@@ -30,7 +29,7 @@ const key = (type: "keydown" | "keyup", code: string, target: EventTarget = wind
 
 beforeEach(() => {
   ({ setMuted, toggleMute } = makeActions());
-  useVoiceStore.setState({ ...voiceInitial, room: {} as Room, setMuted, toggleMute }, true);
+  useVoiceStore.setState({ ...voiceInitial, connectedChannelId: "vc", setMuted, toggleMute }, true);
   useKeybindsStore.setState({ recording: null });
   for (const action of ["push-to-talk", "push-to-mute", "toggle-mute", "toggle-deafen"] as const) {
     useKeybindsStore.getState().clearKeybind(action);
@@ -79,7 +78,7 @@ describe("useKeybindListener", () => {
     const input = document.body.appendChild(document.createElement("input"));
     key("keydown", "KeyM", input);
     input.remove();
-    useVoiceStore.setState({ room: null });
+    useVoiceStore.setState({ connectedChannelId: null });
     key("keydown", "KeyM");
     expect(toggleMute).not.toHaveBeenCalled();
   });

@@ -1,12 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import type { Room } from "livekit-client";
 import type { KeybindAction } from "@/stores/keybinds.js";
 
 const voice = vi.hoisted(() => ({ setMuted: vi.fn(), toggleMute: vi.fn(), toggleDeafen: vi.fn() }));
 
 vi.mock("@/stores/voice/index.js", async () => {
   const { create } = await import("zustand");
-  return { useVoiceStore: create(() => ({ room: null as object | null, ...voice })) };
+  return { useVoiceStore: create(() => ({ connectedChannelId: null as string | null, ...voice })) };
 });
 
 import { useVoiceStore } from "@/stores/voice/index.js";
@@ -34,7 +33,7 @@ beforeEach(() => {
     keybinds: (["push-to-talk", "push-to-mute", "toggle-mute", "toggle-deafen"] as const)
       .map((action) => ({ action, key: null, label: null })),
   });
-  useVoiceStore.setState({ room: {} as Room });
+  useVoiceStore.setState({ connectedChannelId: "vc" });
   stop = listenForKeybinds();
 });
 
@@ -75,7 +74,7 @@ describe("keybinds", () => {
     input.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyM", bubbles: true }));
     input.remove();
 
-    useVoiceStore.setState({ room: null });
+    useVoiceStore.setState({ connectedChannelId: null });
     key("keydown", "KeyM");
     expect(voice.toggleMute).not.toHaveBeenCalled();
   });

@@ -3,11 +3,16 @@ import type { StoreApi } from "zustand";
 import type { VoiceParticipant } from "@/types/shared.js";
 
 export interface AudioSettings {
+  /** In the desktop app a native device id, in a browser a media device id; "" is the default. */
   audioInputDeviceId: string;
   audioOutputDeviceId: string;
   dtx: boolean;
-  /** Krisp noise filter; the browser's own suppression runs only while Krisp is off. */
+  /** The browser's own noise suppression (web client only). */
   noiseSuppression: boolean;
+  /** The desktop app's noise model (see `voice_models`); DPDFNet-2 unless the user picked one. */
+  noiseModel: string;
+  /** The user picked `noiseModel`; otherwise it is the default and may fall back on slow machines. */
+  noiseModelManual: boolean;
   echoCancellation: boolean;
   autoGainControl: boolean;
   voiceGating: boolean;
@@ -20,11 +25,15 @@ export interface AudioSettings {
   speakerVolume: number;
 }
 
+export const DEFAULT_NOISE_MODEL = "dpdfnet2";
+
 export const DEFAULT_SETTINGS: AudioSettings = {
   audioInputDeviceId: "",
   audioOutputDeviceId: "",
   dtx: false,
   noiseSuppression: true,
+  noiseModel: DEFAULT_NOISE_MODEL,
+  noiseModelManual: false,
   echoCancellation: true,
   autoGainControl: true,
   voiceGating: true,
@@ -71,10 +80,13 @@ export const SCREEN_SHARE_PRESETS: Record<ScreenShareQuality, ScreenSharePreset>
 export type FloatingCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 
 export interface VoiceState {
+  /** The voice room, in a browser. In the desktop app voice runs natively and this stays null. */
   room: Room | null;
-  /** Hybrid deployments carry screen share on a second, self-hosted LiveKit room. */
+  /** The screen room: screen share video and its audio (null only with an older server). */
   screenRoom: Room | null;
   connectedChannelId: string | null;
+  /** Our identity in the voice room while connected. */
+  localIdentity: string | null;
   connecting: boolean;
   connectionError: string | null;
 
@@ -111,6 +123,8 @@ export interface VoiceState {
   setMuted: (muted: boolean, silent?: boolean) => void;
   setParticipantVolume: (participantId: string, volume: number) => void;
   updateAudioSetting: <K extends keyof AudioSettings>(key: K, value: AudioSettings[K]) => void;
+  /** Picks the desktop app's noise model (a manual choice, never replaced automatically). */
+  setNoiseModel: (model: string) => void;
   /** Applies a new channel bitrate (the adaptive bitrate ceiling) to the live connection. */
   applyBitrate: (bitrate: number) => void;
 

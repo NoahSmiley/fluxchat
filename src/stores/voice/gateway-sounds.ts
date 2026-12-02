@@ -9,9 +9,9 @@ type SoundboardPlayEvent = Extract<WSServerEvent, { type: "soundboard_play" }>;
 
 /** Someone else joined or left the channel we are in. Our own cue plays locally on join/leave. */
 export function handleVoiceJoinLeave(event: VoiceJoinLeaveEvent) {
-  const { connectedChannelId, isDeafened, room } = useVoiceStore.getState();
+  const { connectedChannelId, isDeafened, localIdentity } = useVoiceStore.getState();
   if (connectedChannelId !== event.channelId || isDeafened) return;
-  if (event.userId === useAuthStore.getState().user?.id || event.userId === room?.localParticipant.identity) return;
+  if (event.userId === useAuthStore.getState().user?.id || event.userId === localIdentity) return;
   playPresenceSound(event.action, event.soundUrl);
 }
 

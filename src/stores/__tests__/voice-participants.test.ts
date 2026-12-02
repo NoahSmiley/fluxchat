@@ -27,7 +27,7 @@ function voiceState(channelId: string, userIds: string[]) {
 
 function connectedRoom() {
   const room = new FakeRoom();
-  useVoiceStore.setState({ room: room as unknown as Room, connectedChannelId: "ch1" });
+  useVoiceStore.setState({ room: room as unknown as Room, connectedChannelId: "ch1", localIdentity: "me" });
   return room;
 }
 

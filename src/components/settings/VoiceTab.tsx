@@ -1,18 +1,30 @@
 import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useVoiceStore } from "@/stores/voice/index.js";
+import { isNativeVoice } from "@/stores/voice/native.js";
 import { IntroExitSoundsCard } from "./IntroExitSoundsCard.js";
+import { MicTestCard, NoiseModelRow, useNativeDevices } from "./NativeVoiceSettings.js";
 import { SettingsCard, SettingsRow, ToggleSwitch } from "./SettingsCard.js";
 
-function useMediaDevices() {
+interface DeviceOption {
+  id: string;
+  name: string;
+}
+
+/** The browser's media devices (web client). */
+function useMediaDevices(enabled: boolean) {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   useEffect(() => {
+    if (!enabled) return;
     const refresh = () => navigator.mediaDevices.enumerateDevices().then(setDevices).catch(() => {});
     refresh();
     navigator.mediaDevices.addEventListener("devicechange", refresh);
     return () => navigator.mediaDevices.removeEventListener("devicechange", refresh);
-  }, []);
-  return devices;
+  }, [enabled]);
+  const pick = (kind: MediaDeviceKind, fallback: string): DeviceOption[] => devices
+    .filter((d) => d.kind === kind)
+    .map((d) => ({ id: d.deviceId, name: d.label || `${fallback} ${d.deviceId.slice(0, 8)}` }));
+  return { inputs: pick("audioinput", "Microphone"), outputs: pick("audiooutput", "Speaker") };
 }
 
 function VolumeSlider({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
@@ -32,21 +44,20 @@ function VolumeSlider({ label, value, onChange }: { label: string; value: number
   );
 }
 
-function DeviceSelect({ label, fallbackName, devices, value, onChange }: {
+function DeviceSelect({ label, devices, value, onChange }: {
   label: string;
-  fallbackName: string;
-  devices: MediaDeviceInfo[];
+  devices: DeviceOption[];
   value: string;
   onChange: (deviceId: string) => void;
 }) {
+  // A saved device that is gone shows (and works) as the system default.
+  const known = devices.some((d) => d.id === value) ? value : "";
   return (
     <div className="voice-device-row">
       <label className="voice-device-label">{label}</label>
-      <select className="settings-select voice-device-select" value={value} onChange={(e) => onChange(e.target.value)}>
+      <select className="settings-select voice-device-select" value={known} onChange={(e) => onChange(e.target.value)}>
         <option value="">System Default</option>
-        {devices.map((d) => (
-          <option key={d.deviceId} value={d.deviceId}>{d.label || `${fallbackName} ${d.deviceId.slice(0, 8)}`}</option>
-        ))}
+        {devices.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
       </select>
     </div>
   );
@@ -56,7 +67,11 @@ export function VoiceTab() {
   const { audioSettings, updateAudioSetting } = useVoiceStore(useShallow((s) => ({
     audioSettings: s.audioSettings, updateAudioSetting: s.updateAudioSetting,
   })));
-  const devices = useMediaDevices();
+  // In the desktop app voice runs in the native engine, which has its own devices and models.
+  const native = isNativeVoice();
+  const browserDevices = useMediaDevices(!native);
+  const nativeDevices = useNativeDevices(native);
+  const devices = native ? nativeDevices : browserDevices;
 
   return (
     <>
@@ -68,39 +83,40 @@ export function VoiceTab() {
       <SettingsCard title="Devices">
         <DeviceSelect
           label="Input Device"
-          fallbackName="Microphone"
-          devices={devices.filter((d) => d.kind === "audioinput")}
+          devices={devices.inputs}
           value={audioSettings.audioInputDeviceId}
           onChange={(id) => updateAudioSetting("audioInputDeviceId", id)}
         />
         <DeviceSelect
           label="Output Device"
-          fallbackName="Speaker"
-          devices={devices.filter((d) => d.kind === "audiooutput")}
+          devices={devices.outputs}
           value={audioSettings.audioOutputDeviceId}
           onChange={(id) => updateAudioSetting("audioOutputDeviceId", id)}
         />
       </SettingsCard>
 
       <SettingsCard title="Audio Processing">
-        <div className="settings-row">
-          <div className="settings-row-info">
-            <span className="settings-row-label">Noise Suppression</span>
-            <span className="settings-row-desc">AI-based noise cancellation removes background noise in real time</span>
-            <img src="/krisp-logo.png" alt="Powered by Krisp" className="krisp-logo" />
-          </div>
-          <ToggleSwitch checked={!!audioSettings.noiseSuppression} onChange={(v) => updateAudioSetting("noiseSuppression", v)} />
-        </div>
+        {native ? (
+          <NoiseModelRow />
+        ) : (
+          <SettingsRow label="Noise Suppression" description="Your browser's noise suppression">
+            <ToggleSwitch checked={!!audioSettings.noiseSuppression} onChange={(v) => updateAudioSetting("noiseSuppression", v)} />
+          </SettingsRow>
+        )}
         <SettingsRow label="Echo Cancellation" description="Prevents echo when using speakers">
           <ToggleSwitch checked={audioSettings.echoCancellation} onChange={(v) => updateAudioSetting("echoCancellation", v)} />
         </SettingsRow>
         <SettingsRow label="Automatic Gain Control" description="Normalizes volume levels automatically">
           <ToggleSwitch checked={audioSettings.autoGainControl} onChange={(v) => updateAudioSetting("autoGainControl", v)} />
         </SettingsRow>
-        <SettingsRow label="Adaptive Bitrate" description="Adjusts quality based on network conditions">
-          <ToggleSwitch checked={audioSettings.adaptiveBitrate} onChange={(v) => updateAudioSetting("adaptiveBitrate", v)} />
-        </SettingsRow>
+        {!native && (
+          <SettingsRow label="Adaptive Bitrate" description="Adjusts quality based on network conditions">
+            <ToggleSwitch checked={audioSettings.adaptiveBitrate} onChange={(v) => updateAudioSetting("adaptiveBitrate", v)} />
+          </SettingsRow>
+        )}
       </SettingsCard>
+
+      {native && <MicTestCard />}
 
       <SettingsCard title="Voice Activity">
         <SettingsRow label="Voice Gating" description="Only transmit when speaking">

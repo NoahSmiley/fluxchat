@@ -3,7 +3,7 @@ import { toggleDeafen, toggleMute, setMuted } from "./controls.js";
 import { initVoiceEvents } from "./events.js";
 import { LOBBY_DEFAULT_VOLUME, rampLobbyMusic, stopLobbyMusic } from "./lobby.js";
 import { setScreenShareQuality, toggleScreenShare } from "./screen-share.js";
-import { activeSession, applyAudioSetting, joinVoiceChannel, leaveVoiceChannel } from "./session.js";
+import { activeSession, applyAudioSetting, chooseNoiseModel, joinVoiceChannel, leaveVoiceChannel } from "./session.js";
 import { loadAudioSettings, saveAudioSettings } from "./settings.js";
 import type { VoiceState } from "./types.js";
 
@@ -18,6 +18,7 @@ export const useVoiceStore = create<VoiceState>()((set, get, store) => ({
   room: null,
   screenRoom: null,
   connectedChannelId: null,
+  localIdentity: null,
   connecting: false,
   connectionError: null,
   isMuted: false,
@@ -47,7 +48,7 @@ export const useVoiceStore = create<VoiceState>()((set, get, store) => ({
 
   setParticipantVolume: (participantId, volume) => {
     set((s) => ({ participantVolumes: { ...s.participantVolumes, [participantId]: volume } }));
-    activeSession()?.remoteAudio.setParticipantVolume(participantId, volume);
+    activeSession()?.setParticipantVolume(participantId, volume);
   },
 
   updateAudioSetting: (key, value) => {
@@ -56,6 +57,8 @@ export const useVoiceStore = create<VoiceState>()((set, get, store) => ({
     saveAudioSettings(audioSettings);
     applyAudioSetting(store, key);
   },
+
+  setNoiseModel: (model) => chooseNoiseModel(store, model),
 
   applyBitrate: (bitrate) => activeSession()?.setChannelBitrate(bitrate),
 

@@ -44,10 +44,6 @@ vi.mock("@/stores/chat/store.js", () => ({
     }),
   },
 }));
-vi.mock("@livekit/krisp-noise-filter", () => ({
-  isKrispNoiseFilterSupported: () => true,
-  KrispNoiseFilter: () => ({ setEnabled: vi.fn(async () => true), isEnabled: () => true }),
-}));
 vi.mock("@ricky0123/vad-web", () => ({ MicVAD: { new: mocks.vadNew } }));
 
 import { useVoiceStore } from "@/stores/voice/index.js";

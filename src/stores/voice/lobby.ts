@@ -28,10 +28,10 @@ const lobbyGain = (store: VoiceStore) => {
  */
 export function updateLobbyMusic(store: VoiceStore) {
   if (localStorage.getItem("flux-lobby-music-enabled") === "false") return;
-  const { room, connectedChannelId, channelParticipants } = store.getState();
-  if (!room) return;
-  const announced = connectedChannelId ? (channelParticipants[connectedChannelId]?.length ?? 0) : 0;
-  const alone = room.remoteParticipants.size === 0 && announced <= 1;
+  const { connectedChannelId, channelParticipants, participants } = store.getState();
+  if (!connectedChannelId) return;
+  const announced = channelParticipants[connectedChannelId]?.length ?? 0;
+  const alone = participants.length <= 1 && announced <= 1;
   if (!alone) {
     clearWait();
     if (player) fadeOut(store);

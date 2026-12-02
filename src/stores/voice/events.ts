@@ -3,21 +3,22 @@ import { gateway } from "@/lib/ws.js";
 import { broadcastState, onCommand, isPopout } from "@/lib/broadcast.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { updateLobbyMusic } from "./lobby.js";
-import { displayName } from "./participants.js";
-import { reannounceVoiceState } from "./session.js";
+import { initNativeVoice, reannounceVoiceState } from "./session.js";
 import type { VoiceState, VoiceStore } from "./types.js";
 
 type VoiceStateEvent = Extract<WSServerEvent, { type: "voice_state" }>;
 
 function handleVoiceState(store: VoiceStore, { channelId, participants }: VoiceStateEvent) {
-  const { connectedChannelId, room } = store.getState();
+  const { connectedChannelId, localIdentity, participants: present } = store.getState();
   const connectedHere = connectedChannelId === channelId;
   let occupants = participants;
   if (connectedHere) {
-    const local = room?.localParticipant;
-    if (local && !occupants.some((p) => p.userId === local.identity)) {
+    if (localIdentity && !occupants.some((p) => p.userId === localIdentity)) {
       // The server lost track of us (e.g. it restarted): keep our tile and tell it again.
-      occupants = [...occupants, { userId: local.identity, username: displayName(local) }];
+      const username = present.find((p) => p.userId === localIdentity)?.username
+        ?? useAuthStore.getState().user?.username
+        ?? localIdentity.slice(0, 8);
+      occupants = [...occupants, { userId: localIdentity, username }];
       reannounceVoiceState();
     }
   } else {
@@ -47,6 +48,7 @@ export function initVoiceEvents(store: VoiceStore) {
   gateway.onConnect(reannounceVoiceState);
 
   if (isPopout()) return;
+  initNativeVoice(store);
   store.subscribe((state, prev) => {
     if (
       state.connectedChannelId !== prev.connectedChannelId ||

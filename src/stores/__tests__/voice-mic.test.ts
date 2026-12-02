@@ -11,16 +11,11 @@ interface VadOptions {
 }
 
 const mocks = vi.hoisted(() => ({
-  krispSupported: true,
   vadNew: vi.fn(),
 }));
 
 vi.mock("livekit-client", async () => (await import("./voice-fakes.js")).fakeLiveKitModule());
 vi.mock("@/lib/debug.js", () => ({ dbg: vi.fn() }));
-vi.mock("@livekit/krisp-noise-filter", () => ({
-  isKrispNoiseFilterSupported: () => mocks.krispSupported,
-  KrispNoiseFilter: () => ({ setEnabled: vi.fn(async () => true), isEnabled: () => true }),
-}));
 vi.mock("@ricky0123/vad-web", () => ({ MicVAD: { new: mocks.vadNew } }));
 
 import { MicChain, type MicSettings } from "@/stores/voice/mic.js";
@@ -52,7 +47,6 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 beforeEach(() => {
   vi.clearAllMocks();
   installMediaFakes();
-  mocks.krispSupported = true;
   vads = [];
   mocks.vadNew.mockImplementation(async (options: VadOptions) => {
     const vad = { options, destroy: vi.fn(async () => {}), setOptions: vi.fn() };
@@ -119,16 +113,15 @@ describe("voice gating", () => {
     expect(track.mediaStreamTrack.enabled).toBe(true);
   });
 
-  it("hands the raw track back when Krisp takes over", async () => {
+  it("keeps gating the new track after a capture restart", async () => {
     await createChain().start();
-    const raw = track.raw;
-    expect(raw.enabled).toBe(false);
+    const before = track.raw;
 
     await chain.setNoiseSuppression(true);
     await settle();
 
-    expect(track.raw.enabled).toBe(true);
-    expect(track.processed!.enabled).toBe(false);
+    expect(track.raw).not.toBe(before);
+    expect(track.raw.enabled).toBe(false);
     expect(lastVad().options).not.toBe(vads[0].options);
   });
 
@@ -154,43 +147,20 @@ describe("voice gating", () => {
 });
 
 describe("noise suppression", () => {
-  it("attaches Krisp on a capture that already has the browser's suppression off", async () => {
-    await createChain({ noiseSuppression: true, voiceGating: false }).start();
-
-    expect(track.setProcessor).toHaveBeenCalled();
+  it("is the browser's own, switched by restarting capture", async () => {
+    await createChain({ voiceGating: false }).start();
     expect(track.restartTrack).not.toHaveBeenCalled();
-  });
 
-  it("falls back to the browser's suppression when Krisp is unsupported", async () => {
-    mocks.krispSupported = false;
-    await createChain({ noiseSuppression: true, voiceGating: false }).start();
-
-    expect(track.captures).toEqual([expect.objectContaining({ noiseSuppression: true })]);
-  });
-
-  it("swaps between Krisp and the browser's suppression, never running both", async () => {
-    await createChain({ voiceGating: false }).start();
-
-    expect(await chain.setNoiseSuppression(true)).toBe(true);
+    await chain.setNoiseSuppression(true);
+    expect(lastCapture()).toMatchObject({ noiseSuppression: true });
+    await chain.setNoiseSuppression(false);
     expect(lastCapture()).toMatchObject({ noiseSuppression: false });
-    expect(track.getProcessor()).toBeDefined();
-
-    expect(await chain.setNoiseSuppression(false)).toBe(true);
-    expect(lastCapture()).toMatchObject({ noiseSuppression: true });
-    expect(track.getProcessor()).toBeUndefined();
-  });
-
-  it("reports failure when Krisp cannot be enabled", async () => {
-    await createChain({ voiceGating: false }).start();
-    mocks.krispSupported = false;
-
-    expect(await chain.setNoiseSuppression(true)).toBe(false);
-    expect(lastCapture()).toMatchObject({ noiseSuppression: true });
+    expect(track.setProcessor).not.toHaveBeenCalled();
   });
 });
 
 describe("capture changes", () => {
-  it("restart capture with the full constraint set and re-attach Krisp", async () => {
+  it("restart capture with the full constraint set", async () => {
     await createChain({ noiseSuppression: true, voiceGating: false }).start();
     await chain.setCapture({ audioInputDeviceId: "usb-mic", echoCancellation: false, autoGainControl: true });
 
@@ -198,11 +168,10 @@ describe("capture changes", () => {
       deviceId: "usb-mic",
       echoCancellation: false,
       autoGainControl: true,
-      noiseSuppression: false,
+      noiseSuppression: true,
       sampleRate: 48000,
       channelCount: 1,
     });
-    expect(track.setProcessor).toHaveBeenCalledTimes(2);
   });
 });
 
