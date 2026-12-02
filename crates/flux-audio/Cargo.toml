@@ -8,6 +8,9 @@ description = "Native voice processing engine for Flux: WebRTC APM (AEC3, AGC2, 
 [lib]
 name = "flux_audio"
 
+[[bin]]
+name = "flux-audio-bench"
+path = "src/bin/flux-audio-bench.rs"
 
 [features]
 default = ["webrtc-apm", "rnnoise", "deepfilter", "dpdfnet", "fastenhancer", "dnsmos"]
