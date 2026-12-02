@@ -1,5 +1,12 @@
 import { useShallow } from "zustand/react/shallow";
 import { useNotifStore, type GlobalNotifSetting } from "@/stores/notifications.js";
+import { SettingsCard } from "./SettingsCard.js";
+
+const OPTIONS: { value: GlobalNotifSetting; label: string; description: string }[] = [
+  { value: "all", label: "All Messages", description: "Get notified for every message in server channels" },
+  { value: "only_mentions", label: "Only @Mentions", description: "Only notify for @everyone, @here, or your @username" },
+  { value: "none", label: "Nothing", description: "Never notify for server channel messages" },
+];
 
 export function NotificationsTab() {
   const { defaultChannelSetting, setDefaultChannelSetting } = useNotifStore(useShallow((s) => ({
@@ -8,38 +15,30 @@ export function NotificationsTab() {
 
   return (
     <>
-      <div className="settings-card">
-        <h3 className="settings-card-title">Direct Messages</h3>
-        <p className="settings-card-desc">You'll always be notified for every direct message. Mute individual users to suppress their notifications.</p>
-      </div>
-
-      <div className="settings-card">
-        <h3 className="settings-card-title">Server Messages</h3>
-        <p className="settings-card-desc">Default notification behavior for server text channels. Individual channels and categories can override this.</p>
-        {(["all", "only_mentions", "none"] as GlobalNotifSetting[]).map((opt) => (
-          <label key={opt} className="settings-radio-row">
+      <SettingsCard
+        title="Direct Messages"
+        description="You'll always be notified for every direct message. Mute individual users to suppress their notifications."
+      />
+      <SettingsCard
+        title="Server Messages"
+        description="Default notification behavior for server text channels. Individual channels and categories can override this."
+      >
+        {OPTIONS.map((opt) => (
+          <label key={opt.value} className="settings-radio-row">
             <input
               type="radio"
               name="channel-notif"
-              checked={defaultChannelSetting === opt}
-              onChange={() => setDefaultChannelSetting(opt)}
+              checked={defaultChannelSetting === opt.value}
+              onChange={() => setDefaultChannelSetting(opt.value)}
               className="settings-radio"
             />
             <div className="settings-row-info">
-              <span className="settings-row-label">
-                {opt === "all" ? "All Messages" : opt === "only_mentions" ? "Only @Mentions" : "Nothing"}
-              </span>
-              <span className="settings-row-desc">
-                {opt === "all"
-                  ? "Get notified for every message in server channels"
-                  : opt === "only_mentions"
-                  ? "Only notify for @everyone, @here, or your @username"
-                  : "Never notify for server channel messages"}
-              </span>
+              <span className="settings-row-label">{opt.label}</span>
+              <span className="settings-row-desc">{opt.description}</span>
             </div>
           </label>
         ))}
-      </div>
+      </SettingsCard>
     </>
   );
 }

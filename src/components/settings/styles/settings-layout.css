@@ -151,6 +151,14 @@
 .settings-card-desc:last-child {
   margin-bottom: 0;
 }
+.settings-card-empty { opacity: 0.5; }
+.settings-card-intro { margin-bottom: 12px; }
+.settings-loading { color: var(--text-muted); padding: 16px; }
+
+.settings-row-form { gap: 8px; }
+.settings-row-form input { flex: 1; }
+.settings-row-error-text { color: var(--danger); }
+.krisp-logo { height: 12px; width: auto; align-self: flex-start; opacity: 0.5; margin-top: 4px; }
 
 /* ── Intro/Exit Sounds ── */
 .settings-sound-section {

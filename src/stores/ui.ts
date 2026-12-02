@@ -5,10 +5,10 @@ import type { ActiveTheme, CustomTheme } from "@/lib/themes.js";
 export type SidebarPosition = "left" | "top" | "right" | "bottom";
 export type AppBorderStyle = "none" | "chroma" | "pulse" | "wave" | "ember" | "frost" | "neon" | "galaxy";
 
+const DEFAULT_THEME: ActiveTheme = { type: "preset", id: "liminal" };
+
 interface UIState {
   settingsOpen: boolean;
-  settingsTab: string | null;
-
   sidebarPosition: SidebarPosition;
   appBorderStyle: AppBorderStyle;
   highlightOwnMessages: boolean;
@@ -17,10 +17,9 @@ interface UIState {
   betaUpdates: boolean;
   activeTheme: ActiveTheme;
   customThemes: CustomTheme[];
-  openSettings: () => void;
-  openSettingsTab: (tab: string) => void;
-  closeSettings: () => void;
 
+  openSettings: () => void;
+  closeSettings: () => void;
   setSidebarPosition: (pos: SidebarPosition) => void;
   setAppBorderStyle: (style: AppBorderStyle) => void;
   setHighlightOwnMessages: (val: boolean) => void;
@@ -35,60 +34,47 @@ interface UIState {
 
 export const useUIStore = create<UIState>()(
   persist(
-    (set, get) => ({
+    (set) => ({
       settingsOpen: false,
-      settingsTab: null,
-
       sidebarPosition: "left",
       appBorderStyle: "none",
       highlightOwnMessages: true,
       spellcheck: true,
       showSendButton: true,
       betaUpdates: false,
-      activeTheme: { type: "preset", id: "liminal" } as ActiveTheme,
-      customThemes: [] as CustomTheme[],
-      openSettings: () => set({ settingsOpen: true, settingsTab: null }),
-      openSettingsTab: (tab) => set({ settingsOpen: true, settingsTab: tab }),
-      closeSettings: () => set({ settingsOpen: false, settingsTab: null }),
+      activeTheme: DEFAULT_THEME,
+      customThemes: [],
 
-      setSidebarPosition: (pos) => set({ sidebarPosition: pos }),
-      setAppBorderStyle: (style) => set({ appBorderStyle: style }),
-      setHighlightOwnMessages: (val) => set({ highlightOwnMessages: val }),
-      setSpellcheck: (val) => set({ spellcheck: val }),
-      setShowSendButton: (val) => set({ showSendButton: val }),
-      setBetaUpdates: (val) => set({ betaUpdates: val }),
-      setActiveTheme: (theme) => set({ activeTheme: theme }),
-      addCustomTheme: (theme) =>
-        set((s) => ({ customThemes: [...s.customThemes, theme] })),
+      openSettings: () => set({ settingsOpen: true }),
+      closeSettings: () => set({ settingsOpen: false }),
+      setSidebarPosition: (sidebarPosition) => set({ sidebarPosition }),
+      setAppBorderStyle: (appBorderStyle) => set({ appBorderStyle }),
+      setHighlightOwnMessages: (highlightOwnMessages) => set({ highlightOwnMessages }),
+      setSpellcheck: (spellcheck) => set({ spellcheck }),
+      setShowSendButton: (showSendButton) => set({ showSendButton }),
+      setBetaUpdates: (betaUpdates) => set({ betaUpdates }),
+      setActiveTheme: (activeTheme) => set({ activeTheme }),
+      addCustomTheme: (theme) => set((s) => ({ customThemes: [...s.customThemes, theme] })),
       updateCustomTheme: (id, updates) =>
+        set((s) => ({ customThemes: s.customThemes.map((t) => (t.id === id ? { ...t, ...updates } : t)) })),
+      deleteCustomTheme: (id) =>
         set((s) => ({
-          customThemes: s.customThemes.map((t) =>
-            t.id === id ? { ...t, ...updates } : t,
-          ),
+          customThemes: s.customThemes.filter((t) => t.id !== id),
+          ...(s.activeTheme.type === "custom" && s.activeTheme.id === id && { activeTheme: DEFAULT_THEME }),
         })),
-      deleteCustomTheme: (id) => {
-        const { activeTheme, customThemes } = get();
-        const next: Partial<UIState> = {
-          customThemes: customThemes.filter((t) => t.id !== id),
-        };
-        if (activeTheme.type === "custom" && activeTheme.id === id) {
-          next.activeTheme = { type: "preset", id: "liminal" };
-        }
-        set(next);
-      },
     }),
     {
       name: "flux-ui",
-      partialize: (state) => ({
-        sidebarPosition: state.sidebarPosition,
-        appBorderStyle: state.appBorderStyle,
-        highlightOwnMessages: state.highlightOwnMessages,
-        spellcheck: state.spellcheck,
-        showSendButton: state.showSendButton,
-        betaUpdates: state.betaUpdates,
-        activeTheme: state.activeTheme,
-        customThemes: state.customThemes,
+      partialize: (s) => ({
+        sidebarPosition: s.sidebarPosition,
+        appBorderStyle: s.appBorderStyle,
+        highlightOwnMessages: s.highlightOwnMessages,
+        spellcheck: s.spellcheck,
+        showSendButton: s.showSendButton,
+        betaUpdates: s.betaUpdates,
+        activeTheme: s.activeTheme,
+        customThemes: s.customThemes,
       }),
-    }
-  )
+    },
+  ),
 );

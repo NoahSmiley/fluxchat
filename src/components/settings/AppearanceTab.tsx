@@ -1,8 +1,7 @@
-import { useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useUIStore, type SidebarPosition, type AppBorderStyle } from "@/stores/ui.js";
-import { ToggleSwitch } from "@/components/SettingsModal.js";
-import { PRESET_THEMES, LIMINAL_THEME, THEME_COLOR_LABELS, type CustomTheme, type ThemeColors, type ActiveTheme } from "@/lib/themes.js";
+import { PRESET_THEMES, LIMINAL_THEME, THEME_COLOR_LABELS, type ActiveTheme, type ThemeColors } from "@/lib/themes.js";
+import { SettingsCard, SettingsRow, ToggleSwitch } from "./SettingsCard.js";
 
 const SIDEBAR_POSITIONS: { value: SidebarPosition; label: string }[] = [
   { value: "left", label: "Left" },
@@ -22,106 +21,61 @@ const APP_BORDER_STYLES: { value: AppBorderStyle; label: string }[] = [
   { value: "galaxy", label: "Galaxy" },
 ];
 
-// Keys to show in the custom theme editor (skip rgba modifier values)
-const EDITABLE_COLOR_KEYS = Object.keys(THEME_COLOR_LABELS).filter(
-  (k) => k !== "--bg-modifier-hover" && k !== "--bg-modifier-active",
-) as (keyof ThemeColors)[];
-
 const RADIUS_KEYS: (keyof ThemeColors)[] = ["--radius", "--radius-lg"];
-const COLOR_KEYS = EDITABLE_COLOR_KEYS.filter((k) => !RADIUS_KEYS.includes(k));
+const COLOR_KEYS = (Object.keys(THEME_COLOR_LABELS) as (keyof ThemeColors)[]).filter((k) => !RADIUS_KEYS.includes(k));
 
-function isThemeActive(active: ActiveTheme, type: string, id: string): boolean {
-  return active.type === type && active.id === id;
+function ThemeOption({ name, colors, active, onClick }: { name: string; colors: ThemeColors; active: boolean; onClick: () => void }) {
+  return (
+    <button className={`ring-style-option ${active ? "active" : ""}`} onClick={onClick}>
+      <div className="theme-swatch" style={{ background: colors["--bg-primary"] }}>
+        <div className="theme-swatch-accent" style={{ background: colors["--accent"] }} />
+      </div>
+      <span className="ring-style-label">{name}</span>
+    </button>
+  );
 }
 
 function ThemePicker() {
-  const { activeTheme, setActiveTheme, customThemes, addCustomTheme } = useUIStore(
-    useShallow((s) => ({
-      activeTheme: s.activeTheme,
-      setActiveTheme: s.setActiveTheme,
-      customThemes: s.customThemes,
-      addCustomTheme: s.addCustomTheme,
-    })),
-  );
+  const { activeTheme, setActiveTheme, customThemes, addCustomTheme } = useUIStore(useShallow((s) => ({
+    activeTheme: s.activeTheme, setActiveTheme: s.setActiveTheme, customThemes: s.customThemes, addCustomTheme: s.addCustomTheme,
+  })));
+  const isActive = (theme: ActiveTheme) => activeTheme.type === theme.type && activeTheme.id === theme.id;
 
-  const handleCreate = () => {
+  function createTheme() {
     const id = `custom-${Date.now()}`;
-    const theme: CustomTheme = {
-      type: "custom",
-      id,
-      name: "Custom",
-      colors: { ...LIMINAL_THEME.colors },
-    };
-    addCustomTheme(theme);
+    addCustomTheme({ type: "custom", id, name: "Custom", colors: { ...LIMINAL_THEME.colors } });
     setActiveTheme({ type: "custom", id });
-  };
+  }
 
   return (
-    <div className="settings-card">
-      <h3 className="settings-card-title">Theme</h3>
-      <p className="settings-card-desc">Choose a visual theme or create your own.</p>
+    <SettingsCard title="Theme" description="Choose a visual theme or create your own.">
       <div className="ring-style-picker">
         {PRESET_THEMES.map((t) => (
-          <button
-            key={t.id}
-            className={`ring-style-option ${isThemeActive(activeTheme, "preset", t.id) ? "active" : ""}`}
-            onClick={() => setActiveTheme({ type: "preset", id: t.id })}
-          >
-            <div
-              className="theme-swatch"
-              style={{ background: t.colors["--bg-primary"] }}
-            >
-              <div
-                className="theme-swatch-accent"
-                style={{ background: t.colors["--accent"] }}
-              />
-            </div>
-            <span className="ring-style-label">{t.name}</span>
-          </button>
+          <ThemeOption key={t.id} name={t.name} colors={t.colors} active={isActive(t)} onClick={() => setActiveTheme({ type: "preset", id: t.id })} />
         ))}
         {customThemes.map((t) => (
-          <button
-            key={t.id}
-            className={`ring-style-option ${isThemeActive(activeTheme, "custom", t.id) ? "active" : ""}`}
-            onClick={() => setActiveTheme({ type: "custom", id: t.id })}
-          >
-            <div
-              className="theme-swatch"
-              style={{ background: t.colors["--bg-primary"] }}
-            >
-              <div
-                className="theme-swatch-accent"
-                style={{ background: t.colors["--accent"] }}
-              />
-            </div>
-            <span className="ring-style-label">{t.name}</span>
-          </button>
+          <ThemeOption key={t.id} name={t.name} colors={t.colors} active={isActive(t)} onClick={() => setActiveTheme({ type: "custom", id: t.id })} />
         ))}
-        <button className="ring-style-option" onClick={handleCreate}>
+        <button className="ring-style-option" onClick={createTheme}>
           <div className="theme-swatch theme-swatch-add">+</div>
           <span className="ring-style-label">Create</span>
         </button>
       </div>
       {activeTheme.type === "custom" && <CustomThemeEditor themeId={activeTheme.id} />}
-    </div>
+    </SettingsCard>
   );
 }
 
 function CustomThemeEditor({ themeId }: { themeId: string }) {
-  const { customThemes, updateCustomTheme, deleteCustomTheme } = useUIStore(
-    useShallow((s) => ({
-      customThemes: s.customThemes,
-      updateCustomTheme: s.updateCustomTheme,
-      deleteCustomTheme: s.deleteCustomTheme,
-    })),
-  );
-
-  const theme = customThemes.find((t) => t.id === themeId);
+  const { theme, updateCustomTheme, deleteCustomTheme } = useUIStore(useShallow((s) => ({
+    theme: s.customThemes.find((t) => t.id === themeId),
+    updateCustomTheme: s.updateCustomTheme,
+    deleteCustomTheme: s.deleteCustomTheme,
+  })));
   if (!theme) return null;
 
-  const setColor = (key: keyof ThemeColors, value: string) => {
+  const setValue = (key: keyof ThemeColors, value: string) =>
     updateCustomTheme(themeId, { colors: { ...theme.colors, [key]: value } });
-  };
 
   return (
     <div className="custom-theme-editor">
@@ -137,40 +91,26 @@ function CustomThemeEditor({ themeId }: { themeId: string }) {
       <div className="custom-theme-colors-grid">
         {COLOR_KEYS.map((key) => (
           <label key={key} className="custom-theme-color-row">
-            <span className="custom-theme-color-label">
-              {THEME_COLOR_LABELS[key]}
-            </span>
-            <input
-              type="color"
-              className="custom-theme-color-input"
-              value={theme.colors[key]}
-              onChange={(e) => setColor(key, e.target.value)}
-            />
+            <span className="custom-theme-color-label">{THEME_COLOR_LABELS[key]}</span>
+            <input type="color" className="custom-theme-color-input" value={theme.colors[key]} onChange={(e) => setValue(key, e.target.value)} />
           </label>
         ))}
       </div>
       <div className="custom-theme-radius-row">
         {RADIUS_KEYS.map((key) => (
           <label key={key} className="custom-theme-color-row">
-            <span className="custom-theme-color-label">
-              {THEME_COLOR_LABELS[key]}
-            </span>
+            <span className="custom-theme-color-label">{THEME_COLOR_LABELS[key]}</span>
             <input
               type="text"
               className="custom-theme-radius-input"
               value={theme.colors[key]}
-              onChange={(e) => setColor(key, e.target.value)}
+              onChange={(e) => setValue(key, e.target.value)}
               placeholder="12px"
             />
           </label>
         ))}
       </div>
-      <button
-        className="custom-theme-delete"
-        onClick={() => deleteCustomTheme(themeId)}
-      >
-        Delete Theme
-      </button>
+      <button className="custom-theme-delete" onClick={() => deleteCustomTheme(themeId)}>Delete Theme</button>
     </div>
   );
 }
@@ -186,9 +126,7 @@ export function AppearanceTab() {
     <>
       <ThemePicker />
 
-      <div className="settings-card">
-        <h3 className="settings-card-title">Sidebar Position</h3>
-        <p className="settings-card-desc">Move the avatar sidebar to any edge of the window.</p>
+      <SettingsCard title="Sidebar Position" description="Move the avatar sidebar to any edge of the window.">
         <div className="ring-style-picker">
           {SIDEBAR_POSITIONS.map((sp) => (
             <button
@@ -203,22 +141,15 @@ export function AppearanceTab() {
             </button>
           ))}
         </div>
-      </div>
+      </SettingsCard>
 
-      <div className="settings-card">
-        <h3 className="settings-card-title">Messages</h3>
-        <div className="settings-row">
-          <div className="settings-row-info">
-            <span className="settings-row-label">Highlight your messages</span>
-            <span className="settings-row-desc">Show a subtle background on messages you sent.</span>
-          </div>
+      <SettingsCard title="Messages">
+        <SettingsRow label="Highlight your messages" description="Show a subtle background on messages you sent.">
           <ToggleSwitch checked={highlightOwnMessages} onChange={setHighlightOwnMessages} />
-        </div>
-      </div>
+        </SettingsRow>
+      </SettingsCard>
 
-      <div className="settings-card">
-        <h3 className="settings-card-title">App Border</h3>
-        <p className="settings-card-desc">Add an animated ring border around the app window.</p>
+      <SettingsCard title="App Border" description="Add an animated ring border around the app window.">
         <div className="ring-style-picker">
           {APP_BORDER_STYLES.map((bs) => (
             <button
@@ -231,7 +162,7 @@ export function AppearanceTab() {
             </button>
           ))}
         </div>
-      </div>
+      </SettingsCard>
     </>
   );
 }
