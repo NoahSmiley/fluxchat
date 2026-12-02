@@ -1,161 +1,103 @@
 import { useEffect, useRef, useState } from "react";
-import { Room, RoomEvent, Track, VideoQuality, type RemoteTrackPublication } from "livekit-client";
-import { onStateUpdate, sendCommand, type VoiceStateMessage } from "@/lib/broadcast.js";
+import { Room, RoomEvent, Track, type RemoteTrack, type RemoteTrackPublication } from "livekit-client";
+import { onStateUpdate, sendCommand } from "@/lib/broadcast.js";
 import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
+import { requestStreamQuality } from "@/components/voice/useScreenShareVideo.js";
 
-function applyMaxQuality(pub: RemoteTrackPublication) {
-  // Request 1080p — matches the max resolution we actually publish
-  pub.setVideoDimensions({ width: 1920, height: 1080 });
-  pub.setVideoQuality(VideoQuality.HIGH);
+const CLOSE_AFTER_END_MS = 2000;
+
+function closeWindow() {
+  import("@tauri-apps/api/window").then((m) => m.getCurrentWindow().close()).catch(() => {});
 }
 
+/**
+ * Pop-out window for the main window's pinned screen share. It joins the room on its own
+ * connection as a viewer, since joining as the user would kick the main window out.
+ */
 export function PopoutScreenShareView() {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const roomRef = useRef<Room | null>(null);
-  const pubRef = useRef<RemoteTrackPublication | null>(null);
   const [status, setStatus] = useState("Waiting for screen share...");
   const [sharerName, setSharerName] = useState<string | null>(null);
 
   useEffect(() => {
-    let currentChannelId: string | null = null;
-    let currentSharerPid: string | null = null;
+    let room: Room | null = null;
+    let watching: { channelId: string; sharerId: string } | null = null;
     let connecting = false;
-    let hasConnected = false;
+    let hasWatched = false;
     let closeTimer: ReturnType<typeof setTimeout> | null = null;
 
-    // Request initial state from main window
-    sendCommand({ type: "request-state" });
+    const show = (track: RemoteTrack, publication: RemoteTrackPublication) => {
+      if (!videoRef.current) return;
+      track.attach(videoRef.current);
+      requestAnimationFrame(() => requestStreamQuality(publication, "full"));
+      setStatus("Watching");
+    };
 
-    const cleanup = onStateUpdate(async (msg) => {
-      if (msg.type !== "voice-state") return;
-      const voiceMsg = msg as VoiceStateMessage;
+    const disconnect = () => {
+      room?.disconnect();
+      room = null;
+    };
 
-      // If no screen share info, handle gracefully
-      if (!voiceMsg.connectedChannelId || !voiceMsg.screenSharerParticipantId) {
-        if (roomRef.current) {
-          roomRef.current.disconnect();
-          roomRef.current = null;
-        }
-        pubRef.current = null;
-        currentChannelId = null;
-        currentSharerPid = null;
-
-        // Only auto-close if we previously had a connection (stream genuinely ended)
-        // Use a debounce to handle transient state updates
-        if (hasConnected && !closeTimer) {
-          setStatus("Screen share ended");
-          closeTimer = setTimeout(() => {
-            import("@tauri-apps/api/window").then((m) => m.getCurrentWindow().close()).catch(() => {});
-          }, 2000);
-        }
-        return;
-      }
-
-      // Valid state received — cancel any pending close
-      if (closeTimer) {
-        clearTimeout(closeTimer);
-        closeTimer = null;
-      }
-
-      setSharerName(voiceMsg.screenSharerUsername);
-
-      // If already connected to same channel+sharer, skip
-      if (
-        currentChannelId === voiceMsg.connectedChannelId &&
-        currentSharerPid === voiceMsg.screenSharerParticipantId
-      ) {
-        return;
-      }
-
-      // Prevent concurrent connection attempts
-      if (connecting) return;
+    async function watch(channelId: string, sharerId: string) {
       connecting = true;
-
-      currentChannelId = voiceMsg.connectedChannelId;
-      currentSharerPid = voiceMsg.screenSharerParticipantId;
-
-      // Disconnect existing room
-      if (roomRef.current) {
-        roomRef.current.disconnect();
-        roomRef.current = null;
-      }
-      pubRef.current = null;
-
+      watching = { channelId, sharerId };
+      disconnect();
       setStatus("Connecting...");
-
       try {
-        // Fetch a fresh token directly from the API
-        // In hybrid mode, use screenToken/screenUrl (self-hosted) for video
-        const { token, url, screenToken, screenUrl } = await api.getVoiceToken(voiceMsg.connectedChannelId);
-        const connectUrl = screenUrl ?? url;
-        const connectToken = screenToken ?? token;
-
-        const room = new Room({
-          adaptiveStream: false,
-        });
-        roomRef.current = room;
-
-        room.on(RoomEvent.TrackSubscribed, (track, publication) => {
-          if (track.source === Track.Source.ScreenShare && track.kind === Track.Kind.Video && videoRef.current) {
-            track.attach(videoRef.current);
-            const remotePub = publication as RemoteTrackPublication;
-            requestAnimationFrame(() => {
-              applyMaxQuality(remotePub);
-            });
-            pubRef.current = remotePub;
-            setStatus("Watching");
-          }
-        });
-
-        room.on(RoomEvent.TrackUnsubscribed, (track) => {
-          if (track.source === Track.Source.ScreenShare && videoRef.current) {
+        const { token, url, screenToken, screenUrl } = await api.getVoiceToken(channelId, { viewer: true });
+        const next = new Room({ adaptiveStream: false });
+        room = next;
+        next
+          .on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
+            if (participant.identity === sharerId && track.source === Track.Source.ScreenShare) show(track, publication);
+          })
+          .on(RoomEvent.TrackUnsubscribed, (track) => {
+            if (track.source !== Track.Source.ScreenShare || !videoRef.current) return;
             track.detach(videoRef.current);
-            pubRef.current = null;
             setStatus("Screen share ended");
-          }
-        });
-
-        room.on(RoomEvent.Disconnected, () => {
-          pubRef.current = null;
-          setStatus("Disconnected");
-        });
-
-        await room.connect(connectUrl, connectToken);
-        hasConnected = true;
-
-        // Check if sharer is already publishing
-        for (const participant of room.remoteParticipants.values()) {
-          if (participant.identity === voiceMsg.screenSharerParticipantId) {
-            for (const pub of participant.videoTrackPublications.values()) {
-              if (pub.source === Track.Source.ScreenShare && pub.track && videoRef.current) {
-                pub.track.attach(videoRef.current);
-                const remotePub = pub as RemoteTrackPublication;
-                requestAnimationFrame(() => {
-                  applyMaxQuality(remotePub);
-                });
-                pubRef.current = remotePub;
-                setStatus("Watching");
-              }
-            }
-          }
-        }
+          })
+          .on(RoomEvent.Disconnected, () => setStatus("Disconnected"));
+        // Hybrid deployments carry screen share on the self-hosted room.
+        await next.connect(screenUrl ?? url, screenToken ?? token);
+        hasWatched = true;
+        const publication = next.remoteParticipants.get(sharerId)?.getTrackPublication(Track.Source.ScreenShare);
+        if (publication?.track) show(publication.track, publication);
       } catch (err) {
         setStatus("Connection failed");
-        dbg("voice", "Popout screen share connection failed:", err);
+        dbg("voice", "Popout screen share connection failed", err);
       } finally {
         connecting = false;
       }
+    }
+
+    const stopListening = onStateUpdate((message) => {
+      if (message.type !== "voice-state") return;
+      const { connectedChannelId: channelId, screenSharerParticipantId: sharerId, screenSharerUsername } = message;
+
+      if (!channelId || !sharerId) {
+        disconnect();
+        watching = null;
+        // Close once a stream we showed has ended, not while the main window is still starting up.
+        if (hasWatched && !closeTimer) {
+          setStatus("Screen share ended");
+          closeTimer = setTimeout(closeWindow, CLOSE_AFTER_END_MS);
+        }
+        return;
+      }
+
+      if (closeTimer) clearTimeout(closeTimer);
+      closeTimer = null;
+      setSharerName(screenSharerUsername);
+      if (connecting || (watching?.channelId === channelId && watching.sharerId === sharerId)) return;
+      void watch(channelId, sharerId);
     });
+    sendCommand({ type: "request-state" });
 
     return () => {
-      cleanup();
+      stopListening();
       if (closeTimer) clearTimeout(closeTimer);
-      if (roomRef.current) {
-        roomRef.current.disconnect();
-        roomRef.current = null;
-      }
-      pubRef.current = null;
+      disconnect();
     };
   }, []);
 

@@ -285,6 +285,7 @@ export class FakeRemoteParticipant {
   audioLevel = 0;
   isMicrophoneEnabled = true;
   metadata: string | undefined = undefined;
+  permissions: { canPublish: boolean } | undefined = undefined;
   name: string | undefined;
   readonly videoTrackPublications = new Map<string, { source: string }>();
   constructor(public identity: string, name?: string) {

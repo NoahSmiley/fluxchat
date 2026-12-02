@@ -84,6 +84,16 @@ describe("participants", () => {
   });
 });
 
+describe("participants from a pop-out viewer", () => {
+  it("are left out", () => {
+    const room = connectedRoom();
+    room.addRemote("me-viewer").permissions = { canPublish: false };
+    syncParticipants(useVoiceStore);
+
+    expect(useVoiceStore.getState().participants.map((p) => p.userId)).toEqual(["me"]);
+  });
+});
+
 describe("screen sharers", () => {
   function share(room: FakeRoom, identity: string) {
     const participant = room.remoteParticipants.get(identity) ?? room.addRemote(identity);

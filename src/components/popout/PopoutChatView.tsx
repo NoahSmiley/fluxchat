@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, type FormEvent, type ReactNode } from "react";
 import type { Message } from "@/types/shared.js";
-import { onStateUpdate, sendCommand, type ChatStateMessage, type StateMessage } from "@/lib/broadcast.js";
+import { onStateUpdate, sendCommand } from "@/lib/broadcast.js";
 
 const URL_REGEX = /https?:\/\/[^\s<]+/g;
 
@@ -27,16 +27,13 @@ export function PopoutChatView() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const handleState = (msg: StateMessage) => {
-      if (msg.type === "chat-state") {
-        const chatMsg = msg as ChatStateMessage;
-        setMessages(chatMsg.messages);
-        setChannelName(chatMsg.channelName);
-      }
-    };
-    const cleanup = onStateUpdate(handleState);
+    const stopListening = onStateUpdate((message) => {
+      if (message.type !== "chat-state") return;
+      setMessages(message.messages);
+      setChannelName(message.channelName);
+    });
     sendCommand({ type: "request-state" });
-    return cleanup;
+    return stopListening;
   }, []);
 
   useEffect(() => {
@@ -49,7 +46,6 @@ export function PopoutChatView() {
     sendCommand({ type: "send-message", content: input });
     setInput("");
   }
-
 
   return (
     <div className="popout-chat">

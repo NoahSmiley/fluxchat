@@ -9,9 +9,10 @@ export interface VoiceTokenResponse {
   screenUrl: string | null;
 }
 
-export async function getVoiceToken(channelId: string) {
+/** `viewer` tokens join as a separate, subscribe-only identity (used by pop-out windows). */
+export async function getVoiceToken(channelId: string, { viewer = false } = {}) {
   return request<VoiceTokenResponse>("/voice/token", {
     method: "POST",
-    body: JSON.stringify({ channelId }),
+    body: JSON.stringify({ channelId, ...(viewer && { viewer: true }) }),
   });
 }

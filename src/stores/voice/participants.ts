@@ -30,6 +30,8 @@ export function syncParticipants(store: VoiceStore) {
     { userId: local.identity, username: displayName(local), isMuted, isDeafened: localDeafened },
   ];
   for (const participant of room.remoteParticipants.values()) {
+    // Subscribe-only identities are pop-out windows watching a stream, not people in the channel.
+    if (participant.permissions?.canPublish === false) continue;
     users.push({
       userId: participant.identity,
       username: displayName(participant),
