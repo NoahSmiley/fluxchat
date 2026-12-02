@@ -1,125 +1,97 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
+import { isTauri } from "@/lib/tauri.js";
 
-const IDLE_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
+const IDLE_AFTER_MS = 10 * 60 * 1000;
 const POLL_INTERVAL_MS = 30 * 1000;
+/** The desktop app's IPC isn't dependable in the first seconds after launch. */
 const IPC_READY_DELAY_MS = 5_000;
+const ACTIVITY_EVENTS = ["mousemove", "keydown", "mousedown", "touchstart", "scroll"] as const;
 
-// Module-level flag — set on beforeunload so in-flight invoke() calls bail out.
-// This prevents the uncatchable ipc:// fetch error during page refresh.
+// An invoke() still in flight while the page reloads throws an uncatchable ipc://
+// fetch error, so polling stops as soon as the page starts unloading.
 let unloading = false;
-if (typeof window !== "undefined") {
-  window.addEventListener("beforeunload", () => { unloading = true; });
-}
+window.addEventListener("beforeunload", () => { unloading = true; });
 
-function getMyStatus() {
+const myStatus = () => {
   const userId = useAuthStore.getState().user?.id;
-  if (!userId) return undefined;
-  return useChatStore.getState().userStatuses[userId];
+  return userId ? useChatStore.getState().userStatuses[userId] : undefined;
+};
+
+/** Desktop: the OS's idle time, so activity in other apps counts. */
+function watchSystemIdle(onIdleTime: (ms: number) => void) {
+  let cancelled = false;
+  let interval: ReturnType<typeof setInterval> | undefined;
+
+  async function check() {
+    if (cancelled || unloading) return;
+    const { invoke } = await import("@tauri-apps/api/core");
+    if (cancelled || unloading) return;
+    const idleMs = await invoke<number>("get_system_idle_ms").catch(() => null);
+    if (idleMs !== null && !cancelled && !unloading) onIdleTime(idleMs);
+  }
+
+  const startup = setTimeout(() => {
+    if (cancelled || unloading) return;
+    check();
+    interval = setInterval(check, POLL_INTERVAL_MS);
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+  }, IPC_READY_DELAY_MS);
+
+  return () => {
+    cancelled = true;
+    clearTimeout(startup);
+    clearInterval(interval);
+    window.removeEventListener("focus", check);
+    document.removeEventListener("visibilitychange", check);
+  };
 }
 
+/** Browser: input inside the page is all we can see. */
+function watchPageActivity(onIdleTime: (ms: number) => void) {
+  let lastActivity = Date.now();
+  const onActivity = () => {
+    lastActivity = Date.now();
+    onIdleTime(0);
+  };
+  const onVisibilityChange = () => {
+    if (document.visibilityState === "visible") onActivity();
+  };
+
+  for (const type of ACTIVITY_EVENTS) document.addEventListener(type, onActivity, { passive: true });
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  const interval = setInterval(() => onIdleTime(Date.now() - lastActivity), POLL_INTERVAL_MS);
+
+  return () => {
+    for (const type of ACTIVITY_EVENTS) document.removeEventListener(type, onActivity);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+    clearInterval(interval);
+  };
+}
+
+/**
+ * Sets you idle after ten minutes without input or speaking in voice, and back to
+ * online once you're active again, unless you picked the idle status yourself.
+ */
 export function useIdleDetection() {
-  const isAutoIdleRef = useRef(false);
-
-  // Tauri desktop: uses native system idle time via IPC
   useEffect(() => {
-    if (!(window as any).__TAURI_INTERNALS__) return;
+    let autoIdle = false;
 
-    let cancelled = false;
-    let interval: ReturnType<typeof setInterval> | null = null;
-
-    async function checkIdle() {
-      if (cancelled || unloading) return;
-
-      const { invoke } = await import("@tauri-apps/api/core");
-
-      if (cancelled || unloading) return;
-
-      let idleMs: number;
-      try {
-        idleMs = await invoke<number>("get_system_idle_ms");
-      } catch {
-        return;
-      }
-
-      if (cancelled || unloading) return;
-
+    function onIdleTime(inputIdleMs: number) {
       const { lastSpokeAt } = useVoiceStore.getState();
-      const voiceIdleMs = lastSpokeAt > 0 ? Date.now() - lastSpokeAt : Infinity;
-      const effectiveIdleMs = Math.min(idleMs, voiceIdleMs);
-
-      const currentStatus = getMyStatus();
-
-      if (effectiveIdleMs >= IDLE_TIMEOUT_MS && currentStatus === "online") {
-        isAutoIdleRef.current = true;
+      const idleMs = Math.min(inputIdleMs, lastSpokeAt > 0 ? Date.now() - lastSpokeAt : Infinity);
+      if (idleMs >= IDLE_AFTER_MS && myStatus() === "online") {
+        autoIdle = true;
         useChatStore.getState().setMyStatus("idle");
-      } else if (effectiveIdleMs < IDLE_TIMEOUT_MS && isAutoIdleRef.current) {
-        isAutoIdleRef.current = false;
+      } else if (idleMs < IDLE_AFTER_MS && autoIdle) {
+        autoIdle = false;
         useChatStore.getState().setMyStatus("online");
       }
     }
 
-    const startupTimer = setTimeout(() => {
-      if (cancelled || unloading) return;
-      checkIdle();
-      interval = setInterval(checkIdle, POLL_INTERVAL_MS);
-      window.addEventListener("focus", checkIdle);
-      document.addEventListener("visibilitychange", checkIdle);
-    }, IPC_READY_DELAY_MS);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(startupTimer);
-      if (interval) clearInterval(interval);
-      window.removeEventListener("focus", checkIdle);
-      document.removeEventListener("visibilitychange", checkIdle);
-    };
-  }, []);
-
-  // Browser fallback: track last user interaction via DOM events
-  useEffect(() => {
-    if ((window as any).__TAURI_INTERNALS__) return;
-
-    let lastActivity = Date.now();
-    let interval: ReturnType<typeof setInterval> | null = null;
-
-    function onActivity() {
-      lastActivity = Date.now();
-      // If we auto-set idle, immediately restore to online on any interaction
-      if (isAutoIdleRef.current) {
-        isAutoIdleRef.current = false;
-        useChatStore.getState().setMyStatus("online");
-      }
-    }
-
-    function checkIdle() {
-      const idleMs = Date.now() - lastActivity;
-
-      const { lastSpokeAt } = useVoiceStore.getState();
-      const voiceIdleMs = lastSpokeAt > 0 ? Date.now() - lastSpokeAt : Infinity;
-      const effectiveIdleMs = Math.min(idleMs, voiceIdleMs);
-
-      const currentStatus = getMyStatus();
-
-      if (effectiveIdleMs >= IDLE_TIMEOUT_MS && currentStatus === "online") {
-        isAutoIdleRef.current = true;
-        useChatStore.getState().setMyStatus("idle");
-      }
-    }
-
-    const events = ["mousemove", "keydown", "mousedown", "touchstart", "scroll"] as const;
-    events.forEach((e) => document.addEventListener(e, onActivity, { passive: true }));
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") onActivity();
-    });
-
-    interval = setInterval(checkIdle, POLL_INTERVAL_MS);
-
-    return () => {
-      events.forEach((e) => document.removeEventListener(e, onActivity));
-      if (interval) clearInterval(interval);
-    };
+    return isTauri ? watchSystemIdle(onIdleTime) : watchPageActivity(onIdleTime);
   }, []);
 }
