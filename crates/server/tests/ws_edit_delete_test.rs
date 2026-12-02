@@ -6,8 +6,7 @@ use serde_json::json;
 #[tokio::test]
 async fn edit_message_broadcasts_update() {
     let (base, pool) = start_server().await;
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let channel_id = common::create_text_channel(&pool, &server_id, "test-channel").await;
 
@@ -21,7 +20,11 @@ async fn edit_message_broadcasts_update() {
     let mut ws = ws_connect(&base, &token).await;
     drain_messages(&mut ws).await;
 
-    send_json(&mut ws, &json!({"type": "join_channel", "channelId": channel_id})).await;
+    send_json(
+        &mut ws,
+        &json!({"type": "join_channel", "channelId": channel_id}),
+    )
+    .await;
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
     send_json(
@@ -39,10 +42,8 @@ async fn edit_message_broadcasts_update() {
 #[tokio::test]
 async fn edit_message_rejects_non_owner() {
     let (base, pool) = start_server().await;
-    let (user1_id, _token1) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
-    let (_user2_id, token2) =
-        common::create_test_user(&pool, "bob@test.com", "bob", "pass123").await;
+    let (user1_id, _token1) = common::create_test_user(&pool, "alice").await;
+    let (_user2_id, token2) = common::create_test_user(&pool, "bob").await;
     let server_id = common::create_test_server(&pool, &user1_id, "TestServer").await;
     let channel_id = common::create_text_channel(&pool, &server_id, "test-channel").await;
 
@@ -66,14 +67,16 @@ async fn edit_message_rejects_non_owner() {
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let msgs = drain_messages(&mut ws2).await;
     let has_error = msgs.iter().any(|m| m["type"] == "error");
-    assert!(has_error, "Should receive error for editing other's message");
+    assert!(
+        has_error,
+        "Should receive error for editing other's message"
+    );
 }
 
 #[tokio::test]
 async fn delete_message_broadcasts_delete() {
     let (base, pool) = start_server().await;
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let channel_id = common::create_text_channel(&pool, &server_id, "test-channel").await;
 
@@ -86,10 +89,18 @@ async fn delete_message_broadcasts_delete() {
     let mut ws = ws_connect(&base, &token).await;
     drain_messages(&mut ws).await;
 
-    send_json(&mut ws, &json!({"type": "join_channel", "channelId": channel_id})).await;
+    send_json(
+        &mut ws,
+        &json!({"type": "join_channel", "channelId": channel_id}),
+    )
+    .await;
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
-    send_json(&mut ws, &json!({"type": "delete_message", "messageId": msg_id})).await;
+    send_json(
+        &mut ws,
+        &json!({"type": "delete_message", "messageId": msg_id}),
+    )
+    .await;
 
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let msgs = drain_messages(&mut ws).await;
@@ -97,21 +108,19 @@ async fn delete_message_broadcasts_delete() {
     assert!(has_delete);
 
     // Verify deleted from DB
-    let count =
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM messages WHERE id = ?")
-            .bind(&msg_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let count = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM messages WHERE id = ?")
+        .bind(&msg_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(count, 0);
 }
 
 #[tokio::test]
 async fn delete_message_rejects_non_owner() {
     let (base, pool) = start_server().await;
-    let (user1_id, _) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
-    let (_, token2) = common::create_test_user(&pool, "bob@test.com", "bob", "pass123").await;
+    let (user1_id, _) = common::create_test_user(&pool, "alice").await;
+    let (_, token2) = common::create_test_user(&pool, "bob").await;
     let server_id = common::create_test_server(&pool, &user1_id, "TestServer").await;
     let channel_id = common::create_text_channel(&pool, &server_id, "test-channel").await;
 
@@ -124,7 +133,11 @@ async fn delete_message_rejects_non_owner() {
     let mut ws2 = ws_connect(&base, &token2).await;
     drain_messages(&mut ws2).await;
 
-    send_json(&mut ws2, &json!({"type": "delete_message", "messageId": msg_id})).await;
+    send_json(
+        &mut ws2,
+        &json!({"type": "delete_message", "messageId": msg_id}),
+    )
+    .await;
 
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let msgs = drain_messages(&mut ws2).await;
@@ -132,22 +145,19 @@ async fn delete_message_rejects_non_owner() {
     assert!(has_error);
 
     // Message should still exist
-    let count =
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM messages WHERE id = ?")
-            .bind(&msg_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let count = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM messages WHERE id = ?")
+        .bind(&msg_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(count, 1);
 }
 
 #[tokio::test]
 async fn typing_start_broadcasts() {
     let (base, pool) = start_server().await;
-    let (user1_id, token1) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
-    let (user2_id, token2) =
-        common::create_test_user(&pool, "bob@test.com", "bob", "pass123").await;
+    let (user1_id, token1) = common::create_test_user(&pool, "alice").await;
+    let (user2_id, token2) = common::create_test_user(&pool, "bob").await;
     let server_id = common::create_test_server(&pool, &user1_id, "TestServer").await;
     common::add_member(&pool, &user2_id, &server_id, "member").await;
     let channel_id = common::create_text_channel(&pool, &server_id, "test-channel").await;
@@ -157,25 +167,37 @@ async fn typing_start_broadcasts() {
     drain_messages(&mut ws1).await;
     drain_messages(&mut ws2).await;
 
-    send_json(&mut ws1, &json!({"type": "join_channel", "channelId": channel_id})).await;
-    send_json(&mut ws2, &json!({"type": "join_channel", "channelId": channel_id})).await;
+    send_json(
+        &mut ws1,
+        &json!({"type": "join_channel", "channelId": channel_id}),
+    )
+    .await;
+    send_json(
+        &mut ws2,
+        &json!({"type": "join_channel", "channelId": channel_id}),
+    )
+    .await;
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
-    send_json(&mut ws1, &json!({"type": "typing_start", "channelId": channel_id})).await;
+    send_json(
+        &mut ws1,
+        &json!({"type": "typing_start", "channelId": channel_id}),
+    )
+    .await;
 
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let msgs = drain_messages(&mut ws2).await;
-    let has_typing = msgs.iter().any(|m| m["type"] == "typing" && m["active"] == true);
+    let has_typing = msgs
+        .iter()
+        .any(|m| m["type"] == "typing" && m["active"] == true);
     assert!(has_typing);
 }
 
 #[tokio::test]
 async fn typing_stop_broadcasts() {
     let (base, pool) = start_server().await;
-    let (user1_id, token1) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
-    let (user2_id, token2) =
-        common::create_test_user(&pool, "bob@test.com", "bob", "pass123").await;
+    let (user1_id, token1) = common::create_test_user(&pool, "alice").await;
+    let (user2_id, token2) = common::create_test_user(&pool, "bob").await;
     let server_id = common::create_test_server(&pool, &user1_id, "TestServer").await;
     common::add_member(&pool, &user2_id, &server_id, "member").await;
     let channel_id = common::create_text_channel(&pool, &server_id, "test-channel").await;
@@ -185,30 +207,47 @@ async fn typing_stop_broadcasts() {
     drain_messages(&mut ws1).await;
     drain_messages(&mut ws2).await;
 
-    send_json(&mut ws1, &json!({"type": "join_channel", "channelId": channel_id})).await;
-    send_json(&mut ws2, &json!({"type": "join_channel", "channelId": channel_id})).await;
+    send_json(
+        &mut ws1,
+        &json!({"type": "join_channel", "channelId": channel_id}),
+    )
+    .await;
+    send_json(
+        &mut ws2,
+        &json!({"type": "join_channel", "channelId": channel_id}),
+    )
+    .await;
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
-    send_json(&mut ws1, &json!({"type": "typing_stop", "channelId": channel_id})).await;
+    send_json(
+        &mut ws1,
+        &json!({"type": "typing_stop", "channelId": channel_id}),
+    )
+    .await;
 
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let msgs = drain_messages(&mut ws2).await;
-    let has_typing_stop = msgs.iter().any(|m| m["type"] == "typing" && m["active"] == false);
+    let has_typing_stop = msgs
+        .iter()
+        .any(|m| m["type"] == "typing" && m["active"] == false);
     assert!(has_typing_stop);
 }
 
 #[tokio::test]
 async fn join_channel_subscribes() {
     let (base, pool) = start_server().await;
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let channel_id = common::create_text_channel(&pool, &server_id, "test-channel").await;
 
     let mut ws = ws_connect(&base, &token).await;
     drain_messages(&mut ws).await;
 
-    send_json(&mut ws, &json!({"type": "join_channel", "channelId": channel_id})).await;
+    send_json(
+        &mut ws,
+        &json!({"type": "join_channel", "channelId": channel_id}),
+    )
+    .await;
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
     // Send a message to the channel and verify we receive it
@@ -232,10 +271,8 @@ async fn join_channel_subscribes() {
 #[tokio::test]
 async fn leave_channel_unsubscribes() {
     let (base, pool) = start_server().await;
-    let (user1_id, token1) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
-    let (user2_id, token2) =
-        common::create_test_user(&pool, "bob@test.com", "bob", "pass123").await;
+    let (user1_id, token1) = common::create_test_user(&pool, "alice").await;
+    let (user2_id, token2) = common::create_test_user(&pool, "bob").await;
     let server_id = common::create_test_server(&pool, &user1_id, "TestServer").await;
     common::add_member(&pool, &user2_id, &server_id, "member").await;
     let channel_id = common::create_text_channel(&pool, &server_id, "test-channel").await;
@@ -245,15 +282,27 @@ async fn leave_channel_unsubscribes() {
     drain_messages(&mut ws1).await;
     drain_messages(&mut ws2).await;
 
-    send_json(&mut ws2, &json!({"type": "join_channel", "channelId": channel_id})).await;
+    send_json(
+        &mut ws2,
+        &json!({"type": "join_channel", "channelId": channel_id}),
+    )
+    .await;
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
     // Leave channel
-    send_json(&mut ws2, &json!({"type": "leave_channel", "channelId": channel_id})).await;
+    send_json(
+        &mut ws2,
+        &json!({"type": "leave_channel", "channelId": channel_id}),
+    )
+    .await;
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
     // Alice sends message — Bob should NOT get it
-    send_json(&mut ws1, &json!({"type": "join_channel", "channelId": channel_id})).await;
+    send_json(
+        &mut ws1,
+        &json!({"type": "join_channel", "channelId": channel_id}),
+    )
+    .await;
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
     send_json(

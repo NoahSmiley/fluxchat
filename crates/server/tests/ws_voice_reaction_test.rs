@@ -6,10 +6,8 @@ use serde_json::json;
 #[tokio::test]
 async fn voice_join_broadcasts_state() {
     let (base, pool) = start_server().await;
-    let (user1_id, token1) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
-    let (user2_id, token2) =
-        common::create_test_user(&pool, "bob@test.com", "bob", "pass123").await;
+    let (user1_id, token1) = common::create_test_user(&pool, "alice").await;
+    let (user2_id, token2) = common::create_test_user(&pool, "bob").await;
     let server_id = common::create_test_server(&pool, &user1_id, "TestServer").await;
     common::add_member(&pool, &user2_id, &server_id, "member").await;
     let vc_id = common::create_voice_channel(&pool, &server_id, "voice-chat").await;
@@ -19,7 +17,11 @@ async fn voice_join_broadcasts_state() {
     drain_messages(&mut ws1).await;
     drain_messages(&mut ws2).await;
 
-    send_json(&mut ws1, &json!({"type": "voice_state_update", "channelId": vc_id, "action": "join"})).await;
+    send_json(
+        &mut ws1,
+        &json!({"type": "voice_state_update", "channelId": vc_id, "action": "join"}),
+    )
+    .await;
 
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let msgs = drain_messages(&mut ws2).await;
@@ -30,44 +32,61 @@ async fn voice_join_broadcasts_state() {
 #[tokio::test]
 async fn voice_leave_broadcasts_state() {
     let (base, pool) = start_server().await;
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let vc_id = common::create_voice_channel(&pool, &server_id, "voice-chat").await;
 
     let mut ws = ws_connect(&base, &token).await;
     drain_messages(&mut ws).await;
 
-    send_json(&mut ws, &json!({"type": "voice_state_update", "channelId": vc_id, "action": "join"})).await;
+    send_json(
+        &mut ws,
+        &json!({"type": "voice_state_update", "channelId": vc_id, "action": "join"}),
+    )
+    .await;
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     drain_messages(&mut ws).await;
 
-    send_json(&mut ws, &json!({"type": "voice_state_update", "channelId": vc_id, "action": "leave"})).await;
+    send_json(
+        &mut ws,
+        &json!({"type": "voice_state_update", "channelId": vc_id, "action": "leave"}),
+    )
+    .await;
 
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let msgs = drain_messages(&mut ws).await;
     let has_voice_empty = msgs.iter().any(|m| {
         m["type"] == "voice_state" && m["participants"].as_array().is_some_and(|a| a.is_empty())
     });
-    assert!(has_voice_empty, "Voice state should show empty participants after leave");
+    assert!(
+        has_voice_empty,
+        "Voice state should show empty participants after leave"
+    );
 }
 
 #[tokio::test]
 async fn voice_drink_update() {
     let (base, pool) = start_server().await;
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let vc_id = common::create_voice_channel(&pool, &server_id, "voice-chat").await;
 
     let mut ws = ws_connect(&base, &token).await;
     drain_messages(&mut ws).await;
 
-    send_json(&mut ws, &json!({"type": "voice_state_update", "channelId": vc_id, "action": "join"})).await;
+    send_json(
+        &mut ws,
+        &json!({"type": "voice_state_update", "channelId": vc_id, "action": "join"}),
+    )
+    .await;
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     drain_messages(&mut ws).await;
 
-    send_json(&mut ws, &json!({"type": "voice_drink_update", "channelId": vc_id, "drinkCount": 3})).await;
+    send_json(
+        &mut ws,
+        &json!({"type": "voice_drink_update", "channelId": vc_id, "drinkCount": 3}),
+    )
+    .await;
 
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let msgs = drain_messages(&mut ws).await;
@@ -83,8 +102,7 @@ async fn voice_drink_update() {
 #[tokio::test]
 async fn add_reaction_persists_and_broadcasts() {
     let (base, pool) = start_server().await;
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let channel_id = common::create_text_channel(&pool, &server_id, "test-channel").await;
 
@@ -97,10 +115,18 @@ async fn add_reaction_persists_and_broadcasts() {
     let mut ws = ws_connect(&base, &token).await;
     drain_messages(&mut ws).await;
 
-    send_json(&mut ws, &json!({"type": "join_channel", "channelId": channel_id})).await;
+    send_json(
+        &mut ws,
+        &json!({"type": "join_channel", "channelId": channel_id}),
+    )
+    .await;
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
-    send_json(&mut ws, &json!({"type": "add_reaction", "messageId": msg_id, "emoji": "👍"})).await;
+    send_json(
+        &mut ws,
+        &json!({"type": "add_reaction", "messageId": msg_id, "emoji": "👍"}),
+    )
+    .await;
 
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
 
@@ -122,8 +148,7 @@ async fn add_reaction_persists_and_broadcasts() {
 #[tokio::test]
 async fn remove_reaction_persists_and_broadcasts() {
     let (base, pool) = start_server().await;
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let channel_id = common::create_text_channel(&pool, &server_id, "test-channel").await;
 
@@ -141,10 +166,18 @@ async fn remove_reaction_persists_and_broadcasts() {
     let mut ws = ws_connect(&base, &token).await;
     drain_messages(&mut ws).await;
 
-    send_json(&mut ws, &json!({"type": "join_channel", "channelId": channel_id})).await;
+    send_json(
+        &mut ws,
+        &json!({"type": "join_channel", "channelId": channel_id}),
+    )
+    .await;
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
-    send_json(&mut ws, &json!({"type": "remove_reaction", "messageId": msg_id, "emoji": "👍"})).await;
+    send_json(
+        &mut ws,
+        &json!({"type": "remove_reaction", "messageId": msg_id, "emoji": "👍"}),
+    )
+    .await;
 
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
 
@@ -161,8 +194,7 @@ async fn remove_reaction_persists_and_broadcasts() {
 #[tokio::test]
 async fn duplicate_reaction_ignored() {
     let (base, pool) = start_server().await;
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let channel_id = common::create_text_channel(&pool, &server_id, "test-channel").await;
 
@@ -175,10 +207,18 @@ async fn duplicate_reaction_ignored() {
     let mut ws = ws_connect(&base, &token).await;
     drain_messages(&mut ws).await;
 
-    send_json(&mut ws, &json!({"type": "add_reaction", "messageId": msg_id, "emoji": "🎉"})).await;
+    send_json(
+        &mut ws,
+        &json!({"type": "add_reaction", "messageId": msg_id, "emoji": "🎉"}),
+    )
+    .await;
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 
-    send_json(&mut ws, &json!({"type": "add_reaction", "messageId": msg_id, "emoji": "🎉"})).await;
+    send_json(
+        &mut ws,
+        &json!({"type": "add_reaction", "messageId": msg_id, "emoji": "🎉"}),
+    )
+    .await;
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 
     let count = sqlx::query_scalar::<_, i64>(

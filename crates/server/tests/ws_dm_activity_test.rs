@@ -6,10 +6,8 @@ use serde_json::json;
 #[tokio::test]
 async fn send_dm_creates_record_and_broadcasts() {
     let (base, pool) = start_server().await;
-    let (user1_id, token1) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
-    let (user2_id, token2) =
-        common::create_test_user(&pool, "bob@test.com", "bob", "pass123").await;
+    let (user1_id, token1) = common::create_test_user(&pool, "alice").await;
+    let (user2_id, token2) = common::create_test_user(&pool, "bob").await;
 
     // Create DM channel
     let dm_id = uuid::Uuid::new_v4().to_string();
@@ -57,12 +55,9 @@ async fn send_dm_creates_record_and_broadcasts() {
 #[tokio::test]
 async fn send_dm_non_participant_ignored() {
     let (base, pool) = start_server().await;
-    let (user1_id, _) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
-    let (user2_id, _) =
-        common::create_test_user(&pool, "bob@test.com", "bob", "pass123").await;
-    let (_, token3) =
-        common::create_test_user(&pool, "charlie@test.com", "charlie", "pass123").await;
+    let (user1_id, _) = common::create_test_user(&pool, "alice").await;
+    let (user2_id, _) = common::create_test_user(&pool, "bob").await;
+    let (_, token3) = common::create_test_user(&pool, "charlie").await;
 
     let dm_id = uuid::Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
@@ -104,10 +99,8 @@ async fn send_dm_non_participant_ignored() {
 #[tokio::test]
 async fn update_activity_broadcasts() {
     let (base, pool) = start_server().await;
-    let (_, token1) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
-    let (_, token2) =
-        common::create_test_user(&pool, "bob@test.com", "bob", "pass123").await;
+    let (_, token1) = common::create_test_user(&pool, "alice").await;
+    let (_, token2) = common::create_test_user(&pool, "bob").await;
 
     let mut ws1 = ws_connect(&base, &token1).await;
     let mut ws2 = ws_connect(&base, &token2).await;
@@ -138,10 +131,8 @@ async fn update_activity_broadcasts() {
 #[tokio::test]
 async fn update_status_broadcasts_presence() {
     let (base, pool) = start_server().await;
-    let (_, token1) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
-    let (_, token2) =
-        common::create_test_user(&pool, "bob@test.com", "bob", "pass123").await;
+    let (_, token1) = common::create_test_user(&pool, "alice").await;
+    let (_, token2) = common::create_test_user(&pool, "bob").await;
 
     let mut ws1 = ws_connect(&base, &token1).await;
     let mut ws2 = ws_connect(&base, &token2).await;
@@ -161,7 +152,7 @@ async fn update_status_broadcasts_presence() {
 #[tokio::test]
 async fn ping_event_does_not_error() {
     let (base, pool) = start_server().await;
-    let (_, token) = common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
 
     let mut ws = ws_connect(&base, &token).await;
     drain_messages(&mut ws).await;

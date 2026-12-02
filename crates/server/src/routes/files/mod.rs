@@ -1,183 +1,166 @@
 mod preview;
 
-pub use preview::*;
+pub use preview::link_preview;
 
 use axum::{
     body::Body,
-    extract::{Multipart, Path, State},
+    extract::{multipart::Field, Multipart, Path, State},
     http::{header, StatusCode},
-    response::IntoResponse,
+    response::{IntoResponse, Response},
     Json,
 };
+use serde::Serialize;
+use std::path::PathBuf;
 use std::sync::Arc;
+use tokio::io::AsyncWriteExt;
 use tokio_util::io::ReaderStream;
 
-use crate::models::{Attachment, AuthUser};
+use crate::auth::AuthUser;
+use crate::error::{AppError, AppResult};
+use crate::models::Attachment;
 use crate::AppState;
 
-/// POST /api/upload
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadResponse {
+    id: String,
+    filename: String,
+    content_type: String,
+    size: u64,
+}
+
+/// Uploads are stored as `<id>.<ext>`, with the extension taken from the
+/// original filename when it looks like one.
+fn stored_path(upload_dir: &str, id: &str, filename: &str) -> PathBuf {
+    let ext = filename
+        .rsplit('.')
+        .next()
+        .filter(|ext| ext.len() <= 10 && ext.chars().all(char::is_alphanumeric))
+        .unwrap_or("bin");
+    PathBuf::from(upload_dir).join(format!("{id}.{ext}"))
+}
+
+/// Request body limit for uploads: the configured file size plus room for the
+/// multipart framing around it.
+pub fn upload_body_limit(max_upload_bytes: u64) -> usize {
+    const MULTIPART_OVERHEAD: u64 = 64 * 1024;
+    usize::try_from(max_upload_bytes.saturating_add(MULTIPART_OVERHEAD)).unwrap_or(usize::MAX)
+}
+
+/// POST /api/upload. The attachment is linked to a message when the message is sent.
 pub async fn upload(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     mut multipart: Multipart,
-) -> impl IntoResponse {
-    let field = match multipart.next_field().await {
-        Ok(Some(f)) => f,
-        _ => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({"error": "No file provided"})),
-            )
-                .into_response()
-        }
-    };
-
-    let original_filename = field
-        .file_name()
-        .unwrap_or("file")
-        .to_string();
+) -> AppResult<Json<UploadResponse>> {
+    let field = multipart
+        .next_field()
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(|| AppError::bad_request("No file provided"))?;
+    let filename = field.file_name().unwrap_or("file").to_string();
     let content_type = field
         .content_type()
         .unwrap_or("application/octet-stream")
         .to_string();
 
-    // Read file data
-    let data = match field.bytes().await {
-        Ok(d) => d,
-        Err(_) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({"error": "Failed to read file"})),
-            )
-                .into_response()
+    let id = uuid::Uuid::new_v4().to_string();
+    let path = stored_path(&state.config.upload_dir, &id, &filename);
+    let size = match save_upload(field, &path, state.config.max_upload_bytes).await {
+        Ok(size) => size,
+        Err(e) => {
+            let _ = tokio::fs::remove_file(&path).await;
+            return Err(e);
         }
     };
 
-    let size = data.len() as u64;
-    if size > state.config.max_upload_bytes {
-        return (
-            StatusCode::PAYLOAD_TOO_LARGE,
-            Json(serde_json::json!({
-                "error": format!("File too large. Max size: {} MB", state.config.max_upload_bytes / 1_048_576)
-            })),
-        )
-            .into_response();
-    }
-
-    let id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().to_rfc3339();
-
-    // Determine extension from original filename
-    let ext = original_filename
-        .rsplit('.')
-        .next()
-        .filter(|e| e.len() <= 10 && e.chars().all(|c| c.is_alphanumeric()))
-        .unwrap_or("bin");
-    let stored_filename = format!("{}.{}", id, ext);
-    let file_path = std::path::Path::new(&state.config.upload_dir).join(&stored_filename);
-
-    // Write file to disk
-    if tokio::fs::write(&file_path, &data).await.is_err() {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"error": "Failed to save file"})),
-        )
-            .into_response();
-    }
-
-    // Insert DB record
-    let result = sqlx::query(
-        r#"INSERT INTO attachments (id, message_id, uploader_id, filename, content_type, size, created_at)
-           VALUES (?, NULL, ?, ?, ?, ?, ?)"#,
+    let inserted = sqlx::query(
+        "INSERT INTO attachments (id, message_id, uploader_id, filename, content_type, size, created_at)
+         VALUES (?, NULL, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&user.id)
-    .bind(&original_filename)
+    .bind(&filename)
     .bind(&content_type)
-    .bind(size as i64)
-    .bind(&now)
+    .bind(i64::try_from(size)?)
+    .bind(chrono::Utc::now().to_rfc3339())
     .execute(&state.db)
     .await;
-
-    if result.is_err() {
-        // Clean up file on DB error
-        let _ = tokio::fs::remove_file(&file_path).await;
-        return (
+    if let Err(e) = inserted {
+        tracing::error!("Recording upload {id}: {e}");
+        let _ = tokio::fs::remove_file(&path).await;
+        return Err(AppError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"error": "Failed to save attachment record"})),
-        )
-            .into_response();
+            "Failed to save attachment record",
+        ));
     }
 
-    Json(serde_json::json!({
-        "id": id,
-        "filename": original_filename,
-        "contentType": content_type,
-        "size": size,
+    Ok(Json(UploadResponse {
+        id,
+        filename,
+        content_type,
+        size,
     }))
-    .into_response()
 }
 
-/// GET /api/files/:id/:filename
+/// Streams an upload to `path`, failing once it exceeds `max` bytes. Returns
+/// the size written. The caller removes the file on error.
+async fn save_upload(mut field: Field<'_>, path: &std::path::Path, max: u64) -> AppResult<u64> {
+    let save_failed = |e: std::io::Error| {
+        tracing::error!("Writing upload {}: {e}", path.display());
+        AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "Failed to save file")
+    };
+
+    let mut file = tokio::fs::File::create(path).await.map_err(save_failed)?;
+    let mut size = 0u64;
+    while let Some(chunk) = field
+        .chunk()
+        .await
+        .map_err(|_| AppError::bad_request("Failed to read file"))?
+    {
+        size += chunk.len() as u64;
+        if size > max {
+            return Err(AppError::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!("File too large. Max size: {} MB", max / (1024 * 1024)),
+            ));
+        }
+        file.write_all(&chunk).await.map_err(save_failed)?;
+    }
+    file.flush().await.map_err(save_failed)?;
+    Ok(size)
+}
+
+/// GET /api/files/{id}/{filename}
+///
+/// Unauthenticated: clients put these URLs straight into `<img>` and `<audio>`
+/// elements, so access rests on attachment ids being unguessable.
 pub async fn serve_file(
     State(state): State<Arc<AppState>>,
     Path((id, _filename)): Path<(String, String)>,
-) -> impl IntoResponse {
-    // Look up attachment
-    let attachment = sqlx::query_as::<_, Attachment>(
-        "SELECT * FROM attachments WHERE id = ?",
-    )
-    .bind(&id)
-    .fetch_optional(&state.db)
-    .await
-    .ok()
-    .flatten();
+) -> AppResult<Response> {
+    let attachment: Attachment = sqlx::query_as("SELECT * FROM attachments WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::not_found("File not found"))?;
 
-    let attachment = match attachment {
-        Some(a) => a,
-        None => {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(serde_json::json!({"error": "File not found"})),
-            )
-                .into_response()
-        }
-    };
+    let path = stored_path(&state.config.upload_dir, &id, &attachment.filename);
+    let file = tokio::fs::File::open(&path)
+        .await
+        .map_err(|_| AppError::not_found("File not found on disk"))?;
 
-    // Determine stored filename
-    let ext = attachment
-        .filename
-        .rsplit('.')
-        .next()
-        .filter(|e| e.len() <= 10 && e.chars().all(|c| c.is_alphanumeric()))
-        .unwrap_or("bin");
-    let stored_filename = format!("{}.{}", id, ext);
-    let file_path = std::path::Path::new(&state.config.upload_dir).join(&stored_filename);
-
-    let file = match tokio::fs::File::open(&file_path).await {
-        Ok(f) => f,
-        Err(_) => {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(serde_json::json!({"error": "File not found on disk"})),
-            )
-                .into_response()
-        }
-    };
-
-    let stream = ReaderStream::new(file);
-    let body = Body::from_stream(stream);
-
-    let disposition = if attachment.content_type.starts_with("image/")
-        || attachment.content_type.starts_with("video/")
-        || attachment.content_type.starts_with("audio/")
-    {
+    let media = ["image/", "video/", "audio/"]
+        .iter()
+        .any(|prefix| attachment.content_type.starts_with(prefix));
+    let disposition = if media {
         "inline".to_string()
     } else {
         format!("attachment; filename=\"{}\"", attachment.filename)
     };
 
-    (
+    Ok((
         [
             (header::CONTENT_TYPE, attachment.content_type),
             (header::CONTENT_DISPOSITION, disposition),
@@ -186,7 +169,7 @@ pub async fn serve_file(
                 "public, max-age=31536000, immutable".to_string(),
             ),
         ],
-        body,
+        Body::from_stream(ReaderStream::new(file)),
     )
-        .into_response()
+        .into_response())
 }

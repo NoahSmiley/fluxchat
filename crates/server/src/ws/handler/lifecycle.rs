@@ -1,141 +1,101 @@
-use crate::AppState;
-use crate::models::AuthUser;
-use crate::ws::events::ServerEvent;
-use crate::ws::gateway::ClientId;
+use tokio::sync::mpsc;
 
-pub async fn send_initial_state(
+use super::{voice, Connection};
+use crate::ws::events::ServerEvent;
+use crate::AppState;
+
+/// Registers the connection, announces the user as online (unless invisible),
+/// and sends the new client the current voice, presence and activity state.
+pub(super) async fn connect(
     state: &AppState,
-    client_id: ClientId,
-    user: &AuthUser,
-    user_status: &str,
+    conn: &Connection,
+    tx: mpsc::UnboundedSender<String>,
 ) {
-    // Send current voice states
-    let voice_states = state.gateway.all_voice_states().await;
-    for (channel_id, participants) in voice_states {
-        state
-            .gateway
-            .send_to(client_id, &ServerEvent::VoiceState { channel_id, participants })
+    let user = &conn.user;
+    let stored: sqlx::Result<Option<String>> =
+        sqlx::query_scalar(r#"SELECT status FROM "user" WHERE id = ?"#)
+            .bind(&user.id)
+            .fetch_optional(&state.db)
             .await;
+    let status = stored
+        .inspect_err(|e| tracing::error!("Loading status of {}: {e}", user.id))
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "online".to_string());
+
+    let gateway = &state.gateway;
+    gateway
+        .register(
+            conn.id,
+            user.id.clone(),
+            user.username.clone(),
+            tx,
+            status.clone(),
+        )
+        .await;
+
+    if status != "invisible" {
+        let presence = ServerEvent::Presence {
+            user_id: user.id.clone(),
+            status: status.clone(),
+        };
+        gateway.broadcast_all(&presence, None).await;
     }
 
-    // Send online users with their statuses
-    let online_statuses = state.gateway.online_user_statuses().await;
-    for (uid, status) in online_statuses {
-        if uid != user.id {
-            state
-                .gateway
-                .send_to(client_id, &ServerEvent::Presence { user_id: uid, status })
+    for (channel_id, participants) in gateway.voice_states().await {
+        gateway
+            .send_to(
+                conn.id,
+                &ServerEvent::VoiceState {
+                    channel_id,
+                    participants,
+                },
+            )
+            .await;
+    }
+    for (user_id, status) in gateway.online_user_statuses().await {
+        if user_id != user.id {
+            gateway
+                .send_to(conn.id, &ServerEvent::Presence { user_id, status })
                 .await;
         }
     }
-
-    // Send own status back to self
-    state
-        .gateway
-        .send_to(
-            client_id,
-            &ServerEvent::Presence {
-                user_id: user.id.clone(),
-                status: user_status.to_string(),
-            },
-        )
-        .await;
-
-    // Send current activities of all online users
-    let activities = state.gateway.get_all_activities().await;
-    for (uid, activity) in activities {
-        state
-            .gateway
-            .send_to(client_id, &ServerEvent::ActivityUpdate { user_id: uid, activity: Some(activity) })
-            .await;
+    // Invisible users still see their own status.
+    let own = ServerEvent::Presence {
+        user_id: user.id.clone(),
+        status,
+    };
+    gateway.send_to(conn.id, &own).await;
+    for (user_id, activity) in gateway.activities().await {
+        let event = ServerEvent::ActivityUpdate {
+            user_id,
+            activity: Some(activity),
+        };
+        gateway.send_to(conn.id, &event).await;
     }
 }
 
-pub async fn handle_disconnect(state: &AppState, client_id: ClientId, user: &AuthUser) {
-    // Capture exit sound URL from voice_participants BEFORE unregister removes it
-    let (old_voice, was_invisible, exit_sound_url) = {
-        let clients = state.gateway.clients.read().await;
-        let client = clients.get(&client_id);
-        let voice_ch = client.and_then(|c| c.voice_channel_id.clone());
-        let invisible = client.map(|c| c.status == "invisible").unwrap_or(false);
-        let exit_url = if let (Some(ref ch), Some(ref c)) = (&voice_ch, &client) {
-            let vp = state.gateway.voice_participants.read().await;
-            vp.get(ch).and_then(|p| p.get(&c.user_id)).and_then(|d| d.exit_sound_url.clone())
-        } else {
-            None
-        };
-        (voice_ch, invisible, exit_url)
-    };
-
-    state.gateway.unregister(client_id).await;
-
-    if let Some(channel_id) = old_voice {
-        let participants = state.gateway.voice_channel_participants(&channel_id).await;
-
-        if participants.is_empty() {
-            let is_room = sqlx::query_scalar::<_, i64>(
-                "SELECT is_room FROM channels WHERE id = ?",
-            )
-            .bind(&channel_id)
-            .fetch_optional(&state.db)
-            .await
-            .ok()
-            .flatten();
-
-            if is_room == Some(1) {
-                state.gateway.schedule_room_cleanup(
-                    channel_id.clone(),
-                    std::time::Duration::from_secs(state.config.room_cleanup_delay_secs),
-                    state.db.clone(),
-                ).await;
-            }
-        }
-
-        // Broadcast exit sound notification
-        state
-            .gateway
-            .broadcast_all(
-                &ServerEvent::VoiceJoinLeave {
-                    channel_id: channel_id.clone(),
-                    user_id: user.id.clone(),
-                    username: user.username.clone(),
-                    action: "leave".to_string(),
-                    sound_url: exit_sound_url,
-                },
-                None,
-            )
-            .await;
-
-        state
-            .gateway
-            .broadcast_all(
-                &ServerEvent::VoiceState { channel_id, participants },
-                None,
-            )
-            .await;
+/// Removes the connection, taking the user out of voice and clearing their
+/// activity and presence.
+pub(super) async fn disconnect(state: &AppState, conn: &Connection) {
+    let gateway = &state.gateway;
+    let left = gateway.voice_leave(conn.id).await;
+    let client = gateway.unregister(conn.id).await;
+    if let Some(left) = left {
+        voice::announce_leave(state, &conn.user, left).await;
     }
 
-    state
-        .gateway
-        .broadcast_all(
-            &ServerEvent::ActivityUpdate {
-                user_id: user.id.clone(),
-                activity: None,
-            },
-            None,
-        )
-        .await;
+    let cleared = ServerEvent::ActivityUpdate {
+        user_id: conn.user.id.clone(),
+        activity: None,
+    };
+    gateway.broadcast_all(&cleared, None).await;
 
-    if !was_invisible {
-        state
-            .gateway
-            .broadcast_all(
-                &ServerEvent::Presence {
-                    user_id: user.id.clone(),
-                    status: "offline".into(),
-                },
-                None,
-            )
-            .await;
+    if client.is_none_or(|c| c.status != "invisible") {
+        let offline = ServerEvent::Presence {
+            user_id: conn.user.id.clone(),
+            status: "offline".into(),
+        };
+        gateway.broadcast_all(&offline, None).await;
     }
 }

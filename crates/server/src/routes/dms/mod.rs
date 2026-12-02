@@ -1,156 +1,116 @@
 mod messages;
 
-pub use messages::*;
+pub use messages::{list_dm_messages, search_dm_messages};
 
-use axum::{
-    extract::State,
-    http::StatusCode,
-    response::IntoResponse,
-    Json,
-};
-use serde::Deserialize;
+use axum::{extract::State, Json};
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-use crate::models::{AuthUser, CreateDmRequest, DmChannelResponse, DmOtherUser};
+use crate::auth::AuthUser;
+use crate::error::{AppError, AppResult};
 use crate::AppState;
 
 #[derive(Deserialize)]
-pub struct DmMessageQuery {
-    pub cursor: Option<String>,
+#[serde(rename_all = "camelCase")]
+pub struct CreateDmRequest {
+    user_id: String,
 }
 
-#[derive(Deserialize)]
-pub struct UserSearchQuery {
-    pub q: Option<String>,
+#[derive(Serialize, sqlx::FromRow)]
+pub struct DmOtherUser {
+    id: String,
+    username: String,
+    image: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DmChannelResponse {
+    id: String,
+    other_user: DmOtherUser,
+    created_at: String,
+}
+
+/// The two participants of a DM channel, if it exists.
+pub(crate) async fn dm_participants(
+    db: &sqlx::SqlitePool,
+    dm_channel_id: &str,
+) -> sqlx::Result<Option<(String, String)>> {
+    sqlx::query_as("SELECT user1_id, user2_id FROM dm_channels WHERE id = ?")
+        .bind(dm_channel_id)
+        .fetch_optional(db)
+        .await
 }
 
 /// GET /api/dms
 pub async fn list_dms(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
-) -> impl IntoResponse {
-    let channels = sqlx::query_as::<_, (String, String, String, String)>(
-        "SELECT id, user1_id, user2_id, created_at FROM dm_channels WHERE user1_id = ? OR user2_id = ?",
+) -> AppResult<Json<Vec<DmChannelResponse>>> {
+    let rows = sqlx::query_as::<_, (String, String, String, String, Option<String>)>(
+        r#"SELECT d.id, d.created_at, u.id, u.username, u.image
+           FROM dm_channels d
+           JOIN "user" u ON u.id = CASE WHEN d.user1_id = ?1 THEN d.user2_id ELSE d.user1_id END
+           WHERE d.user1_id = ?1 OR d.user2_id = ?1"#,
     )
     .bind(&user.id)
-    .bind(&user.id)
     .fetch_all(&state.db)
-    .await
-    .unwrap_or_default();
+    .await?;
 
-    let mut result = Vec::new();
-    for (id, user1_id, user2_id, created_at) in channels {
-        let other_user_id = if user1_id == user.id {
-            &user2_id
-        } else {
-            &user1_id
-        };
-
-        let other = sqlx::query_as::<_, (String, String, Option<String>)>(
-            r#"SELECT id, username, image FROM "user" WHERE id = ?"#,
-        )
-        .bind(other_user_id)
-        .fetch_optional(&state.db)
-        .await
-        .ok()
-        .flatten();
-
-        if let Some((oid, ousername, oimage)) = other {
-            result.push(DmChannelResponse {
+    let dms = rows
+        .into_iter()
+        .map(
+            |(id, created_at, other_id, username, image)| DmChannelResponse {
                 id,
                 other_user: DmOtherUser {
-                    id: oid,
-                    username: ousername,
-                    image: oimage,
+                    id: other_id,
+                    username,
+                    image,
                 },
                 created_at,
-            });
-        }
-    }
-
-    Json(result).into_response()
+            },
+        )
+        .collect();
+    Ok(Json(dms))
 }
 
-/// POST /api/dms
+/// POST /api/dms. Returns the existing channel with this user if there is one.
 pub async fn create_dm(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Json(body): Json<CreateDmRequest>,
-) -> impl IntoResponse {
-    // Check target exists
-    let target = sqlx::query_as::<_, (String, String, Option<String>)>(
-        r#"SELECT id, username, image FROM "user" WHERE id = ?"#,
-    )
-    .bind(&body.user_id)
-    .fetch_optional(&state.db)
-    .await
-    .ok()
-    .flatten();
+) -> AppResult<Json<DmChannelResponse>> {
+    let other_user =
+        sqlx::query_as::<_, DmOtherUser>(r#"SELECT id, username, image FROM "user" WHERE id = ?"#)
+            .bind(&body.user_id)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or_else(|| AppError::not_found("User not found"))?;
 
-    let (target_id, target_username, target_image) = match target {
-        Some(t) => t,
-        None => {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(serde_json::json!({"error": "User not found"})),
-            )
-                .into_response()
-        }
-    };
-
-    // Sort IDs for consistent storage
-    let (id1, id2) = if user.id < body.user_id {
+    // Each pair is stored once, lowest id first; idx_dm_channels_pair keeps it unique.
+    let (user1, user2) = if user.id < body.user_id {
         (&user.id, &body.user_id)
     } else {
         (&body.user_id, &user.id)
     };
-
-    // Check for existing channel
-    let existing = sqlx::query_as::<_, (String, String)>(
+    sqlx::query("INSERT OR IGNORE INTO dm_channels (id, user1_id, user2_id, created_at) VALUES (?, ?, ?, ?)")
+        .bind(uuid::Uuid::new_v4().to_string())
+        .bind(user1)
+        .bind(user2)
+        .bind(chrono::Utc::now().to_rfc3339())
+        .execute(&state.db)
+        .await?;
+    let (id, created_at) = sqlx::query_as::<_, (String, String)>(
         "SELECT id, created_at FROM dm_channels WHERE user1_id = ? AND user2_id = ?",
     )
-    .bind(id1)
-    .bind(id2)
-    .fetch_optional(&state.db)
-    .await
-    .ok()
-    .flatten();
+    .bind(user1)
+    .bind(user2)
+    .fetch_one(&state.db)
+    .await?;
 
-    if let Some((channel_id, created_at)) = existing {
-        return Json(DmChannelResponse {
-            id: channel_id,
-            other_user: DmOtherUser {
-                id: target_id,
-                username: target_username,
-                image: target_image,
-            },
-            created_at,
-        })
-        .into_response();
-    }
-
-    // Create new channel
-    let channel_id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().to_rfc3339();
-
-    let _ = sqlx::query(
-        "INSERT INTO dm_channels (id, user1_id, user2_id, created_at) VALUES (?, ?, ?, ?)",
-    )
-    .bind(&channel_id)
-    .bind(id1)
-    .bind(id2)
-    .bind(&now)
-    .execute(&state.db)
-    .await;
-
-    Json(DmChannelResponse {
-        id: channel_id,
-        other_user: DmOtherUser {
-            id: target_id,
-            username: target_username,
-            image: target_image,
-        },
-        created_at: now,
-    })
-    .into_response()
+    Ok(Json(DmChannelResponse {
+        id,
+        other_user,
+        created_at,
+    }))
 }

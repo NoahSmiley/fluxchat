@@ -1,22 +1,14 @@
 mod common;
 
-use axum::http::{HeaderName, HeaderValue, StatusCode};
+use axum::http::StatusCode;
 use axum_test::TestServer;
-
-fn auth_header(token: &str) -> (HeaderName, HeaderValue) {
-    (
-        HeaderName::from_static("authorization"),
-        format!("Bearer {}", token).parse().unwrap(),
-    )
-}
 
 async fn setup_with_channel() -> (TestServer, sqlx::SqlitePool, String, String, String, String) {
     let pool = common::setup_test_db().await;
     let app = common::create_test_app(pool.clone());
     let server = TestServer::new(app).unwrap();
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let server_id = uuid::Uuid::new_v4().to_string();
     let channel_id = uuid::Uuid::new_v4().to_string();
@@ -55,7 +47,12 @@ async fn setup_with_channel() -> (TestServer, sqlx::SqlitePool, String, String, 
     (server, pool, user_id, token, server_id, channel_id)
 }
 
-async fn insert_message(pool: &sqlx::SqlitePool, channel_id: &str, sender_id: &str, content: &str) -> String {
+async fn insert_message(
+    pool: &sqlx::SqlitePool,
+    channel_id: &str,
+    sender_id: &str,
+    content: &str,
+) -> String {
     let id = uuid::Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
     sqlx::query(
@@ -83,13 +80,11 @@ async fn insert_message(pool: &sqlx::SqlitePool, channel_id: &str, sender_id: &s
 
 #[tokio::test]
 async fn list_messages_empty_channel() {
-    let (server, _pool, _user_id, token, _server_id, channel_id) =
-        setup_with_channel().await;
+    let (server, _pool, _user_id, token, _server_id, channel_id) = setup_with_channel().await;
 
-    let (h, v) = auth_header(&token);
     let res = server
         .get(&format!("/api/channels/{}/messages", channel_id))
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .await;
 
     res.assert_status_ok();
@@ -100,8 +95,7 @@ async fn list_messages_empty_channel() {
 
 #[tokio::test]
 async fn list_messages_with_pagination() {
-    let (server, pool, user_id, token, _server_id, channel_id) =
-        setup_with_channel().await;
+    let (server, pool, user_id, token, _server_id, channel_id) = setup_with_channel().await;
 
     // Insert messages (more than default limit to test pagination logic)
     for i in 0..5 {
@@ -110,10 +104,9 @@ async fn list_messages_with_pagination() {
         tokio::time::sleep(tokio::time::Duration::from_millis(10)).await;
     }
 
-    let (h, v) = auth_header(&token);
     let res = server
         .get(&format!("/api/channels/{}/messages?limit=3", channel_id))
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .await;
 
     res.assert_status_ok();
@@ -126,16 +119,13 @@ async fn list_messages_with_pagination() {
 
 #[tokio::test]
 async fn list_messages_non_member_returns_403() {
-    let (server, pool, _user_id, _token, _server_id, channel_id) =
-        setup_with_channel().await;
+    let (server, pool, _user_id, _token, _server_id, channel_id) = setup_with_channel().await;
 
-    let (_, outsider_token) =
-        common::create_test_user(&pool, "outsider@test.com", "outsider", "pass123").await;
+    let (_, outsider_token) = common::create_test_user(&pool, "outsider").await;
 
-    let (h, v) = auth_header(&outsider_token);
     let res = server
         .get(&format!("/api/channels/{}/messages", channel_id))
-        .add_header(h, v)
+        .authorization_bearer(&outsider_token)
         .await;
 
     res.assert_status(StatusCode::FORBIDDEN);
@@ -143,20 +133,18 @@ async fn list_messages_non_member_returns_403() {
 
 #[tokio::test]
 async fn search_messages_fts() {
-    let (server, pool, user_id, token, _server_id, channel_id) =
-        setup_with_channel().await;
+    let (server, pool, user_id, token, _server_id, channel_id) = setup_with_channel().await;
 
     insert_message(&pool, &channel_id, &user_id, "hello world").await;
     insert_message(&pool, &channel_id, &user_id, "goodbye world").await;
     insert_message(&pool, &channel_id, &user_id, "testing 123").await;
 
-    let (h, v) = auth_header(&token);
     let res = server
         .get(&format!(
             "/api/channels/{}/messages/search?q=hello",
             channel_id
         ))
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .await;
 
     res.assert_status_ok();
@@ -167,12 +155,44 @@ async fn search_messages_fts() {
 }
 
 #[tokio::test]
-async fn search_server_messages_with_sender_filter() {
-    let (server, pool, user_id, token, server_id, channel_id) =
-        setup_with_channel().await;
+async fn search_matches_words_with_apostrophes() {
+    let (server, pool, user_id, token, server_id, channel_id) = setup_with_channel().await;
+    insert_message(&pool, &channel_id, &user_id, "I don't know").await;
+    insert_message(&pool, &channel_id, &user_id, "unrelated").await;
 
-    let (user2_id, _) =
-        common::create_test_user(&pool, "bob@test.com", "bob", "pass123").await;
+    for path in [
+        format!("/api/channels/{channel_id}/messages/search?q=don't"),
+        format!("/api/servers/{server_id}/messages/search?q=don't"),
+    ] {
+        let res = server.get(&path).authorization_bearer(&token).await;
+        res.assert_status_ok();
+        let items = res.json::<serde_json::Value>()["items"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert_eq!(items.len(), 1, "{path}");
+        assert_eq!(items[0]["content"], "I don't know");
+    }
+
+    // Terms with nothing searchable in them are dropped rather than sent to FTS.
+    let res = server
+        .get(&format!(
+            "/api/channels/{channel_id}/messages/search?q=%27+%21%21"
+        ))
+        .authorization_bearer(&token)
+        .await;
+    res.assert_status_ok();
+    assert!(res.json::<serde_json::Value>()["items"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn search_server_messages_with_sender_filter() {
+    let (server, pool, user_id, token, server_id, channel_id) = setup_with_channel().await;
+
+    let (user2_id, _) = common::create_test_user(&pool, "bob").await;
 
     // Add user2 as member
     let now = chrono::Utc::now().to_rfc3339();
@@ -189,13 +209,12 @@ async fn search_server_messages_with_sender_filter() {
     insert_message(&pool, &channel_id, &user_id, "alice's message").await;
     insert_message(&pool, &channel_id, &user2_id, "bob's message").await;
 
-    let (h, v) = auth_header(&token);
     let res = server
         .get(&format!(
             "/api/servers/{}/messages/search?sender_id={}",
             server_id, user2_id
         ))
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .await;
 
     res.assert_status_ok();
@@ -207,8 +226,7 @@ async fn search_server_messages_with_sender_filter() {
 
 #[tokio::test]
 async fn get_reactions_for_messages() {
-    let (server, pool, user_id, token, _server_id, channel_id) =
-        setup_with_channel().await;
+    let (server, pool, user_id, token, _server_id, channel_id) = setup_with_channel().await;
 
     let msg_id = insert_message(&pool, &channel_id, &user_id, "react to me").await;
 
@@ -225,10 +243,9 @@ async fn get_reactions_for_messages() {
     .await
     .unwrap();
 
-    let (h, v) = auth_header(&token);
     let res = server
         .get(&format!("/api/messages/reactions?ids={}", msg_id))
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .await;
 
     res.assert_status_ok();

@@ -9,10 +9,8 @@ use serde_json::json;
 async fn room_voice_join_broadcasts_participants() {
     let (base, pool) = start_server().await;
 
-    let (user1_id, token1) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
-    let (user2_id, token2) =
-        common::create_test_user(&pool, "bob@test.com", "bob", "pass123").await;
+    let (user1_id, token1) = common::create_test_user(&pool, "alice").await;
+    let (user2_id, token2) = common::create_test_user(&pool, "bob").await;
     let server_id = common::create_test_server(&pool, &user1_id, "TestServer").await;
     common::add_member(&pool, &user2_id, &server_id, "member").await;
     let room_id = common::create_room(&pool, &server_id, "Hang Out", &user1_id).await;
@@ -41,8 +39,7 @@ async fn room_voice_join_broadcasts_participants() {
 async fn room_voice_leave_broadcasts_empty() {
     let (base, pool) = start_server().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let room_id = common::create_room(&pool, &server_id, "Temp Room", &user_id).await;
 
@@ -69,9 +66,7 @@ async fn room_voice_leave_broadcasts_empty() {
     let has_empty = msgs.iter().any(|m| {
         m["type"] == "voice_state"
             && m["channelId"] == room_id
-            && m["participants"]
-                .as_array()
-                .is_some_and(|a| a.is_empty())
+            && m["participants"].as_array().is_some_and(|a| a.is_empty())
     });
     assert!(has_empty, "Should broadcast empty participants after leave");
 }
@@ -80,10 +75,8 @@ async fn room_voice_leave_broadcasts_empty() {
 async fn room_voice_multiple_users_in_room() {
     let (base, pool) = start_server().await;
 
-    let (user1_id, token1) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
-    let (user2_id, token2) =
-        common::create_test_user(&pool, "bob@test.com", "bob", "pass123").await;
+    let (user1_id, token1) = common::create_test_user(&pool, "alice").await;
+    let (user2_id, token2) = common::create_test_user(&pool, "bob").await;
     let server_id = common::create_test_server(&pool, &user1_id, "TestServer").await;
     common::add_member(&pool, &user2_id, &server_id, "member").await;
     let room_id = common::create_room(&pool, &server_id, "Party", &user1_id).await;
@@ -114,9 +107,7 @@ async fn room_voice_multiple_users_in_room() {
     let two_participants = msgs.iter().any(|m| {
         m["type"] == "voice_state"
             && m["channelId"] == room_id
-            && m["participants"]
-                .as_array()
-                .is_some_and(|a| a.len() == 2)
+            && m["participants"].as_array().is_some_and(|a| a.len() == 2)
     });
     assert!(two_participants, "Room should show 2 participants");
 }
@@ -125,8 +116,7 @@ async fn room_voice_multiple_users_in_room() {
 async fn room_voice_switch_between_rooms() {
     let (base, pool) = start_server().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let room1_id = common::create_room(&pool, &server_id, "Room A", &user_id).await;
     let room2_id = common::create_room(&pool, &server_id, "Room B", &user_id).await;
@@ -162,19 +152,18 @@ async fn room_voice_switch_between_rooms() {
     let room1_empty = msgs.iter().any(|m| {
         m["type"] == "voice_state"
             && m["channelId"] == room1_id
-            && m["participants"]
-                .as_array()
-                .is_some_and(|a| a.is_empty())
+            && m["participants"].as_array().is_some_and(|a| a.is_empty())
     });
     // Room 2 should have user
     let room2_occupied = msgs.iter().any(|m| {
         m["type"] == "voice_state"
             && m["channelId"] == room2_id
-            && m["participants"]
-                .as_array()
-                .is_some_and(|a| !a.is_empty())
+            && m["participants"].as_array().is_some_and(|a| !a.is_empty())
     });
 
     assert!(room1_empty, "Room 1 should be empty after switch");
-    assert!(room2_occupied, "Room 2 should have participant after switch");
+    assert!(
+        room2_occupied,
+        "Room 2 should have participant after switch"
+    );
 }

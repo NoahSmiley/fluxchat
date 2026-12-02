@@ -1,16 +1,14 @@
-use flux_server::{config::Config, db, routes, ws, AppState};
+use axum::http::{header, HeaderName, HeaderValue, Method};
 use std::sync::Arc;
 use tokio::net::TcpListener;
-use axum::http::{HeaderName, HeaderValue, Method};
-use tower_http::cors::CorsLayer;
+use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::set_header::SetResponseHeaderLayer;
 
-#[tokio::main]
-async fn main() {
-    // Load .env if present
-    dotenvy::dotenv().ok();
+use flux_server::{config::Config, db, routes, AppState};
 
-    // Initialize tracing
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    dotenvy::dotenv().ok();
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -18,53 +16,33 @@ async fn main() {
         )
         .init();
 
-    let config = Config::from_env();
-
-    // Create upload directory
+    let config = Config::from_env()?;
     tokio::fs::create_dir_all(&config.upload_dir)
         .await
-        .expect("Failed to create upload directory");
-
-    // Initialize database
-    let pool = db::init_pool(&config.database_path)
+        .map_err(|e| format!("creating upload directory {}: {e}", config.upload_dir))?;
+    let db = db::connect(&config.database_path)
         .await
-        .expect("Failed to initialize database");
+        .map_err(|e| format!("opening database {}: {e}", config.database_path))?;
+    tracing::info!("Database ready at {}", config.database_path);
 
-    let state = Arc::new(AppState {
-        db: pool,
-        config: config.clone(),
-        gateway: Arc::new(ws::gateway::GatewayState::new()),
-        spotify_auth_pending: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        youtube_url_cache: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-    });
-
-    // Clean up stale rooms from previous server sessions
-    // (in-memory cleanup timers are lost on restart, so empty temp rooms linger in the DB)
-    let cleaned = sqlx::query("DELETE FROM channels WHERE is_room = 1")
-        .execute(&state.db)
-        .await
-        .map(|r| r.rows_affected())
-        .unwrap_or(0);
-    if cleaned > 0 {
-        tracing::info!("Cleaned up {} stale room(s)", cleaned);
+    // Room cleanup timers live in memory, so rooms left over from the previous
+    // run would never be cleaned up.
+    let stale_rooms = sqlx::query("DELETE FROM channels WHERE is_room = 1")
+        .execute(&db)
+        .await?
+        .rows_affected();
+    if stale_rooms > 0 {
+        tracing::info!("Removed {stale_rooms} stale room(s)");
     }
 
-    // Check for yt-dlp
-    match tokio::process::Command::new("yt-dlp").arg("--version").output().await {
-        Ok(output) if output.status.success() => {
-            let version = String::from_utf8_lossy(&output.stdout);
-            tracing::info!("yt-dlp found: {}", version.trim());
-        }
-        _ => {
-            tracing::warn!("yt-dlp not found on PATH — YouTube audio features will be unavailable");
-        }
-    }
+    routes::youtube::log_yt_dlp_version().await;
 
-    // Build router
-    let app = routes::build_router(state.clone())
+    let addr = format!("{}:{}", config.host, config.port);
+    let state = Arc::new(AppState::new(db, config)?);
+    let app = routes::build_router(state)
         .layer(
             CorsLayer::new()
-                .allow_origin(tower_http::cors::AllowOrigin::mirror_request())
+                .allow_origin(AllowOrigin::mirror_request())
                 .allow_methods([
                     Method::GET,
                     Method::POST,
@@ -73,11 +51,7 @@ async fn main() {
                     Method::DELETE,
                     Method::OPTIONS,
                 ])
-                .allow_headers([
-                    HeaderName::from_static("content-type"),
-                    HeaderName::from_static("cookie"),
-                    HeaderName::from_static("authorization"),
-                ])
+                .allow_headers([header::CONTENT_TYPE, header::COOKIE, header::AUTHORIZATION])
                 .allow_credentials(true),
         )
         .layer(SetResponseHeaderLayer::overriding(
@@ -85,12 +59,10 @@ async fn main() {
             HeaderValue::from_static("cross-origin"),
         ));
 
-    let addr = format!("{}:{}", config.host, config.port);
-    let listener = TcpListener::bind(&addr).await.expect("Failed to bind");
-
-    tracing::info!("Flux server running on {}", addr);
-
-    axum::serve(listener, app)
+    let listener = TcpListener::bind(&addr)
         .await
-        .expect("Server error");
+        .map_err(|e| format!("binding {addr}: {e}"))?;
+    tracing::info!("Flux server running on {addr}");
+    axum::serve(listener, app).await?;
+    Ok(())
 }

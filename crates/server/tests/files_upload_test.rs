@@ -1,31 +1,16 @@
 mod common;
 
-use axum::http::{HeaderName, HeaderValue, StatusCode};
+use common::setup;
+
+use axum::http::StatusCode;
 use axum_test::multipart::{MultipartForm, Part};
 use axum_test::TestServer;
-
-
-fn auth_header(token: &str) -> (HeaderName, HeaderValue) {
-    (
-        HeaderName::from_static("authorization"),
-        format!("Bearer {}", token).parse().unwrap(),
-    )
-}
-
-async fn setup() -> (TestServer, sqlx::SqlitePool) {
-    let pool = common::setup_test_db().await;
-    let app = common::create_test_app(pool.clone());
-    let server = TestServer::new(app).unwrap();
-    std::fs::create_dir_all("/tmp/flux-test-uploads").ok();
-    (server, pool)
-}
 
 #[tokio::test]
 async fn upload_file_creates_attachment_record() {
     let (server, pool) = setup().await;
 
-    let (_user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let form = MultipartForm::new().add_part(
         "file",
@@ -34,10 +19,9 @@ async fn upload_file_creates_attachment_record() {
             .mime_type("text/plain"),
     );
 
-    let (h, v) = auth_header(&token);
     let res = server
         .post("/api/upload")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .multipart(form)
         .await;
 
@@ -50,18 +34,63 @@ async fn upload_file_creates_attachment_record() {
 }
 
 #[tokio::test]
+async fn uploads_are_limited_by_max_upload_bytes_not_the_json_body_limit() {
+    use flux_server::{config::Config, routes};
+
+    let pool = common::setup_test_db().await;
+    std::fs::create_dir_all(common::UPLOAD_DIR).ok();
+    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
+    let config = Config {
+        max_upload_bytes: 12 * 1024 * 1024,
+        ..common::test_config()
+    };
+    let server = TestServer::new(routes::build_router(common::test_state(pool, config))).unwrap();
+
+    // Larger than the 10 MB limit on other request bodies.
+    let size = 11 * 1024 * 1024;
+    let res = server
+        .post("/api/upload")
+        .authorization_bearer(&token)
+        .multipart(
+            MultipartForm::new().add_part(
+                "file",
+                Part::bytes(vec![7u8; size])
+                    .file_name("big.bin")
+                    .mime_type("application/octet-stream"),
+            ),
+        )
+        .await;
+    res.assert_status_ok();
+    let body: serde_json::Value = res.json();
+    assert_eq!(body["size"], size);
+    let stored = format!(
+        "{}/{}.bin",
+        common::UPLOAD_DIR,
+        body["id"].as_str().unwrap()
+    );
+    assert_eq!(std::fs::metadata(&stored).unwrap().len(), size as u64);
+    std::fs::remove_file(stored).unwrap();
+
+    // Other routes keep the smaller limit.
+    server
+        .patch("/api/users/me")
+        .authorization_bearer(&token)
+        .json(&serde_json::json!({ "image": "x".repeat(size) }))
+        .await
+        .assert_status(StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
 async fn upload_file_no_file_returns_400() {
     let (server, pool) = setup().await;
 
-    let (_user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let form = MultipartForm::new(); // No parts added
 
-    let (h, v) = auth_header(&token);
     let res = server
         .post("/api/upload")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .multipart(form)
         .await;
 
@@ -72,38 +101,18 @@ async fn upload_file_no_file_returns_400() {
 
 #[tokio::test]
 async fn upload_file_too_large() {
-    use flux_server::{config::Config, routes, ws, AppState};
-    use std::sync::Arc;
+    use flux_server::{config::Config, routes};
 
     let pool = common::setup_test_db().await;
-    std::fs::create_dir_all("/tmp/flux-test-uploads").ok();
+    std::fs::create_dir_all(common::UPLOAD_DIR).ok();
 
-    let (_user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
 
-    // Create a custom app with a very small max upload size
-    let state = Arc::new(AppState {
-        db: pool.clone(),
-        config: Config {
-            host: "127.0.0.1".into(),
-            port: 0,
-            database_path: ":memory:".into(),
-            auth_secret: "test-secret".into(),
-            livekit_api_key: "".into(),
-            livekit_api_secret: "".into(),
-            livekit_url: "ws://localhost:7880".into(),
-            livekit_cloud_api_key: None,
-            livekit_cloud_api_secret: None,
-            livekit_cloud_url: None,
-            upload_dir: "/tmp/flux-test-uploads".into(),
-            max_upload_bytes: 100, // Very small limit
-            room_cleanup_delay_secs: 2,
-            athion_url: "http://localhost:0".into(),
-        },
-        gateway: Arc::new(ws::gateway::GatewayState::new()),
-        spotify_auth_pending: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        youtube_url_cache: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-    });
+    let config = Config {
+        max_upload_bytes: 100,
+        ..common::test_config()
+    };
+    let state = common::test_state(pool.clone(), config);
     let server = TestServer::new(routes::build_router(state)).unwrap();
 
     // Create 200-byte payload (exceeds 100-byte limit)
@@ -115,10 +124,9 @@ async fn upload_file_too_large() {
             .mime_type("application/octet-stream"),
     );
 
-    let (h, v) = auth_header(&token);
     let res = server
         .post("/api/upload")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .multipart(form)
         .await;
 
@@ -154,8 +162,7 @@ async fn upload_without_auth_returns_401() {
 async fn serve_file_existing() {
     let (server, pool) = setup().await;
 
-    let (_user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let form = MultipartForm::new().add_part(
         "file",
@@ -164,10 +171,9 @@ async fn serve_file_existing() {
             .mime_type("text/plain"),
     );
 
-    let (h, v) = auth_header(&token);
     let res = server
         .post("/api/upload")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .multipart(form)
         .await;
 
@@ -189,9 +195,7 @@ async fn serve_file_existing() {
 async fn serve_file_not_found() {
     let (server, _pool) = setup().await;
 
-    let res = server
-        .get("/api/files/nonexistent-id/foo.txt")
-        .await;
+    let res = server.get("/api/files/nonexistent-id/foo.txt").await;
 
     res.assert_status(StatusCode::NOT_FOUND);
     let body: serde_json::Value = res.json();
@@ -202,8 +206,7 @@ async fn serve_file_not_found() {
 async fn serve_file_correct_disposition_inline() {
     let (server, pool) = setup().await;
 
-    let (_user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let form = MultipartForm::new().add_part(
         "file",
@@ -212,10 +215,9 @@ async fn serve_file_correct_disposition_inline() {
             .mime_type("image/png"),
     );
 
-    let (h, v) = auth_header(&token);
     let res = server
         .post("/api/upload")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .multipart(form)
         .await;
 

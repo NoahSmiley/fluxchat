@@ -1,151 +1,153 @@
-use crate::AppState;
-use crate::models::AuthUser;
+use std::time::Duration;
+
+use super::Connection;
+use crate::auth::AuthUser;
+use crate::models::{SOUND_URL_COLUMNS, SOUND_URL_JOINS};
 use crate::ws::events::ServerEvent;
-use crate::ws::gateway::ClientId;
+use crate::ws::gateway::LeftVoice;
+use crate::AppState;
 
-/// Resolve a user's intro/exit sound attachment IDs to URLs.
-async fn lookup_sound_urls(db: &sqlx::SqlitePool, user_id: &str) -> (Option<String>, Option<String>) {
-    let row = sqlx::query_as::<_, (Option<String>, Option<String>, Option<String>, Option<String>)>(
-        r#"SELECT u.intro_sound_attachment_id, a_intro.filename,
-                  u.exit_sound_attachment_id, a_exit.filename
-           FROM "user" u
-           LEFT JOIN attachments a_intro ON a_intro.id = u.intro_sound_attachment_id
-           LEFT JOIN attachments a_exit  ON a_exit.id  = u.exit_sound_attachment_id
-           WHERE u.id = ?"#,
-    )
-    .bind(user_id)
-    .fetch_optional(db)
-    .await
-    .ok()
-    .flatten();
-
-    match row {
-        Some((intro_id, intro_name, exit_id, exit_name)) => {
-            let intro = intro_id.zip(intro_name).map(|(id, name)| format!("/files/{}/{}", id, name));
-            let exit = exit_id.zip(exit_name).map(|(id, name)| format!("/files/{}/{}", id, name));
-            (intro, exit)
-        }
-        None => (None, None),
-    }
-}
-
-pub async fn handle_voice_state(
+/// `action` is `join` or `leave`; anything else is ignored.
+pub(super) async fn voice_state(
     state: &AppState,
-    client_id: ClientId,
-    user: &AuthUser,
+    conn: &Connection,
     channel_id: &str,
     action: &str,
-) {
+) -> sqlx::Result<()> {
     match action {
-        "join" => {
-            state.gateway.cancel_room_cleanup(channel_id).await;
-
-            let (intro_url, exit_url) = lookup_sound_urls(&state.db, &user.id).await;
-
-            state.gateway.voice_join(client_id, channel_id, intro_url.clone(), exit_url).await;
-            let participants = state.gateway.voice_channel_participants(channel_id).await;
-            state
-                .gateway
-                .broadcast_all(
-                    &ServerEvent::VoiceState {
-                        channel_id: channel_id.to_string(),
-                        participants,
-                    },
-                    None,
-                )
-                .await;
-
-            // Notify clients so they can play the intro sound
-            state
-                .gateway
-                .broadcast_all(
-                    &ServerEvent::VoiceJoinLeave {
-                        channel_id: channel_id.to_string(),
-                        user_id: user.id.clone(),
-                        username: user.username.clone(),
-                        action: "join".to_string(),
-                        sound_url: intro_url,
-                    },
-                    None,
-                )
-                .await;
-        }
+        "join" => join(state, conn, channel_id).await,
         "leave" => {
-            // voice_leave returns the leaving user's data (including exit sound URL)
-            if let Some((left_channel, left_data)) = state.gateway.voice_leave(client_id).await {
-                let participants =
-                    state.gateway.voice_channel_participants(&left_channel).await;
-
-                if participants.is_empty() {
-                    let _ = sqlx::query(
-                        r#"UPDATE "listening_sessions" SET "is_playing" = 0, "updated_at" = datetime('now') WHERE "voice_channel_id" = ? AND "is_playing" = 1"#,
-                    )
-                    .bind(&left_channel)
-                    .execute(&state.db)
-                    .await;
-
-                    let is_room = sqlx::query_scalar::<_, i64>(
-                        "SELECT is_room FROM channels WHERE id = ?",
-                    )
-                    .bind(&left_channel)
-                    .fetch_optional(&state.db)
+            if let Some(left) = state.gateway.voice_leave(conn.id).await {
+                if state
+                    .gateway
+                    .voice_channel_participants(&left.channel_id)
                     .await
-                    .ok()
-                    .flatten();
-
-                    if is_room == Some(1) {
-                        state.gateway.schedule_room_cleanup(
-                            left_channel.clone(),
-                            std::time::Duration::from_secs(state.config.room_cleanup_delay_secs),
-                            state.db.clone(),
-                        ).await;
-                    }
+                    .is_empty()
+                {
+                    pause_listening(state, &left.channel_id).await;
                 }
-
-                // Notify clients so they can play the exit sound
-                state
-                    .gateway
-                    .broadcast_all(
-                        &ServerEvent::VoiceJoinLeave {
-                            channel_id: left_channel.clone(),
-                            user_id: user.id.clone(),
-                            username: user.username.clone(),
-                            action: "leave".to_string(),
-                            sound_url: left_data.exit_sound_url,
-                        },
-                        None,
-                    )
-                    .await;
-
-                state
-                    .gateway
-                    .broadcast_all(
-                        &ServerEvent::VoiceState {
-                            channel_id: left_channel,
-                            participants,
-                        },
-                        None,
-                    )
-                    .await;
+                announce_leave(state, &conn.user, left).await;
             }
         }
         _ => {}
     }
+    Ok(())
 }
 
-pub async fn handle_drink_update(
+async fn join(state: &AppState, conn: &Connection, channel_id: &str) {
+    state.gateway.cancel_room_cleanup(channel_id).await;
+
+    let (intro_sound_url, exit_sound_url) = sound_urls(state, &conn.user.id).await;
+    state
+        .gateway
+        .voice_join(conn.id, channel_id, exit_sound_url)
+        .await;
+
+    let participants = state.gateway.voice_channel_participants(channel_id).await;
+    let voice_state = ServerEvent::VoiceState {
+        channel_id: channel_id.to_string(),
+        participants,
+    };
+    state.gateway.broadcast_all(&voice_state, None).await;
+    let joined = ServerEvent::VoiceJoinLeave {
+        channel_id: channel_id.to_string(),
+        user_id: conn.user.id.clone(),
+        username: conn.user.username.clone(),
+        action: "join".to_string(),
+        sound_url: intro_sound_url,
+    };
+    state.gateway.broadcast_all(&joined, None).await;
+}
+
+/// The user's join and leave sound URLs. Voice works without them, so a
+/// failed lookup only loses the sounds.
+async fn sound_urls(state: &AppState, user_id: &str) -> (Option<String>, Option<String>) {
+    let urls = sqlx::query_as(&format!(
+        r#"SELECT {SOUND_URL_COLUMNS} FROM "user" u {SOUND_URL_JOINS} WHERE u.id = ?"#
+    ))
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await;
+    match urls {
+        Ok(urls) => urls.unwrap_or_default(),
+        Err(e) => {
+            tracing::error!("Loading voice sounds of {user_id}: {e}");
+            (None, None)
+        }
+    }
+}
+
+/// Pauses the channel's listening session once nobody is left to hear it.
+async fn pause_listening(state: &AppState, channel_id: &str) {
+    let paused = sqlx::query(
+        r#"UPDATE "listening_sessions" SET is_playing = 0, updated_at = datetime('now')
+           WHERE voice_channel_id = ? AND is_playing = 1"#,
+    )
+    .bind(channel_id)
+    .execute(&state.db)
+    .await;
+    if let Err(e) = paused {
+        tracing::error!("Pausing listening session in {channel_id}: {e}");
+    }
+}
+
+/// Tells everyone a user left a voice channel, and schedules the channel for
+/// deletion if it is a room that is now empty.
+pub(super) async fn announce_leave(state: &AppState, user: &AuthUser, left: LeftVoice) {
+    let participants = state
+        .gateway
+        .voice_channel_participants(&left.channel_id)
+        .await;
+    if participants.is_empty() {
+        let is_room: sqlx::Result<Option<bool>> =
+            sqlx::query_scalar("SELECT is_room = 1 FROM channels WHERE id = ?")
+                .bind(&left.channel_id)
+                .fetch_optional(&state.db)
+                .await;
+        match is_room {
+            Ok(Some(true)) => {
+                let delay = Duration::from_secs(state.config.room_cleanup_delay_secs);
+                state
+                    .gateway
+                    .schedule_room_cleanup(left.channel_id.clone(), delay, state.db.clone())
+                    .await;
+            }
+            Ok(_) => {}
+            Err(e) => tracing::error!("Checking whether {} is a room: {e}", left.channel_id),
+        }
+    }
+
+    let event = ServerEvent::VoiceJoinLeave {
+        channel_id: left.channel_id.clone(),
+        user_id: user.id.clone(),
+        username: user.username.clone(),
+        action: "leave".to_string(),
+        sound_url: left.exit_sound_url,
+    };
+    state.gateway.broadcast_all(&event, None).await;
+    let voice_state = ServerEvent::VoiceState {
+        channel_id: left.channel_id,
+        participants,
+    };
+    state.gateway.broadcast_all(&voice_state, None).await;
+}
+
+pub(super) async fn drink_update(
     state: &AppState,
-    user: &AuthUser,
-    channel_id: &str,
+    conn: &Connection,
+    channel_id: String,
     drink_count: i32,
 ) {
-    state.gateway.update_drink_count(&user.id, channel_id, drink_count).await;
-    let participants = state.gateway.voice_channel_participants(channel_id).await;
+    state
+        .gateway
+        .update_drink_count(&conn.user.id, &channel_id, drink_count)
+        .await;
+    let participants = state.gateway.voice_channel_participants(&channel_id).await;
     state
         .gateway
         .broadcast_all(
             &ServerEvent::VoiceState {
-                channel_id: channel_id.to_string(),
+                channel_id,
                 participants,
             },
             None,
@@ -153,158 +155,75 @@ pub async fn handle_drink_update(
         .await;
 }
 
-pub async fn handle_spotify_playback(
+/// Plays a soundboard sound for everyone. The sender must be in that voice channel.
+pub(super) async fn play_sound(
     state: &AppState,
-    client_id: ClientId,
-    session_id: String,
-    action: String,
-    track_uri: Option<String>,
-    position_ms: Option<i64>,
-    source: String,
-    track_name: Option<String>,
-    track_artist: Option<String>,
-    track_image_url: Option<String>,
-    track_duration_ms: Option<i64>,
-) {
-    let session = sqlx::query_as::<_, (String, String)>(
-        r#"SELECT host_user_id, voice_channel_id FROM "listening_sessions" WHERE id = ?"#,
+    conn: &Connection,
+    channel_id: String,
+    sound_id: String,
+) -> sqlx::Result<()> {
+    if state.gateway.voice_channel_of(conn.id).await.as_deref() != Some(channel_id.as_str()) {
+        return Ok(());
+    }
+    let sound: Option<(String, String, f64)> = sqlx::query_as(
+        "SELECT s.audio_attachment_id, a.filename, s.volume
+         FROM soundboard_sounds s
+         JOIN attachments a ON a.id = s.audio_attachment_id
+         WHERE s.id = ?",
     )
-    .bind(&session_id)
+    .bind(&sound_id)
     .fetch_optional(&state.db)
-    .await
-    .ok()
-    .flatten();
-
-    let (_host_id, voice_channel_id) = match session {
-        Some(s) => s,
-        None => return,
+    .await?;
+    let Some((audio_attachment_id, audio_filename, volume)) = sound else {
+        return Ok(());
     };
 
-    let now = chrono::Utc::now().to_rfc3339();
-    match action.as_str() {
-        "play" => {
-            let _ = sqlx::query(
-                r#"UPDATE "listening_sessions" SET is_playing = 1, current_track_uri = COALESCE(?, current_track_uri), current_track_position_ms = COALESCE(?, current_track_position_ms), updated_at = ? WHERE id = ?"#,
-            )
-            .bind(&track_uri)
-            .bind(position_ms)
-            .bind(&now)
-            .bind(&session_id)
-            .execute(&state.db)
-            .await;
-        }
-        "pause" => {
-            let _ = sqlx::query(
-                r#"UPDATE "listening_sessions" SET is_playing = 0, current_track_position_ms = COALESCE(?, current_track_position_ms), updated_at = ? WHERE id = ?"#,
-            )
-            .bind(position_ms)
-            .bind(&now)
-            .bind(&session_id)
-            .execute(&state.db)
-            .await;
-        }
-        "seek" => {
-            if let Some(pos) = position_ms {
-                let _ = sqlx::query(
-                    r#"UPDATE "listening_sessions" SET current_track_position_ms = ?, updated_at = ? WHERE id = ?"#,
-                )
-                .bind(pos)
-                .bind(&now)
-                .bind(&session_id)
-                .execute(&state.db)
-                .await;
-            }
-        }
-        "skip" => {
-            let _ = sqlx::query(
-                r#"UPDATE "listening_sessions" SET current_track_uri = ?, current_track_position_ms = 0, is_playing = 1, updated_at = ? WHERE id = ?"#,
-            )
-            .bind(&track_uri)
-            .bind(&now)
-            .bind(&session_id)
-            .execute(&state.db)
-            .await;
-
-            if let Some(uri) = &track_uri {
-                let _ = sqlx::query(
-                    r#"DELETE FROM "session_queue" WHERE session_id = ? AND track_uri = ?"#,
-                )
-                .bind(&session_id)
-                .bind(uri)
-                .execute(&state.db)
-                .await;
-            }
-        }
-        _ => return,
-    }
-
-    state
-        .gateway
-        .broadcast_all(
-            &ServerEvent::SpotifyPlaybackSync {
-                session_id,
-                voice_channel_id,
-                action,
-                track_uri,
-                position_ms,
-                source,
-                track_name,
-                track_artist,
-                track_image_url,
-                track_duration_ms,
-            },
-            Some(client_id),
-        )
-        .await;
+    let event = ServerEvent::SoundboardPlay {
+        channel_id,
+        sound_id,
+        audio_attachment_id,
+        audio_filename,
+        volume,
+        username: conn.user.username.clone(),
+    };
+    state.gateway.broadcast_all(&event, None).await;
+    Ok(())
 }
 
-pub async fn handle_play_sound(
+/// Asks to enter a locked room: notifies its creator and the server's admins.
+pub(super) async fn room_knock(
     state: &AppState,
-    client_id: ClientId,
-    user: &AuthUser,
-    channel_id: &str,
-    sound_id: &str,
-) {
-    let sender_channel = {
-        let clients = state.gateway.clients.read().await;
-        clients.get(&client_id).and_then(|c| c.voice_channel_id.clone())
+    conn: &Connection,
+    channel_id: String,
+) -> sqlx::Result<()> {
+    let room: Option<(Option<String>, bool, String)> =
+        sqlx::query_as("SELECT creator_id, is_locked != 0, server_id FROM channels WHERE id = ?")
+            .bind(&channel_id)
+            .fetch_optional(&state.db)
+            .await?;
+    let Some((creator_id, true, server_id)) = room else {
+        return Ok(());
     };
-    if sender_channel.as_deref() != Some(channel_id) {
-        return;
+
+    let event = ServerEvent::RoomKnock {
+        channel_id,
+        user_id: conn.user.id.clone(),
+        username: conn.user.username.clone(),
+    };
+    if let Some(creator_id) = &creator_id {
+        state.gateway.send_to_user(creator_id, &event).await;
     }
 
-    let row = sqlx::query_as::<_, (String, String, f64)>(
-        r#"SELECT
-            s.audio_attachment_id,
-            a_audio.filename,
-            s.volume
-           FROM soundboard_sounds s
-           JOIN attachments a_audio ON a_audio.id = s.audio_attachment_id
-           WHERE s.id = ?"#,
+    let admins: Vec<String> = sqlx::query_scalar(
+        "SELECT user_id FROM memberships WHERE server_id = ? AND role IN ('admin', 'owner')",
     )
-    .bind(sound_id)
-    .fetch_optional(&state.db)
-    .await
-    .ok()
-    .flatten();
-
-    let (audio_attachment_id, audio_filename, volume) = match row {
-        Some(r) => r,
-        None => return,
-    };
-
-    state
-        .gateway
-        .broadcast_all(
-            &ServerEvent::SoundboardPlay {
-                channel_id: channel_id.to_string(),
-                sound_id: sound_id.to_string(),
-                audio_attachment_id,
-                audio_filename,
-                volume,
-                username: user.username.clone(),
-            },
-            None,
-        )
-        .await;
+    .bind(&server_id)
+    .fetch_all(&state.db)
+    .await?;
+    for admin_id in admins {
+        if Some(&admin_id) != creator_id.as_ref() && admin_id != conn.user.id {
+            state.gateway.send_to_user(&admin_id, &event).await;
+        }
+    }
+    Ok(())
 }

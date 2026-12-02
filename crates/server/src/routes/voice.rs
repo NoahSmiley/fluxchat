@@ -1,151 +1,123 @@
-use axum::{
-    extract::State,
-    http::StatusCode,
-    response::IntoResponse,
-    Json,
-};
+use axum::{extract::State, http::StatusCode, Json};
+use livekit_api::access_token::{AccessToken, AccessTokenError, VideoGrants};
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-use crate::models::{AuthUser, VoiceTokenRequest};
+use crate::auth::AuthUser;
+use crate::error::{AppError, AppResult};
+use crate::membership;
 use crate::AppState;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceTokenRequest {
+    channel_id: String,
+    /// Viewers join to watch a screen share and cannot publish.
+    viewer: Option<bool>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceTokenResponse {
+    token: String,
+    url: String,
+    /// Set only in hybrid mode, where screen share uses the self-hosted server.
+    screen_token: Option<String>,
+    screen_url: Option<String>,
+}
+
+struct Participant<'a> {
+    identity: &'a str,
+    name: &'a str,
+    room: &'a str,
+    can_publish: bool,
+}
+
+fn livekit_token(
+    api_key: &str,
+    api_secret: &str,
+    who: &Participant,
+) -> Result<String, AccessTokenError> {
+    AccessToken::with_api_key(api_key, api_secret)
+        .with_identity(who.identity)
+        .with_name(who.name)
+        .with_grants(VideoGrants {
+            room_join: true,
+            room: who.room.to_string(),
+            can_publish: who.can_publish,
+            can_subscribe: true,
+            can_update_own_metadata: true,
+            ..Default::default()
+        })
+        .to_jwt()
+}
 
 /// POST /api/voice/token
 pub async fn get_token(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Json(body): Json<VoiceTokenRequest>,
-) -> impl IntoResponse {
-    // Verify channel exists and is a voice channel
-    let channel = sqlx::query_as::<_, (String, String)>(
-        "SELECT server_id, type FROM channels WHERE id = ?",
-    )
-    .bind(&body.channel_id)
-    .fetch_optional(&state.db)
-    .await
-    .ok()
-    .flatten();
-
-    let (server_id, channel_type) = match channel {
-        Some(c) => c,
-        None => {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(serde_json::json!({"error": "Channel not found"})),
-            )
-                .into_response()
-        }
-    };
-
+) -> AppResult<Json<VoiceTokenResponse>> {
+    let (server_id, channel_type) =
+        sqlx::query_as::<_, (String, String)>("SELECT server_id, type FROM channels WHERE id = ?")
+            .bind(&body.channel_id)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or_else(|| AppError::not_found("Channel not found"))?;
     if channel_type != "voice" {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({"error": "Not a voice channel"})),
-        )
-            .into_response();
+        return Err(AppError::bad_request("Not a voice channel"));
     }
+    membership::require_member(&state.db, &user.id, &server_id).await?;
 
-    // Verify membership
-    let is_member = sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(*) FROM memberships WHERE user_id = ? AND server_id = ?",
-    )
-    .bind(&user.id)
-    .bind(&server_id)
-    .fetch_one(&state.db)
-    .await
-    .unwrap_or(0);
-
-    if is_member == 0 {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(serde_json::json!({"error": "Not a member of this server"})),
-        )
-            .into_response();
-    }
-
-    // Resolve effective LiveKit credentials (cloud takes priority over self-hosted)
-    let (lk_api_key, lk_api_secret, lk_url) = state.config.effective_livekit();
-
-    // Check LiveKit is configured
-    if lk_api_key.is_empty() || lk_api_secret.is_empty() {
-        return (
+    let config = &state.config;
+    let (api_key, api_secret, url) = config.effective_livekit();
+    if api_key.is_empty() || api_secret.is_empty() {
+        return Err(AppError::new(
             StatusCode::SERVICE_UNAVAILABLE,
-            Json(serde_json::json!({"error": "LiveKit not configured. Set LIVEKIT_API_KEY and LIVEKIT_API_SECRET in .env"})),
-        )
-            .into_response();
+            "LiveKit not configured. Set LIVEKIT_API_KEY and LIVEKIT_API_SECRET in .env",
+        ));
     }
 
-    // Generate LiveKit access token
-    let is_viewer = body.viewer.unwrap_or(false);
-    let identity = if is_viewer {
-        format!("{}-viewer", user.id)
+    let viewer = body.viewer.unwrap_or(false);
+    let (identity, name) = if viewer {
+        (
+            format!("{}-viewer", user.id),
+            format!("{} (viewer)", user.username),
+        )
     } else {
-        user.id.clone()
+        (user.id.clone(), user.username.clone())
     };
-    let name = if is_viewer {
-        format!("{} (viewer)", user.username)
-    } else {
-        user.username.clone()
+    let participant = Participant {
+        identity: &identity,
+        name: &name,
+        room: &body.channel_id,
+        can_publish: !viewer,
     };
 
-    let token = livekit_api::access_token::AccessToken::with_api_key(
-        lk_api_key,
-        lk_api_secret,
-    )
-    .with_identity(&identity)
-    .with_name(&name)
-    .with_grants(livekit_api::access_token::VideoGrants {
-        room_join: true,
-        room: body.channel_id.clone(),
-        can_publish: !is_viewer,
-        can_subscribe: true,
-        can_update_own_metadata: true,
-        ..Default::default()
-    })
-    .to_jwt();
-
-    match token {
-        Ok(jwt) => {
-            // Hybrid mode: generate a second token for self-hosted LiveKit (screen share)
-            let (screen_token, screen_url) = if state.config.is_hybrid_livekit() {
-                let st = livekit_api::access_token::AccessToken::with_api_key(
-                    &state.config.livekit_api_key,
-                    &state.config.livekit_api_secret,
-                )
-                .with_identity(&identity)
-                .with_name(&name)
-                .with_grants(livekit_api::access_token::VideoGrants {
-                    room_join: true,
-                    room: body.channel_id.clone(),
-                    can_publish: !is_viewer,
-                    can_subscribe: true,
-                    can_update_own_metadata: true,
-                    ..Default::default()
-                })
-                .to_jwt();
-
-                match st {
-                    Ok(screen_jwt) => (
-                        serde_json::Value::String(screen_jwt),
-                        serde_json::Value::String(state.config.livekit_url.clone()),
-                    ),
-                    Err(_) => (serde_json::Value::Null, serde_json::Value::Null),
-                }
-            } else {
-                (serde_json::Value::Null, serde_json::Value::Null)
-            };
-
-            Json(serde_json::json!({
-                "token": jwt,
-                "url": lk_url,
-                "screenToken": screen_token,
-                "screenUrl": screen_url,
-            }))
-            .into_response()
-        }
-        Err(_) => (
+    let token = livekit_token(api_key, api_secret, &participant).map_err(|e| {
+        tracing::error!("LiveKit token generation failed: {e}");
+        AppError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"error": "Failed to generate token"})),
+            "Failed to generate token",
         )
-            .into_response(),
-    }
+    })?;
+
+    let screen_token = if config.is_hybrid_livekit() {
+        livekit_token(
+            &config.livekit_api_key,
+            &config.livekit_api_secret,
+            &participant,
+        )
+        .inspect_err(|e| tracing::warn!("LiveKit screen share token generation failed: {e}"))
+        .ok()
+    } else {
+        None
+    };
+
+    Ok(Json(VoiceTokenResponse {
+        token,
+        url: url.to_string(),
+        screen_url: screen_token.as_ref().map(|_| config.livekit_url.clone()),
+        screen_token,
+    }))
 }

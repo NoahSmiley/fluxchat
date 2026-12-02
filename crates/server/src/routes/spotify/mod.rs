@@ -2,181 +2,148 @@ mod oauth;
 mod sessions;
 mod token;
 
-pub use oauth::*;
-pub use sessions::*;
+pub use oauth::{init_auth, spotify_callback_get};
+pub use sessions::{add_to_queue, create_session, delete_session, get_session, remove_from_queue};
 
 use axum::{
     extract::{Query, State},
     http::StatusCode,
-    response::IntoResponse,
     Json,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::sync::Arc;
 
-use crate::models::{AuthUser, SpotifyAccountInfo};
+use crate::auth::AuthUser;
+use crate::error::{AppError, AppResult};
 use crate::AppState;
+use token::{valid_token, TokenError};
 
-pub(crate) use token::get_valid_token;
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountInfo {
+    linked: bool,
+    display_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct SearchQuery {
+    q: Option<String>,
+}
 
 /// GET /api/spotify/auth-info
 pub async fn get_auth_info(
     user: AuthUser,
     State(state): State<Arc<AppState>>,
-) -> impl IntoResponse {
-    let row = sqlx::query_as::<_, (String,)>(
-        r#"SELECT COALESCE(scope, '') FROM "account" WHERE userId = ? AND providerId = 'spotify'"#,
+) -> AppResult<Json<AccountInfo>> {
+    // The account id of a Spotify link is the user's Spotify display name.
+    let display_name: Option<String> = sqlx::query_scalar(
+        r#"SELECT accountId FROM "account" WHERE userId = ? AND providerId = 'spotify'"#,
     )
     .bind(&user.id)
     .fetch_optional(&state.db)
-    .await
-    .ok()
-    .flatten();
-
-    match row {
-        Some(_) => {
-            let display_name = sqlx::query_scalar::<_, Option<String>>(
-                r#"SELECT accountId FROM "account" WHERE userId = ? AND providerId = 'spotify'"#,
-            )
-            .bind(&user.id)
-            .fetch_optional(&state.db)
-            .await
-            .ok()
-            .flatten()
-            .flatten();
-
-            Json(SpotifyAccountInfo {
-                linked: true,
-                display_name,
-            })
-            .into_response()
-        }
-        None => Json(SpotifyAccountInfo {
-            linked: false,
-            display_name: None,
-        })
-        .into_response(),
-    }
+    .await?;
+    Ok(Json(AccountInfo {
+        linked: display_name.is_some(),
+        display_name,
+    }))
 }
 
 /// POST /api/spotify/unlink
 pub async fn unlink_spotify(
     user: AuthUser,
     State(state): State<Arc<AppState>>,
-) -> impl IntoResponse {
-    let _ = sqlx::query(r#"DELETE FROM "account" WHERE userId = ? AND providerId = 'spotify'"#)
+) -> AppResult<Json<Value>> {
+    sqlx::query(r#"DELETE FROM "account" WHERE userId = ? AND providerId = 'spotify'"#)
         .bind(&user.id)
         .execute(&state.db)
-        .await;
-
-    Json(serde_json::json!({"success": true})).into_response()
+        .await?;
+    Ok(Json(json!({ "success": true })))
 }
 
-/// GET /api/spotify/token
+/// GET /api/spotify/token: an access token for the Web Playback SDK.
 pub async fn get_token(
     user: AuthUser,
     State(state): State<Arc<AppState>>,
-) -> impl IntoResponse {
-    match get_valid_token(&state.db, &user.id).await {
-        Ok(token) => Json(serde_json::json!({"accessToken": token})).into_response(),
-        Err(e) => (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"error": e})),
-        )
-            .into_response(),
-    }
+) -> AppResult<Json<Value>> {
+    let token = valid_token(&state, &user.id).await?;
+    Ok(Json(json!({ "accessToken": token })))
 }
 
-#[derive(Deserialize)]
-pub struct SearchQuery {
-    pub q: Option<String>,
-}
-
-/// GET /api/spotify/search?q=...
+/// GET /api/spotify/search?q=... Searches tracks, or looks up one track when
+/// given an open.spotify.com track link. Responds in Spotify's search format.
 pub async fn search_tracks(
     user: AuthUser,
     State(state): State<Arc<AppState>>,
     Query(query): Query<SearchQuery>,
-) -> impl IntoResponse {
-    let q = match query.q.as_deref() {
-        Some(q) if !q.trim().is_empty() => q.trim().to_string(),
-        _ => return Json(serde_json::json!({"tracks": {"items": []}})).into_response(),
+) -> AppResult<Json<Value>> {
+    let no_tracks = || Json(json!({ "tracks": { "items": [] } }));
+    let Some(q) = query.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) else {
+        return Ok(no_tracks());
     };
 
-    let token = match get_valid_token(&state.db, &user.id).await {
-        Ok(t) => t,
-        Err(e) => {
-            tracing::error!("Spotify token error for search: {}", e);
-            return (
-                StatusCode::UNAUTHORIZED,
-                Json(serde_json::json!({"error": format!("Spotify token error: {}", e)})),
-            )
-                .into_response()
+    let token = match valid_token(&state, &user.id).await {
+        Ok(token) => token,
+        Err(TokenError::Unavailable(reason)) => {
+            tracing::error!("Spotify token error for search: {reason}");
+            return Err(AppError::unauthorized(format!(
+                "Spotify token error: {reason}"
+            )));
         }
+        Err(e) => return Err(e.into()),
     };
 
-    let client = reqwest::Client::new();
-
-    // Detect Spotify track URL — resolve single track instead of searching
-    if q.contains("open.spotify.com/track/") {
-        let track_id = q
-            .split("/track/")
-            .nth(1)
-            .unwrap_or("")
-            .split('?')
-            .next()
-            .unwrap_or("");
-
+    if let Some(link) = q.split("open.spotify.com/track/").nth(1) {
+        let track_id = link.split('?').next().unwrap_or_default();
         if track_id.is_empty() {
-            return Json(serde_json::json!({"tracks": {"items": []}})).into_response();
+            return Ok(no_tracks());
         }
-
-        let url = format!("https://api.spotify.com/v1/tracks/{}", track_id);
-        return match client.get(&url).bearer_auth(&token).send().await {
+        let response = state
+            .http
+            .get(format!("https://api.spotify.com/v1/tracks/{track_id}"))
+            .bearer_auth(&token)
+            .send()
+            .await;
+        return Ok(match response {
             Ok(r) if r.status().is_success() => {
-                let track: serde_json::Value = r.json().await.unwrap_or_default();
-                Json(serde_json::json!({"tracks": {"items": [track]}})).into_response()
+                let track: Value = r.json().await.unwrap_or_default();
+                Json(json!({ "tracks": { "items": [track] } }))
             }
             Ok(r) => {
-                let status = r.status();
-                tracing::error!("Spotify track lookup failed ({})", status);
-                Json(serde_json::json!({"tracks": {"items": []}})).into_response()
+                tracing::error!("Spotify track lookup failed ({})", r.status());
+                no_tracks()
             }
             Err(e) => {
-                tracing::error!("Spotify track lookup error: {}", e);
-                Json(serde_json::json!({"tracks": {"items": []}})).into_response()
+                tracing::error!("Spotify track lookup error: {e}");
+                no_tracks()
             }
-        };
+        });
     }
 
-    match client
+    let response = state
+        .http
         .get("https://api.spotify.com/v1/search")
         .bearer_auth(&token)
-        .query(&[("q", q.as_str()), ("type", "track")])
+        .query(&[("q", q), ("type", "track")])
         .send()
-        .await
-    {
-        Ok(r) if r.status().is_success() => {
-            let data: serde_json::Value = r.json().await.unwrap_or_default();
-            Json(data).into_response()
-        }
+        .await;
+    match response {
+        Ok(r) if r.status().is_success() => Ok(Json(r.json().await.unwrap_or_default())),
         Ok(r) => {
             let status = r.status();
             let body = r.text().await.unwrap_or_default();
-            tracing::error!("Spotify search failed ({}): {}", status, body);
-            (
+            tracing::error!("Spotify search failed ({status}): {body}");
+            Err(AppError::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({"error": format!("Spotify API error ({})", status)})),
-            )
-                .into_response()
+                format!("Spotify API error ({status})"),
+            ))
         }
         Err(e) => {
-            tracing::error!("Spotify search network error: {}", e);
-            (
+            tracing::error!("Spotify search network error: {e}");
+            Err(AppError::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({"error": "Search failed"})),
-            )
-                .into_response()
+                "Search failed",
+            ))
         }
     }
 }

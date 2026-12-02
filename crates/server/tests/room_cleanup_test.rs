@@ -1,76 +1,8 @@
 mod common;
 
-use futures::{SinkExt, StreamExt};
-use serde_json::{json, Value};
-use tokio_tungstenite::{connect_async, tungstenite::Message};
+use common::ws_helpers::{drain_messages, send_json, start_server, ws_connect};
+use serde_json::json;
 
-/// Start the test app on a random TCP port and return the base URL.
-async fn start_server() -> (String, sqlx::SqlitePool) {
-    let pool = common::setup_test_db().await;
-    let app = common::create_test_app(pool.clone());
-
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let base = format!("http://127.0.0.1:{}", addr.port());
-
-    tokio::spawn(async move {
-        axum::serve(listener, app).await.unwrap();
-    });
-
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    (base, pool)
-}
-
-/// Connect a WebSocket with a session token.
-async fn ws_connect(
-    base: &str,
-    token: &str,
-) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>
-{
-    let ws_url = format!(
-        "{}/gateway?token={}",
-        base.replace("http://", "ws://"),
-        token
-    );
-    let (ws, _) = connect_async(&ws_url).await.unwrap();
-    ws
-}
-
-/// Drain all pending messages until timeout.
-async fn drain_messages(
-    ws: &mut tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
-) -> Vec<Value> {
-    let mut messages = Vec::new();
-    loop {
-        let timeout =
-            tokio::time::timeout(std::time::Duration::from_millis(200), ws.next()).await;
-        match timeout {
-            Ok(Some(Ok(Message::Text(text)))) => {
-                if let Ok(v) = serde_json::from_str::<Value>(&text) {
-                    messages.push(v);
-                }
-            }
-            _ => break,
-        }
-    }
-    messages
-}
-
-/// Send a JSON message over WebSocket.
-async fn send_json(
-    ws: &mut tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
-    value: &Value,
-) {
-    ws.send(Message::Text(serde_json::to_string(value).unwrap().into()))
-        .await
-        .unwrap();
-}
-
-/// Helper: check if room still exists in the database.
 async fn room_exists(pool: &sqlx::SqlitePool, room_id: &str) -> bool {
     sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM channels WHERE id = ?")
         .bind(room_id)
@@ -87,8 +19,7 @@ async fn room_exists(pool: &sqlx::SqlitePool, room_id: &str) -> bool {
 async fn cleanup_timer_scheduled_on_last_leave() {
     let (base, pool) = start_server().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let room_id = common::create_room(&pool, &server_id, "Temp Room", &user_id).await;
 
@@ -123,8 +54,7 @@ async fn cleanup_timer_scheduled_on_last_leave() {
 async fn cleanup_cancelled_on_rejoin() {
     let (base, pool) = start_server().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let room_id = common::create_room(&pool, &server_id, "Resilient Room", &user_id).await;
 
@@ -169,8 +99,7 @@ async fn cleanup_deletes_room_and_broadcasts() {
     // Test config uses 2s delay + 5s re-check grace period.
     let (base, pool) = start_server().await;
 
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let room_id = common::create_room(&pool, &server_id, "Doomed Room", &user_id).await;
 
@@ -203,9 +132,11 @@ async fn cleanup_deletes_room_and_broadcasts() {
 
     // Check for room_deleted broadcast
     let msgs = drain_messages(&mut ws).await;
-    let has_deleted = msgs.iter().any(|m| {
-        m["type"] == "room_deleted" && m["channelId"] == room_id
-    });
-    assert!(has_deleted, "Should receive room_deleted event after cleanup");
+    let has_deleted = msgs
+        .iter()
+        .any(|m| m["type"] == "room_deleted" && m["channelId"] == room_id);
+    assert!(
+        has_deleted,
+        "Should receive room_deleted event after cleanup"
+    );
 }
-

@@ -2,7 +2,10 @@ use flux_server::ws::events::{ActivityInfo, ServerEvent};
 use flux_server::ws::gateway::GatewayState;
 use tokio::sync::mpsc;
 
-fn make_tx() -> (mpsc::UnboundedSender<String>, mpsc::UnboundedReceiver<String>) {
+fn make_tx() -> (
+    mpsc::UnboundedSender<String>,
+    mpsc::UnboundedReceiver<String>,
+) {
     mpsc::unbounded_channel()
 }
 
@@ -12,8 +15,8 @@ async fn send_to_user_by_user_id() {
     let (tx1, mut rx1) = make_tx();
     let (tx2, mut rx2) = make_tx();
 
-    let cid1 = gw.next_client_id().await;
-    let cid2 = gw.next_client_id().await;
+    let cid1 = gw.next_client_id();
+    let cid2 = gw.next_client_id();
 
     gw.register(cid1, "u1".into(), "alice".into(), tx1, "online".into())
         .await;
@@ -33,11 +36,11 @@ async fn send_to_user_by_user_id() {
 async fn voice_join() {
     let gw = GatewayState::new();
     let (tx, _rx) = make_tx();
-    let cid = gw.next_client_id().await;
+    let cid = gw.next_client_id();
     gw.register(cid, "u1".into(), "alice".into(), tx, "online".into())
         .await;
 
-    gw.voice_join(cid, "vc1", None, None).await;
+    gw.voice_join(cid, "vc1", None).await;
 
     let participants = gw.voice_channel_participants("vc1").await;
     assert_eq!(participants.len(), 1);
@@ -50,12 +53,12 @@ async fn voice_join() {
 async fn voice_join_leaves_previous_channel() {
     let gw = GatewayState::new();
     let (tx, _rx) = make_tx();
-    let cid = gw.next_client_id().await;
+    let cid = gw.next_client_id();
     gw.register(cid, "u1".into(), "alice".into(), tx, "online".into())
         .await;
 
-    gw.voice_join(cid, "vc1", None, None).await;
-    gw.voice_join(cid, "vc2", None, None).await;
+    gw.voice_join(cid, "vc1", None).await;
+    gw.voice_join(cid, "vc2", None).await;
 
     let p1 = gw.voice_channel_participants("vc1").await;
     let p2 = gw.voice_channel_participants("vc2").await;
@@ -68,17 +71,18 @@ async fn voice_join_leaves_previous_channel() {
 async fn voice_leave() {
     let gw = GatewayState::new();
     let (tx, _rx) = make_tx();
-    let cid = gw.next_client_id().await;
+    let cid = gw.next_client_id();
     gw.register(cid, "u1".into(), "alice".into(), tx, "online".into())
         .await;
 
-    gw.voice_join(cid, "vc1", None, None).await;
-    let left = gw.voice_leave(cid).await;
+    gw.voice_join(cid, "vc1", Some("/files/a/bye.mp3".into()))
+        .await;
+    let left = gw.voice_leave(cid).await.unwrap();
 
-    assert!(left.is_some());
-    let (channel, _data) = left.unwrap();
-    assert_eq!(channel, "vc1");
+    assert_eq!(left.channel_id, "vc1");
+    assert_eq!(left.exit_sound_url.as_deref(), Some("/files/a/bye.mp3"));
     assert_eq!(gw.voice_channel_participants("vc1").await.len(), 0);
+    assert!(gw.voice_leave(cid).await.is_none());
 }
 
 #[tokio::test]
@@ -87,16 +91,16 @@ async fn voice_channel_participants() {
     let (tx1, _rx1) = make_tx();
     let (tx2, _rx2) = make_tx();
 
-    let cid1 = gw.next_client_id().await;
-    let cid2 = gw.next_client_id().await;
+    let cid1 = gw.next_client_id();
+    let cid2 = gw.next_client_id();
 
     gw.register(cid1, "u1".into(), "alice".into(), tx1, "online".into())
         .await;
     gw.register(cid2, "u2".into(), "bob".into(), tx2, "online".into())
         .await;
 
-    gw.voice_join(cid1, "vc1", None, None).await;
-    gw.voice_join(cid2, "vc1", None, None).await;
+    gw.voice_join(cid1, "vc1", None).await;
+    gw.voice_join(cid2, "vc1", None).await;
 
     let participants = gw.voice_channel_participants("vc1").await;
     assert_eq!(participants.len(), 2);
@@ -106,11 +110,11 @@ async fn voice_channel_participants() {
 async fn update_drink_count() {
     let gw = GatewayState::new();
     let (tx, _rx) = make_tx();
-    let cid = gw.next_client_id().await;
+    let cid = gw.next_client_id();
     gw.register(cid, "u1".into(), "alice".into(), tx, "online".into())
         .await;
 
-    gw.voice_join(cid, "vc1", None, None).await;
+    gw.voice_join(cid, "vc1", None).await;
     gw.update_drink_count("u1", "vc1", 5).await;
 
     let participants = gw.voice_channel_participants("vc1").await;
@@ -121,7 +125,7 @@ async fn update_drink_count() {
 async fn set_activity() {
     let gw = GatewayState::new();
     let (tx, _rx) = make_tx();
-    let cid = gw.next_client_id().await;
+    let cid = gw.next_client_id();
     gw.register(cid, "u1".into(), "alice".into(), tx, "online".into())
         .await;
 
@@ -135,7 +139,7 @@ async fn set_activity() {
     };
     gw.set_activity(cid, Some(activity)).await;
 
-    let activities = gw.get_all_activities().await;
+    let activities = gw.activities().await;
     assert_eq!(activities.len(), 1);
     assert_eq!(activities[0].0, "u1");
     assert_eq!(activities[0].1.name, "Spotify");
@@ -147,8 +151,8 @@ async fn get_all_activities_returns_only_with_activity() {
     let (tx1, _rx1) = make_tx();
     let (tx2, _rx2) = make_tx();
 
-    let cid1 = gw.next_client_id().await;
-    let cid2 = gw.next_client_id().await;
+    let cid1 = gw.next_client_id();
+    let cid2 = gw.next_client_id();
 
     gw.register(cid1, "u1".into(), "alice".into(), tx1, "online".into())
         .await;
@@ -166,7 +170,7 @@ async fn get_all_activities_returns_only_with_activity() {
     gw.set_activity(cid1, Some(activity)).await;
     // cid2 has no activity
 
-    let activities = gw.get_all_activities().await;
+    let activities = gw.activities().await;
     assert_eq!(activities.len(), 1);
     assert_eq!(activities[0].0, "u1");
 }
@@ -175,29 +179,23 @@ async fn get_all_activities_returns_only_with_activity() {
 async fn set_status() {
     let gw = GatewayState::new();
     let (tx, _rx) = make_tx();
-    let cid = gw.next_client_id().await;
+    let cid = gw.next_client_id();
     gw.register(cid, "u1".into(), "alice".into(), tx, "online".into())
         .await;
+
+    assert_eq!(
+        gw.online_user_statuses().await,
+        [("u1".to_string(), "online".to_string())]
+    );
 
     gw.set_status(cid, "dnd".into()).await;
+    assert_eq!(
+        gw.online_user_statuses().await,
+        [("u1".to_string(), "dnd".to_string())]
+    );
 
-    let status = gw.get_user_status("u1").await;
-    assert_eq!(status, Some("dnd".into()));
-}
-
-#[tokio::test]
-async fn get_user_status() {
-    let gw = GatewayState::new();
-    let (tx, _rx) = make_tx();
-    let cid = gw.next_client_id().await;
-    gw.register(cid, "u1".into(), "alice".into(), tx, "online".into())
-        .await;
-
-    let status = gw.get_user_status("u1").await;
-    assert_eq!(status, Some("online".into()));
-
-    let missing = gw.get_user_status("unknown").await;
-    assert_eq!(missing, None);
+    gw.set_status(cid, "invisible".into()).await;
+    assert!(gw.online_user_statuses().await.is_empty());
 }
 
 #[tokio::test]
@@ -206,8 +204,8 @@ async fn online_user_statuses_excludes_invisible() {
     let (tx1, _rx1) = make_tx();
     let (tx2, _rx2) = make_tx();
 
-    let cid1 = gw.next_client_id().await;
-    let cid2 = gw.next_client_id().await;
+    let cid1 = gw.next_client_id();
+    let cid2 = gw.next_client_id();
 
     gw.register(cid1, "u1".into(), "alice".into(), tx1, "online".into())
         .await;
@@ -224,13 +222,13 @@ async fn online_user_statuses_excludes_invisible() {
 async fn unregister_cleans_voice_and_subscriptions() {
     let gw = GatewayState::new();
     let (tx, _rx) = make_tx();
-    let cid = gw.next_client_id().await;
+    let cid = gw.next_client_id();
     gw.register(cid, "u1".into(), "alice".into(), tx, "online".into())
         .await;
 
     gw.subscribe_channel(cid, "ch1").await;
     gw.subscribe_dm(cid, "dm1").await;
-    gw.voice_join(cid, "vc1", None, None).await;
+    gw.voice_join(cid, "vc1", None).await;
 
     gw.unregister(cid).await;
 

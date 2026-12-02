@@ -8,7 +8,7 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 #[tokio::test]
 async fn connect_with_valid_token() {
     let (base, pool) = start_server().await;
-    let (_, token) = common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
 
     let mut ws = ws_connect(&base, &token).await;
     // Should receive initial presence messages
@@ -16,7 +16,9 @@ async fn connect_with_valid_token() {
     assert!(!msgs.is_empty(), "Should receive presence on connect");
 
     // Check we got our own presence
-    let has_own_presence = msgs.iter().any(|m| m["type"] == "presence" && m["userId"].as_str().is_some());
+    let has_own_presence = msgs
+        .iter()
+        .any(|m| m["type"] == "presence" && m["userId"].as_str().is_some());
     assert!(has_own_presence);
 }
 
@@ -31,7 +33,7 @@ async fn connect_without_token_closes() {
     let result = tokio::time::timeout(std::time::Duration::from_secs(2), ws.next()).await;
     match result {
         Ok(Some(Ok(Message::Close(_)))) | Ok(None) | Err(_) => {} // Expected
-        Ok(Some(Ok(_))) => {} // Might get empty message before close
+        Ok(Some(Ok(_))) => {}  // Might get empty message before close
         Ok(Some(Err(_))) => {} // Connection error is fine
     }
 }
@@ -52,7 +54,11 @@ async fn connect_with_expired_token_closes() {
         .bind(uuid::Uuid::new_v4().to_string()).bind(&user_id).bind(&token).bind(&expired).bind(&now).bind(&now)
         .execute(&pool).await.unwrap();
 
-    let ws_url = format!("{}/gateway?token={}", base.replace("http://", "ws://"), token);
+    let ws_url = format!(
+        "{}/gateway?token={}",
+        base.replace("http://", "ws://"),
+        token
+    );
     let (mut ws, _) = connect_async(&ws_url).await.unwrap();
 
     // Should close because session is expired
@@ -67,8 +73,7 @@ async fn connect_with_expired_token_closes() {
 #[tokio::test]
 async fn send_message_creates_db_record() {
     let (base, pool) = start_server().await;
-    let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let channel_id = common::create_text_channel(&pool, &server_id, "test-channel").await;
 
@@ -76,7 +81,11 @@ async fn send_message_creates_db_record() {
     drain_messages(&mut ws).await;
 
     // Subscribe to channel
-    send_json(&mut ws, &json!({"type": "join_channel", "channelId": channel_id})).await;
+    send_json(
+        &mut ws,
+        &json!({"type": "join_channel", "channelId": channel_id}),
+    )
+    .await;
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
     // Send message
@@ -104,10 +113,8 @@ async fn send_message_creates_db_record() {
 #[tokio::test]
 async fn send_message_broadcasts_to_channel_subscribers() {
     let (base, pool) = start_server().await;
-    let (user1_id, token1) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
-    let (user2_id, token2) =
-        common::create_test_user(&pool, "bob@test.com", "bob", "pass123").await;
+    let (user1_id, token1) = common::create_test_user(&pool, "alice").await;
+    let (user2_id, token2) = common::create_test_user(&pool, "bob").await;
     let server_id = common::create_test_server(&pool, &user1_id, "TestServer").await;
     common::add_member(&pool, &user2_id, &server_id, "member").await;
     let channel_id = common::create_text_channel(&pool, &server_id, "test-channel").await;
@@ -118,8 +125,16 @@ async fn send_message_broadcasts_to_channel_subscribers() {
     drain_messages(&mut ws2).await;
 
     // Both subscribe
-    send_json(&mut ws1, &json!({"type": "join_channel", "channelId": channel_id})).await;
-    send_json(&mut ws2, &json!({"type": "join_channel", "channelId": channel_id})).await;
+    send_json(
+        &mut ws1,
+        &json!({"type": "join_channel", "channelId": channel_id}),
+    )
+    .await;
+    send_json(
+        &mut ws2,
+        &json!({"type": "join_channel", "channelId": channel_id}),
+    )
+    .await;
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
     // Alice sends message

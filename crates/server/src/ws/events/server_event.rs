@@ -1,258 +1,191 @@
 use serde::Serialize;
 
+use super::{ActivityInfo, PlaybackControl};
 use crate::models::{Attachment, Channel, DmMessage, Message, QueueItem, VoiceParticipant};
 
-use super::ActivityInfo;
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
+/// Events the server pushes to clients over the gateway.
+#[derive(Debug, Serialize)]
+#[serde(
+    tag = "type",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
 pub enum ServerEvent {
     Message {
         message: Message,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[serde(skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<Attachment>,
     },
     MessageEdit {
-        #[serde(rename = "messageId")]
         message_id: String,
         content: String,
-        #[serde(rename = "editedAt")]
         edited_at: String,
     },
-    Typing {
-        #[serde(rename = "channelId")]
+    MessageDelete {
+        message_id: String,
         channel_id: String,
-        #[serde(rename = "userId")]
+    },
+    Typing {
+        channel_id: String,
         user_id: String,
         active: bool,
     },
-    Presence {
-        #[serde(rename = "userId")]
-        user_id: String,
-        status: String,
-    },
-    VoiceState {
-        #[serde(rename = "channelId")]
-        channel_id: String,
-        participants: Vec<VoiceParticipant>,
-    },
-    VoiceJoinLeave {
-        #[serde(rename = "channelId")]
-        channel_id: String,
-        #[serde(rename = "userId")]
-        user_id: String,
-        username: String,
-        action: String,
-        #[serde(skip_serializing_if = "Option::is_none", rename = "soundUrl")]
-        sound_url: Option<String>,
-    },
     ReactionAdd {
-        #[serde(rename = "messageId")]
         message_id: String,
-        #[serde(rename = "userId")]
         user_id: String,
         emoji: String,
     },
     ReactionRemove {
-        #[serde(rename = "messageId")]
         message_id: String,
-        #[serde(rename = "userId")]
         user_id: String,
         emoji: String,
-    },
-    MessageDelete {
-        #[serde(rename = "messageId")]
-        message_id: String,
-        #[serde(rename = "channelId")]
-        channel_id: String,
     },
     DmMessage {
         message: DmMessage,
     },
-    MemberJoined {
-        #[serde(rename = "serverId")]
-        server_id: String,
-        #[serde(rename = "userId")]
+    /// Other users see an `invisible` user as `offline`.
+    Presence {
         user_id: String,
-        username: String,
-        image: Option<String>,
-        role: String,
-        #[serde(rename = "ringStyle")]
-        ring_style: String,
-        #[serde(rename = "ringSpin")]
-        ring_spin: bool,
-        #[serde(skip_serializing_if = "Option::is_none", rename = "ringPatternSeed")]
-        ring_pattern_seed: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none", rename = "bannerCss")]
-        banner_css: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none", rename = "bannerPatternSeed")]
-        banner_pattern_seed: Option<i64>,
-    },
-    ChannelUpdate {
-        #[serde(rename = "channelId")]
-        channel_id: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        name: Option<String>,
-        bitrate: Option<i64>,
-    },
-    ProfileUpdate {
-        #[serde(rename = "userId")]
-        user_id: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        username: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        image: Option<Option<String>>,
-        #[serde(skip_serializing_if = "Option::is_none", rename = "ringStyle")]
-        ring_style: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none", rename = "ringSpin")]
-        ring_spin: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none", rename = "ringPatternSeed")]
-        ring_pattern_seed: Option<Option<i64>>,
-        #[serde(skip_serializing_if = "Option::is_none", rename = "bannerCss")]
-        banner_css: Option<Option<String>>,
-        #[serde(skip_serializing_if = "Option::is_none", rename = "bannerPatternSeed")]
-        banner_pattern_seed: Option<Option<i64>>,
+        status: String,
     },
     ActivityUpdate {
-        #[serde(rename = "userId")]
         user_id: String,
         activity: Option<ActivityInfo>,
     },
-    ServerUpdated {
-        #[serde(rename = "serverId")]
-        server_id: String,
-        name: String,
-    },
-    ServerDeleted {
-        #[serde(rename = "serverId")]
-        server_id: String,
-    },
-    MemberRoleUpdated {
-        #[serde(rename = "serverId")]
-        server_id: String,
-        #[serde(rename = "userId")]
+    ProfileUpdate {
         user_id: String,
-        role: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        username: Option<String>,
+        /// `Some(None)` clears the avatar.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        image: Option<Option<String>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        ring_style: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        ring_spin: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        ring_pattern_seed: Option<Option<i64>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        banner_css: Option<Option<String>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        banner_pattern_seed: Option<Option<i64>>,
     },
-    MemberLeft {
-        #[serde(rename = "serverId")]
-        server_id: String,
-        #[serde(rename = "userId")]
+    VoiceState {
+        channel_id: String,
+        participants: Vec<VoiceParticipant>,
+    },
+    /// Lets clients play the user's join or leave sound.
+    VoiceJoinLeave {
+        channel_id: String,
         user_id: String,
-    },
-    ServerKeyShared {
-        #[serde(rename = "serverId")]
-        server_id: String,
-        #[serde(rename = "encryptedKey")]
-        encrypted_key: String,
-        #[serde(rename = "senderId")]
-        sender_id: String,
-    },
-    ServerKeyRequested {
-        #[serde(rename = "serverId")]
-        server_id: String,
-        #[serde(rename = "userId")]
-        user_id: String,
-    },
-    SpotifyQueueUpdate {
-        #[serde(rename = "sessionId")]
-        session_id: String,
-        #[serde(rename = "voiceChannelId")]
-        voice_channel_id: String,
-        #[serde(rename = "queueItem")]
-        queue_item: QueueItem,
-    },
-    SpotifyPlaybackSync {
-        #[serde(rename = "sessionId")]
-        session_id: String,
-        #[serde(rename = "voiceChannelId")]
-        voice_channel_id: String,
+        username: String,
         action: String,
-        #[serde(skip_serializing_if = "Option::is_none", rename = "trackUri")]
-        track_uri: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none", rename = "positionMs")]
-        position_ms: Option<i64>,
-        source: String,
-        #[serde(skip_serializing_if = "Option::is_none", rename = "trackName")]
-        track_name: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none", rename = "trackArtist")]
-        track_artist: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none", rename = "trackImageUrl")]
-        track_image_url: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none", rename = "trackDurationMs")]
-        track_duration_ms: Option<i64>,
-    },
-    SpotifyQueueRemove {
-        #[serde(rename = "sessionId")]
-        session_id: String,
-        #[serde(rename = "voiceChannelId")]
-        voice_channel_id: String,
-        #[serde(rename = "itemId")]
-        item_id: String,
-    },
-    SpotifySessionEnded {
-        #[serde(rename = "sessionId")]
-        session_id: String,
-        #[serde(rename = "voiceChannelId")]
-        voice_channel_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sound_url: Option<String>,
     },
     SoundboardPlay {
-        #[serde(rename = "channelId")]
         channel_id: String,
-        #[serde(rename = "soundId")]
         sound_id: String,
-        #[serde(rename = "audioAttachmentId")]
         audio_attachment_id: String,
-        #[serde(rename = "audioFilename")]
         audio_filename: String,
         volume: f64,
         username: String,
     },
+    ServerUpdated {
+        server_id: String,
+        name: String,
+    },
+    MemberJoined {
+        server_id: String,
+        user_id: String,
+        username: String,
+        image: Option<String>,
+        role: String,
+        ring_style: String,
+        ring_spin: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        ring_pattern_seed: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        banner_css: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        banner_pattern_seed: Option<i64>,
+    },
+    MemberLeft {
+        server_id: String,
+        user_id: String,
+    },
+    MemberRoleUpdated {
+        server_id: String,
+        user_id: String,
+        role: String,
+    },
+    ChannelUpdate {
+        channel_id: String,
+        /// Only present when the name changed.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        bitrate: Option<i64>,
+    },
+    /// Sent for every new channel, not only rooms.
     RoomCreated {
         channel: Channel,
     },
+    /// Sent for every deleted channel, not only rooms.
     RoomDeleted {
-        #[serde(rename = "channelId")]
         channel_id: String,
-        #[serde(rename = "serverId")]
         server_id: String,
     },
     RoomLockToggled {
-        #[serde(rename = "channelId")]
         channel_id: String,
-        #[serde(rename = "serverId")]
         server_id: String,
-        #[serde(rename = "isLocked")]
         is_locked: bool,
     },
     RoomKnock {
-        #[serde(rename = "channelId")]
         channel_id: String,
-        #[serde(rename = "userId")]
         user_id: String,
         username: String,
     },
     RoomKnockAccepted {
-        #[serde(rename = "channelId")]
         channel_id: String,
     },
     RoomInvite {
-        #[serde(rename = "channelId")]
         channel_id: String,
-        #[serde(rename = "channelName")]
         channel_name: String,
-        #[serde(rename = "inviterId")]
         inviter_id: String,
-        #[serde(rename = "inviterUsername")]
         inviter_username: String,
-        #[serde(rename = "serverId")]
         server_id: String,
     },
     RoomForceMove {
-        #[serde(rename = "targetChannelId")]
         target_channel_id: String,
-        #[serde(rename = "targetChannelName")]
         target_channel_name: String,
+    },
+    ServerKeyShared {
+        server_id: String,
+        encrypted_key: String,
+        sender_id: String,
+    },
+    ServerKeyRequested {
+        server_id: String,
+        user_id: String,
+    },
+    SpotifyQueueUpdate {
+        session_id: String,
+        voice_channel_id: String,
+        queue_item: QueueItem,
+    },
+    SpotifyQueueRemove {
+        session_id: String,
+        voice_channel_id: String,
+        item_id: String,
+    },
+    SpotifyPlaybackSync {
+        voice_channel_id: String,
+        #[serde(flatten)]
+        playback: PlaybackControl,
+    },
+    SpotifySessionEnded {
+        session_id: String,
+        voice_channel_id: String,
     },
     Error {
         message: String,

@@ -1,4 +1,8 @@
--- Auth tables (Better Auth compatible column names)
+-- The full schema. db::migrate splits this file on semicolons, so neither
+-- statements nor comments may contain one. Columns added after a table first
+-- shipped also appear in db::UPGRADES, which brings older databases up to date.
+
+-- Auth tables keep Better Auth's column names.
 CREATE TABLE IF NOT EXISTS "user" (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -7,7 +11,17 @@ CREATE TABLE IF NOT EXISTS "user" (
     emailVerified INTEGER NOT NULL DEFAULT 0,
     image TEXT,
     createdAt TEXT NOT NULL,
-    updatedAt TEXT NOT NULL
+    updatedAt TEXT NOT NULL,
+    public_key TEXT,
+    ring_style TEXT NOT NULL DEFAULT 'default',
+    ring_spin INTEGER NOT NULL DEFAULT 0,
+    ring_pattern_seed INTEGER,
+    banner_css TEXT,
+    banner_pattern_seed INTEGER,
+    steam_id TEXT,
+    status TEXT NOT NULL DEFAULT 'online',
+    intro_sound_attachment_id TEXT,
+    exit_sound_attachment_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS "session" (
@@ -36,7 +50,6 @@ CREATE TABLE IF NOT EXISTS "account" (
     updatedAt TEXT NOT NULL
 );
 
--- Application tables
 CREATE TABLE IF NOT EXISTS "servers" (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -53,7 +66,10 @@ CREATE TABLE IF NOT EXISTS "channels" (
     bitrate INTEGER,
     parent_id TEXT REFERENCES "channels"(id) ON DELETE CASCADE,
     position INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    is_room INTEGER NOT NULL DEFAULT 0,
+    creator_id TEXT,
+    is_locked INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS "messages" (
@@ -75,7 +91,6 @@ CREATE TABLE IF NOT EXISTS "memberships" (
     PRIMARY KEY (user_id, server_id)
 );
 
--- Email whitelist (gates registration)
 CREATE TABLE IF NOT EXISTS "email_whitelist" (
     id TEXT PRIMARY KEY,
     email TEXT UNIQUE NOT NULL,
@@ -111,7 +126,6 @@ CREATE TABLE IF NOT EXISTS "dm_messages" (
 );
 CREATE INDEX IF NOT EXISTS idx_dm_messages_channel_time ON dm_messages(dm_channel_id, created_at);
 
--- Attachments
 CREATE TABLE IF NOT EXISTS "attachments" (
     id TEXT PRIMARY KEY,
     message_id TEXT REFERENCES "messages"(id) ON DELETE CASCADE,
@@ -123,7 +137,6 @@ CREATE TABLE IF NOT EXISTS "attachments" (
 );
 CREATE INDEX IF NOT EXISTS idx_attachments_message ON attachments(message_id);
 
--- Link preview cache
 CREATE TABLE IF NOT EXISTS "link_previews" (
     url TEXT PRIMARY KEY,
     title TEXT,
@@ -133,7 +146,6 @@ CREATE TABLE IF NOT EXISTS "link_previews" (
     fetched_at TEXT NOT NULL
 );
 
--- Soundboard
 CREATE TABLE IF NOT EXISTS "soundboard_sounds" (
     id TEXT PRIMARY KEY,
     server_id TEXT NOT NULL REFERENCES "servers"(id) ON DELETE CASCADE,
@@ -153,7 +165,6 @@ CREATE TABLE IF NOT EXISTS "soundboard_favorites" (
     PRIMARY KEY (user_id, sound_id)
 );
 
--- Custom emoji
 CREATE TABLE IF NOT EXISTS "custom_emojis" (
     id TEXT PRIMARY KEY,
     server_id TEXT NOT NULL REFERENCES "servers"(id) ON DELETE CASCADE,
@@ -180,14 +191,13 @@ CREATE TABLE IF NOT EXISTS "custom_emoji_favorites" (
     PRIMARY KEY (user_id, emoji_id)
 );
 
--- Full-text search
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
     message_id,
     plaintext,
     tokenize='porter unicode61'
 );
 
--- E2EE: server encryption keys (group key wrapped per-member)
+-- E2EE: each member's copy of the server's group key, wrapped for them by sender_id.
 CREATE TABLE IF NOT EXISTS "server_keys" (
     server_id TEXT NOT NULL REFERENCES "servers"(id) ON DELETE CASCADE,
     user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
@@ -197,7 +207,6 @@ CREATE TABLE IF NOT EXISTS "server_keys" (
     PRIMARY KEY (server_id, user_id)
 );
 
--- Roadmap items
 CREATE TABLE IF NOT EXISTS "roadmap_items" (
     id TEXT PRIMARY KEY,
     server_id TEXT NOT NULL REFERENCES "servers"(id) ON DELETE CASCADE,
@@ -211,7 +220,6 @@ CREATE TABLE IF NOT EXISTS "roadmap_items" (
 );
 CREATE INDEX IF NOT EXISTS idx_roadmap_server ON roadmap_items(server_id);
 
--- Gallery sets (global, any user can create)
 CREATE TABLE IF NOT EXISTS "gallery_sets" (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -223,7 +231,6 @@ CREATE TABLE IF NOT EXISTS "gallery_sets" (
 );
 CREATE INDEX IF NOT EXISTS idx_gallery_sets_creator ON gallery_sets(creator_id);
 
--- Images within a gallery set (ordered)
 CREATE TABLE IF NOT EXISTS "gallery_set_images" (
     id TEXT PRIMARY KEY,
     set_id TEXT NOT NULL REFERENCES "gallery_sets"(id) ON DELETE CASCADE,
@@ -234,10 +241,36 @@ CREATE TABLE IF NOT EXISTS "gallery_set_images" (
 );
 CREATE INDEX IF NOT EXISTS idx_gallery_set_images_set ON gallery_set_images(set_id);
 
--- Subscriptions (user subscribes to a set)
 CREATE TABLE IF NOT EXISTS "gallery_subscriptions" (
     user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
     set_id TEXT NOT NULL REFERENCES "gallery_sets"(id) ON DELETE CASCADE,
     created_at TEXT NOT NULL,
     PRIMARY KEY (user_id, set_id)
 );
+
+-- Spotify / YouTube group listening.
+CREATE TABLE IF NOT EXISTS "listening_sessions" (
+    id TEXT PRIMARY KEY,
+    voice_channel_id TEXT NOT NULL,
+    host_user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    current_track_uri TEXT,
+    current_track_position_ms INTEGER DEFAULT 0,
+    is_playing INTEGER DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS "session_queue" (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES "listening_sessions"(id) ON DELETE CASCADE,
+    track_uri TEXT NOT NULL,
+    track_name TEXT NOT NULL,
+    track_artist TEXT NOT NULL,
+    track_album TEXT,
+    track_image_url TEXT,
+    track_duration_ms INTEGER NOT NULL,
+    added_by_user_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'spotify'
+)
