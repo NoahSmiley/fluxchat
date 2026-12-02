@@ -30,7 +30,8 @@ pub mod vad;
 pub mod wav;
 
 pub use engine::{
-    CaptureStats, EngineConfig, EngineController, EngineError, EngineStats, RenderSink, StatsSnapshot, VoiceEngine,
+    CaptureStats, EngineConfig, EngineController, EngineError, EngineStats, RenderSink,
+    StatsSnapshot, VoiceEngine,
 };
 pub use frame::{Frame, FrameAssembler, FRAME_SIZE, SAMPLE_RATE};
 pub use ns::{ModelInfo, NoiseSuppressor, NsError, NsModel, NsOptions};

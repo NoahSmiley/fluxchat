@@ -15,7 +15,11 @@ pub struct RnNoise {
 impl RnNoise {
     pub fn new() -> Self {
         debug_assert_eq!(DenoiseState::FRAME_SIZE, FRAME_SIZE);
-        Self { state: DenoiseState::new(), input: [0.0; FRAME_SIZE], vad: 0.0 }
+        Self {
+            state: DenoiseState::new(),
+            input: [0.0; FRAME_SIZE],
+            vad: 0.0,
+        }
     }
 }
 

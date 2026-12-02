@@ -15,7 +15,12 @@ pub struct WebRtcNs {
 
 impl WebRtcNs {
     pub fn new() -> Self {
-        Self { apm: Apm::new(ApmConfig { noise_suppression: true, ..Default::default() }) }
+        Self {
+            apm: Apm::new(ApmConfig {
+                noise_suppression: true,
+                ..Default::default()
+            }),
+        }
     }
 }
 

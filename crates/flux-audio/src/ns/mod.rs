@@ -86,7 +86,12 @@ pub enum Weights {
     Embedded { bytes: usize, origin: &'static str },
     /// Loaded at runtime from `<models_dir>/<file>`; fetched once by
     /// `scripts/fetch-dpdfnet.sh` (never downloaded at runtime).
-    File { file: &'static str, bytes: u64, sha256: &'static str, origin: &'static str },
+    File {
+        file: &'static str,
+        bytes: u64,
+        sha256: &'static str,
+        origin: &'static str,
+    },
 }
 
 /// Static facts about a model.
@@ -136,7 +141,10 @@ pub enum NsError {
     #[error("no models directory configured (set NsOptions::models_dir or FLUX_AUDIO_MODELS_DIR)")]
     NoModelsDir,
     #[error("failed to load {model}: {message}")]
-    Load { model: &'static str, message: String },
+    Load {
+        model: &'static str,
+        message: String,
+    },
 }
 
 /// RNNoise: 960-sample window, 480 hop, output lags one hop.
@@ -205,7 +213,10 @@ impl NsModel {
                 name: "RNNoise (nnnoiseless)",
                 code_license: "BSD-3-Clause",
                 weights_license: "BSD-3-Clause",
-                weights: Weights::Embedded { bytes: 85_000, origin: "compiled into the nnnoiseless crate" },
+                weights: Weights::Embedded {
+                    bytes: 87_521,
+                    origin: "weights.rnn compiled into the nnnoiseless crate",
+                },
                 native_sample_rate: 48_000,
                 native_hop: 480,
                 latency_samples: RNNOISE_LATENCY,
@@ -400,7 +411,9 @@ fn build_rnnoise() -> Result<Box<dyn NoiseSuppressor>, NsError> {
 fn build_deepfilter(opts: &NsOptions) -> Result<Box<dyn NoiseSuppressor>, NsError> {
     #[cfg(feature = "deepfilter")]
     {
-        Ok(Box::new(deepfilter::DeepFilter::new(opts.attenuation_limit_db)?))
+        Ok(Box::new(deepfilter::DeepFilter::new(
+            opts.attenuation_limit_db,
+        )?))
     }
     #[cfg(not(feature = "deepfilter"))]
     {
@@ -428,11 +441,15 @@ fn build_dpdfnet(model: NsModel, opts: &NsOptions) -> Result<Box<dyn NoiseSuppre
 fn build_fastenhancer() -> Result<Box<dyn NoiseSuppressor>, NsError> {
     #[cfg(flux_fe)]
     {
-        Ok(Box::new(ModelAdapter::new(fastenhancer::FastEnhancer::new()?)))
+        Ok(Box::new(ModelAdapter::new(
+            fastenhancer::FastEnhancer::new()?,
+        )))
     }
     #[cfg(not(flux_fe))]
     {
-        Err(NsError::NotCompiled("FastEnhancer (feature fastenhancer, arm64/x86_64, non-MSVC)"))
+        Err(NsError::NotCompiled(
+            "FastEnhancer (feature fastenhancer, arm64/x86_64, non-MSVC)",
+        ))
     }
 }
 
@@ -456,8 +473,16 @@ unsafe impl<T> Send for SendCell<T> {}
 
 /// Loads an ONNX file's metadata map (shared by the tract-based models).
 #[cfg(feature = "tract")]
-pub(crate) fn onnx_metadata(path: &Path) -> Result<std::collections::HashMap<String, String>, String> {
+pub(crate) fn onnx_metadata(
+    path: &Path,
+) -> Result<std::collections::HashMap<String, String>, String> {
     use tract_onnx::prelude::*;
-    let proto = tract_onnx::onnx().proto_model_for_path(path).map_err(|e| e.to_string())?;
-    Ok(proto.metadata_props.iter().map(|p| (p.key.clone(), p.value.clone())).collect())
+    let proto = tract_onnx::onnx()
+        .proto_model_for_path(path)
+        .map_err(|e| e.to_string())?;
+    Ok(proto
+        .metadata_props
+        .iter()
+        .map(|p| (p.key.clone(), p.value.clone()))
+        .collect())
 }

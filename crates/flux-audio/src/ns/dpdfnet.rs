@@ -46,17 +46,26 @@ pub struct DpdfNet {
 }
 
 fn load_err(e: impl ToString) -> NsError {
-    NsError::Load { model: "DPDFNet", message: e.to_string() }
+    NsError::Load {
+        model: "DPDFNet",
+        message: e.to_string(),
+    }
 }
 
-fn meta_usize(meta: &std::collections::HashMap<String, String>, key: &str) -> Result<usize, NsError> {
+fn meta_usize(
+    meta: &std::collections::HashMap<String, String>,
+    key: &str,
+) -> Result<usize, NsError> {
     meta.get(key)
         .ok_or_else(|| load_err(format!("ONNX metadata is missing '{key}'")))?
         .parse()
         .map_err(load_err)
 }
 
-fn meta_floats(meta: &std::collections::HashMap<String, String>, key: &str) -> Result<Vec<f32>, NsError> {
+fn meta_floats(
+    meta: &std::collections::HashMap<String, String>,
+    key: &str,
+) -> Result<Vec<f32>, NsError> {
     meta.get(key)
         .ok_or_else(|| load_err(format!("ONNX metadata is missing '{key}'")))?
         .split(',')
@@ -89,7 +98,10 @@ impl DpdfNet {
         let spec_size = meta_usize(&meta, "spec_norm_state_size")?;
         let erb_init = meta_floats(&meta, "erb_norm_init")?;
         let spec_init = meta_floats(&meta, "spec_norm_init")?;
-        if erb_init.len() != erb_size || spec_init.len() != spec_size || erb_size + spec_size > state_size {
+        if erb_init.len() != erb_size
+            || spec_init.len() != spec_size
+            || erb_size + spec_size > state_size
+        {
             return Err(load_err("inconsistent state metadata"));
         }
         let mut init = vec![0f32; state_size];
@@ -141,7 +153,10 @@ impl DpdfNet {
         // corrupt the output (verified against onnxruntime), so start every
         // step from clean op states.
         self.state.0.reset_op_states()?;
-        let mut out = self.state.0.run(tvec!(spec.into_tvalue(), state.into_tvalue()))?;
+        let mut out = self
+            .state
+            .0
+            .run(tvec!(spec.into_tvalue(), state.into_tvalue()))?;
         self.rnn_state = out.pop().expect("state output").into_tensor();
         let enhanced = out.pop().expect("spec output");
         let e = enhanced.as_slice::<f32>()?;
@@ -168,7 +183,11 @@ impl NoiseSuppressor for DpdfNet {
         for ((t, &x), &w) in self.time.iter_mut().zip(&self.input).zip(&self.window) {
             *t = x * w;
         }
-        if self.fft.process_with_scratch(&mut self.time, &mut self.spec, &mut self.fft_scratch).is_err() {
+        if self
+            .fft
+            .process_with_scratch(&mut self.time, &mut self.spec, &mut self.fft_scratch)
+            .is_err()
+        {
             self.errors += 1;
             return;
         }
@@ -186,7 +205,11 @@ impl NoiseSuppressor for DpdfNet {
         // Synthesis: irfft / N, window, overlap-add.
         self.spec[0].im = 0.0;
         self.spec[BINS - 1].im = 0.0;
-        if self.ifft.process_with_scratch(&mut self.spec, &mut self.time, &mut self.ifft_scratch).is_err() {
+        if self
+            .ifft
+            .process_with_scratch(&mut self.spec, &mut self.time, &mut self.ifft_scratch)
+            .is_err()
+        {
             self.errors += 1;
         }
         let norm = 1.0 / WIN as f32;

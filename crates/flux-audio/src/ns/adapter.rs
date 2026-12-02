@@ -50,7 +50,10 @@ impl<M: NativeModel> ModelAdapter<M> {
             "model rate {sr} must divide {SAMPLE_RATE}"
         );
         let factor = (SAMPLE_RATE / sr) as usize;
-        assert!(FRAME_SIZE % factor == 0, "frame size must be divisible by the rate factor");
+        assert!(
+            FRAME_SIZE % factor == 0,
+            "frame size must be divisible by the rate factor"
+        );
         let low_frame = FRAME_SIZE / factor;
         let blocks = HopAdapter::new(low_frame, model.hop_size());
         let (resampling, resample_delay) = if factor == 1 {
@@ -60,12 +63,21 @@ impl<M: NativeModel> ModelAdapter<M> {
             let up = Interpolator::new(factor);
             let delay = down.delay() + up.delay();
             (
-                Some(Resampling { down, up, low: vec![0.0; low_frame] }),
+                Some(Resampling {
+                    down,
+                    up,
+                    low: vec![0.0; low_frame],
+                }),
                 delay,
             )
         };
         let latency = resample_delay + factor * (blocks.delay() + model.latency());
-        Self { model, blocks, resampling, latency }
+        Self {
+            model,
+            blocks,
+            resampling,
+            latency,
+        }
     }
 
     pub fn inner(&self) -> &M {
@@ -83,7 +95,12 @@ impl<M: NativeModel> NoiseSuppressor for ModelAdapter<M> {
     }
 
     fn process_frame(&mut self, frame: &mut Frame) {
-        let Self { model, blocks, resampling, .. } = self;
+        let Self {
+            model,
+            blocks,
+            resampling,
+            ..
+        } = self;
         match resampling {
             None => blocks.process(frame, |i, o| model.process_hop(i, o)),
             Some(r) => {

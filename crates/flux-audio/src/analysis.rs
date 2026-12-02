@@ -46,18 +46,28 @@ pub fn estimate_delay(input: &[f32], output: &[f32], max_lag: usize) -> DelayEst
     fwd.process(&mut a, &mut fa).expect("fft");
     fwd.process(&mut b, &mut fb).expect("fft");
     // corr[d] = sum_n out[n] * in[n - d]  ->  IFFT(FB * conj(FA))
-    let mut prod: Vec<_> = fa.iter().zip(fb.iter()).map(|(x, y)| y * x.conj()).collect();
+    let mut prod: Vec<_> = fa
+        .iter()
+        .zip(fb.iter())
+        .map(|(x, y)| y * x.conj())
+        .collect();
     let mut corr = inv.make_output_vec();
     inv.process(&mut prod, &mut corr).expect("ifft");
 
     let in_energy: f64 = input[..n].iter().map(|&v| (v as f64).powi(2)).sum();
     let out_energy: f64 = output[..n].iter().map(|&v| (v as f64).powi(2)).sum();
     let norm = (in_energy * out_energy).sqrt().max(1e-20) * size as f64;
-    let mut best = DelayEstimate { lag: 0, correlation: f32::MIN };
+    let mut best = DelayEstimate {
+        lag: 0,
+        correlation: f32::MIN,
+    };
     for (lag, &c) in corr.iter().enumerate().take(max_lag + 1) {
         let v = (c / norm) as f32;
         if v > best.correlation {
-            best = DelayEstimate { lag, correlation: v };
+            best = DelayEstimate {
+                lag,
+                correlation: v,
+            };
         }
     }
     best
@@ -79,14 +89,20 @@ pub struct GroupDelay {
 /// Unlike the cross-correlation peak, this is not biased when a processor
 /// reshapes the spectrum or attenuates parts of the signal, which noise
 /// suppressors do by design. Unambiguous for delays below 8192 samples.
-pub fn estimate_group_delay(input: &[f32], output: &[f32], lo_hz: f64, hi_hz: f64) -> Option<GroupDelay> {
+pub fn estimate_group_delay(
+    input: &[f32],
+    output: &[f32],
+    lo_hz: f64,
+    hi_hz: f64,
+) -> Option<GroupDelay> {
     const NFFT: usize = 16384;
     let n = input.len().min(output.len());
     if n < NFFT {
         return None;
     }
-    let window: Vec<f64> =
-        (0..NFFT).map(|i| 0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / NFFT as f64).cos()).collect();
+    let window: Vec<f64> = (0..NFFT)
+        .map(|i| 0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / NFFT as f64).cos())
+        .collect();
     let mut planner = RealFftPlanner::<f64>::new();
     let fft = planner.plan_fft_forward(NFFT);
     let bins = NFFT / 2 + 1;
@@ -122,7 +138,10 @@ pub fn estimate_group_delay(input: &[f32], output: &[f32], lo_hz: f64, hi_hz: f6
         coh_sum += coh(k);
         count += 1.0;
     }
-    (den > 0.0).then(|| GroupDelay { samples: num / den, coherence: coh_sum / count.max(1.0) })
+    (den > 0.0).then(|| GroupDelay {
+        samples: num / den,
+        coherence: coh_sum / count.max(1.0),
+    })
 }
 
 /// Processing latency in samples: the cross-correlation peak gives a coarse
@@ -144,7 +163,9 @@ pub fn estimate_latency(input: &[f32], output: &[f32], max_lag: usize) -> Option
 
 /// Largest absolute sample-to-sample step, a simple click detector.
 pub fn max_step(x: &[f32]) -> f32 {
-    x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max)
+    x.windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0.0, f32::max)
 }
 
 /// Percentile (0..=100) of a sample of timings or values.

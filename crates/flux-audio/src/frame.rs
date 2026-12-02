@@ -63,7 +63,10 @@ impl Default for FrameAssembler {
 
 impl FrameAssembler {
     pub fn new() -> Self {
-        Self { buf: [0.0; FRAME_SIZE], filled: 0 }
+        Self {
+            buf: [0.0; FRAME_SIZE],
+            filled: 0,
+        }
     }
 
     /// Samples waiting for the next complete frame.
@@ -100,7 +103,11 @@ pub struct SampleFifo {
 
 impl SampleFifo {
     pub fn with_capacity(capacity: usize) -> Self {
-        Self { buf: vec![0.0; capacity.max(1)], read: 0, len: 0 }
+        Self {
+            buf: vec![0.0; capacity.max(1)],
+            read: 0,
+            len: 0,
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -123,7 +130,10 @@ impl SampleFifo {
     /// Appends samples. Panics if capacity would be exceeded: callers size
     /// the FIFO from known frame/hop sizes, so overflow is a logic error.
     pub fn push(&mut self, samples: &[f32]) {
-        assert!(self.len + samples.len() <= self.buf.len(), "SampleFifo overflow");
+        assert!(
+            self.len + samples.len() <= self.buf.len(),
+            "SampleFifo overflow"
+        );
         let cap = self.buf.len();
         let mut write = (self.read + self.len) % cap;
         for &s in samples {

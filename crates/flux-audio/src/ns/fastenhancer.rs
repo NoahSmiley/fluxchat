@@ -30,7 +30,9 @@ const BLOB_LEN: usize = include_bytes!("../../vendor/faster-enhancer/weights/fe.
 #[repr(C, align(64))]
 struct Aligned([u8; BLOB_LEN]);
 
-static WEIGHTS: Aligned = Aligned(*include_bytes!("../../vendor/faster-enhancer/weights/fe.q8"));
+static WEIGHTS: Aligned = Aligned(*include_bytes!(
+    "../../vendor/faster-enhancer/weights/fe.q8"
+));
 static LOCK: Mutex<()> = Mutex::new(());
 static LOADED: OnceLock<c_int> = OnceLock::new();
 
@@ -41,7 +43,9 @@ fn lock() -> MutexGuard<'static, ()> {
 /// Name of the int8 GEMM tier picked for this CPU (e.g. "i8mm", "dotprod").
 pub fn tier_name() -> String {
     let _g = lock();
-    unsafe { CStr::from_ptr(flux_fe_tier_name()) }.to_string_lossy().into_owned()
+    unsafe { CStr::from_ptr(flux_fe_tier_name()) }
+        .to_string_lossy()
+        .into_owned()
 }
 
 pub struct FastEnhancer {
@@ -67,10 +71,17 @@ impl FastEnhancer {
             });
         }
         let _g = lock();
-        let state = NonNull::new(unsafe { flux_fe_state_new() })
-            .ok_or(NsError::Load { model: "FastEnhancer", message: "state allocation failed".into() })?;
-        let (hop, latency) = unsafe { (flux_fe_frame_size() as usize, flux_fe_cache_len() as usize) };
-        Ok(Self { state, hop, latency })
+        let state = NonNull::new(unsafe { flux_fe_state_new() }).ok_or(NsError::Load {
+            model: "FastEnhancer",
+            message: "state allocation failed".into(),
+        })?;
+        let (hop, latency) =
+            unsafe { (flux_fe_frame_size() as usize, flux_fe_cache_len() as usize) };
+        Ok(Self {
+            state,
+            hop,
+            latency,
+        })
     }
 }
 

@@ -22,7 +22,10 @@ pub struct LimiterConfig {
 
 impl Default for LimiterConfig {
     fn default() -> Self {
-        Self { ceiling_dbfs: -1.0, release_ms: 60.0 }
+        Self {
+            ceiling_dbfs: -1.0,
+            release_ms: 60.0,
+        }
     }
 }
 
@@ -58,7 +61,11 @@ impl Limiter {
         let mut env = [0f32; SUB_FRAMES];
         let mut e = self.envelope;
         for i in 0..SUB_FRAMES {
-            e = if peaks[i] > e { peaks[i] } else { e * self.release_coef + peaks[i] * (1.0 - self.release_coef) };
+            e = if peaks[i] > e {
+                peaks[i]
+            } else {
+                e * self.release_coef + peaks[i] * (1.0 - self.release_coef)
+            };
             env[i] = e;
         }
         self.envelope = e;
@@ -71,7 +78,11 @@ impl Limiter {
         let mut min_gain = 1.0f32;
         let mut g_prev = self.last_gain;
         for (i, chunk) in frame.chunks_exact_mut(SUB_FRAME_LEN).enumerate() {
-            let g_target = if env[i] > self.ceiling { self.ceiling / env[i] } else { 1.0 };
+            let g_target = if env[i] > self.ceiling {
+                self.ceiling / env[i]
+            } else {
+                1.0
+            };
             min_gain = min_gain.min(g_target);
             let step = (g_target - g_prev) / SUB_FRAME_LEN as f32;
             for (j, s) in chunk.iter_mut().enumerate() {

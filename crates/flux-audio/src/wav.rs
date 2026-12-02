@@ -15,18 +15,25 @@ pub fn read_mono_f64(path: &Path) -> Result<(Vec<f64>, u32), hound::Error> {
     let spec = reader.spec();
     let ch = spec.channels.max(1) as usize;
     let interleaved: Vec<f64> = match spec.sample_format {
-        hound::SampleFormat::Float => {
-            reader.samples::<f32>().map(|s| s.map(|v| v as f64)).collect::<Result<_, _>>()?
-        }
+        hound::SampleFormat::Float => reader
+            .samples::<f32>()
+            .map(|s| s.map(|v| v as f64))
+            .collect::<Result<_, _>>()?,
         hound::SampleFormat::Int => {
             let scale = 1.0 / (1u64 << (spec.bits_per_sample - 1)) as f64;
-            reader.samples::<i32>().map(|s| s.map(|v| v as f64 * scale)).collect::<Result<_, _>>()?
+            reader
+                .samples::<i32>()
+                .map(|s| s.map(|v| v as f64 * scale))
+                .collect::<Result<_, _>>()?
         }
     };
     let mono = if ch == 1 {
         interleaved
     } else {
-        interleaved.chunks_exact(ch).map(|c| c.iter().sum::<f64>() / ch as f64).collect()
+        interleaved
+            .chunks_exact(ch)
+            .map(|c| c.iter().sum::<f64>() / ch as f64)
+            .collect()
     };
     Ok((mono, spec.sample_rate))
 }
@@ -35,7 +42,11 @@ pub fn read_mono_f64(path: &Path) -> Result<(Vec<f64>, u32), hound::Error> {
 /// `kaiser_best`) when the file uses another rate.
 pub fn read_mono_48k(path: &Path) -> Result<Vec<f32>, hound::Error> {
     let (x, sr) = read_mono_f64(path)?;
-    let x = if sr == SAMPLE_RATE { x } else { resample_resampy(&x, sr, SAMPLE_RATE, ResampyFilter::KaiserBest) };
+    let x = if sr == SAMPLE_RATE {
+        x
+    } else {
+        resample_resampy(&x, sr, SAMPLE_RATE, ResampyFilter::KaiserBest)
+    };
     Ok(x.into_iter().map(|v| v as f32).collect())
 }
 

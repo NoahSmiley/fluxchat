@@ -24,9 +24,9 @@ use std::sync::Arc;
 
 use rtrb::{Consumer, Producer, RingBuffer};
 
+use crate::analysis::power_db;
 #[cfg(feature = "webrtc-apm")]
 use crate::apm::{Apm, ApmConfig};
-use crate::analysis::power_db;
 use crate::dsp::biquad::HighPass;
 use crate::dsp::denormal::FlushDenormals;
 use crate::dsp::limiter::{Limiter, LimiterConfig};
@@ -81,10 +81,15 @@ impl Default for EngineConfig {
 
 /// Best compiled-in model that needs no external weight file.
 pub fn default_model() -> NsModel {
-    [NsModel::DeepFilterNet3, NsModel::FastEnhancer, NsModel::RnNoise, NsModel::WebRtc]
-        .into_iter()
-        .find(|m| m.compiled_in())
-        .unwrap_or(NsModel::Off)
+    [
+        NsModel::DeepFilterNet3,
+        NsModel::FastEnhancer,
+        NsModel::RnNoise,
+        NsModel::WebRtc,
+    ]
+    .into_iter()
+    .find(|m| m.compiled_in())
+    .unwrap_or(NsModel::Off)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -99,7 +104,10 @@ pub enum EngineError {
     NotRealtime(NsModel),
 }
 
-fn build_realtime(model: NsModel, opts: &NsOptions) -> Result<Box<dyn NoiseSuppressor>, EngineError> {
+fn build_realtime(
+    model: NsModel,
+    opts: &NsOptions,
+) -> Result<Box<dyn NoiseSuppressor>, EngineError> {
     if !model.is_realtime() {
         return Err(EngineError::NotRealtime(model));
     }
@@ -138,14 +146,22 @@ enum Front {
 
 type Garbage = Box<dyn Any + Send>;
 
-fn build_front(high_pass: bool, echo_cancellation: bool, delay_ms: i32) -> Result<Front, EngineError> {
+fn build_front(
+    high_pass: bool,
+    echo_cancellation: bool,
+    delay_ms: i32,
+) -> Result<Front, EngineError> {
     // AEC3 needs the APM (which then also runs its own high-pass). Without
     // AEC, a Rust high-pass avoids the APM's band-split filter bank: no
     // added delay and no crossover dips at 8 and 16 kHz.
     if echo_cancellation {
         #[cfg(feature = "webrtc-apm")]
         {
-            let mut apm = Apm::new(ApmConfig { echo_cancellation: true, high_pass, ..Default::default() });
+            let mut apm = Apm::new(ApmConfig {
+                echo_cancellation: true,
+                high_pass,
+                ..Default::default()
+            });
             apm.set_stream_delay_ms(delay_ms);
             return Ok(Front::Apm(apm));
         }
@@ -155,12 +171,21 @@ fn build_front(high_pass: bool, echo_cancellation: bool, delay_ms: i32) -> Resul
             return Err(EngineError::ApmUnavailable("echo cancellation"));
         }
     }
-    Ok(if high_pass { Front::HighPass(HighPass::new(SAMPLE_RATE as f32, 80.0)) } else { Front::None })
+    Ok(if high_pass {
+        Front::HighPass(HighPass::new(SAMPLE_RATE as f32, 80.0))
+    } else {
+        Front::None
+    })
 }
 
 #[cfg(feature = "webrtc-apm")]
 fn build_agc(on: bool) -> Option<Apm> {
-    on.then(|| Apm::new(ApmConfig { gain_control: true, ..Default::default() }))
+    on.then(|| {
+        Apm::new(ApmConfig {
+            gain_control: true,
+            ..Default::default()
+        })
+    })
 }
 
 #[derive(Default)]
@@ -226,7 +251,9 @@ impl RenderSink {
     /// and counted.
     pub fn push(&mut self, samples: &[f32]) {
         if self.tx.slots() < samples.len() {
-            self.stats.render_dropped_samples.fetch_add(samples.len() as u64, Ordering::Relaxed);
+            self.stats
+                .render_dropped_samples
+                .fetch_add(samples.len() as u64, Ordering::Relaxed);
             return;
         }
         if let Ok(chunk) = self.tx.write_chunk_uninit(samples.len()) {
@@ -348,13 +375,18 @@ impl VoiceEngine {
     /// Builds the engine and its initial model (blocking; do it before the
     /// audio stream starts or on a control thread).
     pub fn new(config: EngineConfig) -> Result<Self, EngineError> {
-        let front = build_front(config.high_pass, config.echo_cancellation, config.stream_delay_ms)?;
+        let front = build_front(
+            config.high_pass,
+            config.echo_cancellation,
+            config.stream_delay_ms,
+        )?;
         #[cfg(not(feature = "webrtc-apm"))]
         if config.auto_gain {
             log::warn!("flux-audio: automatic gain control needs the webrtc-apm feature; disabled");
         }
         let ns = build_realtime(config.noise_model, &config.ns_options)?;
-        let render_cap = (config.render_queue_ms.max(20) as usize * SAMPLE_RATE as usize / 1000).max(FRAME_SIZE * 2);
+        let render_cap = (config.render_queue_ms.max(20) as usize * SAMPLE_RATE as usize / 1000)
+            .max(FRAME_SIZE * 2);
         let (render_tx, render_rx) = RingBuffer::new(render_cap);
         let (cmd_tx, cmd_rx) = RingBuffer::new(32);
         let (garbage_tx, garbage_rx) = RingBuffer::new(64);
@@ -389,15 +421,26 @@ impl VoiceEngine {
 
     /// The playback-side handle (available once).
     pub fn render_sink(&mut self) -> Option<RenderSink> {
-        self.render_tx.take().map(|tx| RenderSink { tx, stats: self.stats.clone() })
+        self.render_tx.take().map(|tx| RenderSink {
+            tx,
+            stats: self.stats.clone(),
+        })
     }
 
     /// The control-side handle (available once).
     pub fn controller(&mut self) -> Option<EngineController> {
         let tx = self.cmd_tx.take()?;
         let garbage = self.garbage_rx.take()?;
-        let (high_pass, echo_cancellation, stream_delay_ms, ns_options) = self.controller_seed.clone();
-        Some(EngineController { tx, garbage, high_pass, echo_cancellation, stream_delay_ms, ns_options })
+        let (high_pass, echo_cancellation, stream_delay_ms, ns_options) =
+            self.controller_seed.clone();
+        Some(EngineController {
+            tx,
+            garbage,
+            high_pass,
+            echo_cancellation,
+            stream_delay_ms,
+            ns_options,
+        })
     }
 
     pub fn stats(&self) -> EngineStats {
@@ -459,12 +502,13 @@ impl VoiceEngine {
 
     fn drain_render(&mut self) {
         while self.render_rx.slots() >= FRAME_SIZE {
-            if let Ok(chunk) = self.render_rx.read_chunk(FRAME_SIZE) {
-                let (a, b) = chunk.as_slices();
-                self.render_frame[..a.len()].copy_from_slice(a);
-                self.render_frame[a.len()..].copy_from_slice(b);
-                chunk.commit_all();
-            }
+            let Ok(chunk) = self.render_rx.read_chunk(FRAME_SIZE) else {
+                break;
+            };
+            let (a, b) = chunk.as_slices();
+            self.render_frame[..a.len()].copy_from_slice(a);
+            self.render_frame[a.len()..].copy_from_slice(b);
+            chunk.commit_all();
             let mut f = self.render_frame;
             sanitize(&mut f);
             self.process_render_frame(&f);
@@ -566,21 +610,27 @@ impl VoiceEngine {
 
     fn publish_static(&self) {
         let s = &self.stats;
-        s.model.store(model_index(self.ns.active_model()), Ordering::Relaxed);
-        s.latency_samples.store(self.latency_samples() as u32, Ordering::Relaxed);
+        s.model
+            .store(model_index(self.ns.active_model()), Ordering::Relaxed);
+        s.latency_samples
+            .store(self.latency_samples() as u32, Ordering::Relaxed);
         s.input_dbfs.store((-150f32).to_bits(), Ordering::Relaxed);
         s.output_dbfs.store((-150f32).to_bits(), Ordering::Relaxed);
     }
 
     fn publish(&self, st: &CaptureStats) {
         let s = &self.stats;
-        s.speech_probability.store(st.speech_probability.to_bits(), Ordering::Relaxed);
+        s.speech_probability
+            .store(st.speech_probability.to_bits(), Ordering::Relaxed);
         s.voice_active.store(st.voice_active, Ordering::Relaxed);
-        s.input_dbfs.store(st.input_dbfs.to_bits(), Ordering::Relaxed);
-        s.output_dbfs.store(st.output_dbfs.to_bits(), Ordering::Relaxed);
+        s.input_dbfs
+            .store(st.input_dbfs.to_bits(), Ordering::Relaxed);
+        s.output_dbfs
+            .store(st.output_dbfs.to_bits(), Ordering::Relaxed);
         s.model.store(model_index(st.model), Ordering::Relaxed);
         s.switching.store(st.switching, Ordering::Relaxed);
-        s.latency_samples.store(st.latency_samples as u32, Ordering::Relaxed);
+        s.latency_samples
+            .store(st.latency_samples as u32, Ordering::Relaxed);
         s.frames.fetch_add(1, Ordering::Relaxed);
     }
 }

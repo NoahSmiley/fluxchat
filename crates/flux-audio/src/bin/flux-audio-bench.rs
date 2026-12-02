@@ -83,7 +83,10 @@ fn parse_args() -> Result<Args, String> {
     let mut a = Args {
         cmd: it.next().unwrap_or_else(|| "help".into()),
         compensate: true,
-        threads: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(8),
+        threads: std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .min(8),
         noise: "mixed".into(),
         snr: 5.0,
         seed: 1,
@@ -100,8 +103,12 @@ fn parse_args() -> Result<Args, String> {
             "--dnsmos" => a.dnsmos = Some(value(&mut it, &arg)?.into()),
             "--models-dir" => a.models_dir = Some(value(&mut it, &arg)?.into()),
             "--chain" => a.chain_engine = value(&mut it, &arg)? == "engine",
-            "--atten-lim" => a.atten_lim = Some(value(&mut it, &arg)?.parse().map_err(|e| format!("{e}"))?),
-            "--group-field" => a.group_field = Some(value(&mut it, &arg)?.parse().map_err(|e| format!("{e}"))?),
+            "--atten-lim" => {
+                a.atten_lim = Some(value(&mut it, &arg)?.parse().map_err(|e| format!("{e}"))?)
+            }
+            "--group-field" => {
+                a.group_field = Some(value(&mut it, &arg)?.parse().map_err(|e| format!("{e}"))?)
+            }
             "--personalized" => a.personalized = true,
             "--no-compensate" => a.compensate = false,
             "--json" => a.json = Some(value(&mut it, &arg)?.into()),
@@ -146,12 +153,18 @@ fn main() {
 }
 
 fn ns_options(args: &Args) -> NsOptions {
-    NsOptions { models_dir: args.models_dir.clone(), attenuation_limit_db: args.atten_lim }
+    NsOptions {
+        models_dir: args.models_dir.clone(),
+        attenuation_limit_db: args.atten_lim,
+    }
 }
 
 fn selected_models(args: &Args, opts: &NsOptions) -> Result<Vec<NsModel>, String> {
     if args.models.is_empty() || args.models.iter().any(|m| m == "all") {
-        return Ok(NsModel::ALL.into_iter().filter(|m| m.is_available(opts)).collect());
+        return Ok(NsModel::ALL
+            .into_iter()
+            .filter(|m| m.is_available(opts))
+            .collect());
     }
     args.models.iter().map(|m| m.parse::<NsModel>()).collect()
 }
@@ -180,7 +193,10 @@ fn collect_wavs(inputs: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
 }
 
 fn group_of(path: &Path, field: Option<usize>) -> String {
-    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
     match field {
         Some(n) if n >= 1 => stem.split('_').nth(n - 1).unwrap_or("?").to_string(),
         _ => "all".into(),
@@ -202,7 +218,9 @@ impl Unit {
                 ns_options: opts.clone(),
                 ..Default::default()
             };
-            Ok(Unit::Engine(Box::new(VoiceEngine::new(cfg).map_err(|e| e.to_string())?)))
+            Ok(Unit::Engine(Box::new(
+                VoiceEngine::new(cfg).map_err(|e| e.to_string())?,
+            )))
         } else {
             Ok(Unit::Model(model.build(opts).map_err(|e| e.to_string())?))
         }
@@ -287,7 +305,11 @@ fn measure_latency(model: NsModel, opts: &NsOptions, engine: bool) -> Result<Lat
     let skip = SAMPLE_RATE as usize;
     let gd = estimate_latency(&probe[skip..], &out[skip..], 9600);
     let xc = estimate_delay(&probe[skip..], &out[skip..], 9600);
-    Ok(LatencyProbe { reported, group_delay: gd, xcorr: (xc.lag, xc.correlation) })
+    Ok(LatencyProbe {
+        reported,
+        group_delay: gd,
+        xcorr: (xc.lag, xc.correlation),
+    })
 }
 
 struct FileResult {
@@ -337,8 +359,14 @@ struct ModelResult {
 }
 
 #[cfg(feature = "dnsmos")]
-fn score_all(dnsmos: Option<&Dnsmos>, items: &[(PathBuf, Vec<f64>, u32)], threads: usize) -> Vec<Option<DnsmosScore>> {
-    let Some(d) = dnsmos else { return vec![None; items.len()] };
+fn score_all(
+    dnsmos: Option<&Dnsmos>,
+    items: &[(PathBuf, Vec<f64>, u32)],
+    threads: usize,
+) -> Vec<Option<DnsmosScore>> {
+    let Some(d) = dnsmos else {
+        return vec![None; items.len()];
+    };
     let mut results: Vec<Option<DnsmosScore>> = vec![None; items.len()];
     let chunk = items.len().div_ceil(threads.max(1)).max(1);
     std::thread::scope(|s| {
@@ -357,7 +385,11 @@ fn score_all(dnsmos: Option<&Dnsmos>, items: &[(PathBuf, Vec<f64>, u32)], thread
 }
 
 #[cfg(not(feature = "dnsmos"))]
-fn score_all(_d: Option<&()>, items: &[(PathBuf, Vec<f64>, u32)], _threads: usize) -> Vec<Option<DnsmosScore>> {
+fn score_all(
+    _d: Option<&()>,
+    items: &[(PathBuf, Vec<f64>, u32)],
+    _threads: usize,
+) -> Vec<Option<DnsmosScore>> {
     vec![None; items.len()]
 }
 
@@ -369,7 +401,11 @@ fn load_dnsmos(args: &Args) -> Result<Option<Dnsmos>, String> {
             eprintln!(
                 "DNSMOS loaded from {} ({}{})",
                 dir.display(),
-                if args.personalized { "personalized" } else { "non-personalized" },
+                if args.personalized {
+                    "personalized"
+                } else {
+                    "non-personalized"
+                },
                 if d.has_p808() { ", with P.808" } else { "" }
             );
             Ok(Some(d))
@@ -403,7 +439,10 @@ fn cmd_run(args: &Args) -> Result<(), String> {
         inputs.push(wav::read_mono_48k(f).map_err(|e| format!("{}: {e}", f.display()))?);
         originals.push((f.clone(), x, sr));
     }
-    let total_audio_s: f64 = inputs.iter().map(|x| x.len() as f64 / SAMPLE_RATE as f64).sum();
+    let total_audio_s: f64 = inputs
+        .iter()
+        .map(|x| x.len() as f64 / SAMPLE_RATE as f64)
+        .sum();
 
     let mut results: Vec<ModelResult> = Vec::new();
     if dnsmos.is_some() {
@@ -417,14 +456,25 @@ fn cmd_run(args: &Args) -> Result<(), String> {
             files: files
                 .iter()
                 .zip(scores)
-                .map(|(f, score)| FileResult { file: f.clone(), group: group_of(f, args.group_field), score })
+                .map(|(f, score)| FileResult {
+                    file: f.clone(),
+                    group: group_of(f, args.group_field),
+                    score,
+                })
                 .collect(),
         });
     }
 
     for &model in &models {
-        let label = if args.chain_engine { format!("engine+{}", model.id()) } else { model.id().to_string() };
-        eprintln!("Running {label} on {} file(s) ({total_audio_s:.0} s of audio)...", files.len());
+        let label = if args.chain_engine {
+            format!("engine+{}", model.id())
+        } else {
+            model.id().to_string()
+        };
+        eprintln!(
+            "Running {label} on {} file(s) ({total_audio_s:.0} s of audio)...",
+            files.len()
+        );
         let probe = match measure_latency(model, &opts, args.chain_engine) {
             Ok(v) => v,
             Err(e) => {
@@ -443,10 +493,14 @@ fn cmd_run(args: &Args) -> Result<(), String> {
                 let d = dir.join(&label);
                 std::fs::create_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
                 let p = d.join(f.file_name().unwrap_or_default());
-                wav::write_mono_i16(&p, &out, SAMPLE_RATE).map_err(|e| format!("{}: {e}", p.display()))?;
+                wav::write_mono_i16(&p, &out, SAMPLE_RATE)
+                    .map_err(|e| format!("{}: {e}", p.display()))?;
             }
             // Score exactly what is written to disk (16-bit).
-            let q: Vec<f64> = out.iter().map(|&v| i16_to_f32(f32_to_i16(v)) as f64).collect();
+            let q: Vec<f64> = out
+                .iter()
+                .map(|&v| i16_to_f32(f32_to_i16(v)) as f64)
+                .collect();
             outputs.push((f.clone(), q, SAMPLE_RATE));
         }
         let scores = score_all(dnsmos.as_ref(), &outputs, args.threads);
@@ -458,7 +512,11 @@ fn cmd_run(args: &Args) -> Result<(), String> {
             files: files
                 .iter()
                 .zip(scores)
-                .map(|(f, score)| FileResult { file: f.clone(), group: group_of(f, args.group_field), score })
+                .map(|(f, score)| FileResult {
+                    file: f.clone(),
+                    group: group_of(f, args.group_field),
+                    score,
+                })
                 .collect(),
         });
     }
@@ -491,13 +549,26 @@ fn print_report(results: &[ModelResult], with_dnsmos: bool, grouped: bool) {
         "max ms",
         "RTF",
         "RTFp99",
-        if with_dnsmos { "    SIG    BAK   OVRL   P808" } else { "" }
+        if with_dnsmos {
+            "    SIG    BAK   OVRL   P808"
+        } else {
+            ""
+        }
     );
     for r in results {
-        let lat = r.latency_reported.map(|l| format!("{:.2}", ms(l))).unwrap_or_else(|| "-".into());
+        let lat = r
+            .latency_reported
+            .map(|l| format!("{:.2}", ms(l)))
+            .unwrap_or_else(|| "-".into());
         let meas = r
             .latency_measured
-            .map(|(l, c)| if c > 0.2 { format!("{:.2}", l * 1000.0 / SAMPLE_RATE as f64) } else { "n/a".into() })
+            .map(|(l, c)| {
+                if c > 0.2 {
+                    format!("{:.2}", l * 1000.0 / SAMPLE_RATE as f64)
+                } else {
+                    "n/a".into()
+                }
+            })
             .unwrap_or_else(|| "-".into());
         let (mean, p99, max) = if r.times.is_empty() {
             ("-".into(), "-".into(), "-".into())
@@ -505,30 +576,48 @@ fn print_report(results: &[ModelResult], with_dnsmos: bool, grouped: bool) {
             let mean = r.times.iter().sum::<f64>() / r.times.len() as f64;
             let p99 = percentile(&r.times, 99.0);
             let max = r.times.iter().cloned().fold(0.0, f64::max);
-            (format!("{mean:.3}"), format!("{p99:.3}"), format!("{max:.2}"))
+            (
+                format!("{mean:.3}"),
+                format!("{p99:.3}"),
+                format!("{max:.2}"),
+            )
         };
         let (rtf, rtf99) = if r.times.is_empty() {
             ("-".into(), "-".into())
         } else {
             let mean = r.times.iter().sum::<f64>() / r.times.len() as f64;
-            (format!("{:.3}", mean / 10.0), format!("{:.3}", percentile(&r.times, 99.0) / 10.0))
+            (
+                format!("{:.3}", mean / 10.0),
+                format!("{:.3}", percentile(&r.times, 99.0) / 10.0),
+            )
         };
-        let _ = write!(s, "{:<24} {lat:>9} {meas:>9} {mean:>8} {p99:>8} {max:>8} {rtf:>7} {rtf99:>7}", r.label);
+        let _ = write!(
+            s,
+            "{:<24} {lat:>9} {meas:>9} {mean:>8} {p99:>8} {max:>8} {rtf:>7} {rtf99:>7}",
+            r.label
+        );
         if with_dnsmos {
             let mut agg = Agg::default();
-            r.files.iter().filter_map(|f| f.score.as_ref()).for_each(|sc| agg.add(sc));
+            r.files
+                .iter()
+                .filter_map(|f| f.score.as_ref())
+                .for_each(|sc| agg.add(sc));
             let (sig, bak, ovrl, p808) = agg.mean();
             let _ = write!(
                 s,
                 " {sig:>6.3} {bak:>6.3} {ovrl:>6.3} {}",
-                p808.map(|v| format!("{v:>6.3}")).unwrap_or_else(|| "     -".into())
+                p808.map(|v| format!("{v:>6.3}"))
+                    .unwrap_or_else(|| "     -".into())
             );
         }
         s.push('\n');
     }
     if with_dnsmos && grouped {
         let groups: Vec<String> = {
-            let mut g: Vec<String> = results.first().map(|r| r.files.iter().map(|f| f.group.clone()).collect()).unwrap_or_default();
+            let mut g: Vec<String> = results
+                .first()
+                .map(|r| r.files.iter().map(|f| f.group.clone()).collect())
+                .unwrap_or_default();
             g.sort();
             g.dedup();
             g
@@ -543,7 +632,11 @@ fn print_report(results: &[ModelResult], with_dnsmos: bool, grouped: bool) {
                 let _ = write!(s, "{:<14}", g);
                 for r in results {
                     let mut agg = Agg::default();
-                    r.files.iter().filter(|f| &f.group == g).filter_map(|f| f.score.as_ref()).for_each(|sc| agg.add(sc));
+                    r.files
+                        .iter()
+                        .filter(|f| &f.group == g)
+                        .filter_map(|f| f.score.as_ref())
+                        .for_each(|sc| agg.add(sc));
                     let (sig, bak, ovrl, _) = agg.mean();
                     let v = [sig, bak, ovrl][pick];
                     let _ = write!(s, " {:>14.3}", v);
@@ -593,7 +686,11 @@ fn to_json(results: &[ModelResult]) -> String {
         if i > 0 {
             s.push(',');
         }
-        let mean = if r.times.is_empty() { f64::NAN } else { r.times.iter().sum::<f64>() / r.times.len() as f64 };
+        let mean = if r.times.is_empty() {
+            f64::NAN
+        } else {
+            r.times.iter().sum::<f64>() / r.times.len() as f64
+        };
         let _ = write!(
             s,
             "{{\"model\":{},\"latency_reported_samples\":{},\"latency_measured_samples\":{},\"frames\":{},\"mean_ms\":{},\"p99_ms\":{},\"max_ms\":{},\"files\":[",
@@ -609,7 +706,12 @@ fn to_json(results: &[ModelResult]) -> String {
             if j > 0 {
                 s.push(',');
             }
-            let _ = write!(s, "{{\"file\":{},\"group\":{}", json_str(&f.file.display().to_string()), json_str(&f.group));
+            let _ = write!(
+                s,
+                "{{\"file\":{},\"group\":{}",
+                json_str(&f.file.display().to_string()),
+                json_str(&f.group)
+            );
             if let Some(sc) = &f.score {
                 let _ = write!(
                     s,
@@ -638,18 +740,37 @@ fn cmd_models(args: &Args) -> Result<(), String> {
         let i = m.info();
         let weights = match i.weights {
             Weights::None => "none".to_string(),
-            Weights::Embedded { bytes, origin } => format!("embedded, {} KB ({origin})", bytes / 1000),
-            Weights::File { file, bytes, origin, .. } => format!(
+            Weights::Embedded { bytes, origin } => {
+                format!("embedded, {} KB ({origin})", bytes / 1000)
+            }
+            Weights::File {
+                file,
+                bytes,
+                origin,
+                ..
+            } => format!(
                 "file {} ({} KB, {origin}){}",
-                m.weights_path(&opts).map(|p| p.display().to_string()).unwrap_or_else(|| file.to_string()),
+                m.weights_path(&opts)
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| file.to_string()),
                 bytes / 1000,
-                if m.is_available(&opts) { "" } else { " MISSING" }
+                if m.is_available(&opts) {
+                    ""
+                } else {
+                    " MISSING"
+                }
             ),
         };
         println!(
             "{:<16} {:<10} {:>8} {:>6} {:>8.2}  {:<44} {:<44} {}",
             i.id,
-            if m.is_available(&opts) { "yes" } else if m.compiled_in() { "no weights" } else { "not built" },
+            if m.is_available(&opts) {
+                "yes"
+            } else if m.compiled_in() {
+                "no weights"
+            } else {
+                "not built"
+            },
             i.native_sample_rate,
             i.native_hop,
             ms(i.latency_samples),
@@ -672,7 +793,10 @@ fn cmd_latency(args: &Args) -> Result<(), String> {
         match measure_latency(m, &opts, args.chain_engine) {
             Ok(p) => {
                 let (gd, coh) = p.group_delay.unwrap_or((f64::NAN, f64::NAN));
-                let best = p.best().map(|b| format!("{:.1}", b.0)).unwrap_or_else(|| "n/a".into());
+                let best = p
+                    .best()
+                    .map(|b| format!("{:.1}", b.0))
+                    .unwrap_or_else(|| "n/a".into());
                 println!(
                     "{:<16} {:>9} {:>9} {:>11} {:>9.3} {:>12.1} {:>9.3}",
                     m.id(),
@@ -708,7 +832,10 @@ fn cmd_dnsmos(args: &Args) -> Result<(), String> {
         items.push((f.clone(), x, sr));
     }
     let scores = score_all(dnsmos.as_ref(), &items, args.threads);
-    println!("{:<60} {:>7} {:>7} {:>7} {:>7}", "file", "SIG", "BAK", "OVRL", "P808");
+    println!(
+        "{:<60} {:>7} {:>7} {:>7} {:>7}",
+        "file", "SIG", "BAK", "OVRL", "P808"
+    );
     let mut agg = Agg::default();
     for (f, s) in files.iter().zip(scores) {
         if let Some(s) = s {
@@ -719,7 +846,9 @@ fn cmd_dnsmos(args: &Args) -> Result<(), String> {
                 s.sig,
                 s.bak,
                 s.ovrl,
-                s.p808.map(|v| format!("{v:.4}")).unwrap_or_else(|| "-".into())
+                s.p808
+                    .map(|v| format!("{v:.4}"))
+                    .unwrap_or_else(|| "-".into())
             );
         }
     }
@@ -727,7 +856,8 @@ fn cmd_dnsmos(args: &Args) -> Result<(), String> {
     println!(
         "{:<60} {sig:>7.4} {bak:>7.4} {ovrl:>7.4} {:>7}",
         "MEAN",
-        p808.map(|v| format!("{v:.4}")).unwrap_or_else(|| "-".into())
+        p808.map(|v| format!("{v:.4}"))
+            .unwrap_or_else(|| "-".into())
     );
     Ok(())
 }
@@ -735,7 +865,8 @@ fn cmd_dnsmos(args: &Args) -> Result<(), String> {
 fn cmd_mix(args: &Args) -> Result<(), String> {
     let speech_path = args.speech.as_ref().ok_or("--speech <wav> is required")?;
     let out = args.out.as_ref().ok_or("-o <wav> is required")?;
-    let speech = wav::read_mono_48k(speech_path).map_err(|e| format!("{}: {e}", speech_path.display()))?;
+    let speech =
+        wav::read_mono_48k(speech_path).map_err(|e| format!("{}: {e}", speech_path.display()))?;
     let n = speech.len();
     let seed = args.seed;
     let noise: Vec<f32> = match args.noise.as_str() {
@@ -757,6 +888,11 @@ fn cmd_mix(args: &Args) -> Result<(), String> {
         mixed.iter_mut().for_each(|v| *v *= 0.99 / peak);
     }
     wav::write_mono_i16(out, &mixed, SAMPLE_RATE).map_err(|e| format!("{}: {e}", out.display()))?;
-    eprintln!("Wrote {} ({:.1} s, SNR {} dB)", out.display(), n as f32 / SAMPLE_RATE as f32, args.snr);
+    eprintln!(
+        "Wrote {} ({:.1} s, SNR {} dB)",
+        out.display(),
+        n as f32 / SAMPLE_RATE as f32,
+        args.snr
+    );
     Ok(())
 }

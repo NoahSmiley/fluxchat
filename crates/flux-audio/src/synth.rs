@@ -128,7 +128,8 @@ pub fn speech_like(len: usize, seed: u64) -> Vec<f32> {
         let amp = rng.range(0.6, 1.0);
         for i in 0..n.min(len.saturating_sub(pos)) {
             let t = i as f32 / n as f32;
-            let f0 = f0_start + (f0_end - f0_start) * t + 3.0 * (2.0 * PI * 5.5 * i as f32 / fs).sin();
+            let f0 =
+                f0_start + (f0_end - f0_start) * t + 3.0 * (2.0 * PI * 5.5 * i as f32 / fs).sin();
             phase += f0 / fs;
             let mut excitation = 0.0;
             if phase >= 1.0 {
@@ -173,7 +174,8 @@ pub fn white_noise(len: usize, amp: f32, seed: u64) -> Vec<f32> {
 /// Pink (1/f) noise, Paul Kellet's filter, RMS normalized to `amp`.
 pub fn pink_noise(len: usize, amp: f32, seed: u64) -> Vec<f32> {
     let mut rng = Rng::new(seed);
-    let (mut b0, mut b1, mut b2, mut b3, mut b4, mut b5, mut b6) = (0f32, 0f32, 0f32, 0f32, 0f32, 0f32, 0f32);
+    let (mut b0, mut b1, mut b2, mut b3, mut b4, mut b5, mut b6) =
+        (0f32, 0f32, 0f32, 0f32, 0f32, 0f32, 0f32);
     let mut out: Vec<f32> = (0..len)
         .map(|_| {
             let w = rng.gaussian();
@@ -243,7 +245,11 @@ pub fn mix_at_snr(speech: &[f32], noise: &[f32], snr_db: f32) -> Vec<f32> {
     let ps = speech[..n].iter().map(|v| v * v).sum::<f32>() / n.max(1) as f32;
     let pn = noise[..n].iter().map(|v| v * v).sum::<f32>() / n.max(1) as f32;
     let g = (ps / pn.max(1e-12) / 10f32.powf(snr_db / 10.0)).sqrt();
-    speech[..n].iter().zip(&noise[..n]).map(|(s, w)| s + g * w).collect()
+    speech[..n]
+        .iter()
+        .zip(&noise[..n])
+        .map(|(s, w)| s + g * w)
+        .collect()
 }
 
 /// A small synthetic room impulse response: direct path plus exponentially
@@ -269,7 +275,12 @@ pub fn room_impulse_response(len: usize, rt60_s: f32, seed: u64) -> Vec<f32> {
 /// Direct-form convolution over the non-zero taps of `h`, truncated to
 /// `x.len()` (test helper; not real-time).
 pub fn convolve(x: &[f32], h: &[f32]) -> Vec<f32> {
-    let taps: Vec<(usize, f32)> = h.iter().copied().enumerate().filter(|&(_, v)| v != 0.0).collect();
+    let taps: Vec<(usize, f32)> = h
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|&(_, v)| v != 0.0)
+        .collect();
     let mut y = vec![0.0f32; x.len()];
     for (k, hk) in taps {
         for i in k..x.len() {

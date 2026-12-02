@@ -54,7 +54,12 @@ fn bessel_i0(x: f64) -> f64 {
 /// resampy.filters.sinc_window with a Kaiser taper: the right half of the
 /// windowed-sinc interpolation filter, sampled at 2^precision points per
 /// zero crossing.
-fn sinc_window(num_zeros: usize, precision_bits: u32, beta: f64, rolloff: f64) -> (Vec<f64>, usize) {
+fn sinc_window(
+    num_zeros: usize,
+    precision_bits: u32,
+    beta: f64,
+    rolloff: f64,
+) -> (Vec<f64>, usize) {
     let num_bits = 1usize << precision_bits;
     let n = num_bits * num_zeros;
     let i0_beta = bessel_i0(beta);
@@ -62,7 +67,11 @@ fn sinc_window(num_zeros: usize, precision_bits: u32, beta: f64, rolloff: f64) -
         .map(|i| {
             // np.linspace(0, num_zeros, n + 1)[i] == i / num_bits
             let t = rolloff * (i as f64 / num_bits as f64);
-            let sinc = if t == 0.0 { 1.0 } else { (PI * t).sin() / (PI * t) };
+            let sinc = if t == 0.0 {
+                1.0
+            } else {
+                (PI * t).sin() / (PI * t)
+            };
             // scipy.signal.windows.kaiser(2n + 1, beta)[n + i]
             let r = i as f64 / n as f64;
             let taper = bessel_i0(beta * (1.0 - r * r).max(0.0).sqrt()) / i0_beta;
@@ -153,7 +162,10 @@ pub fn resample_resampy(x: &[f64], sr_orig: u32, sr_new: u32, filter: ResampyFil
 /// Convenience wrapper for `f32` audio.
 pub fn resample_f32(x: &[f32], sr_orig: u32, sr_new: u32, filter: ResampyFilter) -> Vec<f32> {
     let xd: Vec<f64> = x.iter().map(|&v| v as f64).collect();
-    resample_resampy(&xd, sr_orig, sr_new, filter).into_iter().map(|v| v as f32).collect()
+    resample_resampy(&xd, sr_orig, sr_new, filter)
+        .into_iter()
+        .map(|v| v as f32)
+        .collect()
 }
 
 /// Kaiser-windowed sinc low-pass, odd length (integer group delay),
@@ -166,7 +178,11 @@ fn lowpass_taps(num_taps: usize, cutoff: f64, beta: f64) -> Vec<f32> {
         .map(|k| {
             let t = k as f64 - center;
             let x = 2.0 * cutoff * t;
-            let sinc = if x == 0.0 { 1.0 } else { (PI * x).sin() / (PI * x) };
+            let sinc = if x == 0.0 {
+                1.0
+            } else {
+                (PI * x).sin() / (PI * x)
+            };
             let r = t / center;
             let w = bessel_i0(beta * (1.0 - r * r).max(0.0).sqrt()) / i0_beta;
             2.0 * cutoff * sinc * w
@@ -244,7 +260,11 @@ impl Interpolator {
         assert!(factor >= 1);
         let taps = default_taps(factor);
         let len = taps.len().div_ceil(factor);
-        Self { factor, taps, hist: vec![0.0; len] }
+        Self {
+            factor,
+            taps,
+            hist: vec![0.0; len],
+        }
     }
 
     /// Group delay in output (high-rate) samples.
@@ -305,7 +325,9 @@ mod tests {
         let mut d = Decimator::new(m);
         let mut u = Interpolator::new(m);
         let n = 48_000;
-        let x: Vec<f32> = (0..n).map(|i| (2.0 * std::f32::consts::PI * 300.0 * i as f32 / 48_000.0).sin()).collect();
+        let x: Vec<f32> = (0..n)
+            .map(|i| (2.0 * std::f32::consts::PI * 300.0 * i as f32 / 48_000.0).sin())
+            .collect();
         let mut y = vec![0.0f32; n];
         let mut low = vec![0.0f32; 160];
         for (xc, yc) in x.chunks(480).zip(y.chunks_mut(480)) {

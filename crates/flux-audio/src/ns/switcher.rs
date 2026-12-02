@@ -25,7 +25,10 @@ pub struct CrossfadeConfig {
 impl Default for CrossfadeConfig {
     fn default() -> Self {
         // 200 ms warm-up, 30 ms fade.
-        Self { warmup_frames: 20, fade_frames: 3 }
+        Self {
+            warmup_frames: 20,
+            fade_frames: 3,
+        }
     }
 }
 

@@ -168,8 +168,14 @@ impl Apm {
             agc_max_gain_change_db_per_second: config.agc.max_gain_change_db_per_second,
             agc_max_output_noise_level_dbfs: config.agc.max_output_noise_level_dbfs,
         };
-        let ptr = NonNull::new(unsafe { flux_apm_new(&settings) }).expect("webrtc::AudioProcessing allocation failed");
-        Self { ptr, config, stream_delay_ms: 0, errors: 0 }
+        let ptr = NonNull::new(unsafe { flux_apm_new(&settings) })
+            .expect("webrtc::AudioProcessing allocation failed");
+        Self {
+            ptr,
+            config,
+            stream_delay_ms: 0,
+            errors: 0,
+        }
     }
 
     pub fn config(&self) -> ApmConfig {
@@ -211,8 +217,10 @@ impl Apm {
             echo_return_loss_db: (s.has_erl != 0).then_some(s.erl_db),
             echo_return_loss_enhancement_db: (s.has_erle != 0).then_some(s.erle_db),
             delay_ms: (s.has_delay_ms != 0).then_some(s.delay_ms),
-            residual_echo_likelihood: (s.has_residual_echo_likelihood != 0).then_some(s.residual_echo_likelihood),
-            divergent_filter_fraction: (s.has_divergent_filter_fraction != 0).then_some(s.divergent_filter_fraction),
+            residual_echo_likelihood: (s.has_residual_echo_likelihood != 0)
+                .then_some(s.residual_echo_likelihood),
+            divergent_filter_fraction: (s.has_divergent_filter_fraction != 0)
+                .then_some(s.divergent_filter_fraction),
         }
     }
 

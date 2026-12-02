@@ -26,12 +26,17 @@ impl DeepFilter {
         if let Some(db) = attenuation_limit_db {
             params = params.with_atten_lim(db);
         }
-        let df = DfTract::new(DfParams::default(), &params)
-            .map_err(|e| NsError::Load { model: "DeepFilterNet3", message: e.to_string() })?;
+        let df = DfTract::new(DfParams::default(), &params).map_err(|e| NsError::Load {
+            model: "DeepFilterNet3",
+            message: e.to_string(),
+        })?;
         if df.sr != SAMPLE_RATE as usize || df.hop_size != FRAME_SIZE {
             return Err(NsError::Load {
                 model: "DeepFilterNet3",
-                message: format!("unexpected model framing: {} Hz, hop {}", df.sr, df.hop_size),
+                message: format!(
+                    "unexpected model framing: {} Hz, hop {}",
+                    df.sr, df.hop_size
+                ),
             });
         }
         // Causal STFT overlap plus the model's lookahead frames.
@@ -57,8 +62,15 @@ impl NoiseSuppressor for DeepFilter {
     }
 
     fn process_frame(&mut self, frame: &mut Frame) {
-        self.noisy.as_slice_mut().expect("contiguous").copy_from_slice(frame);
-        match self.df.0.process(self.noisy.view(), self.enhanced.view_mut()) {
+        self.noisy
+            .as_slice_mut()
+            .expect("contiguous")
+            .copy_from_slice(frame);
+        match self
+            .df
+            .0
+            .process(self.noisy.view(), self.enhanced.view_mut())
+        {
             Ok(_lsnr) => {
                 frame.copy_from_slice(self.enhanced.as_slice().expect("contiguous"));
             }

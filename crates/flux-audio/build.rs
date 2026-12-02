@@ -121,10 +121,20 @@ fn build_fastenhancer() {
     if arch == "aarch64" {
         let mut baseline = core_sources(&src);
         baseline.push(shim);
-        baseline.extend([p("qgemm/arm/cpu_arm.c"), p("qgemm/arm/qgemm_neon.c"), p("fft/fft_neon.c")]);
+        baseline.extend([
+            p("qgemm/arm/cpu_arm.c"),
+            p("qgemm/arm/qgemm_neon.c"),
+            p("fft/fft_neon.c"),
+        ]);
         compile(&baseline, &[]);
-        compile(&[p("qgemm/arm/qgemm_dotprod.c")], &["-march=armv8.2-a+dotprod"]);
-        compile(&[p("qgemm/arm/qgemm_i8mm.c")], &["-march=armv8.6-a+dotprod+i8mm"]);
+        compile(
+            &[p("qgemm/arm/qgemm_dotprod.c")],
+            &["-march=armv8.2-a+dotprod"],
+        );
+        compile(
+            &[p("qgemm/arm/qgemm_i8mm.c")],
+            &["-march=armv8.6-a+dotprod+i8mm"],
+        );
     } else {
         // TUs that gate SIMD paths on AVX2 at preprocess time (upstream
         // FE_X86_AVX2_TUS). Everything else stays baseline so CPU detection
@@ -142,17 +152,33 @@ fn build_fastenhancer() {
             "nn/fe_vec.c",
         ];
         let avx2_paths: Vec<PathBuf> = avx2_tus.iter().map(|r| p(r)).collect();
-        let mut baseline: Vec<PathBuf> =
-            core_sources(&src).into_iter().filter(|f| !avx2_paths.contains(f)).collect();
+        let mut baseline: Vec<PathBuf> = core_sources(&src)
+            .into_iter()
+            .filter(|f| !avx2_paths.contains(f))
+            .collect();
         baseline.push(shim);
         baseline.push(p("qgemm/x86/cpu_x86.c"));
         compile(&baseline, &[]);
         compile(&avx2_paths, &["-mavx2", "-mfma", "-mf16c"]);
-        compile(&[p("qgemm/x86/qgemm_avx2.c"), p("fft/fft_avx2.c")], &["-mavx2", "-mfma"]);
-        compile(&[p("qgemm/x86/qgemm_avxvnni.c")], &["-mavx2", "-mfma", "-mavxvnni"]);
+        compile(
+            &[p("qgemm/x86/qgemm_avx2.c"), p("fft/fft_avx2.c")],
+            &["-mavx2", "-mfma"],
+        );
+        compile(
+            &[p("qgemm/x86/qgemm_avxvnni.c")],
+            &["-mavx2", "-mfma", "-mavxvnni"],
+        );
         compile(
             &[p("qgemm/x86/qgemm_avx512vnni.c"), p("fft/fft_avx512.c")],
-            &["-mavx2", "-mfma", "-mavxvnni", "-mavx512f", "-mavx512bw", "-mavx512vl", "-mavx512vnni"],
+            &[
+                "-mavx2",
+                "-mfma",
+                "-mavxvnni",
+                "-mavx512f",
+                "-mavx512bw",
+                "-mavx512vl",
+                "-mavx512vnni",
+            ],
         );
     }
 

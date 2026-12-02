@@ -76,14 +76,23 @@ impl Dnsmos {
     pub fn load(dir: &Path, personalized: bool) -> Result<Self, String> {
         let len = (INPUT_LENGTH * SAMPLING_RATE as f64) as usize;
         let p835_path = dir.join("sig_bak_ovr.onnx");
-        let p835 = load_plan(&p835_path, &[1, len]).map_err(|e| format!("{}: {e}", p835_path.display()))?;
+        let p835 = load_plan(&p835_path, &[1, len])
+            .map_err(|e| format!("{}: {e}", p835_path.display()))?;
         let p808_path = dir.join("model_v8.onnx");
         let p808 = if p808_path.is_file() {
-            Some(load_plan(&p808_path, &[1, 900, 120]).map_err(|e| format!("{}: {e}", p808_path.display()))?)
+            Some(
+                load_plan(&p808_path, &[1, 900, 120])
+                    .map_err(|e| format!("{}: {e}", p808_path.display()))?,
+            )
         } else {
             None
         };
-        Ok(Self { p835, p808, mel: MelSpec::new(), personalized })
+        Ok(Self {
+            p835,
+            p808,
+            mel: MelSpec::new(),
+            personalized,
+        })
     }
 
     pub fn has_p808(&self) -> bool {
@@ -213,8 +222,9 @@ impl MelSpec {
     fn new() -> Self {
         let (sr, n_fft, hop, n_mels) = (16_000.0f64, 321usize, 160usize, 120usize);
         // scipy.signal.get_window('hann', n_fft, fftbins=True): periodic Hann.
-        let window: Vec<f64> =
-            (0..n_fft).map(|n| 0.5 - 0.5 * (2.0 * std::f64::consts::PI * n as f64 / n_fft as f64).cos()).collect();
+        let window: Vec<f64> = (0..n_fft)
+            .map(|n| 0.5 - 0.5 * (2.0 * std::f64::consts::PI * n as f64 / n_fft as f64).cos())
+            .collect();
         let n_bins = n_fft / 2 + 1;
         // np.fft.rfftfreq(n, d=1/sr): k * (1 / (n * d))
         let val = 1.0 / (n_fft as f64 * (1.0 / sr));
@@ -223,7 +233,13 @@ impl MelSpec {
         let (min_mel, max_mel) = (hz_to_mel(0.0), hz_to_mel(sr / 2.0));
         let step = (max_mel - min_mel) / (n_mels + 1) as f64;
         let mel_f: Vec<f64> = (0..n_mels + 2)
-            .map(|i| mel_to_hz(if i == n_mels + 1 { max_mel } else { i as f64 * step + min_mel }))
+            .map(|i| {
+                mel_to_hz(if i == n_mels + 1 {
+                    max_mel
+                } else {
+                    i as f64 * step + min_mel
+                })
+            })
             .collect();
         let weights = (0..n_mels)
             .map(|i| {
@@ -242,7 +258,13 @@ impl MelSpec {
             })
             .collect();
         let fft = RealFftPlanner::<f64>::new().plan_fft_forward(n_fft);
-        Self { n_fft, hop, window, weights, fft }
+        Self {
+            n_fft,
+            hop,
+            window,
+            weights,
+            fft,
+        }
     }
 
     /// Returns `[frames][n_mels]` row-major, as float32 (model input).
@@ -272,7 +294,10 @@ impl MelSpec {
         let amin = 1e-10f64;
         let ref_value = mel.iter().cloned().fold(f64::MIN, f64::max);
         let ref_db = 10.0 * ref_value.max(amin).log10();
-        let mut db: Vec<f64> = mel.iter().map(|&v| 10.0 * v.max(amin).log10() - ref_db).collect();
+        let mut db: Vec<f64> = mel
+            .iter()
+            .map(|&v| 10.0 * v.max(amin).log10() - ref_db)
+            .collect();
         let top = db.iter().cloned().fold(f64::MIN, f64::max) - 80.0;
         for v in db.iter_mut() {
             *v = v.max(top);

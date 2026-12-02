@@ -13,7 +13,9 @@ pub struct FlushDenormals {
 impl FlushDenormals {
     #[inline]
     pub fn new() -> Self {
-        Self { saved: unsafe { enable() } }
+        Self {
+            saved: unsafe { enable() },
+        }
     }
 }
 

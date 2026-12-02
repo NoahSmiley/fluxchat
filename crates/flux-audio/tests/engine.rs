@@ -10,7 +10,9 @@
 use std::sync::Mutex;
 use std::time::Instant;
 
-use flux_audio::analysis::{erle_db, estimate_delay, estimate_latency, max_step, percentile, power_db};
+use flux_audio::analysis::{
+    erle_db, estimate_delay, estimate_latency, max_step, percentile, power_db,
+};
 use flux_audio::engine::{EngineConfig, VoiceEngine, AEC_FRONT_LATENCY};
 use flux_audio::frame::{Frame, FrameAssembler, HopAdapter, SampleFifo, FRAME_SIZE, SAMPLE_RATE};
 use flux_audio::ns::{
@@ -30,7 +32,10 @@ fn opts() -> NsOptions {
 }
 
 fn available_realtime() -> Vec<NsModel> {
-    NsModel::ALL.into_iter().filter(|m| m.is_available(&opts()) && m.is_realtime()).collect()
+    NsModel::ALL
+        .into_iter()
+        .filter(|m| m.is_available(&opts()) && m.is_realtime())
+        .collect()
 }
 
 fn noisy_speech(seconds: f32, seed: u64) -> Vec<f32> {
@@ -53,6 +58,19 @@ fn run_suppressor(ns: &mut dyn NoiseSuppressor, input: &[f32]) -> Vec<f32> {
         out.extend_from_slice(&f[..chunk.len()]);
     }
     out
+}
+
+// ---------------------------------------------------------- thread safety
+
+#[test]
+fn handles_can_move_to_their_threads() {
+    fn assert_send<T: Send>() {}
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send::<VoiceEngine>(); // audio thread
+    assert_send::<flux_audio::RenderSink>(); // playback thread
+    assert_send::<flux_audio::EngineController>(); // control thread
+    assert_send_sync::<flux_audio::EngineStats>(); // UI thread(s)
+    assert_send::<Box<dyn NoiseSuppressor>>(); // built off-thread, installed live
 }
 
 // ---------------------------------------------------------------- framing
@@ -97,7 +115,9 @@ fn sample_fifo_wraps_correctly() {
 fn hop_adapter_is_exact_identity_with_reported_delay() {
     for hop in [320usize, 512, 160, 441, 480, 960] {
         let mut ad = HopAdapter::new(FRAME_SIZE, hop);
-        let input: Vec<f32> = (0..FRAME_SIZE * 40).map(|i| (i as f32 * 0.37).sin()).collect();
+        let input: Vec<f32> = (0..FRAME_SIZE * 40)
+            .map(|i| (i as f32 * 0.37).sin())
+            .collect();
         let mut out = Vec::new();
         for chunk in input.chunks(FRAME_SIZE) {
             let mut f = chunk.to_vec();
@@ -147,7 +167,11 @@ impl NativeModel for Identity16k {
 #[test]
 fn adapter_runs_16k_models_with_exact_latency() {
     for (hop, delay) in [(160usize, 0usize), (256, 7), (128, 33)] {
-        let model = Identity16k { hop, delay, line: vec![0.0; delay] };
+        let model = Identity16k {
+            hop,
+            delay,
+            line: vec![0.0; delay],
+        };
         let mut ad = ModelAdapter::new(model);
         let reported = ad.latency_samples();
         // Band-limited probe (energy well below 8 kHz).
@@ -155,13 +179,16 @@ fn adapter_runs_16k_models_with_exact_latency() {
         let input: Vec<f32> = (0..n)
             .map(|i| {
                 let t = i as f32 / SAMPLE_RATE as f32;
-                0.3 * (2.0 * std::f32::consts::PI * 440.0 * t).sin() + 0.2 * (2.0 * std::f32::consts::PI * 1730.0 * t).sin()
+                0.3 * (2.0 * std::f32::consts::PI * 440.0 * t).sin()
+                    + 0.2 * (2.0 * std::f32::consts::PI * 1730.0 * t).sin()
             })
             .collect();
         let out = run_suppressor(&mut ad, &input);
         let est = estimate_delay(&input, &out, 4000);
         assert_eq!(est.lag, reported, "hop {hop} delay {delay}");
-        let err = (reported + 2000..n).map(|i| (out[i] - input[i - reported]).abs()).fold(0f32, f32::max);
+        let err = (reported + 2000..n)
+            .map(|i| (out[i] - input[i - reported]).abs())
+            .fold(0f32, f32::max);
         assert!(err < 5e-3, "hop {hop}: reconstruction error {err}");
     }
 }
@@ -177,7 +204,11 @@ struct GainDelay {
 
 impl GainDelay {
     fn new(gain: f32, delay: usize) -> Self {
-        Self { gain, line: vec![0.0; delay], delay }
+        Self {
+            gain,
+            line: vec![0.0; delay],
+            delay,
+        }
     }
 }
 
@@ -200,11 +231,15 @@ impl NoiseSuppressor for GainDelay {
 
 fn switch_max_step(fade_frames: usize) -> (f32, f32) {
     let n = SAMPLE_RATE as usize;
-    let input: Vec<f32> =
-        (0..n).map(|i| 0.5 * (2.0 * std::f32::consts::PI * 220.0 * i as f32 / SAMPLE_RATE as f32).sin()).collect();
+    let input: Vec<f32> = (0..n)
+        .map(|i| 0.5 * (2.0 * std::f32::consts::PI * 220.0 * i as f32 / SAMPLE_RATE as f32).sin())
+        .collect();
     let mut slot = SuppressorSlot::new(
         Box::new(GainDelay::new(1.0, 0)),
-        CrossfadeConfig { warmup_frames: 5, fade_frames },
+        CrossfadeConfig {
+            warmup_frames: 5,
+            fade_frames,
+        },
     );
     let mut out = Vec::new();
     for (k, chunk) in input.chunks(FRAME_SIZE).enumerate() {
@@ -223,10 +258,16 @@ fn switch_max_step(fade_frames: usize) -> (f32, f32) {
 fn switching_crossfades_without_discontinuity() {
     let (input_step, faded_step) = switch_max_step(3);
     // A raised-cosine mix of two continuous signals stays as smooth as they are.
-    assert!(faded_step <= input_step * 1.05, "faded step {faded_step} vs input {input_step}");
+    assert!(
+        faded_step <= input_step * 1.05,
+        "faded step {faded_step} vs input {input_step}"
+    );
     // The same switch as a hard cut jumps (sanity check of the metric).
     let (_, cut_step) = switch_max_step(0);
-    assert!(cut_step > input_step * 5.0, "hard cut step {cut_step} vs input {input_step}");
+    assert!(
+        cut_step > input_step * 5.0,
+        "hard cut step {cut_step} vs input {input_step}"
+    );
 }
 
 #[test]
@@ -280,20 +321,43 @@ fn models_never_emit_nan_or_inf() {
         ("silence", vec![0.0; n]),
         ("full-scale noise", (0..n).map(|_| rng.bipolar()).collect()),
         ("dc", vec![0.9; n]),
-        ("square", (0..n).map(|i| if (i / 50) % 2 == 0 { 1.0 } else { -1.0 }).collect()),
-        ("impulses", (0..n).map(|i| if i % 4800 == 0 { 1.0 } else { 0.0 }).collect()),
-        ("tiny", (0..n).map(|i| 1e-30 * ((i % 7) as f32 - 3.0)).collect()),
+        (
+            "square",
+            (0..n)
+                .map(|i| if (i / 50) % 2 == 0 { 1.0 } else { -1.0 })
+                .collect(),
+        ),
+        (
+            "impulses",
+            (0..n)
+                .map(|i| if i % 4800 == 0 { 1.0 } else { 0.0 })
+                .collect(),
+        ),
+        (
+            "tiny",
+            (0..n).map(|i| 1e-30 * ((i % 7) as f32 - 3.0)).collect(),
+        ),
     ];
-    let models: Vec<NsModel> = NsModel::ALL.into_iter().filter(|m| m.is_available(&opts())).collect();
+    let models: Vec<NsModel> = NsModel::ALL
+        .into_iter()
+        .filter(|m| m.is_available(&opts()))
+        .collect();
     for m in models {
         let mut ns = m.build(&opts()).unwrap();
         for (name, sig) in &signals {
             let out = run_suppressor(ns.as_mut(), sig);
-            assert!(out.iter().all(|v| v.is_finite()), "{m} produced NaN/inf on {name}");
+            assert!(
+                out.iter().all(|v| v.is_finite()),
+                "{m} produced NaN/inf on {name}"
+            );
         }
     }
     // The engine also scrubs NaN/inf coming from a broken device.
-    let mut engine = VoiceEngine::new(EngineConfig { echo_cancellation: false, ..Default::default() }).unwrap();
+    let mut engine = VoiceEngine::new(EngineConfig {
+        echo_cancellation: false,
+        ..Default::default()
+    })
+    .unwrap();
     for k in 0..100 {
         let mut f: Frame = [0.1; FRAME_SIZE];
         f[k % FRAME_SIZE] = f32::NAN;
@@ -321,11 +385,18 @@ fn measured_latency(ns: &mut dyn NoiseSuppressor) -> (usize, f32, Option<f64>) {
 #[test]
 fn reported_latency_matches_measurement() {
     let _g = heavy();
-    let models: Vec<NsModel> = NsModel::ALL.into_iter().filter(|m| m.is_available(&opts())).collect();
+    let models: Vec<NsModel> = NsModel::ALL
+        .into_iter()
+        .filter(|m| m.is_available(&opts()))
+        .collect();
     for m in models {
         let mut ns = m.build(&opts()).unwrap();
         let reported = ns.latency_samples();
-        assert_eq!(reported, m.info().latency_samples, "{m}: instance and registry disagree");
+        assert_eq!(
+            reported,
+            m.info().latency_samples,
+            "{m}: instance and registry disagree"
+        );
         let (lag, r, refined) = measured_latency(ns.as_mut());
         // Cross-correlation is exact for models whose output tracks the input
         // closely; the phase-slope refinement for suppressors that reshape
@@ -362,7 +433,10 @@ fn engine_latency_includes_aec_front_end() {
     let skip = SAMPLE_RATE as usize;
     let (lat, coherence) = estimate_latency(&probe[skip..], &out[skip..], 4800).unwrap();
     assert!(coherence > 0.8, "coherence {coherence}");
-    assert!((lat - AEC_FRONT_LATENCY as f64).abs() <= 3.0, "measured {lat}");
+    assert!(
+        (lat - AEC_FRONT_LATENCY as f64).abs() <= 3.0,
+        "measured {lat}"
+    );
 }
 
 // -------------------------------------------------------------------- AEC
@@ -391,7 +465,10 @@ fn echo_scenario(aec: bool) -> (f32, Vec<f32>, Vec<f32>) {
     })
     .unwrap();
     let mut out = Vec::with_capacity(n);
-    for (fc, mc) in far.chunks_exact(FRAME_SIZE).zip(mic.chunks_exact(FRAME_SIZE)) {
+    for (fc, mc) in far
+        .chunks_exact(FRAME_SIZE)
+        .zip(mic.chunks_exact(FRAME_SIZE))
+    {
         let render: Frame = fc.try_into().unwrap();
         engine.push_render(&render);
         let mut f: Frame = mc.try_into().unwrap();
@@ -410,8 +487,14 @@ fn aec_removes_known_echo() {
     let (erle_on, _, out_on) = echo_scenario(true);
     let (erle_off, _, _) = echo_scenario(false);
     eprintln!("echo reduction: AEC3 on {erle_on:.1} dB, off {erle_off:.1} dB");
-    assert!(erle_off.abs() < 1.5, "without AEC the echo should pass through (ERLE {erle_off:.1} dB)");
-    assert!(erle_on > 20.0, "AEC3 should remove the echo (ERLE {erle_on:.1} dB)");
+    assert!(
+        erle_off.abs() < 1.5,
+        "without AEC the echo should pass through (ERLE {erle_off:.1} dB)"
+    );
+    assert!(
+        erle_on > 20.0,
+        "AEC3 should remove the echo (ERLE {erle_on:.1} dB)"
+    );
     assert!(out_on.iter().all(|v| v.is_finite()));
 }
 
@@ -524,10 +607,19 @@ fn speech_detector_tracks_speech_and_silence() {
         let mut f: Frame = chunk.try_into().unwrap();
         active.push(engine.process_capture(&mut f).voice_active);
     }
-    let frac = |a: usize, b: usize| active[a..b].iter().filter(|&&v| v).count() as f32 / (b - a) as f32;
-    assert!(frac(20, 190) < 0.1, "noise flagged as speech: {}", frac(20, 190));
+    let frac =
+        |a: usize, b: usize| active[a..b].iter().filter(|&&v| v).count() as f32 / (b - a) as f32;
+    assert!(
+        frac(20, 190) < 0.1,
+        "noise flagged as speech: {}",
+        frac(20, 190)
+    );
     assert!(frac(210, 390) > 0.6, "speech missed: {}", frac(210, 390));
-    assert!(frac(470, 600) < 0.1, "trailing noise flagged as speech: {}", frac(470, 600));
+    assert!(
+        frac(470, 600) < 0.1,
+        "trailing noise flagged as speech: {}",
+        frac(470, 600)
+    );
     let p = power_db(&input);
     assert!(p.is_finite());
 }

@@ -42,7 +42,11 @@ impl Default for VadConfig {
 
 enum Backend {
     #[cfg(feature = "rnnoise")]
-    RnNoise { state: Box<nnnoiseless::DenoiseState<'static>>, scaled: Frame, scratch: Frame },
+    RnNoise {
+        state: Box<nnnoiseless::DenoiseState<'static>>,
+        scaled: Frame,
+        scratch: Frame,
+    },
     #[cfg_attr(feature = "rnnoise", allow(dead_code))]
     Energy { floor_db: f32 },
 }
@@ -66,7 +70,11 @@ impl Backend {
     fn probability(&mut self, frame: &Frame) -> f32 {
         match self {
             #[cfg(feature = "rnnoise")]
-            Backend::RnNoise { state, scaled, scratch } => {
+            Backend::RnNoise {
+                state,
+                scaled,
+                scratch,
+            } => {
                 for (d, &s) in scaled.iter_mut().zip(frame.iter()) {
                     *d = s * 32768.0;
                 }
@@ -99,7 +107,14 @@ pub struct SpeechDetector {
 
 impl SpeechDetector {
     pub fn new(config: VadConfig) -> Self {
-        Self { backend: Backend::new(), config, probability: 0.0, active: false, run: 0, since_speech: u32::MAX }
+        Self {
+            backend: Backend::new(),
+            config,
+            probability: 0.0,
+            active: false,
+            run: 0,
+            since_speech: u32::MAX,
+        }
     }
 
     pub fn set_config(&mut self, config: VadConfig) {
@@ -113,7 +128,11 @@ impl SpeechDetector {
     /// Analyzes one frame; returns the speech probability.
     pub fn process(&mut self, frame: &Frame) -> f32 {
         let p = self.backend.probability(frame);
-        self.probability = if p.is_finite() { p.clamp(0.0, 1.0) } else { 0.0 };
+        self.probability = if p.is_finite() {
+            p.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         if self.probability >= self.config.threshold {
             self.run = self.run.saturating_add(1);
             if self.run >= self.config.attack_frames.max(1) {
