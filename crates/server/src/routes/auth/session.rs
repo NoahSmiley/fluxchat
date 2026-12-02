@@ -29,7 +29,7 @@ pub async fn sign_out(
 
 #[derive(Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
-pub struct SessionUser {
+pub struct CurrentUser {
     id: String,
     email: String,
     username: String,
@@ -53,7 +53,7 @@ pub async fn get_session(
         return Ok(Json(None));
     };
 
-    let user = sqlx::query_as::<_, SessionUser>(&format!(
+    let user = sqlx::query_as::<_, CurrentUser>(&format!(
         r#"SELECT u.id, u.email, u.username, u.image, u.ring_style, u.ring_spin, u.status,
                   {SOUND_URL_COLUMNS}, s.expiresAt AS expires_at
            FROM "session" s

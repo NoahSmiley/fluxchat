@@ -1,20 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Serialize)]
-pub struct SessionResponse {
-    pub user: SessionUser,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub token: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct SessionUser {
-    pub id: String,
-    pub email: String,
-    pub username: String,
-    pub image: Option<String>,
-}
-
 #[derive(Debug, Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct MemberWithUser {

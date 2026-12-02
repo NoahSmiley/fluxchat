@@ -7,7 +7,6 @@ pub mod messages;
 pub mod servers;
 pub mod soundboard;
 pub mod spotify;
-pub mod sso;
 pub mod users;
 pub mod voice;
 pub mod youtube;
@@ -30,9 +29,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     let upload_limit = files::upload_body_limit(state.config.max_upload_bytes);
 
     let auth_routes = Router::new()
-        .route("/sso/initiate", post(sso::sso_initiate))
-        .route("/sso/poll", post(sso::sso_poll))
-        .route("/test-signup", post(sso::test_signup))
+        .route("/sso/initiate", post(auth::sso_initiate))
+        .route("/sso/poll", post(auth::sso_poll))
+        .route("/test-signup", post(auth::test_signup))
         .route("/sign-out", post(auth::sign_out))
         .route("/get-session", get(auth::get_session));
 
