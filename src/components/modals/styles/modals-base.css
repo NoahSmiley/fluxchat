@@ -24,17 +24,15 @@
 .profile-field-edit input { flex: 1; padding: 6px 10px; font-size: 14px; }
 .profile-error { color: var(--danger); font-size: 12px; margin-bottom: 12px; }
 
-/* ── Avatar Crop Modal ── */
-.crop-modal { width: 380px; }
+/* ── Image Crop Modal ── */
+.crop-modal.avatar { width: 380px; }
+.crop-modal.banner { width: 460px; }
 .crop-canvas-container { display: flex; justify-content: center; margin: 16px 0; }
-.crop-canvas-container canvas { border-radius: 50%; border: 2px solid var(--border); }
+.crop-canvas-container canvas { border: 2px solid var(--border); }
+.crop-modal.avatar canvas { border-radius: 50%; }
+.crop-modal.banner canvas { border-radius: 8px; width: 400px; height: 134px; }
 .crop-zoom-row { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-secondary); margin-bottom: 12px; }
 .crop-zoom-row .settings-slider { flex: 1; }
-
-/* ── Banner Crop Modal ── */
-.banner-crop-modal { width: 460px; }
-.banner-crop-canvas-container { display: flex; justify-content: center; margin: 16px 0; }
-.banner-crop-canvas-container canvas { border-radius: 8px; border: 2px solid var(--border); width: 400px; height: 134px; }
 
 .btn-danger { background: var(--danger); color: white; border: none; }
 .btn-danger:hover { opacity: 0.9; }

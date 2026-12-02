@@ -3,8 +3,7 @@ import { useShallow } from "zustand/react/shallow";
 import type { ProfileUpdate, RingStyle } from "@/types/shared.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { avatarColor } from "@/lib/avatarColor.js";
-import { AvatarCropModal } from "@/components/modals/AvatarCropModal.js";
-import { BannerCropModal } from "@/components/modals/BannerCropModal.js";
+import { ImageCropModal, AVATAR_CROP, BANNER_CROP } from "@/components/modals/ImageCropModal.js";
 import { SettingsCard, SettingsRow, ToggleSwitch } from "./SettingsCard.js";
 
 const RING_STYLES: { value: RingStyle; label: string }[] = [
@@ -198,7 +197,8 @@ export function ProfileTab() {
       </SettingsCard>
 
       {avatarToCrop && (
-        <AvatarCropModal
+        <ImageCropModal
+          shape={AVATAR_CROP}
           imageUrl={avatarToCrop}
           onConfirm={(cropped) => {
             setAvatarToCrop(null);
@@ -208,7 +208,8 @@ export function ProfileTab() {
         />
       )}
       {bannerToCrop && (
-        <BannerCropModal
+        <ImageCropModal
+          shape={BANNER_CROP}
           imageUrl={bannerToCrop}
           onConfirm={(cropped) => {
             setBannerToCrop(null);
