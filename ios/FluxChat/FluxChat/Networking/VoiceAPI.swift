@@ -1,29 +1,21 @@
 import Foundation
 
-struct VoiceTokenResponse: Codable {
+struct VoiceCredentials: Decodable {
     let token: String
+    /// The LiveKit server URL.
     let url: String
 }
 
 enum VoiceAPI {
-
-    /// Request a LiveKit token for a voice channel.
-    /// - Parameters:
-    ///   - channelId: The voice channel to join.
-    ///   - viewer: If true, join as a viewer (receive-only).
-    static func getToken(
-        channelId: String,
-        viewer: Bool = false
-    ) async throws -> VoiceTokenResponse {
+    static func getToken(channelId: String) async throws -> VoiceCredentials {
         struct Body: Encodable {
             let channelId: String
             let viewer: Bool
         }
-
         return try await APIClient.shared.request(
             "POST",
             "/voice/token",
-            body: Body(channelId: channelId, viewer: viewer)
+            body: Body(channelId: channelId, viewer: false)
         )
     }
 }

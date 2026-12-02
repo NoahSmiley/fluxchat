@@ -1,28 +1,21 @@
 import Foundation
 
-struct DMChannel: Codable, Identifiable {
+struct DMChannel: Decodable, Identifiable {
     let id: String
     let otherUser: DMUser
-    let createdAt: String
 }
 
-struct DMUser: Codable {
+struct DMUser: Decodable {
     let id: String
     let username: String
     let image: String?
 }
 
-struct DMMessage: Codable, Identifiable {
+struct DMMessage: Decodable, Identifiable {
     let id: String
     let dmChannelId: String
     let senderId: String
     let ciphertext: String
     let mlsEpoch: Int
     let createdAt: String
-}
-
-struct PaginatedDMMessages: Codable {
-    let items: [DMMessage]
-    let cursor: String?
-    let hasMore: Bool
 }

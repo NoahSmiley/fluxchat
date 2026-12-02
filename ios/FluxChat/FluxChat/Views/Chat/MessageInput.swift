@@ -1,251 +1,187 @@
+import OSLog
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Represents a pending attachment that has been selected but may still be uploading.
-struct PendingAttachment: Identifiable {
-    let id: String          // UUID for local tracking, replaced with server ID after upload
-    let filename: String
-    let contentType: String
-    let data: Data
-    let thumbnail: UIImage?
-    var uploadedId: String?  // Set once FileAPI.upload completes
-    var isUploading: Bool = true
-    var uploadFailed: Bool = false
-}
-
-/// Text input bar at the bottom of the chat view matching the desktop Flux design:
-/// - Outer bar background: #0e0e0e (bgSecondary)
-/// - Inner text field: #161616 (bgInput) with rounded corners
-/// - Placeholder: "Message #channel-name"
-/// - Plus button on left for attachments
-/// - Send button (arrow up) appears white when text is entered
-/// - Typing start/stop via WS
-/// - Edit mode: shows "Editing message" bar with cancel button
-/// - Attachment picker: photo library and file chooser
+/// The composer under the message list: a growing text field, an attachment picker whose files
+/// upload as soon as they are chosen, and an edit mode for changing one of your messages.
+/// Typing is announced like the web client does: refreshed while text changes, stopped after
+/// three idle seconds, on send, or when the field empties.
 struct MessageInput: View {
     @Environment(ChatState.self) private var chatState
+
     let channelId: String
     let channelName: String
-    let onSend: (String, [String]) -> Void
-
-    /// When set, the input enters edit mode pre-filled with the message text.
-    var editingMessage: Message?
-    var editingText: String?
-    var onCancelEdit: (() -> Void)?
-    var onSubmitEdit: ((String) -> Void)?
+    /// Set while editing one of your messages; the field is prefilled with its text.
+    let editingMessage: Message?
+    let onSend: (_ text: String, _ attachmentIds: [String]) -> Void
+    let onSubmitEdit: (String) -> Void
+    let onCancelEdit: () -> Void
 
     @State private var text = ""
-    @State private var isTyping = false
+    @State private var lastTypingStart: Date?
+    @State private var typingIdleTimer: Task<Void, Never>?
     @FocusState private var isFocused: Bool
-
-    // Attachment state
-    @State private var showAttachmentSheet = false
-    @State private var pendingAttachments: [PendingAttachment] = []
-    @State private var selectedPhotoItems: [PhotosPickerItem] = []
+    @State private var attachments: [PendingAttachment] = []
+    @State private var showAttachmentOptions = false
     @State private var showPhotoPicker = false
     @State private var showFilePicker = false
-
-    // MARK: - Desktop Color Palette
-
-    private let bgPrimary = Color(red: 0.039, green: 0.039, blue: 0.039)   // #0a0a0a
-    private let bgSecondary = Color(red: 0.055, green: 0.055, blue: 0.055) // #0e0e0e
-    private let bgInput = Color(red: 0.086, green: 0.086, blue: 0.086)     // #161616
-    private let bgTertiary = Color(red: 0.102, green: 0.102, blue: 0.102)  // #1a1a1a
-    private let borderColor = Color(red: 0.102, green: 0.102, blue: 0.102) // #1a1a1a
-    private let textPrimary = Color(red: 0.91, green: 0.91, blue: 0.91)    // #e8e8e8
-    private let textSecondary = Color(red: 0.533, green: 0.533, blue: 0.533) // #888888
-    private let textMuted = Color(red: 0.333, green: 0.333, blue: 0.333)   // #555555
-    private let accentColor = Color(red: 0.345, green: 0.518, blue: 1.0)   // blue accent
+    @State private var pickedPhotos: [PhotosPickerItem] = []
 
     var body: some View {
         VStack(spacing: 0) {
-            // Subtle top border
             Rectangle()
-                .fill(borderColor)
+                .fill(Theme.bgTertiary)
                 .frame(height: 1)
 
-            // Edit mode bar
-            if editingMessage != nil {
-                editBar
+            if let editingMessage {
+                editBar(editingMessage)
             }
 
-            // Pending attachments preview
-            if !pendingAttachments.isEmpty {
-                pendingAttachmentsRow
+            if !attachments.isEmpty {
+                attachmentPreviews
             }
 
-            // Input area
             HStack(alignment: .bottom, spacing: 10) {
-                // Attachment button (hidden in edit mode)
                 if editingMessage == nil {
                     Button {
-                        showAttachmentSheet = true
+                        showAttachmentOptions = true
                     } label: {
                         Image(systemName: "plus.circle.fill")
                             .font(.system(size: 22))
-                            .foregroundStyle(textMuted)
+                            .foregroundStyle(Theme.textMuted)
                     }
                     .padding(.bottom, 4)
                 }
 
-                // Text field with rounded bg
                 TextField(
-                    editingMessage != nil ? "Edit message" : "Message #\(channelName)",
+                    editingMessage == nil ? "Message #\(channelName)" : "Edit message",
                     text: $text,
                     axis: .vertical
                 )
                 .textFieldStyle(.plain)
                 .font(.system(size: 15))
-                .foregroundStyle(textPrimary)
+                .foregroundStyle(Theme.textPrimary)
                 .lineLimit(1...6)
                 .focused($isFocused)
-                .onChange(of: text) { _, newValue in
-                    handleTypingChange(newValue)
-                }
-                .onSubmit {
-                    send()
-                }
+                .onChange(of: text) { _, newValue in textChanged(newValue) }
+                .onSubmit(send)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(bgInput)
+                .background(Theme.bgInput)
                 .clipShape(RoundedRectangle(cornerRadius: 18))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18)
-                        .stroke(borderColor, lineWidth: 1)
-                )
+                .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.bgTertiary, lineWidth: 1))
 
-                // Send button
-                Button {
-                    send()
-                } label: {
-                    Image(systemName: editingMessage != nil ? "checkmark.circle.fill" : "arrow.up.circle.fill")
+                Button(action: send) {
+                    Image(systemName: editingMessage == nil ? "arrow.up.circle.fill" : "checkmark.circle.fill")
                         .font(.system(size: 28))
-                        .foregroundStyle(
-                            canSend ? .white : textMuted
-                        )
+                        .foregroundStyle(canSend ? .white : Theme.textMuted)
                 }
                 .disabled(!canSend)
                 .padding(.bottom, 4)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .background(bgSecondary)
+            .background(Theme.bgSecondary)
         }
-        .onChange(of: editingText) { _, newValue in
-            if let newValue {
-                text = newValue
+        .onChange(of: editingMessage?.id) {
+            if let editingMessage {
+                text = editingMessage.content
                 isFocused = true
             }
         }
-        .onChange(of: selectedPhotoItems) { _, newItems in
+        .onChange(of: pickedPhotos) { _, items in
             Task {
-                await handleSelectedPhotos(newItems)
-                selectedPhotoItems = []
+                await stagePhotos(items)
+                pickedPhotos = []
             }
         }
         .photosPicker(
             isPresented: $showPhotoPicker,
-            selection: $selectedPhotoItems,
+            selection: $pickedPhotos,
             maxSelectionCount: 5,
             matching: .any(of: [.images, .videos])
         )
-        .fileImporter(
-            isPresented: $showFilePicker,
-            allowedContentTypes: [.item],
-            allowsMultipleSelection: true
-        ) { result in
-            Task {
-                await handleFileImport(result)
-            }
+        .fileImporter(isPresented: $showFilePicker, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            Task { await stageFiles(result) }
         }
-        .confirmationDialog("Add Attachment", isPresented: $showAttachmentSheet) {
-            Button("Photo Library") {
-                showPhotoPicker = true
-            }
-            Button("Choose File") {
-                showFilePicker = true
-            }
+        .confirmationDialog("Add Attachment", isPresented: $showAttachmentOptions) {
+            Button("Photo Library") { showPhotoPicker = true }
+            Button("Choose File") { showFilePicker = true }
             Button("Cancel", role: .cancel) {}
         }
+        .onDisappear(perform: stopTyping)
     }
 
-    // MARK: - Edit Bar
+    // MARK: - Subviews
 
-    private var editBar: some View {
+    private func editBar(_ message: Message) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "pencil")
                 .font(.system(size: 13))
-                .foregroundStyle(accentColor)
+                .foregroundStyle(Theme.accent)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text("Editing message")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(accentColor)
-
-                if let original = editingText {
-                    Text(original)
-                        .font(.system(size: 12))
-                        .foregroundStyle(textSecondary)
-                        .lineLimit(1)
-                }
+                    .foregroundStyle(Theme.accent)
+                Text(message.content)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
             }
 
             Spacer()
 
             Button {
-                onCancelEdit?()
+                onCancelEdit()
                 text = ""
             } label: {
                 Image(systemName: "xmark.circle.fill")
                     .font(.system(size: 18))
-                    .foregroundStyle(textMuted)
+                    .foregroundStyle(Theme.textMuted)
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(bgSecondary)
+        .background(Theme.bgSecondary)
     }
 
-    // MARK: - Pending Attachments Row
-
-    private var pendingAttachmentsRow: some View {
+    private var attachmentPreviews: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(pendingAttachments) { attachment in
-                    pendingAttachmentCard(attachment)
+                ForEach(attachments) { attachment in
+                    preview(attachment)
                 }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
         }
-        .background(bgSecondary)
+        .background(Theme.bgSecondary)
     }
 
-    private func pendingAttachmentCard(_ attachment: PendingAttachment) -> some View {
+    private func preview(_ attachment: PendingAttachment) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             ZStack(alignment: .topTrailing) {
-                // Thumbnail or file icon
-                if let thumb = attachment.thumbnail {
-                    Image(uiImage: thumb)
+                if let thumbnail = attachment.thumbnail {
+                    Image(uiImage: thumbnail)
                         .resizable()
                         .scaledToFill()
                         .frame(width: 80, height: 60)
                         .clipShape(RoundedRectangle(cornerRadius: 6))
                 } else {
                     RoundedRectangle(cornerRadius: 6)
-                        .fill(bgInput)
+                        .fill(Theme.bgInput)
                         .frame(width: 80, height: 60)
                         .overlay(
                             Image(systemName: "doc.fill")
                                 .font(.system(size: 20))
-                                .foregroundStyle(textMuted)
+                                .foregroundStyle(Theme.textMuted)
                         )
                 }
 
-                // Remove button
                 Button {
-                    removePendingAttachment(attachment.id)
+                    attachments.removeAll { $0.id == attachment.id }
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 16))
@@ -254,7 +190,6 @@ struct MessageInput: View {
                 }
                 .offset(x: 4, y: -4)
 
-                // Upload indicator
                 if attachment.isUploading {
                     ProgressView()
                         .tint(.white)
@@ -276,180 +211,132 @@ struct MessageInput: View {
 
             Text(attachment.filename)
                 .font(.system(size: 10))
-                .foregroundStyle(textSecondary)
+                .foregroundStyle(Theme.textSecondary)
                 .lineLimit(1)
                 .frame(width: 80, alignment: .leading)
         }
     }
 
-    // MARK: - Computed Properties
+    // MARK: - Sending
+
+    private var trimmedText: String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     private var canSend: Bool {
-        let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let hasAttachments = !pendingAttachments.isEmpty && pendingAttachments.allSatisfy { !$0.isUploading && !$0.uploadFailed }
-        return hasText || hasAttachments
+        if editingMessage != nil {
+            return !trimmedText.isEmpty
+        }
+        // Sending mid-upload would silently drop the files that had not finished.
+        guard !attachments.contains(where: \.isUploading) else { return false }
+        let attachmentsReady = !attachments.isEmpty && attachments.allSatisfy { $0.uploadedId != nil }
+        return !trimmedText.isEmpty || attachmentsReady
     }
-
-    // MARK: - Actions
 
     private func send() {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-
+        guard canSend else { return }
         if editingMessage != nil {
-            // Edit mode: submit the edit
-            guard !trimmed.isEmpty else { return }
-            onSubmitEdit?(trimmed)
-            text = ""
-            stopTypingIfNeeded()
+            onSubmitEdit(trimmedText)
+        } else {
+            onSend(trimmedText, attachments.compactMap(\.uploadedId))
+            attachments = []
+        }
+        text = ""
+        stopTyping()
+    }
+
+    /// Receivers drop a typing user after a few seconds without a fresh event, so typing_start
+    /// is repeated every 2 seconds while the text keeps changing.
+    private func textChanged(_ value: String) {
+        guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            stopTyping()
             return
         }
-
-        // Normal send mode
-        let uploadedIds = pendingAttachments.compactMap(\.uploadedId)
-        guard !trimmed.isEmpty || !uploadedIds.isEmpty else { return }
-        onSend(trimmed, uploadedIds)
-        text = ""
-        pendingAttachments = []
-        stopTypingIfNeeded()
-    }
-
-    private func handleTypingChange(_ newValue: String) {
-        let hasContent = !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if hasContent && !isTyping {
-            isTyping = true
+        if lastTypingStart.map({ Date().timeIntervalSince($0) >= 2 }) ?? true {
             chatState.startTyping(channelId: channelId)
-        } else if !hasContent && isTyping {
-            stopTypingIfNeeded()
+            lastTypingStart = Date()
+        }
+        typingIdleTimer?.cancel()
+        typingIdleTimer = Task {
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            stopTyping()
         }
     }
 
-    private func stopTypingIfNeeded() {
-        if isTyping {
-            isTyping = false
-            chatState.stopTyping(channelId: channelId)
-        }
+    private func stopTyping() {
+        typingIdleTimer?.cancel()
+        typingIdleTimer = nil
+        guard lastTypingStart != nil else { return }
+        lastTypingStart = nil
+        chatState.stopTyping(channelId: channelId)
     }
 
-    // MARK: - Attachment Handling
+    // MARK: - Attachments
 
-    private func handleSelectedPhotos(_ items: [PhotosPickerItem]) async {
+    /// HEIC, the camera's default, is re-encoded as JPEG: desktop clients cannot display it.
+    private func stagePhotos(_ items: [PhotosPickerItem]) async {
         for item in items {
-            let localId = UUID().uuidString
-            let filename = "photo_\(Date().timeIntervalSince1970).jpg"
-
-            // Load transferable data
-            if let data = try? await item.loadTransferable(type: Data.self) {
-                let thumbnail = UIImage(data: data)?.preparingThumbnail(of: CGSize(width: 160, height: 120))
-                let contentType = item.supportedContentTypes.first?.preferredMIMEType ?? "image/jpeg"
-
-                let pending = PendingAttachment(
-                    id: localId,
-                    filename: filename,
-                    contentType: contentType,
-                    data: data,
-                    thumbnail: thumbnail,
-                    isUploading: true
-                )
-
-                await MainActor.run {
-                    pendingAttachments.append(pending)
-                }
-
-                // Upload
-                do {
-                    let response = try await FileAPI.upload(
-                        data: data,
-                        filename: filename,
-                        contentType: contentType
-                    )
-                    await MainActor.run {
-                        if let idx = pendingAttachments.firstIndex(where: { $0.id == localId }) {
-                            pendingAttachments[idx].uploadedId = response.id
-                            pendingAttachments[idx].isUploading = false
-                        }
-                    }
-                } catch {
-                    print("[MessageInput] Upload failed: \(error.localizedDescription)")
-                    await MainActor.run {
-                        if let idx = pendingAttachments.firstIndex(where: { $0.id == localId }) {
-                            pendingAttachments[idx].isUploading = false
-                            pendingAttachments[idx].uploadFailed = true
-                        }
-                    }
-                }
+            guard var data = try? await item.loadTransferable(type: Data.self) else { continue }
+            var type = item.supportedContentTypes.first ?? .jpeg
+            if type.conforms(to: .heic) || type.conforms(to: .heif),
+               let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.9) {
+                data = jpeg
+                type = .jpeg
             }
+            let filename = "photo_\(Date().timeIntervalSince1970).\(type.preferredFilenameExtension ?? "jpg")"
+            await stage(data, filename: filename, contentType: type.preferredMIMEType ?? "image/jpeg")
         }
     }
 
-    private func handleFileImport(_ result: Result<[URL], Error>) async {
+    private func stageFiles(_ result: Result<[URL], Error>) async {
         guard let urls = try? result.get() else { return }
-
         for url in urls {
             guard url.startAccessingSecurityScopedResource() else { continue }
-            defer { url.stopAccessingSecurityScopedResource() }
+            let data = try? Data(contentsOf: url)
+            url.stopAccessingSecurityScopedResource()
+            guard let data else { continue }
+            let contentType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+            await stage(data, filename: url.lastPathComponent, contentType: contentType)
+        }
+    }
 
-            let localId = UUID().uuidString
-            let filename = url.lastPathComponent
+    /// Shows the file in the preview row and uploads it; sending uses the ids of finished uploads.
+    private func stage(_ data: Data, filename: String, contentType: String) async {
+        let thumbnail = contentType.hasPrefix("image/")
+            ? UIImage(data: data)?.preparingThumbnail(of: CGSize(width: 160, height: 120))
+            : nil
+        let pending = PendingAttachment(filename: filename, contentType: contentType, thumbnail: thumbnail)
+        attachments.append(pending)
 
-            guard let data = try? Data(contentsOf: url) else { continue }
-
-            let contentType = mimeType(for: url.pathExtension)
-            let thumbnail: UIImage? = contentType.hasPrefix("image/")
-                ? UIImage(data: data)?.preparingThumbnail(of: CGSize(width: 160, height: 120))
-                : nil
-
-            await MainActor.run {
-                pendingAttachments.append(PendingAttachment(
-                    id: localId,
-                    filename: filename,
-                    contentType: contentType,
-                    data: data,
-                    thumbnail: thumbnail,
-                    isUploading: true
-                ))
+        do {
+            let uploaded = try await FileAPI.upload(data, filename: filename, contentType: contentType)
+            updateAttachment(pending.id) {
+                $0.uploadedId = uploaded.id
+                $0.isUploading = false
             }
-
-            // Upload
-            do {
-                let response = try await FileAPI.upload(
-                    data: data,
-                    filename: filename,
-                    contentType: contentType
-                )
-                await MainActor.run {
-                    if let idx = pendingAttachments.firstIndex(where: { $0.id == localId }) {
-                        pendingAttachments[idx].uploadedId = response.id
-                        pendingAttachments[idx].isUploading = false
-                    }
-                }
-            } catch {
-                print("[MessageInput] Upload failed: \(error.localizedDescription)")
-                await MainActor.run {
-                    if let idx = pendingAttachments.firstIndex(where: { $0.id == localId }) {
-                        pendingAttachments[idx].isUploading = false
-                        pendingAttachments[idx].uploadFailed = true
-                    }
-                }
+        } catch {
+            Logger.chat.error("Upload failed: \(error.localizedDescription, privacy: .public)")
+            updateAttachment(pending.id) {
+                $0.isUploading = false
+                $0.uploadFailed = true
             }
         }
     }
 
-    private func removePendingAttachment(_ id: String) {
-        pendingAttachments.removeAll { $0.id == id }
+    private func updateAttachment(_ id: UUID, _ change: (inout PendingAttachment) -> Void) {
+        guard let index = attachments.firstIndex(where: { $0.id == id }) else { return }
+        change(&attachments[index])
     }
+}
 
-    private func mimeType(for ext: String) -> String {
-        switch ext.lowercased() {
-        case "jpg", "jpeg": return "image/jpeg"
-        case "png": return "image/png"
-        case "gif": return "image/gif"
-        case "webp": return "image/webp"
-        case "mp4": return "video/mp4"
-        case "mov": return "video/quicktime"
-        case "pdf": return "application/pdf"
-        case "zip": return "application/zip"
-        case "txt": return "text/plain"
-        default: return "application/octet-stream"
-        }
-    }
+/// A file picked for the next message.
+private struct PendingAttachment: Identifiable {
+    let id = UUID()
+    let filename: String
+    let contentType: String
+    let thumbnail: UIImage?
+    var uploadedId: String?
+    var isUploading = true
+    var uploadFailed = false
 }

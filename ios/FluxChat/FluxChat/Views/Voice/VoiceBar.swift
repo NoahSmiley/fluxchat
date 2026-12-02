@@ -1,46 +1,30 @@
 import SwiftUI
 
-/// A compact floating bar that appears when the user is connected to a voice
-/// channel but is viewing other content. Shows the channel name and provides
-/// quick access to mute, deafen, and disconnect controls.
-///
-/// Tap the bar to navigate to the voice channel. Place this at the bottom of
-/// your main navigation container using an overlay or ZStack.
+/// The floating bar shown while in a voice channel and looking at something else: tap it to go
+/// back to the channel, or mute, deafen and hang up from here.
 struct VoiceBar: View {
     @Environment(VoiceState.self) private var voiceState
 
-    /// Called when the user taps the bar body (not a control button)
-    /// to navigate to the voice channel.
-    var onTap: (() -> Void)?
-
-    // MARK: - Colors
+    let onTap: () -> Void
 
     private let barColor = Color(red: 0.12, green: 0.16, blue: 0.12)
-    private let greenColor = Color(red: 0.3, green: 0.75, blue: 0.4)
-    private let redColor = Color(red: 0.85, green: 0.3, blue: 0.3)
-    private let mutedColor = Color(red: 0.85, green: 0.3, blue: 0.3)
-
-    // MARK: - Body
+    private let green = Color(red: 0.3, green: 0.75, blue: 0.4)
+    private let red = Color(red: 0.85, green: 0.3, blue: 0.3)
 
     var body: some View {
         if voiceState.isConnected {
             HStack(spacing: 12) {
-                // Connection indicator + channel name
-                Button {
-                    onTap?()
-                } label: {
+                Button(action: onTap) {
                     HStack(spacing: 8) {
-                        // Pulsing green dot
                         Circle()
-                            .fill(greenColor)
+                            .fill(green)
                             .frame(width: 8, height: 8)
-                            .shadow(color: greenColor.opacity(0.6), radius: 4)
+                            .shadow(color: green.opacity(0.6), radius: 4)
 
                         VStack(alignment: .leading, spacing: 1) {
                             Text("Voice Connected")
                                 .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(greenColor)
-
+                                .foregroundStyle(green)
                             if let name = voiceState.currentChannelName {
                                 Text(name)
                                     .font(.system(size: 11))
@@ -54,39 +38,13 @@ struct VoiceBar: View {
 
                 Spacer()
 
-                // Mute button
-                Button {
+                toggle(icon: voiceState.isMuted ? "mic.slash.fill" : "mic.fill", size: 16, isOn: voiceState.isMuted) {
                     voiceState.toggleMute()
-                } label: {
-                    Image(systemName: voiceState.isMuted ? "mic.slash.fill" : "mic.fill")
-                        .font(.system(size: 16))
-                        .foregroundStyle(voiceState.isMuted ? mutedColor : .white)
-                        .frame(width: 36, height: 36)
-                        .background(
-                            voiceState.isMuted
-                                ? mutedColor.opacity(0.2)
-                                : Color.white.opacity(0.1)
-                        )
-                        .clipShape(Circle())
                 }
-
-                // Deafen button
-                Button {
+                toggle(icon: voiceState.isDeafened ? "speaker.slash.fill" : "speaker.wave.2.fill", size: 14, isOn: voiceState.isDeafened) {
                     voiceState.toggleDeafen()
-                } label: {
-                    Image(systemName: voiceState.isDeafened ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(voiceState.isDeafened ? mutedColor : .white)
-                        .frame(width: 36, height: 36)
-                        .background(
-                            voiceState.isDeafened
-                                ? mutedColor.opacity(0.2)
-                                : Color.white.opacity(0.1)
-                        )
-                        .clipShape(Circle())
                 }
 
-                // Hang up button
                 Button {
                     Task { await voiceState.leaveVoice() }
                 } label: {
@@ -94,7 +52,7 @@ struct VoiceBar: View {
                         .font(.system(size: 14))
                         .foregroundStyle(.white)
                         .frame(width: 36, height: 36)
-                        .background(redColor)
+                        .background(red)
                         .clipShape(Circle())
                 }
             }
@@ -109,19 +67,15 @@ struct VoiceBar: View {
             .animation(.spring(duration: 0.3), value: voiceState.isConnected)
         }
     }
-}
 
-#Preview {
-    ZStack {
-        Color(red: 0.07, green: 0.07, blue: 0.09)
-            .ignoresSafeArea()
-
-        VStack {
-            Spacer()
-            VoiceBar {
-                print("Navigate to voice channel")
-            }
+    private func toggle(icon: String, size: CGFloat, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: size))
+                .foregroundStyle(isOn ? red : .white)
+                .frame(width: 36, height: 36)
+                .background(isOn ? red.opacity(0.2) : Color.white.opacity(0.1))
+                .clipShape(Circle())
         }
     }
-    .environment(VoiceState())
 }

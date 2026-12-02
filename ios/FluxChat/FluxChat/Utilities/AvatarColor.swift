@@ -1,10 +1,8 @@
 import SwiftUI
 
-/// Generates a deterministic color from a username string.
-/// Port of the web client's `avatarColor` function that hashes
-/// the username and maps it to a predefined palette.
+/// Deterministic avatar color for a username, ported from the web client's `avatarColor`.
 enum AvatarColor {
-    private static let colors: [Color] = [
+    private static let palette: [Color] = [
         Color(hex: 0xE06C75), // soft red
         Color(hex: 0xE5C07B), // warm yellow
         Color(hex: 0x98C379), // green
@@ -17,32 +15,16 @@ enum AvatarColor {
         Color(hex: 0xC3E88D), // lime
     ]
 
-    /// Returns a consistent color for the given name.
-    /// Uses the same hash algorithm as the web client:
-    /// `hash = charCode + ((hash << 5) - hash)` per character.
     static func color(for name: String?) -> Color {
-        guard let name, !name.isEmpty else {
-            return colors[0]
+        guard let name, !name.isEmpty else { return palette[0] }
+
+        // JavaScript's `hash = c + ((hash << 5) - hash)`: the shift truncates to Int32,
+        // the add and subtract do not, and charCodeAt walks UTF-16 units.
+        var hash: Int64 = 0
+        for unit in name.utf16 {
+            let shifted = Int64(Int32(truncatingIfNeeded: hash) &<< 5)
+            hash = Int64(unit) + shifted - hash
         }
-
-        var hash: Int = 0
-        for scalar in name.unicodeScalars {
-            let code = Int(scalar.value)
-            hash = code &+ ((hash &<< 5) &- hash)
-        }
-
-        let index = abs(hash) % colors.count
-        return colors[index]
-    }
-}
-
-// MARK: - Color hex initializer
-
-extension Color {
-    init(hex: UInt32) {
-        let r = Double((hex >> 16) & 0xFF) / 255.0
-        let g = Double((hex >> 8) & 0xFF) / 255.0
-        let b = Double(hex & 0xFF) / 255.0
-        self.init(red: r, green: g, blue: b)
+        return palette[Int(hash.magnitude % UInt64(palette.count))]
     }
 }

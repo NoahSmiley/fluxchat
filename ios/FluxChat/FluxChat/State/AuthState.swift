@@ -1,103 +1,131 @@
+import OSLog
 import SwiftUI
 
+/// Who is signed in, and the `Session` that exists while they are.
+@MainActor
 @Observable
 final class AuthState {
-
-    // MARK: - Published State
-
     var user: User?
-    var isLoading = true
     var error: String?
+    /// True until the stored token has been checked at launch.
+    private(set) var isRestoringSession = true
+    /// True from the moment sign-in starts until the browser login completes, expires or is cancelled.
+    private(set) var isSigningIn = false
+    private(set) var session: Session?
+    private var hasRestored = false
+    private var signInPolling: Task<Void, Never>?
 
-    var isAuthenticated: Bool { user != nil }
+    /// Checks the token saved by a previous launch. Later calls do nothing, so a re-run `.task`
+    /// cannot start a second session.
+    func restoreSession() async {
+        guard !hasRestored else { return }
+        hasRestored = true
+        defer { isRestoringSession = false }
 
-    // MARK: - Session Bootstrap
-
-    /// Called once on app launch to restore a persisted session.
-    func initialize() async {
-        guard let token = KeychainHelper.get(Config.sessionTokenKey) else {
-            await MainActor.run { isLoading = false }
-            return
-        }
-
+        guard KeychainStore.sessionToken != nil else { return }
         do {
-            let session = try await AuthAPI.getSession()
-            await MainActor.run {
-                self.user = session.user
-                self.isLoading = false
+            if let user = try await AuthAPI.getSession() {
+                beginSession(for: user)
+            } else {
+                KeychainStore.sessionToken = nil
             }
+        } catch APIError.unauthorized {
+            KeychainStore.sessionToken = nil
         } catch {
-            // Token expired or invalid -- wipe it so the user gets the login screen.
-            KeychainHelper.delete(Config.sessionTokenKey)
-            await MainActor.run {
-                self.user = nil
-                self.isLoading = false
-            }
+            // Offline or unreachable: keep the token so the next launch can still restore it.
+            self.error = error.localizedDescription
         }
     }
 
-    // MARK: - Sign In
+    /// Starts Athion sign-in and returns the login page for the caller to open in the browser.
+    /// Polls in the background like the web client: every 2 seconds, for up to 10 minutes.
+    func startSignIn() async -> URL? {
+        cancelSignIn()
+        isSigningIn = true
 
-    func signIn(email: String, password: String) async {
-        await MainActor.run {
-            self.error = nil
-            self.isLoading = true
-        }
-
+        let login: AuthAPI.SSOLogin
         do {
-            let response = try await AuthAPI.signIn(email: email, password: password)
-            await MainActor.run {
-                self.user = response.user
-                self.isLoading = false
-            }
+            login = try await AuthAPI.startSSO()
         } catch {
-            await MainActor.run {
-                self.error = error.localizedDescription
-                self.isLoading = false
-            }
+            self.error = error.localizedDescription
+            isSigningIn = false
+            return nil
         }
+        guard let url = URL(string: login.loginUrl) else {
+            error = "Received an invalid sign-in link"
+            isSigningIn = false
+            return nil
+        }
+
+        signInPolling = Task { await pollSignIn(code: login.code) }
+        return url
     }
 
-    // MARK: - Sign Up
-
-    func signUp(email: String, password: String, username: String) async {
-        await MainActor.run {
-            self.error = nil
-            self.isLoading = true
-        }
-
-        do {
-            let response = try await AuthAPI.signUp(
-                email: email,
-                password: password,
-                name: username,
-                username: username
-            )
-            await MainActor.run {
-                self.user = response.user
-                self.isLoading = false
-            }
-        } catch {
-            await MainActor.run {
-                self.error = error.localizedDescription
-                self.isLoading = false
-            }
-        }
+    func cancelSignIn() {
+        signInPolling?.cancel()
+        signInPolling = nil
+        isSigningIn = false
+        error = nil
     }
-
-    // MARK: - Sign Out
 
     func signOut() async {
+        await session?.end()
+        session = nil
+
         do {
             try await AuthAPI.signOut()
         } catch {
-            // Best-effort; clear local state regardless.
-            print("[AuthState] signOut error: \(error.localizedDescription)")
+            Logger.auth.error("Sign-out request failed: \(error.localizedDescription, privacy: .public)")
         }
+        // Forget the token even if the request failed, or the next launch would sign back in.
+        KeychainStore.sessionToken = nil
+        user = nil
+        error = nil
+    }
 
-        await MainActor.run {
-            self.user = nil
-            self.error = nil
+    private func pollSignIn(code: String) async {
+        for _ in 0..<300 {
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+
+            let status: AuthAPI.SSOStatus
+            do {
+                status = try await AuthAPI.pollSSO(code: code)
+            } catch {
+                // Transient failures (offline, server hiccup) are retried on the next tick.
+                Logger.auth.error("Sign-in poll failed: \(error.localizedDescription, privacy: .public)")
+                continue
+            }
+            guard !Task.isCancelled else { return }
+
+            switch status {
+            case .pending:
+                continue
+            case .expired:
+                finishSignIn(error: "Login expired. Please try again.")
+                return
+            case .complete(let user, let token):
+                finishSignIn(error: nil)
+                KeychainStore.sessionToken = token
+                beginSession(for: user)
+                return
+            }
+        }
+        finishSignIn(error: "Login timed out. Please try again.")
+    }
+
+    private func finishSignIn(error: String?) {
+        self.error = error
+        isSigningIn = false
+        signInPolling = nil
+    }
+
+    private func beginSession(for user: User) {
+        self.user = user
+        let session = Session()
+        self.session = session
+        if let token = KeychainStore.sessionToken {
+            Task { await session.start(token: token) }
         }
     }
 }

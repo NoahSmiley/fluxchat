@@ -1,15 +1,15 @@
 import Foundation
 
-struct Attachment: Codable, Identifiable {
+struct Attachment: Decodable, Identifiable {
     let id: String
-    let messageId: String?
-    let uploaderId: String?
     let filename: String
     let contentType: String
     let size: Int
-    let createdAt: String?
 
-    var fileURL: String {
-        "\(Config.apiBase)/files/\(id)/\(filename)"
+    var isImage: Bool { contentType.hasPrefix("image/") }
+
+    /// The server looks files up by id; the name segment only keeps downloads named sensibly.
+    var url: URL? {
+        URL(string: "\(Config.apiBase)/files/\(id)/\(filename.percentEncodedComponent)")
     }
 }
