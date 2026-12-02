@@ -1,40 +1,44 @@
+# Flux server plus a self-hosted LiveKit SFU. Settings come from .env next to this file
+# (see .env.example); the ones marked required stop `docker compose up` when missing.
 services:
   server:
     build: .
+    restart: unless-stopped
     ports:
       - "3001:3001"
     volumes:
       - flux-data:/app/data
       - flux-uploads:/app/uploads
     environment:
-      HOST: "0.0.0.0"
-      PORT: "3001"
       DATABASE_PATH: /app/data/flux.db
       UPLOAD_DIR: /app/uploads
-      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
-      LIVEKIT_API_KEY: fluxdevkey
-      LIVEKIT_API_SECRET: fluxdevsecret_that_is_at_least_32chars_long
-      LIVEKIT_URL: "ws://192.168.0.93:7880"
-      SPOTIFY_CLIENT_ID: ${SPOTIFY_CLIENT_ID}
-      SPOTIFY_CLIENT_SECRET: ${SPOTIFY_CLIENT_SECRET}
-      SPOTIFY_REDIRECT_URI: "http://192.168.0.93:3001/api/spotify/callback"
-      # ── LiveKit Cloud (optional — enables Krisp noise cancellation) ──
-      # When set, these take priority over the self-hosted vars above.
-      LIVEKIT_CLOUD_API_KEY: ${LIVEKIT_CLOUD_API_KEY}
-      LIVEKIT_CLOUD_API_SECRET: ${LIVEKIT_CLOUD_API_SECRET}
-      LIVEKIT_CLOUD_URL: ${LIVEKIT_CLOUD_URL}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?required}
+      ATHION_URL: ${ATHION_URL:-https://www.athion.me}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:?required}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?required}
+      # Handed to clients, so it must be the address they can reach, e.g. ws://192.168.0.93:7880.
+      LIVEKIT_URL: ${LIVEKIT_URL:?required}
+      LIVEKIT_CLOUD_API_KEY: ${LIVEKIT_CLOUD_API_KEY:-}
+      LIVEKIT_CLOUD_API_SECRET: ${LIVEKIT_CLOUD_API_SECRET:-}
+      LIVEKIT_CLOUD_URL: ${LIVEKIT_CLOUD_URL:-}
+      SPOTIFY_CLIENT_ID: ${SPOTIFY_CLIENT_ID:-}
+      SPOTIFY_REDIRECT_URI: ${SPOTIFY_REDIRECT_URI:-http://127.0.0.1:3001/api/spotify/callback}
     depends_on:
       - livekit
 
   livekit:
     image: livekit/livekit-server
+    restart: unless-stopped
+    command: --config /etc/livekit.yaml
     ports:
       - "7880:7880"
       - "7881:7881"
       - "50000-50060:50000-50060/udp"
     volumes:
-      - ./livekit-server/livekit.yaml:/etc/livekit.yaml
-    command: --config /etc/livekit.yaml
+      - ./livekit-server/livekit.yaml:/etc/livekit.yaml:ro
+    environment:
+      # Replaces the development keys in livekit.yaml with the pair the server signs tokens with.
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:?required}: ${LIVEKIT_API_SECRET:?required}"
 
 volumes:
   flux-data:

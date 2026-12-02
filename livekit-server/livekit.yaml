@@ -1,6 +1,8 @@
+# LiveKit config shared by scripts/launcher.mjs (local development) and docker-compose.yml.
 port: 7880
 
-# Use the same API key/secret as the Flux server
+# Development key pair, matching .env.example. docker-compose.yml replaces it through LIVEKIT_KEYS
+# with the pair from .env.
 keys:
   fluxdevkey: fluxdevsecret_that_is_at_least_32chars_long
 
@@ -8,8 +10,9 @@ rtc:
   port_range_start: 50000
   port_range_end: 50060
   tcp_port: 7881
+  # Advertise the public address discovered over STUN. To pin one instead (for example a LAN-only
+  # deployment), set rtc.node_ip here or NODE_IP in the container environment.
   use_external_ip: true
-  node_ip: 76.181.222.33
 
 room:
   auto_create: true
@@ -23,7 +26,7 @@ room:
     - mime: video/h264
   sync_streams: true
 
-# No per-track bitrate cap — let the client decide
+# Bitrates are left to the clients.
 limit:
   num_tracks: -1
   bytes_per_sec: -1
