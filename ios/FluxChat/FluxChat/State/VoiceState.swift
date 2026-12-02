@@ -16,57 +16,58 @@ final class VoiceState {
     private(set) var speakingUsers: Set<String> = []
 
     private var room: Room?
+    private var isJoining = false
     private let socket: FluxWebSocket
 
     init(socket: FluxWebSocket) {
         self.socket = socket
     }
 
-    func joinVoice(channelId: String, channelName: String? = nil) async throws {
-        if isConnected {
-            await leaveVoice()
-        }
+    func joinVoice(channelId: String, channelName: String) async {
+        guard !isJoining else { return }
+        isJoining = true
+        defer { isJoining = false }
 
+        await leaveVoice()
         configureAudioSession()
 
-        let credentials = try await VoiceAPI.getToken(channelId: channelId)
         let room = Room()
         room.add(delegate: self)
-        try await room.connect(url: credentials.url, token: credentials.token)
-        try await room.localParticipant.setMicrophone(enabled: true)
-
-        socket.send(.voiceStateUpdate(channelId: channelId, action: .join))
+        do {
+            let credentials = try await VoiceAPI.getToken(channelId: channelId)
+            try await room.connect(url: credentials.url, token: credentials.token)
+            try await room.localParticipant.setMicrophone(enabled: true)
+        } catch {
+            Logger.voice.error("Joining voice failed: \(error.localizedDescription, privacy: .public)")
+            // A room that connected but failed later would keep playing audio with no way to leave.
+            await room.disconnect()
+            return
+        }
 
         self.room = room
-        isConnected = true
         currentChannelId = channelId
         currentChannelName = channelName
         isMuted = false
         isDeafened = false
+        isConnected = true
+        socket.send(.voiceStateUpdate(channelId: channelId, action: .join))
     }
 
     func leaveVoice() async {
-        if let room {
-            await room.disconnect()
-        }
-        if let channelId = currentChannelId {
-            socket.send(.voiceStateUpdate(channelId: channelId, action: .leave))
-        }
-
-        room = nil
-        isConnected = false
-        currentChannelId = nil
-        currentChannelName = nil
-        isMuted = false
-        isDeafened = false
-        speakingUsers = []
+        guard let room else { return }
+        endCall()
+        await room.disconnect()
     }
 
     func toggleMute() {
         isMuted.toggle()
         let enabled = !isMuted
         Task {
-            try? await room?.localParticipant.setMicrophone(enabled: enabled)
+            do {
+                try await room?.localParticipant.setMicrophone(enabled: enabled)
+            } catch {
+                Logger.voice.error("Toggling the microphone failed: \(error.localizedDescription, privacy: .public)")
+            }
         }
     }
 
@@ -85,6 +86,20 @@ final class VoiceState {
         }
     }
 
+    /// Tells the server we left and resets local state; the caller disconnects the room.
+    private func endCall() {
+        if let channelId = currentChannelId {
+            socket.send(.voiceStateUpdate(channelId: channelId, action: .leave))
+        }
+        room = nil
+        isConnected = false
+        currentChannelId = nil
+        currentChannelName = nil
+        isMuted = false
+        isDeafened = false
+        speakingUsers = []
+    }
+
     private func configureAudioSession() {
         do {
             let session = AVAudioSession.sharedInstance()
@@ -100,13 +115,19 @@ extension VoiceState: RoomDelegate {
     nonisolated func room(_ room: Room, didUpdateSpeakingParticipants participants: [Participant]) {
         let speaking = Set(participants.compactMap { $0.identity?.stringValue })
         Task { @MainActor in
-            self.speakingUsers = speaking
+            if room === self.room {
+                self.speakingUsers = speaking
+            }
         }
     }
 
+    /// Called after `leaveVoice` too, by which time `room` is already cleared; only a room that is
+    /// still current dropped on its own (LiveKit gave up reconnecting).
     nonisolated func room(_ room: Room, didDisconnectWithError error: LiveKitError?) {
         Task { @MainActor in
-            self.isConnected = false
+            guard room === self.room else { return }
+            Logger.voice.error("Voice connection lost: \(error?.localizedDescription ?? "no error", privacy: .public)")
+            self.endCall()
         }
     }
 }

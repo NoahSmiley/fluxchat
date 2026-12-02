@@ -137,7 +137,7 @@ struct VoiceView: View {
             } else {
                 Spacer()
                 Button {
-                    Task { try? await voiceState.joinVoice(channelId: channel.id, channelName: channel.name) }
+                    Task { await voiceState.joinVoice(channelId: channel.id, channelName: channel.name) }
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "speaker.wave.2.fill").font(.system(size: 14))
