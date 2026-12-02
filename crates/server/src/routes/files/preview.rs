@@ -181,18 +181,21 @@ fn html_decode(s: &str) -> String {
 /// Try oEmbed for YouTube and other supported providers.
 /// Returns (title, description, image) if successful.
 async fn try_oembed(url: &str) -> Option<(Option<String>, Option<String>, Option<String>)> {
-    let oembed_url = if url.contains("youtube.com/watch") || url.contains("youtu.be/") || url.contains("youtube.com/shorts/") {
-        format!("https://www.youtube.com/oembed?url={}&format=json", urlencoding::encode(url))
-    } else {
+    if !(url.contains("youtube.com/watch") || url.contains("youtu.be/") || url.contains("youtube.com/shorts/")) {
         return None;
-    };
+    }
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(5))
         .build()
         .unwrap_or_default();
 
-    let resp = client.get(&oembed_url).send().await.ok()?;
+    let resp = client
+        .get("https://www.youtube.com/oembed")
+        .query(&[("url", url), ("format", "json")])
+        .send()
+        .await
+        .ok()?;
     if !resp.status().is_success() {
         return None;
     }

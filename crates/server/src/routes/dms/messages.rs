@@ -131,31 +131,3 @@ pub async fn search_dm_messages(
 
     Json(serde_json::json!({"items": items})).into_response()
 }
-
-/// GET /api/users/search
-pub async fn search_users(
-    State(state): State<Arc<AppState>>,
-    _user: AuthUser,
-    Query(query): Query<UserSearchQuery>,
-) -> impl IntoResponse {
-    let q = match query.q.as_deref() {
-        Some(q) if !q.trim().is_empty() => q.trim().to_string(),
-        _ => return Json(Vec::<serde_json::Value>::new()).into_response(),
-    };
-
-    let pattern = format!("%{}%", q);
-    let results = sqlx::query_as::<_, (String, String)>(
-        r#"SELECT id, username FROM "user" WHERE username LIKE ? LIMIT 10"#,
-    )
-    .bind(&pattern)
-    .fetch_all(&state.db)
-    .await
-    .unwrap_or_default();
-
-    let items: Vec<serde_json::Value> = results
-        .into_iter()
-        .map(|(id, username)| serde_json::json!({"id": id, "username": username}))
-        .collect();
-
-    Json(items).into_response()
-}

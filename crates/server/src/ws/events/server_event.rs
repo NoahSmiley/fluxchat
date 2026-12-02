@@ -123,10 +123,6 @@ pub enum ServerEvent {
         server_id: String,
         name: String,
     },
-    ServerDeleted {
-        #[serde(rename = "serverId")]
-        server_id: String,
-    },
     MemberRoleUpdated {
         #[serde(rename = "serverId")]
         server_id: String,

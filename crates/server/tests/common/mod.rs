@@ -129,7 +129,7 @@ pub async fn create_test_user(
     pool: &SqlitePool,
     email: &str,
     username: &str,
-    password: &str,
+    _password: &str,
 ) -> (String, String) {
     let user_id = uuid::Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
@@ -143,28 +143,6 @@ pub async fn create_test_user(
     .bind(username)
     .bind(username)
     .bind(email)
-    .bind(&now)
-    .bind(&now)
-    .execute(pool)
-    .await
-    .unwrap();
-
-    // Hash password and insert account
-    let salt = argon2::password_hash::SaltString::generate(&mut rand::rngs::OsRng);
-    let password_hash = argon2::Argon2::default()
-        .hash_password(password.as_bytes(), &salt)
-        .unwrap()
-        .to_string();
-
-    let account_id = uuid::Uuid::new_v4().to_string();
-    sqlx::query(
-        r#"INSERT INTO "account" (id, userId, accountId, providerId, password, createdAt, updatedAt)
-           VALUES (?, ?, ?, 'credential', ?, ?, ?)"#,
-    )
-    .bind(&account_id)
-    .bind(&user_id)
-    .bind(&user_id)
-    .bind(&password_hash)
     .bind(&now)
     .bind(&now)
     .execute(pool)
@@ -192,8 +170,6 @@ pub async fn create_test_user(
 
     (user_id, session_token)
 }
-
-use argon2::PasswordHasher;
 
 /// Create a test server with owner membership and default channel.
 pub async fn create_test_server(pool: &SqlitePool, owner_id: &str, name: &str) -> String {

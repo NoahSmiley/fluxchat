@@ -6,56 +6,25 @@ edition = "2021"
 [dependencies]
 flux-shared = { path = "../shared" }
 
-# Web framework
 axum = { version = "0.8", features = ["ws", "multipart"] }
-tokio = { version = "1", features = ["full"] }
-tower = "0.5"
-tower-http = { version = "0.6", features = ["cors", "set-header"] }
-
-# Database
-sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite"] }
-# Bundle SQLite from source to guarantee FTS5 support
-libsqlite3-sys = { version = "0.30", features = ["bundled"] }
-
-# Serialization
+chrono = "0.4"
+dotenvy = "0.15"
+futures = "0.3"
+livekit-api = "0.4"
+regex-lite = "0.1"
+reqwest = { version = "0.12", features = ["rustls-tls", "json", "stream"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-
-# Auth
-argon2 = { version = "0.5", features = ["std"] }
-rand = "0.8"
-
-# Regex
-regex-lite = "0.1"
-
-# IDs
-uuid = { version = "1", features = ["v4"] }
-
-# LiveKit
-livekit-api = "0.4"
-
-# Logging
+sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite"] }
+# Bundled so the server always has FTS5, which message search depends on.
+libsqlite3-sys = { version = "0.30", features = ["bundled"] }
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["io"] }
+tower-http = { version = "0.6", features = ["cors", "set-header"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-
-# Config
-dotenvy = "0.15"
-
-# Time
-chrono = { version = "0.4", features = ["serde"] }
-
-# HTTP client (link previews)
-reqwest = { version = "0.12", features = ["rustls-tls", "json", "stream"] }
-
-# URL parsing / encoding
 url = "2"
-urlencoding = "2"
-
-# Stream adapter
-tokio-util = { version = "0.7", features = ["io"] }
-
-# Futures for WebSocket
-futures = "0.3"
+uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 axum-test = "18"
