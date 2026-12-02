@@ -99,7 +99,7 @@ export function ChannelTree({ serverId, isOwnerOrAdmin, collapsed, onToggleColla
       />
 
       <div className="channel-list-spacer" />
-      <button className="channel-add-floating-btn" onClick={() => onOverlay({ kind: "create", type: "text" })} title="Create Channel">
+      <button className="channel-add-floating-btn" onClick={() => onOverlay({ kind: "create" })} title="Create Channel">
         <Plus size={14} />
       </button>
     </div>

@@ -125,7 +125,7 @@ export function GamesSection({ serverId, isOwnerOrAdmin, collapsed, onToggleColl
         return;
       }
     }
-    onOverlay({ kind: "create", type: "text", parentId });
+    onOverlay({ kind: "create", parentId });
   }
 
   function handleDragEnd({ active, over }: DragEndEvent) {

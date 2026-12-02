@@ -1,7 +1,6 @@
-import { useState } from "react";
 import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
-import type { Channel, ChannelType } from "@/types/shared.js";
+import type { Channel } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
 import { useAuthStore } from "@/stores/auth.js";
@@ -9,13 +8,13 @@ import { useChatStore } from "@/stores/chat/index.js";
 import { useNotifStore, type ChannelNotifSetting, type CategoryNotifSetting } from "@/stores/notifications.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu.js";
-import { ChannelSettingsModal, DeleteConfirmDialog } from "@/components/modals/ChannelSettingsModal.js";
+import { ChannelSettingsModal, DeleteChannelDialog, deleteChannel } from "@/components/modals/ChannelSettingsModal.js";
 import { CreateChannelModal } from "@/components/modals/CreateChannelModal.js";
 import { toggleRoomLock } from "./JoinVoiceHelpers.js";
 
 /** The one menu or modal the channel sidebar has open. */
 export type SidebarOverlay =
-  | { kind: "create"; type: ChannelType; parentId?: string }
+  | { kind: "create"; parentId?: string }
   | { kind: "settings"; channel: Channel }
   | { kind: "delete"; channel: Channel }
   | { kind: "channelMenu"; x: number; y: number; channel: Channel }
@@ -36,14 +35,6 @@ const CATEGORY_NOTIFY_OPTIONS: [CategoryNotifSetting, string][] = [
 ];
 /** Lets LiveKit finish leaving the room before the server deletes it. */
 const LEAVE_BEFORE_DELETE_MS = 300;
-
-async function deleteChannel(serverId: string, channelId: string) {
-  await api.deleteChannel(serverId, channelId);
-  const { channels, activeChannelId, selectChannel } = useChatStore.getState();
-  const remaining = channels.filter((c) => c.id !== channelId);
-  useChatStore.setState({ channels: remaining });
-  if (activeChannelId === channelId && remaining.length > 0) selectChannel(remaining[0].id);
-}
 
 /** Mute-for-a-while submenu, plus the @mention mute and (when muted) Unmute. */
 function muteSubmenu(muted: boolean, mentionsMuted: boolean, actions: {
@@ -98,7 +89,7 @@ function useChannelMenuItems(channel: Channel, isOwnerOrAdmin: boolean, collapse
     if (isOwnerOrAdmin) {
       items.push(
         { type: "separator" },
-        { label: "Create channel", onClick: () => open({ kind: "create", type: "text", parentId: channel.id }) },
+        { label: "Create channel", onClick: () => open({ kind: "create", parentId: channel.id }) },
         { label: "Edit category", onClick: () => open({ kind: "settings", channel }) },
         { label: "Delete category", danger: true, onClick: () => open({ kind: "delete", channel }) },
       );
@@ -192,30 +183,6 @@ function roomMenuItems(room: Channel, serverId: string, actions: { rename: () =>
   ];
 }
 
-function DeleteChannelDialog({ channel, serverId, onClose }: { channel: Channel; serverId: string; onClose: () => void }) {
-  const [deleting, setDeleting] = useState(false);
-  return createPortal(
-    <DeleteConfirmDialog
-      channelName={channel.name}
-      isCategory={channel.type === "category"}
-      deleting={deleting}
-      onCancel={onClose}
-      onConfirm={async () => {
-        setDeleting(true);
-        try {
-          await deleteChannel(serverId, channel.id);
-          onClose();
-        } catch (err) {
-          dbg("ui", "Failed to delete channel:", err);
-        } finally {
-          setDeleting(false);
-        }
-      }}
-    />,
-    document.body,
-  );
-}
-
 export function ChannelSidebarMenus({ overlay, open, serverId, isOwnerOrAdmin, collapsed, onToggleCollapse, onRenameRoom }: {
   overlay: SidebarOverlay | null;
   open: (overlay: SidebarOverlay | null) => void;
@@ -233,14 +200,14 @@ export function ChannelSidebarMenus({ overlay, open, serverId, isOwnerOrAdmin, c
 
   switch (overlay.kind) {
     case "create":
-      return createPortal(
-        <CreateChannelModal serverId={serverId} defaultType={overlay.type} parentId={overlay.parentId} onClose={close} />,
-        document.body,
-      );
+      return createPortal(<CreateChannelModal serverId={serverId} parentId={overlay.parentId} onClose={close} />, document.body);
     case "settings":
       return createPortal(<ChannelSettingsModal channel={overlay.channel} serverId={serverId} onClose={close} />, document.body);
     case "delete":
-      return <DeleteChannelDialog channel={overlay.channel} serverId={serverId} onClose={close} />;
+      return createPortal(
+        <DeleteChannelDialog channel={overlay.channel} serverId={serverId} onCancel={close} onDeleted={close} />,
+        document.body,
+      );
     case "channelMenu":
       return <ChannelMenu overlay={overlay} isOwnerOrAdmin={isOwnerOrAdmin} collapsed={collapsed} onToggleCollapse={onToggleCollapse} open={open} />;
     case "sidebarMenu":
@@ -250,7 +217,7 @@ export function ChannelSidebarMenus({ overlay, open, serverId, isOwnerOrAdmin, c
           x={overlay.x}
           y={overlay.y}
           onClose={close}
-          items={[{ label: "Create channel", onClick: () => open({ kind: "create", type: "text" }) }]}
+          items={[{ label: "Create channel", onClick: () => open({ kind: "create" }) }]}
         />
       );
     case "roomMenu": {
