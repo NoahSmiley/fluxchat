@@ -1,0 +1,312 @@
+//! Pins the gateway's JSON wire format, which the web, desktop and iOS clients
+//! all depend on.
+
+use flux_server::models::{Attachment, Channel, DmMessage, Message, QueueItem, VoiceParticipant};
+use flux_server::ws::events::{ActivityInfo, ClientEvent, ServerEvent};
+use serde_json::{json, Value};
+
+fn encode(event: ServerEvent) -> Value {
+    serde_json::to_value(event).unwrap()
+}
+
+fn s(v: &str) -> String {
+    v.to_string()
+}
+
+fn activity() -> ActivityInfo {
+    ActivityInfo {
+        name: s("Song"),
+        activity_type: s("listening"),
+        artist: Some(s("Artist")),
+        album_art: None,
+        duration_ms: Some(1000),
+        progress_ms: None,
+    }
+}
+
+#[test]
+fn server_events() {
+    let message = Message {
+        id: s("m1"),
+        channel_id: s("c1"),
+        sender_id: s("u1"),
+        content: s("hi"),
+        created_at: s("t0"),
+        edited_at: None,
+    };
+    let attachment = Attachment {
+        id: s("a1"),
+        message_id: Some(s("m1")),
+        uploader_id: s("u1"),
+        filename: s("f.png"),
+        content_type: s("image/png"),
+        size: 3,
+        created_at: s("t0"),
+    };
+    assert_eq!(
+        encode(ServerEvent::Message { message: message.clone(), attachments: vec![attachment] }),
+        json!({"type": "message", "message": {"id": "m1", "channelId": "c1", "senderId": "u1", "content": "hi", "createdAt": "t0", "editedAt": null},
+               "attachments": [{"id": "a1", "messageId": "m1", "uploaderId": "u1", "filename": "f.png", "contentType": "image/png", "size": 3, "createdAt": "t0"}]})
+    );
+    assert_eq!(
+        encode(ServerEvent::Message { message, attachments: vec![] }),
+        json!({"type": "message", "message": {"id": "m1", "channelId": "c1", "senderId": "u1", "content": "hi", "createdAt": "t0", "editedAt": null}})
+    );
+    assert_eq!(
+        encode(ServerEvent::MessageEdit { message_id: s("m1"), content: s("x"), edited_at: s("t1") }),
+        json!({"type": "message_edit", "messageId": "m1", "content": "x", "editedAt": "t1"})
+    );
+    assert_eq!(
+        encode(ServerEvent::Typing { channel_id: s("c1"), user_id: s("u1"), active: true }),
+        json!({"type": "typing", "channelId": "c1", "userId": "u1", "active": true})
+    );
+    assert_eq!(
+        encode(ServerEvent::Presence { user_id: s("u1"), status: s("idle") }),
+        json!({"type": "presence", "userId": "u1", "status": "idle"})
+    );
+    assert_eq!(
+        encode(ServerEvent::VoiceState {
+            channel_id: s("v1"),
+            participants: vec![VoiceParticipant { user_id: s("u1"), username: s("al"), drink_count: 2, intro_sound_url: None, exit_sound_url: None }],
+        }),
+        json!({"type": "voice_state", "channelId": "v1", "participants": [{"userId": "u1", "username": "al", "drinkCount": 2}]})
+    );
+    assert_eq!(
+        encode(ServerEvent::VoiceJoinLeave { channel_id: s("v1"), user_id: s("u1"), username: s("al"), action: s("join"), sound_url: Some(s("/files/a/b")) }),
+        json!({"type": "voice_join_leave", "channelId": "v1", "userId": "u1", "username": "al", "action": "join", "soundUrl": "/files/a/b"})
+    );
+    assert_eq!(
+        encode(ServerEvent::VoiceJoinLeave { channel_id: s("v1"), user_id: s("u1"), username: s("al"), action: s("leave"), sound_url: None }),
+        json!({"type": "voice_join_leave", "channelId": "v1", "userId": "u1", "username": "al", "action": "leave"})
+    );
+    assert_eq!(
+        encode(ServerEvent::ReactionAdd { message_id: s("m1"), user_id: s("u1"), emoji: s("+1") }),
+        json!({"type": "reaction_add", "messageId": "m1", "userId": "u1", "emoji": "+1"})
+    );
+    assert_eq!(
+        encode(ServerEvent::ReactionRemove { message_id: s("m1"), user_id: s("u1"), emoji: s("+1") }),
+        json!({"type": "reaction_remove", "messageId": "m1", "userId": "u1", "emoji": "+1"})
+    );
+    assert_eq!(
+        encode(ServerEvent::MessageDelete { message_id: s("m1"), channel_id: s("c1") }),
+        json!({"type": "message_delete", "messageId": "m1", "channelId": "c1"})
+    );
+    assert_eq!(
+        encode(ServerEvent::DmMessage {
+            message: DmMessage { id: s("d1"), dm_channel_id: s("dc"), sender_id: s("u1"), ciphertext: s("xx"), mls_epoch: 3, created_at: s("t0") },
+        }),
+        json!({"type": "dm_message", "message": {"id": "d1", "dmChannelId": "dc", "senderId": "u1", "ciphertext": "xx", "mlsEpoch": 3, "createdAt": "t0"}})
+    );
+    assert_eq!(
+        encode(ServerEvent::MemberJoined {
+            server_id: s("s1"), user_id: s("u1"), username: s("al"), image: None, role: s("member"),
+            ring_style: s("default"), ring_spin: false, ring_pattern_seed: None, banner_css: None, banner_pattern_seed: Some(4),
+        }),
+        json!({"type": "member_joined", "serverId": "s1", "userId": "u1", "username": "al", "image": null, "role": "member",
+               "ringStyle": "default", "ringSpin": false, "bannerPatternSeed": 4})
+    );
+    assert_eq!(
+        encode(ServerEvent::ChannelUpdate { channel_id: s("c1"), name: None, bitrate: None }),
+        json!({"type": "channel_update", "channelId": "c1", "bitrate": null})
+    );
+    assert_eq!(
+        encode(ServerEvent::ProfileUpdate {
+            user_id: s("u1"), username: Some(s("al")), image: Some(None), ring_style: None, ring_spin: Some(true),
+            ring_pattern_seed: None, banner_css: None, banner_pattern_seed: None,
+        }),
+        json!({"type": "profile_update", "userId": "u1", "username": "al", "image": null, "ringSpin": true})
+    );
+    assert_eq!(
+        encode(ServerEvent::ActivityUpdate { user_id: s("u1"), activity: Some(activity()) }),
+        json!({"type": "activity_update", "userId": "u1", "activity": {"name": "Song", "activityType": "listening", "artist": "Artist", "durationMs": 1000}})
+    );
+    assert_eq!(
+        encode(ServerEvent::ActivityUpdate { user_id: s("u1"), activity: None }),
+        json!({"type": "activity_update", "userId": "u1", "activity": null})
+    );
+    assert_eq!(
+        encode(ServerEvent::ServerUpdated { server_id: s("s1"), name: s("n") }),
+        json!({"type": "server_updated", "serverId": "s1", "name": "n"})
+    );
+    assert_eq!(
+        encode(ServerEvent::MemberRoleUpdated { server_id: s("s1"), user_id: s("u1"), role: s("admin") }),
+        json!({"type": "member_role_updated", "serverId": "s1", "userId": "u1", "role": "admin"})
+    );
+    assert_eq!(
+        encode(ServerEvent::MemberLeft { server_id: s("s1"), user_id: s("u1") }),
+        json!({"type": "member_left", "serverId": "s1", "userId": "u1"})
+    );
+    assert_eq!(
+        encode(ServerEvent::ServerKeyShared { server_id: s("s1"), encrypted_key: s("k"), sender_id: s("u2") }),
+        json!({"type": "server_key_shared", "serverId": "s1", "encryptedKey": "k", "senderId": "u2"})
+    );
+    assert_eq!(
+        encode(ServerEvent::ServerKeyRequested { server_id: s("s1"), user_id: s("u1") }),
+        json!({"type": "server_key_requested", "serverId": "s1", "userId": "u1"})
+    );
+    let queue_item = QueueItem {
+        id: s("q1"), session_id: s("ls"), track_uri: s("spotify:track:1"), track_name: s("T"), track_artist: s("A"),
+        track_album: None, track_image_url: Some(s("img")), track_duration_ms: 9, added_by_user_id: s("u1"),
+        position: 0, created_at: s("t0"), source: s("spotify"),
+    };
+    assert_eq!(
+        encode(ServerEvent::SpotifyQueueUpdate { session_id: s("ls"), voice_channel_id: s("v1"), queue_item }),
+        json!({"type": "spotify_queue_update", "sessionId": "ls", "voiceChannelId": "v1", "queueItem": {
+            "id": "q1", "sessionId": "ls", "trackUri": "spotify:track:1", "trackName": "T", "trackArtist": "A", "trackAlbum": null,
+            "trackImageUrl": "img", "trackDurationMs": 9, "addedByUserId": "u1", "position": 0, "createdAt": "t0", "source": "spotify"}})
+    );
+    assert_eq!(encode(spotify_playback_sync()), json!({
+        "type": "spotify_playback_sync", "sessionId": "ls", "voiceChannelId": "v1", "action": "play",
+        "trackUri": "spotify:track:1", "source": "youtube", "trackName": "T", "trackDurationMs": 5
+    }));
+    assert_eq!(
+        encode(ServerEvent::SpotifyQueueRemove { session_id: s("ls"), voice_channel_id: s("v1"), item_id: s("q1") }),
+        json!({"type": "spotify_queue_remove", "sessionId": "ls", "voiceChannelId": "v1", "itemId": "q1"})
+    );
+    assert_eq!(
+        encode(ServerEvent::SpotifySessionEnded { session_id: s("ls"), voice_channel_id: s("v1") }),
+        json!({"type": "spotify_session_ended", "sessionId": "ls", "voiceChannelId": "v1"})
+    );
+    assert_eq!(
+        encode(ServerEvent::SoundboardPlay {
+            channel_id: s("v1"), sound_id: s("sb"), audio_attachment_id: s("a1"), audio_filename: s("x.mp3"), volume: 0.5, username: s("al"),
+        }),
+        json!({"type": "soundboard_play", "channelId": "v1", "soundId": "sb", "audioAttachmentId": "a1", "audioFilename": "x.mp3", "volume": 0.5, "username": "al"})
+    );
+    let channel = Channel {
+        id: s("r1"), server_id: s("s1"), name: s("Room"), channel_type: s("voice"), bitrate: None, parent_id: None,
+        position: 2, is_room: 1, creator_id: Some(s("u1")), is_locked: 0, created_at: s("t0"),
+    };
+    assert_eq!(
+        encode(ServerEvent::RoomCreated { channel }),
+        json!({"type": "room_created", "channel": {"id": "r1", "serverId": "s1", "name": "Room", "type": "voice", "bitrate": null,
+               "parentId": null, "position": 2, "isRoom": 1, "creatorId": "u1", "isLocked": 0, "createdAt": "t0"}})
+    );
+    assert_eq!(
+        encode(ServerEvent::RoomDeleted { channel_id: s("r1"), server_id: s("s1") }),
+        json!({"type": "room_deleted", "channelId": "r1", "serverId": "s1"})
+    );
+    assert_eq!(
+        encode(ServerEvent::RoomLockToggled { channel_id: s("r1"), server_id: s("s1"), is_locked: true }),
+        json!({"type": "room_lock_toggled", "channelId": "r1", "serverId": "s1", "isLocked": true})
+    );
+    assert_eq!(
+        encode(ServerEvent::RoomKnock { channel_id: s("r1"), user_id: s("u1"), username: s("al") }),
+        json!({"type": "room_knock", "channelId": "r1", "userId": "u1", "username": "al"})
+    );
+    assert_eq!(
+        encode(ServerEvent::RoomKnockAccepted { channel_id: s("r1") }),
+        json!({"type": "room_knock_accepted", "channelId": "r1"})
+    );
+    assert_eq!(
+        encode(ServerEvent::RoomInvite { channel_id: s("r1"), channel_name: s("Room"), inviter_id: s("u1"), inviter_username: s("al"), server_id: s("s1") }),
+        json!({"type": "room_invite", "channelId": "r1", "channelName": "Room", "inviterId": "u1", "inviterUsername": "al", "serverId": "s1"})
+    );
+    assert_eq!(
+        encode(ServerEvent::RoomForceMove { target_channel_id: s("v2"), target_channel_name: s("Other") }),
+        json!({"type": "room_force_move", "targetChannelId": "v2", "targetChannelName": "Other"})
+    );
+    assert_eq!(
+        encode(ServerEvent::Error { message: s("nope") }),
+        json!({"type": "error", "message": "nope"})
+    );
+}
+
+fn spotify_playback_sync() -> ServerEvent {
+    ServerEvent::SpotifyPlaybackSync {
+        session_id: s("ls"),
+        voice_channel_id: s("v1"),
+        action: s("play"),
+        track_uri: Some(s("spotify:track:1")),
+        position_ms: None,
+        source: s("youtube"),
+        track_name: Some(s("T")),
+        track_artist: None,
+        track_image_url: None,
+        track_duration_ms: Some(5),
+    }
+}
+
+fn decode(value: Value) -> ClientEvent {
+    serde_json::from_value(value).unwrap()
+}
+
+#[test]
+fn client_events() {
+    assert!(matches!(
+        decode(json!({"type": "send_message", "channelId": "c1", "content": "x"})),
+        ClientEvent::SendMessage { channel_id, content, attachment_ids } if channel_id == "c1" && content == "x" && attachment_ids.is_empty()
+    ));
+    assert!(matches!(
+        decode(json!({"type": "send_message", "channelId": "c1", "content": "x", "attachmentIds": ["a", "b"]})),
+        ClientEvent::SendMessage { attachment_ids, .. } if attachment_ids == ["a", "b"]
+    ));
+    assert!(matches!(
+        decode(json!({"type": "edit_message", "messageId": "m1", "content": "y"})),
+        ClientEvent::EditMessage { message_id, content } if message_id == "m1" && content == "y"
+    ));
+    assert!(matches!(decode(json!({"type": "typing_start", "channelId": "c1"})), ClientEvent::TypingStart { channel_id } if channel_id == "c1"));
+    assert!(matches!(decode(json!({"type": "typing_stop", "channelId": "c1"})), ClientEvent::TypingStop { channel_id } if channel_id == "c1"));
+    assert!(matches!(decode(json!({"type": "join_channel", "channelId": "c1"})), ClientEvent::JoinChannel { channel_id } if channel_id == "c1"));
+    assert!(matches!(decode(json!({"type": "leave_channel", "channelId": "c1"})), ClientEvent::LeaveChannel { channel_id } if channel_id == "c1"));
+    assert!(matches!(
+        decode(json!({"type": "voice_state_update", "channelId": "v1", "action": "join"})),
+        ClientEvent::VoiceStateUpdate { channel_id, action } if channel_id == "v1" && action == "join"
+    ));
+    assert!(matches!(
+        decode(json!({"type": "add_reaction", "messageId": "m1", "emoji": "+1"})),
+        ClientEvent::AddReaction { message_id, emoji } if message_id == "m1" && emoji == "+1"
+    ));
+    assert!(matches!(
+        decode(json!({"type": "remove_reaction", "messageId": "m1", "emoji": "+1"})),
+        ClientEvent::RemoveReaction { message_id, emoji } if message_id == "m1" && emoji == "+1"
+    ));
+    assert!(matches!(
+        decode(json!({"type": "send_dm", "dmChannelId": "d1", "ciphertext": "xx", "mlsEpoch": 2})),
+        ClientEvent::SendDm { dm_channel_id, ciphertext, mls_epoch } if dm_channel_id == "d1" && ciphertext == "xx" && mls_epoch == 2
+    ));
+    assert!(matches!(decode(json!({"type": "delete_message", "messageId": "m1"})), ClientEvent::DeleteMessage { message_id } if message_id == "m1"));
+    assert!(matches!(decode(json!({"type": "join_dm", "dmChannelId": "d1"})), ClientEvent::JoinDm { dm_channel_id } if dm_channel_id == "d1"));
+    assert!(matches!(decode(json!({"type": "leave_dm", "dmChannelId": "d1"})), ClientEvent::LeaveDm { dm_channel_id } if dm_channel_id == "d1"));
+    assert!(matches!(
+        decode(json!({"type": "update_activity", "activity": {"name": "Song", "activityType": "listening", "albumArt": "x", "progressMs": 3}})),
+        ClientEvent::UpdateActivity { activity: Some(a) } if a.name == "Song" && a.activity_type == "listening" && a.album_art.as_deref() == Some("x") && a.progress_ms == Some(3)
+    ));
+    assert!(matches!(decode(json!({"type": "update_activity", "activity": null})), ClientEvent::UpdateActivity { activity: None }));
+    assert!(matches!(
+        decode(json!({"type": "share_server_key", "serverId": "s1", "userId": "u2", "encryptedKey": "k"})),
+        ClientEvent::ShareServerKey { server_id, user_id, encrypted_key } if server_id == "s1" && user_id == "u2" && encrypted_key == "k"
+    ));
+    assert!(matches!(decode(json!({"type": "request_server_key", "serverId": "s1"})), ClientEvent::RequestServerKey { server_id } if server_id == "s1"));
+    assert!(matches!(
+        decode(json!({"type": "voice_drink_update", "channelId": "v1", "drinkCount": 4})),
+        ClientEvent::VoiceDrinkUpdate { channel_id, drink_count } if channel_id == "v1" && drink_count == 4
+    ));
+    assert!(matches!(decode(json!({"type": "update_status", "status": "dnd"})), ClientEvent::UpdateStatus { status } if status == "dnd"));
+    assert!(matches!(
+        decode(json!({"type": "play_sound", "channelId": "v1", "soundId": "sb"})),
+        ClientEvent::PlaySound { channel_id, sound_id } if channel_id == "v1" && sound_id == "sb"
+    ));
+    assert!(matches!(decode(json!({"type": "room_knock", "channelId": "r1"})), ClientEvent::RoomKnock { channel_id } if channel_id == "r1"));
+    assert!(matches!(decode(json!({"type": "ping"})), ClientEvent::Ping));
+    spotify_playback_control();
+}
+
+fn spotify_playback_control() {
+    match decode(json!({"type": "spotify_playback_control", "sessionId": "ls", "action": "seek", "positionMs": 7})) {
+        ClientEvent::SpotifyPlaybackControl { session_id, action, track_uri, position_ms, source, track_name, .. } => {
+            assert_eq!((session_id.as_str(), action.as_str(), source.as_str()), ("ls", "seek", "spotify"));
+            assert_eq!((track_uri, position_ms, track_name), (None, Some(7), None));
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+    match decode(json!({"type": "spotify_playback_control", "sessionId": "ls", "action": "skip", "trackUri": "yt:1",
+                        "source": "youtube", "trackName": "T", "trackArtist": "A", "trackImageUrl": "i", "trackDurationMs": 5})) {
+        ClientEvent::SpotifyPlaybackControl { track_uri, source, track_artist, track_image_url, track_duration_ms, .. } => {
+            assert_eq!(track_uri.as_deref(), Some("yt:1"));
+            assert_eq!(source, "youtube");
+            assert_eq!((track_artist.as_deref(), track_image_url.as_deref(), track_duration_ms), (Some("A"), Some("i"), Some(5)));
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+}
