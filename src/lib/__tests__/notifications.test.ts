@@ -1,50 +1,39 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-vi.mock("../../stores/auth.js", () => ({
-  useAuthStore: {
-    getState: vi.fn(() => ({ user: { id: "u1" } })),
-  },
+const { authState, chatState } = vi.hoisted(() => ({
+  authState: { user: { id: "u1" } as { id: string } | null },
+  chatState: { userStatuses: {} as Record<string, string> },
 }));
 
-vi.mock("../../stores/chat/index.js", () => ({
-  useChatStore: {
-    getState: vi.fn(() => ({ userStatuses: {} })),
-  },
-}));
+vi.mock("@/stores/auth.js", () => ({ useAuthStore: { getState: () => authState } }));
+vi.mock("@/stores/chat/index.js", () => ({ useChatStore: { getState: () => chatState } }));
 
-// Mock AudioContext using a class so `new AudioContext()` works correctly
-const mockOscillator = {
-  type: "",
-  frequency: { value: 0 },
-  connect: vi.fn(),
-  start: vi.fn(),
-  stop: vi.fn(),
-};
-const mockGain = {
-  connect: vi.fn(),
-  gain: {
-    value: 0,
-    setValueAtTime: vi.fn(),
-    linearRampToValueAtTime: vi.fn(),
-  },
-};
-let audioCtxInstance: any;
+const audioContexts: MockAudioContext[] = [];
 class MockAudioContext {
-  createOscillator = vi.fn(() => ({ ...mockOscillator }));
-  createGain = vi.fn(() => ({ ...mockGain }));
+  createOscillator = vi.fn(() => ({
+    type: "",
+    frequency: { value: 0 },
+    connect: vi.fn(),
+    start: vi.fn(),
+    stop: vi.fn(),
+  }));
+  createGain = vi.fn(() => ({
+    connect: vi.fn(),
+    gain: { value: 0, setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn() },
+  }));
   destination = {};
   currentTime = 0;
   close = vi.fn();
   constructor() {
-    audioCtxInstance = this;
+    audioContexts.push(this);
   }
 }
 vi.stubGlobal("AudioContext", MockAudioContext);
 
-// Mock Notification
-const NotificationMock = vi.fn();
-(NotificationMock as any).permission = "granted";
-(NotificationMock as any).requestPermission = vi.fn();
+const NotificationMock = Object.assign(vi.fn(), {
+  permission: "granted" as NotificationPermission,
+  requestPermission: vi.fn(),
+});
 vi.stubGlobal("Notification", NotificationMock);
 
 import {
@@ -52,47 +41,39 @@ import {
   showDesktopNotification,
   requestNotificationPermission,
 } from "@/lib/notifications.js";
-import { useAuthStore } from "@/stores/auth.js";
-import { useChatStore } from "@/stores/chat/index.js";
-
-const mockedAuthStore = vi.mocked(useAuthStore);
-const mockedChatStore = vi.mocked(useChatStore);
 
 describe("notifications", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
-    (NotificationMock as any).permission = "granted";
-    (mockedAuthStore.getState as any).mockReturnValue({ user: { id: "u1" } });
-    (mockedChatStore.getState as any).mockReturnValue({ userStatuses: {} });
+    audioContexts.length = 0;
+    NotificationMock.permission = "granted";
+    authState.user = { id: "u1" };
+    chatState.userStatuses = {};
   });
 
   it("playMessageSound creates AudioContext and oscillators", () => {
     playMessageSound();
 
-    expect(audioCtxInstance).toBeDefined();
-    expect(audioCtxInstance.createOscillator).toHaveBeenCalled();
-    expect(audioCtxInstance.createGain).toHaveBeenCalled();
+    expect(audioContexts).toHaveLength(1);
+    expect(audioContexts[0].createOscillator).toHaveBeenCalled();
+    expect(audioContexts[0].createGain).toHaveBeenCalled();
   });
 
   it("playMessageSound skips when sound is disabled", () => {
     localStorage.setItem("flux-sound-enabled", "false");
-    audioCtxInstance = undefined;
 
     playMessageSound();
 
-    expect(audioCtxInstance).toBeUndefined();
+    expect(audioContexts).toHaveLength(0);
   });
 
   it("playMessageSound skips when user is DND", () => {
-    (mockedChatStore.getState as any).mockReturnValue({
-      userStatuses: { u1: "dnd" },
-    });
-    audioCtxInstance = undefined;
+    chatState.userStatuses = { u1: "dnd" };
 
     playMessageSound();
 
-    expect(audioCtxInstance).toBeUndefined();
+    expect(audioContexts).toHaveLength(0);
   });
 
   it("showDesktopNotification creates Notification", () => {
@@ -113,9 +94,7 @@ describe("notifications", () => {
   });
 
   it("showDesktopNotification skips when user is DND", () => {
-    (mockedChatStore.getState as any).mockReturnValue({
-      userStatuses: { u1: "dnd" },
-    });
+    chatState.userStatuses = { u1: "dnd" };
 
     showDesktopNotification("Alice", "Hello!");
 
@@ -123,9 +102,7 @@ describe("notifications", () => {
   });
 
   it("showDesktopNotification truncates text longer than 100 chars", () => {
-    const longText = "A".repeat(150);
-
-    showDesktopNotification("Bob", longText);
+    showDesktopNotification("Bob", "A".repeat(150));
 
     expect(NotificationMock).toHaveBeenCalledWith("Bob", {
       body: "A".repeat(100) + "...",
@@ -133,8 +110,8 @@ describe("notifications", () => {
     });
   });
 
-  it("requestNotificationPermission calls Notification.requestPermission when permission is default", () => {
-    (NotificationMock as any).permission = "default";
+  it("requestNotificationPermission asks when permission is undecided", () => {
+    NotificationMock.permission = "default";
 
     requestNotificationPermission();
 
