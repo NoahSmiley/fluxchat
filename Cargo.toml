@@ -5,4 +5,5 @@ members = [
     "crates/server",
     "crates/shared",
     "crates/flux-audio",
+    "crates/flux-voice",
 ]
