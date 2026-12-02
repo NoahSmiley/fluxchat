@@ -3,11 +3,11 @@ import * as crypto from "@/lib/crypto.js";
 import * as api from "@/lib/api/index.js";
 import { gateway } from "@/lib/ws.js";
 import { dbg } from "@/lib/debug.js";
+import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/store.js";
 
 interface CryptoState {
   keyPair: CryptoKeyPair | null;
-  publicKeyBase64: string | null;
   /** Server group keys (used for voice E2EE), by server id. */
   serverKeys: Record<string, CryptoKey>;
   /** Derived DM keys, by DM channel id. */
@@ -37,7 +37,6 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
 
   return {
     keyPair: null,
-    publicKeyBase64: null,
     serverKeys: {},
     dmKeys: {},
     initialized: false,
@@ -50,11 +49,10 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
         keyPair = await crypto.generateKeyPair();
         await crypto.storeKeyPair(keyPair);
       }
-      const publicKeyBase64 = await crypto.exportPublicKey(keyPair.publicKey);
-      set({ keyPair, publicKeyBase64, initialized: true });
+      set({ keyPair, initialized: true });
 
       try {
-        await api.setPublicKey(publicKeyBase64);
+        await api.setPublicKey(await crypto.exportPublicKey(keyPair.publicKey));
       } catch (e) {
         dbg("crypto", "Failed to upload public key:", e);
       }
@@ -100,16 +98,18 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
     // Wrap our copy of the group key for the requester: over WS for an immediate
     // handoff, and via REST so it is waiting for them on later logins.
     handleKeyRequested: async (serverId, requesterId) => {
-      const { keyPair, serverKeys, publicKeyBase64 } = get();
+      const { keyPair, serverKeys } = get();
       const groupKey = serverKeys[serverId];
-      if (!keyPair || !groupKey || !publicKeyBase64) return;
+      const selfId = useAuthStore.getState().user?.id;
+      if (!keyPair || !groupKey || !selfId) return;
 
       try {
         const requesterPublic = await fetchPublicKey(requesterId);
         if (!requesterPublic) return;
         const wrapped = await crypto.wrapGroupKey(groupKey, requesterPublic, keyPair.privateKey);
         gateway.send({ type: "share_server_key", serverId, userId: requesterId, encryptedKey: wrapped });
-        await api.shareServerKeyWith(serverId, requesterId, wrapped, publicKeyBase64).catch(() => {});
+        // The recipient unwraps with our public key, which it looks up by this user id.
+        await api.shareServerKeyWith(serverId, requesterId, wrapped, selfId).catch(() => {});
       } catch (e) {
         dbg("crypto", `Failed to share key for server ${serverId}:`, e);
       }

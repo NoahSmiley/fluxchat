@@ -27,6 +27,10 @@ vi.mock("../../lib/ws.js", () => ({
 }));
 
 const { chatState } = vi.hoisted(() => ({ chatState: { servers: [] as { id: string }[] } }));
+vi.mock("../auth.js", () => ({
+  useAuthStore: { getState: () => ({ user: { id: "me" } }) },
+}));
+
 vi.mock("../chat/store.js", () => ({
   useChatStore: { getState: () => chatState },
 }));
@@ -46,17 +50,15 @@ describe("useCryptoStore", () => {
     chatState.servers = [];
     useCryptoStore.setState({
       keyPair: null,
-      publicKeyBase64: null,
       serverKeys: {},
       dmKeys: {},
       initialized: false,
     });
   });
 
-  it("initial state has null keyPair, null publicKeyBase64, empty serverKeys", () => {
+  it("initial state has no keys", () => {
     const state = useCryptoStore.getState();
     expect(state.keyPair).toBeNull();
-    expect(state.publicKeyBase64).toBeNull();
     expect(state.serverKeys).toEqual({});
     expect(state.dmKeys).toEqual({});
     expect(state.initialized).toBe(false);
@@ -97,7 +99,6 @@ describe("useCryptoStore", () => {
     expect(mockedCrypto.loadKeyPair).toHaveBeenCalled();
     expect(mockedCrypto.generateKeyPair).not.toHaveBeenCalled();
     expect(useCryptoStore.getState().keyPair).toBe(mockKeyPair);
-    expect(useCryptoStore.getState().publicKeyBase64).toBe("base64pubkey");
     expect(useCryptoStore.getState().initialized).toBe(true);
   });
 
@@ -153,11 +154,11 @@ describe("useCryptoStore", () => {
     expect(mockedGateway.send).toHaveBeenCalledWith({ type: "request_server_key", serverId: "without-key" });
   });
 
-  it("handleKeyRequested shares a wrapped copy over WS and REST", async () => {
+  it("handleKeyRequested shares a wrapped copy over WS and REST, naming us as sender", async () => {
     const keyPair = { publicKey: {} as CryptoKey, privateKey: {} as CryptoKey };
     const groupKey = {} as CryptoKey;
     const requesterPub = {} as CryptoKey;
-    useCryptoStore.setState({ keyPair, publicKeyBase64: "my-pub", serverKeys: { "server-1": groupKey } });
+    useCryptoStore.setState({ keyPair, serverKeys: { "server-1": groupKey } });
     mockedApi.getPublicKey.mockResolvedValue({ publicKey: "requester-pub-b64" });
     mockedApi.shareServerKeyWith.mockResolvedValue(undefined);
     mockedCrypto.importPublicKey.mockResolvedValue(requesterPub);
@@ -172,11 +173,11 @@ describe("useCryptoStore", () => {
       userId: "requester",
       encryptedKey: "wrapped-for-requester",
     });
-    expect(mockedApi.shareServerKeyWith).toHaveBeenCalledWith("server-1", "requester", "wrapped-for-requester", "my-pub");
+    expect(mockedApi.shareServerKeyWith).toHaveBeenCalledWith("server-1", "requester", "wrapped-for-requester", "me");
   });
 
   it("handleKeyRequested does nothing without our own copy of the key", async () => {
-    useCryptoStore.setState({ keyPair: { publicKey: {} as CryptoKey, privateKey: {} as CryptoKey }, publicKeyBase64: "my-pub" });
+    useCryptoStore.setState({ keyPair: { publicKey: {} as CryptoKey, privateKey: {} as CryptoKey } });
 
     await useCryptoStore.getState().handleKeyRequested("server-1", "requester");
 
