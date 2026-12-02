@@ -5,7 +5,7 @@ import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { Plus } from "lucide-react";
 import { buildTree, flattenTree } from "@/lib/channel-tree.js";
 import { useChatStore } from "@/stores/chat/index.js";
-import { useNotifStore } from "@/stores/notifications.js";
+import { isMuteActive, useNotifStore } from "@/stores/notifications.js";
 import type { SidebarOverlay } from "./ChannelSidebarMenus.js";
 import { GamesSection, isGamesCategory, isInGamesSection } from "./GamesSection.js";
 import { ChannelIcon, DRAG_ACTIVATION, SortableChannelItem } from "./SortableChannelItem.js";
@@ -22,8 +22,8 @@ export function ChannelTree({ serverId, isOwnerOrAdmin, collapsed, onToggleColla
     channels: s.channels, activeChannelId: s.activeChannelId, unreadChannels: s.unreadChannels,
     mentionCounts: s.mentionCounts, selectChannel: s.selectChannel,
   })));
-  const { isChannelMuted, isCategoryMuted } = useNotifStore(useShallow((s) => ({
-    isChannelMuted: s.isChannelMuted, isCategoryMuted: s.isCategoryMuted,
+  const { mutedChannels, mutedCategories } = useNotifStore(useShallow((s) => ({
+    mutedChannels: s.mutedChannels, mutedCategories: s.mutedCategories,
   })));
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: DRAG_ACTIVATION }));
 
@@ -65,8 +65,8 @@ export function ChannelTree({ serverId, isOwnerOrAdmin, collapsed, onToggleColla
                 isUnread={unreadChannels.has(ch.id) && ch.id !== activeChannelId}
                 mentionCount={mentionCounts[ch.id] ?? 0}
                 isMuted={ch.type === "category"
-                  ? isCategoryMuted(ch.id)
-                  : isChannelMuted(ch.id) || (!!ch.parentId && isCategoryMuted(ch.parentId))}
+                  ? isMuteActive(mutedCategories[ch.id])
+                  : isMuteActive(mutedChannels[ch.id]) || (!!ch.parentId && isMuteActive(mutedCategories[ch.parentId]))}
                 isCollapsed={collapsed.has(ch.id)}
                 isOwnerOrAdmin={isOwnerOrAdmin}
                 isDragging={reorder.activeId === ch.id}
