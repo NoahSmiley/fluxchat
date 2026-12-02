@@ -21,7 +21,20 @@ pub struct Config {
     pub athion_url: String,
     pub spotify_client_id: Option<String>,
     pub spotify_redirect_uri: String,
+    /// Browser origins allowed to make credentialed cross-origin requests:
+    /// the desktop app's webviews by default. Native clients send no Origin
+    /// header and the Vite dev server proxies the API, so neither needs one.
+    pub cors_origins: Vec<String>,
 }
+
+/// The desktop app's webview origins (macOS/Linux, then Windows) and the dev server.
+const DEFAULT_CORS_ORIGINS: &[&str] = &[
+    "tauri://localhost",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "http://localhost:1420",
+    "http://127.0.0.1:1420",
+];
 
 impl Default for Config {
     fn default() -> Self {
@@ -42,6 +55,7 @@ impl Default for Config {
             athion_url: "https://www.athion.me".into(),
             spotify_client_id: None,
             spotify_redirect_uri: "http://127.0.0.1:3001/api/spotify/callback".into(),
+            cors_origins: DEFAULT_CORS_ORIGINS.iter().map(|o| o.to_string()).collect(),
         }
     }
 }
@@ -70,6 +84,20 @@ impl Config {
             athion_url: string("ATHION_URL", defaults.athion_url),
             spotify_client_id: non_empty("SPOTIFY_CLIENT_ID"),
             spotify_redirect_uri: string("SPOTIFY_REDIRECT_URI", defaults.spotify_redirect_uri),
+            cors_origins: match non_empty("CORS_ORIGINS") {
+                // Extra origins (e.g. a hosted web client) on top of the defaults.
+                Some(extra) => defaults
+                    .cors_origins
+                    .into_iter()
+                    .chain(
+                        extra
+                            .split(',')
+                            .map(|o| o.trim().trim_end_matches('/').to_string()),
+                    )
+                    .filter(|o| !o.is_empty())
+                    .collect(),
+                None => defaults.cors_origins,
+            },
         })
     }
 

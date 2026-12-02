@@ -1,7 +1,6 @@
-use axum::http::{header, HeaderName, HeaderValue, Method};
+use axum::http::{HeaderName, HeaderValue};
 use std::sync::Arc;
 use tokio::net::TcpListener;
-use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::set_header::SetResponseHeaderLayer;
 
 use flux_server::{config::Config, db, routes, AppState};
@@ -38,22 +37,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     routes::youtube::log_yt_dlp_version().await;
 
     let addr = format!("{}:{}", config.host, config.port);
+    let cors = flux_server::cors::layer(&config.cors_origins);
     let state = Arc::new(AppState::new(db, config)?);
     let app = routes::build_router(state)
-        .layer(
-            CorsLayer::new()
-                .allow_origin(AllowOrigin::mirror_request())
-                .allow_methods([
-                    Method::GET,
-                    Method::POST,
-                    Method::PUT,
-                    Method::PATCH,
-                    Method::DELETE,
-                    Method::OPTIONS,
-                ])
-                .allow_headers([header::CONTENT_TYPE, header::COOKIE, header::AUTHORIZATION])
-                .allow_credentials(true),
-        )
+        .layer(cors)
         .layer(SetResponseHeaderLayer::overriding(
             HeaderName::from_static("cross-origin-resource-policy"),
             HeaderValue::from_static("cross-origin"),
