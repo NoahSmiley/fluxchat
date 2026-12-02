@@ -11,7 +11,9 @@
 //!   ([`ns::NsModel`]), AGC2 from the APM, and a zero-latency limiter.
 //! * Models: Off, WebRTC NS, RNNoise, DeepFilterNet3, DPDFNet-2/8 (48 kHz),
 //!   FastEnhancer-M (48 kHz int8). All run locally; none needs a network
-//!   connection or a paid SDK. Switching crossfades without clicks.
+//!   connection or a paid SDK. Switching crossfades without clicks. The
+//!   default is DPDFNet-2 ([`engine::default_model`]), falling back to
+//!   DeepFilterNet3 when its weights file is missing.
 //!
 //! Everything here is independent of Tauri so the same crate can back the
 //! desktop shell, the `flux-audio-bench` tool and mobile builds.
@@ -30,8 +32,8 @@ pub mod vad;
 pub mod wav;
 
 pub use engine::{
-    CaptureStats, EngineConfig, EngineController, EngineError, EngineStats, RenderSink,
-    StatsSnapshot, VoiceEngine,
+    CaptureStats, EchoSnapshot, EngineConfig, EngineController, EngineError, EngineStats,
+    RenderSink, StatsSnapshot, VoiceEngine,
 };
 pub use frame::{Frame, FrameAssembler, FRAME_SIZE, SAMPLE_RATE};
 pub use ns::{ModelInfo, NoiseSuppressor, NsError, NsModel, NsOptions};

@@ -550,6 +550,54 @@ fn aec_through_render_sink_from_another_thread() {
     let snap = stats.snapshot();
     assert_eq!(snap.render_dropped_samples, 0);
     assert!(snap.render_frames as usize >= n / FRAME_SIZE - 1);
+    // AEC3's own figures reach the lock-free stats (for the app's echo readout).
+    let echo = snap.echo;
+    eprintln!("AEC3 stats: {echo:?}");
+    let erle_reported = echo.erle_db.expect("ERLE published");
+    assert!(erle_reported > 3.0, "reported ERLE {erle_reported:.1} dB");
+    let delay = echo.delay_ms.expect("delay published");
+    assert!((30..=60).contains(&delay), "reported delay {delay} ms");
+}
+
+#[test]
+fn default_model_is_dpdfnet2_with_a_fallback() {
+    let _g = heavy();
+    assert_eq!(flux_audio::engine::default_model(), NsModel::DpdfNet2);
+    let missing = NsOptions {
+        models_dir: Some("/nonexistent-flux-models".into()),
+        ..NsOptions::default()
+    };
+    // Without its weights the default engine still starts, on DeepFilterNet3.
+    let engine = VoiceEngine::new(EngineConfig {
+        ns_options: missing.clone(),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(engine.noise_model(), NsModel::DeepFilterNet3);
+    // With the fallback disabled the missing weights are an error.
+    assert!(VoiceEngine::new(EngineConfig {
+        ns_options: missing,
+        fallback_model: None,
+        ..Default::default()
+    })
+    .is_err());
+}
+
+#[test]
+fn echo_stats_are_empty_without_echo_cancellation() {
+    let mut engine = VoiceEngine::new(EngineConfig {
+        echo_cancellation: false,
+        auto_gain: false,
+        noise_model: NsModel::Off,
+        ..Default::default()
+    })
+    .unwrap();
+    let stats = engine.stats();
+    let mut f: Frame = [0.1; FRAME_SIZE];
+    for _ in 0..120 {
+        engine.process_capture(&mut f);
+    }
+    assert_eq!(stats.snapshot().echo, flux_audio::EchoSnapshot::default());
 }
 
 // --------------------------------------------------------------- real time

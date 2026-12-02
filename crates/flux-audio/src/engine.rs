@@ -19,7 +19,7 @@
 //!   probability, levels and model state for speaking indicators.
 
 use std::any::Any;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -40,6 +40,9 @@ use crate::vad::{Gate, SpeechDetector, VadConfig};
 pub const AEC_FRONT_LATENCY: usize = 238;
 /// Latency added by the AGC2 APM instance (full band, no band split).
 pub const AGC_LATENCY: usize = 0;
+/// How often (in capture frames) the echo canceller's statistics are
+/// published: every 500 ms.
+const ECHO_STATS_INTERVAL: u32 = 50;
 
 #[derive(Clone, Debug)]
 pub struct EngineConfig {
@@ -53,6 +56,9 @@ pub struct EngineConfig {
     /// Final safety limiter.
     pub limiter: Option<LimiterConfig>,
     pub noise_model: NsModel,
+    /// Built instead when `noise_model` cannot be (its weights file is
+    /// missing, it is not compiled in).
+    pub fallback_model: Option<NsModel>,
     pub ns_options: NsOptions,
     pub crossfade: CrossfadeConfig,
     pub vad: VadConfig,
@@ -70,6 +76,7 @@ impl Default for EngineConfig {
             auto_gain: true,
             limiter: Some(LimiterConfig::default()),
             noise_model: default_model(),
+            fallback_model: Some(fallback_model()),
             ns_options: NsOptions::default(),
             crossfade: CrossfadeConfig::default(),
             vad: VadConfig::default(),
@@ -79,17 +86,29 @@ impl Default for EngineConfig {
     }
 }
 
-/// Best compiled-in model that needs no external weight file.
+/// The default noise model: DPDFNet-2 when compiled in. It scores best
+/// on the full capture chain (DNSMOS OVRL 2.63 against 2.58 for
+/// DeepFilterNet3 on the DNS5 headset set) and keeps speech intact under
+/// keyboard noise, where DeepFilterNet3 damages it; it costs about 4 ms per
+/// 10 ms frame and 50 ms of delay. Its weights load from the models
+/// directory; without them the engine builds [`fallback_model`] instead.
 pub fn default_model() -> NsModel {
-    [
-        NsModel::DeepFilterNet3,
-        NsModel::FastEnhancer,
-        NsModel::RnNoise,
-        NsModel::WebRtc,
-    ]
-    .into_iter()
-    .find(|m| m.compiled_in())
-    .unwrap_or(NsModel::Off)
+    if NsModel::DpdfNet2.compiled_in() {
+        NsModel::DpdfNet2
+    } else {
+        fallback_model()
+    }
+}
+
+/// Best compiled-in model that needs no external weight file (and does not
+/// damage clean speech, which rules out FastEnhancer): the light choice for
+/// machines too slow for DPDFNet-2, and the fallback when its weights are
+/// missing.
+pub fn fallback_model() -> NsModel {
+    [NsModel::DeepFilterNet3, NsModel::RnNoise, NsModel::WebRtc]
+        .into_iter()
+        .find(|m| m.compiled_in())
+        .unwrap_or(NsModel::Off)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -200,6 +219,25 @@ struct StatsInner {
     frames: AtomicU64,
     render_frames: AtomicU64,
     render_dropped_samples: AtomicU64,
+    /// Echo statistics; NaN (or `i32::MIN` for the delay) when unknown.
+    echo_erl_db: AtomicU32,
+    echo_erle_db: AtomicU32,
+    echo_delay_ms: AtomicI32,
+    echo_residual_likelihood: AtomicU32,
+}
+
+/// Echo canceller statistics, the same figures WebRTC reports in `getStats`.
+/// All `None` while echo cancellation is off or before AEC3 has converged.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct EchoSnapshot {
+    /// Echo return loss: how much quieter the echo is than the far end, dB.
+    pub erl_db: Option<f32>,
+    /// Echo return loss enhancement: how much the canceller removed, dB.
+    pub erle_db: Option<f32>,
+    /// Delay AEC3 estimated between playback and its echo, ms.
+    pub delay_ms: Option<i32>,
+    /// Likelihood (0..1) that echo is still audible in the output.
+    pub residual_echo_likelihood: Option<f32>,
 }
 
 /// Lock-free view of the engine's latest state, for UI threads.
@@ -218,12 +256,15 @@ pub struct StatsSnapshot {
     pub frames: u64,
     pub render_frames: u64,
     pub render_dropped_samples: u64,
+    pub echo: EchoSnapshot,
 }
 
 impl EngineStats {
     pub fn snapshot(&self) -> StatsSnapshot {
         let s = &self.0;
         let f = |a: &AtomicU32| f32::from_bits(a.load(Ordering::Relaxed));
+        let opt = |a: &AtomicU32| Some(f(a)).filter(|v| v.is_finite());
+        let delay = s.echo_delay_ms.load(Ordering::Relaxed);
         StatsSnapshot {
             speech_probability: f(&s.speech_probability),
             voice_active: s.voice_active.load(Ordering::Relaxed),
@@ -235,6 +276,12 @@ impl EngineStats {
             frames: s.frames.load(Ordering::Relaxed),
             render_frames: s.render_frames.load(Ordering::Relaxed),
             render_dropped_samples: s.render_dropped_samples.load(Ordering::Relaxed),
+            echo: EchoSnapshot {
+                erl_db: opt(&s.echo_erl_db),
+                erle_db: opt(&s.echo_erle_db),
+                delay_ms: (delay != i32::MIN).then_some(delay),
+                residual_echo_likelihood: opt(&s.echo_residual_likelihood),
+            },
         }
     }
 }
@@ -369,6 +416,8 @@ pub struct VoiceEngine {
     garbage_rx: Option<Consumer<Garbage>>,
     stats: Arc<StatsInner>,
     controller_seed: (bool, bool, i32, NsOptions),
+    /// Frames until the echo statistics are published again.
+    echo_countdown: u32,
 }
 
 impl VoiceEngine {
@@ -384,7 +433,20 @@ impl VoiceEngine {
         if config.auto_gain {
             log::warn!("flux-audio: automatic gain control needs the webrtc-apm feature; disabled");
         }
-        let ns = build_realtime(config.noise_model, &config.ns_options)?;
+        let ns = match build_realtime(config.noise_model, &config.ns_options) {
+            Ok(ns) => ns,
+            Err(e) => match config.fallback_model.filter(|&m| m != config.noise_model) {
+                Some(fallback) => {
+                    log::warn!(
+                        "flux-audio: {} unavailable ({e}); using {}",
+                        config.noise_model,
+                        fallback
+                    );
+                    build_realtime(fallback, &config.ns_options)?
+                }
+                None => return Err(e),
+            },
+        };
         let render_cap = (config.render_queue_ms.max(20) as usize * SAMPLE_RATE as usize / 1000)
             .max(FRAME_SIZE * 2);
         let (render_tx, render_rx) = RingBuffer::new(render_cap);
@@ -408,6 +470,7 @@ impl VoiceEngine {
             garbage_tx,
             garbage_rx: Some(garbage_rx),
             stats,
+            echo_countdown: ECHO_STATS_INTERVAL,
             controller_seed: (
                 config.high_pass,
                 config.echo_cancellation,
@@ -594,6 +657,11 @@ impl VoiceEngine {
             self.gate.apply(frame, voice_active, &vad_cfg);
         }
         let output_dbfs = power_db(frame);
+        self.echo_countdown = self.echo_countdown.saturating_sub(1);
+        if self.echo_countdown == 0 {
+            self.echo_countdown = ECHO_STATS_INTERVAL;
+            self.publish_echo();
+        }
 
         let stats = CaptureStats {
             speech_probability,
@@ -616,6 +684,39 @@ impl VoiceEngine {
             .store(self.latency_samples() as u32, Ordering::Relaxed);
         s.input_dbfs.store((-150f32).to_bits(), Ordering::Relaxed);
         s.output_dbfs.store((-150f32).to_bits(), Ordering::Relaxed);
+        self.store_echo(EchoSnapshot::default());
+    }
+
+    /// Reads AEC3's statistics (a short lock inside WebRTC, so only every
+    /// [`ECHO_STATS_INTERVAL`] frames) and publishes them.
+    fn publish_echo(&mut self) {
+        #[cfg(feature = "webrtc-apm")]
+        let echo = match &mut self.front {
+            Front::Apm(apm) if apm.config().echo_cancellation => {
+                let e = apm.echo_stats();
+                EchoSnapshot {
+                    erl_db: e.echo_return_loss_db.map(|v| v as f32),
+                    erle_db: e.echo_return_loss_enhancement_db.map(|v| v as f32),
+                    delay_ms: e.delay_ms,
+                    residual_echo_likelihood: e.residual_echo_likelihood.map(|v| v as f32),
+                }
+            }
+            _ => EchoSnapshot::default(),
+        };
+        #[cfg(not(feature = "webrtc-apm"))]
+        let echo = EchoSnapshot::default();
+        self.store_echo(echo);
+    }
+
+    fn store_echo(&self, echo: EchoSnapshot) {
+        let s = &self.stats;
+        let bits = |v: Option<f32>| v.unwrap_or(f32::NAN).to_bits();
+        s.echo_erl_db.store(bits(echo.erl_db), Ordering::Relaxed);
+        s.echo_erle_db.store(bits(echo.erle_db), Ordering::Relaxed);
+        s.echo_residual_likelihood
+            .store(bits(echo.residual_echo_likelihood), Ordering::Relaxed);
+        s.echo_delay_ms
+            .store(echo.delay_ms.unwrap_or(i32::MIN), Ordering::Relaxed);
     }
 
     fn publish(&self, st: &CaptureStats) {
