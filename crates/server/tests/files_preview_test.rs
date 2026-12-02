@@ -1,36 +1,22 @@
 mod common;
 
-use axum::http::{HeaderName, HeaderValue, StatusCode};
+use common::setup;
+
+use axum::http::StatusCode;
 use axum_test::multipart::{MultipartForm, Part};
-use axum_test::TestServer;
 
 
-fn auth_header(token: &str) -> (HeaderName, HeaderValue) {
-    (
-        HeaderName::from_static("authorization"),
-        format!("Bearer {}", token).parse().unwrap(),
-    )
-}
-
-async fn setup() -> (TestServer, sqlx::SqlitePool) {
-    let pool = common::setup_test_db().await;
-    let app = common::create_test_app(pool.clone());
-    let server = TestServer::new(app).unwrap();
-    std::fs::create_dir_all(common::UPLOAD_DIR).ok();
-    (server, pool)
-}
 
 #[tokio::test]
 async fn link_preview_missing_url() {
     let (server, pool) = setup().await;
 
     let (_user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
 
-    let (h, v) = auth_header(&token);
     let res = server
         .get("/api/link-preview")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .await;
 
     res.assert_status(StatusCode::BAD_REQUEST);
@@ -43,12 +29,11 @@ async fn link_preview_empty_url() {
     let (server, pool) = setup().await;
 
     let (_user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
 
-    let (h, v) = auth_header(&token);
     let res = server
         .get("/api/link-preview?url=")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .await;
 
     res.assert_status(StatusCode::BAD_REQUEST);
@@ -61,7 +46,7 @@ async fn link_preview_returns_cached() {
     let (server, pool) = setup().await;
 
     let (_user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
 
     // Insert a cached link preview directly
     let now = chrono::Utc::now().to_rfc3339();
@@ -74,10 +59,9 @@ async fn link_preview_returns_cached() {
     .await
     .unwrap();
 
-    let (h, v) = auth_header(&token);
     let res = server
         .get("/api/link-preview?url=https%3A%2F%2Fexample.com%2Fpage")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .await;
 
     res.assert_status_ok();
@@ -108,7 +92,7 @@ async fn upload_then_link_to_message() {
     let (server, pool) = setup().await;
 
     let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
 
     let form = MultipartForm::new().add_part(
         "file",
@@ -117,10 +101,9 @@ async fn upload_then_link_to_message() {
             .mime_type("application/pdf"),
     );
 
-    let (h, v) = auth_header(&token);
     let res = server
         .post("/api/upload")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .multipart(form)
         .await;
 

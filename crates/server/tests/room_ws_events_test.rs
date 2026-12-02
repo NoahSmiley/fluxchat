@@ -10,7 +10,7 @@ async fn room_created_event_on_http_create() {
     let (base, pool) = start_server().await;
 
     let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
 
     let mut ws = ws_connect(&base, &token).await;
@@ -44,7 +44,7 @@ async fn room_deleted_event_on_http_delete() {
     let (base, pool) = start_server().await;
 
     let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let room_id = common::create_room(&pool, &server_id, "Doomed Room", &user_id).await;
 
@@ -76,9 +76,9 @@ async fn room_lock_toggled_broadcast() {
     let (base, pool) = start_server().await;
 
     let (user1_id, token1) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
     let (user2_id, token2) =
-        common::create_test_user(&pool, "bob@test.com", "bob", "pass123").await;
+        common::create_test_user(&pool, "bob").await;
     let server_id = common::create_test_server(&pool, &user1_id, "TestServer").await;
     common::add_member(&pool, &user2_id, &server_id, "member").await;
     let room_id = common::create_room(&pool, &server_id, "Lockable", &user1_id).await;
@@ -112,7 +112,7 @@ async fn room_unlock_toggled_broadcast() {
     let (base, pool) = start_server().await;
 
     let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let room_id = common::create_room(&pool, &server_id, "Locked", &user_id).await;
 

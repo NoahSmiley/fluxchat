@@ -1,32 +1,19 @@
 mod common;
 
-use axum::http::{HeaderName, HeaderValue};
-use axum_test::TestServer;
+use common::setup;
 
-fn auth_header(token: &str) -> (HeaderName, HeaderValue) {
-    (
-        HeaderName::from_static("authorization"),
-        format!("Bearer {}", token).parse().unwrap(),
-    )
-}
 
-async fn setup() -> (TestServer, sqlx::SqlitePool) {
-    let pool = common::setup_test_db().await;
-    let app = common::create_test_app(pool.clone());
-    let server = TestServer::new(app).unwrap();
-    (server, pool)
-}
 
 #[tokio::test]
 async fn sign_out_deletes_session() {
     let (server, pool) = setup().await;
 
-    let (_, token) = common::create_test_user(&pool, "alice@test.com", "alice", "password123").await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
 
     // Sign out
     let res = server
         .post("/api/auth/sign-out")
-        .add_header(auth_header(&token).0, auth_header(&token).1)
+        .authorization_bearer(&token)
         .await;
 
     res.assert_status_ok();
@@ -34,7 +21,7 @@ async fn sign_out_deletes_session() {
     // Session should be deleted — get-session should return null
     let res = server
         .get("/api/auth/get-session")
-        .add_header(auth_header(&token).0, auth_header(&token).1)
+        .authorization_bearer(&token)
         .await;
 
     res.assert_status_ok();
@@ -46,11 +33,11 @@ async fn sign_out_deletes_session() {
 async fn get_session_with_valid_token() {
     let (server, pool) = setup().await;
 
-    let (_, token) = common::create_test_user(&pool, "alice@test.com", "alice", "password123").await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
 
     let res = server
         .get("/api/auth/get-session")
-        .add_header(auth_header(&token).0, auth_header(&token).1)
+        .authorization_bearer(&token)
         .await;
 
     res.assert_status_ok();
@@ -102,7 +89,7 @@ async fn get_session_with_expired_token_returns_null() {
 
     let res = server
         .get("/api/auth/get-session")
-        .add_header(auth_header(&token).0, auth_header(&token).1)
+        .authorization_bearer(&token)
         .await;
 
     res.assert_status_ok();

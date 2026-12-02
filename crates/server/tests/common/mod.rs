@@ -3,11 +3,19 @@
 pub mod ws_helpers;
 
 use axum::Router;
-use flux_server::{config::Config, db, routes, AppState};
+use axum_test::TestServer;
+use flux_server::{auth, config::Config, db, routes, AppState};
 use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
 use std::sync::Arc;
 
 pub const UPLOAD_DIR: &str = "/tmp/flux-test-uploads";
+
+/// The app with a fresh database, driven in-process.
+pub async fn setup() -> (TestServer, SqlitePool) {
+    let pool = setup_test_db().await;
+    let server = TestServer::new(create_test_app(pool.clone())).expect("test server");
+    (server, pool)
+}
 
 /// An in-memory database with the server's schema. One connection, because
 /// every connection to `sqlite::memory:` opens a separate database.
@@ -33,6 +41,7 @@ pub fn test_config() -> Config {
 }
 
 pub fn test_state(pool: SqlitePool, config: Config) -> Arc<AppState> {
+    std::fs::create_dir_all(&config.upload_dir).expect("upload directory");
     Arc::new(AppState::new(pool, config).expect("app state"))
 }
 
@@ -40,17 +49,11 @@ pub fn create_test_app(pool: SqlitePool) -> Router {
     routes::build_router(test_state(pool, test_config()))
 }
 
-/// Create a test user directly in the database. Returns (user_id, session_token).
-pub async fn create_test_user(
-    pool: &SqlitePool,
-    email: &str,
-    username: &str,
-    _password: &str,
-) -> (String, String) {
+/// A user with email `{username}@test.com` and a signed-in session.
+/// Returns `(user_id, session_token)`.
+pub async fn create_test_user(pool: &SqlitePool, username: &str) -> (String, String) {
     let user_id = uuid::Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
-
-    // Insert user
     sqlx::query(
         r#"INSERT INTO "user" (id, name, username, email, emailVerified, createdAt, updatedAt)
            VALUES (?, ?, ?, ?, 0, ?, ?)"#,
@@ -58,33 +61,15 @@ pub async fn create_test_user(
     .bind(&user_id)
     .bind(username)
     .bind(username)
-    .bind(email)
+    .bind(format!("{username}@test.com"))
     .bind(&now)
     .bind(&now)
     .execute(pool)
     .await
     .unwrap();
 
-    // Create session
-    let session_token = uuid::Uuid::new_v4().to_string();
-    let session_id = uuid::Uuid::new_v4().to_string();
-    let expires_at = (chrono::Utc::now() + chrono::Duration::days(30)).to_rfc3339();
-
-    sqlx::query(
-        r#"INSERT INTO "session" (id, userId, token, expiresAt, createdAt, updatedAt)
-           VALUES (?, ?, ?, ?, ?, ?)"#,
-    )
-    .bind(&session_id)
-    .bind(&user_id)
-    .bind(&session_token)
-    .bind(&expires_at)
-    .bind(&now)
-    .bind(&now)
-    .execute(pool)
-    .await
-    .unwrap();
-
-    (user_id, session_token)
+    let token = auth::create_session(pool, &user_id).await.unwrap();
+    (user_id, token)
 }
 
 /// Create a test server with owner membership and default channel.

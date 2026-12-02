@@ -7,7 +7,7 @@ use serde_json::json;
 async fn edit_message_broadcasts_update() {
     let (base, pool) = start_server().await;
     let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let channel_id = common::create_text_channel(&pool, &server_id, "test-channel").await;
 
@@ -40,9 +40,9 @@ async fn edit_message_broadcasts_update() {
 async fn edit_message_rejects_non_owner() {
     let (base, pool) = start_server().await;
     let (user1_id, _token1) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
     let (_user2_id, token2) =
-        common::create_test_user(&pool, "bob@test.com", "bob", "pass123").await;
+        common::create_test_user(&pool, "bob").await;
     let server_id = common::create_test_server(&pool, &user1_id, "TestServer").await;
     let channel_id = common::create_text_channel(&pool, &server_id, "test-channel").await;
 
@@ -73,7 +73,7 @@ async fn edit_message_rejects_non_owner() {
 async fn delete_message_broadcasts_delete() {
     let (base, pool) = start_server().await;
     let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let channel_id = common::create_text_channel(&pool, &server_id, "test-channel").await;
 
@@ -110,8 +110,8 @@ async fn delete_message_broadcasts_delete() {
 async fn delete_message_rejects_non_owner() {
     let (base, pool) = start_server().await;
     let (user1_id, _) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
-    let (_, token2) = common::create_test_user(&pool, "bob@test.com", "bob", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
+    let (_, token2) = common::create_test_user(&pool, "bob").await;
     let server_id = common::create_test_server(&pool, &user1_id, "TestServer").await;
     let channel_id = common::create_text_channel(&pool, &server_id, "test-channel").await;
 
@@ -145,9 +145,9 @@ async fn delete_message_rejects_non_owner() {
 async fn typing_start_broadcasts() {
     let (base, pool) = start_server().await;
     let (user1_id, token1) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
     let (user2_id, token2) =
-        common::create_test_user(&pool, "bob@test.com", "bob", "pass123").await;
+        common::create_test_user(&pool, "bob").await;
     let server_id = common::create_test_server(&pool, &user1_id, "TestServer").await;
     common::add_member(&pool, &user2_id, &server_id, "member").await;
     let channel_id = common::create_text_channel(&pool, &server_id, "test-channel").await;
@@ -173,9 +173,9 @@ async fn typing_start_broadcasts() {
 async fn typing_stop_broadcasts() {
     let (base, pool) = start_server().await;
     let (user1_id, token1) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
     let (user2_id, token2) =
-        common::create_test_user(&pool, "bob@test.com", "bob", "pass123").await;
+        common::create_test_user(&pool, "bob").await;
     let server_id = common::create_test_server(&pool, &user1_id, "TestServer").await;
     common::add_member(&pool, &user2_id, &server_id, "member").await;
     let channel_id = common::create_text_channel(&pool, &server_id, "test-channel").await;
@@ -201,7 +201,7 @@ async fn typing_stop_broadcasts() {
 async fn join_channel_subscribes() {
     let (base, pool) = start_server().await;
     let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let channel_id = common::create_text_channel(&pool, &server_id, "test-channel").await;
 
@@ -233,9 +233,9 @@ async fn join_channel_subscribes() {
 async fn leave_channel_unsubscribes() {
     let (base, pool) = start_server().await;
     let (user1_id, token1) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
     let (user2_id, token2) =
-        common::create_test_user(&pool, "bob@test.com", "bob", "pass123").await;
+        common::create_test_user(&pool, "bob").await;
     let server_id = common::create_test_server(&pool, &user1_id, "TestServer").await;
     common::add_member(&pool, &user2_id, &server_id, "member").await;
     let channel_id = common::create_text_channel(&pool, &server_id, "test-channel").await;

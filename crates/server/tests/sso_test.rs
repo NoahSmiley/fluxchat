@@ -117,7 +117,7 @@ async fn first_sign_in_provisions_the_user_and_a_server() {
 #[tokio::test]
 async fn later_users_join_the_existing_server() {
     let (server, pool) = setup().await;
-    let (owner_id, _) = common::create_test_user(&pool, "owner@test.com", "owner", "pass123").await;
+    let (owner_id, _) = common::create_test_user(&pool, "owner").await;
     let server_id = common::create_test_server(&pool, &owner_id, "Home").await;
 
     let body: Value = server.post("/api/auth/sso/poll").json(&json!({ "code": "ok" })).await.json();

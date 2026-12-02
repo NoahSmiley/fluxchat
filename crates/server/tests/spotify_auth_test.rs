@@ -1,34 +1,21 @@
 mod common;
 
-use axum::http::{HeaderName, HeaderValue, StatusCode};
-use axum_test::TestServer;
+use common::setup;
+
+use axum::http::StatusCode;
 use serde_json::json;
 
-fn auth_header(token: &str) -> (HeaderName, HeaderValue) {
-    (
-        HeaderName::from_static("authorization"),
-        format!("Bearer {}", token).parse().unwrap(),
-    )
-}
-
-async fn setup() -> (TestServer, sqlx::SqlitePool) {
-    let pool = common::setup_test_db().await;
-    let app = common::create_test_app(pool.clone());
-    let server = TestServer::new(app).unwrap();
-    (server, pool)
-}
 
 #[tokio::test]
 async fn auth_info_no_spotify_account() {
     let (server, pool) = setup().await;
 
     let (_user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
 
-    let (h, v) = auth_header(&token);
     let res = server
         .get("/api/spotify/auth-info")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .await;
 
     res.assert_status_ok();
@@ -42,13 +29,12 @@ async fn auth_info_with_spotify_linked() {
     let (server, pool) = setup().await;
 
     let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
     common::link_spotify_account(&pool, &user_id, "SpotifyUser").await;
 
-    let (h, v) = auth_header(&token);
     let res = server
         .get("/api/spotify/auth-info")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .await;
 
     res.assert_status_ok();
@@ -77,12 +63,11 @@ async fn init_auth_returns_state_and_redirect() {
     let (server, pool) = setup().await;
 
     let (_user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
 
-    let (h, v) = auth_header(&token);
     let res = server
         .post("/api/spotify/init-auth")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .json(&json!({ "codeVerifier": "test-verifier-string" }))
         .await;
 
@@ -99,13 +84,12 @@ async fn init_auth_cleans_previous_entries() {
     let (server, pool) = setup().await;
 
     let (_user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
 
     // First call
-    let (h, v) = auth_header(&token);
     let res = server
         .post("/api/spotify/init-auth")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .json(&json!({ "codeVerifier": "verifier-one" }))
         .await;
 
@@ -114,10 +98,9 @@ async fn init_auth_cleans_previous_entries() {
     let state1 = body1["state"].as_str().unwrap().to_string();
 
     // Second call should still work (old entry cleaned)
-    let (h, v) = auth_header(&token);
     let res = server
         .post("/api/spotify/init-auth")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .json(&json!({ "codeVerifier": "verifier-two" }))
         .await;
 
@@ -134,14 +117,13 @@ async fn unlink_spotify() {
     let (server, pool) = setup().await;
 
     let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
     common::link_spotify_account(&pool, &user_id, "SpotifyUser").await;
 
     // Verify linked
-    let (h, v) = auth_header(&token);
     let res = server
         .get("/api/spotify/auth-info")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .await;
 
     res.assert_status_ok();
@@ -149,10 +131,9 @@ async fn unlink_spotify() {
     assert_eq!(body["linked"], true);
 
     // Unlink
-    let (h, v) = auth_header(&token);
     let res = server
         .post("/api/spotify/unlink")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .await;
 
     res.assert_status_ok();
@@ -160,10 +141,9 @@ async fn unlink_spotify() {
     assert_eq!(body["success"], true);
 
     // Verify unlinked
-    let (h, v) = auth_header(&token);
     let res = server
         .get("/api/spotify/auth-info")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .await;
 
     res.assert_status_ok();
@@ -176,13 +156,12 @@ async fn unlink_spotify_no_account() {
     let (server, pool) = setup().await;
 
     let (_user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
 
     // Unlink when not linked should still succeed (idempotent)
-    let (h, v) = auth_header(&token);
     let res = server
         .post("/api/spotify/unlink")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .await;
 
     res.assert_status_ok();
@@ -195,12 +174,11 @@ async fn get_token_not_linked() {
     let (server, pool) = setup().await;
 
     let (_user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
 
-    let (h, v) = auth_header(&token);
     let res = server
         .get("/api/spotify/token")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .await;
 
     res.assert_status(StatusCode::UNAUTHORIZED);

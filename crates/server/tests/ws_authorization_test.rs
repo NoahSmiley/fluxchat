@@ -18,9 +18,9 @@ struct World {
 /// A server with one member, plus an outsider who belongs to a server of their own.
 async fn world() -> World {
     let (base, pool) = start_server().await;
-    let (member_id, member_token) = common::create_test_user(&pool, "member@test.com", "member", "pass123").await;
+    let (member_id, member_token) = common::create_test_user(&pool, "member").await;
     let (outsider_id, outsider_token) =
-        common::create_test_user(&pool, "outsider@test.com", "outsider", "pass123").await;
+        common::create_test_user(&pool, "outsider").await;
     let server_id = common::create_test_server(&pool, &member_id, "Home").await;
     common::create_test_server(&pool, &outsider_id, "Elsewhere").await;
     let channel_id = common::create_text_channel(&pool, &server_id, "private").await;
@@ -80,7 +80,7 @@ async fn outsiders_cannot_share_a_server_key() {
 #[tokio::test]
 async fn members_can_share_a_server_key() {
     let w = world().await;
-    let (other_id, other_token) = common::create_test_user(&w.pool, "other@test.com", "other", "pass123").await;
+    let (other_id, other_token) = common::create_test_user(&w.pool, "other").await;
     common::add_member(&w.pool, &other_id, &w.server_id, "member").await;
     let mut member = ws_connect(&w.base, &w.member_token).await;
     let mut other = ws_connect(&w.base, &other_token).await;
@@ -109,7 +109,7 @@ async fn members_can_share_a_server_key() {
 #[tokio::test]
 async fn key_requests_reach_only_members() {
     let w = world().await;
-    let (other_id, other_token) = common::create_test_user(&w.pool, "other@test.com", "other", "pass123").await;
+    let (other_id, other_token) = common::create_test_user(&w.pool, "other").await;
     common::add_member(&w.pool, &other_id, &w.server_id, "member").await;
     let mut member = ws_connect(&w.base, &w.member_token).await;
     let mut other = ws_connect(&w.base, &other_token).await;

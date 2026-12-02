@@ -10,9 +10,9 @@ async fn room_voice_join_broadcasts_participants() {
     let (base, pool) = start_server().await;
 
     let (user1_id, token1) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
     let (user2_id, token2) =
-        common::create_test_user(&pool, "bob@test.com", "bob", "pass123").await;
+        common::create_test_user(&pool, "bob").await;
     let server_id = common::create_test_server(&pool, &user1_id, "TestServer").await;
     common::add_member(&pool, &user2_id, &server_id, "member").await;
     let room_id = common::create_room(&pool, &server_id, "Hang Out", &user1_id).await;
@@ -42,7 +42,7 @@ async fn room_voice_leave_broadcasts_empty() {
     let (base, pool) = start_server().await;
 
     let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let room_id = common::create_room(&pool, &server_id, "Temp Room", &user_id).await;
 
@@ -81,9 +81,9 @@ async fn room_voice_multiple_users_in_room() {
     let (base, pool) = start_server().await;
 
     let (user1_id, token1) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
     let (user2_id, token2) =
-        common::create_test_user(&pool, "bob@test.com", "bob", "pass123").await;
+        common::create_test_user(&pool, "bob").await;
     let server_id = common::create_test_server(&pool, &user1_id, "TestServer").await;
     common::add_member(&pool, &user2_id, &server_id, "member").await;
     let room_id = common::create_room(&pool, &server_id, "Party", &user1_id).await;
@@ -126,7 +126,7 @@ async fn room_voice_switch_between_rooms() {
     let (base, pool) = start_server().await;
 
     let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let room1_id = common::create_room(&pool, &server_id, "Room A", &user_id).await;
     let room2_id = common::create_room(&pool, &server_id, "Room B", &user_id).await;

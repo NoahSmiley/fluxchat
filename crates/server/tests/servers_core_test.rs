@@ -1,15 +1,9 @@
 mod common;
 
-use axum::http::{HeaderName, HeaderValue, StatusCode};
+use axum::http::StatusCode;
 use axum_test::TestServer;
 use serde_json::json;
 
-fn auth_header(token: &str) -> (HeaderName, HeaderValue) {
-    (
-        HeaderName::from_static("authorization"),
-        format!("Bearer {}", token).parse().unwrap(),
-    )
-}
 
 async fn setup_with_server() -> (TestServer, sqlx::SqlitePool, String, String, String) {
     let pool = common::setup_test_db().await;
@@ -17,7 +11,7 @@ async fn setup_with_server() -> (TestServer, sqlx::SqlitePool, String, String, S
     let server = TestServer::new(app).unwrap();
 
     let (user_id, token) =
-        common::create_test_user(&pool, "owner@test.com", "owner", "pass123").await;
+        common::create_test_user(&pool, "owner").await;
 
     // Create a server + membership
     let server_id = uuid::Uuid::new_v4().to_string();
@@ -62,8 +56,7 @@ async fn setup_with_server() -> (TestServer, sqlx::SqlitePool, String, String, S
 async fn list_servers_returns_user_servers() {
     let (server, _pool, _user_id, token, server_id) = setup_with_server().await;
 
-    let (h, v) = auth_header(&token);
-    let res = server.get("/api/servers").add_header(h, v).await;
+    let res = server.get("/api/servers").authorization_bearer(&token).await;
 
     res.assert_status_ok();
     let body: Vec<serde_json::Value> = res.json();
@@ -76,10 +69,9 @@ async fn list_servers_returns_user_servers() {
 async fn get_server_as_member() {
     let (server, _pool, _user_id, token, server_id) = setup_with_server().await;
 
-    let (h, v) = auth_header(&token);
     let res = server
         .get(&format!("/api/servers/{}", server_id))
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .await;
 
     res.assert_status_ok();
@@ -93,12 +85,11 @@ async fn get_server_as_non_member_returns_403() {
     let (server, pool, _user_id, _token, server_id) = setup_with_server().await;
 
     let (_, outsider_token) =
-        common::create_test_user(&pool, "outsider@test.com", "outsider", "pass123").await;
+        common::create_test_user(&pool, "outsider").await;
 
-    let (h, v) = auth_header(&outsider_token);
     let res = server
         .get(&format!("/api/servers/{}", server_id))
-        .add_header(h, v)
+        .authorization_bearer(&outsider_token)
         .await;
 
     res.assert_status(StatusCode::FORBIDDEN);
@@ -108,10 +99,9 @@ async fn get_server_as_non_member_returns_403() {
 async fn create_channel_as_owner() {
     let (server, _pool, _user_id, token, server_id) = setup_with_server().await;
 
-    let (h, v) = auth_header(&token);
     let res = server
         .post(&format!("/api/servers/{}/channels", server_id))
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .json(&json!({
             "name": "new-channel",
             "type": "text"
@@ -130,7 +120,7 @@ async fn create_channel_as_member_returns_403() {
     let (server, pool, _user_id, _token, server_id) = setup_with_server().await;
 
     let (member_id, member_token) =
-        common::create_test_user(&pool, "member@test.com", "member", "pass123").await;
+        common::create_test_user(&pool, "member").await;
 
     let now = chrono::Utc::now().to_rfc3339();
     sqlx::query(
@@ -143,10 +133,9 @@ async fn create_channel_as_member_returns_403() {
     .await
     .unwrap();
 
-    let (h, v) = auth_header(&member_token);
     let res = server
         .post(&format!("/api/servers/{}/channels", server_id))
-        .add_header(h, v)
+        .authorization_bearer(&member_token)
         .json(&json!({
             "name": "hacky-channel",
             "type": "text"
@@ -168,13 +157,12 @@ async fn update_channel() {
     .await
     .unwrap();
 
-    let (h, v) = auth_header(&token);
     let res = server
         .patch(&format!(
             "/api/servers/{}/channels/{}",
             server_id, channel_id
         ))
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .json(&json!({ "name": "renamed" }))
         .await;
 
@@ -195,13 +183,12 @@ async fn delete_channel() {
     .await
     .unwrap();
 
-    let (h, v) = auth_header(&token);
     let res = server
         .delete(&format!(
             "/api/servers/{}/channels/{}",
             server_id, channel_id
         ))
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .await;
 
     res.assert_status(StatusCode::NO_CONTENT);

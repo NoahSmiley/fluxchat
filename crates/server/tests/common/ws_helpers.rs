@@ -7,22 +7,15 @@ use tokio_tungstenite::tungstenite::Message;
 pub type WsStream =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-/// Start the test app on a random TCP port and return the base URL.
+/// Serves the test app on a free local port and returns its base URL. The
+/// listener is bound before this returns, so connections succeed immediately.
 pub async fn start_server() -> (String, sqlx::SqlitePool) {
     let pool = super::setup_test_db().await;
     let app = super::create_test_app(pool.clone());
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let base = format!("http://127.0.0.1:{}", addr.port());
-
-    tokio::spawn(async move {
-        axum::serve(listener, app).await.unwrap();
-    });
-
-    // Give the server a moment to start
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     (base, pool)
 }
 

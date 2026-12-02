@@ -1,31 +1,19 @@
 mod common;
 
-use axum::http::{HeaderName, HeaderValue, StatusCode};
+use common::setup;
+
+use axum::http::StatusCode;
 use axum_test::multipart::{MultipartForm, Part};
 use axum_test::TestServer;
 
 
-fn auth_header(token: &str) -> (HeaderName, HeaderValue) {
-    (
-        HeaderName::from_static("authorization"),
-        format!("Bearer {}", token).parse().unwrap(),
-    )
-}
-
-async fn setup() -> (TestServer, sqlx::SqlitePool) {
-    let pool = common::setup_test_db().await;
-    let app = common::create_test_app(pool.clone());
-    let server = TestServer::new(app).unwrap();
-    std::fs::create_dir_all(common::UPLOAD_DIR).ok();
-    (server, pool)
-}
 
 #[tokio::test]
 async fn upload_file_creates_attachment_record() {
     let (server, pool) = setup().await;
 
     let (_user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
 
     let form = MultipartForm::new().add_part(
         "file",
@@ -34,10 +22,9 @@ async fn upload_file_creates_attachment_record() {
             .mime_type("text/plain"),
     );
 
-    let (h, v) = auth_header(&token);
     let res = server
         .post("/api/upload")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .multipart(form)
         .await;
 
@@ -55,16 +42,15 @@ async fn uploads_are_limited_by_max_upload_bytes_not_the_json_body_limit() {
 
     let pool = common::setup_test_db().await;
     std::fs::create_dir_all(common::UPLOAD_DIR).ok();
-    let (_user_id, token) = common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
     let config = Config { max_upload_bytes: 12 * 1024 * 1024, ..common::test_config() };
     let server = TestServer::new(routes::build_router(common::test_state(pool, config))).unwrap();
 
     // Larger than the 10 MB limit on other request bodies.
     let size = 11 * 1024 * 1024;
-    let (h, v) = auth_header(&token);
     let res = server
         .post("/api/upload")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .multipart(MultipartForm::new().add_part(
             "file",
             Part::bytes(vec![7u8; size]).file_name("big.bin").mime_type("application/octet-stream"),
@@ -78,10 +64,9 @@ async fn uploads_are_limited_by_max_upload_bytes_not_the_json_body_limit() {
     std::fs::remove_file(stored).unwrap();
 
     // Other routes keep the smaller limit.
-    let (h, v) = auth_header(&token);
     server
         .patch("/api/users/me")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .json(&serde_json::json!({ "image": "x".repeat(size) }))
         .await
         .assert_status(StatusCode::PAYLOAD_TOO_LARGE);
@@ -92,14 +77,13 @@ async fn upload_file_no_file_returns_400() {
     let (server, pool) = setup().await;
 
     let (_user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
 
     let form = MultipartForm::new(); // No parts added
 
-    let (h, v) = auth_header(&token);
     let res = server
         .post("/api/upload")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .multipart(form)
         .await;
 
@@ -116,7 +100,7 @@ async fn upload_file_too_large() {
     std::fs::create_dir_all(common::UPLOAD_DIR).ok();
 
     let (_user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
 
     let config = Config { max_upload_bytes: 100, ..common::test_config() };
     let state = common::test_state(pool.clone(), config);
@@ -131,10 +115,9 @@ async fn upload_file_too_large() {
             .mime_type("application/octet-stream"),
     );
 
-    let (h, v) = auth_header(&token);
     let res = server
         .post("/api/upload")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .multipart(form)
         .await;
 
@@ -171,7 +154,7 @@ async fn serve_file_existing() {
     let (server, pool) = setup().await;
 
     let (_user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
 
     let form = MultipartForm::new().add_part(
         "file",
@@ -180,10 +163,9 @@ async fn serve_file_existing() {
             .mime_type("text/plain"),
     );
 
-    let (h, v) = auth_header(&token);
     let res = server
         .post("/api/upload")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .multipart(form)
         .await;
 
@@ -219,7 +201,7 @@ async fn serve_file_correct_disposition_inline() {
     let (server, pool) = setup().await;
 
     let (_user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
 
     let form = MultipartForm::new().add_part(
         "file",
@@ -228,10 +210,9 @@ async fn serve_file_correct_disposition_inline() {
             .mime_type("image/png"),
     );
 
-    let (h, v) = auth_header(&token);
     let res = server
         .post("/api/upload")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .multipart(form)
         .await;
 

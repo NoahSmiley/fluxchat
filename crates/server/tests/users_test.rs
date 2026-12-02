@@ -1,32 +1,19 @@
 mod common;
 
-use axum::http::{HeaderName, HeaderValue, StatusCode};
-use axum_test::TestServer;
+use common::setup;
+
+use axum::http::StatusCode;
 use serde_json::json;
 
-fn auth_header(token: &str) -> (HeaderName, HeaderValue) {
-    (
-        HeaderName::from_static("authorization"),
-        format!("Bearer {}", token).parse().unwrap(),
-    )
-}
-
-async fn setup() -> (TestServer, sqlx::SqlitePool) {
-    let pool = common::setup_test_db().await;
-    let app = common::create_test_app(pool.clone());
-    let server = TestServer::new(app).unwrap();
-    (server, pool)
-}
 
 #[tokio::test]
 async fn get_me_returns_profile() {
     let (server, pool) = setup().await;
 
     let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
 
-    let (h, v) = auth_header(&token);
-    let res = server.get("/api/users/me").add_header(h, v).await;
+    let res = server.get("/api/users/me").authorization_bearer(&token).await;
 
     res.assert_status_ok();
     let body: serde_json::Value = res.json();
@@ -52,12 +39,11 @@ async fn update_username() {
     let (server, pool) = setup().await;
 
     let (_, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
 
-    let (h, v) = auth_header(&token);
     let res = server
         .patch("/api/users/me")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .json(&json!({ "username": "newname" }))
         .await;
 
@@ -71,12 +57,11 @@ async fn update_username_too_short() {
     let (server, pool) = setup().await;
 
     let (_, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
 
-    let (h, v) = auth_header(&token);
     let res = server
         .patch("/api/users/me")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .json(&json!({ "username": "a" }))
         .await;
 
@@ -90,12 +75,11 @@ async fn update_username_invalid_chars() {
     let (server, pool) = setup().await;
 
     let (_, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
 
-    let (h, v) = auth_header(&token);
     let res = server
         .patch("/api/users/me")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .json(&json!({ "username": "bad name!" }))
         .await;
 
@@ -111,14 +95,13 @@ async fn update_username_invalid_chars() {
 async fn update_username_already_taken() {
     let (server, pool) = setup().await;
 
-    common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    common::create_test_user(&pool, "alice").await;
     let (_, token2) =
-        common::create_test_user(&pool, "bob@test.com", "bob", "pass123").await;
+        common::create_test_user(&pool, "bob").await;
 
-    let (h, v) = auth_header(&token2);
     let res = server
         .patch("/api/users/me")
-        .add_header(h, v)
+        .authorization_bearer(&token2)
         .json(&json!({ "username": "alice" }))
         .await;
 
@@ -132,12 +115,11 @@ async fn update_ring_style() {
     let (server, pool) = setup().await;
 
     let (_, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
 
-    let (h, v) = auth_header(&token);
     let res = server
         .patch("/api/users/me")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .json(&json!({ "ringStyle": "chroma" }))
         .await;
 
@@ -151,12 +133,11 @@ async fn update_ring_style_invalid() {
     let (server, pool) = setup().await;
 
     let (_, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
 
-    let (h, v) = auth_header(&token);
     let res = server
         .patch("/api/users/me")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .json(&json!({ "ringStyle": "garbage" }))
         .await;
 
@@ -170,12 +151,11 @@ async fn update_image_to_null() {
     let (server, pool) = setup().await;
 
     let (_, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
 
-    let (h, v) = auth_header(&token);
     let res = server
         .patch("/api/users/me")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .json(&json!({ "image": null }))
         .await;
 
@@ -189,12 +169,11 @@ async fn update_no_fields_returns_400() {
     let (server, pool) = setup().await;
 
     let (_, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
 
-    let (h, v) = auth_header(&token);
     let res = server
         .patch("/api/users/me")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .json(&json!({}))
         .await;
 
@@ -206,33 +185,30 @@ async fn update_no_fields_returns_400() {
 #[tokio::test]
 async fn rejected_update_changes_nothing() {
     let (server, pool) = setup().await;
-    let (_, token) = common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
 
-    let (h, v) = auth_header(&token);
     let res = server
         .patch("/api/users/me")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .json(&json!({ "username": "renamed", "ringStyle": "garbage" }))
         .await;
     res.assert_status(StatusCode::BAD_REQUEST);
 
-    let (h, v) = auth_header(&token);
-    let me: serde_json::Value = server.get("/api/users/me").add_header(h, v).await.json();
+    let me: serde_json::Value = server.get("/api/users/me").authorization_bearer(&token).await.json();
     assert_eq!(me["username"], "alice");
 }
 
 #[tokio::test]
 async fn update_sound_and_steam_fields() {
     let (server, pool) = setup().await;
-    let (user_id, token) = common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
-    let (other_id, _) = common::create_test_user(&pool, "bob@test.com", "bob", "pass123").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
+    let (other_id, _) = common::create_test_user(&pool, "bob").await;
     let mine = common::create_test_attachment(&pool, &user_id, "hi.mp3", "audio/mpeg").await;
     let theirs = common::create_test_attachment(&pool, &other_id, "yo.mp3", "audio/mpeg").await;
 
-    let (h, v) = auth_header(&token);
     let res = server
         .patch("/api/users/me")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .json(&json!({ "introSoundAttachmentId": mine, "steamId": "  7656  " }))
         .await;
     res.assert_status_ok();
@@ -241,19 +217,17 @@ async fn update_sound_and_steam_fields() {
     assert!(body["exitSoundUrl"].is_null());
     assert_eq!(body["steamId"], "7656");
 
-    let (h, v) = auth_header(&token);
     let res = server
         .patch("/api/users/me")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .json(&json!({ "exitSoundAttachmentId": theirs }))
         .await;
     res.assert_status(StatusCode::BAD_REQUEST);
     assert_eq!(res.json::<serde_json::Value>()["error"], "Invalid attachment");
 
-    let (h, v) = auth_header(&token);
     let res = server
         .patch("/api/users/me")
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .json(&json!({ "introSoundAttachmentId": null, "steamId": null }))
         .await;
     res.assert_status_ok();

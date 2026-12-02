@@ -7,9 +7,9 @@ use serde_json::json;
 async fn voice_join_broadcasts_state() {
     let (base, pool) = start_server().await;
     let (user1_id, token1) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
     let (user2_id, token2) =
-        common::create_test_user(&pool, "bob@test.com", "bob", "pass123").await;
+        common::create_test_user(&pool, "bob").await;
     let server_id = common::create_test_server(&pool, &user1_id, "TestServer").await;
     common::add_member(&pool, &user2_id, &server_id, "member").await;
     let vc_id = common::create_voice_channel(&pool, &server_id, "voice-chat").await;
@@ -31,7 +31,7 @@ async fn voice_join_broadcasts_state() {
 async fn voice_leave_broadcasts_state() {
     let (base, pool) = start_server().await;
     let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let vc_id = common::create_voice_channel(&pool, &server_id, "voice-chat").await;
 
@@ -56,7 +56,7 @@ async fn voice_leave_broadcasts_state() {
 async fn voice_drink_update() {
     let (base, pool) = start_server().await;
     let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let vc_id = common::create_voice_channel(&pool, &server_id, "voice-chat").await;
 
@@ -84,7 +84,7 @@ async fn voice_drink_update() {
 async fn add_reaction_persists_and_broadcasts() {
     let (base, pool) = start_server().await;
     let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let channel_id = common::create_text_channel(&pool, &server_id, "test-channel").await;
 
@@ -123,7 +123,7 @@ async fn add_reaction_persists_and_broadcasts() {
 async fn remove_reaction_persists_and_broadcasts() {
     let (base, pool) = start_server().await;
     let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let channel_id = common::create_text_channel(&pool, &server_id, "test-channel").await;
 
@@ -162,7 +162,7 @@ async fn remove_reaction_persists_and_broadcasts() {
 async fn duplicate_reaction_ignored() {
     let (base, pool) = start_server().await;
     let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let channel_id = common::create_text_channel(&pool, &server_id, "test-channel").await;
 

@@ -26,7 +26,7 @@ async fn audio_stream_requires_a_session() {
 #[tokio::test]
 async fn audio_stream_accepts_a_session_token_in_the_query() {
     let (server, pool) = setup().await;
-    let (_user_id, token) = common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let (_user_id, token) = common::create_test_user(&pool, "alice").await;
 
     // Authenticated, so the request gets as far as video id validation.
     server

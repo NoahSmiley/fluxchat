@@ -1,15 +1,9 @@
 mod common;
 
-use axum::http::{HeaderName, HeaderValue, StatusCode};
+use axum::http::StatusCode;
 use axum_test::TestServer;
 use serde_json::json;
 
-fn auth_header(token: &str) -> (HeaderName, HeaderValue) {
-    (
-        HeaderName::from_static("authorization"),
-        format!("Bearer {}", token).parse().unwrap(),
-    )
-}
 
 async fn setup_with_server() -> (TestServer, sqlx::SqlitePool, String, String, String) {
     let pool = common::setup_test_db().await;
@@ -17,7 +11,7 @@ async fn setup_with_server() -> (TestServer, sqlx::SqlitePool, String, String, S
     let server = TestServer::new(app).unwrap();
 
     let (user_id, token) =
-        common::create_test_user(&pool, "owner@test.com", "owner", "pass123").await;
+        common::create_test_user(&pool, "owner").await;
 
     // Create a server + membership
     let server_id = uuid::Uuid::new_v4().to_string();
@@ -73,10 +67,9 @@ async fn list_channels_ordered_by_position() {
     .await
     .unwrap();
 
-    let (h, v) = auth_header(&token);
     let res = server
         .get(&format!("/api/servers/{}/channels", server_id))
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .await;
 
     res.assert_status_ok();
@@ -90,10 +83,9 @@ async fn list_channels_ordered_by_position() {
 async fn list_members_with_user_details() {
     let (server, _pool, _user_id, token, server_id) = setup_with_server().await;
 
-    let (h, v) = auth_header(&token);
     let res = server
         .get(&format!("/api/servers/{}/members", server_id))
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .await;
 
     res.assert_status_ok();
@@ -108,7 +100,7 @@ async fn leave_server_as_member() {
     let (server, pool, _user_id, _token, server_id) = setup_with_server().await;
 
     let (member_id, member_token) =
-        common::create_test_user(&pool, "member@test.com", "member", "pass123").await;
+        common::create_test_user(&pool, "member").await;
 
     let now = chrono::Utc::now().to_rfc3339();
     sqlx::query(
@@ -121,10 +113,9 @@ async fn leave_server_as_member() {
     .await
     .unwrap();
 
-    let (h, v) = auth_header(&member_token);
     let res = server
         .delete(&format!("/api/servers/{}/members/me", server_id))
-        .add_header(h, v)
+        .authorization_bearer(&member_token)
         .await;
 
     res.assert_status(StatusCode::NO_CONTENT);
@@ -134,10 +125,9 @@ async fn leave_server_as_member() {
 async fn leave_server_as_owner_blocked() {
     let (server, _pool, _user_id, token, server_id) = setup_with_server().await;
 
-    let (h, v) = auth_header(&token);
     let res = server
         .delete(&format!("/api/servers/{}/members/me", server_id))
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .await;
 
     res.assert_status(StatusCode::BAD_REQUEST);
@@ -148,7 +138,7 @@ async fn update_member_role() {
     let (server, pool, _owner_id, owner_token, server_id) = setup_with_server().await;
 
     let (member_id, _) =
-        common::create_test_user(&pool, "member@test.com", "member", "pass123").await;
+        common::create_test_user(&pool, "member").await;
 
     let now = chrono::Utc::now().to_rfc3339();
     sqlx::query(
@@ -162,10 +152,9 @@ async fn update_member_role() {
     .await
     .unwrap();
 
-    let (h, v) = auth_header(&owner_token);
     let res = server
         .patch(&format!("/api/members/{}/role", member_id))
-        .add_header(h, v)
+        .authorization_bearer(&owner_token)
         .json(&json!({ "role": "admin" }))
         .await;
 
@@ -187,10 +176,9 @@ async fn update_member_role() {
 async fn update_server_name() {
     let (server, _pool, _user_id, token, server_id) = setup_with_server().await;
 
-    let (h, v) = auth_header(&token);
     let res = server
         .patch(&format!("/api/servers/{}", server_id))
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .json(&json!({ "name": "Renamed Server" }))
         .await;
 

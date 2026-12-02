@@ -1,23 +1,11 @@
 mod common;
 
-use axum::http::{HeaderName, HeaderValue, StatusCode};
-use axum_test::TestServer;
+use common::setup;
+
+use axum::http::StatusCode;
 use common::ws_helpers::{drain_messages, send_json, start_server, ws_connect, WsStream};
 use serde_json::json;
 
-fn auth_header(token: &str) -> (HeaderName, HeaderValue) {
-    (
-        HeaderName::from_static("authorization"),
-        format!("Bearer {}", token).parse().unwrap(),
-    )
-}
-
-async fn setup() -> (TestServer, sqlx::SqlitePool) {
-    let pool = common::setup_test_db().await;
-    let app = common::create_test_app(pool.clone());
-    let server = TestServer::new(app).unwrap();
-    (server, pool)
-}
 
 // ── Room Update/Lock Tests (5) ──
 
@@ -26,18 +14,17 @@ async fn update_room_lock_as_creator() {
     let (server, pool) = setup().await;
 
     let (owner_id, _) =
-        common::create_test_user(&pool, "owner@test.com", "owner", "pass123").await;
+        common::create_test_user(&pool, "owner").await;
     let (creator_id, creator_token) =
-        common::create_test_user(&pool, "creator@test.com", "creator", "pass123").await;
+        common::create_test_user(&pool, "creator").await;
 
     let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
     common::add_member(&pool, &creator_id, &server_id, "member").await;
     let room_id = common::create_room(&pool, &server_id, "My Room", &creator_id).await;
 
-    let (h, v) = auth_header(&creator_token);
     let res = server
         .patch(&format!("/api/servers/{}/channels/{}", server_id, room_id))
-        .add_header(h, v)
+        .authorization_bearer(&creator_token)
         .json(&json!({ "isLocked": true }))
         .await;
 
@@ -51,21 +38,20 @@ async fn update_room_lock_as_admin() {
     let (server, pool) = setup().await;
 
     let (owner_id, _) =
-        common::create_test_user(&pool, "owner@test.com", "owner", "pass123").await;
+        common::create_test_user(&pool, "owner").await;
     let (creator_id, _) =
-        common::create_test_user(&pool, "creator@test.com", "creator", "pass123").await;
+        common::create_test_user(&pool, "creator").await;
     let (admin_id, admin_token) =
-        common::create_test_user(&pool, "admin@test.com", "admin", "pass123").await;
+        common::create_test_user(&pool, "admin").await;
 
     let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
     common::add_member(&pool, &creator_id, &server_id, "member").await;
     common::add_member(&pool, &admin_id, &server_id, "admin").await;
     let room_id = common::create_room(&pool, &server_id, "Their Room", &creator_id).await;
 
-    let (h, v) = auth_header(&admin_token);
     let res = server
         .patch(&format!("/api/servers/{}/channels/{}", server_id, room_id))
-        .add_header(h, v)
+        .authorization_bearer(&admin_token)
         .json(&json!({ "isLocked": true }))
         .await;
 
@@ -79,21 +65,20 @@ async fn update_room_lock_as_member_returns_403() {
     let (server, pool) = setup().await;
 
     let (owner_id, _) =
-        common::create_test_user(&pool, "owner@test.com", "owner", "pass123").await;
+        common::create_test_user(&pool, "owner").await;
     let (creator_id, _) =
-        common::create_test_user(&pool, "creator@test.com", "creator", "pass123").await;
+        common::create_test_user(&pool, "creator").await;
     let (member_id, member_token) =
-        common::create_test_user(&pool, "member@test.com", "member", "pass123").await;
+        common::create_test_user(&pool, "member").await;
 
     let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
     common::add_member(&pool, &creator_id, &server_id, "member").await;
     common::add_member(&pool, &member_id, &server_id, "member").await;
     let room_id = common::create_room(&pool, &server_id, "Their Room", &creator_id).await;
 
-    let (h, v) = auth_header(&member_token);
     let res = server
         .patch(&format!("/api/servers/{}/channels/{}", server_id, room_id))
-        .add_header(h, v)
+        .authorization_bearer(&member_token)
         .json(&json!({ "isLocked": true }))
         .await;
 
@@ -105,18 +90,17 @@ async fn update_room_rename_as_creator() {
     let (server, pool) = setup().await;
 
     let (owner_id, _) =
-        common::create_test_user(&pool, "owner@test.com", "owner", "pass123").await;
+        common::create_test_user(&pool, "owner").await;
     let (creator_id, creator_token) =
-        common::create_test_user(&pool, "creator@test.com", "creator", "pass123").await;
+        common::create_test_user(&pool, "creator").await;
 
     let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
     common::add_member(&pool, &creator_id, &server_id, "member").await;
     let room_id = common::create_room(&pool, &server_id, "old-name", &creator_id).await;
 
-    let (h, v) = auth_header(&creator_token);
     let res = server
         .patch(&format!("/api/servers/{}/channels/{}", server_id, room_id))
-        .add_header(h, v)
+        .authorization_bearer(&creator_token)
         .json(&json!({ "name": "new-name" }))
         .await;
 
@@ -130,21 +114,20 @@ async fn update_room_rename_as_member_returns_403() {
     let (server, pool) = setup().await;
 
     let (owner_id, _) =
-        common::create_test_user(&pool, "owner@test.com", "owner", "pass123").await;
+        common::create_test_user(&pool, "owner").await;
     let (creator_id, _) =
-        common::create_test_user(&pool, "creator@test.com", "creator", "pass123").await;
+        common::create_test_user(&pool, "creator").await;
     let (member_id, member_token) =
-        common::create_test_user(&pool, "member@test.com", "member", "pass123").await;
+        common::create_test_user(&pool, "member").await;
 
     let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
     common::add_member(&pool, &creator_id, &server_id, "member").await;
     common::add_member(&pool, &member_id, &server_id, "member").await;
     let room_id = common::create_room(&pool, &server_id, "their-room", &creator_id).await;
 
-    let (h, v) = auth_header(&member_token);
     let res = server
         .patch(&format!("/api/servers/{}/channels/{}", server_id, room_id))
-        .add_header(h, v)
+        .authorization_bearer(&member_token)
         .json(&json!({ "name": "hijacked" }))
         .await;
 
@@ -158,14 +141,13 @@ async fn delete_empty_room_as_creator() {
     let (server, pool) = setup().await;
 
     let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let room_id = common::create_room(&pool, &server_id, "Temp Room", &user_id).await;
 
-    let (h, v) = auth_header(&token);
     let res = server
         .delete(&format!("/api/servers/{}/channels/{}", server_id, room_id))
-        .add_header(h, v)
+        .authorization_bearer(&token)
         .await;
 
     res.assert_status(StatusCode::NO_CONTENT);
@@ -207,7 +189,7 @@ async fn room_participant_count(base: &str, token: &str, room_id: &str) -> usize
 async fn delete_occupied_room_clears_its_participants() {
     let (base, pool) = start_server().await;
     let (user_id, token) =
-        common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+        common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let room_id = common::create_room(&pool, &server_id, "Active Room", &user_id).await;
 
@@ -229,9 +211,9 @@ async fn delete_occupied_room_clears_its_participants() {
 async fn rejected_room_delete_leaves_participants_alone() {
     let (base, pool) = start_server().await;
     let (owner_id, owner_token) =
-        common::create_test_user(&pool, "owner@test.com", "owner", "pass123").await;
+        common::create_test_user(&pool, "owner").await;
     let (member_id, member_token) =
-        common::create_test_user(&pool, "member@test.com", "member", "pass123").await;
+        common::create_test_user(&pool, "member").await;
     let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
     common::add_member(&pool, &member_id, &server_id, "member").await;
     let room_id = common::create_room(&pool, &server_id, "Owner Room", &owner_id).await;
@@ -254,21 +236,20 @@ async fn delete_room_as_member_returns_403() {
     let (server, pool) = setup().await;
 
     let (owner_id, _) =
-        common::create_test_user(&pool, "owner@test.com", "owner", "pass123").await;
+        common::create_test_user(&pool, "owner").await;
     let (creator_id, _) =
-        common::create_test_user(&pool, "creator@test.com", "creator", "pass123").await;
+        common::create_test_user(&pool, "creator").await;
     let (member_id, member_token) =
-        common::create_test_user(&pool, "member@test.com", "member", "pass123").await;
+        common::create_test_user(&pool, "member").await;
 
     let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
     common::add_member(&pool, &creator_id, &server_id, "member").await;
     common::add_member(&pool, &member_id, &server_id, "member").await;
     let room_id = common::create_room(&pool, &server_id, "Not Yours", &creator_id).await;
 
-    let (h, v) = auth_header(&member_token);
     let res = server
         .delete(&format!("/api/servers/{}/channels/{}", server_id, room_id))
-        .add_header(h, v)
+        .authorization_bearer(&member_token)
         .await;
 
     res.assert_status(StatusCode::FORBIDDEN);
