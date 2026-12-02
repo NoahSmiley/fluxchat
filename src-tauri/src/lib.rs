@@ -11,8 +11,6 @@ mod oauth;
 mod popout;
 mod updater;
 
-use tauri::Manager;
-
 pub fn run() -> tauri::Result<()> {
     let context = tauri::generate_context!();
 
@@ -22,7 +20,7 @@ pub fn run() -> tauri::Result<()> {
         context.config().product_name.as_deref().unwrap_or("Flux"),
     );
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
@@ -38,12 +36,18 @@ pub fn run() -> tauri::Result<()> {
             global_keys::start_global_key_listen,
             #[cfg(windows)]
             global_keys::stop_global_key_listen,
-        ])
-        .setup(|app| {
-            if let Some(window) = app.get_webview_window("main") {
-                window.open_devtools();
-            }
-            Ok(())
-        })
-        .run(context)
+        ]);
+
+    // Release builds keep the inspector one shortcut away through the `devtools` feature;
+    // only development builds open it on launch.
+    #[cfg(debug_assertions)]
+    let builder = builder.setup(|app| {
+        use tauri::Manager;
+        if let Some(window) = app.get_webview_window("main") {
+            window.open_devtools();
+        }
+        Ok(())
+    });
+
+    builder.run(context)
 }
