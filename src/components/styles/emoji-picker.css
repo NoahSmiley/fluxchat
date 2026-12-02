@@ -65,6 +65,3 @@
 .emoji-cell:hover { background: var(--bg-tertiary); }
 .emoji-cell img.emoji, .emoji-cell img.custom-emoji { height: 20px; width: 20px; vertical-align: middle; }
 
-.emoji-fav-btn { position: absolute; top: 1px; right: 1px; display: none; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 3px; background: var(--bg-primary); color: var(--text-muted); cursor: pointer; z-index: 1; }
-.emoji-cell:hover .emoji-fav-btn { display: flex; }
-.emoji-fav-btn.favorited { display: flex; color: #e05252; }

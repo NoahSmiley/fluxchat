@@ -1,11 +1,5 @@
 /* ── Channel Settings Modal ── */
 .channel-settings-modal .modal { width: 480px; }
-.channel-settings-section { margin-bottom: 16px; }
-.channel-settings-section h4 { font-size: 12px; font-weight: 700; text-transform: uppercase; color: var(--text-secondary); margin-bottom: 8px; }
-.channel-settings-row { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
-.channel-settings-row label { font-size: 13px; color: var(--text-primary); }
-.channel-settings-row .settings-slider { width: 100%; }
-.channel-settings-value { font-size: 12px; color: var(--text-secondary); }
 
 .modal-actions .btn-danger { background: var(--danger); color: white; border: none; border-radius: var(--radius); padding: 8px 16px; font-size: 13px; cursor: pointer; margin-right: auto; }
 .modal-actions .btn-danger:hover { opacity: 0.9; }

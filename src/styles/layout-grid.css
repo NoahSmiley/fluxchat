@@ -31,9 +31,6 @@
 }
 .auth-btn-cancel:hover { background: var(--bg-tertiary); color: var(--text-primary); }
 
-.auth-footer { margin-top: 20px; text-align: center; color: var(--text-secondary); font-size: 14px; }
-.auth-footer a { color: var(--accent); text-decoration: none; }
-
 /* ── Form Fields ── */
 .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
 .field span { font-size: 12px; font-weight: 600; text-transform: uppercase; color: var(--text-secondary); }
@@ -64,9 +61,5 @@ input:focus { border-color: var(--accent); }
 .sidebar-resizable { position: relative; display: flex; overflow: hidden; height: 100%; }
 .sidebar-resizable > :first-child { flex: 1; min-width: 0; width: 100%; }
 
-.member-list-resizable { position: relative; display: flex; overflow: hidden; }
-.member-list-resizable > .member-list { flex: 1; min-width: 0; width: 100%; }
-
 .resize-handle { position: absolute; top: 0; right: 0; width: 4px; height: 100%; cursor: col-resize; z-index: 1100; background: transparent; transition: background 0.15s; }
-.member-list-resizable > .resize-handle { right: auto; left: 0; }
 .resize-handle:hover { background: var(--accent); }

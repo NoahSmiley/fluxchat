@@ -168,7 +168,6 @@
   background: rgba(237, 66, 69, 0.1);
 }
 
-
 /* ── Update Toast ── */
 .update-toast {
   position: fixed;
@@ -227,11 +226,6 @@
 .update-toast-btn.primary {
   background: var(--accent);
   color: #000;
-}
-
-.update-toast-btn.secondary {
-  background: transparent;
-  color: var(--text-secondary);
 }
 
 .update-toast-dismiss {

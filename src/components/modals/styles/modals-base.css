@@ -19,8 +19,6 @@
 .profile-avatar-fallback { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 28px; font-weight: 600; color: #fff; }
 .profile-avatar-actions { display: flex; flex-direction: column; gap: 6px; }
 
-.profile-field-display { display: flex; align-items: center; gap: 8px; }
-.profile-field-display span { font-size: 14px; color: var(--text-primary); }
 .profile-field-edit { display: flex; align-items: center; gap: 6px; }
 .profile-field-edit input { flex: 1; padding: 6px 10px; font-size: 14px; }
 .profile-error { color: var(--danger); font-size: 12px; margin-bottom: 12px; }
