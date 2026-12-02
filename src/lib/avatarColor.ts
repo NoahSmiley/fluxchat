@@ -75,12 +75,16 @@ const BANNER_IMAGES: Record<string, string> = {
   wyrm_manuscript: "/banners/wyrm_manuscript.jpg",
 };
 
+/** Headers uploaded in Settings are stored as base64 image data URLs. Anything else is untrusted CSS. */
+const UPLOADED_BANNER = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+=*$/;
+
 /** The CSS background for a user's banner, or undefined when they have none. */
 export function bannerBackground(
   bannerCss: string | null | undefined,
   bannerPatternSeed: number | null | undefined,
 ): string | undefined {
   if (!bannerCss) return undefined;
+  if (UPLOADED_BANNER.test(bannerCss)) return `url("${bannerCss}") center/cover no-repeat`;
   if (bannerCss === "doppler" || bannerCss === "gamma_doppler") {
     return bannerPatternSeed != null
       ? seedToPattern(bannerPatternSeed, bannerCss).background
