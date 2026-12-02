@@ -1,75 +1,32 @@
 # TODO
 
+## Known issues
 
-## MINOR
+- Voice and screen share are not end-to-end encrypted: no code path creates the community group key
+  any more, and the client never calls `room.setE2EEEnabled(true)`. See docs/ARCHITECTURE.md.
+- Release builds reach the server over plain `http://` and `ws://`; it needs TLS.
+- DM keys are per install and the server keeps one public key per user, so a new device or cleared
+  storage makes DM history unreadable for both sides. Needs per-device keys or key backup.
+- Anyone with an Athion account can sign in and join; there is no invite or allow-list since the
+  whitelist routes were removed.
+- The iOS app still signs in with the removed email/password endpoints instead of SSO.
 
-entrance and exit sounds
+## Features
 
-check to see how often app polls for new users to display + status changes, make sure its okay
-
-a page for users to view the devices theyve logged into the app with
-- something like what you see on github: settings > sessions
-- this would potentially be part of a better solution than localStorage for storing things like soundboard volume which may be different not just per user but per device
-
-text channels and messages should be able to be copied then pasted in a message and show up as tags that when clicked bring the user to that channel or message
-
-
-## MAJOR
-
-maybe add another section to music (in voice channel) that can play uploaded mp3s
-
-~~break up huge files like global.css~~ DONE — global.css split into 13 co-located style files, all component files under 300 lines
-
-
-nickname system - users can have an alias that is their display name in the group chat. users can edit each others nickname.
-
-add DM calls
-- maybe group DMs text and voice separate from main group. these would be treated as temporary rooms. all e2ee.
-
-when connected to voice on one device, connecting to voice on another device with the same account should disconnect the original voice connection. ensure only one active voice connection per user
-
-more customizable profiles
-- date registered
-- connections (socials, platforms)
-- bio
-
-add message replies
-
-system for large files
-- maybe have temporary file sharing for big files with expiration?
-- maybe have noah approve big files?
-
-server events
-- polls
-- drinking games
-- movie nights
-- etc
-
-text channel (minor) events
-- small polls
-- temporary shared files
-
-add pins for text channels and DMs
-
-add reactions menu for viewing and, if admin, editing reactions
-
-fix notification settings on channels (nested stuff)
-
-
-## CONTEXT MENUS (RIGHT CLICKING THINGS)
-
-### text channels
-
-- copy link to channel (can be pasted to link user to channel)
-
-### messages
-- view reactions
-- reply
-- copy link to message
-- probably more for other file types and stuff
-
-### user (avatar or username)
-- profile
-- call
-- change nickname
-- ban (if admin and selected is not admin)
+- Sessions page listing the devices an account is signed in on, with sign-out per device. Per-device
+  settings such as soundboard volume could live there instead of in localStorage.
+- One voice connection per account: joining a room from a second device disconnects the first.
+- Message replies, and pins for text channels and DMs.
+- Links to channels and messages: copy one from the context menu, and pasted links render as tags
+  that jump to the target.
+- Nicknames per community, which members can set for each other.
+- Richer profiles: join date, connected accounts, bio.
+- Context menus: on users (profile, call, nickname, and ban for admins) and on messages (reactions,
+  reply, copy link).
+- Admins can remove reactions.
+- DM calls, possibly group DMs as temporary end-to-end encrypted rooms.
+- Large files: expiring shares or owner approval above a size limit.
+- Uploaded audio files as a source in listening sessions, next to Spotify and YouTube.
+- Community events (polls, movie nights, drinking games) and small in-channel polls.
+- Recheck notification settings for channels nested in categories, which were reported as not
+  inheriting correctly.
