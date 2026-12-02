@@ -1,50 +1,36 @@
-# Stage 1: Build
-FROM rust:1.93-bookworm AS builder
+# Builds the Flux server image. The desktop app and web client are not part of it.
 
+FROM rust:1.93-bookworm AS builder
 WORKDIR /build
 
-# Copy workspace manifests and lock file
+# Build the dependencies against stub sources first, so the layer is reused until the manifests
+# change. src-tauri is a workspace member, so it needs a stub manifest for the workspace to load.
 COPY Cargo.toml Cargo.lock ./
-COPY crates/shared/Cargo.toml crates/shared/Cargo.toml
-COPY crates/server/Cargo.toml crates/server/Cargo.toml
+COPY crates/shared/Cargo.toml crates/shared/
+COPY crates/server/Cargo.toml crates/server/
+RUN mkdir -p src-tauri/src crates/shared/src crates/server/src \
+    && printf '[package]\nname = "flux-tauri"\nversion = "0.1.0"\nedition = "2021"\n' > src-tauri/Cargo.toml \
+    && echo 'fn main() {}' > src-tauri/src/main.rs \
+    && touch crates/shared/src/lib.rs \
+    && echo 'fn main() {}' > crates/server/src/main.rs \
+    && (cargo build --release -p flux-server || true)
 
-# Create dummy src-tauri manifest so workspace resolves
-# (src-tauri is a workspace member but we don't build it)
-RUN mkdir -p src-tauri/src && \
-    echo '[package]\nname = "flux-tauri"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]' > src-tauri/Cargo.toml && \
-    echo 'fn main() {}' > src-tauri/src/main.rs
+COPY crates/ crates/
+# The copied sources can be older than the stub build's outputs; make sure cargo rebuilds them.
+RUN touch crates/shared/src/lib.rs crates/server/src/main.rs \
+    && cargo build --release -p flux-server
 
-# Create dummy sources for dependency caching
-RUN mkdir -p crates/shared/src crates/server/src && \
-    echo '' > crates/shared/src/lib.rs && \
-    echo 'fn main() {}' > crates/server/src/main.rs
-
-# Build dependencies only (cached layer)
-RUN cargo build --release -p flux-server 2>/dev/null || true
-
-# Copy real source code
-COPY crates/shared/ crates/shared/
-COPY crates/server/ crates/server/
-
-# Touch source files to invalidate cache
-RUN touch crates/shared/src/lib.rs crates/server/src/main.rs
-
-# Build the real binary
-RUN cargo build --release -p flux-server
-
-# Stage 2: Runtime
 FROM debian:bookworm-slim
 
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends ca-certificates python3 curl && \
-    curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp && \
-    chmod a+rx /usr/local/bin/yt-dlp && \
-    rm -rf /var/lib/apt/lists/*
+# yt-dlp (a Python zipapp) resolves YouTube audio streams for listening sessions.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl python3 \
+    && curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp \
+    && chmod a+rx /usr/local/bin/yt-dlp \
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-
 COPY --from=builder /build/target/release/flux-server .
 
 EXPOSE 3001
-
 CMD ["./flux-server"]
