@@ -1,6 +1,6 @@
 mod common;
 
-use axum::http::{HeaderName, HeaderValue, StatusCode};
+use axum::http::{HeaderName, HeaderValue};
 use axum_test::TestServer;
 use serde_json::json;
 

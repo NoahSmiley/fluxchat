@@ -1,4 +1,4 @@
-use flux_server::ws::events::{ActivityInfo, ServerEvent};
+use flux_server::ws::events::ServerEvent;
 use flux_server::ws::gateway::GatewayState;
 use tokio::sync::mpsc;
 
