@@ -6,7 +6,8 @@ use axum::{
 };
 use std::sync::Arc;
 
-use crate::models::{AuthUser, UpdateUserRequest};
+use crate::auth::AuthUser;
+use crate::models::UpdateUserRequest;
 use crate::AppState;
 
 /// Resolve intro/exit sound attachment IDs to URLs for a user.

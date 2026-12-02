@@ -11,7 +11,8 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-use crate::models::{Attachment, AuthUser, Message, Reaction};
+use crate::auth::AuthUser;
+use crate::models::{Attachment, Message, Reaction};
 use crate::AppState;
 
 #[derive(Debug, Serialize)]

@@ -16,7 +16,7 @@ async fn setup() -> (TestServer, sqlx::SqlitePool) {
     let pool = common::setup_test_db().await;
     let app = common::create_test_app(pool.clone());
     let server = TestServer::new(app).unwrap();
-    std::fs::create_dir_all("/tmp/flux-test-uploads").ok();
+    std::fs::create_dir_all(common::UPLOAD_DIR).ok();
     (server, pool)
 }
 

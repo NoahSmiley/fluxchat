@@ -7,7 +7,8 @@ use axum::{
 use serde::Deserialize;
 use std::sync::Arc;
 
-use crate::models::{AuthUser, LinkPreview};
+use crate::auth::AuthUser;
+use crate::models::LinkPreview;
 use crate::AppState;
 
 #[derive(Deserialize)]

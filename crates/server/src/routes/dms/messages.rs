@@ -6,7 +6,8 @@ use axum::{
 };
 use std::sync::Arc;
 
-use crate::models::{AuthUser, DmMessage, PaginatedResponse};
+use crate::auth::AuthUser;
+use crate::models::{DmMessage, PaginatedResponse};
 use crate::AppState;
 
 use super::{DmMessageQuery, UserSearchQuery};

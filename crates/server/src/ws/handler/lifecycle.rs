@@ -1,5 +1,5 @@
 use crate::AppState;
-use crate::models::AuthUser;
+use crate::auth::AuthUser;
 use crate::ws::events::ServerEvent;
 use crate::ws::gateway::ClientId;
 

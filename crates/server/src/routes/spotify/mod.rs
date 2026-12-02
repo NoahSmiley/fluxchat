@@ -14,7 +14,8 @@ use axum::{
 use serde::Deserialize;
 use std::sync::Arc;
 
-use crate::models::{AuthUser, SpotifyAccountInfo};
+use crate::auth::AuthUser;
+use crate::models::SpotifyAccountInfo;
 use crate::AppState;
 
 pub(crate) use token::get_valid_token;

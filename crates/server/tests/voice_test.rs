@@ -107,8 +107,7 @@ async fn voice_token_livekit_not_configured() {
 
 #[tokio::test]
 async fn voice_token_with_livekit_configured() {
-    use flux_server::{config::Config, routes, ws, AppState};
-    use std::sync::Arc;
+    use flux_server::{config::Config, routes};
 
     let pool = common::setup_test_db().await;
 
@@ -118,29 +117,12 @@ async fn voice_token_with_livekit_configured() {
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let voice_channel_id = common::create_voice_channel(&pool, &server_id, "Voice").await;
 
-    // Create a custom app with LiveKit configured
-    let state = Arc::new(AppState {
-        db: pool.clone(),
-        config: Config {
-            host: "127.0.0.1".into(),
-            port: 0,
-            database_path: ":memory:".into(),
-            auth_secret: "test-secret".into(),
-            livekit_api_key: "devkey".into(),
-            livekit_api_secret: "secret-that-is-at-least-256-bits-long-for-hmac".into(),
-            livekit_url: "ws://localhost:7880".into(),
-            livekit_cloud_api_key: None,
-            livekit_cloud_api_secret: None,
-            livekit_cloud_url: None,
-            upload_dir: "/tmp/flux-test-uploads".into(),
-            max_upload_bytes: 10_485_760,
-            room_cleanup_delay_secs: 2,
-            athion_url: "http://localhost:0".into(),
-        },
-        gateway: Arc::new(ws::gateway::GatewayState::new()),
-        spotify_auth_pending: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        youtube_url_cache: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-    });
+    let config = Config {
+        livekit_api_key: "devkey".into(),
+        livekit_api_secret: "secret-that-is-at-least-256-bits-long-for-hmac".into(),
+        ..common::test_config()
+    };
+    let state = common::test_state(pool.clone(), config);
     let server = TestServer::new(routes::build_router(state)).unwrap();
 
     let (h, v) = auth_header(&token);

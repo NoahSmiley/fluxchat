@@ -7,7 +7,8 @@ use axum::{
 use serde::Deserialize;
 use std::sync::Arc;
 
-use crate::models::{AuthUser, Message};
+use crate::auth::AuthUser;
+use crate::models::Message;
 use crate::AppState;
 
 use super::{attach_to_messages, fetch_attachment_map};

@@ -7,7 +7,8 @@ use axum::{
 use serde::Deserialize;
 use std::sync::Arc;
 
-use crate::models::{AuthUser, SpotifyCallbackRequest};
+use crate::auth::AuthUser;
+use crate::models::SpotifyCallbackRequest;
 use crate::AppState;
 
 use super::token::{SpotifyProfile, SpotifyTokenResponse, SPOTIFY_TOKEN_URL};

@@ -6,7 +6,8 @@ use axum::{
 };
 use std::sync::Arc;
 
-use crate::models::{AuthUser, Channel, ReorderChannelsRequest, UpdateChannelRequest};
+use crate::auth::AuthUser;
+use crate::models::{Channel, ReorderChannelsRequest, UpdateChannelRequest};
 use crate::AppState;
 
 /// PATCH /api/servers/:serverId/channels/:channelId

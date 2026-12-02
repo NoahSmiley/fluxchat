@@ -7,7 +7,8 @@ use axum::{
 use serde::Deserialize;
 use std::sync::Arc;
 
-use crate::models::{AddToQueueRequest, AuthUser, ListeningSession, QueueItem};
+use crate::auth::AuthUser;
+use crate::models::{AddToQueueRequest, ListeningSession, QueueItem};
 use crate::ws::events::ServerEvent;
 use crate::AppState;
 

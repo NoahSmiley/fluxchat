@@ -6,7 +6,7 @@ use axum::{
 };
 use std::sync::Arc;
 
-use crate::models::AuthUser;
+use crate::auth::AuthUser;
 use crate::AppState;
 
 use super::FavoriteStandardRequest;

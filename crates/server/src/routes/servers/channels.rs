@@ -6,7 +6,8 @@ use axum::{
 };
 use std::sync::Arc;
 
-use crate::models::{AuthUser, Channel, CreateChannelRequest};
+use crate::auth::AuthUser;
+use crate::models::{Channel, CreateChannelRequest};
 use crate::AppState;
 
 /// GET /api/servers/:serverId/channels

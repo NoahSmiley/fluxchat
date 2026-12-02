@@ -6,7 +6,8 @@ use axum::{
 };
 use std::sync::Arc;
 
-use crate::models::{AuthUser, MemberWithUser, UpdateMemberRoleRequest};
+use crate::auth::AuthUser;
+use crate::models::{MemberWithUser, UpdateMemberRoleRequest};
 use crate::AppState;
 
 /// GET /api/servers/:serverId/members

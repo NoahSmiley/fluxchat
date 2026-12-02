@@ -16,7 +16,7 @@ async fn setup() -> (TestServer, sqlx::SqlitePool) {
     let pool = common::setup_test_db().await;
     let app = common::create_test_app(pool.clone());
     let server = TestServer::new(app).unwrap();
-    std::fs::create_dir_all("/tmp/flux-test-uploads").ok();
+    std::fs::create_dir_all(common::UPLOAD_DIR).ok();
     (server, pool)
 }
 
@@ -72,38 +72,16 @@ async fn upload_file_no_file_returns_400() {
 
 #[tokio::test]
 async fn upload_file_too_large() {
-    use flux_server::{config::Config, routes, ws, AppState};
-    use std::sync::Arc;
+    use flux_server::{config::Config, routes};
 
     let pool = common::setup_test_db().await;
-    std::fs::create_dir_all("/tmp/flux-test-uploads").ok();
+    std::fs::create_dir_all(common::UPLOAD_DIR).ok();
 
     let (_user_id, token) =
         common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
 
-    // Create a custom app with a very small max upload size
-    let state = Arc::new(AppState {
-        db: pool.clone(),
-        config: Config {
-            host: "127.0.0.1".into(),
-            port: 0,
-            database_path: ":memory:".into(),
-            auth_secret: "test-secret".into(),
-            livekit_api_key: "".into(),
-            livekit_api_secret: "".into(),
-            livekit_url: "ws://localhost:7880".into(),
-            livekit_cloud_api_key: None,
-            livekit_cloud_api_secret: None,
-            livekit_cloud_url: None,
-            upload_dir: "/tmp/flux-test-uploads".into(),
-            max_upload_bytes: 100, // Very small limit
-            room_cleanup_delay_secs: 2,
-            athion_url: "http://localhost:0".into(),
-        },
-        gateway: Arc::new(ws::gateway::GatewayState::new()),
-        spotify_auth_pending: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        youtube_url_cache: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-    });
+    let config = Config { max_upload_bytes: 100, ..common::test_config() };
+    let state = common::test_state(pool.clone(), config);
     let server = TestServer::new(routes::build_router(state)).unwrap();
 
     // Create 200-byte payload (exceeds 100-byte limit)

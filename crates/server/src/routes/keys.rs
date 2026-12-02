@@ -6,7 +6,8 @@ use axum::{
 };
 use std::sync::Arc;
 
-use crate::models::{AuthUser, SetPublicKeyRequest, StoreServerKeyRequest};
+use crate::auth::AuthUser;
+use crate::models::{SetPublicKeyRequest, StoreServerKeyRequest};
 use crate::AppState;
 
 /// PUT /api/users/me/public-key

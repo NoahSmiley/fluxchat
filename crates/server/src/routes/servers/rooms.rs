@@ -6,7 +6,8 @@ use axum::{
 };
 use std::sync::Arc;
 
-use crate::models::{AcceptKnockRequest, AuthUser, Channel, InviteToRoomRequest, MoveUserRequest};
+use crate::auth::AuthUser;
+use crate::models::{AcceptKnockRequest, Channel, InviteToRoomRequest, MoveUserRequest};
 use crate::AppState;
 
 /// POST /api/servers/:serverId/rooms/:channelId/accept-knock

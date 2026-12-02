@@ -11,7 +11,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-use crate::models::AuthUser;
+use crate::auth::AuthUser;
 use crate::AppState;
 
 // ── Request / response types ──────────────────────────────────────────────

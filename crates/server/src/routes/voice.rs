@@ -6,7 +6,8 @@ use axum::{
 };
 use std::sync::Arc;
 
-use crate::models::{AuthUser, VoiceTokenRequest};
+use crate::auth::AuthUser;
+use crate::models::VoiceTokenRequest;
 use crate::AppState;
 
 /// POST /api/voice/token

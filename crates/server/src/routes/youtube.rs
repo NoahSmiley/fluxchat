@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::models::AuthUser;
+use crate::auth::AuthUser;
 use crate::AppState;
 
 const CACHE_TTL_SECS: u64 = 30 * 60; // 30 minutes
@@ -33,6 +33,16 @@ fn yt_dlp_path() -> std::path::PathBuf {
         }
     }
     std::path::PathBuf::from("yt-dlp")
+}
+
+/// Logs which yt-dlp the YouTube routes will use, or warns that they will fail.
+pub async fn log_yt_dlp_version() {
+    match tokio::process::Command::new(yt_dlp_path()).arg("--version").output().await {
+        Ok(output) if output.status.success() => {
+            tracing::info!("yt-dlp found: {}", String::from_utf8_lossy(&output.stdout).trim());
+        }
+        _ => tracing::warn!("yt-dlp not found; YouTube audio features will be unavailable"),
+    }
 }
 
 #[derive(Deserialize)]

@@ -12,7 +12,8 @@ use axum::{
 use std::sync::Arc;
 use tokio_util::io::ReaderStream;
 
-use crate::models::{Attachment, AuthUser};
+use crate::auth::AuthUser;
+use crate::models::Attachment;
 use crate::AppState;
 
 /// POST /api/upload

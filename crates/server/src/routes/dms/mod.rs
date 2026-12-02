@@ -11,7 +11,8 @@ use axum::{
 use serde::Deserialize;
 use std::sync::Arc;
 
-use crate::models::{AuthUser, CreateDmRequest, DmChannelResponse, DmOtherUser};
+use crate::auth::AuthUser;
+use crate::models::{CreateDmRequest, DmChannelResponse, DmOtherUser};
 use crate::AppState;
 
 #[derive(Deserialize)]

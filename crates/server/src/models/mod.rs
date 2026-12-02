@@ -16,12 +16,6 @@ pub struct PaginatedResponse<T: Serialize> {
     pub has_more: bool,
 }
 
-#[derive(Debug, Clone)]
-pub struct AuthUser {
-    pub id: String,
-    pub username: String,
-}
-
 // Spotify
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

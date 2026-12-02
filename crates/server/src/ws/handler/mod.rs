@@ -5,85 +5,46 @@ mod misc;
 mod voice;
 
 use axum::{
-    extract::{State, WebSocketUpgrade, ws::{Message, WebSocket}},
+    extract::{
+        ws::{Message, WebSocket},
+        Query, State, WebSocketUpgrade,
+    },
+    http::HeaderMap,
     response::IntoResponse,
 };
 use futures::{SinkExt, StreamExt};
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
+use crate::auth::{self, AuthUser};
 use crate::AppState;
-use crate::models::AuthUser;
 use crate::ws::events::{ClientEvent, ServerEvent};
 use crate::ws::gateway::ClientId;
 
-/// WebSocket upgrade handler
+#[derive(serde::Deserialize)]
+pub struct GatewayQuery {
+    token: Option<String>,
+}
+
+/// GET /gateway. Browsers cannot set headers on WebSocket requests, so the
+/// session token may also come from the `token` query parameter. Unauthenticated
+/// sockets are accepted and immediately closed.
 pub async fn ws_handler(
     ws: WebSocketUpgrade,
     State(state): State<Arc<AppState>>,
-    query: axum::extract::Query<std::collections::HashMap<String, String>>,
-    headers: axum::http::HeaderMap,
+    Query(query): Query<GatewayQuery>,
+    headers: HeaderMap,
 ) -> impl IntoResponse {
-    let auth_user = extract_session(&state, &headers, &query).await;
-    ws.on_upgrade(move |socket| handle_socket(socket, state, auth_user))
-}
-
-async fn extract_session(
-    state: &AppState,
-    headers: &axum::http::HeaderMap,
-    query: &std::collections::HashMap<String, String>,
-) -> Option<AuthUser> {
-    let token_from_query = query.get("token").map(|t| t.as_str());
-
-    let auth_header = headers.get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .map(|t| t.to_string());
-
-    let token_from_cookie = headers.get("cookie")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .split(';')
-        .filter_map(|c| {
-            let c = c.trim();
-            if c.starts_with("better-auth.session_token=") {
-                Some(c.trim_start_matches("better-auth.session_token=").to_string())
-            } else {
-                None
-            }
-        })
-        .next();
-
-    let token = token_from_query
-        .map(|t| t.to_string())
-        .or(auth_header)
-        .or(token_from_cookie)?;
-
-    if token.is_empty() {
-        return None;
-    }
-    let token = token.as_str();
-
-    let row = sqlx::query_as::<_, (String, String, String)>(
-        r#"SELECT u.id, u.username, s.expiresAt
-           FROM "session" s
-           JOIN "user" u ON u.id = s.userId
-           WHERE s.token = ?"#,
-    )
-    .bind(token)
-    .fetch_optional(&state.db)
-    .await
-    .ok()??;
-
-    let now = chrono::Utc::now().to_rfc3339();
-    if row.2 < now {
-        return None;
-    }
-
-    Some(AuthUser {
-        id: row.0,
-        username: row.1,
-    })
+    let token = query
+        .token
+        .as_deref()
+        .or_else(|| auth::session_token(&headers))
+        .filter(|t| !t.is_empty());
+    let user = match token {
+        Some(token) => auth::authenticate(&state.db, token).await.ok(),
+        None => None,
+    };
+    ws.on_upgrade(move |socket| handle_socket(socket, state, user))
 }
 
 async fn handle_socket(socket: WebSocket, state: Arc<AppState>, auth_user: Option<AuthUser>) {

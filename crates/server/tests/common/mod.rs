@@ -3,125 +3,41 @@
 pub mod ws_helpers;
 
 use axum::Router;
-use flux_server::{config::Config, routes, ws, AppState};
+use flux_server::{config::Config, db, routes, AppState};
 use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
 use std::sync::Arc;
 
-/// Create an in-memory SQLite pool with schema applied.
+pub const UPLOAD_DIR: &str = "/tmp/flux-test-uploads";
+
+/// An in-memory database with the server's schema. One connection, because
+/// every connection to `sqlite::memory:` opens a separate database.
 pub async fn setup_test_db() -> SqlitePool {
     let pool = SqlitePoolOptions::new()
         .max_connections(1)
         .connect("sqlite::memory:")
         .await
-        .expect("Failed to create in-memory SQLite pool");
-
-    // Enable foreign keys
-    sqlx::query("PRAGMA foreign_keys = ON")
-        .execute(&pool)
-        .await
-        .unwrap();
-
-    // Run schema
-    let schema = include_str!("../../src/db/schema.sql");
-    for statement in schema.split(';') {
-        let trimmed = statement.trim();
-        if !trimmed.is_empty() {
-            sqlx::query(trimmed).execute(&pool).await.unwrap();
-        }
-    }
-
-    // Run essential migrations (columns added by db::init_pool)
-    let migrations = [
-        r#"ALTER TABLE "user" ADD COLUMN public_key TEXT"#,
-        r#"ALTER TABLE "user" ADD COLUMN ring_style TEXT NOT NULL DEFAULT 'default'"#,
-        r#"ALTER TABLE "user" ADD COLUMN ring_spin INTEGER NOT NULL DEFAULT 0"#,
-        r#"ALTER TABLE "user" ADD COLUMN ring_pattern_seed INTEGER"#,
-        r#"ALTER TABLE "user" ADD COLUMN banner_css TEXT"#,
-        r#"ALTER TABLE "user" ADD COLUMN banner_pattern_seed INTEGER"#,
-        r#"ALTER TABLE "user" ADD COLUMN steam_id TEXT"#,
-        r#"ALTER TABLE "user" ADD COLUMN status TEXT NOT NULL DEFAULT 'online'"#,
-        r#"ALTER TABLE "inventory" ADD COLUMN pattern_seed INTEGER"#,
-        r#"ALTER TABLE "channels" ADD COLUMN is_room INTEGER NOT NULL DEFAULT 0"#,
-        r#"ALTER TABLE "channels" ADD COLUMN creator_id TEXT"#,
-        r#"ALTER TABLE "channels" ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0"#,
-    ];
-
-    for migration in &migrations {
-        sqlx::query(migration).execute(&pool).await.ok();
-    }
-
-    // Create listening_sessions and session_queue tables (from db/mod.rs migrations)
-    sqlx::query(
-        r#"CREATE TABLE IF NOT EXISTS "listening_sessions" (
-            id TEXT PRIMARY KEY,
-            voice_channel_id TEXT NOT NULL,
-            host_user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
-            current_track_uri TEXT,
-            current_track_position_ms INTEGER DEFAULT 0,
-            is_playing INTEGER DEFAULT 0,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        )"#,
-    )
-    .execute(&pool)
-    .await
-    .ok();
-
-    sqlx::query(
-        r#"CREATE TABLE IF NOT EXISTS "session_queue" (
-            id TEXT PRIMARY KEY,
-            session_id TEXT NOT NULL REFERENCES "listening_sessions"(id) ON DELETE CASCADE,
-            track_uri TEXT NOT NULL,
-            track_name TEXT NOT NULL,
-            track_artist TEXT NOT NULL,
-            track_album TEXT,
-            track_image_url TEXT,
-            track_duration_ms INTEGER NOT NULL,
-            added_by_user_id TEXT NOT NULL,
-            position INTEGER NOT NULL,
-            created_at TEXT NOT NULL,
-            source TEXT NOT NULL DEFAULT 'spotify'
-        )"#,
-    )
-    .execute(&pool)
-    .await
-    .ok();
-
-    // Create unique index for account upsert
-    sqlx::query(r#"CREATE UNIQUE INDEX IF NOT EXISTS idx_account_user_provider ON "account"(userId, providerId)"#)
-        .execute(&pool)
-        .await
-        .ok();
-
+        .expect("in-memory database");
+    db::migrate(&pool).await.expect("schema migration");
     pool
 }
 
-/// Build a test Axum app with the given pool.
-pub fn create_test_app(pool: SqlitePool) -> Router {
-    let state = Arc::new(AppState {
-        db: pool,
-        config: Config {
-            host: "127.0.0.1".into(),
-            port: 0,
-            database_path: ":memory:".into(),
-            auth_secret: "test-secret".into(),
-            livekit_api_key: "".into(),
-            livekit_api_secret: "".into(),
-            livekit_url: "ws://localhost:7880".into(),
-            livekit_cloud_api_key: None,
-            livekit_cloud_api_secret: None,
-            livekit_cloud_url: None,
-            upload_dir: "/tmp/flux-test-uploads".into(),
-            max_upload_bytes: 10_485_760,
-            room_cleanup_delay_secs: 2,
-            athion_url: "http://localhost:0".into(),
-        },
-        gateway: Arc::new(ws::gateway::GatewayState::new()),
-        spotify_auth_pending: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        youtube_url_cache: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-    });
+pub fn test_config() -> Config {
+    Config {
+        auth_secret: "test-secret".into(),
+        upload_dir: UPLOAD_DIR.into(),
+        max_upload_bytes: 10 * 1024 * 1024,
+        room_cleanup_delay_secs: 2,
+        athion_url: "http://localhost:0".into(),
+        ..Config::default()
+    }
+}
 
-    routes::build_router(state)
+pub fn test_state(pool: SqlitePool, config: Config) -> Arc<AppState> {
+    Arc::new(AppState::new(pool, config).expect("app state"))
+}
+
+pub fn create_test_app(pool: SqlitePool) -> Router {
+    routes::build_router(test_state(pool, test_config()))
 }
 
 /// Create a test user directly in the database. Returns (user_id, session_token).
