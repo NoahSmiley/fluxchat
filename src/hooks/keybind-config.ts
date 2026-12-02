@@ -2,7 +2,7 @@ import { useKeybindsStore } from "@/stores/keybinds.js";
 
 // ── Environment Detection ────────────────────────────────────────────────────
 
-export const isTauri = !!(window as any).__TAURI_INTERNALS__;
+export const isTauri = "__TAURI_INTERNALS__" in window;
 
 // ── Input Detection ──────────────────────────────────────────────────────────
 

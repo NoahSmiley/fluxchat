@@ -1,5 +1,5 @@
-import { useEffect, useRef } from "react";
-import { useKeybindsStore } from "@/stores/keybinds.js";
+import { useEffect } from "react";
+import { useKeybindsStore, type KeybindAction } from "@/stores/keybinds.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import {
   isTauri,
@@ -13,308 +13,167 @@ import {
   stopGlobalHook,
 } from "./keybind-config.js";
 
+type HoldAction = "push-to-talk" | "push-to-mute";
+
+const isHoldAction = (action: KeybindAction): action is HoldAction =>
+  action === "push-to-talk" || action === "push-to-mute";
+
+function press(action: KeybindAction) {
+  const voice = useVoiceStore.getState();
+  switch (action) {
+    case "push-to-talk": voice.setMuted(false, true); break;
+    case "push-to-mute": voice.setMuted(true, true); break;
+    case "toggle-mute": voice.toggleMute(); break;
+    case "toggle-deafen": voice.toggleDeafen(); break;
+  }
+}
+
+function release(action: KeybindAction) {
+  if (action === "push-to-talk") useVoiceStore.getState().setMuted(true, true);
+  else if (action === "push-to-mute") useVoiceStore.getState().setMuted(false, true);
+}
+
+const inVoice = () => useVoiceStore.getState().room !== null;
+
+/** Start the OS-wide hook for the hold keybind while in voice (desktop only), stop it otherwise. */
+function syncGlobalHook() {
+  const holdKey = getHoldKeybind()?.key;
+  if (inVoice() && holdKey) startGlobalHook(holdKey);
+  else stopGlobalHook();
+}
+
+/**
+ * Voice keybinds: push-to-talk/-mute while held, mute/deafen toggles, keyboard or mouse buttons.
+ * On desktop the hold keybind also works while the window is unfocused, through a global hook;
+ * while that hook runs, the window-level listeners leave hold keybinds to it.
+ */
 export function useKeybindListener() {
-  const heldKeysRef = useRef<Set<string>>(new Set());
-  const globalHoldActionRef = useRef<"push-to-talk" | "push-to-mute" | null>(null);
-
   useEffect(() => {
-    // ── Global key events (Tauri) — fire even when app window is NOT focused
-    let unlistenDown: (() => void) | null = null;
-    let unlistenUp: (() => void) | null = null;
+    const heldCodes = new Set<string>();
+    let globalHoldAction: HoldAction | null = null;
+    let disposed = false;
+    const unlisteners: (() => void)[] = [];
 
-    if (isTauri) {
-      (async () => {
-        const { listen } = await import("@tauri-apps/api/event");
-
-        unlistenDown = await listen("global-key-down", () => {
-          const { room } = useVoiceStore.getState();
-          if (!room) return;
-
-          const kb = getHoldKeybind();
-          if (!kb) return;
-
-          // Capture which action is active so key-up uses the same one
-          globalHoldActionRef.current = kb.action as "push-to-talk" | "push-to-mute";
-
-          if (kb.action === "push-to-talk") {
-            useVoiceStore.getState().setMuted(false, true);
-          } else if (kb.action === "push-to-mute") {
-            useVoiceStore.getState().setMuted(true, true);
-          }
-        });
-
-        unlistenUp = await listen("global-key-up", () => {
-          const { room } = useVoiceStore.getState();
-          if (!room) {
-            globalHoldActionRef.current = null;
-            return;
-          }
-
-          // Use the action captured on key-down, not a fresh lookup
-          const action = globalHoldActionRef.current;
-          globalHoldActionRef.current = null;
-          if (!action) return;
-
-          if (action === "push-to-talk") {
-            useVoiceStore.getState().setMuted(true, true);
-          } else if (action === "push-to-mute") {
-            useVoiceStore.getState().setMuted(false, true);
-          }
-        });
-
-        // Start the global hook if already connected to voice with a hold keybind
-        const { room } = useVoiceStore.getState();
-        const kb = getHoldKeybind();
-        if (room && kb?.key) {
-          startGlobalHook(kb.key);
-        }
-      })();
+    function resetHolds() {
+      heldCodes.clear();
+      globalHoldAction = null;
     }
 
-    // ── Sync global hook with voice connection & keybind changes ──────────
-    let prevRoom: unknown = useVoiceStore.getState().room;
-    const unsubVoice = useVoiceStore.subscribe((state) => {
-      if (state.room === prevRoom) return;
-      prevRoom = state.room;
-
-      // Clear held keys on voice disconnect to prevent stale state
-      if (!state.room) {
-        heldKeysRef.current.clear();
-        globalHoldActionRef.current = null;
+    function handleDown(code: string, event: Event) {
+      if (!inVoice()) return;
+      for (const { action, key } of useKeybindsStore.getState().keybinds) {
+        if (key !== code || (isHoldAction(action) && isGlobalHookActive())) continue;
+        event.preventDefault();
+        if (isHoldAction(action)) heldCodes.add(code);
+        press(action);
       }
+    }
 
-      const kb = getHoldKeybind();
-      if (state.room && kb?.key) {
-        startGlobalHook(kb.key);
-      } else {
-        stopGlobalHook();
+    function handleUp(code: string) {
+      if (useKeybindsStore.getState().recording || !heldCodes.delete(code) || !inVoice()) return;
+      for (const { action, key } of useKeybindsStore.getState().keybinds) {
+        if (key === code) release(action);
       }
-    });
+    }
 
-    let prevKeybinds = useKeybindsStore.getState().keybinds;
-    const unsubKeybinds = useKeybindsStore.subscribe((state) => {
-      if (state.keybinds === prevKeybinds) return;
-      prevKeybinds = state.keybinds;
-
-      // Clear held keys when keybinds change to prevent stale entries
-      heldKeysRef.current.clear();
-      globalHoldActionRef.current = null;
-
-      const { room } = useVoiceStore.getState();
-      const kb = getHoldKeybind();
-      if (room && kb?.key) {
-        startGlobalHook(kb.key);
-      } else {
-        stopGlobalHook();
-      }
-    });
-
-    // ── Window-level keyboard events ──────────────────────────────────────
-    function handleKeyDown(e: KeyboardEvent) {
+    function onKeyDown(e: KeyboardEvent) {
       const { recording, setKeybind, stopRecording } = useKeybindsStore.getState();
       if (recording) {
         e.preventDefault();
         e.stopPropagation();
-        if (e.code === "Escape") {
-          stopRecording();
-          return;
-        }
-        setKeybind(recording, e.code, formatKeyLabel(e));
+        if (e.code === "Escape") stopRecording();
+        else setKeybind(recording, e.code, formatKeyLabel(e));
         return;
       }
-
-      if (isTextInput(e.target)) return;
-      if (e.repeat) return;
-
-      const { room } = useVoiceStore.getState();
-      if (!room) return;
-
-      const { keybinds } = useKeybindsStore.getState();
-
-      for (const kb of keybinds) {
-        if (!kb.key || kb.key !== e.code) continue;
-
-        // Skip PTT/PTM at window level when global hook handles it
-        if (
-          isGlobalHookActive() &&
-          (kb.action === "push-to-talk" || kb.action === "push-to-mute")
-        ) {
-          continue;
-        }
-
-        e.preventDefault();
-
-        switch (kb.action) {
-          case "push-to-talk":
-            heldKeysRef.current.add(e.code);
-            useVoiceStore.getState().setMuted(false, true);
-            break;
-          case "push-to-mute":
-            heldKeysRef.current.add(e.code);
-            useVoiceStore.getState().setMuted(true, true);
-            break;
-          case "toggle-mute":
-            useVoiceStore.getState().toggleMute();
-            break;
-          case "toggle-deafen":
-            useVoiceStore.getState().toggleDeafen();
-            break;
-        }
-      }
+      if (isTextInput(e.target) || e.repeat) return;
+      handleDown(e.code, e);
     }
 
-    function handleKeyUp(e: KeyboardEvent) {
-      if (useKeybindsStore.getState().recording) return;
-
-      if (!heldKeysRef.current.has(e.code)) return;
-      heldKeysRef.current.delete(e.code);
-
-      const { room } = useVoiceStore.getState();
-      if (!room) return;
-
-      const { keybinds } = useKeybindsStore.getState();
-      for (const kb of keybinds) {
-        if (!kb.key || kb.key !== e.code) continue;
-
-        switch (kb.action) {
-          case "push-to-talk":
-            useVoiceStore.getState().setMuted(true, true);
-            break;
-          case "push-to-mute":
-            useVoiceStore.getState().setMuted(false, true);
-            break;
-        }
-      }
-    }
-
-    // ── Window-level mouse events ─────────────────────────────────────────
-    function handleMouseDown(e: MouseEvent) {
-      const code = mouseCode(e.button);
-
-      // Recording mode: capture mouse button for settings UI
+    function onMouseDown(e: MouseEvent) {
       const { recording, setKeybind } = useKeybindsStore.getState();
       if (recording) {
         e.preventDefault();
         e.stopPropagation();
-        setKeybind(recording, code, mouseLabel(e.button));
+        setKeybind(recording, mouseCode(e.button), mouseLabel(e.button));
         return;
       }
+      handleDown(mouseCode(e.button), e);
+    }
 
-      // Not connected to voice — no-op
-      const { room } = useVoiceStore.getState();
-      if (!room) return;
+    const onKeyUp = (e: KeyboardEvent) => handleUp(e.code);
+    const onMouseUp = (e: MouseEvent) => handleUp(mouseCode(e.button));
 
-      const { keybinds } = useKeybindsStore.getState();
+    function onContextMenu(e: MouseEvent) {
+      if (useKeybindsStore.getState().keybinds.some((kb) => kb.key === mouseCode(2))) e.preventDefault();
+    }
 
-      for (const kb of keybinds) {
-        if (!kb.key || kb.key !== code) continue;
-
-        if (
-          isGlobalHookActive() &&
-          (kb.action === "push-to-talk" || kb.action === "push-to-mute")
-        ) {
-          continue;
-        }
-
-        e.preventDefault();
-
-        switch (kb.action) {
-          case "push-to-talk":
-            heldKeysRef.current.add(code);
-            useVoiceStore.getState().setMuted(false, true);
-            break;
-          case "push-to-mute":
-            heldKeysRef.current.add(code);
-            useVoiceStore.getState().setMuted(true, true);
-            break;
-          case "toggle-mute":
-            useVoiceStore.getState().toggleMute();
-            break;
-          case "toggle-deafen":
-            useVoiceStore.getState().toggleDeafen();
-            break;
-        }
+    // Without the global hook a held key's release is lost when focus leaves; release it now.
+    function onBlur() {
+      if (isGlobalHookActive() || heldCodes.size === 0) return;
+      const released = new Set(heldCodes);
+      heldCodes.clear();
+      if (!inVoice()) return;
+      for (const { action, key } of useKeybindsStore.getState().keybinds) {
+        if (key && released.has(key)) release(action);
       }
     }
 
-    function handleMouseUp(e: MouseEvent) {
-      if (useKeybindsStore.getState().recording) return;
-
-      const code = mouseCode(e.button);
-      if (!heldKeysRef.current.has(code)) return;
-      heldKeysRef.current.delete(code);
-
-      const { room } = useVoiceStore.getState();
-      if (!room) return;
-
-      const { keybinds } = useKeybindsStore.getState();
-      for (const kb of keybinds) {
-        if (!kb.key || kb.key !== code) continue;
-
-        switch (kb.action) {
-          case "push-to-talk":
-            useVoiceStore.getState().setMuted(true, true);
-            break;
-          case "push-to-mute":
-            useVoiceStore.getState().setMuted(false, true);
-            break;
-        }
-      }
+    if (isTauri) {
+      void (async () => {
+        const { listen } = await import("@tauri-apps/api/event");
+        const subscriptions = await Promise.all([
+          listen("global-key-down", () => {
+            const keybind = getHoldKeybind();
+            if (!inVoice() || !keybind || !isHoldAction(keybind.action)) return;
+            // Release must undo the same action even if the keybinds change meanwhile.
+            globalHoldAction = keybind.action;
+            press(keybind.action);
+          }),
+          listen("global-key-up", () => {
+            const action = globalHoldAction;
+            globalHoldAction = null;
+            if (action && inVoice()) release(action);
+          }),
+        ]);
+        if (disposed) subscriptions.forEach((unlisten) => unlisten());
+        else unlisteners.push(...subscriptions);
+      })();
     }
+    syncGlobalHook();
 
-    // Suppress context menu when right-click is bound
-    function handleContextMenu(e: MouseEvent) {
-      const { keybinds } = useKeybindsStore.getState();
-      const rightClickBound = keybinds.some((kb) => kb.key === "Mouse2");
-      if (rightClickBound) {
-        e.preventDefault();
-      }
-    }
+    let previousRoom = useVoiceStore.getState().room;
+    const unsubscribeVoice = useVoiceStore.subscribe((state) => {
+      if (state.room === previousRoom) return;
+      previousRoom = state.room;
+      if (!state.room) resetHolds();
+      syncGlobalHook();
+    });
+    let previousKeybinds = useKeybindsStore.getState().keybinds;
+    const unsubscribeKeybinds = useKeybindsStore.subscribe((state) => {
+      if (state.keybinds === previousKeybinds) return;
+      previousKeybinds = state.keybinds;
+      resetHolds();
+      syncGlobalHook();
+    });
 
-    // ── Blur handler ──────────────────────────────────────────────────────
-    function handleBlur() {
-      // When the global hook is active, PTT/PTM works across focus — no blur reset needed.
-      if (isGlobalHookActive()) return;
-
-      // Snapshot which keys were held before clearing
-      const heldCodes = new Set(heldKeysRef.current);
-      heldKeysRef.current.clear();
-
-      if (heldCodes.size === 0) return;
-
-      const { room } = useVoiceStore.getState();
-      if (!room) return;
-
-      // Only reset state for keybinds whose key was actually held
-      const { keybinds } = useKeybindsStore.getState();
-      for (const kb of keybinds) {
-        if (!kb.key || !heldCodes.has(kb.key)) continue;
-        if (kb.action === "push-to-talk") {
-          useVoiceStore.getState().setMuted(true, true);
-        } else if (kb.action === "push-to-mute") {
-          useVoiceStore.getState().setMuted(false, true);
-        }
-      }
-    }
-
-    window.addEventListener("keydown", handleKeyDown, true);
-    window.addEventListener("keyup", handleKeyUp, true);
-    window.addEventListener("mousedown", handleMouseDown, true);
-    window.addEventListener("mouseup", handleMouseUp, true);
-    window.addEventListener("contextmenu", handleContextMenu, true);
-    window.addEventListener("blur", handleBlur);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("mousedown", onMouseDown, true);
+    window.addEventListener("mouseup", onMouseUp, true);
+    window.addEventListener("contextmenu", onContextMenu, true);
+    window.addEventListener("blur", onBlur);
 
     return () => {
-      window.removeEventListener("keydown", handleKeyDown, true);
-      window.removeEventListener("keyup", handleKeyUp, true);
-      window.removeEventListener("mousedown", handleMouseDown, true);
-      window.removeEventListener("mouseup", handleMouseUp, true);
-      window.removeEventListener("contextmenu", handleContextMenu, true);
-      window.removeEventListener("blur", handleBlur);
-      unlistenDown?.();
-      unlistenUp?.();
-      unsubVoice();
-      unsubKeybinds();
+      disposed = true;
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keyup", onKeyUp, true);
+      window.removeEventListener("mousedown", onMouseDown, true);
+      window.removeEventListener("mouseup", onMouseUp, true);
+      window.removeEventListener("contextmenu", onContextMenu, true);
+      window.removeEventListener("blur", onBlur);
+      unlisteners.forEach((unlisten) => unlisten());
+      unsubscribeVoice();
+      unsubscribeKeybinds();
       stopGlobalHook();
     };
   }, []);
