@@ -21,11 +21,11 @@ pub struct SetPublicKeyRequest {
     public_key: String,
 }
 
+/// Clients also send a `senderId`, which is ignored: the sender is the caller.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoreServerKeyRequest {
     encrypted_key: String,
-    sender_id: String,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -35,7 +35,8 @@ pub struct WrappedKey {
     sender_id: String,
 }
 
-/// Stores `user_id`'s copy of the server's group key, wrapped for them by `sender_id`.
+/// Stores `user_id`'s copy of the server's group key, wrapped for them by
+/// `sender_id`. Clients unwrap it with the sender's public key.
 pub(crate) async fn store_wrapped_key(
     db: &sqlx::SqlitePool,
     server_id: &str,
@@ -102,7 +103,7 @@ pub async fn store_server_key(
     if !is_member(&state.db, &user.id, &server_id).await? {
         return Err(AppError::forbidden("Not a member"));
     }
-    store_wrapped_key(&state.db, &server_id, &user.id, &body.encrypted_key, &body.sender_id).await?;
+    store_wrapped_key(&state.db, &server_id, &user.id, &body.encrypted_key, &user.id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -132,6 +133,6 @@ pub async fn share_server_key(
     {
         return Err(AppError::forbidden("Not a member"));
     }
-    store_wrapped_key(&state.db, &server_id, &target_user_id, &body.encrypted_key, &body.sender_id).await?;
+    store_wrapped_key(&state.db, &server_id, &target_user_id, &body.encrypted_key, &user.id).await?;
     Ok(StatusCode::NO_CONTENT)
 }

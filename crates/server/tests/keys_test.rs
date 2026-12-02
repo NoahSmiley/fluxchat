@@ -181,6 +181,44 @@ async fn get_my_server_key_exists() {
     assert_eq!(body["senderId"], user_id);
 }
 
+/// The sender of a wrapped key is whoever stored it. Clients use it to find the
+/// public key to unwrap with, so it can't be taken from the request (the web
+/// client sends its public key in that field).
+#[tokio::test]
+async fn wrapped_keys_record_the_caller_as_sender() {
+    let (server, pool) = setup().await;
+    let (owner_id, owner_token) = common::create_test_user(&pool, "owner@test.com", "owner", "pass123").await;
+    let (member_id, member_token) = common::create_test_user(&pool, "member@test.com", "member", "pass123").await;
+    let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
+    common::add_member(&pool, &member_id, &server_id, "member").await;
+
+    let (h, v) = auth_header(&owner_token);
+    server
+        .post(&format!("/api/servers/{server_id}/keys"))
+        .add_header(h, v)
+        .json(&json!({ "encryptedKey": "own", "senderId": "BASE64PUBLICKEY==" }))
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    let (h, v) = auth_header(&owner_token);
+    server
+        .post(&format!("/api/servers/{server_id}/keys/{member_id}"))
+        .add_header(h, v)
+        .json(&json!({ "encryptedKey": "for-member", "senderId": member_id }))
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+
+    for (token, key) in [(&owner_token, "own"), (&member_token, "for-member")] {
+        let (h, v) = auth_header(token);
+        let body: serde_json::Value = server
+            .get(&format!("/api/servers/{server_id}/keys/me"))
+            .add_header(h, v)
+            .await
+            .json();
+        assert_eq!(body["encryptedKey"], key);
+        assert_eq!(body["senderId"], owner_id);
+    }
+}
+
 #[tokio::test]
 async fn share_server_key_with_member() {
     let (server, pool) = setup().await;
