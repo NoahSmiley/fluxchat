@@ -47,7 +47,13 @@ pub struct ListeningSession {
     pub updated_at: String,
 }
 
-#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+/// Where a queued track plays from when a client doesn't say: `spotify` (the
+/// other source is `youtube`).
+pub fn default_track_source() -> String {
+    "spotify".to_string()
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueItem {
     pub id: String,

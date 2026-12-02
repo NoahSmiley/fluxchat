@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
@@ -17,17 +17,12 @@ pub struct MemberWithUser {
     pub banner_pattern_seed: Option<i64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceParticipant {
     pub user_id: String,
     pub username: String,
-    #[serde(default)]
     pub drink_count: i32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub intro_sound_url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub exit_sound_url: Option<String>,
 }
 
 /// SQL selecting `intro_sound_url` and `exit_sound_url`, the paths clients fetch

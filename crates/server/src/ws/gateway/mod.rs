@@ -1,29 +1,30 @@
+//! In-memory state of the gateway: connected clients, what they subscribe to,
+//! and who is in which voice channel.
+//!
+//! Lock order: `channel_subs`, `dm_subs`, `clients`, `voice_participants`.
+//! Anything holding more than one of these takes them in that order.
+
 mod broadcast;
 mod voice;
 
-use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
-use tokio::sync::{mpsc, RwLock};
+pub use voice::LeftVoice;
 
-use crate::ws::events::ActivityInfo;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::{mpsc, RwLock};
+use tokio::task::JoinHandle;
+
+use crate::ws::events::{ActivityInfo, ServerEvent};
 
 pub type ClientId = u64;
 
-/// Per-participant in-memory voice data.
-#[derive(Clone, Debug)]
-pub struct VoiceParticipantData {
-    pub username: String,
-    pub drink_count: i32,
-    pub intro_sound_url: Option<String>,
-    pub exit_sound_url: Option<String>,
-}
-
-/// channel_id -> user_id -> VoiceParticipantData
-type VoiceParticipantMap = HashMap<String, HashMap<String, VoiceParticipantData>>;
-
+/// One WebSocket connection. A user may have several.
 pub struct ConnectedClient {
     pub user_id: String,
     pub username: String,
+    /// Serialized events waiting to be written to the socket.
     pub tx: mpsc::UnboundedSender<String>,
     pub subscribed_channels: HashSet<String>,
     pub subscribed_dms: HashSet<String>,
@@ -32,13 +33,23 @@ pub struct ConnectedClient {
     pub status: String,
 }
 
+struct Participant {
+    username: String,
+    drink_count: i32,
+    exit_sound_url: Option<String>,
+}
+
 pub struct GatewayState {
-    next_id: RwLock<u64>,
+    next_id: AtomicU64,
     pub clients: RwLock<HashMap<ClientId, ConnectedClient>>,
+    /// Channel id to the clients subscribed to it.
     pub channel_subs: RwLock<HashMap<String, HashSet<ClientId>>>,
+    /// DM channel id to the clients subscribed to it.
     pub dm_subs: RwLock<HashMap<String, HashSet<ClientId>>>,
-    pub voice_participants: RwLock<VoiceParticipantMap>,
-    pub cleanup_timers: RwLock<HashMap<String, tokio::task::JoinHandle<()>>>,
+    /// Voice channel id to its participants, by user id.
+    voice_participants: RwLock<HashMap<String, HashMap<String, Participant>>>,
+    /// Pending deletions of empty rooms, by channel id.
+    cleanup_timers: RwLock<HashMap<String, JoinHandle<()>>>,
 }
 
 impl Default for GatewayState {
@@ -47,23 +58,30 @@ impl Default for GatewayState {
     }
 }
 
+/// Removes `client_id` from the subscriber set for `key`, dropping the set once empty.
+fn unsubscribe(subs: &mut HashMap<String, HashSet<ClientId>>, key: &str, client_id: ClientId) {
+    if let Some(set) = subs.get_mut(key) {
+        set.remove(&client_id);
+        if set.is_empty() {
+            subs.remove(key);
+        }
+    }
+}
+
 impl GatewayState {
     pub fn new() -> Self {
         Self {
-            next_id: RwLock::new(1),
-            clients: RwLock::new(HashMap::new()),
-            channel_subs: RwLock::new(HashMap::new()),
-            dm_subs: RwLock::new(HashMap::new()),
-            voice_participants: RwLock::new(HashMap::new()),
-            cleanup_timers: RwLock::new(HashMap::new()),
+            next_id: AtomicU64::new(1),
+            clients: RwLock::default(),
+            channel_subs: RwLock::default(),
+            dm_subs: RwLock::default(),
+            voice_participants: RwLock::default(),
+            cleanup_timers: RwLock::default(),
         }
     }
 
-    pub async fn next_client_id(&self) -> ClientId {
-        let mut id = self.next_id.write().await;
-        let current = *id;
-        *id += 1;
-        current
+    pub fn next_client_id(&self) -> ClientId {
+        self.next_id.fetch_add(1, Ordering::Relaxed)
     }
 
     pub async fn register(
@@ -87,39 +105,27 @@ impl GatewayState {
         self.clients.write().await.insert(client_id, client);
     }
 
+    /// Removes a client with its subscriptions and voice channel membership.
     pub async fn unregister(&self, client_id: ClientId) -> Option<ConnectedClient> {
         let client = self.clients.write().await.remove(&client_id)?;
 
-        let mut ch_subs = self.channel_subs.write().await;
+        let mut channel_subs = self.channel_subs.write().await;
         for channel_id in &client.subscribed_channels {
-            if let Some(set) = ch_subs.get_mut(channel_id) {
-                set.remove(&client_id);
-                if set.is_empty() {
-                    ch_subs.remove(channel_id);
-                }
-            }
+            unsubscribe(&mut channel_subs, channel_id, client_id);
         }
-
         let mut dm_subs = self.dm_subs.write().await;
         for dm_id in &client.subscribed_dms {
-            if let Some(set) = dm_subs.get_mut(dm_id) {
-                set.remove(&client_id);
-                if set.is_empty() {
-                    dm_subs.remove(dm_id);
+            unsubscribe(&mut dm_subs, dm_id, client_id);
+        }
+        if let Some(channel_id) = &client.voice_channel_id {
+            let mut voice = self.voice_participants.write().await;
+            if let Some(participants) = voice.get_mut(channel_id) {
+                participants.remove(&client.user_id);
+                if participants.is_empty() {
+                    voice.remove(channel_id);
                 }
             }
         }
-
-        if let Some(voice_channel) = &client.voice_channel_id {
-            let mut vp = self.voice_participants.write().await;
-            if let Some(channel_participants) = vp.get_mut(voice_channel) {
-                channel_participants.remove(&client.user_id);
-                if channel_participants.is_empty() {
-                    vp.remove(voice_channel);
-                }
-            }
-        }
-
         Some(client)
     }
 
@@ -130,21 +136,13 @@ impl GatewayState {
             .entry(channel_id.to_string())
             .or_default()
             .insert(client_id);
-
         if let Some(client) = self.clients.write().await.get_mut(&client_id) {
             client.subscribed_channels.insert(channel_id.to_string());
         }
     }
 
     pub async fn unsubscribe_channel(&self, client_id: ClientId, channel_id: &str) {
-        let mut subs = self.channel_subs.write().await;
-        if let Some(set) = subs.get_mut(channel_id) {
-            set.remove(&client_id);
-            if set.is_empty() {
-                subs.remove(channel_id);
-            }
-        }
-
+        unsubscribe(&mut *self.channel_subs.write().await, channel_id, client_id);
         if let Some(client) = self.clients.write().await.get_mut(&client_id) {
             client.subscribed_channels.remove(channel_id);
         }
@@ -157,39 +155,27 @@ impl GatewayState {
             .entry(dm_channel_id.to_string())
             .or_default()
             .insert(client_id);
-
         if let Some(client) = self.clients.write().await.get_mut(&client_id) {
             client.subscribed_dms.insert(dm_channel_id.to_string());
         }
     }
 
-    pub async fn is_user_subscribed_to_dm(&self, user_id: &str, dm_channel_id: &str) -> bool {
-        let subs = self.dm_subs.read().await;
-        let clients = self.clients.read().await;
-        if let Some(subscriber_ids) = subs.get(dm_channel_id) {
-            for &cid in subscriber_ids {
-                if let Some(client) = clients.get(&cid) {
-                    if client.user_id == user_id {
-                        return true;
-                    }
-                }
-            }
-        }
-        false
-    }
-
     pub async fn unsubscribe_dm(&self, client_id: ClientId, dm_channel_id: &str) {
-        let mut subs = self.dm_subs.write().await;
-        if let Some(set) = subs.get_mut(dm_channel_id) {
-            set.remove(&client_id);
-            if set.is_empty() {
-                subs.remove(dm_channel_id);
-            }
-        }
-
+        unsubscribe(&mut *self.dm_subs.write().await, dm_channel_id, client_id);
         if let Some(client) = self.clients.write().await.get_mut(&client_id) {
             client.subscribed_dms.remove(dm_channel_id);
         }
+    }
+
+    /// Whether any of the user's connections has the DM open.
+    pub async fn is_user_subscribed_to_dm(&self, user_id: &str, dm_channel_id: &str) -> bool {
+        let subs = self.dm_subs.read().await;
+        let clients = self.clients.read().await;
+        subs.get(dm_channel_id).is_some_and(|ids| {
+            ids.iter()
+                .filter_map(|id| clients.get(id))
+                .any(|client| client.user_id == user_id)
+        })
     }
 
     pub async fn set_activity(&self, client_id: ClientId, activity: Option<ActivityInfo>) {
@@ -198,18 +184,16 @@ impl GatewayState {
         }
     }
 
-    pub async fn get_all_activities(&self) -> Vec<(String, ActivityInfo)> {
+    /// The current activity of each user that has one, taken from one of their connections.
+    pub async fn activities(&self) -> Vec<(String, ActivityInfo)> {
         let clients = self.clients.read().await;
         let mut seen = HashSet::new();
-        let mut activities = Vec::new();
-        for client in clients.values() {
-            if let Some(ref activity) = client.activity {
-                if seen.insert(client.user_id.clone()) {
-                    activities.push((client.user_id.clone(), activity.clone()));
-                }
-            }
-        }
-        activities
+        clients
+            .values()
+            .filter_map(|c| Some((&c.user_id, c.activity.as_ref()?)))
+            .filter(|(user_id, _)| seen.insert(*user_id))
+            .map(|(user_id, activity)| (user_id.clone(), activity.clone()))
+            .collect()
     }
 
     pub async fn set_status(&self, client_id: ClientId, status: String) {
@@ -218,87 +202,75 @@ impl GatewayState {
         }
     }
 
-    pub async fn get_user_status(&self, user_id: &str) -> Option<String> {
-        let clients = self.clients.read().await;
-        for client in clients.values() {
-            if client.user_id == user_id {
-                return Some(client.status.clone());
-            }
-        }
-        None
-    }
-
+    /// `(user_id, status)` for each connected user who is not invisible, taken
+    /// from one of their connections.
     pub async fn online_user_statuses(&self) -> Vec<(String, String)> {
         let clients = self.clients.read().await;
         let mut seen = HashSet::new();
-        let mut result = Vec::new();
-        for client in clients.values() {
-            if seen.insert(client.user_id.clone())
-                && client.status != "invisible"
-            {
-                result.push((client.user_id.clone(), client.status.clone()));
-            }
-        }
-        result
+        clients
+            .values()
+            .filter(|c| seen.insert(&c.user_id) && c.status != "invisible")
+            .map(|c| (c.user_id.clone(), c.status.clone()))
+            .collect()
     }
 
-    pub async fn schedule_room_cleanup(
-        self: &Arc<Self>,
-        channel_id: String,
-        delay: std::time::Duration,
-        db: sqlx::SqlitePool,
-    ) {
-        let mut timers = self.cleanup_timers.write().await;
-        if let Some(handle) = timers.remove(&channel_id) {
-            handle.abort();
-        }
-        let gw = Arc::clone(self);
-        let cid = channel_id.clone();
-        let handle = tokio::spawn(async move {
-            tokio::time::sleep(delay).await;
-            let participants = gw.voice_channel_participants(&cid).await;
-            if !participants.is_empty() {
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-            let participants = gw.voice_channel_participants(&cid).await;
-            if !participants.is_empty() {
-                return;
-            }
-            let room_info = sqlx::query_as::<_, (i64, String)>(
-                "SELECT is_room, server_id FROM channels WHERE id = ?",
-            )
-            .bind(&cid)
-            .fetch_optional(&db)
-            .await
-            .ok()
-            .flatten();
+    pub async fn voice_channel_of(&self, client_id: ClientId) -> Option<String> {
+        self.clients.read().await.get(&client_id)?.voice_channel_id.clone()
+    }
 
-            if let Some((1, ref server_id)) = room_info {
-                tracing::info!("Cleaning up empty temporary room {}", cid);
-                sqlx::query("DELETE FROM channels WHERE id = ?")
-                    .bind(&cid)
-                    .execute(&db)
-                    .await
-                    .ok();
-                gw.broadcast_all(
-                    &crate::ws::events::ServerEvent::RoomDeleted {
-                        channel_id: cid.clone(),
-                        server_id: server_id.clone(),
-                    },
-                    None,
-                )
-                .await;
+    /// Deletes the room once it has stayed empty for `delay` (plus a few
+    /// seconds' recheck), unless cancelled by someone joining.
+    pub async fn schedule_room_cleanup(self: &Arc<Self>, channel_id: String, delay: Duration, db: sqlx::SqlitePool) {
+        let mut timers = self.cleanup_timers.write().await;
+        if let Some(previous) = timers.remove(&channel_id) {
+            previous.abort();
+        }
+
+        let gateway = Arc::clone(self);
+        let room_id = channel_id.clone();
+        let timer = tokio::spawn(async move {
+            for wait in [delay, Duration::from_secs(5)] {
+                tokio::time::sleep(wait).await;
+                if !gateway.voice_channel_participants(&room_id).await.is_empty() {
+                    return;
+                }
             }
-            gw.cleanup_timers.write().await.remove(&cid);
+            if let Err(e) = gateway.delete_room(&db, &room_id).await {
+                tracing::error!("Cleaning up room {room_id}: {e}");
+            }
+            gateway.cleanup_timers.write().await.remove(&room_id);
         });
-        timers.insert(channel_id, handle);
+        timers.insert(channel_id, timer);
+    }
+
+    async fn delete_room(&self, db: &sqlx::SqlitePool, channel_id: &str) -> sqlx::Result<()> {
+        let room: Option<(i64, String)> = sqlx::query_as("SELECT is_room, server_id FROM channels WHERE id = ?")
+            .bind(channel_id)
+            .fetch_optional(db)
+            .await?;
+        let Some((1, server_id)) = room else {
+            return Ok(());
+        };
+
+        tracing::info!("Cleaning up empty temporary room {channel_id}");
+        sqlx::query("DELETE FROM channels WHERE id = ?")
+            .bind(channel_id)
+            .execute(db)
+            .await?;
+        self.broadcast_all(
+            &ServerEvent::RoomDeleted {
+                channel_id: channel_id.to_string(),
+                server_id,
+            },
+            None,
+        )
+        .await;
+        Ok(())
     }
 
     pub async fn cancel_room_cleanup(&self, channel_id: &str) {
-        let mut timers = self.cleanup_timers.write().await;
-        if let Some(handle) = timers.remove(channel_id) {
-            handle.abort();
+        if let Some(timer) = self.cleanup_timers.write().await.remove(channel_id) {
+            timer.abort();
         }
     }
 }

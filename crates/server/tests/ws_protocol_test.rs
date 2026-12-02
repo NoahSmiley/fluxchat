@@ -2,7 +2,7 @@
 //! all depend on.
 
 use flux_server::models::{Attachment, Channel, DmMessage, Message, QueueItem, VoiceParticipant};
-use flux_server::ws::events::{ActivityInfo, ClientEvent, ServerEvent};
+use flux_server::ws::events::{ActivityInfo, ClientEvent, PlaybackControl, ServerEvent};
 use serde_json::{json, Value};
 
 fn encode(event: ServerEvent) -> Value {
@@ -67,7 +67,7 @@ fn server_events() {
     assert_eq!(
         encode(ServerEvent::VoiceState {
             channel_id: s("v1"),
-            participants: vec![VoiceParticipant { user_id: s("u1"), username: s("al"), drink_count: 2, intro_sound_url: None, exit_sound_url: None }],
+            participants: vec![VoiceParticipant { user_id: s("u1"), username: s("al"), drink_count: 2 }],
         }),
         json!({"type": "voice_state", "channelId": "v1", "participants": [{"userId": "u1", "username": "al", "drinkCount": 2}]})
     );
@@ -214,16 +214,18 @@ fn server_events() {
 
 fn spotify_playback_sync() -> ServerEvent {
     ServerEvent::SpotifyPlaybackSync {
-        session_id: s("ls"),
         voice_channel_id: s("v1"),
-        action: s("play"),
-        track_uri: Some(s("spotify:track:1")),
-        position_ms: None,
-        source: s("youtube"),
-        track_name: Some(s("T")),
-        track_artist: None,
-        track_image_url: None,
-        track_duration_ms: Some(5),
+        playback: PlaybackControl {
+            session_id: s("ls"),
+            action: s("play"),
+            track_uri: Some(s("spotify:track:1")),
+            position_ms: None,
+            source: s("youtube"),
+            track_name: Some(s("T")),
+            track_artist: None,
+            track_image_url: None,
+            track_duration_ms: Some(5),
+        },
     }
 }
 
@@ -294,7 +296,7 @@ fn client_events() {
 
 fn spotify_playback_control() {
     match decode(json!({"type": "spotify_playback_control", "sessionId": "ls", "action": "seek", "positionMs": 7})) {
-        ClientEvent::SpotifyPlaybackControl { session_id, action, track_uri, position_ms, source, track_name, .. } => {
+        ClientEvent::SpotifyPlaybackControl(PlaybackControl { session_id, action, track_uri, position_ms, source, track_name, .. }) => {
             assert_eq!((session_id.as_str(), action.as_str(), source.as_str()), ("ls", "seek", "spotify"));
             assert_eq!((track_uri, position_ms, track_name), (None, Some(7), None));
         }
@@ -302,7 +304,7 @@ fn spotify_playback_control() {
     }
     match decode(json!({"type": "spotify_playback_control", "sessionId": "ls", "action": "skip", "trackUri": "yt:1",
                         "source": "youtube", "trackName": "T", "trackArtist": "A", "trackImageUrl": "i", "trackDurationMs": 5})) {
-        ClientEvent::SpotifyPlaybackControl { track_uri, source, track_artist, track_image_url, track_duration_ms, .. } => {
+        ClientEvent::SpotifyPlaybackControl(PlaybackControl { track_uri, source, track_artist, track_image_url, track_duration_ms, .. }) => {
             assert_eq!(track_uri.as_deref(), Some("yt:1"));
             assert_eq!(source, "youtube");
             assert_eq!((track_artist.as_deref(), track_image_url.as_deref(), track_duration_ms), (Some("A"), Some("i"), Some(5)));

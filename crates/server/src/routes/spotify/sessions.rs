@@ -30,12 +30,8 @@ pub struct AddToQueueRequest {
     track_album: Option<String>,
     track_image_url: Option<String>,
     track_duration_ms: i64,
-    #[serde(default = "default_source")]
+    #[serde(default = "crate::models::default_track_source")]
     source: String,
-}
-
-fn default_source() -> String {
-    "spotify".to_string()
 }
 
 async fn session_channel(db: &sqlx::SqlitePool, session_id: &str) -> sqlx::Result<Option<String>> {

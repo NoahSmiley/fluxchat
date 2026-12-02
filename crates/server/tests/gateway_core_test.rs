@@ -10,7 +10,7 @@ fn make_tx() -> (mpsc::UnboundedSender<String>, mpsc::UnboundedReceiver<String>)
 async fn register_and_unregister() {
     let gw = GatewayState::new();
     let (tx, _rx) = make_tx();
-    let cid = gw.next_client_id().await;
+    let cid = gw.next_client_id();
     gw.register(cid, "u1".into(), "alice".into(), tx, "online".into())
         .await;
 
@@ -24,9 +24,9 @@ async fn register_and_unregister() {
 #[tokio::test]
 async fn next_client_id_increments() {
     let gw = GatewayState::new();
-    let id1 = gw.next_client_id().await;
-    let id2 = gw.next_client_id().await;
-    let id3 = gw.next_client_id().await;
+    let id1 = gw.next_client_id();
+    let id2 = gw.next_client_id();
+    let id3 = gw.next_client_id();
     assert_eq!(id1, 1);
     assert_eq!(id2, 2);
     assert_eq!(id3, 3);
@@ -36,7 +36,7 @@ async fn next_client_id_increments() {
 async fn subscribe_channel() {
     let gw = GatewayState::new();
     let (tx, _rx) = make_tx();
-    let cid = gw.next_client_id().await;
+    let cid = gw.next_client_id();
     gw.register(cid, "u1".into(), "alice".into(), tx, "online".into())
         .await;
 
@@ -53,7 +53,7 @@ async fn subscribe_channel() {
 async fn unsubscribe_channel() {
     let gw = GatewayState::new();
     let (tx, _rx) = make_tx();
-    let cid = gw.next_client_id().await;
+    let cid = gw.next_client_id();
     gw.register(cid, "u1".into(), "alice".into(), tx, "online".into())
         .await;
 
@@ -68,7 +68,7 @@ async fn unsubscribe_channel() {
 async fn subscribe_dm() {
     let gw = GatewayState::new();
     let (tx, _rx) = make_tx();
-    let cid = gw.next_client_id().await;
+    let cid = gw.next_client_id();
     gw.register(cid, "u1".into(), "alice".into(), tx, "online".into())
         .await;
 
@@ -82,7 +82,7 @@ async fn subscribe_dm() {
 async fn unsubscribe_dm() {
     let gw = GatewayState::new();
     let (tx, _rx) = make_tx();
-    let cid = gw.next_client_id().await;
+    let cid = gw.next_client_id();
     gw.register(cid, "u1".into(), "alice".into(), tx, "online".into())
         .await;
 
@@ -99,8 +99,8 @@ async fn broadcast_channel_sends_to_subscribers() {
     let (tx1, mut rx1) = make_tx();
     let (tx2, mut rx2) = make_tx();
 
-    let cid1 = gw.next_client_id().await;
-    let cid2 = gw.next_client_id().await;
+    let cid1 = gw.next_client_id();
+    let cid2 = gw.next_client_id();
 
     gw.register(cid1, "u1".into(), "alice".into(), tx1, "online".into())
         .await;
@@ -127,8 +127,8 @@ async fn broadcast_channel_excludes_sender() {
     let (tx1, mut rx1) = make_tx();
     let (tx2, mut rx2) = make_tx();
 
-    let cid1 = gw.next_client_id().await;
-    let cid2 = gw.next_client_id().await;
+    let cid1 = gw.next_client_id();
+    let cid2 = gw.next_client_id();
 
     gw.register(cid1, "u1".into(), "alice".into(), tx1, "online".into())
         .await;
@@ -155,8 +155,8 @@ async fn broadcast_channel_ignores_non_subscribers() {
     let (tx1, mut rx1) = make_tx();
     let (tx2, mut rx2) = make_tx();
 
-    let cid1 = gw.next_client_id().await;
-    let cid2 = gw.next_client_id().await;
+    let cid1 = gw.next_client_id();
+    let cid2 = gw.next_client_id();
 
     gw.register(cid1, "u1".into(), "alice".into(), tx1, "online".into())
         .await;
@@ -183,8 +183,8 @@ async fn broadcast_dm_sends_to_subscribers() {
     let (tx1, mut rx1) = make_tx();
     let (tx2, mut rx2) = make_tx();
 
-    let cid1 = gw.next_client_id().await;
-    let cid2 = gw.next_client_id().await;
+    let cid1 = gw.next_client_id();
+    let cid2 = gw.next_client_id();
 
     gw.register(cid1, "u1".into(), "alice".into(), tx1, "online".into())
         .await;
@@ -210,8 +210,8 @@ async fn broadcast_all_sends_to_everyone() {
     let (tx1, mut rx1) = make_tx();
     let (tx2, mut rx2) = make_tx();
 
-    let cid1 = gw.next_client_id().await;
-    let cid2 = gw.next_client_id().await;
+    let cid1 = gw.next_client_id();
+    let cid2 = gw.next_client_id();
 
     gw.register(cid1, "u1".into(), "alice".into(), tx1, "online".into())
         .await;
@@ -234,8 +234,8 @@ async fn broadcast_all_excludes_specified() {
     let (tx1, mut rx1) = make_tx();
     let (tx2, mut rx2) = make_tx();
 
-    let cid1 = gw.next_client_id().await;
-    let cid2 = gw.next_client_id().await;
+    let cid1 = gw.next_client_id();
+    let cid2 = gw.next_client_id();
 
     gw.register(cid1, "u1".into(), "alice".into(), tx1, "online".into())
         .await;
@@ -258,8 +258,8 @@ async fn send_to_specific_client() {
     let (tx1, mut rx1) = make_tx();
     let (tx2, mut rx2) = make_tx();
 
-    let cid1 = gw.next_client_id().await;
-    let cid2 = gw.next_client_id().await;
+    let cid1 = gw.next_client_id();
+    let cid2 = gw.next_client_id();
 
     gw.register(cid1, "u1".into(), "alice".into(), tx1, "online".into())
         .await;

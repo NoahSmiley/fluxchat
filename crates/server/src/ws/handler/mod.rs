@@ -1,7 +1,9 @@
 mod chat;
-mod chat_ext;
+mod dm;
+mod keys;
 mod lifecycle;
-mod misc;
+mod presence;
+mod spotify;
 mod voice;
 
 use axum::{
@@ -13,15 +15,23 @@ use axum::{
     response::IntoResponse,
 };
 use futures::{SinkExt, StreamExt};
+use serde::Deserialize;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
 use crate::auth::{self, AuthUser};
-use crate::AppState;
-use crate::ws::events::{ClientEvent, ServerEvent};
+use crate::ws::events::ClientEvent;
 use crate::ws::gateway::ClientId;
+use crate::AppState;
 
-#[derive(serde::Deserialize)]
+/// An authenticated gateway connection.
+#[derive(Clone)]
+struct Connection {
+    id: ClientId,
+    user: AuthUser,
+}
+
+#[derive(Deserialize)]
 pub struct GatewayQuery {
     token: Option<String>,
 }
@@ -44,162 +54,114 @@ pub async fn ws_handler(
         Some(token) => auth::authenticate(&state.db, token).await.ok(),
         None => None,
     };
-    ws.on_upgrade(move |socket| handle_socket(socket, state, user))
+    ws.on_upgrade(move |socket| async move {
+        if let Some(user) = user {
+            run(socket, state, user).await;
+        }
+    })
 }
 
-async fn handle_socket(socket: WebSocket, state: Arc<AppState>, auth_user: Option<AuthUser>) {
-    let user = match auth_user {
-        Some(u) => u,
-        None => return,
+async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser) {
+    let conn = Connection {
+        id: state.gateway.next_client_id(),
+        user,
     };
-
-    let client_id = state.gateway.next_client_id().await;
-    let (mut ws_tx, mut ws_rx) = socket.split();
-
+    let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    lifecycle::connect(&state, &conn, tx).await;
 
-    let user_status = sqlx::query_scalar::<_, String>(
-        r#"SELECT status FROM "user" WHERE id = ?"#,
-    )
-    .bind(&user.id)
-    .fetch_optional(&state.db)
-    .await
-    .ok()
-    .flatten()
-    .unwrap_or_else(|| "online".to_string());
-
-    state
-        .gateway
-        .register(client_id, user.id.clone(), user.username.clone(), tx, user_status.clone())
-        .await;
-
-    // Broadcast online presence (invisible users don't broadcast)
-    if user_status != "invisible" {
-        state
-            .gateway
-            .broadcast_all(
-                &ServerEvent::Presence {
-                    user_id: user.id.clone(),
-                    status: user_status.clone(),
-                },
-                None,
-            )
-            .await;
-    }
-
-    lifecycle::send_initial_state(&state, client_id, &user, &user_status).await;
-
-    // Task to forward messages from mpsc to WebSocket
-    let send_task = tokio::spawn(async move {
-        while let Some(msg) = rx.recv().await {
-            if ws_tx.send(Message::Text(msg.into())).await.is_err() {
+    let mut send_task = tokio::spawn(async move {
+        while let Some(text) = rx.recv().await {
+            if sink.send(Message::Text(text.into())).await.is_err() {
                 break;
             }
         }
     });
-
-    // Receive loop
-    let state_clone = state.clone();
-    let user_clone = user.clone();
-    let recv_task = tokio::spawn(async move {
-        while let Some(Ok(msg)) = ws_rx.next().await {
-            match msg {
-                Message::Text(text) => {
-                    let text_str: &str = &text;
-                    if let Ok(event) = serde_json::from_str::<ClientEvent>(text_str) {
-                        handle_client_event(
-                            &state_clone,
-                            client_id,
-                            &user_clone,
-                            event,
-                        )
-                        .await;
-                    }
+    let mut recv_task = tokio::spawn({
+        let state = state.clone();
+        let conn = conn.clone();
+        async move {
+            while let Some(Ok(message)) = stream.next().await {
+                match message {
+                    Message::Text(text) => match serde_json::from_str(&text) {
+                        Ok(event) => dispatch(&state, &conn, event).await,
+                        Err(e) => tracing::debug!("Ignoring unreadable gateway event: {e}"),
+                    },
+                    Message::Close(_) => break,
+                    _ => {}
                 }
-                Message::Close(_) => break,
-                _ => {}
             }
         }
     });
 
+    // The connection is over when either direction ends; stop the other so no
+    // events are handled for a client that is no longer registered.
     tokio::select! {
-        _ = send_task => {},
-        _ = recv_task => {},
+        _ = &mut send_task => recv_task.abort(),
+        _ = &mut recv_task => send_task.abort(),
     }
-
-    lifecycle::handle_disconnect(&state, client_id, &user).await;
+    lifecycle::disconnect(&state, &conn).await;
 }
 
-async fn handle_client_event(
-    state: &AppState,
-    client_id: ClientId,
-    user: &AuthUser,
-    event: ClientEvent,
-) {
-    match event {
+async fn dispatch(state: &AppState, conn: &Connection, event: ClientEvent) {
+    let result = match event {
         ClientEvent::JoinChannel { channel_id } => {
-            state.gateway.subscribe_channel(client_id, &channel_id).await;
+            state.gateway.subscribe_channel(conn.id, &channel_id).await;
+            Ok(())
         }
         ClientEvent::LeaveChannel { channel_id } => {
-            state.gateway.unsubscribe_channel(client_id, &channel_id).await;
+            state.gateway.unsubscribe_channel(conn.id, &channel_id).await;
+            Ok(())
         }
         ClientEvent::JoinDm { dm_channel_id } => {
-            state.gateway.subscribe_dm(client_id, &dm_channel_id).await;
+            state.gateway.subscribe_dm(conn.id, &dm_channel_id).await;
+            Ok(())
         }
         ClientEvent::LeaveDm { dm_channel_id } => {
-            state.gateway.unsubscribe_dm(client_id, &dm_channel_id).await;
+            state.gateway.unsubscribe_dm(conn.id, &dm_channel_id).await;
+            Ok(())
         }
         ClientEvent::SendMessage { channel_id, content, attachment_ids } => {
-            chat::handle_send_message(state, client_id, user, channel_id, content, attachment_ids).await;
+            chat::send_message(state, conn, channel_id, content, attachment_ids).await
         }
-        ClientEvent::EditMessage { message_id, content } => {
-            chat::handle_edit_message(state, client_id, user, message_id, content).await;
-        }
-        ClientEvent::DeleteMessage { message_id } => {
-            chat::handle_delete_message(state, client_id, user, message_id).await;
-        }
+        ClientEvent::EditMessage { message_id, content } => chat::edit_message(state, conn, message_id, content).await,
+        ClientEvent::DeleteMessage { message_id } => chat::delete_message(state, conn, message_id).await,
         ClientEvent::TypingStart { channel_id } => {
-            chat::handle_typing(state, client_id, user, &channel_id, true).await;
+            chat::typing(state, conn, channel_id, true).await;
+            Ok(())
         }
         ClientEvent::TypingStop { channel_id } => {
-            chat::handle_typing(state, client_id, user, &channel_id, false).await;
+            chat::typing(state, conn, channel_id, false).await;
+            Ok(())
         }
-        ClientEvent::AddReaction { message_id, emoji } => {
-            chat_ext::handle_add_reaction(state, client_id, user, message_id, emoji).await;
-        }
-        ClientEvent::RemoveReaction { message_id, emoji } => {
-            chat_ext::handle_remove_reaction(state, user, message_id, emoji).await;
-        }
+        ClientEvent::AddReaction { message_id, emoji } => chat::add_reaction(state, conn, message_id, emoji).await,
+        ClientEvent::RemoveReaction { message_id, emoji } => chat::remove_reaction(state, conn, message_id, emoji).await,
         ClientEvent::SendDm { dm_channel_id, ciphertext, mls_epoch } => {
-            chat_ext::handle_send_dm(state, user, dm_channel_id, ciphertext, mls_epoch).await;
+            dm::send_dm(state, conn, dm_channel_id, ciphertext, mls_epoch).await
         }
-        ClientEvent::VoiceStateUpdate { channel_id, action } => {
-            voice::handle_voice_state(state, client_id, user, &channel_id, &action).await;
-        }
+        ClientEvent::VoiceStateUpdate { channel_id, action } => voice::voice_state(state, conn, &channel_id, &action).await,
         ClientEvent::VoiceDrinkUpdate { channel_id, drink_count } => {
-            voice::handle_drink_update(state, user, &channel_id, drink_count).await;
+            voice::drink_update(state, conn, channel_id, drink_count).await;
+            Ok(())
         }
-        ClientEvent::SpotifyPlaybackControl { session_id, action, track_uri, position_ms, source, track_name, track_artist, track_image_url, track_duration_ms } => {
-            voice::handle_spotify_playback(state, client_id, session_id, action, track_uri, position_ms, source, track_name, track_artist, track_image_url, track_duration_ms).await;
-        }
-        ClientEvent::PlaySound { channel_id, sound_id } => {
-            voice::handle_play_sound(state, client_id, user, &channel_id, &sound_id).await;
-        }
+        ClientEvent::PlaySound { channel_id, sound_id } => voice::play_sound(state, conn, channel_id, sound_id).await,
+        ClientEvent::RoomKnock { channel_id } => voice::room_knock(state, conn, channel_id).await,
+        ClientEvent::SpotifyPlaybackControl(playback) => spotify::playback_control(state, conn, playback).await,
         ClientEvent::UpdateActivity { activity } => {
-            misc::handle_update_activity(state, client_id, user, activity).await;
+            presence::update_activity(state, conn, activity).await;
+            Ok(())
         }
         ClientEvent::UpdateStatus { status } => {
-            misc::handle_update_status(state, client_id, user, status).await;
+            presence::update_status(state, conn, status).await;
+            Ok(())
         }
-        ClientEvent::ShareServerKey { server_id, user_id: target_user_id, encrypted_key } => {
-            misc::handle_share_server_key(state, user, server_id, target_user_id, encrypted_key).await;
+        ClientEvent::ShareServerKey { server_id, user_id, encrypted_key } => {
+            keys::share_server_key(state, conn, server_id, user_id, encrypted_key).await
         }
-        ClientEvent::RequestServerKey { server_id } => {
-            misc::handle_request_server_key(state, client_id, user, server_id).await;
-        }
-        ClientEvent::RoomKnock { channel_id } => {
-            misc::handle_room_knock(state, user, &channel_id).await;
-        }
-        ClientEvent::Ping => {}
+        ClientEvent::RequestServerKey { server_id } => keys::request_server_key(state, conn, server_id).await,
+        ClientEvent::Ping => Ok(()),
+    };
+    if let Err(e) = result {
+        tracing::error!("Gateway event from {} failed: {e}", conn.user.id);
     }
 }

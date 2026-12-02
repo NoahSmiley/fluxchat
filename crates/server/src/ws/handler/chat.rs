@@ -1,230 +1,242 @@
-use crate::AppState;
-use crate::auth::AuthUser;
-use crate::ws::events::ServerEvent;
-use crate::ws::gateway::ClientId;
+use flux_shared::validation::validate_message_content;
+use sqlx::SqlitePool;
 
-pub async fn handle_send_message(
+use super::Connection;
+use crate::models::{Attachment, Message};
+use crate::ws::events::ServerEvent;
+use crate::AppState;
+
+async fn send_error(state: &AppState, conn: &Connection, message: impl Into<String>) {
+    let event = ServerEvent::Error {
+        message: message.into(),
+    };
+    state.gateway.send_to(conn.id, &event).await;
+}
+
+/// The sender and channel of a message, if it exists.
+async fn message_origin(db: &SqlitePool, message_id: &str) -> sqlx::Result<Option<(String, String)>> {
+    sqlx::query_as("SELECT sender_id, channel_id FROM messages WHERE id = ?")
+        .bind(message_id)
+        .fetch_optional(db)
+        .await
+}
+
+pub(super) async fn send_message(
     state: &AppState,
-    client_id: ClientId,
-    user: &AuthUser,
+    conn: &Connection,
     channel_id: String,
     content: String,
     attachment_ids: Vec<String>,
-) {
-    if let Err(e) = flux_shared::validation::validate_message_content(&content) {
-        state
-            .gateway
-            .send_to(client_id, &ServerEvent::Error { message: e })
-            .await;
-        return;
+) -> sqlx::Result<()> {
+    if let Err(e) = validate_message_content(&content) {
+        send_error(state, conn, e).await;
+        return Ok(());
     }
 
-    let id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().to_rfc3339();
-
-    let result = sqlx::query(
-        r#"INSERT INTO messages (id, channel_id, sender_id, content, created_at)
-           VALUES (?, ?, ?, ?, ?)"#,
-    )
-    .bind(&id)
-    .bind(&channel_id)
-    .bind(&user.id)
-    .bind(&content)
-    .bind(&now)
-    .execute(&state.db)
-    .await;
-
-    if let Err(e) = result {
-        tracing::error!("Failed to insert message: {:?}", e);
-        state.gateway.send_to(client_id, &ServerEvent::Error { message: format!("Failed to save message: {}", e) }).await;
-        return;
-    }
-
-    let _ = sqlx::query(
-        "INSERT INTO messages_fts (message_id, plaintext) VALUES (?, ?)",
-    )
-    .bind(&id)
-    .bind(&content)
-    .execute(&state.db)
-    .await;
-
-    // Link attachments to this message
-    let mut attachments = Vec::new();
-    if !attachment_ids.is_empty() {
-        for att_id in &attachment_ids {
-            let _ = sqlx::query(
-                "UPDATE attachments SET message_id = ? WHERE id = ? AND uploader_id = ? AND message_id IS NULL",
-            )
-            .bind(&id)
-            .bind(att_id)
-            .bind(&user.id)
-            .execute(&state.db)
-            .await;
-        }
-
-        let placeholders: Vec<String> = attachment_ids.iter().map(|_| "?".to_string()).collect();
-        let in_clause = placeholders.join(",");
-        let sql = format!(
-            "SELECT * FROM attachments WHERE id IN ({}) AND message_id = ?",
-            in_clause
-        );
-        let mut query = sqlx::query_as::<_, crate::models::Attachment>(&sql);
-        for att_id in &attachment_ids {
-            query = query.bind(att_id);
-        }
-        query = query.bind(&id);
-        attachments = query.fetch_all(&state.db).await.unwrap_or_default();
-    }
-
-    let message = crate::models::Message {
-        id,
-        channel_id: channel_id.clone(),
-        sender_id: user.id.clone(),
+    let message = Message {
+        id: uuid::Uuid::new_v4().to_string(),
+        channel_id,
+        sender_id: conn.user.id.clone(),
         content,
-        created_at: now,
+        created_at: chrono::Utc::now().to_rfc3339(),
         edited_at: None,
     };
+    let attachments = match store_message(&state.db, &message, &attachment_ids).await {
+        Ok(attachments) => attachments,
+        Err(e) => {
+            tracing::error!("Saving message in {}: {e}", message.channel_id);
+            send_error(state, conn, "Failed to save message").await;
+            return Ok(());
+        }
+    };
 
+    let channel_id = message.channel_id.clone();
     state
         .gateway
         .broadcast_channel(&channel_id, &ServerEvent::Message { message, attachments }, None)
         .await;
+    Ok(())
 }
 
-pub async fn handle_edit_message(
+/// Saves the message, indexes it for search and claims the sender's pending
+/// uploads as its attachments, which are returned.
+async fn store_message(db: &SqlitePool, message: &Message, attachment_ids: &[String]) -> sqlx::Result<Vec<Attachment>> {
+    let mut tx = db.begin().await?;
+    sqlx::query("INSERT INTO messages (id, channel_id, sender_id, content, created_at) VALUES (?, ?, ?, ?, ?)")
+        .bind(&message.id)
+        .bind(&message.channel_id)
+        .bind(&message.sender_id)
+        .bind(&message.content)
+        .bind(&message.created_at)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO messages_fts (message_id, plaintext) VALUES (?, ?)")
+        .bind(&message.id)
+        .bind(&message.content)
+        .execute(&mut *tx)
+        .await?;
+
+    let mut attachments = Vec::new();
+    if !attachment_ids.is_empty() {
+        for attachment_id in attachment_ids {
+            sqlx::query(
+                "UPDATE attachments SET message_id = ? WHERE id = ? AND uploader_id = ? AND message_id IS NULL",
+            )
+            .bind(&message.id)
+            .bind(attachment_id)
+            .bind(&message.sender_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        attachments = sqlx::query_as("SELECT * FROM attachments WHERE message_id = ?")
+            .bind(&message.id)
+            .fetch_all(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(attachments)
+}
+
+pub(super) async fn edit_message(
     state: &AppState,
-    client_id: ClientId,
-    user: &AuthUser,
+    conn: &Connection,
     message_id: String,
     content: String,
-) {
-    if let Err(e) = flux_shared::validation::validate_message_content(&content) {
-        state
-            .gateway
-            .send_to(client_id, &ServerEvent::Error { message: e })
-            .await;
-        return;
+) -> sqlx::Result<()> {
+    if let Err(e) = validate_message_content(&content) {
+        send_error(state, conn, e).await;
+        return Ok(());
     }
-
-    let row = sqlx::query_as::<_, (String, String)>(
-        "SELECT sender_id, channel_id FROM messages WHERE id = ?",
-    )
-    .bind(&message_id)
-    .fetch_optional(&state.db)
-    .await
-    .ok()
-    .flatten();
-
-    let (sender_id, channel_id) = match row {
-        Some(r) => r,
-        None => return,
+    let Some((sender_id, channel_id)) = message_origin(&state.db, &message_id).await? else {
+        return Ok(());
     };
-
-    if sender_id != user.id {
-        state
-            .gateway
-            .send_to(client_id, &ServerEvent::Error { message: "Not your message".into() })
-            .await;
-        return;
+    if sender_id != conn.user.id {
+        send_error(state, conn, "Not your message").await;
+        return Ok(());
     }
 
-    let now = chrono::Utc::now().to_rfc3339();
-
-    let _ = sqlx::query("UPDATE messages SET content = ?, edited_at = ? WHERE id = ?")
+    let edited_at = chrono::Utc::now().to_rfc3339();
+    let mut tx = state.db.begin().await?;
+    sqlx::query("UPDATE messages SET content = ?, edited_at = ? WHERE id = ?")
         .bind(&content)
-        .bind(&now)
+        .bind(&edited_at)
         .bind(&message_id)
-        .execute(&state.db)
-        .await;
-
-    let _ = sqlx::query("DELETE FROM messages_fts WHERE message_id = ?")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM messages_fts WHERE message_id = ?")
         .bind(&message_id)
-        .execute(&state.db)
-        .await;
-    let _ = sqlx::query("INSERT INTO messages_fts (message_id, plaintext) VALUES (?, ?)")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO messages_fts (message_id, plaintext) VALUES (?, ?)")
         .bind(&message_id)
         .bind(&content)
-        .execute(&state.db)
-        .await;
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
 
-    state
-        .gateway
-        .broadcast_channel(
-            &channel_id,
-            &ServerEvent::MessageEdit { message_id, content, edited_at: now },
-            None,
-        )
-        .await;
+    let event = ServerEvent::MessageEdit {
+        message_id,
+        content,
+        edited_at,
+    };
+    state.gateway.broadcast_channel(&channel_id, &event, None).await;
+    Ok(())
 }
 
-pub async fn handle_delete_message(
+pub(super) async fn delete_message(state: &AppState, conn: &Connection, message_id: String) -> sqlx::Result<()> {
+    let Some((sender_id, channel_id)) = message_origin(&state.db, &message_id).await? else {
+        return Ok(());
+    };
+    if sender_id != conn.user.id {
+        send_error(state, conn, "Not your message").await;
+        return Ok(());
+    }
+
+    let mut tx = state.db.begin().await?;
+    sqlx::query("DELETE FROM messages_fts WHERE message_id = ?")
+        .bind(&message_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM messages WHERE id = ?")
+        .bind(&message_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    let event = ServerEvent::MessageDelete {
+        message_id,
+        channel_id: channel_id.clone(),
+    };
+    state.gateway.broadcast_channel(&channel_id, &event, None).await;
+    Ok(())
+}
+
+pub(super) async fn typing(state: &AppState, conn: &Connection, channel_id: String, active: bool) {
+    let event = ServerEvent::Typing {
+        channel_id: channel_id.clone(),
+        user_id: conn.user.id.clone(),
+        active,
+    };
+    state.gateway.broadcast_channel(&channel_id, &event, Some(conn.id)).await;
+}
+
+pub(super) async fn add_reaction(
     state: &AppState,
-    client_id: ClientId,
-    user: &AuthUser,
+    conn: &Connection,
     message_id: String,
-) {
-    let row = sqlx::query_as::<_, (String, String)>(
-        "SELECT sender_id, channel_id FROM messages WHERE id = ?",
-    )
-    .bind(&message_id)
-    .fetch_optional(&state.db)
-    .await
-    .ok()
-    .flatten();
-
-    let (sender_id, channel_id) = match row {
-        Some(r) => r,
-        None => return,
+    emoji: String,
+) -> sqlx::Result<()> {
+    let Some((_, channel_id)) = message_origin(&state.db, &message_id).await? else {
+        return Ok(());
     };
-
-    if sender_id != user.id {
-        state
-            .gateway
-            .send_to(client_id, &ServerEvent::Error { message: "Not your message".into() })
-            .await;
-        return;
+    let added = sqlx::query(
+        "INSERT INTO reactions (id, message_id, user_id, emoji, created_at)
+         SELECT ?1, ?2, ?3, ?4, ?5
+         WHERE NOT EXISTS (SELECT 1 FROM reactions WHERE message_id = ?2 AND user_id = ?3 AND emoji = ?4)",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(&message_id)
+    .bind(&conn.user.id)
+    .bind(&emoji)
+    .bind(chrono::Utc::now().to_rfc3339())
+    .execute(&state.db)
+    .await?
+    .rows_affected()
+        > 0;
+    if !added {
+        return Ok(());
     }
 
-    let _ = sqlx::query("DELETE FROM messages_fts WHERE message_id = ?")
-        .bind(&message_id)
-        .execute(&state.db)
-        .await;
-
-    let _ = sqlx::query("DELETE FROM messages WHERE id = ?")
-        .bind(&message_id)
-        .execute(&state.db)
-        .await;
-
-    state
-        .gateway
-        .broadcast_channel(
-            &channel_id,
-            &ServerEvent::MessageDelete {
-                message_id,
-                channel_id: channel_id.clone(),
-            },
-            None,
-        )
-        .await;
+    let event = ServerEvent::ReactionAdd {
+        message_id,
+        user_id: conn.user.id.clone(),
+        emoji,
+    };
+    state.gateway.broadcast_channel(&channel_id, &event, None).await;
+    Ok(())
 }
 
-pub async fn handle_typing(
+pub(super) async fn remove_reaction(
     state: &AppState,
-    client_id: ClientId,
-    user: &AuthUser,
-    channel_id: &str,
-    active: bool,
-) {
-    state
-        .gateway
-        .broadcast_channel(
-            channel_id,
-            &ServerEvent::Typing {
-                channel_id: channel_id.to_string(),
-                user_id: user.id.clone(),
-                active,
-            },
-            Some(client_id),
-        )
-        .await;
+    conn: &Connection,
+    message_id: String,
+    emoji: String,
+) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM reactions WHERE message_id = ? AND user_id = ? AND emoji = ?")
+        .bind(&message_id)
+        .bind(&conn.user.id)
+        .bind(&emoji)
+        .execute(&state.db)
+        .await?;
+    let Some((_, channel_id)) = message_origin(&state.db, &message_id).await? else {
+        return Ok(());
+    };
+
+    let event = ServerEvent::ReactionRemove {
+        message_id,
+        user_id: conn.user.id.clone(),
+        emoji,
+    };
+    state.gateway.broadcast_channel(&channel_id, &event, None).await;
+    Ok(())
 }
