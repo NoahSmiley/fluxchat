@@ -4,7 +4,7 @@ pub use preview::link_preview;
 
 use axum::{
     body::Body,
-    extract::{Multipart, Path, State},
+    extract::{multipart::Field, Multipart, Path, State},
     http::{header, StatusCode},
     response::{IntoResponse, Response},
     Json,
@@ -12,6 +12,7 @@ use axum::{
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Arc;
+use tokio::io::AsyncWriteExt;
 use tokio_util::io::ReaderStream;
 
 use crate::auth::AuthUser;
@@ -39,6 +40,13 @@ fn stored_path(upload_dir: &str, id: &str, filename: &str) -> PathBuf {
     PathBuf::from(upload_dir).join(format!("{id}.{ext}"))
 }
 
+/// Request body limit for uploads: the configured file size plus room for the
+/// multipart framing around it.
+pub fn upload_body_limit(max_upload_bytes: u64) -> usize {
+    const MULTIPART_OVERHEAD: u64 = 64 * 1024;
+    usize::try_from(max_upload_bytes.saturating_add(MULTIPART_OVERHEAD)).unwrap_or(usize::MAX)
+}
+
 /// POST /api/upload. The attachment is linked to a message when the message is sent.
 pub async fn upload(
     State(state): State<Arc<AppState>>,
@@ -56,26 +64,16 @@ pub async fn upload(
         .content_type()
         .unwrap_or("application/octet-stream")
         .to_string();
-    let data = field
-        .bytes()
-        .await
-        .map_err(|_| AppError::bad_request("Failed to read file"))?;
-
-    let max = state.config.max_upload_bytes;
-    let size = data.len() as u64;
-    if size > max {
-        return Err(AppError::new(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            format!("File too large. Max size: {} MB", max / (1024 * 1024)),
-        ));
-    }
 
     let id = uuid::Uuid::new_v4().to_string();
     let path = stored_path(&state.config.upload_dir, &id, &filename);
-    if let Err(e) = tokio::fs::write(&path, &data).await {
-        tracing::error!("Writing upload {}: {e}", path.display());
-        return Err(AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "Failed to save file"));
-    }
+    let size = match save_upload(field, &path, state.config.max_upload_bytes).await {
+        Ok(size) => size,
+        Err(e) => {
+            let _ = tokio::fs::remove_file(&path).await;
+            return Err(e);
+        }
+    };
 
     let inserted = sqlx::query(
         "INSERT INTO attachments (id, message_id, uploader_id, filename, content_type, size, created_at)
@@ -85,7 +83,7 @@ pub async fn upload(
     .bind(&user.id)
     .bind(&filename)
     .bind(&content_type)
-    .bind(data.len() as i64)
+    .bind(i64::try_from(size)?)
     .bind(chrono::Utc::now().to_rfc3339())
     .execute(&state.db)
     .await;
@@ -99,6 +97,34 @@ pub async fn upload(
     }
 
     Ok(Json(UploadResponse { id, filename, content_type, size }))
+}
+
+/// Streams an upload to `path`, failing once it exceeds `max` bytes. Returns
+/// the size written. The caller removes the file on error.
+async fn save_upload(mut field: Field<'_>, path: &std::path::Path, max: u64) -> AppResult<u64> {
+    let save_failed = |e: std::io::Error| {
+        tracing::error!("Writing upload {}: {e}", path.display());
+        AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "Failed to save file")
+    };
+
+    let mut file = tokio::fs::File::create(path).await.map_err(save_failed)?;
+    let mut size = 0u64;
+    while let Some(chunk) = field
+        .chunk()
+        .await
+        .map_err(|_| AppError::bad_request("Failed to read file"))?
+    {
+        size += chunk.len() as u64;
+        if size > max {
+            return Err(AppError::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!("File too large. Max size: {} MB", max / (1024 * 1024)),
+            ));
+        }
+        file.write_all(&chunk).await.map_err(save_failed)?;
+    }
+    file.flush().await.map_err(save_failed)?;
+    Ok(size)
 }
 
 /// GET /api/files/{id}/{filename}

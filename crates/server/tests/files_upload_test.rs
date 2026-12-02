@@ -50,6 +50,44 @@ async fn upload_file_creates_attachment_record() {
 }
 
 #[tokio::test]
+async fn uploads_are_limited_by_max_upload_bytes_not_the_json_body_limit() {
+    use flux_server::{config::Config, routes};
+
+    let pool = common::setup_test_db().await;
+    std::fs::create_dir_all(common::UPLOAD_DIR).ok();
+    let (_user_id, token) = common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
+    let config = Config { max_upload_bytes: 12 * 1024 * 1024, ..common::test_config() };
+    let server = TestServer::new(routes::build_router(common::test_state(pool, config))).unwrap();
+
+    // Larger than the 10 MB limit on other request bodies.
+    let size = 11 * 1024 * 1024;
+    let (h, v) = auth_header(&token);
+    let res = server
+        .post("/api/upload")
+        .add_header(h, v)
+        .multipart(MultipartForm::new().add_part(
+            "file",
+            Part::bytes(vec![7u8; size]).file_name("big.bin").mime_type("application/octet-stream"),
+        ))
+        .await;
+    res.assert_status_ok();
+    let body: serde_json::Value = res.json();
+    assert_eq!(body["size"], size);
+    let stored = format!("{}/{}.bin", common::UPLOAD_DIR, body["id"].as_str().unwrap());
+    assert_eq!(std::fs::metadata(&stored).unwrap().len(), size as u64);
+    std::fs::remove_file(stored).unwrap();
+
+    // Other routes keep the smaller limit.
+    let (h, v) = auth_header(&token);
+    server
+        .patch("/api/users/me")
+        .add_header(h, v)
+        .json(&serde_json::json!({ "image": "x".repeat(size) }))
+        .await
+        .assert_status(StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
 async fn upload_file_no_file_returns_400() {
     let (server, pool) = setup().await;
 
