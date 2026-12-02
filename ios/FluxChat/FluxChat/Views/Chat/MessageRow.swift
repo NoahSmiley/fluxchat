@@ -17,12 +17,6 @@ struct MessageRow: View {
 
     /// Binding to trigger the message action sheet in the parent view.
     var onLongPress: ((Message, String) -> Void)?
-
-    // MARK: - Desktop Color Palette
-
-    private let textPrimary = Color(red: 0.91, green: 0.91, blue: 0.91)    // #e8e8e8
-    private let textSecondary = Color(red: 0.533, green: 0.533, blue: 0.533) // #888888
-    private let textMuted = Color(red: 0.333, green: 0.333, blue: 0.333)   // #555555
     private let hoverBg = Color.white.opacity(0.02)
     private let highlightBg = Color.white.opacity(0.06)
 
@@ -83,22 +77,22 @@ struct MessageRow: View {
                             .frame(width: 6, height: 6)
                     }
 
-                    Text(formattedTime)
+                    Text(Timestamp.messageLabel(message.createdAt))
                         .font(.system(size: 11))
-                        .foregroundStyle(textMuted)
+                        .foregroundStyle(Theme.textMuted)
                 }
 
                 // Message text
                 Text(decryptedText)
                     .font(.system(size: 15))
-                    .foregroundStyle(textPrimary)
+                    .foregroundStyle(Theme.textPrimary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
 
                 if message.editedAt != nil {
                     Text("(edited)")
                         .font(.system(size: 10))
-                        .foregroundStyle(textMuted)
+                        .foregroundStyle(Theme.textMuted)
                 }
 
                 // Link preview
@@ -124,14 +118,14 @@ struct MessageRow: View {
             // Message text indented to align with header messages
             Text(decryptedText)
                 .font(.system(size: 15))
-                .foregroundStyle(textPrimary)
+                .foregroundStyle(Theme.textPrimary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
 
             if message.editedAt != nil {
                 Text("(edited)")
                     .font(.system(size: 10))
-                    .foregroundStyle(textMuted)
+                    .foregroundStyle(Theme.textMuted)
             }
 
             // Link preview
@@ -169,16 +163,16 @@ struct MessageRow: View {
     private func attachmentFileRow(_ attachment: Attachment) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "doc.fill")
-                .foregroundStyle(textSecondary)
+                .foregroundStyle(Theme.textSecondary)
                 .font(.system(size: 14))
             VStack(alignment: .leading, spacing: 1) {
                 Text(attachment.filename)
                     .font(.system(size: 13))
-                    .foregroundStyle(textPrimary.opacity(0.8))
+                    .foregroundStyle(Theme.textPrimary.opacity(0.8))
                     .lineLimit(1)
                 Text(formatFileSize(attachment.size))
                     .font(.system(size: 11))
-                    .foregroundStyle(textMuted)
+                    .foregroundStyle(Theme.textMuted)
             }
         }
         .padding(8)
@@ -204,7 +198,7 @@ struct MessageRow: View {
                             .font(.system(size: 12))
                         Text("\(group.userIds.count)")
                             .font(.system(size: 11))
-                            .foregroundStyle(textSecondary)
+                            .foregroundStyle(Theme.textSecondary)
                     }
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
@@ -244,37 +238,6 @@ struct MessageRow: View {
         chatState.member(for: message.senderId)?.image
     }
 
-    private var formattedTime: String {
-        formatTimestamp(message.createdAt)
-    }
-
-    private func formatTimestamp(_ iso: String) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        guard let date = formatter.date(from: iso) else {
-            formatter.formatOptions = [.withInternetDateTime]
-            guard let date2 = formatter.date(from: iso) else { return iso }
-            return timeString(date2)
-        }
-        return timeString(date)
-    }
-
-    private func timeString(_ date: Date) -> String {
-        let calendar = Calendar.current
-        let timeFormatter = DateFormatter()
-
-        if calendar.isDateInToday(date) {
-            timeFormatter.dateFormat = "h:mm a"
-            return "Today at \(timeFormatter.string(from: date))"
-        } else if calendar.isDateInYesterday(date) {
-            timeFormatter.dateFormat = "h:mm a"
-            return "Yesterday at \(timeFormatter.string(from: date))"
-        } else {
-            timeFormatter.dateFormat = "M/d/yy h:mm a"
-            return timeFormatter.string(from: date)
-        }
-    }
-
     private func formatFileSize(_ bytes: Int) -> String {
         if bytes < 1024 { return "\(bytes) B" }
         if bytes < 1024 * 1024 { return "\(bytes / 1024) KB" }
@@ -297,7 +260,6 @@ private struct MessageImageView: View {
     private let maxImageWidth: CGFloat = 280
     private let placeholderHeight: CGFloat = 160
     private let bgCard = Color.white.opacity(0.04)
-    private let textMuted = Color(red: 0.333, green: 0.333, blue: 0.333)
 
     var body: some View {
         Group {
@@ -319,10 +281,10 @@ private struct MessageImageView: View {
                 VStack(spacing: 6) {
                     Image(systemName: "photo")
                         .font(.system(size: 24))
-                        .foregroundStyle(textMuted)
+                        .foregroundStyle(Theme.textMuted)
                     Text("Failed to load image")
                         .font(.system(size: 12))
-                        .foregroundStyle(textMuted)
+                        .foregroundStyle(Theme.textMuted)
                 }
                 .frame(width: 200, height: 100)
                 .background(bgCard)
@@ -335,10 +297,10 @@ private struct MessageImageView: View {
                     .overlay(
                         VStack(spacing: 8) {
                             ProgressView()
-                                .tint(textMuted)
+                                .tint(Theme.textMuted)
                             Text(attachment.filename)
                                 .font(.system(size: 11))
-                                .foregroundStyle(textMuted)
+                                .foregroundStyle(Theme.textMuted)
                                 .lineLimit(1)
                         }
                     )

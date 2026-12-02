@@ -15,8 +15,8 @@ struct PendingAttachment: Identifiable {
 }
 
 /// Text input bar at the bottom of the chat view matching the desktop Flux design:
-/// - Outer bar background: #0e0e0e (bgSecondary)
-/// - Inner text field: #161616 (bgInput) with rounded corners
+/// - Outer bar background: #0e0e0e (Theme.bgSecondary)
+/// - Inner text field: #161616 (Theme.bgInput) with rounded corners
 /// - Placeholder: "Message #channel-name"
 /// - Plus button on left for attachments
 /// - Send button (arrow up) appears white when text is entered
@@ -45,24 +45,11 @@ struct MessageInput: View {
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
     @State private var showPhotoPicker = false
     @State private var showFilePicker = false
-
-    // MARK: - Desktop Color Palette
-
-    private let bgPrimary = Color(red: 0.039, green: 0.039, blue: 0.039)   // #0a0a0a
-    private let bgSecondary = Color(red: 0.055, green: 0.055, blue: 0.055) // #0e0e0e
-    private let bgInput = Color(red: 0.086, green: 0.086, blue: 0.086)     // #161616
-    private let bgTertiary = Color(red: 0.102, green: 0.102, blue: 0.102)  // #1a1a1a
-    private let borderColor = Color(red: 0.102, green: 0.102, blue: 0.102) // #1a1a1a
-    private let textPrimary = Color(red: 0.91, green: 0.91, blue: 0.91)    // #e8e8e8
-    private let textSecondary = Color(red: 0.533, green: 0.533, blue: 0.533) // #888888
-    private let textMuted = Color(red: 0.333, green: 0.333, blue: 0.333)   // #555555
-    private let accentColor = Color(red: 0.345, green: 0.518, blue: 1.0)   // blue accent
-
     var body: some View {
         VStack(spacing: 0) {
             // Subtle top border
             Rectangle()
-                .fill(borderColor)
+                .fill(Theme.bgTertiary)
                 .frame(height: 1)
 
             // Edit mode bar
@@ -84,7 +71,7 @@ struct MessageInput: View {
                     } label: {
                         Image(systemName: "plus.circle.fill")
                             .font(.system(size: 22))
-                            .foregroundStyle(textMuted)
+                            .foregroundStyle(Theme.textMuted)
                     }
                     .padding(.bottom, 4)
                 }
@@ -97,7 +84,7 @@ struct MessageInput: View {
                 )
                 .textFieldStyle(.plain)
                 .font(.system(size: 15))
-                .foregroundStyle(textPrimary)
+                .foregroundStyle(Theme.textPrimary)
                 .lineLimit(1...6)
                 .focused($isFocused)
                 .onChange(of: text) { _, newValue in
@@ -108,11 +95,11 @@ struct MessageInput: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(bgInput)
+                .background(Theme.bgInput)
                 .clipShape(RoundedRectangle(cornerRadius: 18))
                 .overlay(
                     RoundedRectangle(cornerRadius: 18)
-                        .stroke(borderColor, lineWidth: 1)
+                        .stroke(Theme.bgTertiary, lineWidth: 1)
                 )
 
                 // Send button
@@ -122,7 +109,7 @@ struct MessageInput: View {
                     Image(systemName: editingMessage != nil ? "checkmark.circle.fill" : "arrow.up.circle.fill")
                         .font(.system(size: 28))
                         .foregroundStyle(
-                            canSend ? .white : textMuted
+                            canSend ? .white : Theme.textMuted
                         )
                 }
                 .disabled(!canSend)
@@ -130,7 +117,7 @@ struct MessageInput: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .background(bgSecondary)
+            .background(Theme.bgSecondary)
         }
         .onChange(of: editingText) { _, newValue in
             if let newValue {
@@ -176,17 +163,17 @@ struct MessageInput: View {
         HStack(spacing: 10) {
             Image(systemName: "pencil")
                 .font(.system(size: 13))
-                .foregroundStyle(accentColor)
+                .foregroundStyle(Theme.accent)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text("Editing message")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(accentColor)
+                    .foregroundStyle(Theme.accent)
 
                 if let original = editingText {
                     Text(original)
                         .font(.system(size: 12))
-                        .foregroundStyle(textSecondary)
+                        .foregroundStyle(Theme.textSecondary)
                         .lineLimit(1)
                 }
             }
@@ -199,12 +186,12 @@ struct MessageInput: View {
             } label: {
                 Image(systemName: "xmark.circle.fill")
                     .font(.system(size: 18))
-                    .foregroundStyle(textMuted)
+                    .foregroundStyle(Theme.textMuted)
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(bgSecondary)
+        .background(Theme.bgSecondary)
     }
 
     // MARK: - Pending Attachments Row
@@ -219,7 +206,7 @@ struct MessageInput: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
         }
-        .background(bgSecondary)
+        .background(Theme.bgSecondary)
     }
 
     private func pendingAttachmentCard(_ attachment: PendingAttachment) -> some View {
@@ -234,12 +221,12 @@ struct MessageInput: View {
                         .clipShape(RoundedRectangle(cornerRadius: 6))
                 } else {
                     RoundedRectangle(cornerRadius: 6)
-                        .fill(bgInput)
+                        .fill(Theme.bgInput)
                         .frame(width: 80, height: 60)
                         .overlay(
                             Image(systemName: "doc.fill")
                                 .font(.system(size: 20))
-                                .foregroundStyle(textMuted)
+                                .foregroundStyle(Theme.textMuted)
                         )
                 }
 
@@ -276,7 +263,7 @@ struct MessageInput: View {
 
             Text(attachment.filename)
                 .font(.system(size: 10))
-                .foregroundStyle(textSecondary)
+                .foregroundStyle(Theme.textSecondary)
                 .lineLimit(1)
                 .frame(width: 80, alignment: .leading)
         }

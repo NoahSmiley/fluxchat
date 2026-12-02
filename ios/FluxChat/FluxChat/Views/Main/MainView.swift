@@ -41,19 +41,6 @@ struct MainView: View {
 
     private let channelDrawerWidth: CGFloat = 280
     private let dragThreshold: CGFloat = 80
-
-    // MARK: - Color Palette
-
-    private let bgPrimary = Color(red: 0.039, green: 0.039, blue: 0.039)   // #0a0a0a
-    private let bgSecondary = Color(red: 0.055, green: 0.055, blue: 0.055) // #0e0e0e
-    private let bgTertiary = Color(red: 0.102, green: 0.102, blue: 0.102)  // #1a1a1a
-    private let bgInput = Color(red: 0.086, green: 0.086, blue: 0.086)     // #161616
-    private let borderColor = Color(red: 0.086, green: 0.086, blue: 0.086) // #161616
-    private let textPrimary = Color(red: 0.91, green: 0.91, blue: 0.91)    // #e8e8e8
-    private let textSecondary = Color(red: 0.533, green: 0.533, blue: 0.533) // #888888
-    private let textMuted = Color(red: 0.333, green: 0.333, blue: 0.333)   // #555555
-    private let danger = Color(red: 1.0, green: 0.267, blue: 0.267)        // #ff4444
-
     // MARK: - Computed Offsets
 
     private var effectiveOffset: CGFloat {
@@ -82,7 +69,7 @@ struct MainView: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                bgPrimary.ignoresSafeArea()
+                Theme.bgPrimary.ignoresSafeArea()
 
                 // Channel drawer (slides from left)
                 ChannelDrawerView(
@@ -137,7 +124,7 @@ struct MainView: View {
                         ToolbarItem(placement: .principal) {
                             Text("Settings")
                                 .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(textPrimary)
+                                .foregroundStyle(Theme.textPrimary)
                         }
                         ToolbarItem(placement: .topBarLeading) {
                             Button("Done") {
@@ -146,10 +133,10 @@ struct MainView: View {
                             .foregroundStyle(.white)
                         }
                     }
-                    .toolbarBackground(bgPrimary, for: .navigationBar)
+                    .toolbarBackground(Theme.bgPrimary, for: .navigationBar)
                     .toolbarBackground(.visible, for: .navigationBar)
             }
-            .presentationBackground(bgPrimary)
+            .presentationBackground(Theme.bgPrimary)
         }
         .fullScreenCover(item: $showDMChat) { dm in
             NavigationStack {
@@ -184,11 +171,11 @@ struct MainView: View {
                     VStack(spacing: 0) {
                         voiceNavBar(channel: channel)
                         Rectangle()
-                            .fill(borderColor)
+                            .fill(Theme.border)
                             .frame(height: 1)
                         VoiceView(channel: channel)
                     }
-                    .background(bgSecondary)
+                    .background(Theme.bgSecondary)
                 } else {
                     ChatView(
                         channel: channel,
@@ -236,18 +223,18 @@ struct MainView: View {
             } label: {
                 Image(systemName: "line.3.horizontal")
                     .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(textPrimary)
+                    .foregroundStyle(Theme.textPrimary)
                     .frame(width: 36, height: 36)
             }
 
             HStack(spacing: 6) {
                 Image(systemName: "speaker.wave.2")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(textSecondary)
+                    .foregroundStyle(Theme.textSecondary)
 
                 Text(channel.name)
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(textPrimary)
+                    .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
             }
 
@@ -255,7 +242,7 @@ struct MainView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 8)
-        .background(bgPrimary)
+        .background(Theme.bgPrimary)
     }
 
     // MARK: - Empty State
@@ -269,7 +256,7 @@ struct MainView: View {
                 } label: {
                     Image(systemName: "line.3.horizontal")
                         .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(textPrimary)
+                        .foregroundStyle(Theme.textPrimary)
                         .frame(width: 36, height: 36)
                 }
 
@@ -285,10 +272,10 @@ struct MainView: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 8)
-            .background(bgPrimary)
+            .background(Theme.bgPrimary)
 
             Rectangle()
-                .fill(borderColor)
+                .fill(Theme.border)
                 .frame(height: 1)
 
             // Content
@@ -296,23 +283,23 @@ struct MainView: View {
                 VStack(spacing: 16) {
                     Spacer()
                     ProgressView()
-                        .tint(textSecondary)
+                        .tint(Theme.textSecondary)
                     Text("Loading...")
                         .font(.system(size: 14))
-                        .foregroundStyle(textSecondary)
+                        .foregroundStyle(Theme.textSecondary)
                     Spacer()
                 }
             } else {
                 VStack(spacing: 16) {
                     Spacer()
                     FluxLogoView(size: 56)
-                        .foregroundStyle(textMuted.opacity(0.5))
+                        .foregroundStyle(Theme.textMuted.opacity(0.5))
                     Text("Select a channel")
                         .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(textSecondary)
+                        .foregroundStyle(Theme.textSecondary)
                     Text("Swipe right or tap the menu to browse channels")
                         .font(.system(size: 13))
-                        .foregroundStyle(textMuted)
+                        .foregroundStyle(Theme.textMuted)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 40)
                     Spacer()
@@ -320,7 +307,7 @@ struct MainView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(bgSecondary)
+        .background(Theme.bgSecondary)
     }
 
     // MARK: - Swipe Gesture
@@ -407,9 +394,9 @@ struct MainView: View {
                             ZStack(alignment: .bottomTrailing) {
                                 if isUploadingAvatar {
                                     Circle()
-                                        .fill(bgTertiary)
+                                        .fill(Theme.bgTertiary)
                                         .frame(width: 72, height: 72)
-                                        .overlay(ProgressView().tint(textSecondary))
+                                        .overlay(ProgressView().tint(Theme.textSecondary))
                                 } else {
                                     AvatarView(username: user.username, image: user.image, size: 72)
                                 }
@@ -419,9 +406,9 @@ struct MainView: View {
                                     .font(.system(size: 10, weight: .semibold))
                                     .foregroundStyle(.white)
                                     .frame(width: 24, height: 24)
-                                    .background(Circle().fill(bgTertiary))
+                                    .background(Circle().fill(Theme.bgTertiary))
                                     .overlay(
-                                        Circle().stroke(bgPrimary, lineWidth: 2)
+                                        Circle().stroke(Theme.bgPrimary, lineWidth: 2)
                                     )
                             }
                         }
@@ -437,16 +424,16 @@ struct MainView: View {
                                 TextField("Username", text: $editedUsername)
                                     .textFieldStyle(.plain)
                                     .font(.system(size: 17, weight: .semibold))
-                                    .foregroundStyle(textPrimary)
+                                    .foregroundStyle(Theme.textPrimary)
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 8)
                                     .background(
                                         RoundedRectangle(cornerRadius: 8)
-                                            .fill(bgInput)
+                                            .fill(Theme.bgInput)
                                     )
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 8)
-                                            .stroke(borderColor, lineWidth: 1)
+                                            .stroke(Theme.border, lineWidth: 1)
                                     )
                                     .autocorrectionDisabled()
                                     .textInputAutocapitalization(.never)
@@ -458,7 +445,7 @@ struct MainView: View {
                                 } label: {
                                     if isSavingProfile {
                                         ProgressView()
-                                            .tint(textPrimary)
+                                            .tint(Theme.textPrimary)
                                             .frame(width: 32, height: 32)
                                     } else {
                                         Image(systemName: "checkmark.circle.fill")
@@ -475,7 +462,7 @@ struct MainView: View {
                                 } label: {
                                     Image(systemName: "xmark.circle.fill")
                                         .font(.system(size: 22))
-                                        .foregroundStyle(textMuted)
+                                        .foregroundStyle(Theme.textMuted)
                                 }
                             }
                         } else {
@@ -486,11 +473,11 @@ struct MainView: View {
                                 HStack(spacing: 6) {
                                     Text(user.username)
                                         .font(.system(size: 17, weight: .semibold))
-                                        .foregroundStyle(textPrimary)
+                                        .foregroundStyle(Theme.textPrimary)
 
                                     Image(systemName: "pencil")
                                         .font(.system(size: 12))
-                                        .foregroundStyle(textMuted)
+                                        .foregroundStyle(Theme.textMuted)
                                 }
                             }
                             .buttonStyle(.plain)
@@ -499,13 +486,13 @@ struct MainView: View {
                         // Email (non-editable)
                         Text(user.email)
                             .font(.system(size: 13))
-                            .foregroundStyle(textSecondary)
+                            .foregroundStyle(Theme.textSecondary)
 
                         // Error message
                         if let profileError {
                             Text(profileError)
                                 .font(.system(size: 12))
-                                .foregroundStyle(danger)
+                                .foregroundStyle(Theme.danger)
                                 .multilineTextAlignment(.center)
                         }
                     }
@@ -513,11 +500,11 @@ struct MainView: View {
                     .frame(maxWidth: .infinity)
                     .background(
                         RoundedRectangle(cornerRadius: 12)
-                            .fill(bgSecondary)
+                            .fill(Theme.bgSecondary)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 12)
-                            .stroke(borderColor, lineWidth: 1)
+                            .stroke(Theme.border, lineWidth: 1)
                     )
                     .padding(.horizontal, 16)
                 }
@@ -526,24 +513,24 @@ struct MainView: View {
                 VStack(spacing: 0) {
                     HStack(spacing: 12) {
                         FluxLogoView(size: 20)
-                            .foregroundStyle(textSecondary)
+                            .foregroundStyle(Theme.textSecondary)
                         Text("iOS")
                             .font(.system(size: 14))
-                            .foregroundStyle(textSecondary)
+                            .foregroundStyle(Theme.textSecondary)
                         Spacer()
                         Text("1.0")
                             .font(.system(size: 13))
-                            .foregroundStyle(textMuted)
+                            .foregroundStyle(Theme.textMuted)
                     }
                     .padding(16)
                 }
                 .background(
                     RoundedRectangle(cornerRadius: 12)
-                        .fill(bgSecondary)
+                        .fill(Theme.bgSecondary)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 12)
-                        .stroke(borderColor, lineWidth: 1)
+                        .stroke(Theme.border, lineWidth: 1)
                 )
                 .padding(.horizontal, 16)
 
@@ -559,16 +546,16 @@ struct MainView: View {
                         Text("Sign Out")
                             .font(.system(size: 15, weight: .medium))
                     }
-                    .foregroundStyle(danger)
+                    .foregroundStyle(Theme.danger)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
                     .background(
                         RoundedRectangle(cornerRadius: 12)
-                            .fill(bgTertiary)
+                            .fill(Theme.bgTertiary)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 12)
-                            .stroke(borderColor, lineWidth: 1)
+                            .stroke(Theme.border, lineWidth: 1)
                     )
                 }
                 .padding(.horizontal, 16)
@@ -576,7 +563,7 @@ struct MainView: View {
                 Spacer()
             }
         }
-        .background(bgPrimary)
+        .background(Theme.bgPrimary)
     }
 
     // MARK: - Profile Actions

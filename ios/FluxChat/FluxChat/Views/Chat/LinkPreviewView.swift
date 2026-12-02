@@ -5,8 +5,8 @@ import SwiftUI
 /// results in a shared actor-isolated dictionary to avoid redundant network calls.
 ///
 /// Styled as a dark card matching the Flux aesthetic:
-/// - Background: #1a1a1a (bgTertiary)
-/// - Border: #161616 (borderColor)
+/// - Background: #1a1a1a (Theme.bgTertiary)
+/// - Border: #161616 (Theme.border)
 /// - Rounded corners, optional image, domain label, title, description
 struct LinkPreviewView: View {
     let messageText: String
@@ -14,16 +14,6 @@ struct LinkPreviewView: View {
     @State private var preview: LinkPreview?
     @State private var isLoading = false
     @State private var hasFailed = false
-
-    // MARK: - Color Palette
-
-    private let bgTertiary = Color(red: 0.102, green: 0.102, blue: 0.102)  // #1a1a1a
-    private let borderColor = Color(red: 0.086, green: 0.086, blue: 0.086) // #161616
-    private let textPrimary = Color(red: 0.91, green: 0.91, blue: 0.91)    // #e8e8e8
-    private let textSecondary = Color(red: 0.533, green: 0.533, blue: 0.533) // #888888
-    private let textMuted = Color(red: 0.333, green: 0.333, blue: 0.333)   // #555555
-    private let accentColor = Color(red: 0.345, green: 0.518, blue: 1.0)   // blue accent
-
     var body: some View {
         Group {
             if let preview {
@@ -61,7 +51,7 @@ struct LinkPreviewView: View {
                             .frame(height: 140)
                             .overlay(
                                 ProgressView()
-                                    .tint(textMuted)
+                                    .tint(Theme.textMuted)
                             )
                     }
                 }
@@ -73,7 +63,7 @@ struct LinkPreviewView: View {
                 if let domain = preview.domain {
                     Text(domain.uppercased())
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(textMuted)
+                        .foregroundStyle(Theme.textMuted)
                         .tracking(0.5)
                 }
 
@@ -81,7 +71,7 @@ struct LinkPreviewView: View {
                 if let title = preview.title, !title.isEmpty {
                     Text(title)
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(accentColor)
+                        .foregroundStyle(Theme.accent)
                         .lineLimit(2)
                 }
 
@@ -89,18 +79,18 @@ struct LinkPreviewView: View {
                 if let description = preview.description, !description.isEmpty {
                     Text(description)
                         .font(.system(size: 12))
-                        .foregroundStyle(textSecondary)
+                        .foregroundStyle(Theme.textSecondary)
                         .lineLimit(3)
                 }
             }
             .padding(10)
         }
         .frame(maxWidth: 340, alignment: .leading)
-        .background(bgTertiary)
+        .background(Theme.bgTertiary)
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .stroke(borderColor, lineWidth: 1)
+                .stroke(Theme.border, lineWidth: 1)
         )
         .padding(.top, 6)
     }
@@ -110,11 +100,11 @@ struct LinkPreviewView: View {
     private var loadingPlaceholder: some View {
         HStack(spacing: 8) {
             ProgressView()
-                .tint(textMuted)
+                .tint(Theme.textMuted)
                 .scaleEffect(0.7)
             Text("Loading preview...")
                 .font(.system(size: 11))
-                .foregroundStyle(textMuted)
+                .foregroundStyle(Theme.textMuted)
         }
         .padding(8)
         .padding(.top, 4)

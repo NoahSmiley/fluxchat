@@ -14,18 +14,6 @@ struct MessageActionSheet: View {
     let onCopyText: () -> Void
     let onDelete: () -> Void
     let onDismiss: () -> Void
-
-    // MARK: - Color Palette
-
-    private let bgPrimary = Color(red: 0.039, green: 0.039, blue: 0.039)   // #0a0a0a
-    private let bgSecondary = Color(red: 0.055, green: 0.055, blue: 0.055) // #0e0e0e
-    private let bgTertiary = Color(red: 0.102, green: 0.102, blue: 0.102)  // #1a1a1a
-    private let borderColor = Color(red: 0.086, green: 0.086, blue: 0.086) // #161616
-    private let textPrimary = Color(red: 0.91, green: 0.91, blue: 0.91)    // #e8e8e8
-    private let textSecondary = Color(red: 0.533, green: 0.533, blue: 0.533) // #888888
-    private let textMuted = Color(red: 0.333, green: 0.333, blue: 0.333)   // #555555
-    private let danger = Color(red: 1.0, green: 0.267, blue: 0.267)        // #ff4444
-
     private let quickReactions = [
         "\u{1F44D}", // thumbs up
         "\u{1F44E}", // thumbs down
@@ -43,7 +31,7 @@ struct MessageActionSheet: View {
         VStack(spacing: 0) {
             // Drag indicator
             RoundedRectangle(cornerRadius: 3)
-                .fill(textMuted)
+                .fill(Theme.textMuted)
                 .frame(width: 36, height: 4)
                 .padding(.top, 10)
                 .padding(.bottom, 14)
@@ -55,7 +43,7 @@ struct MessageActionSheet: View {
 
             // Divider
             Rectangle()
-                .fill(borderColor)
+                .fill(Theme.border)
                 .frame(height: 1)
                 .padding(.horizontal, 16)
 
@@ -101,7 +89,7 @@ struct MessageActionSheet: View {
 
                 if isOwnMessage {
                     Rectangle()
-                        .fill(borderColor)
+                        .fill(Theme.border)
                         .frame(height: 1)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 4)
@@ -109,7 +97,7 @@ struct MessageActionSheet: View {
                     actionButton(
                         icon: "trash",
                         label: "Delete Message",
-                        color: danger,
+                        color: Theme.danger,
                         action: {
                             onDismiss()
                             onDelete()
@@ -121,7 +109,7 @@ struct MessageActionSheet: View {
 
             Spacer().frame(height: 20)
         }
-        .background(bgSecondary)
+        .background(Theme.bgSecondary)
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .preferredColorScheme(.dark)
     }
@@ -152,7 +140,7 @@ struct MessageActionSheet: View {
                 .font(.system(size: 24))
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
-                .background(bgTertiary)
+                .background(Theme.bgTertiary)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
@@ -170,12 +158,12 @@ struct MessageActionSheet: View {
             HStack(spacing: 12) {
                 Image(systemName: icon)
                     .font(.system(size: 16))
-                    .foregroundStyle(color ?? textSecondary)
+                    .foregroundStyle(color ?? Theme.textSecondary)
                     .frame(width: 24)
 
                 Text(label)
                     .font(.system(size: 15))
-                    .foregroundStyle(color ?? textPrimary)
+                    .foregroundStyle(color ?? Theme.textPrimary)
 
                 Spacer()
             }

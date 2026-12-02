@@ -19,17 +19,6 @@ struct ChannelDrawerView: View {
 
     @State private var collapsedCategories: Set<String> = []
     @State private var hoveredMemberId: String?
-
-    // MARK: - Color Palette
-
-    private let bgPrimary = Color(red: 0.039, green: 0.039, blue: 0.039)   // #0a0a0a
-    private let bgSecondary = Color(red: 0.055, green: 0.055, blue: 0.055) // #0e0e0e
-    private let bgTertiary = Color(red: 0.102, green: 0.102, blue: 0.102)  // #1a1a1a
-    private let bgInput = Color(red: 0.086, green: 0.086, blue: 0.086)     // #161616
-    private let borderColor = Color(red: 0.086, green: 0.086, blue: 0.086) // #161616
-    private let textPrimary = Color(red: 0.91, green: 0.91, blue: 0.91)    // #e8e8e8
-    private let textSecondary = Color(red: 0.533, green: 0.533, blue: 0.533) // #888888
-    private let textMuted = Color(red: 0.333, green: 0.333, blue: 0.333)   // #555555
     private let activeChannelBg = Color.white.opacity(0.08)
 
     var body: some View {
@@ -37,12 +26,12 @@ struct ChannelDrawerView: View {
             memberSidebar
 
             Rectangle()
-                .fill(borderColor)
+                .fill(Theme.border)
                 .frame(width: 1)
 
             channelListPanel
         }
-        .background(bgPrimary)
+        .background(Theme.bgPrimary)
     }
 
     // MARK: - Member Sidebar (Left Strip)
@@ -88,9 +77,9 @@ struct ChannelDrawerView: View {
                 } label: {
                     Image(systemName: "bag.fill")
                         .font(.system(size: 16))
-                        .foregroundStyle(textMuted)
+                        .foregroundStyle(Theme.textMuted)
                         .frame(width: 40, height: 40)
-                        .background(bgTertiary)
+                        .background(Theme.bgTertiary)
                         .clipShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -101,9 +90,9 @@ struct ChannelDrawerView: View {
                 } label: {
                     Image(systemName: "gearshape.fill")
                         .font(.system(size: 16))
-                        .foregroundStyle(textMuted)
+                        .foregroundStyle(Theme.textMuted)
                         .frame(width: 40, height: 40)
-                        .background(bgTertiary)
+                        .background(Theme.bgTertiary)
                         .clipShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -111,7 +100,7 @@ struct ChannelDrawerView: View {
             .padding(.bottom, 10)
         }
         .frame(width: 60)
-        .background(bgSecondary)
+        .background(Theme.bgSecondary)
     }
 
     // MARK: - Sorted Members
@@ -171,10 +160,10 @@ struct ChannelDrawerView: View {
             if isHovered {
                 Text(member.username)
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(textPrimary)
+                    .foregroundStyle(Theme.textPrimary)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
-                    .background(bgTertiary)
+                    .background(Theme.bgTertiary)
                     .clipShape(RoundedRectangle(cornerRadius: 4))
                     .offset(x: 44)
                     .transition(.opacity.combined(with: .scale(scale: 0.8)))
@@ -225,13 +214,13 @@ struct ChannelDrawerView: View {
                 HStack {
                     Spacer()
                     ProgressView()
-                        .tint(textMuted)
+                        .tint(Theme.textMuted)
                     Spacer()
                 }
                 Spacer()
             }
         }
-        .background(bgPrimary)
+        .background(Theme.bgPrimary)
     }
 
     // MARK: - Server Header
@@ -244,7 +233,7 @@ struct ChannelDrawerView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
-        .background(bgPrimary)
+        .background(Theme.bgPrimary)
     }
 
     // MARK: - Category Header
@@ -265,12 +254,12 @@ struct ChannelDrawerView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(textMuted)
+                        .foregroundStyle(Theme.textMuted)
                         .rotationEffect(.degrees(isCollapsed ? 0 : 90))
 
                     Text(category.name.uppercased())
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(textMuted)
+                        .foregroundStyle(Theme.textMuted)
                         .tracking(0.5)
                         .lineLimit(1)
 
@@ -303,13 +292,13 @@ struct ChannelDrawerView: View {
                 // Channel type icon
                 channelIcon(for: channel.type)
                     .font(.system(size: 15))
-                    .foregroundStyle(isSelected ? textPrimary : (isUnread ? textPrimary : textMuted))
+                    .foregroundStyle(isSelected ? Theme.textPrimary : (isUnread ? Theme.textPrimary : Theme.textMuted))
                     .frame(width: 20)
 
                 // Channel name
                 Text(channel.name)
                     .font(.system(size: 15))
-                    .foregroundStyle(isSelected ? textPrimary : (isUnread ? textPrimary : textSecondary))
+                    .foregroundStyle(isSelected ? Theme.textPrimary : (isUnread ? Theme.textPrimary : Theme.textSecondary))
                     .fontWeight(isUnread ? .semibold : .regular)
                     .lineLimit(1)
 
@@ -321,7 +310,7 @@ struct ChannelDrawerView: View {
                    !participants.isEmpty {
                     Text("\(participants.count)")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(textPrimary)
+                        .foregroundStyle(Theme.textPrimary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(Color.green.opacity(0.2))

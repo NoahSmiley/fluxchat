@@ -252,7 +252,7 @@ private struct DMMessageRow: View {
                             .foregroundStyle(AvatarColor.color(for: otherUser.username))
                     }
 
-                    Text(formatTimestamp(message.createdAt))
+                    Text(Timestamp.dmLabel(message.createdAt))
                         .font(.system(size: 11))
                         .foregroundStyle(.gray)
                 }
@@ -276,29 +276,6 @@ private struct DMMessageRow: View {
 
     private var decryptedText: String {
         MessageCrypto.decryptMessage(message.ciphertext, key: dmKey, mlsEpoch: message.mlsEpoch)
-    }
-
-    private func formatTimestamp(_ isoString: String) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-
-        guard let date = formatter.date(from: isoString)
-                ?? ISO8601DateFormatter().date(from: isoString) else {
-            return ""
-        }
-
-        let displayFormatter = DateFormatter()
-        let calendar = Calendar.current
-
-        if calendar.isDateInToday(date) {
-            displayFormatter.dateFormat = "h:mm a"
-        } else if calendar.isDateInYesterday(date) {
-            displayFormatter.dateFormat = "'Yesterday' h:mm a"
-        } else {
-            displayFormatter.dateFormat = "MMM d, h:mm a"
-        }
-
-        return displayFormatter.string(from: date)
     }
 }
 

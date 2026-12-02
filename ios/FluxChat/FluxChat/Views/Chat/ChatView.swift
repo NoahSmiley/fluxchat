@@ -34,19 +34,6 @@ struct ChatView: View {
     @State private var isSearchLoading = false
     @State private var searchTask: Task<Void, Never>?
     @State private var highlightedMessageId: String?
-
-    // MARK: - Desktop Color Palette
-
-    private let bgPrimary = Color(red: 0.039, green: 0.039, blue: 0.039)   // #0a0a0a
-    private let bgSecondary = Color(red: 0.055, green: 0.055, blue: 0.055) // #0e0e0e
-    private let bgTertiary = Color(red: 0.102, green: 0.102, blue: 0.102)  // #1a1a1a
-    private let bgInput = Color(red: 0.086, green: 0.086, blue: 0.086)     // #161616
-    private let borderColor = Color(red: 0.086, green: 0.086, blue: 0.086) // #161616
-    private let textPrimary = Color(red: 0.91, green: 0.91, blue: 0.91)    // #e8e8e8
-    private let textSecondary = Color(red: 0.533, green: 0.533, blue: 0.533) // #888888
-    private let textMuted = Color(red: 0.333, green: 0.333, blue: 0.333)   // #555555
-    private let accentColor = Color(red: 0.345, green: 0.518, blue: 1.0)   // blue accent
-
     var body: some View {
         ZStack {
             VStack(spacing: 0) {
@@ -55,7 +42,7 @@ struct ChatView: View {
 
                 // Subtle border below nav bar
                 Rectangle()
-                    .fill(borderColor)
+                    .fill(Theme.border)
                     .frame(height: 1)
 
                 // Search bar (shown when searching)
@@ -78,12 +65,12 @@ struct ChatView: View {
                                     } label: {
                                         if chatState.isLoadingMessages {
                                             ProgressView()
-                                                .tint(textMuted)
+                                                .tint(Theme.textMuted)
                                                 .padding(.vertical, 16)
                                         } else {
                                             Text("Load earlier messages")
                                                 .font(.system(size: 12))
-                                                .foregroundStyle(textMuted)
+                                                .foregroundStyle(Theme.textMuted)
                                                 .padding(.vertical, 16)
                                         }
                                     }
@@ -150,7 +137,7 @@ struct ChatView: View {
                             }
                         }
                     }
-                    .background(bgSecondary)
+                    .background(Theme.bgSecondary)
                 }
 
                 // Typing indicator
@@ -179,7 +166,7 @@ struct ChatView: View {
                     }
                 )
             }
-            .background(bgSecondary)
+            .background(Theme.bgSecondary)
 
             // Action sheet overlay
             if showActionSheet, let msg = actionSheetMessage {
@@ -222,7 +209,7 @@ struct ChatView: View {
             } label: {
                 Image(systemName: "line.3.horizontal")
                     .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(textPrimary)
+                    .foregroundStyle(Theme.textPrimary)
                     .frame(width: 36, height: 36)
             }
 
@@ -230,11 +217,11 @@ struct ChatView: View {
             HStack(spacing: 6) {
                 Image(systemName: channel.type == .voice ? "speaker.wave.2" : "text.bubble")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(textSecondary)
+                    .foregroundStyle(Theme.textSecondary)
 
                 Text(channel.name)
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(textPrimary)
+                    .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
             }
 
@@ -251,14 +238,14 @@ struct ChatView: View {
             } label: {
                 Image(systemName: isSearching ? "magnifyingglass.circle.fill" : "magnifyingglass")
                     .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(isSearching ? accentColor : textPrimary)
+                    .foregroundStyle(isSearching ? Theme.accent : Theme.textPrimary)
                     .frame(width: 36, height: 36)
             }
 
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 8)
-        .background(bgPrimary)
+        .background(Theme.bgPrimary)
     }
 
     // MARK: - Search Bar
@@ -267,12 +254,12 @@ struct ChatView: View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 14))
-                .foregroundStyle(textMuted)
+                .foregroundStyle(Theme.textMuted)
 
             TextField("Search messages...", text: $searchQuery)
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
-                .foregroundStyle(textPrimary)
+                .foregroundStyle(Theme.textPrimary)
                 .onSubmit {
                     performSearch()
                 }
@@ -293,7 +280,7 @@ struct ChatView: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 14))
-                        .foregroundStyle(textMuted)
+                        .foregroundStyle(Theme.textMuted)
                 }
             }
 
@@ -304,15 +291,15 @@ struct ChatView: View {
             } label: {
                 Text("Cancel")
                     .font(.system(size: 13))
-                    .foregroundStyle(textSecondary)
+                    .foregroundStyle(Theme.textSecondary)
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(bgInput)
+        .background(Theme.bgInput)
         .overlay(
             Rectangle()
-                .fill(borderColor)
+                .fill(Theme.border)
                 .frame(height: 1),
             alignment: .bottom
         )
@@ -326,20 +313,20 @@ struct ChatView: View {
             if isSearchLoading {
                 Spacer()
                 ProgressView()
-                    .tint(textMuted)
+                    .tint(Theme.textMuted)
                 Spacer()
             } else if searchResults.isEmpty && !searchQuery.isEmpty {
                 Spacer()
                 VStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 32))
-                        .foregroundStyle(textMuted)
+                        .foregroundStyle(Theme.textMuted)
                     Text("No results found")
                         .font(.system(size: 14))
-                        .foregroundStyle(textSecondary)
+                        .foregroundStyle(Theme.textSecondary)
                     Text("Try a different search query")
                         .font(.system(size: 12))
-                        .foregroundStyle(textMuted)
+                        .foregroundStyle(Theme.textMuted)
                 }
                 Spacer()
             } else {
@@ -353,7 +340,7 @@ struct ChatView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(bgSecondary)
+        .background(Theme.bgSecondary)
     }
 
     private func searchResultRow(_ message: Message) -> some View {
@@ -382,15 +369,15 @@ struct ChatView: View {
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(AvatarColor.color(for: chatState.username(for: message.senderId)))
 
-                        Text(formatTimestamp(message.createdAt))
+                        Text(Timestamp.messageLabel(message.createdAt))
                             .font(.system(size: 10))
-                            .foregroundStyle(textMuted)
+                            .foregroundStyle(Theme.textMuted)
                     }
 
                     // Message text
                     Text(message.content)
                         .font(.system(size: 13))
-                        .foregroundStyle(textPrimary)
+                        .foregroundStyle(Theme.textPrimary)
                         .lineLimit(3)
                         .multilineTextAlignment(.leading)
                 }
@@ -404,7 +391,7 @@ struct ChatView: View {
         .buttonStyle(.plain)
         .overlay(
             Rectangle()
-                .fill(borderColor)
+                .fill(Theme.border)
                 .frame(height: 1),
             alignment: .bottom
         )
@@ -417,15 +404,15 @@ struct ChatView: View {
             HStack(spacing: 6) {
                 Image(systemName: "text.bubble")
                     .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(textPrimary)
+                    .foregroundStyle(Theme.textPrimary)
                 Text(channel.name)
                     .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(textPrimary)
+                    .foregroundStyle(Theme.textPrimary)
             }
 
             Text("This is the start of #\(channel.name)")
                 .font(.system(size: 13))
-                .foregroundStyle(textMuted)
+                .foregroundStyle(Theme.textMuted)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
@@ -444,7 +431,7 @@ struct ChatView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 2)
-            .background(bgSecondary)
+            .background(Theme.bgSecondary)
             .animation(.easeInOut(duration: 0.2), value: typers.count)
         }
     }
@@ -466,20 +453,12 @@ struct ChatView: View {
 
         if current.senderId != previous.senderId { return true }
 
-        if let currentDate = parseDate(current.createdAt),
-           let previousDate = parseDate(previous.createdAt) {
+        if let currentDate = Timestamp.date(from: current.createdAt),
+           let previousDate = Timestamp.date(from: previous.createdAt) {
             return currentDate.timeIntervalSince(previousDate) > 300
         }
 
         return true
-    }
-
-    private func parseDate(_ iso: String) -> Date? {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = formatter.date(from: iso) { return date }
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.date(from: iso)
     }
 
     // MARK: - Edit Actions
@@ -538,34 +517,5 @@ struct ChatView: View {
         searchResults = []
         searchTask?.cancel()
         searchTask = nil
-    }
-
-    // MARK: - Helpers
-
-    private func formatTimestamp(_ iso: String) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        guard let date = formatter.date(from: iso) else {
-            formatter.formatOptions = [.withInternetDateTime]
-            guard let date2 = formatter.date(from: iso) else { return iso }
-            return timeString(date2)
-        }
-        return timeString(date)
-    }
-
-    private func timeString(_ date: Date) -> String {
-        let calendar = Calendar.current
-        let timeFormatter = DateFormatter()
-
-        if calendar.isDateInToday(date) {
-            timeFormatter.dateFormat = "h:mm a"
-            return "Today at \(timeFormatter.string(from: date))"
-        } else if calendar.isDateInYesterday(date) {
-            timeFormatter.dateFormat = "h:mm a"
-            return "Yesterday at \(timeFormatter.string(from: date))"
-        } else {
-            timeFormatter.dateFormat = "M/d/yy h:mm a"
-            return timeFormatter.string(from: date)
-        }
     }
 }
