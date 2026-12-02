@@ -263,7 +263,6 @@ fn register_aumid_in_registry() {
     }
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Set the AUMID before any plugins initialize so the notification plugin
     // picks it up at creation time rather than capturing the parent-process AUMID.
