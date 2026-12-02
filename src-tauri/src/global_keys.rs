@@ -1,8 +1,10 @@
 //! Global push-to-talk on Windows.
 //!
 //! Webview key events only fire while Flux is focused, so the key or mouse button bound to
-//! push-to-talk/push-to-mute is watched with a low-level input hook instead, and its presses and
-//! releases are forwarded to the client as `global-key-down` / `global-key-up` events.
+//! push-to-talk/push-to-mute is watched with a low-level input hook instead. Each press and
+//! release mutes or unmutes the native voice engine directly (no round trip through the
+//! webview, so the first syllable is not clipped), then is forwarded to the client as
+//! `global-key-down` / `global-key-up` so its state follows.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Mutex, OnceLock, PoisonError};
@@ -28,15 +30,35 @@ static BOUND_KEY: AtomicU32 = AtomicU32::new(0);
 static BOUND_BUTTON: AtomicU32 = AtomicU32::new(0);
 /// Whether the bound input is held, so keyboard auto-repeat sends a single key-down.
 static HELD: AtomicBool = AtomicBool::new(false);
+/// The binding is push-to-talk (held = unmuted) rather than push-to-mute.
+static PUSH_TO_TALK: AtomicBool = AtomicBool::new(true);
+/// Whether presses drive the native engine (the client named the action).
+static NATIVE_HOLD: AtomicBool = AtomicBool::new(false);
 static HOOK: Mutex<Option<HookThread>> = Mutex::new(None);
 
 /// Starts reporting presses of `key_code`: a `KeyboardEvent.code` such as `"KeyV"`, or
-/// `"Mouse<n>"` for `MouseEvent.button` n. Replaces any previous binding.
+/// `"Mouse<n>"` for `MouseEvent.button` n. Replaces any previous binding. With `action`
+/// (`"push-to-talk"` or `"push-to-mute"`) presses also drive the native voice engine.
 #[tauri::command]
-pub fn start_global_key_listen(app: AppHandle, key_code: String) -> Result<(), String> {
+pub fn start_global_key_listen(
+    app: AppHandle,
+    key_code: String,
+    action: Option<String>,
+) -> Result<(), String> {
     let binding =
         Binding::parse(&key_code).ok_or_else(|| format!("unsupported key code: {key_code}"))?;
     APP.get_or_init(|| app);
+    match action.as_deref() {
+        Some("push-to-talk") => {
+            PUSH_TO_TALK.store(true, Ordering::Relaxed);
+            NATIVE_HOLD.store(true, Ordering::Relaxed);
+        }
+        Some("push-to-mute") => {
+            PUSH_TO_TALK.store(false, Ordering::Relaxed);
+            NATIVE_HOLD.store(true, Ordering::Relaxed);
+        }
+        _ => NATIVE_HOLD.store(false, Ordering::Relaxed),
+    }
 
     let mut hook = HOOK.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(previous) = hook.take() {
@@ -285,13 +307,24 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
 
 fn press() {
     if !HELD.swap(true, Ordering::Relaxed) {
+        hold_native(true);
         emit("global-key-down");
     }
 }
 
 fn release() {
     if HELD.swap(false, Ordering::Relaxed) {
+        hold_native(false);
         emit("global-key-up");
+    }
+}
+
+fn hold_native(down: bool) {
+    if !NATIVE_HOLD.load(Ordering::Relaxed) {
+        return;
+    }
+    if let Some(app) = APP.get() {
+        crate::voice::hold(app, PUSH_TO_TALK.load(Ordering::Relaxed), down);
     }
 }
 

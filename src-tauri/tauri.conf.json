@@ -31,7 +31,9 @@
   "bundle": {
     "active": true,
     "createUpdaterArtifacts": "v1Compatible",
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -39,6 +41,9 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "resources": {
+      "resources/models/dpdfnet/dpdfnet2_48khz_hr.onnx": "models/dpdfnet/dpdfnet2_48khz_hr.onnx"
+    },
     "windows": {
       "nsis": {
         "installMode": "currentUser"

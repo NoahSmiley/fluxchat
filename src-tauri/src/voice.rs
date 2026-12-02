@@ -1,0 +1,151 @@
+//! Voice runs natively (crates/flux-voice); the web client drives it through these commands and
+//! hears back through `voice-event` events (participants, speaking, connection state, stats,
+//! devices, model switches). The webview itself only carries screen share.
+
+use flux_voice::client::ReceiveStats;
+use flux_voice::models::ModelEntry;
+use flux_voice::{
+    ClientConfig, CpalBackend, DeviceList, JoinInfo, JoinRequest, PlayoutConfig, SettingsPatch,
+    VoiceClient, VoiceEvent, VoiceSettings, VoiceStats,
+};
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+/// The event every native voice notification arrives on, tagged by `type`.
+pub const EVENT: &str = "voice-event";
+
+pub struct Voice(VoiceClient);
+
+/// Where the DPDFNet-2 weights are looked up: the copy bundled as a resource, then a copy in
+/// the app data directory. Without either, FLUX_AUDIO_MODELS_DIR is consulted, and failing
+/// that the engine runs DeepFilterNet3 and says why. Nothing is downloaded at runtime.
+fn models_dir(app: &AppHandle) -> Option<std::path::PathBuf> {
+    let paths = app.path();
+    [paths.resource_dir(), paths.app_data_dir()]
+        .into_iter()
+        .flatten()
+        .map(|d| d.join("models"))
+        .find(|d| d.join("dpdfnet/dpdfnet2_48khz_hr.onnx").is_file())
+}
+
+/// Creates the voice client. The audio devices open only when a call or the mic test starts.
+pub fn init(app: &AppHandle) -> Result<(), String> {
+    let handle = app.clone();
+    let events = Arc::new(move |event: VoiceEvent| {
+        match &event {
+            VoiceEvent::Model {
+                fallback: Some(reason),
+                ..
+            } => eprintln!("voice: {reason}"),
+            VoiceEvent::Model {
+                model,
+                error: Some(e),
+                ..
+            } => eprintln!("voice: switching to {model} failed: {e}"),
+            _ => {}
+        }
+        let _ = handle.emit(EVENT, &event);
+    });
+    let models_dir = models_dir(app);
+    let client = VoiceClient::new(ClientConfig {
+        backend: Arc::new(CpalBackend::new()),
+        settings: VoiceSettings::default(),
+        ns_options: flux_audio::ns::NsOptions {
+            models_dir,
+            ..Default::default()
+        },
+        playout: PlayoutConfig::default(),
+        events,
+    })
+    .map_err(|e| e.to_string())?;
+    app.manage(Voice(client));
+    Ok(())
+}
+
+/// Push-to-talk and push-to-mute from the global input hook, applied without a round trip
+/// through the webview. While deafened, holding the key changes nothing (as in the client).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn hold(app: &AppHandle, push_to_talk: bool, down: bool) {
+    let Some(voice) = app.try_state::<Voice>() else {
+        return;
+    };
+    if !voice.0.in_call() || voice.0.is_deafened() {
+        return;
+    }
+    voice.0.set_muted(if push_to_talk { !down } else { down });
+}
+
+#[tauri::command]
+pub fn voice_devices(voice: State<'_, Voice>) -> DeviceList {
+    voice.0.devices()
+}
+
+#[tauri::command]
+pub fn voice_models(voice: State<'_, Voice>) -> Vec<ModelEntry> {
+    voice.0.models()
+}
+
+/// Applies settings (all, or just the changed ones). Switching the noise model resolves once
+/// the new model is built and handed to the engine.
+#[tauri::command]
+pub async fn voice_configure(
+    voice: State<'_, Voice>,
+    settings: SettingsPatch,
+) -> Result<VoiceSettings, String> {
+    voice.0.configure(settings).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn voice_join(voice: State<'_, Voice>, request: JoinRequest) -> Result<JoinInfo, String> {
+    voice.0.join(request).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn voice_leave(voice: State<'_, Voice>) -> Result<(), String> {
+    voice.0.leave().await;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn voice_set_muted(voice: State<'_, Voice>, muted: bool) {
+    voice.0.set_muted(muted);
+}
+
+#[tauri::command]
+pub fn voice_set_deafened(voice: State<'_, Voice>, deafened: bool) {
+    voice.0.set_deafened(deafened);
+}
+
+#[tauri::command]
+pub fn voice_set_participant_volume(voice: State<'_, Voice>, identity: String, volume: f32) {
+    voice.0.set_participant_volume(&identity, volume);
+}
+
+#[tauri::command]
+pub async fn voice_set_bitrate(voice: State<'_, Voice>, bitrate: u32) -> Result<(), String> {
+    voice
+        .0
+        .set_bitrate(bitrate)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The mic test: plays the processed microphone back, in or out of a call.
+#[tauri::command]
+pub async fn voice_mic_test(voice: State<'_, Voice>, enabled: bool) -> Result<(), String> {
+    voice
+        .0
+        .set_mic_test(enabled)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn voice_stats(voice: State<'_, Voice>) -> VoiceStats {
+    voice.0.stats()
+}
+
+#[tauri::command]
+pub async fn voice_receive_stats(voice: State<'_, Voice>) -> Result<ReceiveStats, String> {
+    Ok(voice.0.receive_stats().await)
+}

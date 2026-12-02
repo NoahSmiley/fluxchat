@@ -10,6 +10,7 @@ mod idle;
 mod oauth;
 mod popout;
 mod updater;
+mod voice;
 
 pub fn run() -> tauri::Result<()> {
     let context = tauri::generate_context!();
@@ -32,19 +33,34 @@ pub fn run() -> tauri::Result<()> {
             popout::open_popout_window,
             updater::check_for_update,
             updater::download_and_install_update,
+            voice::voice_configure,
+            voice::voice_devices,
+            voice::voice_join,
+            voice::voice_leave,
+            voice::voice_mic_test,
+            voice::voice_models,
+            voice::voice_receive_stats,
+            voice::voice_set_bitrate,
+            voice::voice_set_deafened,
+            voice::voice_set_muted,
+            voice::voice_set_participant_volume,
+            voice::voice_stats,
             #[cfg(windows)]
             global_keys::start_global_key_listen,
             #[cfg(windows)]
             global_keys::stop_global_key_listen,
         ]);
 
-    // Release builds keep the inspector one shortcut away through the `devtools` feature;
-    // only development builds open it on launch.
-    #[cfg(debug_assertions)]
     let builder = builder.setup(|app| {
-        use tauri::Manager;
-        if let Some(window) = app.get_webview_window("main") {
-            window.open_devtools();
+        voice::init(app.handle())?;
+        // Release builds keep the inspector one shortcut away through the `devtools` feature;
+        // only development builds open it on launch.
+        #[cfg(debug_assertions)]
+        {
+            use tauri::Manager;
+            if let Some(window) = app.get_webview_window("main") {
+                window.open_devtools();
+            }
         }
         Ok(())
     });
