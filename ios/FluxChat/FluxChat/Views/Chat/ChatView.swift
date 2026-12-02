@@ -498,7 +498,7 @@ struct ChatView: View {
                     query: query
                 )
                 await MainActor.run {
-                    searchResults = results.items
+                    searchResults = results
                     isSearchLoading = false
                 }
             } catch {

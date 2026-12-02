@@ -184,10 +184,12 @@ struct DMChatView: View {
     private func loadConversation() async {
         // 1. Derive the DM encryption key
         do {
-            let theirPublicKey = try await KeyAPI.getPublicKey(userId: dmChannel.otherUser.id)
+            guard let theirPublicKey = try await KeyAPI.getPublicKey(userId: dmChannel.otherUser.id) else {
+                throw CryptoError.missingPublicKey
+            }
             let key = try cryptoState.getDMKey(
                 dmChannelId: dmChannel.id,
-                theirPublicKeyBase64: theirPublicKey.publicKey
+                theirPublicKeyBase64: theirPublicKey
             )
             await MainActor.run {
                 self.dmKey = key

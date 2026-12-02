@@ -345,7 +345,7 @@ struct MessageInput: View {
                 // Upload
                 do {
                     let response = try await FileAPI.upload(
-                        data: data,
+                        data,
                         filename: filename,
                         contentType: contentType
                     )
@@ -399,7 +399,7 @@ struct MessageInput: View {
             // Upload
             do {
                 let response = try await FileAPI.upload(
-                    data: data,
+                    data,
                     filename: filename,
                     contentType: contentType
                 )

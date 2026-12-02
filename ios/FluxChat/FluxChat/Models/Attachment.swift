@@ -6,7 +6,10 @@ struct Attachment: Decodable, Identifiable {
     let contentType: String
     let size: Int
 
-    var fileURL: String {
-        "\(Config.apiBase)/files/\(id)/\(filename)"
+    var isImage: Bool { contentType.hasPrefix("image/") }
+
+    /// The server looks files up by id; the name segment only keeps downloads named sensibly.
+    var url: URL? {
+        URL(string: "\(Config.apiBase)/files/\(id)/\(filename.percentEncodedComponent)")
     }
 }

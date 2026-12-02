@@ -51,47 +51,6 @@ final class CryptoState {
         }
     }
 
-    // =========================================================================
-    // MARK: - Server Key Management
-    // =========================================================================
-
-    /// Get the group key for a server. Returns cached key, or fetches and unwraps
-    /// from the API. Returns nil if no key is available yet.
-    func getServerKey(_ serverId: String) async -> SymmetricKey? {
-        // Return cached
-        if let key = serverKeys[serverId] {
-            return key
-        }
-
-        guard let privateKey else { return nil }
-
-        do {
-            // Fetch the encrypted key stored for the current user
-            guard let response = try await KeyAPI.getMyServerKey(serverId: serverId) else {
-                // No key shared yet; request one via WS
-                ws?.send(.requestServerKey(serverId: serverId))
-                return nil
-            }
-
-            // Import sender's public key and unwrap
-            let senderPublic = try await fetchPublicKey(userId: response.senderId)
-            let groupKey = try KeyWrapping.unwrapGroupKey(
-                response.encryptedKey,
-                senderPublic: senderPublic,
-                myPrivate: privateKey
-            )
-
-            await MainActor.run {
-                self.serverKeys[serverId] = groupKey
-            }
-
-            return groupKey
-        } catch {
-            print("[CryptoState] getServerKey error: \(error.localizedDescription)")
-            return nil
-        }
-    }
-
     /// Derive a DM encryption key from ECDH with the other user's public key.
     func getDMKey(dmChannelId: String, theirPublicKeyBase64: String) throws -> SymmetricKey {
         if let key = dmKeys[dmChannelId] {
@@ -171,7 +130,9 @@ final class CryptoState {
 
     /// Fetch a user's public key from the API and import it.
     private func fetchPublicKey(userId: String) async throws -> P256.KeyAgreement.PublicKey {
-        let response = try await KeyAPI.getPublicKey(userId: userId)
-        return try CryptoManager.importPublicKey(response.publicKey)
+        guard let publicKey = try await KeyAPI.getPublicKey(userId: userId) else {
+            throw CryptoError.missingPublicKey
+        }
+        return try CryptoManager.importPublicKey(publicKey)
     }
 }

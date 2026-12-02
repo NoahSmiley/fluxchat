@@ -319,7 +319,7 @@ private struct MessageImageView: View {
     }
 
     private func loadImage() async {
-        guard let url = URL(string: attachment.fileURL) else {
+        guard let url = attachment.url else {
             hasFailed = true
             isLoading = false
             return
@@ -327,7 +327,7 @@ private struct MessageImageView: View {
 
         var request = URLRequest(url: url)
         // Add auth header for local server
-        if let token = KeychainHelper.get(Config.sessionTokenKey) {
+        if let token = KeychainStore.sessionToken {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
 

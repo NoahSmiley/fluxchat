@@ -6,6 +6,7 @@ enum CryptoError: LocalizedError {
     case invalidJWK
     case invalidKeyData
     case missingJWKField(String)
+    case missingPublicKey
 
     var errorDescription: String? {
         switch self {
@@ -17,13 +18,13 @@ enum CryptoError: LocalizedError {
             return "Invalid key data"
         case .missingJWKField(let field):
             return "Missing JWK field: \(field)"
+        case .missingPublicKey:
+            return "This user hasn't set up encryption yet"
         }
     }
 }
 
 enum CryptoManager {
-    private static let privateKeyKeychainKey = "flux-identity-private-key"
-
     // MARK: - Key Pair Generation
 
     /// Generate a new P-256 key pair for ECDH key agreement.
@@ -35,12 +36,12 @@ enum CryptoManager {
 
     /// Store the private key's raw representation (32-byte scalar) in the Keychain.
     static func storePrivateKey(_ key: P256.KeyAgreement.PrivateKey) {
-        KeychainHelper.setData(privateKeyKeychainKey, value: key.rawRepresentation)
+        KeychainStore.identityKey = key.rawRepresentation
     }
 
     /// Load the private key from Keychain. Returns nil if no key is stored.
     static func loadPrivateKey() -> P256.KeyAgreement.PrivateKey? {
-        guard let data = KeychainHelper.getData(privateKeyKeychainKey) else { return nil }
+        guard let data = KeychainStore.identityKey else { return nil }
         return try? P256.KeyAgreement.PrivateKey(rawRepresentation: data)
     }
 

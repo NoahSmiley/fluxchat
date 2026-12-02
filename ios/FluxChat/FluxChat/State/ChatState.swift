@@ -193,11 +193,7 @@ final class ChatState {
         await MainActor.run { self.isLoadingMessages = true }
 
         do {
-            let page = try await MessageAPI.getMessages(
-                channelId: channelId,
-                cursor: cursor,
-                limit: Config.messagesPageSize
-            )
+            let page = try await MessageAPI.getMessages(channelId: channelId, cursor: cursor)
 
             // Fetch reactions for these messages
             let messageIds = page.items.map(\.id)

@@ -641,7 +641,7 @@ struct MainView: View {
     // MARK: - Setup & Teardown
 
     private func setup() async {
-        guard let token = KeychainHelper.get(Config.sessionTokenKey) else { return }
+        guard let token = KeychainStore.sessionToken else { return }
 
         chatState.ws = ws
         cryptoState.ws = ws

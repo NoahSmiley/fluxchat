@@ -15,7 +15,7 @@ final class AuthState {
 
     /// Called once on app launch to restore a persisted session.
     func initialize() async {
-        guard let token = KeychainHelper.get(Config.sessionTokenKey) else {
+        guard let token = KeychainStore.sessionToken else {
             await MainActor.run { isLoading = false }
             return
         }
@@ -28,7 +28,7 @@ final class AuthState {
             }
         } catch {
             // Token expired or invalid -- wipe it so the user gets the login screen.
-            KeychainHelper.delete(Config.sessionTokenKey)
+            KeychainStore.sessionToken = nil
             await MainActor.run {
                 self.user = nil
                 self.isLoading = false
@@ -67,12 +67,7 @@ final class AuthState {
         }
 
         do {
-            let response = try await AuthAPI.signUp(
-                email: email,
-                password: password,
-                name: username,
-                username: username
-            )
+            let response = try await AuthAPI.signUp(email: email, password: password, username: username)
             await MainActor.run {
                 self.user = response.user
                 self.isLoading = false
