@@ -1,100 +1,63 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+function setLocation(protocol: string, host: string) {
+  Object.defineProperty(window, "location", {
+    value: { protocol, host, search: "" },
+    writable: true,
+    configurable: true,
+  });
+}
+
+const loadServerUrl = () => import("@/lib/serverUrl.js");
 
 describe("serverUrl", () => {
   beforeEach(() => {
     vi.resetModules();
-    // Clean up any VITE_SERVER_URL set by previous tests
-    delete (import.meta.env as any).VITE_SERVER_URL;
-    // Reset DEV to true (default in test)
-    import.meta.env.DEV = true;
-    // Restore default window.location
-    Object.defineProperty(window, "location", {
-      value: { protocol: "https:", host: "example.com", search: "" },
-      writable: true,
-      configurable: true,
-    });
+    vi.stubEnv("VITE_SERVER_URL", undefined);
+    vi.stubEnv("DEV", true);
+    setLocation("https:", "example.com");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
   });
 
   it("API_BASE defaults to /api when VITE_SERVER_URL is unset", async () => {
-    const mod = await import("@/lib/serverUrl.js");
-    expect(mod.API_BASE).toBe("/api");
+    expect((await loadServerUrl()).API_BASE).toBe("/api");
   });
 
-  it("API_BASE uses VITE_SERVER_URL when set", async () => {
-    (import.meta.env as any).VITE_SERVER_URL = "http://1.2.3.4:3001";
-    const mod = await import("@/lib/serverUrl.js");
-    expect(mod.API_BASE).toBe("http://1.2.3.4:3001/api");
+  it("API_BASE uses VITE_SERVER_URL when set, without trailing slashes", async () => {
+    vi.stubEnv("VITE_SERVER_URL", "http://1.2.3.4:3001///");
+    expect((await loadServerUrl()).API_BASE).toBe("http://1.2.3.4:3001/api");
   });
 
-  it("API_BASE strips trailing slashes from VITE_SERVER_URL", async () => {
-    (import.meta.env as any).VITE_SERVER_URL = "http://1.2.3.4:3001///";
-    const mod = await import("@/lib/serverUrl.js");
-    expect(mod.API_BASE).toBe("http://1.2.3.4:3001/api");
+  it("getGatewayUrl connects the Tauri dev build straight to the backend", async () => {
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    expect((await loadServerUrl()).getGatewayUrl()).toBe("ws://127.0.0.1:3001/gateway");
   });
 
-  it("getGatewayUrl returns hardcoded dev URL in Tauri mode", async () => {
-    (window as any).__TAURI_INTERNALS__ = {};
-    const mod = await import("@/lib/serverUrl.js");
-    expect(mod.getGatewayUrl()).toBe("ws://127.0.0.1:3001/gateway");
-    delete (window as any).__TAURI_INTERNALS__;
+  it("getGatewayUrl derives from window.location in the browser", async () => {
+    expect((await loadServerUrl()).getGatewayUrl()).toBe("wss://example.com/gateway");
   });
 
-  it("getGatewayUrl derives from window.location in dev mode without Tauri", async () => {
-    const mod = await import("@/lib/serverUrl.js");
-    expect(mod.getGatewayUrl()).toBe("wss://example.com/gateway");
+  it("getGatewayUrl follows VITE_SERVER_URL, mapping https to wss", async () => {
+    vi.stubEnv("VITE_SERVER_URL", "https://my-server.com");
+    expect((await loadServerUrl()).getGatewayUrl()).toBe("wss://my-server.com/gateway");
   });
 
-  it("getGatewayUrl uses VITE_SERVER_URL when set", async () => {
-    (import.meta.env as any).VITE_SERVER_URL = "http://1.2.3.4:3001";
-    const mod = await import("@/lib/serverUrl.js");
-    expect(mod.getGatewayUrl()).toBe("ws://1.2.3.4:3001/gateway");
+  it("getGatewayUrl follows VITE_SERVER_URL, mapping http to ws", async () => {
+    vi.stubEnv("VITE_SERVER_URL", "http://1.2.3.4:3001");
+    expect((await loadServerUrl()).getGatewayUrl()).toBe("ws://1.2.3.4:3001/gateway");
   });
 
-  it("getGatewayUrl uses wss: for https: SERVER_URL", async () => {
-    (import.meta.env as any).VITE_SERVER_URL = "https://my-server.com";
-    const mod = await import("@/lib/serverUrl.js");
-    expect(mod.getGatewayUrl()).toBe("wss://my-server.com/gateway");
-  });
+  it("getGatewayUrl matches the page's protocol in production", async () => {
+    vi.stubEnv("DEV", false);
+    setLocation("https:", "secure.example.com");
+    expect((await loadServerUrl()).getGatewayUrl()).toBe("wss://secure.example.com/gateway");
 
-  it("getGatewayUrl uses ws: for http: SERVER_URL", async () => {
-    (import.meta.env as any).VITE_SERVER_URL = "http://my-server.com";
-    const mod = await import("@/lib/serverUrl.js");
-    expect(mod.getGatewayUrl()).toBe("ws://my-server.com/gateway");
-  });
-
-  it("getGatewayUrl derives from window.location in prod mode", async () => {
-    import.meta.env.DEV = false;
-    Object.defineProperty(window, "location", {
-      value: { protocol: "https:", host: "prod.example.com", search: "" },
-      writable: true,
-      configurable: true,
-    });
-
-    const mod = await import("@/lib/serverUrl.js");
-    expect(mod.getGatewayUrl()).toBe("wss://prod.example.com/gateway");
-  });
-
-  it("getGatewayUrl uses wss: when window.location.protocol is https:", async () => {
-    import.meta.env.DEV = false;
-    Object.defineProperty(window, "location", {
-      value: { protocol: "https:", host: "secure.example.com", search: "" },
-      writable: true,
-      configurable: true,
-    });
-
-    const mod = await import("@/lib/serverUrl.js");
-    expect(mod.getGatewayUrl()).toBe("wss://secure.example.com/gateway");
-  });
-
-  it("getGatewayUrl uses ws: when window.location.protocol is http:", async () => {
-    import.meta.env.DEV = false;
-    Object.defineProperty(window, "location", {
-      value: { protocol: "http:", host: "local.example.com", search: "" },
-      writable: true,
-      configurable: true,
-    });
-
-    const mod = await import("@/lib/serverUrl.js");
-    expect(mod.getGatewayUrl()).toBe("ws://local.example.com/gateway");
+    vi.resetModules();
+    setLocation("http:", "local.example.com");
+    expect((await loadServerUrl()).getGatewayUrl()).toBe("ws://local.example.com/gateway");
   });
 });

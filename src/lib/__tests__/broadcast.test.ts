@@ -1,158 +1,159 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-
-let mockChannels: any[] = [];
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import type { ChatStateMessage } from "@/lib/broadcast.js";
 
 class MockBroadcastChannel {
+  static instances: MockBroadcastChannel[] = [];
   name: string;
-  onmessage: ((e: any) => void) | null = null;
-  constructor(name: string) {
-    this.name = name;
-    mockChannels.push(this);
-  }
+  onmessage: ((e: { data: unknown }) => void) | null = null;
   postMessage = vi.fn();
   close = vi.fn();
+  constructor(name: string) {
+    this.name = name;
+    MockBroadcastChannel.instances.push(this);
+  }
 }
 
-vi.stubGlobal("BroadcastChannel", MockBroadcastChannel);
+const tauri = vi.hoisted(() => ({
+  handlers: new Map<string, (event: { payload: unknown }) => void>(),
+  unlisten: vi.fn(),
+  emit: vi.fn(() => Promise.resolve()),
+}));
 
-// Mock window.location for popout detection tests
-const originalLocation = window.location;
+vi.mock("@tauri-apps/api/event", () => ({
+  emit: tauri.emit,
+  listen: vi.fn(async (name: string, handler: (event: { payload: unknown }) => void) => {
+    tauri.handlers.set(name, handler);
+    return tauri.unlisten;
+  }),
+}));
 
-import {
-  broadcastState,
-  onStateUpdate,
-  sendCommand,
-  onCommand,
-  getPopoutType,
-  isPopout,
-} from "@/lib/broadcast.js";
+const chatState: ChatStateMessage = { type: "chat-state", messages: [], activeChannelId: "ch1", channelName: "general" };
 
-describe("broadcast", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockChannels = [];
-    // Restore default location
-    Object.defineProperty(window, "location", {
-      value: { ...originalLocation, search: "", protocol: "https:", host: "localhost" },
-      writable: true,
-      configurable: true,
-    });
+function setSearch(search: string) {
+  Object.defineProperty(window, "location", {
+    value: { search, protocol: "https:", host: "localhost" },
+    writable: true,
+    configurable: true,
+  });
+}
+
+/** A fresh module instance, so the Tauri check reruns against the current globals. */
+const loadBroadcast = () => import("@/lib/broadcast.js");
+
+beforeEach(() => {
+  vi.resetModules();
+  vi.clearAllMocks();
+  tauri.handlers.clear();
+  MockBroadcastChannel.instances = [];
+  vi.stubGlobal("BroadcastChannel", MockBroadcastChannel);
+  setSearch("");
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("broadcast in the browser", () => {
+  it("broadcastState posts on the state channel and closes it", async () => {
+    const { broadcastState } = await loadBroadcast();
+    broadcastState(chatState);
+
+    const [channel] = MockBroadcastChannel.instances;
+    expect(channel.name).toBe("flux-state");
+    expect(channel.postMessage).toHaveBeenCalledWith(chatState);
+    expect(channel.close).toHaveBeenCalled();
   });
 
-  it("broadcastState creates channel and posts message", () => {
-    const message = {
-      type: "chat-state" as const,
-      messages: [],
-      activeChannelId: "ch1",
-      channelName: "general",
-    };
-
-    broadcastState(message);
-
-    expect(mockChannels.length).toBe(1);
-    expect(mockChannels[0].name).toBe("flux-state");
-    expect(mockChannels[0].postMessage).toHaveBeenCalledWith(message);
-    expect(mockChannels[0].close).toHaveBeenCalled();
-  });
-
-  it("broadcastState handles missing BroadcastChannel gracefully", () => {
-    const saved = globalThis.BroadcastChannel;
-    // Override to throw
+  it("broadcastState tolerates a missing BroadcastChannel", async () => {
     vi.stubGlobal("BroadcastChannel", class {
       constructor() { throw new Error("Not supported"); }
     });
-
-    // Should not throw
-    expect(() => {
-      broadcastState({
-        type: "chat-state",
-        messages: [],
-        activeChannelId: null,
-        channelName: null,
-      });
-    }).not.toThrow();
-
-    // Restore
-    vi.stubGlobal("BroadcastChannel", saved);
+    const { broadcastState } = await loadBroadcast();
+    expect(() => broadcastState(chatState)).not.toThrow();
   });
 
-  it("onStateUpdate receives messages and returns cleanup", () => {
+  it("onStateUpdate delivers messages until cleaned up", async () => {
+    const { onStateUpdate } = await loadBroadcast();
     const callback = vi.fn();
-
     const cleanup = onStateUpdate(callback);
 
-    expect(mockChannels.length).toBe(1);
-    expect(mockChannels[0].name).toBe("flux-state");
+    const [channel] = MockBroadcastChannel.instances;
+    expect(channel.name).toBe("flux-state");
+    channel.onmessage!({ data: chatState });
+    expect(callback).toHaveBeenCalledWith(chatState);
 
-    // Simulate a message
-    const messageData = {
-      type: "chat-state",
-      messages: [],
-      activeChannelId: "ch1",
-      channelName: "general",
-    };
-    mockChannels[0].onmessage!({ data: messageData });
-    expect(callback).toHaveBeenCalledWith(messageData);
-
-    // Cleanup closes the channel
     cleanup();
-    expect(mockChannels[0].close).toHaveBeenCalled();
+    expect(channel.close).toHaveBeenCalled();
   });
 
-  it("sendCommand creates command channel and posts", () => {
-    const command = { type: "send-message" as const, content: "hello" };
-
-    sendCommand(command);
-
-    expect(mockChannels.length).toBe(1);
-    expect(mockChannels[0].name).toBe("flux-commands");
-    expect(mockChannels[0].postMessage).toHaveBeenCalledWith(command);
-    expect(mockChannels[0].close).toHaveBeenCalled();
-  });
-
-  it("onCommand receives commands", () => {
+  it("commands travel on their own channel", async () => {
+    const { sendCommand, onCommand } = await loadBroadcast();
     const callback = vi.fn();
+    onCommand(callback);
+    sendCommand({ type: "send-message", content: "hello" });
 
-    const cleanup = onCommand(callback);
+    const [listener, sender] = MockBroadcastChannel.instances;
+    expect(listener.name).toBe("flux-commands");
+    expect(sender.name).toBe("flux-commands");
+    expect(sender.postMessage).toHaveBeenCalledWith({ type: "send-message", content: "hello" });
 
-    expect(mockChannels.length).toBe(1);
-    expect(mockChannels[0].name).toBe("flux-commands");
+    listener.onmessage!({ data: { type: "request-state" } });
+    expect(callback).toHaveBeenCalledWith({ type: "request-state" });
+  });
 
-    const commandData = { type: "request-state" };
-    mockChannels[0].onmessage!({ data: commandData });
-    expect(callback).toHaveBeenCalledWith(commandData);
+  it("never loads the Tauri event API", async () => {
+    const { broadcastState, onStateUpdate } = await loadBroadcast();
+    onStateUpdate(vi.fn());
+    broadcastState(chatState);
+    await vi.dynamicImportSettled();
+    expect(tauri.emit).not.toHaveBeenCalled();
+    expect(tauri.handlers.size).toBe(0);
+  });
+});
 
+describe("broadcast inside Tauri", () => {
+  beforeEach(() => {
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+  });
+
+  it("emits state and commands as Tauri events as well", async () => {
+    const { broadcastState, sendCommand } = await loadBroadcast();
+    await vi.dynamicImportSettled();
+
+    broadcastState(chatState);
+    sendCommand({ type: "stop-watching" });
+    expect(tauri.emit).toHaveBeenCalledWith("flux-state", chatState);
+    expect(tauri.emit).toHaveBeenCalledWith("flux-command", { type: "stop-watching" });
+  });
+
+  it("delivers Tauri events to subscribers", async () => {
+    const { onCommand } = await loadBroadcast();
+    const callback = vi.fn();
+    onCommand(callback);
+    await vi.waitFor(() => expect(tauri.handlers.has("flux-command")).toBe(true));
+
+    tauri.handlers.get("flux-command")!({ payload: { type: "request-state" } });
+    expect(callback).toHaveBeenCalledWith({ type: "request-state" });
+  });
+
+  it("drops a Tauri listener that finishes subscribing after cleanup", async () => {
+    const { onStateUpdate } = await loadBroadcast();
+    const cleanup = onStateUpdate(vi.fn());
     cleanup();
-    expect(mockChannels[0].close).toHaveBeenCalled();
+    await vi.waitFor(() => expect(tauri.unlisten).toHaveBeenCalled());
   });
+});
 
-  it("getPopoutType returns 'chat' for ?popout=chat", () => {
-    Object.defineProperty(window, "location", {
-      value: { search: "?popout=chat", protocol: "https:", host: "localhost" },
-      writable: true,
-      configurable: true,
-    });
-
+describe("popout detection", () => {
+  it("reads the popout type from the query string", async () => {
+    const { getPopoutType, isPopout } = await loadBroadcast();
+    setSearch("?popout=chat");
     expect(getPopoutType()).toBe("chat");
-  });
-
-  it("getPopoutType returns null for no popout param", () => {
-    Object.defineProperty(window, "location", {
-      value: { search: "", protocol: "https:", host: "localhost" },
-      writable: true,
-      configurable: true,
-    });
-
-    expect(getPopoutType()).toBeNull();
-  });
-
-  it("isPopout returns true when popout param exists", () => {
-    Object.defineProperty(window, "location", {
-      value: { search: "?popout=screenshare", protocol: "https:", host: "localhost" },
-      writable: true,
-      configurable: true,
-    });
-
+    setSearch("?popout=screenshare");
     expect(isPopout()).toBe(true);
+    setSearch("?popout=other");
+    expect(getPopoutType()).toBeNull();
+    setSearch("");
+    expect(isPopout()).toBe(false);
   });
 });
