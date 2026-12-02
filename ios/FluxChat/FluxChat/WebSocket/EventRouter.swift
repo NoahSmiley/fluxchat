@@ -74,9 +74,6 @@ final class EventRouter {
         case .memberLeft(let payload):
             chatState.handleMemberLeft(payload)
 
-        case .memberRoleUpdated(let payload):
-            chatState.handleMemberRoleUpdated(payload)
-
         // -- Server / Channel -----------------------------------------------
         case .channelUpdate(let payload):
             chatState.handleChannelUpdate(payload)
@@ -90,9 +87,6 @@ final class EventRouter {
 
         case .profileUpdate(let payload):
             chatState.handleProfileUpdate(payload)
-
-        case .activityUpdate(let payload):
-            chatState.handleActivityUpdate(payload)
 
         // -- Voice ----------------------------------------------------------
         case .voiceState(let payload):
@@ -110,8 +104,8 @@ final class EventRouter {
         case .error(let message):
             print("[EventRouter] Server error: \(message)")
 
-        case .unknown(let raw):
-            print("[EventRouter] Unknown event: \(raw)")
+        case .unhandled:
+            break
         }
     }
 

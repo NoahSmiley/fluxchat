@@ -24,7 +24,7 @@ enum DMAPI {
     static func getDMMessages(
         dmChannelId: String,
         cursor: String? = nil
-    ) async throws -> PaginatedDMMessages {
+    ) async throws -> Page<DMMessage> {
         var path = "/dms/\(dmChannelId)/messages"
         if let cursor {
             let encoded = cursor.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? cursor

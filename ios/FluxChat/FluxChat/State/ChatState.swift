@@ -34,7 +34,6 @@ final class ChatState {
     // MARK: - Presence
 
     var onlineUsers: Set<String> = []
-    var activities: [String: ActivityInfo] = [:]
 
     // MARK: - Voice State from WS
 
@@ -46,12 +45,9 @@ final class ChatState {
 
     // MARK: - DMs
 
-    var showingDMs = false
     var dmChannels: [DMChannel] = []
     var selectedDMChannelId: String?
     var dmMessages: [DMMessage] = []
-    var dmHasMore = false
-    var dmCursor: String?
 
     // MARK: - Per-Channel Message Cache
 
@@ -260,11 +256,6 @@ final class ChatState {
         ws?.send(.deleteMessage(messageId: messageId))
     }
 
-    /// Return the plaintext content for a channel message.
-    func decryptedText(for message: Message) -> String {
-        return message.content
-    }
-
     // MARK: - Typing
 
     func startTyping(channelId: String) {
@@ -309,16 +300,12 @@ final class ChatState {
         await MainActor.run {
             self.selectedDMChannelId = dmChannelId
             self.dmMessages = []
-            self.dmHasMore = false
-            self.dmCursor = nil
         }
 
         do {
             let page = try await DMAPI.getDMMessages(dmChannelId: dmChannelId)
             await MainActor.run {
                 self.dmMessages = page.items.reversed()
-                self.dmCursor = page.cursor
-                self.dmHasMore = page.hasMore
             }
         } catch {
             print("[ChatState] selectDM error: \(error.localizedDescription)")
@@ -340,53 +327,29 @@ final class ChatState {
     // MARK: - WS Event Handlers (called by EventRouter)
     // =========================================================================
 
-    func handleNewMessage(_ payload: ServerMessage) {
-        // Merge attachments from the sibling field into the message
-        let msg: Message
-        if let attachments = payload.attachments, !attachments.isEmpty {
-            msg = Message(
-                id: payload.message.id,
-                channelId: payload.message.channelId,
-                senderId: payload.message.senderId,
-                content: payload.message.content,
-                createdAt: payload.message.createdAt,
-                editedAt: payload.message.editedAt,
-                attachments: attachments
-            )
-        } else {
-            msg = payload.message
+    func handleNewMessage(_ event: MessageEvent) {
+        var msg = event.message
+        if let attachments = event.attachments, !attachments.isEmpty {
+            msg.attachments = attachments
         }
 
         if msg.channelId == selectedChannelId {
             messages.append(msg)
         } else {
             unreadChannels.insert(msg.channelId)
-            if var cache = channelMessageCache[msg.channelId] {
-                cache.messages.append(msg)
-                channelMessageCache[msg.channelId] = cache
-            }
+            channelMessageCache[msg.channelId]?.messages.append(msg)
         }
     }
 
-    func handleMessageEdit(_ edit: MessageEdit) {
-        if let idx = messages.firstIndex(where: { $0.id == edit.messageId }) {
-            let old = messages[idx]
-            let updated = Message(
-                id: old.id,
-                channelId: old.channelId,
-                senderId: old.senderId,
-                content: edit.content,
-                createdAt: old.createdAt,
-                editedAt: edit.editedAt,
-                attachments: old.attachments
-            )
-            messages[idx] = updated
-        }
+    func handleMessageEdit(_ event: MessageEditEvent) {
+        guard let index = messages.firstIndex(where: { $0.id == event.messageId }) else { return }
+        messages[index].content = event.content
+        messages[index].editedAt = event.editedAt
     }
 
-    func handleMessageDelete(_ del: MessageDelete) {
-        messages.removeAll { $0.id == del.messageId }
-        reactions.removeValue(forKey: del.messageId)
+    func handleMessageDelete(_ event: MessageDeleteEvent) {
+        messages.removeAll { $0.id == event.messageId }
+        reactions.removeValue(forKey: event.messageId)
     }
 
     func handleTyping(_ event: TypingEvent) {
@@ -404,11 +367,12 @@ final class ChatState {
         }
     }
 
+    /// Idle and do-not-disturb users are online too; only "offline" removes someone.
     func handlePresence(_ event: PresenceEvent) {
-        if event.status == "online" {
-            onlineUsers.insert(event.userId)
-        } else {
+        if event.status == "offline" {
             onlineUsers.remove(event.userId)
+        } else {
+            onlineUsers.insert(event.userId)
         }
     }
 
@@ -440,118 +404,50 @@ final class ChatState {
     }
 
     func handleDMMessage(_ event: DMMessageEvent) {
-        let msg = event.message
-        if msg.dmChannelId == selectedDMChannelId {
-            dmMessages.append(msg)
+        if event.message.dmChannelId == selectedDMChannelId {
+            dmMessages.append(event.message)
         }
-        // TODO: mark DM channel as unread if not selected
     }
 
     func handleMemberJoined(_ event: MemberJoinedEvent) {
-        let member = Member(
-            userId: event.userId,
-            serverId: event.serverId,
-            role: MemberRole(rawValue: event.role) ?? .member,
-            joinedAt: nil,
-            roleUpdatedAt: nil,
-            username: event.username,
-            image: event.image,
-            ringStyle: event.ringStyle,
-            ringSpin: event.ringSpin,
-            steamId: nil,
-            ringPatternSeed: event.ringPatternSeed,
-            bannerCss: event.bannerCss,
-            bannerPatternSeed: event.bannerPatternSeed
-        )
-        membersByServer[event.serverId, default: []].append(member)
+        let member = Member(userId: event.userId, username: event.username, image: event.image)
+        var members = membersByServer[event.serverId, default: []]
+        if let index = members.firstIndex(where: { $0.userId == event.userId }) {
+            members[index] = member
+        } else {
+            members.append(member)
+        }
+        membersByServer[event.serverId] = members
     }
 
     func handleMemberLeft(_ event: MemberLeftEvent) {
         membersByServer[event.serverId]?.removeAll { $0.userId == event.userId }
     }
 
-    func handleMemberRoleUpdated(_ event: MemberRoleUpdatedEvent) {
-        guard var members = membersByServer[event.serverId],
-              let idx = members.firstIndex(where: { $0.userId == event.userId }) else { return }
-        let old = members[idx]
-        members[idx] = Member(
-            userId: old.userId,
-            serverId: old.serverId,
-            role: MemberRole(rawValue: event.role) ?? old.role,
-            joinedAt: old.joinedAt,
-            roleUpdatedAt: nil,
-            username: old.username,
-            image: old.image,
-            ringStyle: old.ringStyle,
-            ringSpin: old.ringSpin,
-            steamId: old.steamId,
-            ringPatternSeed: old.ringPatternSeed,
-            bannerCss: old.bannerCss,
-            bannerPatternSeed: old.bannerPatternSeed
-        )
-        membersByServer[event.serverId] = members
-    }
-
     func handleProfileUpdate(_ event: ProfileUpdateEvent) {
-        // Update member data across all servers
-        for serverId in membersByServer.keys {
-            guard var members = membersByServer[serverId],
-                  let idx = members.firstIndex(where: { $0.userId == event.userId }) else { continue }
-            let old = members[idx]
-            members[idx] = Member(
-                userId: old.userId,
-                serverId: old.serverId,
-                role: old.role,
-                joinedAt: old.joinedAt,
-                roleUpdatedAt: old.roleUpdatedAt,
-                username: event.username,
-                image: event.image,
-                ringStyle: event.ringStyle,
-                ringSpin: event.ringSpin,
-                steamId: old.steamId,
-                ringPatternSeed: event.ringPatternSeed,
-                bannerCss: event.bannerCss,
-                bannerPatternSeed: event.bannerPatternSeed
-            )
-            membersByServer[serverId] = members
+        for (serverId, members) in membersByServer {
+            guard let index = members.firstIndex(where: { $0.userId == event.userId }) else { continue }
+            if let username = event.username {
+                membersByServer[serverId]?[index].username = username
+            }
+            if let image = event.image {
+                membersByServer[serverId]?[index].image = image
+            }
         }
     }
 
-    func handleActivityUpdate(_ event: ActivityUpdateEvent) {
-        activities[event.userId] = event.activity
-    }
-
     func handleChannelUpdate(_ event: ChannelUpdateEvent) {
-        // Update channel bitrate across all servers
-        for serverId in channelsByServer.keys {
-            guard var channels = channelsByServer[serverId],
-                  let idx = channels.firstIndex(where: { $0.id == event.channelId }) else { continue }
-            let old = channels[idx]
-            channels[idx] = Channel(
-                id: old.id,
-                serverId: old.serverId,
-                name: old.name,
-                type: old.type,
-                bitrate: event.bitrate ?? old.bitrate,
-                parentId: old.parentId,
-                position: old.position,
-                createdAt: old.createdAt
-            )
-            channelsByServer[serverId] = channels
+        guard let name = event.name else { return }
+        for (serverId, channels) in channelsByServer {
+            if let index = channels.firstIndex(where: { $0.id == event.channelId }) {
+                channelsByServer[serverId]?[index].name = name
+            }
         }
     }
 
     func handleServerUpdated(_ event: ServerUpdatedEvent) {
-        if let idx = servers.firstIndex(where: { $0.id == event.serverId }) {
-            let old = servers[idx]
-            servers[idx] = Server(
-                id: old.id,
-                name: event.name,
-                ownerId: old.ownerId,
-                inviteCode: old.inviteCode,
-                createdAt: old.createdAt,
-                role: old.role
-            )
+        if let index = servers.firstIndex(where: { $0.id == event.serverId }) {
+            servers[index].name = event.name
         }
     }
 

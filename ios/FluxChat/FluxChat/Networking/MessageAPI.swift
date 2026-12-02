@@ -21,7 +21,7 @@ enum MessageAPI {
         channelId: String,
         cursor: String? = nil,
         limit: Int = 50
-    ) async throws -> PaginatedMessages {
+    ) async throws -> Page<Message> {
         var path = "/channels/\(channelId)/messages"
         var queryItems: [String] = []
         if let cursor {
@@ -40,7 +40,7 @@ enum MessageAPI {
     static func searchMessages(
         channelId: String,
         query: String
-    ) async throws -> PaginatedMessages {
+    ) async throws -> Page<Message> {
         let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
         return try await APIClient.shared.request(
             "GET",

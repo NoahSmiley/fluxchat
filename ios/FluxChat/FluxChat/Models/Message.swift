@@ -1,17 +1,24 @@
 import Foundation
 
-struct Message: Codable, Identifiable {
+struct Message: Decodable, Identifiable {
     let id: String
     let channelId: String
     let senderId: String
-    let content: String
+    var content: String
     let createdAt: String
-    let editedAt: String?
-    let attachments: [Attachment]?
+    var editedAt: String?
+    var attachments: [Attachment]?
 }
 
-struct PaginatedMessages: Codable {
-    let items: [Message]
+struct Reaction: Decodable {
+    let messageId: String
+    let userId: String
+    let emoji: String
+}
+
+/// One page of a message history, oldest message first. `cursor` fetches the page before it.
+struct Page<Item: Decodable>: Decodable {
+    let items: [Item]
     let cursor: String?
     let hasMore: Bool
 }

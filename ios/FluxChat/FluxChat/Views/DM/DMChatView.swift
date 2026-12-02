@@ -283,8 +283,7 @@ private struct DMMessageRow: View {
     DMChatView(
         dmChannel: DMChannel(
             id: "dm-1",
-            otherUser: DMUser(id: "u-2", username: "alice", image: nil),
-            createdAt: "2025-01-01T00:00:00Z"
+            otherUser: DMUser(id: "u-2", username: "alice", image: nil)
         )
     )
     .environment(AuthState())

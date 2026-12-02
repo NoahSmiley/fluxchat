@@ -62,7 +62,7 @@ final class VoiceState {
         try await newRoom.connect(url: tokenResponse.url, token: tokenResponse.token)
         try await newRoom.localParticipant.setMicrophone(enabled: true)
 
-        ws?.send(.voiceStateUpdate(channelId: channelId, action: "join"))
+        ws?.send(.voiceStateUpdate(channelId: channelId, action: .join))
 
         await MainActor.run {
             self.room = newRoom
@@ -81,7 +81,7 @@ final class VoiceState {
         }
 
         if let channelId = currentChannelId {
-            ws?.send(.voiceStateUpdate(channelId: channelId, action: "leave"))
+            ws?.send(.voiceStateUpdate(channelId: channelId, action: .leave))
         }
 
         await MainActor.run {

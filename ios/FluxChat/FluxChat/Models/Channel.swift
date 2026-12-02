@@ -1,19 +1,24 @@
 import Foundation
 
-enum ChannelType: String, Codable {
+enum ChannelType: String, Decodable {
     case text
     case voice
     case game
     case category
 }
 
-struct Channel: Codable, Identifiable {
+struct Channel: Decodable, Identifiable {
     let id: String
-    let serverId: String
-    let name: String
+    var name: String
     let type: ChannelType
-    let bitrate: Int?
     let parentId: String?
     let position: Int
-    let createdAt: String
+}
+
+struct VoiceParticipant: Decodable, Identifiable {
+    let userId: String
+    let username: String
+    let drinkCount: Int
+
+    var id: String { userId }
 }
