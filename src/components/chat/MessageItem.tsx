@@ -1,159 +1,153 @@
+import { lazy, Suspense, useState, type RefObject } from "react";
 import { Pencil, Trash2 } from "lucide-react";
+import type { CustomEmoji, MemberWithUser, Message } from "@/types/shared.js";
+import type { ReactionGroup } from "@/stores/chat/types.js";
+import { avatarColor, ringClass, ringGradientStyle } from "@/lib/avatarColor.js";
+import { renderEmoji } from "@/lib/emoji.js";
+import { relativeTime } from "@/lib/relativeTime.js";
+import { API_BASE } from "@/lib/serverUrl.js";
+import { twemojifyKeepingCaret } from "@/lib/contentEditable.js";
 import { MessageAttachments } from "./MessageAttachments.js";
 import { LinkEmbed } from "./LinkEmbed.js";
-import { avatarColor, ringClass, ringGradientStyle } from "@/lib/avatarColor.js";
-import { relativeTime } from "@/lib/relativeTime.js";
-import { renderEmoji, TWEMOJI_OPTIONS } from "@/lib/emoji.js";
-import { API_BASE } from "@/lib/serverUrl.js";
-import { lazy, Suspense, useState } from "react";
+
 const EmojiPicker = lazy(() => import("@/components/EmojiPicker.js"));
-import { getCharOffset, setCursorAtOffset } from "@/lib/contentEditable.js";
-import twemoji from "twemoji";
-import type { Message, CustomEmoji } from "@/types/shared.js";
 
-const RELATIVE_STYLE: React.CSSProperties = { position: "relative" };
+const MAX_EMBEDS = 3;
 
-export interface MessageDataEntry {
-  decoded: string;
+export interface RenderedMessage {
   html: string;
   emojiOnly: boolean;
   urls: string[];
-  isMentioned: boolean;
+  mentionsMe: boolean;
 }
 
 interface MessageItemProps {
   msg: Message;
-  msgData: MessageDataEntry | undefined;
+  rendered: RenderedMessage;
   senderName: string;
-  senderImage: string | null;
-  senderRing: { ringStyle: string; ringSpin: boolean; ringPatternSeed: number | null } | undefined;
-  senderRole: string;
-  msgReactions: { emoji: string; userIds: string[] }[];
+  sender: MemberWithUser | undefined;
+  reactions: ReactionGroup[];
   customEmojis: CustomEmoji[];
-  usernameMap: Record<string, string>;
-  channelNameMap: Record<string, string>;
-  userId: string | undefined;
-  activeServerId: string | null;
-  isSearchResult: boolean;
+  /** Set for search results, which can come from any channel. */
+  channelLabel: string | null;
+  selfId: string | undefined;
   isEditing: boolean;
-  emojiPickerMsgId: string | null;
-  editDivRef: React.RefObject<HTMLDivElement | null>;
+  isPickerOpen: boolean;
+  editDivRef: RefObject<HTMLDivElement | null>;
   onContextMenu: (e: React.MouseEvent) => void;
   onStartEditing: () => void;
   onCancelEditing: () => void;
   onSubmitEdit: () => void;
   onDelete: () => void;
-  onToggleEmojiPicker: () => void;
-  onReactionPickerSelect: (emoji: string) => void;
-  onReactionPickerClose: () => void;
-  onReactionClick: (emoji: string, hasReacted: boolean) => void;
-  onReactionTooltipEnter: (e: React.MouseEvent, emoji: string, userIds: string[]) => void;
-  onReactionTooltipLeave: () => void;
+  onTogglePicker: () => void;
+  onPickReaction: (emoji: string) => void;
+  onClosePicker: () => void;
+  onToggleReaction: (emoji: string, hasReacted: boolean) => void;
+  onReactionHover: (e: React.MouseEvent, group: ReactionGroup) => void;
+  onReactionLeave: () => void;
 }
 
-function applyTwemoji(div: HTMLDivElement) {
-  const sel = window.getSelection();
-  let offset = 0;
-  if (sel && sel.rangeCount > 0 && div.contains(sel.anchorNode)) {
-    offset = getCharOffset(div, sel.getRangeAt(0));
-  }
-  twemoji.parse(div, TWEMOJI_OPTIONS as any);
-  setCursorAtOffset(div, offset);
+function Avatar({ name, sender }: { name: string; sender: MemberWithUser | undefined }) {
+  const [imageFailed, setImageFailed] = useState(false);
+  const color = avatarColor(name);
+  return (
+    <div
+      className={`message-avatar-ring ${ringClass(sender?.ringStyle, sender?.ringSpin, sender?.role ?? "member", false, sender?.ringPatternSeed)}`}
+      style={{ "--ring-color": color, ...ringGradientStyle(sender?.ringPatternSeed, sender?.ringStyle) } as React.CSSProperties}
+    >
+      <div className="message-avatar">
+        {sender?.image && !imageFailed ? (
+          <img src={sender.image} alt={name} className="avatar-img" onError={() => setImageFailed(true)} />
+        ) : (
+          <div className="avatar-fallback" style={{ background: color }}>{name.charAt(0).toUpperCase()}</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function EditForm({ editDivRef, onSubmit, onCancel }: {
+  editDivRef: RefObject<HTMLDivElement | null>;
+  onSubmit: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="message-edit-form">
+      <div
+        ref={editDivRef}
+        contentEditable
+        suppressContentEditableWarning
+        className="message-edit-input"
+        onInput={(e) => twemojifyKeepingCaret(e.currentTarget)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            onSubmit();
+          }
+          if (e.key === "Escape") onCancel();
+        }}
+        onPaste={(e) => {
+          e.preventDefault();
+          document.execCommand("insertText", false, e.clipboardData.getData("text/plain"));
+          twemojifyKeepingCaret(e.currentTarget);
+        }}
+      />
+      <div className="message-edit-actions">
+        <button className="btn-small" onClick={onCancel}>Cancel</button>
+        <button className="btn-small btn-primary" onClick={onSubmit}>Save</button>
+      </div>
+    </div>
+  );
 }
 
 export function MessageItem({
-  msg, msgData, senderName, senderImage, senderRing, senderRole,
-  msgReactions, customEmojis, usernameMap, channelNameMap,
-  userId, activeServerId, isSearchResult, isEditing, emojiPickerMsgId,
-  editDivRef, onContextMenu, onStartEditing, onCancelEditing, onSubmitEdit,
-  onDelete, onToggleEmojiPicker, onReactionPickerSelect, onReactionPickerClose,
-  onReactionClick, onReactionTooltipEnter, onReactionTooltipLeave,
+  msg, rendered, senderName, sender, reactions, customEmojis, channelLabel, selfId, isEditing, isPickerOpen,
+  editDivRef, onContextMenu, onStartEditing, onCancelEditing, onSubmitEdit, onDelete, onTogglePicker,
+  onPickReaction, onClosePicker, onToggleReaction, onReactionHover, onReactionLeave,
 }: MessageItemProps) {
-  const decoded = msgData?.decoded ?? "";
-  const rc = ringClass(senderRing?.ringStyle, senderRing?.ringSpin, senderRole, false, senderRing?.ringPatternSeed);
-  const isOwn = msg.senderId === userId;
-  const [imgFailed, setImgFailed] = useState(false);
+  const isOwn = msg.senderId === selfId;
 
   return (
-    <div
-      className={`message ${isOwn ? "own" : ""} ${msgData?.isMentioned ? "mentioned" : ""}`}
-      onContextMenu={onContextMenu}
-    >
-      <div className={`message-avatar-ring ${rc}`} style={{ "--ring-color": avatarColor(senderName), ...ringGradientStyle(senderRing?.ringPatternSeed, senderRing?.ringStyle) } as React.CSSProperties}>
-        <div className="message-avatar">
-          {senderImage && !imgFailed ? (
-            <img src={senderImage} alt={senderName} className="avatar-img" onError={() => setImgFailed(true)} />
-          ) : (
-            <div className="avatar-fallback" style={{ background: avatarColor(senderName) }}>{senderName.charAt(0).toUpperCase()}</div>
-          )}
-        </div>
-      </div>
+    <div className={`message ${isOwn ? "own" : ""} ${rendered.mentionsMe ? "mentioned" : ""}`} onContextMenu={onContextMenu}>
+      <Avatar name={senderName} sender={sender} />
       <div className="message-content">
         <div className="message-header">
           <span className="message-sender">{senderName}</span>
-          {isSearchResult && (
-            <span className="search-result-channel">#{channelNameMap[msg.channelId] ?? "unknown"}</span>
-          )}
+          {channelLabel !== null && <span className="search-result-channel">#{channelLabel}</span>}
           <span className="message-time" title={new Date(msg.createdAt).toLocaleString()}>{relativeTime(msg.createdAt)}</span>
         </div>
         <div className="message-body">
           {isEditing ? (
-            <div className="message-edit-form">
-              <div
-                ref={editDivRef}
-                contentEditable
-                suppressContentEditableWarning
-                className="message-edit-input"
-                onInput={() => { if (editDivRef.current) applyTwemoji(editDivRef.current); }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); onSubmitEdit(); }
-                  if (e.key === "Escape") onCancelEditing();
-                }}
-                onPaste={(e) => {
-                  e.preventDefault();
-                  const text = e.clipboardData?.getData("text/plain") ?? "";
-                  document.execCommand("insertText", false, text);
-                  if (editDivRef.current) applyTwemoji(editDivRef.current);
-                }}
-              />
-              <div className="message-edit-actions">
-                <button className="btn-small" onClick={onCancelEditing}>Cancel</button>
-                <button className="btn-small btn-primary" onClick={onSubmitEdit}>Save</button>
-              </div>
-            </div>
+            <EditForm editDivRef={editDivRef} onSubmit={onSubmitEdit} onCancel={onCancelEditing} />
           ) : (
             <>
-              <span className={msgData?.emojiOnly ? "big-emoji" : undefined} dangerouslySetInnerHTML={{ __html: msgData?.html ?? "" }} />
+              <span className={rendered.emojiOnly ? "big-emoji" : undefined} dangerouslySetInnerHTML={{ __html: rendered.html }} />
               {msg.editedAt && <span className="message-edited">(edited)</span>}
             </>
           )}
         </div>
 
-        {msg.attachments && msg.attachments.length > 0 && (
-          <MessageAttachments attachments={msg.attachments} />
-        )}
+        {msg.attachments && msg.attachments.length > 0 && <MessageAttachments attachments={msg.attachments} />}
 
-        {msgData && msgData.urls.length > 0 && (
+        {rendered.urls.length > 0 && (
           <div className="message-embeds">
-            {msgData.urls.slice(0, 3).map((url) => (
-              <LinkEmbed key={url} url={url} />
-            ))}
+            {rendered.urls.slice(0, MAX_EMBEDS).map((url) => <LinkEmbed key={url} url={url} />)}
           </div>
         )}
 
-        {msgReactions.length > 0 && (
+        {reactions.length > 0 && (
           <div className="message-reactions">
-            {msgReactions.map(({ emoji, userIds }) => {
-              const hasReacted = userIds.includes(userId ?? "");
+            {reactions.map((group) => {
+              const hasReacted = !!selfId && group.userIds.includes(selfId);
               return (
                 <button
-                  key={emoji}
+                  key={group.emoji}
                   className={`reaction-chip ${hasReacted ? "own" : ""}`}
-                  onClick={() => onReactionClick(emoji, hasReacted)}
-                  onMouseEnter={(e) => onReactionTooltipEnter(e, emoji, userIds)}
-                  onMouseLeave={onReactionTooltipLeave}
+                  onClick={() => onToggleReaction(group.emoji, hasReacted)}
+                  onMouseEnter={(e) => onReactionHover(e, group)}
+                  onMouseLeave={onReactionLeave}
                 >
-                  <span dangerouslySetInnerHTML={{ __html: renderEmoji(emoji, customEmojis, API_BASE) }} /> {userIds.length}
+                  <span dangerouslySetInnerHTML={{ __html: renderEmoji(group.emoji, customEmojis, API_BASE) }} /> {group.userIds.length}
                 </button>
               );
             })}
@@ -171,18 +165,11 @@ export function MessageItem({
               </button>
             </>
           )}
-          <div style={RELATIVE_STYLE}>
-            <button className="reaction-add-btn" onClick={(e) => { e.stopPropagation(); onToggleEmojiPicker(); }}>
-              +
-            </button>
-            {emojiPickerMsgId === msg.id && activeServerId && (
+          <div className="reaction-picker-anchor">
+            <button className="reaction-add-btn" onClick={(e) => { e.stopPropagation(); onTogglePicker(); }}>+</button>
+            {isPickerOpen && (
               <Suspense fallback={null}>
-                <EmojiPicker
-                  serverId={activeServerId}
-                  placement="auto"
-                  onSelect={onReactionPickerSelect}
-                  onClose={onReactionPickerClose}
-                />
+                <EmojiPicker placement="auto" onSelect={onPickReaction} onClose={onClosePicker} />
               </Suspense>
             )}
           </div>

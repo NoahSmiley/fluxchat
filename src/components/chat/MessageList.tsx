@@ -1,209 +1,272 @@
-import { useState, useRef, useEffect, useCallback, type RefObject } from "react";
+import { useState, useRef, useEffect, useMemo, useCallback, type DragEvent } from "react";
 import { createPortal } from "react-dom";
-import twemoji from "twemoji";
-import { renderEmoji, getEmojiLabel, TWEMOJI_OPTIONS } from "@/lib/emoji.js";
+import { useShallow } from "zustand/react/shallow";
+import type { Message } from "@/types/shared.js";
+import type { ReactionGroup } from "@/stores/chat/types.js";
+import { useAuthStore } from "@/stores/auth.js";
+import { useChatStore } from "@/stores/chat/index.js";
+import { useUIStore } from "@/stores/ui.js";
+import { extractUrls, getEmojiLabel, isEmojiOnly, renderEmoji, renderMessageContent } from "@/lib/emoji.js";
+import { isUserMentioned } from "@/lib/mention.js";
 import { API_BASE } from "@/lib/serverUrl.js";
-import ContextMenu from "@/components/ContextMenu.js";
-import { setCursorAtOffset, getDivPlainText } from "@/lib/contentEditable.js";
-import { MessageItem, type MessageDataEntry } from "./MessageItem.js";
-import type { Message, CustomEmoji } from "@/types/shared.js";
+import { getDivPlainText, setEditableText } from "@/lib/contentEditable.js";
+import ContextMenu, { type ContextMenuEntry } from "@/components/ContextMenu.js";
+import { MessageItem, type RenderedMessage } from "./MessageItem.js";
+import { TypingIndicator } from "./TypingIndicator.js";
 
-interface MessageListProps {
-  displayMessages: Message[];
-  messageData: Map<string, MessageDataEntry>;
-  usernameMap: Record<string, string>;
-  imageMap: Record<string, string | null>;
-  roleMap: Record<string, string>;
-  ringMap: Record<string, { ringStyle: string; ringSpin: boolean; ringPatternSeed: number | null }>;
-  channelNameMap: Record<string, string>;
-  reactions: Record<string, { emoji: string; userIds: string[] }[]>;
-  customEmojis: CustomEmoji[];
-  userId: string | undefined;
-  userUsername: string | undefined;
-  activeServerId: string | null;
-  searchResults: Message[] | null;
-  highlightOwnMessages: boolean;
-  hasMoreMessages: boolean;
-  loadingMessages: boolean;
-  loadMoreMessages: () => Promise<void>;
-  addReaction: (messageId: string, emoji: string) => void;
-  removeReaction: (messageId: string, emoji: string) => void;
-  editMessage: (messageId: string, newContent: string) => void;
-  deleteMessage: (messageId: string) => void;
-  dragging: boolean;
-  onDragOver: (e: React.DragEvent) => void;
-  onDragLeave: (e: React.DragEvent) => void;
-  onDrop: (e: React.DragEvent) => void;
-  typingNames: string[];
-  containerRef: RefObject<HTMLDivElement | null>;
-  messagesEndRef: RefObject<HTMLDivElement | null>;
+const DELETE_PREVIEW_LENGTH = 80;
+
+interface Tooltip {
+  x: number;
+  y: number;
+}
+
+interface EmojiTooltip extends Tooltip {
+  src: string;
+  label: string;
+  subtitle: string;
+}
+
+interface ReactionTooltip extends Tooltip {
+  emojiHtml: string;
+  label: string;
+  users: string[];
+}
+
+interface MessageMenu extends Tooltip {
+  message: Message;
+  link: string | null;
+  imageSrc: string | null;
 }
 
 function formatReactors(users: string[]): string {
-  if (users.length === 0) return "";
-  if (users.length === 1) return users[0];
+  if (users.length <= 1) return users[0] ?? "";
   if (users.length === 2) return `${users[0]} and ${users[1]}`;
   const rest = users.length - 2;
   return `${users[0]}, ${users[1]}, and ${rest} other${rest === 1 ? "" : "s"}`;
 }
 
-export function MessageList({
-  displayMessages, messageData, usernameMap, imageMap, roleMap, ringMap,
-  channelNameMap, reactions, customEmojis, userId, userUsername, activeServerId,
-  searchResults, highlightOwnMessages, hasMoreMessages, loadingMessages,
-  loadMoreMessages, addReaction, removeReaction, editMessage, deleteMessage,
-  dragging, onDragOver, onDragLeave, onDrop, typingNames, containerRef, messagesEndRef,
-}: MessageListProps) {
-  const [emojiPickerMsgId, setEmojiPickerMsgId] = useState<string | null>(null);
-  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
-  const [editInput, setEditInput] = useState("");
-  const [deletingMsgId, setDeletingMsgId] = useState<string | null>(null);
-  const [emojiTooltip, setEmojiTooltip] = useState<{ x: number; y: number; src: string; label: string; subtitle: string } | null>(null);
-  const [reactionTooltip, setReactionTooltip] = useState<{ x: number; y: number; emojiHtml: string; label: string; users: string[] } | null>(null);
-  const [msgMenu, setMsgMenu] = useState<{
-    x: number; y: number; msgId: string; isOwnMsg: boolean;
-    decoded: string; contextLink: string | null; contextImgSrc: string | null;
-  } | null>(null);
-  const emojiTooltipActiveRef = useRef(false);
+/** Anchor point (top center) for a tooltip over `el`. */
+function anchorOf(el: Element): Tooltip {
+  const rect = el.getBoundingClientRect();
+  return { x: rect.left + rect.width / 2, y: rect.top };
+}
+
+/** Hover info for an emoji <img> inside a message, or null for anything else. */
+function emojiTooltipFor(target: EventTarget): EmojiTooltip | null {
+  if (!(target instanceof HTMLImageElement)) return null;
+  if (target.classList.contains("custom-emoji")) {
+    return { ...anchorOf(target), src: target.src, label: target.alt, subtitle: `${target.dataset.uploader ?? "Unknown"}'s emoji` };
+  }
+  if (target.classList.contains("emoji")) {
+    return { ...anchorOf(target), src: target.src, label: target.dataset.emojiId ?? target.alt, subtitle: "standard emoji" };
+  }
+  return null;
+}
+
+function messageMenuItems(menu: MessageMenu, isOwn: boolean, actions: {
+  edit: () => void;
+  react: () => void;
+  close: () => void;
+}): ContextMenuEntry[] {
+  const { content } = menu.message;
+  const then = (fn: () => void) => () => { fn(); actions.close(); };
+  const items: ContextMenuEntry[] = [];
+  if (isOwn) items.push({ label: "Edit message", onClick: then(actions.edit) });
+  items.push({ label: "Add reaction", onClick: then(actions.react) });
+  if (content.trim()) items.push({ label: "Copy text", onClick: then(() => navigator.clipboard.writeText(content)) });
+  if (menu.link) {
+    const link = menu.link;
+    items.push(
+      { type: "separator" },
+      { label: "Open link", onClick: then(() => window.open(link, "_blank")) },
+      { label: "Copy link", onClick: then(() => navigator.clipboard.writeText(link)) },
+    );
+  }
+  if (menu.imageSrc) {
+    const src = menu.imageSrc;
+    items.push(
+      { type: "separator" },
+      { label: "Open image", onClick: then(() => window.open(src, "_blank")) },
+      {
+        label: "Save image",
+        onClick: then(() => {
+          const a = document.createElement("a");
+          a.href = src;
+          a.download = "";
+          a.click();
+        }),
+      },
+    );
+  }
+  return items;
+}
+
+function DeleteMessageDialog({ content, onCancel, onConfirm }: { content: string; onCancel: () => void; onConfirm: () => void }) {
+  const preview = content.length > DELETE_PREVIEW_LENGTH ? content.slice(0, DELETE_PREVIEW_LENGTH) + "…" : content;
+  return createPortal(
+    <div className="modal-overlay" onClick={onCancel}>
+      <div className="modal confirm-delete-modal" onClick={(e) => e.stopPropagation()}>
+        <h3>Delete Message</h3>
+        {preview && <p className="confirm-delete-preview">"{preview}"</p>}
+        <p className="confirm-delete-desc">This cannot be undone.</p>
+        <div className="modal-actions">
+          <button className="btn-small" onClick={onCancel}>Cancel</button>
+          <button className="btn-small btn-danger" onClick={onConfirm}>Delete</button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+export function MessageList() {
+  const {
+    messages, searchResults, members, channels, reactions, customEmojis, activeServerId,
+    hasMoreMessages, loadingMessages, loadMoreMessages, addReaction, removeReaction, editMessage, deleteMessage, uploadFile,
+  } = useChatStore(useShallow((s) => ({
+    messages: s.messages, searchResults: s.searchResults, members: s.members, channels: s.channels,
+    reactions: s.reactions, customEmojis: s.customEmojis, activeServerId: s.activeServerId,
+    hasMoreMessages: s.hasMoreMessages, loadingMessages: s.loadingMessages, loadMoreMessages: s.loadMoreMessages,
+    addReaction: s.addReaction, removeReaction: s.removeReaction, editMessage: s.editMessage,
+    deleteMessage: s.deleteMessage, uploadFile: s.uploadFile,
+  })));
+  const self = useAuthStore((s) => s.user);
+  const highlightOwnMessages = useUIStore((s) => s.highlightOwnMessages);
+
+  const [pickerMessageId, setPickerMessageId] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
+  const [deleting, setDeleting] = useState<Message | null>(null);
+  const [emojiTooltip, setEmojiTooltip] = useState<EmojiTooltip | null>(null);
+  const [reactionTooltip, setReactionTooltip] = useState<ReactionTooltip | null>(null);
+  const [menu, setMenu] = useState<MessageMenu | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const endRef = useRef<HTMLDivElement>(null);
   const editDivRef = useRef<HTMLDivElement>(null);
 
-  const handleReactionPickerClose = useCallback(() => setEmojiPickerMsgId(null), []);
-  const handleReactionPickerSelect = useCallback((emoji: string) => {
-    if (emojiPickerMsgId) addReaction(emojiPickerMsgId, emoji);
-    setEmojiPickerMsgId(null);
-  }, [emojiPickerMsgId, addReaction]);
+  // Stable so the open picker doesn't re-register its outside-click listener on every render.
+  const closePicker = useCallback(() => setPickerMessageId(null), []);
+
+  const displayMessages = searchResults ?? messages;
+  const membersById = useMemo(() => new Map(members.map((m) => [m.userId, m])), [members]);
+  const memberNames = useMemo(() => new Set(members.map((m) => m.username)), [members]);
+  const channelNames = useMemo(() => new Map(channels.map((c) => [c.id, c.name])), [channels]);
+  const selfUsername = self?.username;
+
+  // Rendering (twemoji, regexes) is the expensive part; keep it out of keystroke re-renders.
+  const rendered = useMemo(() => new Map(displayMessages.map((msg): [string, RenderedMessage] => [msg.id, {
+    html: renderMessageContent(msg.content, customEmojis, API_BASE, memberNames),
+    emojiOnly: isEmojiOnly(msg.content, customEmojis),
+    urls: extractUrls(msg.content),
+    mentionsMe: !!selfUsername && isUserMentioned(msg.content, selfUsername),
+  }])), [displayMessages, customEmojis, memberNames, selfUsername]);
 
   useEffect(() => {
-    if (!editingMsgId || !editDivRef.current) return;
+    endRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
+
+  useEffect(() => {
     const div = editDivRef.current;
-    div.innerText = editInput;
-    twemoji.parse(div, TWEMOJI_OPTIONS as any);
-    setCursorAtOffset(div, getDivPlainText(div).length);
+    if (!editing || !div) return;
+    setEditableText(div, editing.text);
     div.focus();
-  }, [editingMsgId, editInput]);
+  }, [editing]);
 
-  function startEditing(msgId: string, currentText: string) { setEditingMsgId(msgId); setEditInput(currentText); }
-  function cancelEditing() { setEditingMsgId(null); setEditInput(""); }
-  function submitEdit(msgId: string) {
-    const text = editDivRef.current ? getDivPlainText(editDivRef.current).trim() : editInput.trim();
-    if (text) editMessage(msgId, text);
-    cancelEditing();
+  function displayName(userId: string): string {
+    return membersById.get(userId)?.username ?? (userId === self?.id ? self.username : userId.slice(0, 8));
   }
 
-  function handleScroll() {
-    if (!containerRef.current) return;
-    if (containerRef.current.scrollTop === 0 && hasMoreMessages && !loadingMessages) loadMoreMessages();
+  function submitEdit(messageId: string) {
+    const text = editDivRef.current ? getDivPlainText(editDivRef.current).trim() : "";
+    if (text) editMessage(messageId, text);
+    setEditing(null);
   }
 
-  function handleMsgMouseOver(e: React.MouseEvent) {
-    const target = e.target as HTMLElement;
-    if (target.closest(".emoji-picker-panel") || target.closest(".reaction-chip")) return;
-    if (!(target instanceof HTMLImageElement)) {
-      if (emojiTooltipActiveRef.current) { emojiTooltipActiveRef.current = false; setEmojiTooltip(null); }
-      return;
-    }
-    const isStd = target.classList.contains("emoji");
-    const isCustom = target.classList.contains("custom-emoji");
-    if (!isStd && !isCustom) {
-      if (emojiTooltipActiveRef.current) { emojiTooltipActiveRef.current = false; setEmojiTooltip(null); }
-      return;
-    }
-    const rect = target.getBoundingClientRect();
-    emojiTooltipActiveRef.current = true;
-    if (isCustom) {
-      const uploader = target.dataset.uploader ?? "Unknown";
-      setEmojiTooltip({ x: rect.left + rect.width / 2, y: rect.top, src: target.src, label: target.alt, subtitle: `${uploader}'s emoji` });
-    } else {
-      setEmojiTooltip({ x: rect.left + rect.width / 2, y: rect.top, src: target.src, label: target.dataset.emojiId ?? target.alt, subtitle: "standard emoji" });
-    }
+  function handleDrop(e: DragEvent) {
+    e.preventDefault();
+    setDragging(false);
+    for (const file of Array.from(e.dataTransfer.files)) uploadFile(file);
   }
 
-  function handleReactionTooltipEnter(e: React.MouseEvent, emoji: string, userIds: string[]) {
-    const rect = e.currentTarget.getBoundingClientRect();
-    setReactionTooltip({
-      x: rect.left + rect.width / 2, y: rect.top,
-      emojiHtml: renderEmoji(emoji, customEmojis, API_BASE),
-      label: getEmojiLabel(emoji),
-      users: userIds.map((id) => usernameMap[id] ?? id.slice(0, 8)),
-    });
+  function hideTooltips() {
+    setEmojiTooltip(null);
+    setReactionTooltip(null);
   }
-
-  const isSearchResult = !!searchResults;
 
   return (
     <>
       <div
         className={`messages-container ${highlightOwnMessages ? "highlight-own" : ""} ${dragging ? "drag-active" : ""}`}
         ref={containerRef}
-        onScroll={handleScroll}
-        onDragOver={onDragOver}
-        onDragLeave={onDragLeave}
-        onDrop={onDrop}
-        onMouseOver={handleMsgMouseOver}
-        onMouseLeave={() => { if (emojiTooltipActiveRef.current) { emojiTooltipActiveRef.current = false; setEmojiTooltip(null); } setReactionTooltip(null); }}
+        onScroll={() => {
+          if (containerRef.current?.scrollTop === 0 && hasMoreMessages && !loadingMessages) loadMoreMessages();
+        }}
+        onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+        onDragLeave={(e) => { e.preventDefault(); setDragging(false); }}
+        onDrop={handleDrop}
+        onMouseOver={(e) => {
+          const target = e.target as HTMLElement;
+          if (target.closest(".emoji-picker-panel, .reaction-chip")) return;
+          setEmojiTooltip(emojiTooltipFor(target));
+        }}
+        onMouseLeave={hideTooltips}
       >
         {dragging && <div className="drag-overlay">Drop files to upload</div>}
         {loadingMessages && <div className="loading-messages">Loading...</div>}
 
-        {displayMessages.map((msg) => {
-          const senderName = usernameMap[msg.senderId] ?? (msg.senderId === userId ? (userUsername ?? msg.senderId.slice(0, 8)) : msg.senderId.slice(0, 8));
-          return (
-            <MessageItem
-              key={msg.id}
-              msg={msg}
-              msgData={messageData.get(msg.id)}
-              senderName={senderName}
-              senderImage={imageMap[msg.senderId] ?? null}
-              senderRole={roleMap[msg.senderId] ?? "member"}
-              senderRing={ringMap[msg.senderId]}
-              msgReactions={reactions[msg.id] ?? []}
-              customEmojis={customEmojis}
-              usernameMap={usernameMap}
-              channelNameMap={channelNameMap}
-              userId={userId}
-              activeServerId={activeServerId}
-              isSearchResult={isSearchResult}
-              isEditing={editingMsgId === msg.id}
-              emojiPickerMsgId={emojiPickerMsgId}
-              editDivRef={editDivRef}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                const target = e.target as HTMLElement;
-                const link = target.closest("a") as HTMLAnchorElement | null;
-                const decoded = messageData.get(msg.id)?.decoded ?? "";
-                const img = (target instanceof HTMLImageElement && !target.classList.contains("emoji") && !target.classList.contains("custom-emoji")) ? target : null;
-                setMsgMenu({ x: e.clientX, y: e.clientY, msgId: msg.id, isOwnMsg: msg.senderId === userId, decoded, contextLink: link?.href ?? null, contextImgSrc: img?.src ?? null });
-              }}
-              onStartEditing={() => startEditing(msg.id, messageData.get(msg.id)?.decoded ?? "")}
-              onCancelEditing={cancelEditing}
-              onSubmitEdit={() => submitEdit(msg.id)}
-              onDelete={() => setDeletingMsgId(msg.id)}
-              onToggleEmojiPicker={() => setEmojiPickerMsgId(emojiPickerMsgId === msg.id ? null : msg.id)}
-              onReactionPickerSelect={handleReactionPickerSelect}
-              onReactionPickerClose={handleReactionPickerClose}
-              onReactionClick={(emoji, hasReacted) => hasReacted ? removeReaction(msg.id, emoji) : addReaction(msg.id, emoji)}
-              onReactionTooltipEnter={handleReactionTooltipEnter}
-              onReactionTooltipLeave={() => setReactionTooltip(null)}
-            />
-          );
-        })}
+        {displayMessages.map((msg) => (
+          <MessageItem
+            key={msg.id}
+            msg={msg}
+            rendered={rendered.get(msg.id)!}
+            senderName={displayName(msg.senderId)}
+            sender={membersById.get(msg.senderId)}
+            reactions={reactions[msg.id] ?? []}
+            customEmojis={customEmojis}
+            channelLabel={searchResults ? (channelNames.get(msg.channelId) ?? "unknown") : null}
+            selfId={self?.id}
+            isEditing={editing?.id === msg.id}
+            isPickerOpen={pickerMessageId === msg.id && !!activeServerId}
+            editDivRef={editDivRef}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              const target = e.target as HTMLElement;
+              const isMessageImage = target instanceof HTMLImageElement
+                && !target.classList.contains("emoji") && !target.classList.contains("custom-emoji");
+              setMenu({
+                x: e.clientX,
+                y: e.clientY,
+                message: msg,
+                link: target.closest("a")?.href ?? null,
+                imageSrc: isMessageImage ? target.src : null,
+              });
+            }}
+            onStartEditing={() => setEditing({ id: msg.id, text: msg.content })}
+            onCancelEditing={() => setEditing(null)}
+            onSubmitEdit={() => submitEdit(msg.id)}
+            onDelete={() => setDeleting(msg)}
+            onTogglePicker={() => setPickerMessageId(pickerMessageId === msg.id ? null : msg.id)}
+            onPickReaction={(emoji) => {
+              addReaction(msg.id, emoji);
+              setPickerMessageId(null);
+            }}
+            onClosePicker={closePicker}
+            onToggleReaction={(emoji, hasReacted) => (hasReacted ? removeReaction(msg.id, emoji) : addReaction(msg.id, emoji))}
+            onReactionHover={(e, group: ReactionGroup) => setReactionTooltip({
+              ...anchorOf(e.currentTarget),
+              emojiHtml: renderEmoji(group.emoji, customEmojis, API_BASE),
+              label: getEmojiLabel(group.emoji),
+              users: group.userIds.map(displayName),
+            })}
+            onReactionLeave={() => setReactionTooltip(null)}
+          />
+        ))}
 
-        <div ref={messagesEndRef} />
+        <div ref={endRef} />
       </div>
 
-      {typingNames.length > 0 && (
-        <div className="typing-indicator">
-          <span className="typing-dots"><span /><span /><span /></span>
-          <span className="typing-text">
-            {typingNames.length === 1
-              ? `${typingNames[0]} is typing`
-              : typingNames.length === 2
-                ? `${typingNames[0]} and ${typingNames[1]} are typing`
-                : `${typingNames[0]} and ${typingNames.length - 1} others are typing`
-            }
-          </span>
-        </div>
-      )}
+      <TypingIndicator />
 
       {emojiTooltip && (
         <div className="emoji-msg-tooltip" style={{ left: emojiTooltip.x, top: emojiTooltip.y - 8 }}>
@@ -223,45 +286,27 @@ export function MessageList({
         </div>
       )}
 
-      {deletingMsgId && (() => {
-        const preview = messageData.get(deletingMsgId)?.decoded ?? "";
-        const trimmed = preview.length > 80 ? preview.slice(0, 80) + "\u2026" : preview;
-        return createPortal(
-          <div className="modal-overlay" onClick={() => setDeletingMsgId(null)}>
-            <div className="modal confirm-delete-modal" onClick={(e) => e.stopPropagation()}>
-              <h3>Delete Message</h3>
-              {trimmed && <p className="confirm-delete-preview">"{trimmed}"</p>}
-              <p className="confirm-delete-desc">This cannot be undone.</p>
-              <div className="modal-actions">
-                <button className="btn-small" onClick={() => setDeletingMsgId(null)}>Cancel</button>
-                <button className="btn-small btn-danger" onClick={() => { deleteMessage(deletingMsgId); setDeletingMsgId(null); }}>Delete</button>
-              </div>
-            </div>
-          </div>,
-          document.body
-        );
-      })()}
+      {deleting && (
+        <DeleteMessageDialog
+          content={deleting.content}
+          onCancel={() => setDeleting(null)}
+          onConfirm={() => {
+            deleteMessage(deleting.id);
+            setDeleting(null);
+          }}
+        />
+      )}
 
-      {msgMenu && (
+      {menu && (
         <ContextMenu
-          x={msgMenu.x}
-          y={msgMenu.y}
-          onClose={() => setMsgMenu(null)}
-          items={[
-            ...(msgMenu.isOwnMsg ? [{ label: "Edit message", onClick: () => { startEditing(msgMenu.msgId, msgMenu.decoded); setMsgMenu(null); } }] : []),
-            { label: "Add reaction", onClick: () => { setEmojiPickerMsgId(msgMenu.msgId); setMsgMenu(null); } },
-            ...(msgMenu.decoded.trim() ? [{ label: "Copy text", onClick: () => { navigator.clipboard.writeText(msgMenu.decoded); setMsgMenu(null); } }] : []),
-            ...(msgMenu.contextLink ? [
-              { type: "separator" as const },
-              { label: "Open link", onClick: () => { window.open(msgMenu.contextLink!, "_blank"); setMsgMenu(null); } },
-              { label: "Copy link", onClick: () => { navigator.clipboard.writeText(msgMenu.contextLink!); setMsgMenu(null); } },
-            ] : []),
-            ...(msgMenu.contextImgSrc ? [
-              { type: "separator" as const },
-              { label: "Open image", onClick: () => { window.open(msgMenu.contextImgSrc!, "_blank"); setMsgMenu(null); } },
-              { label: "Save image", onClick: () => { const a = document.createElement("a"); a.href = msgMenu.contextImgSrc!; a.download = ""; a.click(); setMsgMenu(null); } },
-            ] : []),
-          ]}
+          x={menu.x}
+          y={menu.y}
+          onClose={() => setMenu(null)}
+          items={messageMenuItems(menu, menu.message.senderId === self?.id, {
+            edit: () => setEditing({ id: menu.message.id, text: menu.message.content }),
+            react: () => setPickerMessageId(menu.message.id),
+            close: () => setMenu(null),
+          })}
         />
       )}
     </>

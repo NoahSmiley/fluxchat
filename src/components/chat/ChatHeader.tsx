@@ -1,28 +1,32 @@
 import { lazy, Suspense } from "react";
+import { useShallow } from "zustand/react/shallow";
+import { useChatStore } from "@/stores/chat/index.js";
+import type { SearchFilters } from "@/stores/chat/types.js";
 
-const SearchBar = lazy(() => import("./SearchBar.js").then(m => ({ default: m.SearchBar })));
+const SearchBar = lazy(() => import("./SearchBar.js").then((m) => ({ default: m.SearchBar })));
 
-interface ChatHeaderProps {
-  channelName: string | undefined;
-  searchResults: unknown[] | null;
-  searchQuery: string;
-  searchFilters: {
-    fromUsername?: string;
-    inChannelName?: string;
-    has?: string;
-    mentionsUsername?: string;
-    before?: string;
-    on?: string;
-    after?: string;
-  };
+function describeSearch(query: string, filters: SearchFilters): string[] {
+  const parts: string[] = [];
+  if (query) parts.push(`"${query}"`);
+  if (filters.fromUsername) parts.push(`from ${filters.fromUsername}`);
+  if (filters.inChannelName) parts.push(`in #${filters.inChannelName}`);
+  if (filters.has) parts.push(`has: ${filters.has}`);
+  if (filters.mentionsUsername) parts.push(`mentions @${filters.mentionsUsername}`);
+  if (filters.before) parts.push(`before ${filters.before}`);
+  if (filters.on) parts.push(`on ${filters.on}`);
+  if (filters.after) parts.push(`after ${filters.after}`);
+  return parts;
 }
 
-export function ChatHeader({
-  channelName,
-  searchResults,
-  searchQuery,
-  searchFilters,
-}: ChatHeaderProps) {
+export function ChatHeader() {
+  const { channelName, resultCount, searchQuery, searchFilters } = useChatStore(useShallow((s) => ({
+    channelName: s.channels.find((c) => c.id === s.activeChannelId)?.name,
+    resultCount: s.searchResults?.length ?? null,
+    searchQuery: s.searchQuery,
+    searchFilters: s.searchFilters,
+  })));
+  const description = describeSearch(searchQuery, searchFilters);
+
   return (
     <>
       <div className="chat-header">
@@ -32,20 +36,10 @@ export function ChatHeader({
         </div>
       </div>
 
-      {searchResults && (
+      {resultCount !== null && (
         <div className="search-results-banner">
-          {(() => {
-            const parts: string[] = [];
-            if (searchQuery) parts.push(`"${searchQuery}"`);
-            if (searchFilters.fromUsername) parts.push(`from ${searchFilters.fromUsername}`);
-            if (searchFilters.inChannelName) parts.push(`in #${searchFilters.inChannelName}`);
-            if (searchFilters.has) parts.push(`has: ${searchFilters.has}`);
-            if (searchFilters.mentionsUsername) parts.push(`mentions @${searchFilters.mentionsUsername}`);
-            if (searchFilters.before) parts.push(`before ${searchFilters.before}`);
-            if (searchFilters.on) parts.push(`on ${searchFilters.on}`);
-            if (searchFilters.after) parts.push(`after ${searchFilters.after}`);
-            return `${searchResults.length} result${searchResults.length !== 1 ? "s" : ""}${parts.length > 0 ? " — " + parts.join(", ") : ""}`;
-          })()}
+          {resultCount} result{resultCount !== 1 ? "s" : ""}
+          {description.length > 0 && ` — ${description.join(", ")}`}
         </div>
       )}
     </>
