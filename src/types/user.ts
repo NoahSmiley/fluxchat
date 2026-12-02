@@ -1,4 +1,4 @@
-// User-related types: activity, presence, Spotify, YouTube
+import type { RingStyle } from "./server.js";
 
 export interface ActivityInfo {
   name: string;
@@ -11,7 +11,39 @@ export interface ActivityInfo {
 
 export type PresenceStatus = "online" | "idle" | "dnd" | "invisible" | "offline";
 
-// Spotify types
+/** The signed-in user. The session endpoint omits the fields marked optional below; a profile update fills them in. */
+export interface SessionUser {
+  id: string;
+  email: string;
+  username: string;
+  image?: string | null;
+  ringStyle: RingStyle;
+  ringSpin: boolean;
+  status?: PresenceStatus;
+  introSoundUrl?: string | null;
+  exitSoundUrl?: string | null;
+  steamId?: string | null;
+  ringPatternSeed?: number | null;
+  bannerCss?: string | null;
+  bannerPatternSeed?: number | null;
+}
+
+/** Response of PATCH /users/me. */
+export type UserProfile = Required<SessionUser>;
+
+/** Body of PATCH /users/me; `null` clears a field. */
+export interface ProfileUpdate {
+  username?: string;
+  image?: string | null;
+  ringStyle?: RingStyle;
+  ringSpin?: boolean;
+  steamId?: string | null;
+  introSoundAttachmentId?: string | null;
+  exitSoundAttachmentId?: string | null;
+  /** A data: URL of the cropped header image. */
+  bannerCss?: string | null;
+}
+
 export interface SpotifyAccount {
   linked: boolean;
   displayName?: string;

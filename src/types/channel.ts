@@ -1,5 +1,3 @@
-// Channel-related types: channels, voice participants, channel CRUD
-
 export interface Channel {
   id: string;
   serverId: string;

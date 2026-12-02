@@ -1,83 +1,12 @@
-// ── Base helpers (kept here for backwards compatibility) ──
 export { getStoredToken } from "./base.js";
-
-// ── Domain re-exports ──
-export {
-  ssoInitiate,
-  ssoPoll,
-  signOut,
-  getSession,
-  updateUserProfile,
-  setPublicKey,
-  getPublicKey,
-  storeServerKey,
-  getMyServerKey,
-  shareServerKeyWith,
-} from "./auth.js";
-export type { SsoInitiateResponse, SsoPollResponse } from "./auth.js";
-
-export {
-  getServers,
-  updateServer,
-  leaveServer,
-  getServerMembers,
-  updateMemberRole,
-  getChannels,
-  createChannel,
-  updateChannel,
-  deleteChannel,
-  createRoom,
-  acceptKnock,
-  inviteToRoom,
-  moveUserToRoom,
-  reorderChannels,
-  getCustomEmojis,
-  createCustomEmoji,
-  deleteCustomEmoji,
-  getEmojiFavorites,
-  addStandardFavorite,
-  removeStandardFavorite,
-  addCustomFavorite,
-  removeCustomFavorite,
-} from "./servers.js";
-
-export {
-  getMessages,
-  searchServerMessages,
-  getReactions,
-  getDMChannels,
-  createDM,
-  getDMMessages,
-  searchDMMessages,
-  uploadFile,
-  getFileUrl,
-  getLinkPreview,
-} from "./messages.js";
-
-export {
-  getVoiceToken,
-} from "./voice.js";
-
-export {
-  getSpotifyAuthInfo,
-  initSpotifyAuth,
-  getSpotifyToken,
-  unlinkSpotify,
-  searchSpotifyTracks,
-  createListeningSession,
-  getListeningSession,
-  addToQueue,
-  removeFromQueue,
-  deleteListeningSession,
-  searchYouTubeTracks,
-  getYouTubeAudioUrl,
-} from "./spotify.js";
-
-export {
-  getSoundboardSounds,
-  createSoundboardSound,
-  updateSoundboardSound,
-  deleteSoundboardSound,
-  favoriteSoundboardSound,
-  unfavoriteSoundboardSound,
-} from "./soundboard.js";
+export * from "./auth.js";
+export * from "./keys.js";
+export * from "./servers.js";
+export * from "./emojis.js";
+export * from "./messages.js";
+export * from "./dms.js";
+export * from "./files.js";
+export * from "./voice.js";
+export * from "./spotify.js";
+export * from "./youtube.js";
+export * from "./soundboard.js";

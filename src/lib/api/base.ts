@@ -1,13 +1,4 @@
-import type { RingStyle } from "@/types/shared.js";
-
 import { API_BASE } from "@/lib/serverUrl.js";
-
-export { API_BASE };
-
-export interface AuthResponse {
-  user: { id: string; email: string; username: string; image?: string | null; ringStyle: RingStyle; ringSpin: boolean; steamId?: string | null; ringPatternSeed?: number | null; bannerCss?: string | null; bannerPatternSeed?: number | null; status?: string };
-  token?: string;
-}
 
 const TOKEN_KEY = "flux-session-token";
 
@@ -16,35 +7,43 @@ export function getStoredToken(): string | null {
 }
 
 export function setStoredToken(token: string | null) {
-  if (token) {
-    localStorage.setItem(TOKEN_KEY, token);
-  } else {
-    localStorage.removeItem(TOKEN_KEY);
-  }
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  else localStorage.removeItem(TOKEN_KEY);
 }
 
-export async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const headers: Record<string, string> = { ...options?.headers as Record<string, string> };
-  if (options?.body) {
-    headers["Content-Type"] ??= "application/json";
-  }
-  // Attach stored token as Authorization header for cross-origin support
+/** Headers carrying the session token, for requests that can't go through the JSON helpers. */
+export function authHeaders(init?: HeadersInit): Headers {
+  const headers = new Headers(init);
   const token = getStoredToken();
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  return headers;
+}
+
+/** JSON request against the API; throws with the server's `error` message on failure. */
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const headers = authHeaders();
+  if (body !== undefined) headers.set("Content-Type", "application/json");
+
   const res = await fetch(`${API_BASE}${path}`, {
+    method,
     credentials: "include",
-    ...options,
     headers,
+    ...(body !== undefined && { body: JSON.stringify(body) }),
   });
-
   if (!res.ok) {
-    // TODO: improve error handling — catch returns {} so body.error is undefined (not a crash), but a typed error response would be better
-    const body = await res.json().catch(() => ({}));
-    throw new Error(body.error ?? `Request failed: ${res.status}`);
+    const error: { error?: string } = await res.json().catch(() => ({}));
+    throw new Error(error.error ?? `Request failed: ${res.status}`);
   }
-
   if (res.status === 204) return undefined as T;
   return res.json();
 }
+
+export function cursorQuery(cursor?: string) {
+  return cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+}
+
+export const get = <T>(path: string) => request<T>("GET", path);
+export const post = <T = void>(path: string, body?: unknown) => request<T>("POST", path, body);
+export const put = <T = void>(path: string, body?: unknown) => request<T>("PUT", path, body);
+export const patch = <T = void>(path: string, body?: unknown) => request<T>("PATCH", path, body);
+export const del = <T = void>(path: string, body?: unknown) => request<T>("DELETE", path, body);

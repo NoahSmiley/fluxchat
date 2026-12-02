@@ -1,6 +1,11 @@
-// Re-export all domain types so existing imports continue to work
+import type { Attachment, DMMessage, Message } from "./message.js";
+import type { Channel, VoiceParticipant } from "./channel.js";
+import type { MemberRole, RingStyle } from "./server.js";
+import type { ActivityInfo, PresenceStatus, QueueItem } from "./user.js";
+
 export type {
   Server,
+  ServerWithRole,
   RingStyle,
   MemberWithUser,
   MemberRole,
@@ -24,6 +29,7 @@ export type {
   LinkPreview,
   Message,
   Reaction,
+  DMChannel,
   DMMessage,
   PaginatedResponse,
 } from "./message.js";
@@ -31,21 +37,15 @@ export type {
 export type {
   ActivityInfo,
   PresenceStatus,
+  SessionUser,
+  UserProfile,
+  ProfileUpdate,
   SpotifyAccount,
   ListeningSession,
   QueueItem,
   SpotifyTrack,
   YouTubeTrack,
 } from "./user.js";
-
-// --- WebSocket event types (cross-domain, kept here) ---
-
-import type { Message, Attachment } from "./message.js";
-import type { Channel } from "./channel.js";
-import type { RingStyle } from "./server.js";
-import type { ActivityInfo, PresenceStatus, QueueItem } from "./user.js";
-import type { VoiceParticipant } from "./channel.js";
-import type { DMMessage } from "./message.js";
 
 export type WSClientEvent =
   | { type: "send_message"; channelId: string; content: string; attachmentIds?: string[] }
@@ -74,11 +74,11 @@ export type WSServerEvent =
   | { type: "message"; message: Message; attachments?: Attachment[] }
   | { type: "typing"; channelId: string; userId: string; active: boolean }
   | { type: "presence"; userId: string; status: PresenceStatus }
-  | { type: "member_joined"; serverId: string; userId: string; username: string; image: string | null; role: string; ringStyle: RingStyle; ringSpin: boolean; steamId?: string | null; ringPatternSeed?: number | null; bannerCss?: string | null; bannerPatternSeed?: number | null }
+  | { type: "member_joined"; serverId: string; userId: string; username: string; image: string | null; role: MemberRole; ringStyle: RingStyle; ringSpin: boolean; ringPatternSeed?: number | null; bannerCss?: string | null; bannerPatternSeed?: number | null }
   | { type: "member_left"; serverId: string; userId: string }
   | { type: "server_updated"; serverId: string; name: string }
   | { type: "server_deleted"; serverId: string }
-  | { type: "member_role_updated"; serverId: string; userId: string; role: string }
+  | { type: "member_role_updated"; serverId: string; userId: string; role: MemberRole }
   | { type: "channel_update"; channelId: string; name?: string; bitrate: number | null }
   | { type: "profile_update"; userId: string; username?: string; image?: string | null; ringStyle?: RingStyle; ringSpin?: boolean; ringPatternSeed?: number | null; bannerCss?: string | null; bannerPatternSeed?: number | null }
   | { type: "voice_state"; channelId: string; participants: VoiceParticipant[] }
@@ -105,25 +105,4 @@ export type WSServerEvent =
   | { type: "voice_join_leave"; channelId: string; userId: string; username: string; action: "join" | "leave"; soundUrl?: string }
   | { type: "error"; message: string };
 
-// --- Constants ---
-
-export const WS_HEARTBEAT_INTERVAL = 30_000;
-export const WS_RECONNECT_BASE_DELAY = 1_000;
-export const WS_RECONNECT_MAX_DELAY = 30_000;
-
-// --- Validation helpers ---
-
-const MAX_USERNAME_LENGTH = 32;
-const MIN_USERNAME_LENGTH = 2;
-export function validateUsername(username: string): string | null {
-  if (username.length < MIN_USERNAME_LENGTH) {
-    return `Username must be at least ${MIN_USERNAME_LENGTH} characters`;
-  }
-  if (username.length > MAX_USERNAME_LENGTH) {
-    return `Username must be at most ${MAX_USERNAME_LENGTH} characters`;
-  }
-  if (!/^[a-zA-Z0-9_-]+$/.test(username)) {
-    return "Username can only contain letters, numbers, underscores, and hyphens";
-  }
-  return null;
-}
+export type WSServerEventOf<T extends WSServerEvent["type"]> = Extract<WSServerEvent, { type: T }>;

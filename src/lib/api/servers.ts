@@ -1,153 +1,49 @@
 import type {
-  Server,
   Channel,
-  UpdateServerRequest,
   CreateChannelRequest,
-  UpdateChannelRequest,
+  MemberRole,
   MemberWithUser,
   ReorderItem,
-  CustomEmoji,
-  EmojiFavorites,
+  Server,
+  ServerWithRole,
+  UpdateChannelRequest,
+  UpdateServerRequest,
 } from "@/types/shared.js";
+import { del, get, patch, post, put } from "./base.js";
 
-import { request } from "./base.js";
+export const getServers = () => get<ServerWithRole[]>("/servers");
 
-// ── Servers ──
+export const updateServer = (serverId: string, update: UpdateServerRequest) =>
+  patch<Server>(`/servers/${serverId}`, update);
 
-export async function getServers() {
-  return request<(Server & { role: string })[]>("/servers");
-}
+export const leaveServer = (serverId: string) => del(`/servers/${serverId}/members/me`);
 
-export async function updateServer(serverId: string, data: UpdateServerRequest) {
-  return request<Server>(`/servers/${serverId}`, {
-    method: "PATCH",
-    body: JSON.stringify(data),
-  });
-}
+export const getServerMembers = (serverId: string) => get<MemberWithUser[]>(`/servers/${serverId}/members`);
 
-export async function leaveServer(serverId: string) {
-  return request<void>(`/servers/${serverId}/members/me`, {
-    method: "DELETE",
-  });
-}
+export const updateMemberRole = (userId: string, role: MemberRole) => patch(`/members/${userId}/role`, { role });
 
-export async function getServerMembers(serverId: string) {
-  return request<MemberWithUser[]>(`/servers/${serverId}/members`);
-}
+export const getChannels = (serverId: string) => get<Channel[]>(`/servers/${serverId}/channels`);
 
-export async function updateMemberRole(userId: string, role: string) {
-  return request<void>(`/members/${userId}/role`, {
-    method: "PATCH",
-    body: JSON.stringify({ role }),
-  });
-}
+export const createChannel = (serverId: string, channel: CreateChannelRequest) =>
+  post<Channel>(`/servers/${serverId}/channels`, channel);
 
-// ── Channels ──
+export const updateChannel = (serverId: string, channelId: string, update: UpdateChannelRequest) =>
+  patch<Channel>(`/servers/${serverId}/channels/${channelId}`, update);
 
-export async function getChannels(serverId: string) {
-  return request<Channel[]>(`/servers/${serverId}/channels`);
-}
+export const deleteChannel = (serverId: string, channelId: string) =>
+  del(`/servers/${serverId}/channels/${channelId}`);
 
-export async function createChannel(serverId: string, data: CreateChannelRequest) {
-  return request<Channel>(`/servers/${serverId}/channels`, {
-    method: "POST",
-    body: JSON.stringify(data),
-  });
-}
+export const reorderChannels = (serverId: string, items: ReorderItem[]) =>
+  put(`/servers/${serverId}/channels/reorder`, { items });
 
-export async function updateChannel(serverId: string, channelId: string, data: UpdateChannelRequest) {
-  return request<Channel>(`/servers/${serverId}/channels/${channelId}`, {
-    method: "PATCH",
-    body: JSON.stringify(data),
-  });
-}
+export const createRoom = (serverId: string, name: string) =>
+  createChannel(serverId, { name, type: "voice", isRoom: true });
 
-export async function deleteChannel(serverId: string, channelId: string) {
-  return request<void>(`/servers/${serverId}/channels/${channelId}`, {
-    method: "DELETE",
-  });
-}
+export const acceptKnock = (serverId: string, roomId: string, userId: string) =>
+  post(`/servers/${serverId}/rooms/${roomId}/accept-knock`, { userId });
 
-export async function createRoom(serverId: string, name: string) {
-  return createChannel(serverId, { name, type: "voice", isRoom: true });
-}
+export const inviteToRoom = (serverId: string, roomId: string, userId: string) =>
+  post(`/servers/${serverId}/rooms/${roomId}/invite`, { userId });
 
-export async function acceptKnock(serverId: string, channelId: string, userId: string) {
-  return request<void>(`/servers/${serverId}/rooms/${channelId}/accept-knock`, {
-    method: "POST",
-    body: JSON.stringify({ userId }),
-  });
-}
-
-export async function inviteToRoom(serverId: string, channelId: string, userId: string) {
-  return request<void>(`/servers/${serverId}/rooms/${channelId}/invite`, {
-    method: "POST",
-    body: JSON.stringify({ userId }),
-  });
-}
-
-export async function moveUserToRoom(serverId: string, channelId: string, userId: string, targetChannelId: string) {
-  return request<void>(`/servers/${serverId}/rooms/${channelId}/move`, {
-    method: "POST",
-    body: JSON.stringify({ userId, targetChannelId }),
-  });
-}
-
-export async function reorderChannels(serverId: string, items: ReorderItem[]) {
-  return request<void>(`/servers/${serverId}/channels/reorder`, {
-    method: "PUT",
-    body: JSON.stringify({ items }),
-  });
-}
-
-// ── Custom Emoji ──
-
-export async function getCustomEmojis(serverId: string) {
-  return request<CustomEmoji[]>(`/servers/${serverId}/emojis`);
-}
-
-export async function createCustomEmoji(
-  serverId: string,
-  data: { name: string; attachmentId: string },
-) {
-  return request<CustomEmoji>(`/servers/${serverId}/emojis`, {
-    method: "POST",
-    body: JSON.stringify(data),
-  });
-}
-
-export async function deleteCustomEmoji(serverId: string, emojiId: string) {
-  return request<void>(`/servers/${serverId}/emojis/${emojiId}`, {
-    method: "DELETE",
-  });
-}
-
-export async function getEmojiFavorites() {
-  return request<EmojiFavorites>("/me/emoji-favorites");
-}
-
-export async function addStandardFavorite(emoji: string) {
-  return request<void>("/me/emoji-favorites/standard", {
-    method: "POST",
-    body: JSON.stringify({ emoji }),
-  });
-}
-
-export async function removeStandardFavorite(emoji: string) {
-  return request<void>("/me/emoji-favorites/standard", {
-    method: "DELETE",
-    body: JSON.stringify({ emoji }),
-  });
-}
-
-export async function addCustomFavorite(emojiId: string) {
-  return request<void>(`/me/emoji-favorites/custom/${emojiId}`, {
-    method: "POST",
-  });
-}
-
-export async function removeCustomFavorite(emojiId: string) {
-  return request<void>(`/me/emoji-favorites/custom/${emojiId}`, {
-    method: "DELETE",
-  });
-}
+export const moveUserToRoom = (serverId: string, roomId: string, userId: string, targetChannelId: string) =>
+  post(`/servers/${serverId}/rooms/${roomId}/move`, { userId, targetChannelId });
