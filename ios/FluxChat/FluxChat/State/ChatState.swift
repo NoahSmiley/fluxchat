@@ -7,69 +7,60 @@ import SwiftUI
 @MainActor
 @Observable
 final class ChatState {
-
-    // MARK: - Server Data
+    // MARK: Servers
 
     var servers: [Server] = []
     var selectedServerId: String?
     var channelsByServer: [String: [Channel]] = [:]
     var membersByServer: [String: [Member]] = [:]
-
-    // MARK: - Active Channel
-
-    var selectedChannelId: String?
-    var messages: [Message] = []
-    var hasMoreMessages = false
-    var messageCursor: String?
-    var isLoadingMessages = false
-
-    // MARK: - Reactions: messageId -> [(emoji, [userId])]
-
-    var reactions: [String: [(emoji: String, userIds: [String])]] = [:]
-
-    // MARK: - Typing
-
-    var typingUsers: [String: Set<String>] = [:]  // channelId -> userIds
-
-    // MARK: - Presence
-
     var onlineUsers: Set<String> = []
-
-    // MARK: - Voice State from WS
-
     var channelParticipants: [String: [VoiceParticipant]] = [:]
-
-    // MARK: - Unread
-
     var unreadChannels: Set<String> = []
 
-    // MARK: - DMs
+    // MARK: Selected channel
+
+    var selectedChannelId: String?
+    /// Oldest first.
+    var messages: [Message] = []
+    var hasMoreMessages = false
+    var reactions: [String: [ReactionGroup]] = [:]
+    /// User ids typing, keyed by channel id.
+    var typingUsers: [String: Set<String>] = [:]
+
+    var isLoadingMessages: Bool {
+        selectedChannelId.map { pendingLoads[$0, default: 0] > 0 } ?? false
+    }
+
+    // MARK: DMs
 
     var dmChannels: [DMChannel] = []
     var selectedDMChannelId: String?
+    /// Oldest first.
     var dmMessages: [DMMessage] = []
 
-    // MARK: - Per-Channel Message Cache
+    // MARK: Private
 
-    /// Stores messages, cursor, hasMore, and reactions per channel so switching
-    /// back to a previously viewed channel is instant.
-    private var channelMessageCache: [String: ChannelCache] = [:]
-
-    private struct ChannelCache {
-        var messages: [Message]
+    /// What a channel looked like when the user left it, shown instantly on return while the
+    /// newest page reloads (messages sent meanwhile never reach an unsubscribed client).
+    private struct ChannelSnapshot {
+        var messages: [Message] = []
         var cursor: String?
-        var hasMore: Bool
-        var reactions: [String: [(emoji: String, userIds: [String])]]
+        var hasMore = false
+        var reactions: [String: [ReactionGroup]] = [:]
     }
 
+    private var snapshots: [String: ChannelSnapshot] = [:]
+    private var messageCursor: String?
+    private var pendingLoads: [String: Int] = [:]
+    private var typingExpiry: [String: Task<Void, Never>] = [:]
     private let socket: FluxWebSocket
 
     init(socket: FluxWebSocket) {
         self.socket = socket
     }
 
-    /// The server dropped our subscriptions along with the old socket, and it re-sends presence
-    /// for everyone online on connect, so start presence from scratch and resubscribe.
+    /// The server dropped our subscriptions with the old socket and replays presence on connect,
+    /// so start presence from scratch and resubscribe to what is open.
     func gatewayDidConnect() {
         onlineUsers = []
         if let channelId = selectedChannelId {
@@ -80,11 +71,9 @@ final class ChatState {
         }
     }
 
-    // =========================================================================
-    // MARK: - Server & Channel Loading
-    // =========================================================================
+    // MARK: - Servers and channels
 
-    /// Fetch all servers, then load channels and members for each.
+    /// Loads every server with its channels and members, then selects the first server.
     func loadServers() async {
         do {
             servers = try await ServerAPI.getServers()
@@ -124,90 +113,43 @@ final class ChatState {
 
     func selectServer(_ serverId: String) {
         guard serverId != selectedServerId else { return }
-
-        saveCurrentChannelToCache()
+        snapshotSelectedChannel()
         selectedServerId = serverId
         selectedChannelId = nil
-        messages = []
-        reactions = [:]
-        hasMoreMessages = false
-        messageCursor = nil
+        showHistory(ChannelSnapshot())
     }
 
     func selectChannel(_ channelId: String) async {
         guard channelId != selectedChannelId else { return }
 
-        if let old = selectedChannelId {
-            socket.send(.leaveChannel(channelId: old))
+        if let previous = selectedChannelId {
+            socket.send(.leaveChannel(channelId: previous))
         }
-        saveCurrentChannelToCache()
+        snapshotSelectedChannel()
 
-        if let cached = channelMessageCache[channelId] {
-            selectedChannelId = channelId
-            messages = cached.messages
-            messageCursor = cached.cursor
-            hasMoreMessages = cached.hasMore
-            reactions = cached.reactions
-            unreadChannels.remove(channelId)
-        } else {
-            selectedChannelId = channelId
-            messages = []
-            reactions = [:]
-            hasMoreMessages = false
-            messageCursor = nil
-            unreadChannels.remove(channelId)
-            await loadMessages(channelId: channelId)
-        }
+        selectedChannelId = channelId
+        unreadChannels.remove(channelId)
+        showHistory(snapshots[channelId] ?? ChannelSnapshot())
 
+        // Subscribe before fetching so nothing sent in between is missed.
         socket.send(.joinChannel(channelId: channelId))
+        await loadLatestMessages(channelId: channelId)
     }
 
-    // MARK: - Cache Helpers
-
-    private func saveCurrentChannelToCache() {
-        guard let channelId = selectedChannelId, !messages.isEmpty else { return }
-        channelMessageCache[channelId] = ChannelCache(
-            messages: messages,
-            cursor: messageCursor,
-            hasMore: hasMoreMessages,
-            reactions: reactions
-        )
-    }
-
-    // =========================================================================
     // MARK: - Messages
-    // =========================================================================
-
-    func loadMessages(channelId: String, cursor: String? = nil) async {
-        guard !isLoadingMessages else { return }
-        isLoadingMessages = true
-        defer { isLoadingMessages = false }
-
-        do {
-            let page = try await MessageAPI.getMessages(channelId: channelId, cursor: cursor)
-
-            let messageIds = page.items.map(\.id)
-            var reactionMap: [String: [(emoji: String, userIds: [String])]] = [:]
-            if !messageIds.isEmpty {
-                reactionMap = Self.groupReactions(try await MessageAPI.getReactions(messageIds: messageIds))
-            }
-
-            if cursor == nil {
-                messages = page.items.reversed()
-            } else {
-                messages = page.items.reversed() + messages
-            }
-            messageCursor = page.cursor
-            hasMoreMessages = page.hasMore
-            reactions.merge(reactionMap) { _, new in new }
-        } catch {
-            Logger.chat.error("Loading messages failed: \(error.localizedDescription, privacy: .public)")
-        }
-    }
 
     func loadMoreMessages() async {
-        guard hasMoreMessages, !isLoadingMessages, let channelId = selectedChannelId else { return }
-        await loadMessages(channelId: channelId, cursor: messageCursor)
+        guard let channelId = selectedChannelId, let cursor = messageCursor,
+              hasMoreMessages, !isLoadingMessages else { return }
+
+        guard let page = await fetchPage(channelId: channelId, cursor: cursor),
+              channelId == selectedChannelId else { return }
+
+        let loadedIds = Set(messages.map(\.id))
+        messages = page.messages.filter { !loadedIds.contains($0.id) } + messages
+        messageCursor = page.cursor
+        hasMoreMessages = page.hasMore
+        reactions.merge(page.reactions) { _, new in new }
     }
 
     /// The server rejects empty content, so an attachment-only message is sent as a single space.
@@ -230,8 +172,6 @@ final class ChatState {
         socket.send(.deleteMessage(messageId: messageId))
     }
 
-    // MARK: - Typing
-
     func startTyping(channelId: String) {
         socket.send(.typingStart(channelId: channelId))
     }
@@ -239,8 +179,6 @@ final class ChatState {
     func stopTyping(channelId: String) {
         socket.send(.typingStop(channelId: channelId))
     }
-
-    // MARK: - Reactions
 
     func addReaction(messageId: String, emoji: String) {
         socket.send(.addReaction(messageId: messageId, emoji: emoji))
@@ -250,9 +188,7 @@ final class ChatState {
         socket.send(.removeReaction(messageId: messageId, emoji: emoji))
     }
 
-    // =========================================================================
     // MARK: - DMs
-    // =========================================================================
 
     func loadDMChannels() async {
         do {
@@ -263,19 +199,21 @@ final class ChatState {
     }
 
     func selectDM(_ dmChannelId: String) async {
-        if let old = selectedDMChannelId {
-            socket.send(.leaveDM(dmChannelId: old))
+        if let previous = selectedDMChannelId {
+            socket.send(.leaveDM(dmChannelId: previous))
         }
         selectedDMChannelId = dmChannelId
         dmMessages = []
+        socket.send(.joinDM(dmChannelId: dmChannelId))
 
         do {
-            dmMessages = try await DMAPI.getDMMessages(dmChannelId: dmChannelId).items.reversed()
+            let page = try await DMAPI.getDMMessages(dmChannelId: dmChannelId)
+            guard dmChannelId == selectedDMChannelId else { return }
+            let pageIds = Set(page.items.map(\.id))
+            dmMessages = page.items + dmMessages.filter { !pageIds.contains($0.id) }
         } catch {
             Logger.chat.error("Loading DM messages failed: \(error.localizedDescription, privacy: .public)")
         }
-
-        socket.send(.joinDM(dmChannelId: dmChannelId))
     }
 
     func sendDM(_ plaintext: String, dmChannelId: String, key: SymmetricKey) {
@@ -287,21 +225,20 @@ final class ChatState {
         }
     }
 
-    // =========================================================================
-    // MARK: - Gateway Event Handlers
-    // =========================================================================
+    // MARK: - Gateway events
 
     func handleNewMessage(_ event: MessageEvent) {
-        var msg = event.message
+        var message = event.message
         if let attachments = event.attachments, !attachments.isEmpty {
-            msg.attachments = attachments
+            message.attachments = attachments
         }
 
-        if msg.channelId == selectedChannelId {
-            messages.append(msg)
+        if message.channelId == selectedChannelId {
+            guard !messages.contains(where: { $0.id == message.id }) else { return }
+            messages.append(message)
         } else {
-            unreadChannels.insert(msg.channelId)
-            channelMessageCache[msg.channelId]?.messages.append(msg)
+            unreadChannels.insert(message.channelId)
+            snapshots[message.channelId]?.messages.append(message)
         }
     }
 
@@ -313,21 +250,25 @@ final class ChatState {
 
     func handleMessageDelete(_ event: MessageDeleteEvent) {
         messages.removeAll { $0.id == event.messageId }
-        reactions.removeValue(forKey: event.messageId)
+        reactions[event.messageId] = nil
     }
 
+    /// A typing user disappears after 3 seconds without a fresh event, in case the stop is lost.
     func handleTyping(_ event: TypingEvent) {
-        if event.active {
-            typingUsers[event.channelId, default: []].insert(event.userId)
-            // Auto-remove after 3 seconds
-            let channelId = event.channelId
-            let userId = event.userId
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(3))
-                self.typingUsers[channelId]?.remove(userId)
-            }
-        } else {
+        let key = "\(event.channelId)/\(event.userId)"
+        typingExpiry[key]?.cancel()
+        typingExpiry[key] = nil
+
+        guard event.active else {
             typingUsers[event.channelId]?.remove(event.userId)
+            return
+        }
+        typingUsers[event.channelId, default: []].insert(event.userId)
+        typingExpiry[key] = Task {
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            typingUsers[event.channelId]?.remove(event.userId)
+            typingExpiry[key] = nil
         }
     }
 
@@ -346,31 +287,30 @@ final class ChatState {
 
     func handleReactionAdd(_ event: ReactionEvent) {
         var groups = reactions[event.messageId] ?? []
-        if let idx = groups.firstIndex(where: { $0.emoji == event.emoji }) {
-            if !groups[idx].userIds.contains(event.userId) {
-                groups[idx].userIds.append(event.userId)
+        if let index = groups.firstIndex(where: { $0.emoji == event.emoji }) {
+            if !groups[index].userIds.contains(event.userId) {
+                groups[index].userIds.append(event.userId)
             }
         } else {
-            groups.append((emoji: event.emoji, userIds: [event.userId]))
+            groups.append(ReactionGroup(emoji: event.emoji, userIds: [event.userId]))
         }
         reactions[event.messageId] = groups
     }
 
     func handleReactionRemove(_ event: ReactionEvent) {
-        guard var groups = reactions[event.messageId] else { return }
-        if let idx = groups.firstIndex(where: { $0.emoji == event.emoji }) {
-            groups[idx].userIds.removeAll { $0 == event.userId }
-            if groups[idx].userIds.isEmpty {
-                groups.remove(at: idx)
-            }
+        guard var groups = reactions[event.messageId],
+              let index = groups.firstIndex(where: { $0.emoji == event.emoji }) else { return }
+        groups[index].userIds.removeAll { $0 == event.userId }
+        if groups[index].userIds.isEmpty {
+            groups.remove(at: index)
         }
         reactions[event.messageId] = groups.isEmpty ? nil : groups
     }
 
     func handleDMMessage(_ event: DMMessageEvent) {
-        if event.message.dmChannelId == selectedDMChannelId {
-            dmMessages.append(event.message)
-        }
+        guard event.message.dmChannelId == selectedDMChannelId,
+              !dmMessages.contains(where: { $0.id == event.message.id }) else { return }
+        dmMessages.append(event.message)
     }
 
     func handleMemberJoined(_ event: MemberJoinedEvent) {
@@ -415,40 +355,80 @@ final class ChatState {
         }
     }
 
-    // =========================================================================
-    // MARK: - Helpers
-    // =========================================================================
+    // MARK: - Lookups
 
-    /// Look up a member's username across all servers.
-    func username(for userId: String) -> String {
-        for members in membersByServer.values {
-            if let member = members.first(where: { $0.userId == userId }) {
-                return member.username
-            }
-        }
-        return "Unknown"
-    }
-
-    /// Look up a member by userId in the current server.
+    /// A member of the selected server, or of any other server the user shares with them.
     func member(for userId: String) -> Member? {
-        guard let serverId = selectedServerId else { return nil }
-        return membersByServer[serverId]?.first { $0.userId == userId }
+        if let serverId = selectedServerId,
+           let member = membersByServer[serverId]?.first(where: { $0.userId == userId }) {
+            return member
+        }
+        return membersByServer.values.lazy.compactMap { $0.first { $0.userId == userId } }.first
     }
 
-    /// Group a flat list of Reaction objects into a per-message dictionary.
-    private static func groupReactions(
-        _ reactions: [Reaction]
-    ) -> [String: [(emoji: String, userIds: [String])]] {
-        var result: [String: [(emoji: String, userIds: [String])]] = [:]
-        for r in reactions {
-            var groups = result[r.messageId] ?? []
-            if let idx = groups.firstIndex(where: { $0.emoji == r.emoji }) {
-                groups[idx].userIds.append(r.userId)
-            } else {
-                groups.append((emoji: r.emoji, userIds: [r.userId]))
-            }
-            result[r.messageId] = groups
+    func username(for userId: String) -> String {
+        member(for: userId)?.username ?? "Unknown"
+    }
+
+    // MARK: - Private
+
+    private func snapshotSelectedChannel() {
+        guard let channelId = selectedChannelId, !messages.isEmpty else { return }
+        snapshots[channelId] = ChannelSnapshot(
+            messages: messages,
+            cursor: messageCursor,
+            hasMore: hasMoreMessages,
+            reactions: reactions
+        )
+    }
+
+    private func showHistory(_ snapshot: ChannelSnapshot) {
+        messages = snapshot.messages
+        messageCursor = snapshot.cursor
+        hasMoreMessages = snapshot.hasMore
+        reactions = snapshot.reactions
+    }
+
+    /// Replaces the channel's history with its newest page, keeping messages that arrived over
+    /// the gateway while the request was in flight.
+    private func loadLatestMessages(channelId: String) async {
+        let shownBeforeLoad = Set(messages.map(\.id))
+        guard let page = await fetchPage(channelId: channelId, cursor: nil),
+              channelId == selectedChannelId else { return }
+
+        let pageIds = Set(page.messages.map(\.id))
+        let arrivedDuringLoad = messages.filter { !shownBeforeLoad.contains($0.id) && !pageIds.contains($0.id) }
+        messages = page.messages + arrivedDuringLoad
+        messageCursor = page.cursor
+        hasMoreMessages = page.hasMore
+        reactions.merge(page.reactions) { _, new in new }
+    }
+
+    private struct LoadedPage {
+        let messages: [Message]
+        let cursor: String?
+        let hasMore: Bool
+        let reactions: [String: [ReactionGroup]]
+    }
+
+    private func fetchPage(channelId: String, cursor: String?) async -> LoadedPage? {
+        pendingLoads[channelId, default: 0] += 1
+        defer { pendingLoads[channelId, default: 1] -= 1 }
+
+        do {
+            let page = try await MessageAPI.getMessages(channelId: channelId, cursor: cursor)
+            let reactions = page.items.isEmpty
+                ? []
+                : try await MessageAPI.getReactions(messageIds: page.items.map(\.id))
+            return LoadedPage(
+                messages: page.items,
+                cursor: page.cursor,
+                hasMore: page.hasMore,
+                reactions: ReactionGroup.byMessage(reactions)
+            )
+        } catch {
+            Logger.chat.error("Loading messages failed: \(error.localizedDescription, privacy: .public)")
+            return nil
         }
-        return result
     }
 }

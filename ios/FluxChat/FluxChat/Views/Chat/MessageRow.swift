@@ -182,9 +182,9 @@ struct MessageRow: View {
 
     // MARK: - Reactions
 
-    private func reactionsRow(_ groups: [(emoji: String, userIds: [String])]) -> some View {
+    private func reactionsRow(_ groups: [ReactionGroup]) -> some View {
         FlowLayout(spacing: 4) {
-            ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
+            ForEach(groups) { group in
                 Button {
                     let myId = authState.user?.id ?? ""
                     if group.userIds.contains(myId) {
