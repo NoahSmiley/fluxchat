@@ -105,10 +105,7 @@ async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser) {
 
 async fn dispatch(state: &AppState, conn: &Connection, event: ClientEvent) {
     let result = match event {
-        ClientEvent::JoinChannel { channel_id } => {
-            state.gateway.subscribe_channel(conn.id, &channel_id).await;
-            Ok(())
-        }
+        ClientEvent::JoinChannel { channel_id } => chat::join_channel(state, conn, channel_id).await,
         ClientEvent::LeaveChannel { channel_id } => {
             state.gateway.unsubscribe_channel(conn.id, &channel_id).await;
             Ok(())

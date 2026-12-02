@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use super::{ClientId, GatewayState};
 use crate::ws::events::ServerEvent;
 
@@ -57,6 +59,16 @@ impl GatewayState {
         let Some(text) = encode(event) else { return };
         for client in self.clients.read().await.values() {
             if client.user_id == user_id {
+                let _ = client.tx.send(text.clone());
+            }
+        }
+    }
+
+    /// Sends to every connection of the given users, except `exclude`.
+    pub async fn send_to_users(&self, user_ids: &HashSet<String>, event: &ServerEvent, exclude: Option<ClientId>) {
+        let Some(text) = encode(event) else { return };
+        for (id, client) in self.clients.read().await.iter() {
+            if Some(*id) != exclude && user_ids.contains(&client.user_id) {
                 let _ = client.tx.send(text.clone());
             }
         }

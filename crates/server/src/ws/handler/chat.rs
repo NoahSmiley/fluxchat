@@ -2,6 +2,7 @@ use flux_shared::validation::validate_message_content;
 use sqlx::SqlitePool;
 
 use super::Connection;
+use crate::membership;
 use crate::models::{Attachment, Message};
 use crate::ws::events::ServerEvent;
 use crate::AppState;
@@ -21,6 +22,14 @@ async fn message_origin(db: &SqlitePool, message_id: &str) -> sqlx::Result<Optio
         .await
 }
 
+/// Subscribes to a channel's messages and typing, if the user belongs to its server.
+pub(super) async fn join_channel(state: &AppState, conn: &Connection, channel_id: String) -> sqlx::Result<()> {
+    if membership::can_access_channel(&state.db, &conn.user.id, &channel_id).await? == Some(true) {
+        state.gateway.subscribe_channel(conn.id, &channel_id).await;
+    }
+    Ok(())
+}
+
 pub(super) async fn send_message(
     state: &AppState,
     conn: &Connection,
@@ -31,6 +40,17 @@ pub(super) async fn send_message(
     if let Err(e) = validate_message_content(&content) {
         send_error(state, conn, e).await;
         return Ok(());
+    }
+    match membership::can_access_channel(&state.db, &conn.user.id, &channel_id).await? {
+        Some(true) => {}
+        Some(false) => {
+            send_error(state, conn, "Not a member of this server").await;
+            return Ok(());
+        }
+        None => {
+            send_error(state, conn, "Channel not found").await;
+            return Ok(());
+        }
     }
 
     let message = Message {
