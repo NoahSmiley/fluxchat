@@ -2,7 +2,7 @@ import { Play, Pencil, Trash2 } from "lucide-react";
 import type { SoundboardSound, CustomEmoji } from "@/types/shared.js";
 import { API_BASE } from "@/lib/serverUrl.js";
 import { renderEmoji } from "@/lib/emoji.js";
-import { previewSoundAudio } from "./SoundboardPanel.js";
+import { playSoundboardClip, soundboardAudioUrl } from "@/lib/soundboard.js";
 
 interface SoundboardListItemProps {
   sound: SoundboardSound;
@@ -12,8 +12,6 @@ interface SoundboardListItemProps {
 }
 
 export function SoundboardListItem({ sound, customEmojis, onEdit, onDelete }: SoundboardListItemProps) {
-  const audioUrl = `${API_BASE}/files/${sound.audioAttachmentId}/${sound.audioFilename}`;
-
   return (
     <div className="soundboard-list-item">
       <div className="soundboard-list-icon">
@@ -28,7 +26,7 @@ export function SoundboardListItem({ sound, customEmojis, onEdit, onDelete }: So
       <button
         className="icon-btn"
         title="Preview"
-        onClick={() => previewSoundAudio(audioUrl, sound.volume)}
+        onClick={() => playSoundboardClip(soundboardAudioUrl(sound), sound.volume)}
       >
         <Play size={13} />
       </button>

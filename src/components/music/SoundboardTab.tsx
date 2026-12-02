@@ -7,24 +7,17 @@ import { SoundboardAddForm } from "./SoundboardAddForm.js";
 import { SoundboardEditForm } from "./SoundboardEditForm.js";
 import { SoundboardListItem } from "./SoundboardListItem.js";
 
-// ── Main SoundboardTab ────────────────────────────────────────────────────
-
-type View = "list" | "add" | "edit";
-
+/** Server settings tab for managing the server's soundboard. */
 export function SoundboardTab({ serverId }: { serverId: string }) {
   const customEmojis = useChatStore((s) => s.customEmojis);
-  const [view, setView] = useState<View>("list");
   const [sounds, setSounds] = useState<SoundboardSound[]>([]);
   const [loading, setLoading] = useState(true);
-
-  // Edit state
-  const [editingSound, setEditingSound] = useState<SoundboardSound | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<SoundboardSound | null>(null);
 
   useEffect(() => {
     api.getSoundboardSounds(serverId)
-      .then((loadedSounds) => {
-        setSounds(loadedSounds);
-      })
+      .then(setSounds)
       .catch(() => {})
       .finally(() => setLoading(false));
   }, [serverId]);
@@ -33,45 +26,34 @@ export function SoundboardTab({ serverId }: { serverId: string }) {
     try {
       await api.deleteSoundboardSound(serverId, soundId);
       setSounds((prev) => prev.filter((s) => s.id !== soundId));
-    } catch {
-      // ignore
-    }
+    } catch { /* the sound stays listed */ }
   }
 
-  function handleEditStart(sound: SoundboardSound) {
-    setEditingSound(sound);
-    setView("edit");
-  }
-
-  if (view === "edit" && editingSound) {
+  if (editing) {
     return (
       <SoundboardEditForm
         serverId={serverId}
-        sound={editingSound}
+        sound={editing}
         customEmojis={customEmojis}
         onSave={(updated) => {
           setSounds((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-          setEditingSound(null);
-          setView("list");
+          setEditing(null);
         }}
-        onCancel={() => {
-          setEditingSound(null);
-          setView("list");
-        }}
+        onCancel={() => setEditing(null)}
       />
     );
   }
 
-  if (view === "add") {
+  if (adding) {
     return (
       <SoundboardAddForm
         serverId={serverId}
         customEmojis={customEmojis}
         onSave={(sound) => {
           setSounds((prev) => [...prev, sound]);
-          setView("list");
+          setAdding(false);
         }}
-        onCancel={() => setView("list")}
+        onCancel={() => setAdding(false)}
       />
     );
   }
@@ -80,7 +62,7 @@ export function SoundboardTab({ serverId }: { serverId: string }) {
     <div className="soundboard-tab">
       <div className="soundboard-list-header">
         <p className="settings-card-desc">Sounds available in voice channels on this server.</p>
-        <button className="btn-small btn-primary" onClick={() => setView("add")}>
+        <button className="btn-small btn-primary" onClick={() => setAdding(true)}>
           <Plus size={12} /> Add Sound
         </button>
       </div>
@@ -96,7 +78,7 @@ export function SoundboardTab({ serverId }: { serverId: string }) {
               key={sound.id}
               sound={sound}
               customEmojis={customEmojis}
-              onEdit={handleEditStart}
+              onEdit={setEditing}
               onDelete={handleDelete}
             />
           ))}

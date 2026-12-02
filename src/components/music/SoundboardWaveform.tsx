@@ -1,7 +1,30 @@
 import { useEffect, useRef } from "react";
 
-// ── WAV encoder ───────────────────────────────────────────────────────────
+export async function decodeAudioFile(file: File): Promise<AudioBuffer> {
+  const ctx = new AudioContext();
+  try {
+    return await ctx.decodeAudioData(await file.arrayBuffer());
+  } finally {
+    ctx.close().catch(() => {});
+  }
+}
 
+/** Renders [startSec, endSec) of `buffer` into a new buffer (at most stereo). */
+export function trimAudioBuffer(buffer: AudioBuffer, startSec: number, endSec: number): Promise<AudioBuffer> {
+  const duration = endSec - startSec;
+  const ctx = new OfflineAudioContext(
+    Math.min(buffer.numberOfChannels, 2),
+    Math.ceil(duration * buffer.sampleRate),
+    buffer.sampleRate,
+  );
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  source.connect(ctx.destination);
+  source.start(0, startSec, duration);
+  return ctx.startRendering();
+}
+
+/** 16-bit PCM WAV, at most stereo. */
 export function audioBufferToWav(buffer: AudioBuffer): Blob {
   const numChannels = Math.min(buffer.numberOfChannels, 2);
   const sampleRate = buffer.sampleRate;
@@ -43,8 +66,6 @@ export function audioBufferToWav(buffer: AudioBuffer): Blob {
 
   return new Blob([arrayBuffer], { type: "audio/wav" });
 }
-
-// ── Waveform canvas ───────────────────────────────────────────────────────
 
 interface WaveformCanvasProps {
   audioBuffer: AudioBuffer;

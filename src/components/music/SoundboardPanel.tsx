@@ -7,28 +7,39 @@ import { API_BASE } from "@/lib/serverUrl.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { renderEmoji } from "@/lib/emoji.js";
+import { getSoundboardVolume, playSoundboardClip, setSoundboardVolume, soundboardAudioUrl } from "@/lib/soundboard.js";
 
-/** Fire-and-forget audio preview at a given volume. */
-export function previewSoundAudio(url: string, volume: number) {
-  const audio = new Audio(url);
-  audio.volume = Math.min(1, Math.max(0, volume));
-  audio.play().catch(() => {});
+interface SoundGroups {
+  favorites: SoundboardSound[];
+  ownSounds: SoundboardSound[];
+  otherGroups: { username: string; sounds: SoundboardSound[] }[];
+}
+
+function groupSounds(sounds: SoundboardSound[], myUsername: string | undefined): SoundGroups {
+  const sorted = [...sounds].sort((a, b) => a.name.localeCompare(b.name));
+  const byCreator = new Map<string, SoundboardSound[]>();
+  for (const sound of sorted) {
+    if (sound.creatorUsername === myUsername) continue;
+    const group = byCreator.get(sound.creatorUsername) ?? [];
+    group.push(sound);
+    byCreator.set(sound.creatorUsername, group);
+  }
+  return {
+    favorites: sorted.filter((s) => s.favorited),
+    ownSounds: myUsername ? sorted.filter((s) => s.creatorUsername === myUsername) : [],
+    otherGroups: [...byCreator.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([username, group]) => ({ username, sounds: group })),
+  };
 }
 
 export function SoundboardPanel({ serverId, channelId }: { serverId: string; channelId: string }) {
   const customEmojis = useChatStore((s) => s.customEmojis);
+  const myUsername = useAuthStore((s) => s.user?.username);
   const [sounds, setSounds] = useState<SoundboardSound[]>([]);
   const [loading, setLoading] = useState(true);
-  const [masterVolume, setMasterVolume] = useState(() => {
-    const stored = localStorage.getItem("soundboard-master-volume");
-    return stored !== null ? parseFloat(stored) : 1;
-  });
-  const user = useAuthStore(s => s.user);
-
-  function handleMasterVolume(v: number) {
-    setMasterVolume(v);
-    localStorage.setItem("soundboard-master-volume", String(v));
-  }
+  const [masterVolume, setMasterVolume] = useState(getSoundboardVolume);
+  const { favorites, ownSounds, otherGroups } = useMemo(() => groupSounds(sounds, myUsername), [sounds, myUsername]);
 
   useEffect(() => {
     api.getSoundboardSounds(serverId)
@@ -37,34 +48,26 @@ export function SoundboardPanel({ serverId, channelId }: { serverId: string; cha
       .finally(() => setLoading(false));
   }, [serverId]);
 
-  function handlePlay(sound: SoundboardSound) {
-    gateway.send({ type: "play_sound", channelId, soundId: sound.id });
+  function handleMasterVolume(volume: number) {
+    setMasterVolume(volume);
+    setSoundboardVolume(volume);
   }
 
-  function handlePreview(e: React.MouseEvent, sound: SoundboardSound) {
-    e.stopPropagation();
-    previewSoundAudio(`${API_BASE}/files/${sound.audioAttachmentId}/${sound.audioFilename}`, sound.volume * masterVolume);
+  function setFavorited(soundId: string, favorited: boolean) {
+    setSounds((prev) => prev.map((s) => (s.id === soundId ? { ...s, favorited } : s)));
   }
 
   function handleToggleFavorite(e: React.MouseEvent, sound: SoundboardSound) {
     e.stopPropagation();
-    const wasFavorited = sound.favorited;
-    setSounds(prev =>
-      prev.map(s => s.id === sound.id ? { ...s, favorited: !wasFavorited } : s)
-    );
-    if (wasFavorited) {
-      api.unfavoriteSoundboardSound(serverId, sound.id).catch(() => {
-        setSounds(prev =>
-          prev.map(s => s.id === sound.id ? { ...s, favorited: true } : s)
-        );
-      });
-    } else {
-      api.favoriteSoundboardSound(serverId, sound.id).catch(() => {
-        setSounds(prev =>
-          prev.map(s => s.id === sound.id ? { ...s, favorited: false } : s)
-        );
-      });
-    }
+    const favorited = !sound.favorited;
+    setFavorited(sound.id, favorited);
+    const request = favorited ? api.favoriteSoundboardSound : api.unfavoriteSoundboardSound;
+    request(serverId, sound.id).catch(() => setFavorited(sound.id, !favorited));
+  }
+
+  function handlePreview(e: React.MouseEvent, sound: SoundboardSound) {
+    e.stopPropagation();
+    playSoundboardClip(soundboardAudioUrl(sound), sound.volume * masterVolume);
   }
 
   if (loading) {
@@ -85,16 +88,12 @@ export function SoundboardPanel({ serverId, channelId }: { serverId: string; cha
     );
   }
 
-  function renderSound(sound: SoundboardSound, keyPrefix: string) {
-    const icon = sound.emoji ? (
-      <span className="soundboard-btn-emoji" dangerouslySetInnerHTML={{ __html: renderEmoji(sound.emoji, customEmojis, API_BASE) }} />
-    ) : null;
-
+  function renderSound(sound: SoundboardSound, keyPrefix = "") {
     return (
       <button
         key={`${keyPrefix}${sound.id}`}
         className="soundboard-btn"
-        onClick={() => handlePlay(sound)}
+        onClick={() => gateway.send({ type: "play_sound", channelId, soundId: sound.id })}
         title={sound.name}
       >
         <div className="soundboard-btn-spacer" />
@@ -102,7 +101,11 @@ export function SoundboardPanel({ serverId, channelId }: { serverId: string; cha
           <div className="soundboard-mini-btn" onClick={(e) => handlePreview(e, sound)}>
             <Volume2 size={15} />
           </div>
-          <div className="soundboard-btn-icon">{icon}</div>
+          <div className="soundboard-btn-icon">
+            {sound.emoji && (
+              <span className="soundboard-btn-emoji" dangerouslySetInnerHTML={{ __html: renderEmoji(sound.emoji, customEmojis, API_BASE) }} />
+            )}
+          </div>
           <div
             className={`soundboard-mini-btn${sound.favorited ? " favorited" : ""}`}
             onClick={(e) => handleToggleFavorite(e, sound)}
@@ -115,25 +118,7 @@ export function SoundboardPanel({ serverId, channelId }: { serverId: string; cha
     );
   }
 
-  const myUsername = user?.username;
-
-  const { favorites, ownSounds, otherGroups, hasTopSection } = useMemo(() => {
-    const s = [...sounds].sort((a, b) => a.name.localeCompare(b.name));
-    const favs = s.filter(x => x.favorited);
-    const own = myUsername ? s.filter(x => x.creatorUsername === myUsername) : [];
-
-    const groupMap = new Map<string, SoundboardSound[]>();
-    for (const sound of s) {
-      if (sound.creatorUsername === myUsername) continue;
-      if (!groupMap.has(sound.creatorUsername)) groupMap.set(sound.creatorUsername, []);
-      groupMap.get(sound.creatorUsername)!.push(sound);
-    }
-    const groups = [...groupMap.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([username, snds]) => ({ username, snds }));
-
-    return { favorites: favs, ownSounds: own, otherGroups: groups, hasTopSection: favs.length > 0 || own.length > 0 };
-  }, [sounds, myUsername]);
+  const hasTopSection = favorites.length > 0 || ownSounds.length > 0;
 
   return (
     <div className="soundboard-panel">
@@ -145,7 +130,7 @@ export function SoundboardPanel({ serverId, channelId }: { serverId: string; cha
             type="range"
             min={0} max={1} step={0.01}
             value={masterVolume}
-            onChange={e => handleMasterVolume(parseFloat(e.target.value))}
+            onChange={(e) => handleMasterVolume(parseFloat(e.target.value))}
             className="soundboard-volume-slider"
           />
           <span className="soundboard-volume-label">{Math.round(masterVolume * 100)}%</span>
@@ -157,7 +142,7 @@ export function SoundboardPanel({ serverId, channelId }: { serverId: string; cha
             <div className="soundboard-group">
               <span className="soundboard-group-label">Favorites</span>
               <div className="soundboard-grid">
-                {favorites.map(sound => renderSound(sound, "fav-"))}
+                {favorites.map((sound) => renderSound(sound, "fav-"))}
               </div>
             </div>
           )}
@@ -165,18 +150,18 @@ export function SoundboardPanel({ serverId, channelId }: { serverId: string; cha
             <div className="soundboard-group">
               <span className="soundboard-group-label">{myUsername}</span>
               <div className="soundboard-grid">
-                {ownSounds.map(sound => renderSound(sound, ""))}
+                {ownSounds.map((sound) => renderSound(sound))}
               </div>
             </div>
           )}
         </div>
       )}
       {hasTopSection && otherGroups.length > 0 && <div className="soundboard-divider" />}
-      {otherGroups.map(({ username, snds }) => (
+      {otherGroups.map(({ username, sounds: group }) => (
         <div key={username} className="soundboard-group">
           <span className="soundboard-group-label">{username}</span>
           <div className="soundboard-grid">
-            {snds.map(sound => renderSound(sound, ""))}
+            {group.map((sound) => renderSound(sound))}
           </div>
         </div>
       ))}

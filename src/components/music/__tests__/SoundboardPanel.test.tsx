@@ -1,0 +1,71 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import type { SoundboardSound } from "@/types/shared.js";
+
+const { getSoundboardSounds, send } = vi.hoisted(() => ({
+  getSoundboardSounds: vi.fn(),
+  send: vi.fn(),
+}));
+
+vi.mock("@/lib/api/index.js", () => ({
+  getSoundboardSounds,
+  favoriteSoundboardSound: vi.fn(() => Promise.resolve()),
+  unfavoriteSoundboardSound: vi.fn(() => Promise.resolve()),
+}));
+vi.mock("@/lib/ws.js", () => ({ gateway: { send } }));
+vi.mock("@/lib/emoji.js", () => ({ renderEmoji: (emoji: string) => emoji }));
+vi.mock("@/stores/chat/index.js", () => ({
+  useChatStore: (select: (s: { customEmojis: never[] }) => unknown) => select({ customEmojis: [] }),
+}));
+vi.mock("@/stores/auth.js", () => ({
+  useAuthStore: (select: (s: { user: { username: string } }) => unknown) => select({ user: { username: "me" } }),
+}));
+
+import { SoundboardPanel } from "../SoundboardPanel.js";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+function sound(overrides: Partial<SoundboardSound>): SoundboardSound {
+  return {
+    id: "s1", serverId: "srv", name: "Airhorn", emoji: null, audioAttachmentId: "a1",
+    audioFilename: "airhorn.wav", volume: 1, createdBy: "u1", creatorUsername: "me",
+    createdAt: "", favorited: false, ...overrides,
+  };
+}
+
+describe("SoundboardPanel", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+  });
+
+  it("renders grouped sounds after loading", async () => {
+    getSoundboardSounds.mockResolvedValue([
+      sound({ id: "a", name: "Mine" }),
+      sound({ id: "b", name: "Theirs", creatorUsername: "bob", favorited: true }),
+    ]);
+
+    await act(async () => root.render(<SoundboardPanel serverId="srv" channelId="ch" />));
+
+    const labels = [...container.querySelectorAll(".soundboard-group-label")].map((el) => el.textContent);
+    expect(labels).toEqual(["Favorites", "me", "bob"]);
+    expect(container.querySelectorAll(".soundboard-btn")).toHaveLength(3);
+  });
+
+  it("plays a sound for the channel on click", async () => {
+    getSoundboardSounds.mockResolvedValue([sound({ id: "a" })]);
+    await act(async () => root.render(<SoundboardPanel serverId="srv" channelId="ch" />));
+
+    act(() => container.querySelector<HTMLButtonElement>(".soundboard-btn")!.click());
+
+    expect(send).toHaveBeenCalledWith({ type: "play_sound", channelId: "ch", soundId: "a" });
+  });
+});
