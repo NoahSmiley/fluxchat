@@ -1,189 +1,220 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-// Mock dependencies before importing ws module
-vi.mock("../serverUrl.js", () => ({
-  getGatewayUrl: vi.fn(() => "ws://localhost:3001/gateway"),
-}));
+const session = vi.hoisted(() => ({ token: null as string | null }));
 
-vi.mock("../api.js", () => ({
-  getStoredToken: vi.fn(() => null),
-}));
+vi.mock("@/lib/serverUrl.js", () => ({ getGatewayUrl: () => "ws://localhost:3001/gateway" }));
+vi.mock("@/lib/api/index.js", () => ({ getStoredToken: () => session.token }));
+vi.mock("@/lib/debug.js", () => ({ dbg: vi.fn() }));
 
-vi.mock("../debug.js", () => ({
-  dbg: vi.fn(),
-}));
-
-// Mock WebSocket
 class MockWebSocket {
-  static CONNECTING = 0;
-  static OPEN = 1;
-  static CLOSING = 2;
-  static CLOSED = 3;
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSING = 2;
+  static readonly CLOSED = 3;
+  static instances: MockWebSocket[] = [];
 
   readyState = MockWebSocket.CONNECTING;
   url: string;
-  onopen: ((e: any) => void) | null = null;
-  onmessage: ((e: any) => void) | null = null;
-  onclose: ((e: any) => void) | null = null;
-  onerror: ((e: any) => void) | null = null;
-
-  sent: string[] = [];
+  sent: unknown[] = [];
+  onopen: (() => void) | null = null;
+  onmessage: ((e: { data: string }) => void) | null = null;
+  onclose: ((e: { code: number; reason: string; wasClean: boolean }) => void) | null = null;
+  onerror: ((e: Event) => void) | null = null;
 
   constructor(url: string) {
     this.url = url;
+    MockWebSocket.instances.push(this);
   }
 
   send(data: string) {
-    this.sent.push(data);
+    this.sent.push(JSON.parse(data));
   }
 
   close() {
-    this.readyState = MockWebSocket.CLOSED;
-    if (this.onclose) {
-      this.onclose({ code: 1000, reason: "", wasClean: true });
-    }
+    this.drop(1000);
   }
 
-  // Test helpers
-  simulateOpen() {
+  open() {
     this.readyState = MockWebSocket.OPEN;
-    if (this.onopen) this.onopen({});
+    this.onopen?.();
   }
 
-  simulateMessage(data: any) {
-    if (this.onmessage) this.onmessage({ data: JSON.stringify(data) });
+  receive(event: unknown) {
+    this.onmessage?.({ data: typeof event === "string" ? event : JSON.stringify(event) });
   }
 
-  simulateClose(code = 1000, reason = "") {
+  drop(code = 1006) {
     this.readyState = MockWebSocket.CLOSED;
-    if (this.onclose) this.onclose({ code, reason, wasClean: code === 1000 });
+    this.onclose?.({ code, reason: "", wasClean: code === 1000 });
   }
 
-  simulateError() {
-    if (this.onerror) this.onerror({});
+  fail() {
+    this.onerror?.(new Event("error"));
   }
 }
 
-// Store created WebSocket instances
-let wsInstances: MockWebSocket[] = [];
+const sockets = () => MockWebSocket.instances;
+const latest = () => MockWebSocket.instances[MockWebSocket.instances.length - 1];
 
-vi.stubGlobal("WebSocket", class extends MockWebSocket {
-  constructor(url: string) {
-    super(url);
-    wsInstances.push(this);
-  }
+let gateway: (typeof import("@/lib/ws.js"))["gateway"];
+
+beforeEach(async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("WebSocket", MockWebSocket);
+  MockWebSocket.instances = [];
+  session.token = null;
+  vi.resetModules();
+  ({ gateway } = await import("@/lib/ws.js"));
 });
 
-// Also set static properties on the global
-(globalThis as any).WebSocket.CONNECTING = 0;
-(globalThis as any).WebSocket.OPEN = 1;
-(globalThis as any).WebSocket.CLOSING = 2;
-(globalThis as any).WebSocket.CLOSED = 3;
+afterEach(() => {
+  gateway.disconnect();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
-// Now import the gateway (after mocks are set up)
-// Need to use dynamic import to ensure mocks are in place
-let gateway: any;
-
-describe("FluxWebSocket (gateway)", () => {
-  beforeEach(async () => {
-    vi.useFakeTimers();
-    wsInstances = [];
-    // Re-import fresh module for each test
-    vi.resetModules();
-
-    // Re-apply mocks after resetModules
-    vi.doMock("../serverUrl.js", () => ({
-      getGatewayUrl: vi.fn(() => "ws://localhost:3001/gateway"),
-    }));
-    vi.doMock("../api.js", () => ({
-      getStoredToken: vi.fn(() => null),
-    }));
-    vi.doMock("../debug.js", () => ({
-      dbg: vi.fn(),
-    }));
-
-    const mod = await import("@/lib/ws.js");
-    gateway = mod.gateway;
-  });
-
-  afterEach(() => {
-    gateway.disconnect();
-    vi.useRealTimers();
-  });
-
-  it("connect creates WebSocket with correct URL", () => {
+describe("gateway connection", () => {
+  it("connects to the gateway URL, passing the session token", () => {
+    session.token = "abc def";
     gateway.connect();
-
-    expect(wsInstances).toHaveLength(1);
-    expect(wsInstances[0].url).toBe("ws://localhost:3001/gateway");
+    expect(latest().url).toBe("ws://localhost:3001/gateway?token=abc%20def");
   });
 
-  it("send dispatches JSON when connected", () => {
+  it("connects without a token when signed out", () => {
     gateway.connect();
-    wsInstances[0].simulateOpen();
-
-    gateway.send({ type: "ping" });
-
-    expect(wsInstances[0].sent).toHaveLength(1);
-    expect(JSON.parse(wsInstances[0].sent[0])).toEqual({ type: "ping" });
+    expect(latest().url).toBe("ws://localhost:3001/gateway");
   });
 
-  it("send drops messages when not connected", () => {
-    // Don't connect — no WebSocket created
-    gateway.send({ type: "ping" });
-
-    expect(wsInstances).toHaveLength(0);
+  it("keeps a single socket while one is connecting or open", () => {
+    gateway.connect();
+    gateway.connect();
+    latest().open();
+    gateway.connect();
+    expect(sockets()).toHaveLength(1);
   });
 
-  it("onmessage dispatches to registered handlers", () => {
+  it("runs connect handlers on each successful connection", () => {
+    const onConnect = vi.fn();
+    gateway.onConnect(onConnect);
+    gateway.connect();
+    expect(onConnect).not.toHaveBeenCalled();
+
+    latest().open();
+    latest().drop();
+    vi.advanceTimersByTime(1_000);
+    latest().open();
+    expect(onConnect).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("gateway messages", () => {
+  it("sends JSON only while the socket is open", () => {
+    gateway.send({ type: "ping" });
+    gateway.connect();
+    gateway.send({ type: "ping" });
+    expect(latest().sent).toEqual([]);
+
+    latest().open();
+    gateway.send({ type: "typing_start", channelId: "ch1" });
+    expect(latest().sent).toEqual([{ type: "typing_start", channelId: "ch1" }]);
+  });
+
+  it("dispatches server events to handlers until they unsubscribe", () => {
+    const handler = vi.fn();
+    const unsubscribe = gateway.on(handler);
+    gateway.connect();
+    latest().open();
+
+    latest().receive({ type: "presence", userId: "u1", status: "online" });
+    expect(handler).toHaveBeenCalledWith({ type: "presence", userId: "u1", status: "online" });
+
+    unsubscribe();
+    latest().receive({ type: "presence", userId: "u1", status: "idle" });
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips malformed frames", () => {
     const handler = vi.fn();
     gateway.on(handler);
     gateway.connect();
-    wsInstances[0].simulateOpen();
+    latest().open();
 
-    wsInstances[0].simulateMessage({ type: "presence", userId: "u1", status: "online" });
-
-    expect(handler).toHaveBeenCalledWith({ type: "presence", userId: "u1", status: "online" });
+    expect(() => latest().receive("{not json")).not.toThrow();
+    expect(handler).not.toHaveBeenCalled();
   });
 
-  it("disconnect stops reconnection", () => {
+  it("pings every 30 seconds while connected", () => {
     gateway.connect();
-    wsInstances[0].simulateOpen();
+    const socket = latest();
+    socket.open();
 
+    vi.advanceTimersByTime(30_000);
+    expect(socket.sent).toEqual([{ type: "ping" }]);
+
+    socket.drop();
+    vi.advanceTimersByTime(30_000);
+    expect(socket.sent).toHaveLength(1);
+  });
+});
+
+describe("gateway reconnection", () => {
+  it("backs off exponentially, resetting after a successful connection", () => {
+    gateway.connect();
+    latest().drop();
+    vi.advanceTimersByTime(999);
+    expect(sockets()).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(sockets()).toHaveLength(2);
+
+    latest().drop();
+    vi.advanceTimersByTime(1_999);
+    expect(sockets()).toHaveLength(2);
+    vi.advanceTimersByTime(1);
+    expect(sockets()).toHaveLength(3);
+
+    latest().open();
+    latest().drop();
+    vi.advanceTimersByTime(1_000);
+    expect(sockets()).toHaveLength(4);
+  });
+
+  it("closes and retries after a socket error", () => {
+    gateway.connect();
+    latest().open();
+    latest().fail();
+    expect(latest().readyState).toBe(MockWebSocket.CLOSED);
+
+    vi.advanceTimersByTime(1_000);
+    expect(sockets()).toHaveLength(2);
+  });
+
+  it("stops reconnecting after disconnect", () => {
+    gateway.connect();
+    latest().open();
     gateway.disconnect();
 
-    // Should not attempt to reconnect
     vi.advanceTimersByTime(60_000);
-    expect(wsInstances).toHaveLength(1); // Only the original
+    expect(sockets()).toHaveLength(1);
   });
 
-  it("on() returns unsubscribe function", () => {
+  it("ignores a socket it has replaced", () => {
     const handler = vi.fn();
-    const unsub = gateway.on(handler);
+    const onConnect = vi.fn();
+    gateway.on(handler);
+    gateway.onConnect(onConnect);
+
     gateway.connect();
-    wsInstances[0].simulateOpen();
-
-    // Handler receives message
-    wsInstances[0].simulateMessage({ type: "ping" });
-    expect(handler).toHaveBeenCalledTimes(1);
-
-    // Unsubscribe
-    unsub();
-
-    // Handler no longer receives messages
-    wsInstances[0].simulateMessage({ type: "ping" });
-    expect(handler).toHaveBeenCalledTimes(1); // Still 1
-  });
-
-  it("onConnect fires handler on connection", () => {
-    const handler = vi.fn();
-    gateway.onConnect(handler);
+    const orphan = latest();
+    gateway.disconnect();
     gateway.connect();
 
+    orphan.open();
+    orphan.receive({ type: "presence", userId: "u1", status: "online" });
+    orphan.drop();
+    vi.advanceTimersByTime(60_000);
+
+    expect(onConnect).not.toHaveBeenCalled();
     expect(handler).not.toHaveBeenCalled();
-
-    wsInstances[0].simulateOpen();
-
-    expect(handler).toHaveBeenCalledTimes(1);
+    expect(sockets()).toHaveLength(2);
   });
 });

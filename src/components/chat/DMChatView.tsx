@@ -1,117 +1,108 @@
-import { useState, useRef, useEffect, useMemo, type FormEvent, type ReactNode } from "react";
+import { useState, useRef, useEffect, useMemo, type FormEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { useChatStore, base64ToUtf8 } from "@/stores/chat/index.js";
+import type { DMMessage, MemberWithUser, SessionUser } from "@/types/shared.js";
+import { useChatStore } from "@/stores/chat/index.js";
 import { useDMStore } from "@/stores/dm/index.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { avatarColor, ringClass, ringGradientStyle, bannerBackground } from "@/lib/avatarColor.js";
+import { Linkified } from "./Linkified.js";
 
-const URL_REGEX = /https?:\/\/[^\s<]+/g;
-
-function renderDMContent(text: string): ReactNode[] {
-  const segments: ReactNode[] = [];
-  let lastIndex = 0;
-
-  URL_REGEX.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = URL_REGEX.exec(text)) !== null) {
-    if (m.index > lastIndex) {
-      segments.push(text.slice(lastIndex, m.index));
-    }
-    segments.push(
-      <a key={m.index} href={m[0]} target="_blank" rel="noopener noreferrer">
-        {m[0]}
-      </a>
-    );
-    lastIndex = m.index + m[0].length;
+/**
+ * Text to show before a message is decrypted. DMs from before end-to-end encryption
+ * were stored as plain base64, which this recovers.
+ */
+function undecryptedText(ciphertext: string): string {
+  try {
+    return new TextDecoder().decode(Uint8Array.from(atob(ciphertext), (c) => c.charCodeAt(0)));
+  } catch {
+    return "[encrypted message]";
   }
+}
 
-  if (lastIndex < text.length) {
-    segments.push(text.slice(lastIndex));
-  }
+function DMMessageRow({ msg, isOwn, self, other, member, text }: {
+  msg: DMMessage;
+  isOwn: boolean;
+  self: SessionUser | null;
+  other: { username: string; image: string | null } | undefined;
+  member: MemberWithUser | undefined;
+  text: string;
+}) {
+  const name = isOwn ? (self?.username ?? "You") : (other?.username ?? msg.senderId.slice(0, 8));
+  const image = isOwn ? self?.image : other?.image;
+  const ringStyle = isOwn ? self?.ringStyle : member?.ringStyle;
+  const ringPatternSeed = (isOwn ? self?.ringPatternSeed : member?.ringPatternSeed) ?? null;
+  const color = avatarColor(name);
 
-  return segments.length > 0 ? segments : [text];
+  return (
+    <div className={`message ${isOwn ? "own" : ""}`}>
+      <div
+        className={`message-avatar-ring ${ringClass(ringStyle, isOwn ? self?.ringSpin : member?.ringSpin, member?.role, false, ringPatternSeed)}`}
+        style={{ "--ring-color": color, ...ringGradientStyle(ringPatternSeed, ringStyle) }}
+      >
+        <div className="message-avatar">
+          {image ? (
+            <img src={image} alt={name} className="avatar-img" />
+          ) : (
+            <div className="avatar-fallback" style={{ background: color }}>{name.charAt(0).toUpperCase()}</div>
+          )}
+        </div>
+      </div>
+      <div className="message-content">
+        <div className="message-header">
+          <span className="message-sender">{name}</span>
+          <span className="message-time">{new Date(msg.createdAt).toLocaleTimeString()}</span>
+        </div>
+        <div className="message-body"><Linkified text={text} /></div>
+      </div>
+    </div>
+  );
 }
 
 export function DMChatView() {
   const {
-    dmMessages, sendDM, loadMoreDMMessages, dmHasMore, loadingDMMessages,
-    dmChannels, activeDMChannelId,
-    searchDMMessages, dmSearchResults, dmSearchQuery, clearDMSearch,
-    dmError, clearDmError, retryEncryptionSetup,
+    dmMessages, sendDM, loadMoreDMMessages, dmHasMore, loadingDMMessages, dmChannels, activeDMChannelId, decrypted,
+    searchDMMessages, dmSearchResults, dmSearchQuery, clearDMSearch, dmError, clearDmError, retryEncryptionSetup,
   } = useDMStore(useShallow((s) => ({
     dmMessages: s.dmMessages, sendDM: s.sendDM, loadMoreDMMessages: s.loadMoreDMMessages,
     dmHasMore: s.dmHasMore, loadingDMMessages: s.loadingDMMessages, dmChannels: s.dmChannels,
-    activeDMChannelId: s.activeDMChannelId,
+    activeDMChannelId: s.activeDMChannelId, decrypted: s.decrypted,
     searchDMMessages: s.searchDMMessages, dmSearchResults: s.dmSearchResults,
     dmSearchQuery: s.dmSearchQuery, clearDMSearch: s.clearDMSearch,
     dmError: s.dmError, clearDmError: s.clearDmError, retryEncryptionSetup: s.retryEncryptionSetup,
   })));
-  const { onlineUsers, userStatuses, decryptedCache, members } = useChatStore(useShallow((s) => ({
-    onlineUsers: s.onlineUsers, userStatuses: s.userStatuses,
-    decryptedCache: s.decryptedCache, members: s.members,
+  const { onlineUsers, userStatuses, members } = useChatStore(useShallow((s) => ({
+    onlineUsers: s.onlineUsers, userStatuses: s.userStatuses, members: s.members,
   })));
-  const user = useAuthStore((s) => s.user);
-  const [input, setInput] = useState("");
-  const [searchInput, setSearchInput] = useState("");
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const self = useAuthStore((s) => s.user);
+  const [draft, setDraft] = useState("");
+  const [searchDraft, setSearchDraft] = useState("");
+  const endRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const dm = dmChannels.find((d) => d.id === activeDMChannelId);
+  const membersById = useMemo(() => new Map(members.map((m) => [m.userId, m])), [members]);
+  const otherMember = dm && membersById.get(dm.otherUser.id);
+  const banner = bannerBackground(otherMember?.bannerCss, otherMember?.bannerPatternSeed);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [dmMessages]);
 
-  async function handleSubmit(e: FormEvent) {
+  async function send(e: FormEvent) {
     e.preventDefault();
-    if (!input.trim()) return;
-    await sendDM(input);
-    if (!useDMStore.getState().dmError) {
-      setInput("");
-    }
+    if (!draft.trim()) return;
+    await sendDM(draft);
+    if (!useDMStore.getState().dmError) setDraft("");
   }
 
-  function handleScroll() {
-    if (!containerRef.current) return;
-    if (containerRef.current.scrollTop === 0 && dmHasMore && !loadingDMMessages) {
-      loadMoreDMMessages();
-    }
-  }
-
-  function decodeContent(msgId: string, ciphertext: string): string {
-    const cached = decryptedCache[msgId];
-    if (cached !== undefined) return cached;
-    try {
-      return base64ToUtf8(ciphertext);
-    } catch {
-      return "[encrypted message]";
-    }
-  }
-
-  function handleSearchSubmit(e: FormEvent) {
+  function search(e: FormEvent) {
     e.preventDefault();
-    if (searchInput.trim()) {
-      searchDMMessages(searchInput.trim());
-    }
+    if (searchDraft.trim()) searchDMMessages(searchDraft.trim());
   }
-
-  const displayMessages = dmSearchResults ?? dmMessages;
-
-  const membersByUserId = useMemo(() => {
-    const map = new Map<string, (typeof members)[number]>();
-    for (const m of members) map.set(m.userId, m);
-    return map;
-  }, [members]);
-
-  // Look up other user's member data for banner
-  const otherMember = dm ? members.find((m) => m.userId === dm.otherUser.id) : undefined;
-  const dmBannerBg = bannerBackground(otherMember?.bannerCss, otherMember?.bannerPatternSeed);
 
   return (
     <div className="chat-view">
-      {dmBannerBg && (
-        <div className="dm-banner-strip" style={{ background: dmBannerBg }} />
-      )}
+      {banner && <div className="dm-banner-strip" style={{ background: banner }} />}
       <div className="chat-header">
         <span className="dm-chat-title">
           {dm && (
@@ -122,15 +113,10 @@ export function DMChatView() {
           )}
         </span>
         <div className="chat-header-actions">
-          <form className="search-bar" onSubmit={handleSearchSubmit}>
-            <input
-              type="text"
-              placeholder="Search..."
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-            />
+          <form className="search-bar" onSubmit={search}>
+            <input type="text" placeholder="Search..." value={searchDraft} onChange={(e) => setSearchDraft(e.target.value)} />
             {dmSearchResults && (
-              <button type="button" className="btn-small" onClick={() => { clearDMSearch(); setSearchInput(""); }}>
+              <button type="button" className="btn-small" onClick={() => { clearDMSearch(); setSearchDraft(""); }}>
                 Clear
               </button>
             )}
@@ -144,45 +130,26 @@ export function DMChatView() {
         </div>
       )}
 
-      <div className="messages-container" ref={containerRef} onScroll={handleScroll}>
+      <div
+        className="messages-container"
+        ref={containerRef}
+        onScroll={() => {
+          if (containerRef.current?.scrollTop === 0 && dmHasMore && !loadingDMMessages) loadMoreDMMessages();
+        }}
+      >
         {loadingDMMessages && <div className="loading-messages">Loading...</div>}
-
-        {displayMessages.map((msg) => {
-          const isOwn = msg.senderId === user?.id;
-          const senderName = isOwn ? (user?.username ?? "You") : (dm?.otherUser.username ?? msg.senderId.slice(0, 8));
-          const senderImage = isOwn ? (user?.image ?? null) : (dm?.otherUser.image ?? null);
-          const decoded = decodeContent(msg.id, msg.ciphertext);
-          const senderMember = membersByUserId.get(msg.senderId);
-          const senderRingStyle = isOwn ? user?.ringStyle : senderMember?.ringStyle;
-          const senderRingSpin = isOwn ? user?.ringSpin : senderMember?.ringSpin;
-          const senderRingPatternSeed = isOwn ? user?.ringPatternSeed ?? null : senderMember?.ringPatternSeed ?? null;
-          const rc = ringClass(senderRingStyle, senderRingSpin, senderMember?.role, false, senderRingPatternSeed);
-
-          return (
-            <div key={msg.id} className={`message ${isOwn ? "own" : ""}`}>
-              <div className={`message-avatar-ring ${rc}`} style={{ "--ring-color": avatarColor(senderName), ...ringGradientStyle(senderRingPatternSeed, senderRingStyle as string) } as React.CSSProperties}>
-                <div className="message-avatar">
-                  {senderImage ? (
-                    <img src={senderImage} alt={senderName} className="avatar-img" />
-                  ) : (
-                    <div className="avatar-fallback" style={{ background: avatarColor(senderName) }}>{senderName.charAt(0).toUpperCase()}</div>
-                  )}
-                </div>
-              </div>
-              <div className="message-content">
-                <div className="message-header">
-                  <span className="message-sender">{senderName}</span>
-                  <span className="message-time">{new Date(msg.createdAt).toLocaleTimeString()}</span>
-                </div>
-                <div className="message-body">
-                  {renderDMContent(decoded)}
-                </div>
-              </div>
-            </div>
-          );
-        })}
-
-        <div ref={messagesEndRef} />
+        {(dmSearchResults ?? dmMessages).map((msg) => (
+          <DMMessageRow
+            key={msg.id}
+            msg={msg}
+            isOwn={msg.senderId === self?.id}
+            self={self}
+            other={dm?.otherUser}
+            member={membersById.get(msg.senderId)}
+            text={decrypted[msg.id] ?? undecryptedText(msg.ciphertext)}
+          />
+        ))}
+        <div ref={endRef} />
       </div>
 
       {dmError && (
@@ -193,18 +160,16 @@ export function DMChatView() {
         </div>
       )}
       <div className="message-input-wrapper">
-        <form className="message-input-form" onSubmit={handleSubmit}>
+        <form className="message-input-form" onSubmit={send}>
           <input
             type="text"
             className="message-input"
             placeholder={dm ? `Message @${dm.otherUser.username}` : "Type a message..."}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
             autoFocus
           />
-          <button type="submit" className="btn-send" disabled={!input.trim()}>
-            Send
-          </button>
+          <button type="submit" className="btn-send" disabled={!draft.trim()}>Send</button>
         </form>
       </div>
     </div>

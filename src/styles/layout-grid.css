@@ -8,7 +8,7 @@
   text-align: center;
 }
 .auth-logo { margin-bottom: 20px; }
-.auth-logo svg { border-radius: 14px; }
+.auth-logo img { border-radius: 14px; }
 .auth-card h1 { font-size: 22px; font-weight: 700; margin-bottom: 4px; }
 .auth-subtitle { color: var(--text-secondary); font-size: 14px; margin-bottom: 0; }
 .auth-error { background: rgba(231, 76, 60, 0.15); color: var(--danger); padding: 10px 14px; border-radius: var(--radius); margin: 20px 0 0; font-size: 13px; text-align: left; }
@@ -30,9 +30,6 @@
   transition: background 0.15s, color 0.15s;
 }
 .auth-btn-cancel:hover { background: var(--bg-tertiary); color: var(--text-primary); }
-
-.auth-footer { margin-top: 20px; text-align: center; color: var(--text-secondary); font-size: 14px; }
-.auth-footer a { color: var(--accent); text-decoration: none; }
 
 /* ── Form Fields ── */
 .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
@@ -64,9 +61,5 @@ input:focus { border-color: var(--accent); }
 .sidebar-resizable { position: relative; display: flex; overflow: hidden; height: 100%; }
 .sidebar-resizable > :first-child { flex: 1; min-width: 0; width: 100%; }
 
-.member-list-resizable { position: relative; display: flex; overflow: hidden; }
-.member-list-resizable > .member-list { flex: 1; min-width: 0; width: 100%; }
-
 .resize-handle { position: absolute; top: 0; right: 0; width: 4px; height: 100%; cursor: col-resize; z-index: 1100; background: transparent; transition: background 0.15s; }
-.member-list-resizable > .resize-handle { right: auto; left: 0; }
 .resize-handle:hover { background: var(--accent); }

@@ -1,16 +1,12 @@
 import { test, expect } from "@playwright/test";
-import {
-  uniqueUser,
-  registerUser,
-  selectChannel,
-} from "./helpers";
+import { uniqueUser, registerUser, selectChannel } from "./helpers";
 
 test.describe("Emoji Picker", () => {
   test.describe.configure({ mode: "serial" });
 
   test("clicking smile icon in message input opens picker", async ({ page }) => {
     const user = uniqueUser("emoji");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
     await selectChannel(page, "general");
 
     // Click the emoji button (smile icon) next to the message input
@@ -23,7 +19,7 @@ test.describe("Emoji Picker", () => {
 
   test("emoji picker shows category tabs", async ({ page }) => {
     const user = uniqueUser("emojitab");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
     await selectChannel(page, "general");
 
     const emojiTrigger = page.locator('button[title="Emoji"]');
@@ -40,7 +36,7 @@ test.describe("Emoji Picker", () => {
 
   test("clicking an emoji inserts into message input", async ({ page }) => {
     const user = uniqueUser("emojiins");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
     await selectChannel(page, "general");
 
     const emojiTrigger = page.locator('button[title="Emoji"]');
@@ -68,7 +64,7 @@ test.describe("Emoji Picker", () => {
 
   test("picker closes after selecting an emoji", async ({ page }) => {
     const user = uniqueUser("emojiclose");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
     await selectChannel(page, "general");
 
     const emojiTrigger = page.locator('button[title="Emoji"]');
@@ -91,7 +87,7 @@ test.describe("Emoji Picker", () => {
 
   test("search input filters emojis", async ({ page }) => {
     const user = uniqueUser("emojisearch");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
     await selectChannel(page, "general");
 
     const emojiTrigger = page.locator('button[title="Emoji"]');
@@ -110,7 +106,7 @@ test.describe("Emoji Picker", () => {
 
   test("clicking outside picker closes it", async ({ page }) => {
     const user = uniqueUser("emojiout");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
     await selectChannel(page, "general");
 
     const emojiTrigger = page.locator('button[title="Emoji"]');
@@ -127,7 +123,7 @@ test.describe("Emoji Picker", () => {
 
   test("Escape key closes picker", async ({ page }) => {
     const user = uniqueUser("emojiesc");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
     await selectChannel(page, "general");
 
     const emojiTrigger = page.locator('button[title="Emoji"]');

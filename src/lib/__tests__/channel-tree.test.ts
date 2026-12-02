@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { buildTree, flattenTree, loadCollapsed, saveCollapsed } from "@/lib/channel-tree.js";
+import { buildTree, computeReorder, flattenTree, loadCollapsed, saveCollapsed } from "@/lib/channel-tree.js";
 import type { Channel } from "@/types/shared.js";
 
 function makeChannel(overrides: Partial<Channel> & { id: string; name: string }): Channel {
@@ -202,5 +202,61 @@ describe("loadCollapsed / saveCollapsed", () => {
     localStorage.setItem("flux-collapsed-categories", "not valid json{{{");
     const set = loadCollapsed();
     expect(set.size).toBe(0);
+  });
+});
+
+describe("computeReorder", () => {
+  // root: a, b (text), catX, catY; catX: x1, x2; catY: y1
+  const channels = [
+    makeChannel({ id: "a", name: "a", position: 0 }),
+    makeChannel({ id: "b", name: "b", position: 1 }),
+    makeChannel({ id: "catX", name: "X", type: "category", position: 2 }),
+    makeChannel({ id: "catY", name: "Y", type: "category", position: 3 }),
+    makeChannel({ id: "x1", name: "x1", parentId: "catX", position: 0 }),
+    makeChannel({ id: "x2", name: "x2", parentId: "catX", position: 1 }),
+    makeChannel({ id: "y1", name: "y1", parentId: "catY", position: 0 }),
+  ];
+  const order = (items: { id: string; parentId: string | null; position: number }[]) =>
+    items.map((i) => `${i.parentId ?? "root"}/${i.id}@${i.position}`);
+
+  it("does nothing when dropped on itself or an unknown row", () => {
+    expect(computeReorder(channels, "a", "a", null)).toEqual([]);
+    expect(computeReorder(channels, "a", "missing", null)).toEqual([]);
+  });
+
+  it("reorders channels within a parent, keeping categories after them", () => {
+    expect(order(computeReorder(channels, "b", "a", null))).toEqual([
+      "root/b@0", "root/a@1", "root/catX@2", "root/catY@3",
+    ]);
+  });
+
+  it("reorders categories among categories", () => {
+    expect(order(computeReorder(channels, "catY", "catX", null))).toEqual([
+      "root/a@0", "root/b@1", "root/catY@2", "root/catX@3",
+    ]);
+  });
+
+  it("ignores a channel dropped on a category row of the same parent", () => {
+    expect(computeReorder(channels, "a", "catX", null)).toEqual([]);
+  });
+
+  it("moves a channel into another category and renumbers both parents", () => {
+    expect(order(computeReorder(channels, "x1", "y1", null))).toEqual([
+      "catY/y1@0", "catY/x1@1", "catX/x2@0",
+    ]);
+  });
+
+  it("drops into a hovered category", () => {
+    expect(order(computeReorder(channels, "a", "x1", "catY"))).toEqual([
+      "catY/y1@0", "catY/a@1", "root/b@0", "root/catX@1", "root/catY@2",
+    ]);
+  });
+
+  it("never nests a category inside its own subtree", () => {
+    const nested = [...channels, makeChannel({ id: "catZ", name: "Z", type: "category", parentId: "catX", position: 2 })];
+    // Armed to drop into its own child: falls back to a move beside the row it's over.
+    expect(order(computeReorder(nested, "catX", "catY", "catZ"))).toEqual([
+      "root/a@0", "root/b@1", "root/catY@2", "root/catX@3",
+    ]);
   });
 });

@@ -1,77 +1,47 @@
-import { parseTwemoji, catNavHtml, CATEGORY_NAMES, emojiData } from "./emojiPickerData.js";
+import type { RefObject } from "react";
+import { emojiData, twemojiHtml } from "@/lib/emoji.js";
+import { CATEGORY_ICONS, CATEGORY_NAMES, FAVORITES_ICON } from "./emojiPickerData.js";
+import type { UploaderGroup } from "./EmojiGrid.js";
 
-interface UploaderGroup {
-  uploaderId: string;
-  uploaderUsername: string;
-  uploaderImage: string | null;
-}
-
-interface EmojiPickerTabsProps {
-  activeCatIdx: number;
-  standardCats: typeof emojiData.categories;
+export function EmojiPickerTabs({ activeIndex, uploaderGroups, navRef, onSelectSection }: {
+  activeIndex: number;
   uploaderGroups: UploaderGroup[];
-  catNavRef: React.RefObject<HTMLDivElement | null>;
-  onScrollToSection: (idx: number) => void;
-}
+  navRef: RefObject<HTMLDivElement | null>;
+  onSelectSection: (index: number) => void;
+}) {
+  const tab = (index: number) => ({
+    className: `emoji-category-nav-btn${activeIndex === index ? " active" : ""}`,
+    onClick: () => onSelectSection(index),
+  });
 
-export function EmojiPickerTabs({
-  activeCatIdx,
-  standardCats,
-  uploaderGroups,
-  catNavRef,
-  onScrollToSection,
-}: EmojiPickerTabsProps) {
   return (
     <div
       className="emoji-picker-category-nav"
-      ref={catNavRef}
+      ref={navRef}
       onWheel={(e) => {
-        if (catNavRef.current) {
-          e.preventDefault();
-          catNavRef.current.scrollLeft += e.deltaY;
-        }
+        // Let a vertical mouse wheel scroll the horizontal tab strip.
+        if (!navRef.current) return;
+        e.preventDefault();
+        navRef.current.scrollLeft += e.deltaY;
       }}
     >
-      {/* Favorites icon */}
-      <button
-        className={`emoji-category-nav-btn${activeCatIdx === 0 ? " active" : ""}`}
-        onClick={() => onScrollToSection(0)}
-        title="Favorites"
-      >
-        <span dangerouslySetInnerHTML={{ __html: parseTwemoji("\u2764\uFE0F") }} />
+      <button {...tab(0)} title="Favorites">
+        <span dangerouslySetInnerHTML={{ __html: twemojiHtml(FAVORITES_ICON) }} />
       </button>
-      {/* Standard category icons */}
-      {standardCats.map((cat, i) => (
-        <button
-          key={cat.id}
-          className={`emoji-category-nav-btn${activeCatIdx === i + 1 ? " active" : ""}`}
-          onClick={() => onScrollToSection(i + 1)}
-          title={CATEGORY_NAMES[cat.id] ?? cat.id}
-        >
-          <CatNavIcon idx={i} />
+      {emojiData.categories.map((cat, i) => (
+        <button key={cat.id} {...tab(i + 1)} title={CATEGORY_NAMES[cat.id] ?? cat.id}>
+          <span dangerouslySetInnerHTML={{ __html: CATEGORY_ICONS[i] }} />
         </button>
       ))}
-      {/* Custom uploader group icons */}
-      {uploaderGroups.map((g, i) => (
-        <button
-          key={g.uploaderId}
-          className={`emoji-category-nav-btn${activeCatIdx === 1 + standardCats.length + i ? " active" : ""}`}
-          onClick={() => onScrollToSection(1 + standardCats.length + i)}
-          title={g.uploaderUsername}
-        >
-          {g.uploaderImage ? (
-            <img src={g.uploaderImage} alt={g.uploaderUsername} />
+      {uploaderGroups.map((group, i) => (
+        <button key={group.uploaderId} {...tab(1 + emojiData.categories.length + i)} title={group.uploaderUsername}>
+          {group.uploaderImage ? (
+            <img src={group.uploaderImage} alt={group.uploaderUsername} />
           ) : (
-            <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text-muted)" }}>
-              {g.uploaderUsername.slice(0, 2).toUpperCase()}
-            </span>
+            <span className="emoji-category-nav-initials">{group.uploaderUsername.slice(0, 2).toUpperCase()}</span>
           )}
         </button>
       ))}
     </div>
   );
-}
-
-function CatNavIcon({ idx }: { idx: number }) {
-  return <span dangerouslySetInnerHTML={{ __html: catNavHtml[idx] }} />;
 }

@@ -46,3 +46,7 @@ claude.md
 # npm is the package manager; keep stray lockfiles out
 pnpm-lock.yaml
 yarn.lock
+
+# Playwright
+playwright-report/
+test-results/

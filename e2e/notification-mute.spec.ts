@@ -1,17 +1,12 @@
 import { test, expect } from "@playwright/test";
-import {
-  uniqueUser,
-  registerUser,
-  createChannel,
-  rightClickElement,
-} from "./helpers";
+import { uniqueUser, registerUser, createChannel, rightClickElement } from "./helpers";
 
 test.describe("Notification and Mute Settings", () => {
   test.describe.configure({ mode: "serial" });
 
   test("Mute channel submenu appears in channel context menu", async ({ page }) => {
     const user = uniqueUser("mute");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     const channel = page.locator('.channel-item:has-text("general")').first();
     const menu = await rightClickElement(page, channel);
@@ -32,7 +27,7 @@ test.describe("Notification and Mute Settings", () => {
 
   test("Notification settings submenu shows radio options", async ({ page }) => {
     const user = uniqueUser("notif");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     const channel = page.locator('.channel-item:has-text("general")').first();
     const menu = await rightClickElement(page, channel);
@@ -53,7 +48,7 @@ test.describe("Notification and Mute Settings", () => {
 
   test("selecting a notification setting shows checkmark", async ({ page }) => {
     const user = uniqueUser("notifcheck");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     const channel = page.locator('.channel-item:has-text("general")').first();
     const menu = await rightClickElement(page, channel);
@@ -80,7 +75,7 @@ test.describe("Notification and Mute Settings", () => {
 
   test("category mute available in category context menu", async ({ page }) => {
     const user = uniqueUser("catmute");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     await createChannel(page, "mute-cat", "category");
 
@@ -92,7 +87,7 @@ test.describe("Notification and Mute Settings", () => {
 
   test("mute submenu shows Mute @mentions checkbox", async ({ page }) => {
     const user = uniqueUser("mutementions");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     const channel = page.locator('.channel-item:has-text("general")').first();
     const menu = await rightClickElement(page, channel);

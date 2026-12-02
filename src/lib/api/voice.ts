@@ -1,6 +1,4 @@
-import { request } from "./base.js";
-
-// ── Voice ──
+import { post } from "./base.js";
 
 export interface VoiceTokenResponse {
   token: string;
@@ -9,9 +7,4 @@ export interface VoiceTokenResponse {
   screenUrl: string | null;
 }
 
-export async function getVoiceToken(channelId: string) {
-  return request<VoiceTokenResponse>("/voice/token", {
-    method: "POST",
-    body: JSON.stringify({ channelId }),
-  });
-}
+export const getVoiceToken = (channelId: string) => post<VoiceTokenResponse>("/voice/token", { channelId });

@@ -10,6 +10,7 @@ import {
   generateGroupKey,
   wrapGroupKey,
   unwrapGroupKey,
+  exportKeyAsBase64,
 } from "@/lib/crypto.js";
 
 describe("crypto", () => {
@@ -92,5 +93,42 @@ describe("crypto", () => {
 
     const result = await decryptMessage(ciphertext, key2);
     expect(result).toBe("[encrypted message - decryption failed]");
+  });
+});
+
+// Produced by the implementation that shipped before this module was refactored. These must
+// keep decrypting, or every stored DM and shared server key becomes unreadable.
+describe("crypto wire format", () => {
+  const ALICE_PRIVATE: JsonWebKey = { kty: "EC", crv: "P-256", x: "Do-LQasUMjrkwGain-Dd9RM-QkKJA1kESu9ApYmH4Tg", y: "_n1BC5Lg6rI12JVlsD7KgbO85f7iL3oVacd7WkbdLM8", d: "pDEfxdhdrXtrLrIMrSRFT3XoRaDFHKVX_j3G5FaH9qY" };
+  const ALICE_PUBLIC: JsonWebKey = { kty: "EC", crv: "P-256", x: "Do-LQasUMjrkwGain-Dd9RM-QkKJA1kESu9ApYmH4Tg", y: "_n1BC5Lg6rI12JVlsD7KgbO85f7iL3oVacd7WkbdLM8" };
+  const BOB_PRIVATE: JsonWebKey = { kty: "EC", crv: "P-256", x: "3NUr6Din-fSipqPgiq73numCNp6mEjeE4mYRysReAl8", y: "6bXtJuzqzzDLQwlA65jO2SiCNJ1CTzsjGl_3LZMp-Do", d: "6zKKsgES27jt6JvXcXQCP5Md8f9dQ0byRQIJS7N4s9I" };
+  const BOB_PUBLIC: JsonWebKey = { kty: "EC", crv: "P-256", x: "3NUr6Din-fSipqPgiq73numCNp6mEjeE4mYRysReAl8", y: "6bXtJuzqzzDLQwlA65jO2SiCNJ1CTzsjGl_3LZMp-Do" };
+  const DM_CHANNEL_ID = "dm-known-answer";
+  const PLAINTEXT = "hello from the known-answer test";
+  const DM_KEY = "XtfT0P95tBxDI2krttUwXPOeVfn2qi+bL0dBwdaXPbE=";
+  const DM_CIPHERTEXT = "LZh153BonyFVaQHWNgFO2GT3ypu/mYkWbeOWLykt4RT197RKjHbSlrI4nxpgUoj+DLlURXX8ahLW3h2G";
+  const GROUP_KEY = "K6UA8nAxobLBEzA+khEpyJb/VFqqoQJQQG4da5VdLG8=";
+  const WRAPPED_GROUP_KEY = "Cs4eAiofXhBb14NfdgPi1UxGhw13wlNfsEEMsLuHSvl1jhNCgEgIGf0YNBGyp4ncMd6+nFLxZZfpalRP";
+
+  const ecdh = { name: "ECDH", namedCurve: "P-256" };
+  const importPrivate = (jwk: JsonWebKey) => crypto.subtle.importKey("jwk", jwk, ecdh, true, ["deriveKey", "deriveBits"]);
+  const importPublic = (jwk: JsonWebKey) => crypto.subtle.importKey("jwk", jwk, ecdh, true, []);
+
+  it("derives the same DM key and decrypts an existing DM", async () => {
+    const key = await deriveDMKey(await importPrivate(BOB_PRIVATE), await importPublic(ALICE_PUBLIC), DM_CHANNEL_ID);
+    expect(await exportKeyAsBase64(key)).toBe(DM_KEY);
+    expect(await decrypt(DM_CIPHERTEXT, key)).toBe(PLAINTEXT);
+  });
+
+  it("unwraps an existing wrapped server key", async () => {
+    const groupKey = await unwrapGroupKey(WRAPPED_GROUP_KEY, await importPublic(ALICE_PUBLIC), await importPrivate(BOB_PRIVATE));
+    expect(await exportKeyAsBase64(groupKey)).toBe(GROUP_KEY);
+  });
+
+  it("wraps keys the recipient can unwrap", async () => {
+    const groupKey = await generateGroupKey();
+    const wrapped = await wrapGroupKey(groupKey, await importPublic(BOB_PUBLIC), await importPrivate(ALICE_PRIVATE));
+    const unwrapped = await unwrapGroupKey(wrapped, await importPublic(ALICE_PUBLIC), await importPrivate(BOB_PRIVATE));
+    expect(await exportKeyAsBase64(unwrapped)).toBe(await exportKeyAsBase64(groupKey));
   });
 });

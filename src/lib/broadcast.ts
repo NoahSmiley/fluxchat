@@ -1,6 +1,9 @@
 import type { Message } from "@/types/shared.js";
+import { isTauri } from "./tauri.js";
 
-// ── State messages (main → popout) ──
+// The main window and its popout windows (chat, screen share) keep in sync by
+// broadcasting state one way and commands the other. Tauri events reach other
+// webviews; BroadcastChannel covers the browser/dev case.
 
 export interface ChatStateMessage {
   type: "chat-state";
@@ -19,165 +22,79 @@ export interface VoiceStateMessage {
 
 export type StateMessage = ChatStateMessage | VoiceStateMessage;
 
-// ── Command messages (popout → main) ──
+type CommandMessage =
+  | { type: "send-message"; content: string }
+  | { type: "watch-screenshare"; participantId: string }
+  | { type: "stop-watching" }
+  | { type: "request-state" };
 
-interface SendMessageCommand {
-  type: "send-message";
-  content: string;
+interface Topic {
+  /** Same name for the Tauri event and the BroadcastChannel. */
+  tauri: string;
+  channel: string;
 }
 
-interface WatchScreenShareCommand {
-  type: "watch-screenshare";
-  participantId: string;
-}
+const STATE: Topic = { tauri: "flux-state", channel: "flux-state" };
+const COMMANDS: Topic = { tauri: "flux-command", channel: "flux-commands" };
 
-interface StopWatchingCommand {
-  type: "stop-watching";
-}
+type TauriEvents = typeof import("@tauri-apps/api/event");
 
-interface RequestStateCommand {
-  type: "request-state";
-}
+const tauriEvents: Promise<TauriEvents | null> = isTauri
+  ? import("@tauri-apps/api/event").catch(() => null)
+  : Promise.resolve(null);
 
-type CommandMessage = SendMessageCommand | WatchScreenShareCommand | StopWatchingCommand | RequestStateCommand;
+// Publishing is synchronous, so keep emit handy once the module has loaded.
+let tauriEmit: TauriEvents["emit"] | null = null;
+tauriEvents.then((events) => { tauriEmit = events?.emit ?? null; });
 
-// ── Tauri event names ──
-const TAURI_STATE_EVENT = "flux-state";
-const TAURI_COMMAND_EVENT = "flux-command";
-
-// ── BroadcastChannel names (fallback for dev mode / web) ──
-const STATE_CHANNEL = "flux-state";
-const COMMAND_CHANNEL = "flux-commands";
-
-// Lazy-load Tauri APIs to avoid importing in non-Tauri contexts
-let _tauriEmit: ((event: string, payload: unknown) => Promise<void>) | null = null;
-let _tauriListen: ((event: string, handler: (event: { payload: unknown }) => void) => Promise<() => void>) | null = null;
-let _tauriReady = false;
-let _tauriFailed = false;
-
-function hasTauriRuntime(): boolean {
-  return typeof window !== "undefined" && !!(window as any).__TAURI_INTERNALS__;
-}
-
-async function ensureTauri() {
-  if (_tauriReady) return true;
-  if (_tauriFailed) return false;
-  if (!hasTauriRuntime()) {
-    _tauriFailed = true;
-    return false;
-  }
+function publish(topic: Topic, payload: StateMessage | CommandMessage) {
+  tauriEmit?.(topic.tauri, payload).catch(() => {});
   try {
-    const { emit, listen } = await import("@tauri-apps/api/event");
-    _tauriEmit = emit;
-    _tauriListen = listen;
-    _tauriReady = true;
-    return true;
+    const channel = new BroadcastChannel(topic.channel);
+    channel.postMessage(payload);
+    channel.close();
   } catch {
-    _tauriFailed = true;
-    return false;
+    // No BroadcastChannel in this webview; Tauri events carried it.
   }
 }
 
-// Pre-load Tauri APIs (only when running inside Tauri)
-if (hasTauriRuntime()) ensureTauri();
-
-// Main window → popout: broadcast state
-export function broadcastState(message: StateMessage) {
-  // Tauri events (works across WebView2 instances)
-  if (_tauriEmit) {
-    _tauriEmit(TAURI_STATE_EVENT, message).catch(() => {});
-  }
-  // BroadcastChannel fallback (works in dev mode / same webview)
+function subscribe<T>(topic: Topic, callback: (payload: T) => void): () => void {
+  let closeChannel: (() => void) | undefined;
   try {
-    const ch = new BroadcastChannel(STATE_CHANNEL);
-    ch.postMessage(message);
-    ch.close();
+    const channel = new BroadcastChannel(topic.channel);
+    channel.onmessage = (e: MessageEvent<T>) => callback(e.data);
+    closeChannel = () => channel.close();
   } catch {
-    // BroadcastChannel not supported or closed
+    // No BroadcastChannel; rely on Tauri events.
   }
-}
 
-// Popout → listen for state
-export function onStateUpdate(callback: (message: StateMessage) => void): () => void {
-  let bcCleanup: (() => void) | null = null;
-  let tauriCleanup: (() => void) | null = null;
-
-  // BroadcastChannel listener (fallback)
-  try {
-    const ch = new BroadcastChannel(STATE_CHANNEL);
-    ch.onmessage = (e) => callback(e.data);
-    bcCleanup = () => ch.close();
-  } catch { /* not supported */ }
-
-  // Tauri event listener (primary — works across WebView2 instances)
-  ensureTauri().then((ok) => {
-    if (ok && _tauriListen) {
-      _tauriListen(TAURI_STATE_EVENT, (event) => {
-        callback(event.payload as StateMessage);
-      }).then((unlisten) => {
-        tauriCleanup = unlisten;
-      });
-    }
+  let unlisten: (() => void) | undefined;
+  let closed = false;
+  tauriEvents.then(async (events) => {
+    if (!events) return;
+    const stop = await events.listen<T>(topic.tauri, (event) => callback(event.payload));
+    if (closed) stop();
+    else unlisten = stop;
   });
 
   return () => {
-    bcCleanup?.();
-    tauriCleanup?.();
+    closed = true;
+    closeChannel?.();
+    unlisten?.();
   };
 }
 
-// Popout → main: send command
-export function sendCommand(command: CommandMessage) {
-  // Tauri events (primary)
-  if (_tauriEmit) {
-    _tauriEmit(TAURI_COMMAND_EVENT, command).catch(() => {});
-  }
-  // BroadcastChannel fallback
-  try {
-    const ch = new BroadcastChannel(COMMAND_CHANNEL);
-    ch.postMessage(command);
-    ch.close();
-  } catch {
-    // BroadcastChannel not supported or closed
-  }
-}
+/** Main window → popouts. */
+export const broadcastState = (message: StateMessage) => publish(STATE, message);
+export const onStateUpdate = (callback: (message: StateMessage) => void) => subscribe(STATE, callback);
 
-// Main window → listen for commands
-export function onCommand(callback: (command: CommandMessage) => void): () => void {
-  let bcCleanup: (() => void) | null = null;
-  let tauriCleanup: (() => void) | null = null;
-
-  // BroadcastChannel listener (fallback)
-  try {
-    const ch = new BroadcastChannel(COMMAND_CHANNEL);
-    ch.onmessage = (e) => callback(e.data);
-    bcCleanup = () => ch.close();
-  } catch { /* not supported */ }
-
-  // Tauri event listener (primary)
-  ensureTauri().then((ok) => {
-    if (ok && _tauriListen) {
-      _tauriListen(TAURI_COMMAND_EVENT, (event) => {
-        callback(event.payload as CommandMessage);
-      }).then((unlisten) => {
-        tauriCleanup = unlisten;
-      });
-    }
-  });
-
-  return () => {
-    bcCleanup?.();
-    tauriCleanup?.();
-  };
-}
-
-// ── Popout detection ──
+/** Popouts → main window. */
+export const sendCommand = (command: CommandMessage) => publish(COMMANDS, command);
+export const onCommand = (callback: (command: CommandMessage) => void) => subscribe(COMMANDS, callback);
 
 export function getPopoutType(): "chat" | "screenshare" | null {
-  const params = new URLSearchParams(window.location.search);
-  const type = params.get("popout");
-  if (type === "chat" || type === "screenshare") return type;
-  return null;
+  const type = new URLSearchParams(window.location.search).get("popout");
+  return type === "chat" || type === "screenshare" ? type : null;
 }
 
 export function isPopout(): boolean {

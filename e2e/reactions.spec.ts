@@ -6,7 +6,6 @@ import {
   selectChannel,
   sendMessage,
   waitForMessage,
-  whitelistEmailViaAPI,
   waitForAppReady,
 } from "./helpers";
 
@@ -15,7 +14,7 @@ test.describe("Reactions", () => {
 
   test("clicking reaction add button on message hover opens emoji picker", async ({ page }) => {
     const user = uniqueUser("react");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     await selectChannel(page, "general");
     const msgText = `react-test-${Date.now()}`;
@@ -37,7 +36,7 @@ test.describe("Reactions", () => {
 
   test("selecting an emoji adds a reaction chip below the message", async ({ page }) => {
     const user = uniqueUser("reactadd");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     await createChannel(page, "react-chan", "text");
     await selectChannel(page, "react-chan");
@@ -68,7 +67,7 @@ test.describe("Reactions", () => {
 
   test("reaction chip shows count of 1", async ({ page }) => {
     const user = uniqueUser("reactcount");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     await createChannel(page, "count-chan", "text");
     await selectChannel(page, "count-chan");
@@ -96,7 +95,7 @@ test.describe("Reactions", () => {
 
   test("clicking own reaction chip removes it", async ({ page }) => {
     const user = uniqueUser("reactrem");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     await createChannel(page, "remove-chan", "text");
     await selectChannel(page, "remove-chan");
@@ -129,7 +128,7 @@ test.describe("Reactions", () => {
 
   test("reactions persist after page reload", async ({ page }) => {
     const user = uniqueUser("reactpers");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     await createChannel(page, "persist-react", "text");
     await selectChannel(page, "persist-react");
@@ -173,10 +172,9 @@ test.describe("Reactions", () => {
       const alice = uniqueUser("rAlice");
       const bob = uniqueUser("rBob");
 
-      await registerUser(pageA, alice.email, alice.username, alice.password);
+      await registerUser(pageA, alice);
       await createChannel(pageA, "duo-react", "text");
-      await whitelistEmailViaAPI(pageA, bob.email);
-      await registerUser(pageB, bob.email, bob.username, bob.password);
+      await registerUser(pageB, bob);
 
       await selectChannel(pageA, "duo-react");
       await selectChannel(pageB, "duo-react");

@@ -1,5 +1,3 @@
-// Message-related types: messages, attachments, reactions, DMs, pagination
-
 export interface Attachment {
   id: string;
   filename: string;
@@ -15,11 +13,6 @@ export interface LinkPreview {
   domain?: string;
 }
 
-export interface MessageToolUse {
-  name: string;
-  input: Record<string, unknown>;
-}
-
 export interface Message {
   id: string;
   channelId: string;
@@ -28,9 +21,6 @@ export interface Message {
   createdAt: string;
   editedAt?: string;
   attachments?: Attachment[];
-  metadata?: {
-    toolUses?: MessageToolUse[];
-  };
 }
 
 export interface Reaction {
@@ -41,6 +31,13 @@ export interface Reaction {
   createdAt: string;
 }
 
+export interface DMChannel {
+  id: string;
+  otherUser: { id: string; username: string; image: string | null };
+  createdAt: string;
+}
+
+/** `ciphertext` is base64 of a 12-byte AES-GCM IV plus the sealed text (DMs from before E2EE hold base64 plaintext). */
 export interface DMMessage {
   id: string;
   dmChannelId: string;

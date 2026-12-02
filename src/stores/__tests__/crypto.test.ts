@@ -18,18 +18,21 @@ vi.mock("../../lib/api/index.js", () => ({
   setPublicKey: vi.fn(),
   getPublicKey: vi.fn(),
   getMyServerKey: vi.fn(),
-  storeServerKey: vi.fn(),
   shareServerKeyWith: vi.fn(),
   getStoredToken: vi.fn(() => null),
-  setStoredToken: vi.fn(),
 }));
 
 vi.mock("../../lib/ws.js", () => ({
   gateway: { send: vi.fn(), on: vi.fn(() => () => {}), connect: vi.fn() },
 }));
 
+const { chatState } = vi.hoisted(() => ({ chatState: { servers: [] as { id: string }[] } }));
+vi.mock("../auth.js", () => ({
+  useAuthStore: { getState: () => ({ user: { id: "me" } }) },
+}));
+
 vi.mock("../chat/store.js", () => ({
-  useChatStore: { getState: () => ({ servers: [] }) },
+  useChatStore: { getState: () => chatState },
 }));
 
 import { useCryptoStore } from "@/stores/crypto.js";
@@ -44,19 +47,18 @@ const mockedGateway = vi.mocked(gateway);
 describe("useCryptoStore", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    chatState.servers = [];
     useCryptoStore.setState({
       keyPair: null,
-      publicKeyBase64: null,
       serverKeys: {},
       dmKeys: {},
       initialized: false,
     });
   });
 
-  it("initial state has null keyPair, null publicKeyBase64, empty serverKeys", () => {
+  it("initial state has no keys", () => {
     const state = useCryptoStore.getState();
     expect(state.keyPair).toBeNull();
-    expect(state.publicKeyBase64).toBeNull();
     expect(state.serverKeys).toEqual({});
     expect(state.dmKeys).toEqual({});
     expect(state.initialized).toBe(false);
@@ -67,13 +69,11 @@ describe("useCryptoStore", () => {
     expect(key).toBeNull();
   });
 
-  it("setServerKey stores key", () => {
-    const mockKey = {} as CryptoKey;
+  it("getServerKey returns a known key", () => {
+    const key = {} as CryptoKey;
+    useCryptoStore.setState({ serverKeys: { "server-1": key } });
 
-    useCryptoStore.getState().setServerKey("server-1", mockKey);
-
-    const state = useCryptoStore.getState();
-    expect(state.serverKeys["server-1"]).toBe(mockKey);
+    expect(useCryptoStore.getState().getServerKey("server-1")).toBe(key);
   });
 
   it("requestServerKey sends WS message", () => {
@@ -99,7 +99,6 @@ describe("useCryptoStore", () => {
     expect(mockedCrypto.loadKeyPair).toHaveBeenCalled();
     expect(mockedCrypto.generateKeyPair).not.toHaveBeenCalled();
     expect(useCryptoStore.getState().keyPair).toBe(mockKeyPair);
-    expect(useCryptoStore.getState().publicKeyBase64).toBe("base64pubkey");
     expect(useCryptoStore.getState().initialized).toBe(true);
   });
 
@@ -135,31 +134,55 @@ describe("useCryptoStore", () => {
     expect(mockedApi.setPublicKey).toHaveBeenCalledWith("base64pubkey");
   });
 
-  it("encryptMessage calls crypto.encrypt", async () => {
-    const mockKey = {} as CryptoKey;
-    mockedCrypto.encrypt.mockResolvedValue("encrypted-text");
+  it("initialize unwraps stored server keys and requests missing ones", async () => {
+    const keyPair = { publicKey: {} as CryptoKey, privateKey: {} as CryptoKey };
+    const senderPub = {} as CryptoKey;
+    const groupKey = {} as CryptoKey;
+    chatState.servers = [{ id: "with-key" }, { id: "without-key" }];
+    mockedCrypto.loadKeyPair.mockResolvedValue(keyPair);
+    mockedCrypto.exportPublicKey.mockResolvedValue("base64pubkey");
+    mockedApi.getMyServerKey.mockImplementation(async (serverId) =>
+      serverId === "with-key" ? { encryptedKey: "wrapped", senderId: "sender" } : null);
+    mockedApi.getPublicKey.mockResolvedValue({ publicKey: "sender-pub-b64" });
+    mockedCrypto.importPublicKey.mockResolvedValue(senderPub);
+    mockedCrypto.unwrapGroupKey.mockResolvedValue(groupKey);
 
-    const result = await useCryptoStore
-      .getState()
-      .encryptMessage("hello", mockKey);
+    await useCryptoStore.getState().initialize();
 
-    expect(mockedCrypto.encrypt).toHaveBeenCalledWith("hello", mockKey);
-    expect(result).toBe("encrypted-text");
+    expect(mockedCrypto.unwrapGroupKey).toHaveBeenCalledWith("wrapped", senderPub, keyPair.privateKey);
+    expect(useCryptoStore.getState().serverKeys).toEqual({ "with-key": groupKey });
+    expect(mockedGateway.send).toHaveBeenCalledWith({ type: "request_server_key", serverId: "without-key" });
   });
 
-  it("decryptMessage calls crypto.decryptMessage", async () => {
-    const mockKey = {} as CryptoKey;
-    mockedCrypto.decryptMessage.mockResolvedValue("decrypted-text");
+  it("handleKeyRequested shares a wrapped copy over WS and REST, naming us as sender", async () => {
+    const keyPair = { publicKey: {} as CryptoKey, privateKey: {} as CryptoKey };
+    const groupKey = {} as CryptoKey;
+    const requesterPub = {} as CryptoKey;
+    useCryptoStore.setState({ keyPair, serverKeys: { "server-1": groupKey } });
+    mockedApi.getPublicKey.mockResolvedValue({ publicKey: "requester-pub-b64" });
+    mockedApi.shareServerKeyWith.mockResolvedValue(undefined);
+    mockedCrypto.importPublicKey.mockResolvedValue(requesterPub);
+    mockedCrypto.wrapGroupKey.mockResolvedValue("wrapped-for-requester");
 
-    const result = await useCryptoStore
-      .getState()
-      .decryptMessage("ciphertext", mockKey);
+    await useCryptoStore.getState().handleKeyRequested("server-1", "requester");
 
-    expect(mockedCrypto.decryptMessage).toHaveBeenCalledWith(
-      "ciphertext",
-      mockKey,
-    );
-    expect(result).toBe("decrypted-text");
+    expect(mockedCrypto.wrapGroupKey).toHaveBeenCalledWith(groupKey, requesterPub, keyPair.privateKey);
+    expect(mockedGateway.send).toHaveBeenCalledWith({
+      type: "share_server_key",
+      serverId: "server-1",
+      userId: "requester",
+      encryptedKey: "wrapped-for-requester",
+    });
+    expect(mockedApi.shareServerKeyWith).toHaveBeenCalledWith("server-1", "requester", "wrapped-for-requester", "me");
+  });
+
+  it("handleKeyRequested does nothing without our own copy of the key", async () => {
+    useCryptoStore.setState({ keyPair: { publicKey: {} as CryptoKey, privateKey: {} as CryptoKey } });
+
+    await useCryptoStore.getState().handleKeyRequested("server-1", "requester");
+
+    expect(mockedApi.getPublicKey).not.toHaveBeenCalled();
+    expect(mockedGateway.send).not.toHaveBeenCalled();
   });
 
   it("handleKeyShared unwraps key and stores it", async () => {

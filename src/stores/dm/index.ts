@@ -1,2 +1,3 @@
 export { useDMStore } from "./store.js";
-export type { DMChannel, DMState } from "./store.js";
+// Importing events wires the store to the gateway.
+import "./events.js";

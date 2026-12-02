@@ -1,26 +1,31 @@
 import { create } from "zustand";
-import type { PresenceStatus } from "@/types/shared.js";
+import type { Message, Reaction } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
 import { gateway } from "@/lib/ws.js";
-import type { ChatState } from "./types.js";
-import { setupChatEvents } from "./events.js";
-import {
-  cacheMessageContent,
-  createSelectServerAction,
-  createSelectChannelAction,
-  createSearchMessagesAction,
-  createSearchUserActivityAction,
-} from "./helpers.js";
+import { dbg } from "@/lib/debug.js";
+import { isGameChannel } from "@/lib/gameChannels.js";
+import { useAuthStore } from "@/stores/auth.js";
+import type { ChatState, ReactionsByMessage } from "./types.js";
+import { channelSnapshots, serverSnapshots, snapshotChannel, snapshotServer } from "./snapshots.js";
 
-// Helpers are exported from index.ts — no re-export needed here
+const CLEARED_SEARCH = { searchQuery: "", searchFilters: {}, searchResults: null } satisfies Partial<ChatState>;
 
-// Lazy ref to auth store to avoid circular imports
-let authStoreRef: typeof import("@/stores/auth.js").useAuthStore | null = null;
-import("@/stores/auth.js").then((m) => { authStoreRef = m.useAuthStore; });
+function groupReactions(rows: Reaction[]): ReactionsByMessage {
+  const grouped: ReactionsByMessage = {};
+  for (const { messageId, emoji, userId } of rows) {
+    const groups = (grouped[messageId] ??= []);
+    const group = groups.find((g) => g.emoji === emoji);
+    if (group) group.userIds.push(userId);
+    else groups.push({ emoji, userIds: [userId] });
+  }
+  return grouped;
+}
 
-// Lazy ref to DM store to avoid circular imports
-let dmStoreRef: typeof import("@/stores/dm/store.js").useDMStore | null = null;
-import("@/stores/dm/store.js").then((m) => { dmStoreRef = m.useDMStore; });
+/** Newest first, without duplicates. */
+function mergeSearchResults(a: Message[], b: Message[]): Message[] {
+  const byId = new Map([...a, ...b].map((m) => [m.id, m]));
+  return [...byId.values()].sort((x, y) => y.createdAt.localeCompare(x.createdAt));
+}
 
 export const useChatStore = create<ChatState>((set, get) => ({
   servers: [],
@@ -37,12 +42,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
   messageCursor: null,
   loadingMessages: false,
   reactions: {},
-  searchQuery: "",
-  searchFilters: {},
-  searchResults: null,
+  ...CLEARED_SEARCH,
   pendingAttachments: [],
   uploadProgress: {},
-  decryptedCache: {},
   unreadChannels: new Set(),
   mentionCounts: {},
   typingUsers: {},
@@ -50,121 +52,205 @@ export const useChatStore = create<ChatState>((set, get) => ({
   roomKnocks: [],
   roomInvites: [],
 
-  dismissKnock: (timestamp) => {
-    set((s) => ({
-      roomKnocks: s.roomKnocks.filter((k) => k.timestamp !== timestamp),
-    }));
-  },
-
-  dismissRoomInvite: (timestamp) => {
-    set((s) => ({
-      roomInvites: s.roomInvites.filter((i) => i.timestamp !== timestamp),
-    }));
-  },
-
   loadServers: async () => {
     try {
-      const servers = await api.getServers();
-      set({ servers });
-    } catch {
-      // Failed to load servers
+      set({ servers: await api.getServers() });
+    } catch (e) {
+      dbg("chat", "Failed to load servers", e);
     }
   },
 
-  selectServer: createSelectServerAction(set, get, () => dmStoreRef),
+  selectServer: async (serverId) => {
+    const current = get();
+    if (current.activeServerId === serverId) return;
+    if (current.activeChannelId) snapshotChannel(current.activeChannelId, current);
 
-  selectChannel: createSelectChannelAction(set, get),
-
-  loadMoreMessages: async () => {
-    const { activeChannelId, messageCursor, hasMoreMessages, loadingMessages } = get();
-    if (!activeChannelId || !hasMoreMessages || loadingMessages) return;
-
-    set({ loadingMessages: true });
-    try {
-      const result = await api.getMessages(activeChannelId, messageCursor ?? undefined);
-      set((state) => ({
-        messages: [...result.items, ...state.messages],
-        hasMoreMessages: result.hasMore,
-        messageCursor: result.cursor,
+    const cached = serverSnapshots.get(serverId);
+    const cachedChannel = cached?.activeChannelId ? channelSnapshots.get(cached.activeChannelId) : undefined;
+    set({
+      activeServerId: serverId,
+      ...CLEARED_SEARCH,
+      ...(cached && { channels: cached.channels, members: cached.members, activeChannelId: cached.activeChannelId }),
+      ...(cachedChannel && {
+        messages: cachedChannel.messages,
+        reactions: cachedChannel.reactions,
+        hasMoreMessages: cachedChannel.hasMore,
+        messageCursor: cachedChannel.cursor,
         loadingMessages: false,
-      }));
-      cacheMessageContent(result.items, set);
-    } catch {
+      }),
+    });
+    if (cached?.activeChannelId) gateway.send({ type: "join_channel", channelId: cached.activeChannelId });
+
+    const [channels, members, customEmojis] = await Promise.all([
+      api.getChannels(serverId),
+      api.getServerMembers(serverId),
+      api.getCustomEmojis(serverId).catch(() => []),
+    ]);
+    if (get().activeServerId !== serverId) return;
+    set({ channels, members, customEmojis });
+
+    // Subscribe to every text channel, not just the open one, so unread badges stay live.
+    for (const channel of channels) {
+      if (channel.type === "text") gateway.send({ type: "join_channel", channelId: channel.id });
+    }
+    if (!cached?.activeChannelId) {
+      const firstText = channels.find((c) => c.type === "text");
+      if (firstText) get().selectChannel(firstText.id);
+    }
+  },
+
+  selectChannel: async (channelId) => {
+    const current = get();
+    if (current.activeChannelId === channelId) return;
+    if (current.activeChannelId && !isGameChannel(current.activeChannelId)) {
+      snapshotChannel(current.activeChannelId, current);
+    }
+
+    if (isGameChannel(channelId)) {
+      set({
+        activeChannelId: channelId,
+        activeGameId: channelId,
+        messages: [],
+        reactions: {},
+        hasMoreMessages: false,
+        messageCursor: null,
+        loadingMessages: false,
+        ...CLEARED_SEARCH,
+      });
+      return;
+    }
+
+    get().markChannelRead(channelId);
+    const cached = channelSnapshots.get(channelId);
+    set({
+      activeChannelId: channelId,
+      activeGameId: null,
+      messages: cached?.messages ?? [],
+      reactions: cached?.reactions ?? {},
+      hasMoreMessages: cached?.hasMore ?? false,
+      messageCursor: cached?.cursor ?? null,
+      loadingMessages: false,
+      ...CLEARED_SEARCH,
+    });
+    gateway.send({ type: "join_channel", channelId });
+
+    if (get().channels.find((c) => c.id === channelId)?.type !== "text") return;
+    try {
+      const page = await api.getMessages(channelId);
+      if (get().activeChannelId !== channelId) return;
+      set({ messages: page.items, hasMoreMessages: page.hasMore, messageCursor: page.cursor, loadingMessages: false });
+      snapshotChannel(channelId, get());
+      if (page.items.length === 0) return;
+
+      const reactions = groupReactions(await api.getReactions(page.items.map((m) => m.id)));
+      if (get().activeChannelId !== channelId) return;
+      set({ reactions });
+      snapshotChannel(channelId, get());
+    } catch (e) {
+      dbg("chat", `Failed to load channel ${channelId}`, e);
       set({ loadingMessages: false });
     }
   },
 
-  sendMessage: async (content) => {
-    const { activeChannelId, pendingAttachments } = get();
-    if (!activeChannelId || (!content.trim() && pendingAttachments.length === 0)) return;
-
-    const attachmentIds = pendingAttachments.map((a) => a.id);
-    gateway.send({
-      type: "send_message",
-      channelId: activeChannelId,
-      content: content || " ",
-      ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
+  leaveServerView: () => {
+    const state = get();
+    if (!state.activeServerId && !state.activeChannelId) return;
+    if (state.activeChannelId) snapshotChannel(state.activeChannelId, state);
+    if (state.activeServerId) snapshotServer(state.activeServerId, state);
+    set({
+      activeServerId: null,
+      activeChannelId: null,
+      activeGameId: null,
+      channels: [],
+      messages: [],
+      reactions: {},
+      ...CLEARED_SEARCH,
     });
-    if (pendingAttachments.length > 0) {
-      set({ pendingAttachments: [], uploadProgress: {} });
+  },
+
+  loadMoreMessages: async () => {
+    const { activeChannelId: channelId, messageCursor, hasMoreMessages, loadingMessages } = get();
+    if (!channelId || !hasMoreMessages || loadingMessages) return;
+
+    set({ loadingMessages: true });
+    try {
+      const page = await api.getMessages(channelId, messageCursor ?? undefined);
+      if (get().activeChannelId !== channelId) return;
+      set((s) => ({
+        messages: [...page.items, ...s.messages],
+        hasMoreMessages: page.hasMore,
+        messageCursor: page.cursor,
+        loadingMessages: false,
+      }));
+    } catch (e) {
+      dbg("chat", "Failed to load older messages", e);
+      set({ loadingMessages: false });
     }
   },
 
-  editMessage: async (messageId, newContent) => {
-    if (!newContent.trim()) return;
+  sendMessage: (content) => {
+    const { activeChannelId, pendingAttachments } = get();
+    if (!activeChannelId || (!content.trim() && pendingAttachments.length === 0)) return;
+
     gateway.send({
-      type: "edit_message",
-      messageId,
-      content: newContent,
+      type: "send_message",
+      channelId: activeChannelId,
+      // The server rejects empty content, so attachment-only messages carry a single space.
+      content: content || " ",
+      ...(pendingAttachments.length > 0 && { attachmentIds: pendingAttachments.map((a) => a.id) }),
     });
+    if (pendingAttachments.length > 0) set({ pendingAttachments: [], uploadProgress: {} });
+  },
+
+  editMessage: (messageId, newContent) => {
+    if (!newContent.trim()) return;
+    gateway.send({ type: "edit_message", messageId, content: newContent });
   },
 
   deleteMessage: (messageId) => {
     gateway.send({ type: "delete_message", messageId });
   },
 
-  updateServer: async (serverId, name) => {
-    const updated = await api.updateServer(serverId, { name });
-    set((state) => ({
-      servers: state.servers.map((s) =>
-        s.id === serverId ? { ...s, name: updated.name } : s
-      ),
-    }));
-  },
-
-  leaveServer: async (serverId) => {
-    await api.leaveServer(serverId);
-    set((state) => ({
-      servers: state.servers.filter((s) => s.id !== serverId),
-      ...(state.activeServerId === serverId
-        ? { activeServerId: null, activeChannelId: null, activeGameId: null, channels: [], messages: [], members: [] }
-        : {}),
-    }));
-  },
-
   uploadFile: async (file) => {
-    const filename = file.name;
-    set((s) => ({ uploadProgress: { ...s.uploadProgress, [filename]: 0 } }));
+    const name = file.name;
+    const setProgress = (pct: number) => set((s) => ({ uploadProgress: { ...s.uploadProgress, [name]: pct } }));
+    setProgress(0);
     try {
-      const attachment = await api.uploadFile(file, (pct) => {
-        set((s) => ({ uploadProgress: { ...s.uploadProgress, [filename]: pct } }));
-      });
+      const attachment = await api.uploadFile(file, setProgress);
       set((s) => ({
         pendingAttachments: [...s.pendingAttachments, attachment],
-        uploadProgress: { ...s.uploadProgress, [filename]: 100 },
+        uploadProgress: { ...s.uploadProgress, [name]: 100 },
       }));
-    } catch {
+    } catch (e) {
+      dbg("chat", `Upload of ${name} failed`, e);
       set((s) => {
-        const progress = { ...s.uploadProgress };
-        delete progress[filename];
-        return { uploadProgress: progress };
+        const { [name]: _, ...rest } = s.uploadProgress;
+        return { uploadProgress: rest };
       });
     }
   },
 
   removePendingAttachment: (id) => {
+    set((s) => ({ pendingAttachments: s.pendingAttachments.filter((a) => a.id !== id) }));
+  },
+
+  updateServer: async (serverId, name) => {
+    const updated = await api.updateServer(serverId, { name });
+    set((s) => ({ servers: s.servers.map((sv) => (sv.id === serverId ? { ...sv, name: updated.name } : sv)) }));
+  },
+
+  leaveServer: async (serverId) => {
+    await api.leaveServer(serverId);
     set((s) => ({
-      pendingAttachments: s.pendingAttachments.filter((a) => a.id !== id),
+      servers: s.servers.filter((sv) => sv.id !== serverId),
+      ...(s.activeServerId === serverId && {
+        activeServerId: null,
+        activeChannelId: null,
+        activeGameId: null,
+        channels: [],
+        messages: [],
+        members: [],
+      }),
     }));
   },
 
@@ -176,41 +262,80 @@ export const useChatStore = create<ChatState>((set, get) => ({
     gateway.send({ type: "remove_reaction", messageId, emoji });
   },
 
-  searchMessages: createSearchMessagesAction(set, get),
+  searchMessages: async (query, filters = {}) => {
+    const { activeServerId } = get();
+    if (!activeServerId) return;
+    const hasFilters = !!(filters.fromUserId || filters.inChannelId || filters.has || filters.mentionsUserId
+      || filters.before || filters.on || filters.after);
+    if (!query.trim() && !hasFilters) return;
 
-  searchUserActivity: createSearchUserActivityAction(set, get),
-
-  clearSearch: () => {
-    set({ searchQuery: "", searchFilters: {}, searchResults: null });
+    set({ searchQuery: query, searchFilters: filters });
+    try {
+      const result = await api.searchServerMessages(activeServerId, {
+        q: query.trim() || undefined,
+        senderId: filters.fromUserId,
+        channelId: filters.inChannelId,
+        has: filters.has,
+        mentionsUsername: filters.mentionsUsername,
+        before: filters.before,
+        on: filters.on,
+        after: filters.after,
+      });
+      set({ searchResults: result.items });
+    } catch (e) {
+      dbg("chat", "Search failed", e);
+      set({ searchResults: [] });
+    }
   },
+
+  searchUserActivity: async (userId, username) => {
+    const { activeServerId } = get();
+    if (!activeServerId) return;
+
+    set({ searchQuery: "", searchFilters: { fromUserId: userId, fromUsername: username } });
+    try {
+      // Full-text search indexes "@name" as "name", so the text query also finds mentions.
+      const [sent, mentioning] = await Promise.all([
+        api.searchServerMessages(activeServerId, { senderId: userId }),
+        api.searchServerMessages(activeServerId, { q: username }),
+      ]);
+      set({ searchResults: mergeSearchResults(sent.items, mentioning.items) });
+    } catch (e) {
+      dbg("chat", "User activity search failed", e);
+      set({ searchResults: [] });
+    }
+  },
+
+  clearSearch: () => set(CLEARED_SEARCH),
 
   setMyStatus: (status) => {
     gateway.send({ type: "update_status", status });
-    // Update auth store's user.status so self avatar always shows correct status regardless
-    // of WebSocket event ordering (server broadcasts "offline" for invisible to all incl. self).
-    const authState = authStoreRef?.getState();
-    if (authState?.user) {
-      authStoreRef!.setState({ user: { ...authState.user, status } });
-    }
+    // Our own presence echo can't be trusted: the server broadcasts "offline" for
+    // invisible users to everyone, including us. Keep the auth user as the truth.
+    const { user } = useAuthStore.getState();
+    if (user) useAuthStore.setState({ user: { ...user, status } });
   },
 
   fetchCustomEmojis: async (serverId) => {
     const emojis = await api.getCustomEmojis(serverId);
-    if (get().activeServerId === serverId) {
-      set({ customEmojis: emojis });
-    }
+    if (get().activeServerId === serverId) set({ customEmojis: emojis });
   },
 
   markChannelRead: (channelId) => {
     set((s) => {
-      const newUnread = new Set(s.unreadChannels);
-      newUnread.delete(channelId);
-      const newMentions = { ...s.mentionCounts };
-      delete newMentions[channelId];
-      return { unreadChannels: newUnread, mentionCounts: newMentions };
+      if (!s.unreadChannels.has(channelId) && !(channelId in s.mentionCounts)) return s;
+      const unreadChannels = new Set(s.unreadChannels);
+      unreadChannels.delete(channelId);
+      const { [channelId]: _, ...mentionCounts } = s.mentionCounts;
+      return { unreadChannels, mentionCounts };
     });
   },
-}));
 
-// Register gateway event handlers
-setupChatEvents(useChatStore);
+  dismissKnock: (timestamp) => {
+    set((s) => ({ roomKnocks: s.roomKnocks.filter((k) => k.timestamp !== timestamp) }));
+  },
+
+  dismissRoomInvite: (timestamp) => {
+    set((s) => ({ roomInvites: s.roomInvites.filter((i) => i.timestamp !== timestamp) }));
+  },
+}));

@@ -1,18 +1,12 @@
 import { test, expect } from "@playwright/test";
-import { uniqueUser, registerUser, openSettings, closeSettings } from "./helpers";
+import { uniqueUser, registerUser, openSettings, type TestUser } from "./helpers";
 
 test.describe("User Profile", () => {
-  let email: string;
-  let username: string;
-  let password: string;
+  let user: TestUser;
 
   test.beforeEach(async ({ page }) => {
-    const user = uniqueUser("prof");
-    email = user.email;
-    username = user.username;
-    password = user.password;
-    await registerUser(page, email, username, password);
-    // Server "flux" is auto-created on first user registration; no manual creation needed
+    user = uniqueUser("prof");
+    await registerUser(page, user);
   });
 
   test("settings modal opens and shows Profile tab by default", async ({ page }) => {
@@ -31,7 +25,7 @@ test.describe("User Profile", () => {
     await openSettings(page);
 
     // The username should be shown in the Username card
-    await expect(page.locator(`.settings-row-label:has-text("${username}")`).first()).toBeVisible({ timeout: 5000 });
+    await expect(page.locator(`.settings-row-label:has-text("${user.username}")`).first()).toBeVisible({ timeout: 5000 });
   });
 
   test("edit username via settings", async ({ page }) => {
@@ -59,7 +53,7 @@ test.describe("User Profile", () => {
     await openSettings(page);
 
     // Email should be displayed
-    await expect(page.locator(`.settings-row-label:has-text("${email}")`).first()).toBeVisible({ timeout: 5000 });
+    await expect(page.locator(`.settings-row-label:has-text("${user.email}")`).first()).toBeVisible({ timeout: 5000 });
 
     // There should be no Edit button for email
     const emailCard = page.locator('.settings-card:has-text("Email")');

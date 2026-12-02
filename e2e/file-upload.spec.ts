@@ -1,17 +1,12 @@
 import { test, expect } from "@playwright/test";
-import {
-  uniqueUser,
-  registerUser,
-  createChannel,
-  selectChannel,
-} from "./helpers";
+import { uniqueUser, registerUser, createChannel, selectChannel } from "./helpers";
 
 test.describe("File Upload", () => {
   test.describe.configure({ mode: "serial" });
 
   test("attachment button is visible in message input area", async ({ page }) => {
     const user = uniqueUser("upload");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
     await selectChannel(page, "general");
 
     // Look for paperclip / attachment button
@@ -21,7 +16,7 @@ test.describe("File Upload", () => {
 
   test("file input element exists in the DOM", async ({ page }) => {
     const user = uniqueUser("uploadinput");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
     await selectChannel(page, "general");
 
     // A hidden file input should exist
@@ -31,7 +26,7 @@ test.describe("File Upload", () => {
 
   test("selecting a file shows pending attachment preview", async ({ page }) => {
     const user = uniqueUser("uploadpreview");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     await createChannel(page, "upload-test", "text");
     await selectChannel(page, "upload-test");
@@ -52,7 +47,7 @@ test.describe("File Upload", () => {
 
   test("can remove a pending attachment", async ({ page }) => {
     const user = uniqueUser("uploadremove");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     await createChannel(page, "upload-remove", "text");
     await selectChannel(page, "upload-remove");

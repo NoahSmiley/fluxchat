@@ -239,6 +239,8 @@
   opacity: 1;
 }
 
+.reaction-picker-anchor { position: relative; }
+
 .reaction-add-btn {
   width: 26px;
   height: 26px;

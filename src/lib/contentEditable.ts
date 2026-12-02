@@ -1,75 +1,104 @@
-/** Count chars to range.startContainer/startOffset, treating each twemoji <img> as 1 char. */
+import twemoji from "twemoji";
+import { TWEMOJI_OPTIONS } from "./emoji.js";
+
+// The message inputs are contentEditable divs whose emoji are twemoji <img>s.
+// These helpers treat each such <img> as the single character in its alt text.
+
+function forEachNode(root: Node, visit: (node: Node) => boolean | void) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ALL);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (visit(node) === false) return;
+  }
+}
+
+const isImage = (node: Node): node is HTMLImageElement => node instanceof HTMLImageElement;
+
+function placeCaret(setStart: (range: Range) => void) {
+  const range = document.createRange();
+  setStart(range);
+  range.collapse(true);
+  const selection = window.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+}
+
+/** Characters from the start of `root` up to `range`'s start. */
 export function getCharOffset(root: HTMLElement, range: Range): number {
   let count = 0;
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ALL);
-  let node: Node | null = walker.nextNode();
-  while (node) {
-    if (node === range.startContainer) { count += range.startOffset; break; }
-    if (node.nodeType === Node.TEXT_NODE) count += (node as Text).length;
-    else if ((node as Element).tagName === "IMG") count += 1;
-    node = walker.nextNode();
-  }
+  forEachNode(root, (node) => {
+    if (node === range.startContainer) {
+      count += range.startOffset;
+      return false;
+    }
+    if (node instanceof Text) count += node.length;
+    else if (isImage(node)) count += 1;
+  });
   return count;
 }
 
-/** Place cursor at charOffset inside root, treating each twemoji <img> as 1 char. */
 export function setCursorAtOffset(root: HTMLElement, charOffset: number): void {
   let remaining = charOffset;
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ALL);
-  let node: Node | null = walker.nextNode();
-  while (node) {
-    if (node.nodeType === Node.TEXT_NODE) {
-      const len = (node as Text).length;
-      if (remaining <= len) {
-        const r = document.createRange();
-        r.setStart(node, remaining); r.collapse(true);
-        const s = window.getSelection(); s?.removeAllRanges(); s?.addRange(r);
-        return;
+  let placed = false;
+  forEachNode(root, (node) => {
+    if (node instanceof Text) {
+      if (remaining <= node.length) {
+        placeCaret((range) => range.setStart(node, remaining));
+        placed = true;
+        return false;
       }
-      remaining -= len;
-    } else if ((node as Element).tagName === "IMG") {
+      remaining -= node.length;
+    } else if (isImage(node)) {
       if (remaining === 0) {
-        const r = document.createRange();
-        r.setStartBefore(node); r.collapse(true);
-        const s = window.getSelection(); s?.removeAllRanges(); s?.addRange(r);
-        return;
+        placeCaret((range) => range.setStartBefore(node));
+        placed = true;
+        return false;
       }
       remaining -= 1;
     }
-    node = walker.nextNode();
+  });
+  if (!placed) {
+    placeCaret((range) => {
+      range.selectNodeContents(root);
+      range.collapse(false);
+    });
   }
-  const r = document.createRange();
-  r.selectNodeContents(root); r.collapse(false);
-  const s = window.getSelection(); s?.removeAllRanges(); s?.addRange(r);
 }
 
-/** Read plain text, treating twemoji <img> alt as the original emoji char. */
+function plainText(root: Node): string {
+  let text = "";
+  forEachNode(root, (node) => {
+    if (node instanceof Text) text += node.data;
+    else if (isImage(node)) text += node.getAttribute("alt") ?? "";
+  });
+  return text;
+}
+
 export function getDivPlainText(div: HTMLElement): string {
-  let text = "";
-  const walker = document.createTreeWalker(div, NodeFilter.SHOW_ALL);
-  let node: Node | null = walker.nextNode();
-  while (node) {
-    if (node.nodeType === Node.TEXT_NODE) text += (node as Text).data;
-    else if ((node as Element).tagName === "IMG") text += (node as Element).getAttribute("alt") ?? "";
-    node = walker.nextNode();
-  }
-  return text;
+  return plainText(div);
 }
 
-/** Plain text from start-of-div to current cursor (for @mention detection). */
+/** Text between the start of `div` and the caret (for @mention detection). */
 export function getTextBeforeCursor(div: HTMLElement): string {
-  const sel = window.getSelection();
-  if (!sel || sel.rangeCount === 0) return "";
-  const range = sel.getRangeAt(0).cloneRange();
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0) return "";
+  const range = selection.getRangeAt(0).cloneRange();
   range.setStart(div, 0);
-  const frag = range.cloneContents();
-  let text = "";
-  const walker = document.createTreeWalker(frag, NodeFilter.SHOW_ALL);
-  let node: Node | null = walker.nextNode();
-  while (node) {
-    if (node.nodeType === Node.TEXT_NODE) text += (node as Text).data;
-    else if ((node as Element).tagName === "IMG") text += (node as Element).getAttribute("alt") ?? "";
-    node = walker.nextNode();
-  }
-  return text;
+  return plainText(range.cloneContents());
+}
+
+/** Re-renders typed emoji as twemoji images without moving the caret. */
+export function twemojifyKeepingCaret(div: HTMLDivElement) {
+  const selection = window.getSelection();
+  const offset = selection && selection.rangeCount > 0 && div.contains(selection.anchorNode)
+    ? getCharOffset(div, selection.getRangeAt(0))
+    : 0;
+  twemoji.parse(div, TWEMOJI_OPTIONS);
+  setCursorAtOffset(div, offset);
+}
+
+/** Replaces the content with `text`, twemojified, and puts the caret at `caret` (default: end). */
+export function setEditableText(div: HTMLDivElement, text: string, caret = text.length) {
+  div.innerText = text;
+  twemoji.parse(div, TWEMOJI_OPTIONS);
+  setCursorAtOffset(div, caret);
 }

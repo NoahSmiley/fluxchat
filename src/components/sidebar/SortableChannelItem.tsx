@@ -1,19 +1,28 @@
-import type { Channel, ChannelType } from "@/types/shared.js";
-import { useChatStore } from "@/stores/chat/index.js";
-import { useVoiceStore } from "@/stores/voice/index.js";
-import { MessageSquareText, Volume2, Settings, ChevronRight, Folder, Radio, Lock, LockOpen, Plus } from "lucide-react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { MessageSquareText, Volume2, Settings, ChevronRight, Folder } from "lucide-react";
+import type { Channel, ChannelType } from "@/types/shared.js";
 import type { TreeNode } from "@/lib/channel-tree.js";
-import { VoiceUserRow } from "@/components/voice/VoiceUserRow.js";
-import { avatarColor, ringClass, ringGradientStyle, bannerBackground } from "@/lib/avatarColor.js";
 
-export function getChannelIcon(type: ChannelType, size = 14) {
-  switch (type) {
-    case "text": return <MessageSquareText size={size} className="channel-type-icon" />;
-    case "voice": return <Volume2 size={size} className="channel-type-icon" />;
-    case "category": return <Folder size={size} className="channel-type-icon" />;
-  }
+const INDENT_PX = 12;
+
+/** Long-press to drag, so plain clicks and small pointer jitter still select channels. */
+export const DRAG_ACTIVATION = { delay: 500, tolerance: 5 };
+
+export function ChannelIcon({ type, size = 14 }: { type: ChannelType; size?: number }) {
+  const Icon = type === "text" ? MessageSquareText : type === "voice" ? Volume2 : Folder;
+  return <Icon size={size} className="channel-type-icon" />;
+}
+
+/** dnd-kit wiring for a sortable row; only admins get the drag listeners. */
+export function useSortableRow(id: string, canDrag: boolean, isDragging: boolean, extraStyle?: React.CSSProperties) {
+  const { attributes, listeners, setNodeRef, transform, transition } = useSortable({ id });
+  return {
+    ref: setNodeRef,
+    style: { transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.4 : 1, ...extraStyle },
+    ...attributes,
+    ...(canDrag ? listeners : {}),
+  };
 }
 
 export function SortableChannelItem({
@@ -21,90 +30,65 @@ export function SortableChannelItem({
   isActive,
   isUnread,
   mentionCount,
+  isMuted,
   isCollapsed,
+  isOwnerOrAdmin,
+  isDragging,
+  isDropTarget,
   onToggleCollapse,
   onSelect,
   onSettings,
   onContextMenu,
-  onCreateChild,
-  isOwnerOrAdmin,
-  voiceProps,
-  isDragging,
-  isDropTarget,
-  isMuted,
 }: {
   node: TreeNode;
   isActive: boolean;
   isUnread: boolean;
   mentionCount: number;
+  isMuted: boolean;
   isCollapsed: boolean;
+  isOwnerOrAdmin: boolean;
+  isDragging: boolean;
+  isDropTarget: boolean;
   onToggleCollapse: () => void;
   onSelect: () => void;
   onSettings: () => void;
-  onContextMenu: (e: React.MouseEvent, ch: Channel) => void;
-  onCreateChild?: () => void;
-  isOwnerOrAdmin: boolean;
-  isMuted?: boolean;
-  voiceProps?: {
-    participants: { userId: string; username: string }[];
-    isConnected: boolean;
-    hasScreenShare: boolean;
-    screenSharerIds: Set<string>;
-    members: ReturnType<typeof useChatStore.getState>["members"];
-    voiceParticipants: ReturnType<typeof useVoiceStore.getState>["participants"];
-  };
-  isDragging?: boolean;
-  isDropTarget?: boolean;
+  onContextMenu: (e: React.MouseEvent, channel: Channel) => void;
 }) {
-  const { channel, depth, pinned } = node;
-  const isPinned = pinned ?? false;
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    transform,
-    transition,
-  } = useSortable({ id: channel.id });
-
-  const style = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    paddingLeft: depth * 12,
-    opacity: isDragging ? 0.4 : 1,
-    "--ch-indent": `${depth * 12}px`,
-  } as React.CSSProperties;
+  const { channel, depth, pinned = false } = node;
+  const row = useSortableRow(channel.id, isOwnerOrAdmin && !pinned, isDragging, {
+    paddingLeft: depth * INDENT_PX,
+    "--ch-indent": `${depth * INDENT_PX}px`,
+  });
+  const openContextMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onContextMenu(e, channel);
+  };
 
   if (channel.type === "category") {
+    const headerClass = [
+      "channel-category-header",
+      depth === 0 && "channel-category-root",
+      isDropTarget && "channel-category-drop-target",
+      isMuted && "channel-muted",
+    ].filter(Boolean).join(" ");
     return (
-      <div ref={setNodeRef} style={style} {...attributes} {...(isOwnerOrAdmin && !isPinned ? listeners : {})}>
-        <div className={`channel-category-header ${depth === 0 ? "channel-category-root" : ""} ${isDropTarget ? "channel-category-drop-target" : ""}${isMuted ? " channel-muted" : ""}`}>
+      <div {...row}>
+        <div className={headerClass}>
           <button
             className="channel-category-toggle"
-            onClick={isPinned ? undefined : onToggleCollapse}
-            onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onContextMenu(e, channel); }}
-            style={isPinned ? { cursor: "default" } : undefined}
+            onClick={pinned ? undefined : onToggleCollapse}
+            onContextMenu={openContextMenu}
+            style={pinned ? { cursor: "default" } : undefined}
           >
             <ChevronRight
               size={12}
-              className={`channel-chevron ${isPinned ? "channel-chevron-hidden" : isCollapsed ? "" : "channel-chevron-open"}`}
+              className={`channel-chevron ${pinned ? "channel-chevron-hidden" : isCollapsed ? "" : "channel-chevron-open"}`}
             />
             <span className="channel-category-name">{channel.name}</span>
           </button>
-          {isOwnerOrAdmin && !isPinned && onCreateChild && (
-            <button
-              className="channel-settings-btn"
-              onClick={onCreateChild}
-              title="Create Channel"
-            >
-              <Plus size={13} />
-            </button>
-          )}
-          {isOwnerOrAdmin && !isPinned && (
-            <button
-              className="channel-settings-btn"
-              onClick={onSettings}
-              title="Category Settings"
-            >
+          {isOwnerOrAdmin && !pinned && (
+            <button className="channel-settings-btn" onClick={onSettings} title="Category Settings">
               <Settings size={13} />
             </button>
           )}
@@ -113,55 +97,30 @@ export function SortableChannelItem({
     );
   }
 
+  const wrapperClass = [
+    "channel-item-wrapper",
+    isUnread && "channel-item-has-unread",
+    mentionCount > 0 && "channel-item-has-mention",
+    isMuted && "channel-muted",
+  ].filter(Boolean).join(" ");
   return (
-    <div ref={setNodeRef} style={style} {...attributes} {...(isOwnerOrAdmin ? listeners : {})} className={isActive ? "channel-sortable-active" : undefined}>
-      <div className={`channel-item-wrapper${isUnread ? " channel-item-has-unread" : ""}${mentionCount > 0 ? " channel-item-has-mention" : ""}${isMuted ? " channel-muted" : ""}`}>
+    <div {...row} className={isActive ? "channel-sortable-active" : undefined}>
+      <div className={wrapperClass}>
         <button
-          className={`channel-item ${isActive ? "active" : ""} ${isUnread ? "unread" : ""} ${voiceProps?.isConnected ? "voice-connected" : ""}`}
+          className={`channel-item ${isActive ? "active" : ""} ${isUnread ? "unread" : ""}`}
           onClick={onSelect}
-          onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onContextMenu(e, channel); }}
+          onContextMenu={openContextMenu}
         >
-          {getChannelIcon(channel.type)}
+          <ChannelIcon type={channel.type} />
           <span className="channel-item-name">{channel.name}</span>
-          {voiceProps?.hasScreenShare && (
-            <span className="channel-live-badge"><Radio size={10} /> LIVE</span>
-          )}
         </button>
         {isOwnerOrAdmin && (
-          <button
-            className="channel-settings-btn"
-            onClick={onSettings}
-            title="Channel Settings"
-          >
+          <button className="channel-settings-btn" onClick={onSettings} title="Channel Settings">
             <Settings size={13} />
           </button>
         )}
         {mentionCount > 0 && <span className="channel-mention-badge">{mentionCount}</span>}
       </div>
-      {channel.type === "voice" && voiceProps && voiceProps.participants.length > 0 && (
-        <div className="voice-channel-users">
-          {voiceProps.participants.map((p) => {
-            const member = voiceProps.members.find((m) => m.userId === p.userId);
-            const voiceUser = voiceProps.isConnected ? voiceProps.voiceParticipants.find((v) => v.userId === p.userId) : null;
-            const banner = bannerBackground(member?.bannerCss, member?.bannerPatternSeed);
-            return (
-              <VoiceUserRow
-                key={p.userId}
-                userId={p.userId}
-                username={p.username}
-                image={member?.image}
-                member={member}
-                banner={banner}
-                ringStyle={{ ...ringGradientStyle(member?.ringPatternSeed, member?.ringStyle) } as React.CSSProperties}
-                ringClassName={ringClass(member?.ringStyle, member?.ringSpin, member?.role, false, member?.ringPatternSeed)}
-                isMuted={voiceUser?.isMuted}
-                isDeafened={voiceUser?.isDeafened}
-                isStreaming={voiceProps.screenSharerIds.has(p.userId)}
-              />
-            );
-          })}
-        </div>
-      )}
     </div>
   );
 }

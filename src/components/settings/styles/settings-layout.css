@@ -151,6 +151,14 @@
 .settings-card-desc:last-child {
   margin-bottom: 0;
 }
+.settings-card-empty { opacity: 0.5; }
+.settings-card-intro { margin-bottom: 12px; }
+.settings-loading { color: var(--text-muted); padding: 16px; }
+
+.settings-row-form { gap: 8px; }
+.settings-row-form input { flex: 1; }
+.settings-row-error-text { color: var(--danger); }
+.krisp-logo { height: 12px; width: auto; align-self: flex-start; opacity: 0.5; margin-top: 4px; }
 
 /* ── Intro/Exit Sounds ── */
 .settings-sound-section {
@@ -354,33 +362,3 @@
   color: var(--text-muted);
 }
 
-.settings-slider-row {
-  padding: 10px 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.settings-slider-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 13px;
-  color: var(--text-primary);
-}
-
-.settings-slider-value {
-  font-size: 11px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.settings-model-info {
-  font-size: 11px;
-  color: var(--text-secondary);
-  line-height: 1.5;
-  padding: 8px 12px;
-  margin: -4px 0 4px;
-  background: var(--bg-input);
-  border-radius: 6px;
-}

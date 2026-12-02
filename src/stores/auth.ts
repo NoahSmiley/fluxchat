@@ -1,26 +1,14 @@
 import { create } from "zustand";
+import type { ProfileUpdate, SessionUser } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
-import type { RingStyle } from "@/types/shared.js";
+import { openExternal } from "@/lib/tauri.js";
 
-interface AuthUser {
-  id: string;
-  email: string;
-  username: string;
-  image?: string | null;
-  ringStyle: RingStyle;
-  ringSpin: boolean;
-  steamId?: string | null;
-  ringPatternSeed?: number | null;
-  bannerCss?: string | null;
-  bannerPatternSeed?: number | null;
-  status?: string;
-  introSoundUrl?: string | null;
-  exitSoundUrl?: string | null;
-}
+const SSO_POLL_INTERVAL_MS = 2_000;
+const SSO_TIMEOUT_MS = 10 * 60_000;
 
 interface AuthState {
-  user: AuthUser | null;
+  user: SessionUser | null;
   loading: boolean;
   error: string | null;
   ssoPolling: boolean;
@@ -29,8 +17,10 @@ interface AuthState {
   startSSO: () => Promise<void>;
   cancelSSO: () => void;
   logout: () => Promise<void>;
-  updateProfile: (data: { username?: string; image?: string | null; ringStyle?: RingStyle; ringSpin?: boolean; steamId?: string | null; introSoundAttachmentId?: string | null; exitSoundAttachmentId?: string | null; bannerCss?: string | null }) => Promise<void>;
+  updateProfile: (update: ProfileUpdate) => Promise<void>;
 }
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
@@ -41,81 +31,69 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   initialize: async () => {
     try {
-      const session = await api.getSession();
-      set({ user: session?.user ?? null, loading: false });
+      set({ user: (await api.getSession()) ?? null, loading: false });
     } catch (err) {
       dbg("auth", "initialize failed", err);
       set({ user: null, loading: false });
     }
   },
 
+  // Login happens in the system browser; we poll the server until it reports the
+  // code as redeemed (or expired), which also stores the session token.
   startSSO: async () => {
     set({ error: null, ssoPolling: true, ssoCode: null });
+    const finish = (result: Partial<AuthState>) => set({ ssoPolling: false, ssoCode: null, ...result });
+
+    let code: string;
     try {
-      const { code, loginUrl } = await api.ssoInitiate();
+      const sso = await api.ssoInitiate();
+      if (!get().ssoPolling) return;
+      code = sso.code;
       set({ ssoCode: code });
-
-      // Open browser for login
-      try {
-        const { open } = await import("@tauri-apps/plugin-shell");
-        await open(loginUrl);
-      } catch {
-        window.open(loginUrl, "_blank");
-      }
-
-      // Poll every 2 seconds, timeout after 10 minutes
-      const maxAttempts = 300;
-      for (let i = 0; i < maxAttempts; i++) {
-        if (!get().ssoPolling) return; // cancelled
-
-        await new Promise((r) => setTimeout(r, 2000));
-
-        if (!get().ssoPolling) return; // cancelled during wait
-
-        try {
-          const result = await api.ssoPoll(code);
-
-          if (result.token && result.user) {
-            // Success
-            const session = await api.getSession();
-            set({ user: session?.user ?? null, ssoPolling: false, ssoCode: null });
-            return;
-          }
-
-          if (result.status === "expired") {
-            set({ error: "Login expired. Please try again.", ssoPolling: false, ssoCode: null });
-            return;
-          }
-
-          // status === "pending" — continue polling
-        } catch {
-          // Network error — continue polling
-        }
-      }
-
-      // Timeout
-      set({ error: "Login timed out. Please try again.", ssoPolling: false, ssoCode: null });
+      await openExternal(sso.loginUrl);
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Failed to start login";
-      set({ error: message, ssoPolling: false, ssoCode: null });
+      finish({ error: err instanceof Error ? err.message : "Failed to start login" });
+      return;
     }
+
+    const deadline = Date.now() + SSO_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      await sleep(SSO_POLL_INTERVAL_MS);
+      // Cancelled, or superseded by a newer login attempt.
+      if (get().ssoCode !== code) return;
+      try {
+        const result = await api.ssoPoll(code);
+        if (result.token && result.user) {
+          finish({ user: await api.getSession() });
+          return;
+        }
+        if (result.status === "expired") {
+          finish({ error: "Login expired. Please try again." });
+          return;
+        }
+      } catch (err) {
+        dbg("auth", "SSO poll failed, retrying", err);
+      }
+    }
+    finish({ error: "Login timed out. Please try again." });
   },
 
-  cancelSSO: () => {
-    set({ ssoPolling: false, ssoCode: null, error: null });
-  },
+  cancelSSO: () => set({ ssoPolling: false, ssoCode: null, error: null }),
 
   logout: async () => {
-    try { await api.signOut(); } catch { /* ignore */ }
+    try {
+      await api.signOut();
+    } catch (err) {
+      dbg("auth", "sign-out request failed", err);
+    }
     set({ user: null });
   },
 
-  updateProfile: async (data) => {
-    const result = await api.updateUserProfile(data);
-    const current = get().user;
-    if (current) {
-      set({ user: { ...current, username: result.username, image: result.image, ringStyle: result.ringStyle, ringSpin: result.ringSpin, steamId: result.steamId, ringPatternSeed: result.ringPatternSeed ?? null, bannerCss: result.bannerCss ?? null, bannerPatternSeed: result.bannerPatternSeed ?? null, introSoundUrl: result.introSoundUrl ?? null, exitSoundUrl: result.exitSoundUrl ?? null } });
-    }
+  updateProfile: async (update) => {
+    // Presence is owned by setMyStatus; don't let the profile response roll it back.
+    const { status: _status, ...profile } = await api.updateUserProfile(update);
+    const { user } = get();
+    if (user) set({ user: { ...user, ...profile } });
   },
 }));
 

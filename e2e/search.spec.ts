@@ -13,7 +13,7 @@ test.describe("Message Search", () => {
 
   test("search bar is visible in chat header", async ({ page }) => {
     const user = uniqueUser("search");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
     await selectChannel(page, "general");
 
     await expect(page.locator(".search-bar").first()).toBeVisible({ timeout: 5000 });
@@ -21,7 +21,7 @@ test.describe("Message Search", () => {
 
   test("typing query and pressing Enter shows results", async ({ page }) => {
     const user = uniqueUser("searchq");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
     await selectChannel(page, "general");
 
     // Send a message first to search for
@@ -42,7 +42,7 @@ test.describe("Message Search", () => {
 
   test("search results contain matching messages", async ({ page }) => {
     const user = uniqueUser("searchmatch");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
 
     await createChannel(page, "search-test", "text");
     await selectChannel(page, "search-test");
@@ -77,7 +77,7 @@ test.describe("Message Search", () => {
 
   test("clearing search returns to normal view", async ({ page }) => {
     const user = uniqueUser("searchclear");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
     await selectChannel(page, "general");
 
     const msgText = `clearable-${Date.now()}`;
@@ -102,7 +102,7 @@ test.describe("Message Search", () => {
 
   test("no results shows zero count", async ({ page }) => {
     const user = uniqueUser("searchnone");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
     await selectChannel(page, "general");
 
     const searchInput = page.locator(".search-bar input").first();
@@ -116,7 +116,7 @@ test.describe("Message Search", () => {
 
   test("from: keyword triggers filter dropdown", async ({ page }) => {
     const user = uniqueUser("searchfrom");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
     await selectChannel(page, "general");
 
     const searchInput = page.locator(".search-bar input").first();
@@ -131,7 +131,7 @@ test.describe("Message Search", () => {
 
   test("in: keyword triggers channel filter dropdown", async ({ page }) => {
     const user = uniqueUser("searchin");
-    await registerUser(page, user.email, user.username, user.password);
+    await registerUser(page, user);
     await selectChannel(page, "general");
 
     const searchInput = page.locator(".search-bar input").first();

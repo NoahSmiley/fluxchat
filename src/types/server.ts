@@ -1,11 +1,13 @@
-// Server-related types: servers, members, soundboard, emoji
-
 export interface Server {
   id: string;
   name: string;
   ownerId: string;
   inviteCode: string;
   createdAt: string;
+}
+
+export interface ServerWithRole extends Server {
+  role: MemberRole;
 }
 
 export type RingStyle = "default" | "chroma" | "pulse" | "wave" | "ember" | "frost" | "neon" | "galaxy" | "none"
@@ -59,7 +61,8 @@ export interface CustomEmoji {
 }
 
 export interface EmojiFavorites {
-  standard: string[];   // Unicode chars
-  customIds: string[];  // custom_emoji ids
+  /** Native Unicode emoji. */
+  standard: string[];
+  customIds: string[];
 }
 

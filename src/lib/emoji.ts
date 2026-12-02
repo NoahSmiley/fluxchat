@@ -1,34 +1,45 @@
 import twemoji from "twemoji";
-import data from "@emoji-mart/data";
+import data, { type EmojiMartData } from "@emoji-mart/data";
 import type { CustomEmoji } from "@/types/shared.js";
+import { API_BASE } from "./serverUrl.js";
 
-interface EmojiSkin { native: string; }
-interface EmojiEntry { skins: EmojiSkin[]; }
-const _emojiData = data as unknown as { emojis: Record<string, EmojiEntry> };
-const _nativeToId = new Map<string, string>();
-for (const [id, entry] of Object.entries(_emojiData.emojis)) {
-  _nativeToId.set(entry.skins[0].native, id);
-}
+/** The package types its JSON but doesn't declare it as the default export. */
+export const emojiData = data as EmojiMartData;
 
-export const TWEMOJI_OPTIONS = {
+export const nativeToId = new Map(Object.entries(emojiData.emojis).map(([id, entry]) => [entry.skins[0].native, id]));
+
+export const TWEMOJI_OPTIONS: TwemojiOptions = {
   folder: "svg",
   ext: ".svg",
   base: "https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/",
-  // Inject data-emoji-id so message hover tooltips can read the :name:
-  // crossorigin required for COEP require-corp (SharedArrayBuffer / Krisp)
+  // twemoji passes the matched text first (its typings call it the icon). The emoji id feeds
+  // the hover tooltip; crossorigin is required under COEP.
   attributes: (rawText: string) => {
-    const id = _nativeToId.get(rawText);
-    return { crossorigin: "anonymous", ...(id ? { "data-emoji-id": `:${id}:` } : {}) };
+    const id = nativeToId.get(rawText);
+    return { crossorigin: "anonymous", ...(id && { "data-emoji-id": `:${id}:` }) };
   },
 };
 
-/**
- * Returns a `:name:` label for an emoji. Custom/standard-by-id pass through;
- * native unicode chars are looked up in the reverse map.
- */
+const twemojiCache = new Map<string, string>();
+
+/** twemoji <img> HTML for a native emoji, memoized. */
+export function twemojiHtml(native: string): string {
+  let html = twemojiCache.get(native);
+  if (html === undefined) {
+    html = twemoji.parse(native, TWEMOJI_OPTIONS);
+    twemojiCache.set(native, html);
+  }
+  return html;
+}
+
+export function customEmojiUrl(emoji: CustomEmoji, apiBase = API_BASE): string {
+  return `${apiBase}/files/${emoji.attachmentId}/${emoji.filename}`;
+}
+
+/** `:name:` label for an emoji; custom emoji are already in that form. */
 export function getEmojiLabel(emoji: string): string {
   if (emoji.startsWith(":") && emoji.endsWith(":")) return emoji;
-  const id = _nativeToId.get(emoji);
+  const id = nativeToId.get(emoji);
   return id ? `:${id}:` : emoji;
 }
 
@@ -42,48 +53,47 @@ function escapeHtml(text: string): string {
 
 const URL_REGEX = /https?:\/\/[^\s<]+/g;
 const MENTION_REGEX = /@([a-zA-Z0-9_-]+)/g;
-const EMOJI_SEQ_RE = /\p{Extended_Pictographic}(\u200D\p{Extended_Pictographic}|\uFE0F|\u20E3|[\u{1F3FB}-\u{1F3FF}])*/gu;
+const CUSTOM_EMOJI_REGEX = /:([a-zA-Z0-9_]+):/g;
+const EMOJI_SEQUENCE_REGEX = /\p{Extended_Pictographic}(‍\p{Extended_Pictographic}|️|⃣|[\u{1F3FB}-\u{1F3FF}])*/gu;
 
-/**
- * Returns true if `text` consists only of emoji (standard + custom) and whitespace,
- * with at most `maxCount` total emoji (default 10).
- */
+export function extractUrls(text: string): string[] {
+  return text.match(URL_REGEX) ?? [];
+}
+
+/** True if `text` is only whitespace and 1..maxCount emoji (standard or known custom). */
 export function isEmojiOnly(text: string, customEmojis: CustomEmoji[], maxCount = 10): boolean {
   if (!text.trim()) return false;
   let customCount = 0;
-  let s = text.replace(/:([a-zA-Z0-9_]+):/g, (_, name) => {
-    if (customEmojis.some((e) => e.name === name)) { customCount++; return ""; }
-    return `:${name}:`;
+  const withoutCustom = text.replace(CUSTOM_EMOJI_REGEX, (match, name: string) => {
+    if (!customEmojis.some((e) => e.name === name)) return match;
+    customCount++;
+    return "";
   });
-  EMOJI_SEQ_RE.lastIndex = 0;
-  const stdCount = (s.match(EMOJI_SEQ_RE) ?? []).length;
-  s = s.replace(EMOJI_SEQ_RE, "");
-  if (s.replace(/\s/g, "").length !== 0) return false;
-  const total = customCount + stdCount;
+  const standardCount = withoutCustom.match(EMOJI_SEQUENCE_REGEX)?.length ?? 0;
+  if (withoutCustom.replace(EMOJI_SEQUENCE_REGEX, "").trim()) return false;
+  const total = customCount + standardCount;
   return total > 0 && total <= maxCount;
 }
 
-/**
- * Process a plain text segment: escape HTML, replace :name: custom emoji, apply Twemoji.
- */
-function processPlain(text: string, customEmojis: CustomEmoji[], apiBase: string): string {
-  const escaped = escapeHtml(text);
-  const withCustom = escaped.replace(/:([a-zA-Z0-9_]+):/g, (match, name) => {
-    const found = customEmojis.find((e) => e.name === name);
-    if (!found) return match;
-    const url = `${apiBase}/files/${found.attachmentId}/${found.filename}`;
-    return `<img src="${url}" alt=":${name}:" class="custom-emoji" title=":${name}:" data-uploader="${escapeHtml(found.uploaderUsername)}">`;
+function customEmojiImg(emoji: CustomEmoji, apiBase: string, uploader?: string): string {
+  const label = escapeHtml(`:${emoji.name}:`);
+  const uploaderAttr = uploader === undefined ? "" : ` data-uploader="${escapeHtml(uploader)}"`;
+  return `<img src="${customEmojiUrl(emoji, apiBase)}" alt="${label}" class="custom-emoji" title="${label}"${uploaderAttr}>`;
+}
+
+/** Escaped text with known `:name:` custom emoji and native emoji rendered as images. */
+function renderPlain(text: string, customEmojis: CustomEmoji[], apiBase: string): string {
+  if (!text) return "";
+  const html = escapeHtml(text).replace(CUSTOM_EMOJI_REGEX, (match, name: string) => {
+    const emoji = customEmojis.find((e) => e.name === name);
+    return emoji ? customEmojiImg(emoji, apiBase, emoji.uploaderUsername) : match;
   });
-  return twemoji.parse(withCustom, TWEMOJI_OPTIONS as any);
+  return twemoji.parse(html, TWEMOJI_OPTIONS);
 }
 
 /**
- * Renders message content as HTML:
- * 1. Detects URLs → clickable <a> links
- * 2. Detects @mentions → <span class="mention"> (when memberUsernames provided)
- * 3. HTML-escapes plain text (XSS protection)
- * 4. Replaces :name: with <img> for known custom emoji
- * 5. Applies Twemoji to remaining Unicode emoji in plain text
+ * Message text as safe HTML: links, @mentions of known members (and @everyone/@here),
+ * custom emoji and twemoji. Everything else is escaped.
  */
 export function renderMessageContent(
   text: string,
@@ -93,66 +103,33 @@ export function renderMessageContent(
 ): string {
   if (!text) return "";
 
-  const segments: { start: number; end: number; type: "url" | "mention"; raw: string }[] = [];
-
-  URL_REGEX.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = URL_REGEX.exec(text)) !== null) {
-    segments.push({ start: m.index, end: m.index + m[0].length, type: "url", raw: m[0] });
+  const segments: { start: number; end: number; html: string }[] = [];
+  for (const m of text.matchAll(URL_REGEX)) {
+    const url = escapeHtml(m[0]);
+    segments.push({ start: m.index, end: m.index + m[0].length, html: `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>` });
   }
-
   if (memberUsernames) {
-    MENTION_REGEX.lastIndex = 0;
-    while ((m = MENTION_REGEX.exec(text)) !== null) {
+    for (const m of text.matchAll(MENTION_REGEX)) {
       if (m[1] === "everyone" || m[1] === "here" || memberUsernames.has(m[1])) {
-        segments.push({ start: m.index, end: m.index + m[0].length, type: "mention", raw: m[0] });
+        segments.push({ start: m.index, end: m.index + m[0].length, html: `<span class="mention">${escapeHtml(m[0])}</span>` });
       }
     }
   }
-
   segments.sort((a, b) => a.start - b.start);
 
-  let result = "";
-  let lastIndex = 0;
-
-  for (const seg of segments) {
-    if (seg.start < lastIndex) continue;
-    if (seg.start > lastIndex) {
-      result += processPlain(text.slice(lastIndex, seg.start), customEmojis, apiBase);
-    }
-    if (seg.type === "url") {
-      const escaped = escapeHtml(seg.raw);
-      result += `<a href="${escaped}" target="_blank" rel="noopener noreferrer">${escaped}</a>`;
-    } else {
-      result += `<span class="mention">${escapeHtml(seg.raw)}</span>`;
-    }
-    lastIndex = seg.end;
+  let html = "";
+  let position = 0;
+  for (const segment of segments) {
+    if (segment.start < position) continue;
+    html += renderPlain(text.slice(position, segment.start), customEmojis, apiBase) + segment.html;
+    position = segment.end;
   }
-
-  if (lastIndex < text.length) {
-    result += processPlain(text.slice(lastIndex), customEmojis, apiBase);
-  }
-
-  return result;
+  return html + renderPlain(text.slice(position), customEmojis, apiBase);
 }
 
-/**
- * Renders a single emoji value (Unicode char or ":name:" for custom) as an HTML string.
- * Safe to use with dangerouslySetInnerHTML.
- */
-export function renderEmoji(
-  emoji: string,
-  customEmojis: CustomEmoji[],
-  apiBase: string,
-): string {
-  if (emoji.startsWith(":") && emoji.endsWith(":")) {
-    const name = emoji.slice(1, -1);
-    const found = customEmojis.find((e) => e.name === name);
-    if (found) {
-      const url = `${apiBase}/files/${found.attachmentId}/${found.filename}`;
-      return `<img src="${url}" alt="${escapeHtml(emoji)}" class="custom-emoji" title="${escapeHtml(emoji)}">`;
-    }
-    return escapeHtml(emoji);
-  }
-  return twemoji.parse(emoji, TWEMOJI_OPTIONS as any);
+/** A single reaction/emoji value (native char or `:name:`) as HTML. */
+export function renderEmoji(emoji: string, customEmojis: CustomEmoji[], apiBase: string): string {
+  if (!emoji.startsWith(":") || !emoji.endsWith(":")) return twemoji.parse(emoji, TWEMOJI_OPTIONS);
+  const custom = customEmojis.find((e) => e.name === emoji.slice(1, -1));
+  return custom ? customEmojiImg(custom, apiBase) : escapeHtml(emoji);
 }

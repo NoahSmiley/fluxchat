@@ -49,7 +49,6 @@ input, textarea, [contenteditable] {
   -webkit-user-select: text;
 }
 
-
 /* ── Scrollbar ── */
 ::-webkit-scrollbar {
   width: 6px;
@@ -102,18 +101,12 @@ input, textarea, [contenteditable] {
 }
 
 /* Kill app border decorations */
-[data-theme="minimal"] .app-container::before,
-[data-theme="minimal"] .app-border::before,
 [data-theme="minimal"] [class*="app-border-"]::before {
   display: none !important;
 }
 
 /* Kill avatar ring animations and glow effects */
 [data-theme="minimal"] [class*="ring-style-"]::before {
-  display: none !important;
-}
-[data-theme="minimal"] .avatar-glow,
-[data-theme="minimal"] .rare-glow {
   display: none !important;
 }
 

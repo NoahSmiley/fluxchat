@@ -7,7 +7,6 @@ import {
   sendMessage,
   waitForMessage,
   rightClickElement,
-  whitelistEmailViaAPI,
 } from "./helpers";
 
 test.describe("Context Menus", () => {
@@ -16,7 +15,7 @@ test.describe("Context Menus", () => {
   test.describe("Channel context menu", () => {
     test("right-clicking a text channel shows context menu", async ({ page }) => {
       const user = uniqueUser("ctx");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       const channel = page.locator('.channel-item:has-text("general")').first();
       const menu = await rightClickElement(page, channel);
@@ -29,7 +28,7 @@ test.describe("Context Menus", () => {
 
     test("context menu shows Edit channel for admin", async ({ page }) => {
       const user = uniqueUser("ctxadmin");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       const channel = page.locator('.channel-item:has-text("general")').first();
       const menu = await rightClickElement(page, channel);
@@ -38,7 +37,7 @@ test.describe("Context Menus", () => {
 
     test("Edit channel opens settings modal", async ({ page }) => {
       const user = uniqueUser("ctxedit");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       const channel = page.locator('.channel-item:has-text("general")').first();
       const menu = await rightClickElement(page, channel);
@@ -51,7 +50,7 @@ test.describe("Context Menus", () => {
 
     test("Delete channel opens confirm dialog", async ({ page }) => {
       const user = uniqueUser("ctxdel");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await createChannel(page, "delete-me", "text");
 
@@ -66,7 +65,7 @@ test.describe("Context Menus", () => {
 
     test("context menu closes on Escape", async ({ page }) => {
       const user = uniqueUser("ctxesc");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       const channel = page.locator('.channel-item:has-text("general")').first();
       const menu = await rightClickElement(page, channel);
@@ -78,7 +77,7 @@ test.describe("Context Menus", () => {
 
     test("context menu closes on outside click", async ({ page }) => {
       const user = uniqueUser("ctxout");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       const channel = page.locator('.channel-item:has-text("general")').first();
       const menu = await rightClickElement(page, channel);
@@ -93,7 +92,7 @@ test.describe("Context Menus", () => {
   test.describe("Category context menu", () => {
     test("right-clicking a category shows category items", async ({ page }) => {
       const user = uniqueUser("ctxcat");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await createChannel(page, "test-category", "category");
 
@@ -108,7 +107,7 @@ test.describe("Context Menus", () => {
 
     test("admin sees Create channel in category menu", async ({ page }) => {
       const user = uniqueUser("ctxcatcr");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await createChannel(page, "cat-create", "category");
 
@@ -121,7 +120,7 @@ test.describe("Context Menus", () => {
   test.describe("Sidebar background context menu", () => {
     test("right-clicking empty sidebar area shows Create channel", async ({ page }) => {
       const user = uniqueUser("ctxside");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       // Right-click on the channel-list's empty area (below all channel items)
       const channelList = page.locator(".channel-list").first();
@@ -140,7 +139,7 @@ test.describe("Context Menus", () => {
   test.describe("Message context menu", () => {
     test("right-clicking own message shows Edit message", async ({ page }) => {
       const user = uniqueUser("ctxmsg");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await selectChannel(page, "general");
       const msgText = `ctx-msg-${Date.now()}`;
@@ -155,7 +154,7 @@ test.describe("Context Menus", () => {
 
     test("right-clicking own message shows Copy text", async ({ page }) => {
       const user = uniqueUser("ctxcopy");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await selectChannel(page, "general");
       const msgText = `copy-msg-${Date.now()}`;
@@ -178,9 +177,8 @@ test.describe("Context Menus", () => {
         const alice = uniqueUser("ctxAlice");
         const bob = uniqueUser("ctxBob");
 
-        await registerUser(pageA, alice.email, alice.username, alice.password);
-        await whitelistEmailViaAPI(pageA, bob.email);
-        await registerUser(pageB, bob.email, bob.username, bob.password);
+        await registerUser(pageA, alice);
+        await registerUser(pageB, bob);
 
         await selectChannel(pageA, "general");
         await selectChannel(pageB, "general");
@@ -205,7 +203,7 @@ test.describe("Context Menus", () => {
 
     test("Add reaction opens emoji picker on message", async ({ page }) => {
       const user = uniqueUser("ctxreact");
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
 
       await selectChannel(page, "general");
       const msgText = `react-msg-${Date.now()}`;

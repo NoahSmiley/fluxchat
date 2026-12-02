@@ -1,204 +1,192 @@
-import { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback } from "react";
-import type { Channel, MemberWithUser } from "@/types/shared.js";
-import { useVoiceStore } from "@/stores/voice/index.js";
-import { useAuthStore } from "@/stores/auth.js";
+import { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback, type ReactNode } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { ChevronRight, Plus } from "lucide-react";
-import { gateway } from "@/lib/ws.js";
+import type { Channel } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
-import { loadCollapsedRooms, saveCollapsedRooms } from "@/lib/channel-tree.js";
-import { useChatStore } from "@/stores/chat/index.js";
+import { gateway } from "@/lib/ws.js";
 import { dbg } from "@/lib/debug.js";
+import { loadCollapsedRooms, saveCollapsedRooms } from "@/lib/channel-tree.js";
+import { useAuthStore } from "@/stores/auth.js";
+import { useChatStore } from "@/stores/chat/index.js";
+import { useVoiceStore } from "@/stores/voice/index.js";
 import { AnimatedList } from "@/components/AnimatedList.js";
-import type { VoiceUser } from "@/stores/voice/types.js";
-import {
-  ANIMATED_LIST_DURATION_MS,
-  CollapsedAvatars,
-  RoomRenameInput,
-  LockToggleButton,
-  AnimatedUserRows,
-} from "./JoinVoiceHelpers.js";
+import type { SidebarOverlay } from "./ChannelSidebarMenus.js";
+import { CollapsedAvatars, RoomRenameInput, LockToggleButton, AnimatedUserRows } from "./JoinVoiceHelpers.js";
+import { useToggleSet } from "./useToggleSet.js";
 
-/** Keeps measured height up-to-date so exit animation has a smooth start value */
-function RoomWrapper({ className, isExiting, children }: {
-  className: string;
-  isExiting: boolean;
-  children: React.ReactNode;
-}) {
+const ROOM_ANIMATION_MS = 500;
+const CREATE_BUTTON_EXIT_MS = 350;
+const MEMBER_DRAG_TYPE = "application/flux-member";
+
+/** Tracks its height while shown so the exit animation can start from it. */
+function RoomWrapper({ className, isExiting, children }: { className: string; isExiting: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const lastHeightRef = useRef(0);
 
-  // Continuously measure height while visible (not exiting)
   useLayoutEffect(() => {
-    if (!isExiting && ref.current) {
-      lastHeightRef.current = ref.current.offsetHeight;
-    }
+    if (!isExiting && ref.current) lastHeightRef.current = ref.current.offsetHeight;
   });
 
-  // When exiting starts, apply the last known height
   useLayoutEffect(() => {
-    if (isExiting && ref.current) {
-      ref.current.style.setProperty("--room-h", `${lastHeightRef.current}px`);
-    }
+    if (isExiting) ref.current?.style.setProperty("--room-h", `${lastHeightRef.current}px`);
   }, [isExiting]);
 
   return <div ref={ref} className={className}>{children}</div>;
 }
 
-interface JoinVoiceSectionProps {
-  channels: Channel[];
-  rooms: Channel[];
-  activeServerId: string;
-  isOwnerOrAdmin: boolean;
-  members: MemberWithUser[];
-  channelParticipants: Record<string, { userId: string; username: string }[]>;
-  connectedChannelId: string | null;
-  connecting: boolean;
-  screenSharers: { participantId: string }[];
-  voiceParticipants: VoiceUser[];
-  selectChannel: (id: string) => void;
-  onRoomContextMenu: (e: React.MouseEvent, room: Channel) => void;
-  onUserContextMenu: (e: React.MouseEvent, userId: string, username: string, channelId: string) => void;
-  renamingRoomId: string | null;
-  setRenamingRoomId: (id: string | null) => void;
+/** "Create Room" shows when nobody is in a room or some room already has company; it animates in and out. */
+function useCreateButtonAnimation(show: boolean) {
+  const [visible, setVisible] = useState(show);
+  const [animation, setAnimation] = useState("");
+  const wasShown = useRef(show);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  useEffect(() => {
+    if (show === wasShown.current) return;
+    wasShown.current = show;
+    clearTimeout(timer.current);
+    if (show) {
+      setVisible(true);
+      setAnimation("create-room-btn-enter");
+    } else {
+      setAnimation("create-room-btn-exit");
+      timer.current = setTimeout(() => {
+        setVisible(false);
+        setAnimation("");
+      }, CREATE_BUTTON_EXIT_MS);
+    }
+  }, [show]);
+
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return { visible, animation };
 }
 
-export function JoinVoiceSection({
-  channels,
-  rooms,
-  activeServerId,
-  isOwnerOrAdmin,
-  members,
-  channelParticipants,
-  connectedChannelId,
-  connecting,
-  screenSharers,
-  voiceParticipants,
-  selectChannel,
-  onRoomContextMenu,
-  onUserContextMenu,
-  renamingRoomId,
-  setRenamingRoomId,
-}: JoinVoiceSectionProps) {
-  const { user } = useAuthStore();
-  const [collapsedRooms, setCollapsedRooms] = useState<Set<string>>(loadCollapsedRooms);
-  const [dragHighlightRoom, setDragHighlightRoom] = useState<string | null>(null);
+export function JoinVoiceSection({ serverId, isOwnerOrAdmin, renamingRoomId, onRenameDone, onOverlay }: {
+  serverId: string;
+  isOwnerOrAdmin: boolean;
+  renamingRoomId: string | null;
+  onRenameDone: () => void;
+  onOverlay: (overlay: SidebarOverlay) => void;
+}) {
+  const selfId = useAuthStore((s) => s.user?.id);
+  const { channels, members, selectChannel } = useChatStore(useShallow((s) => ({
+    channels: s.channels, members: s.members, selectChannel: s.selectChannel,
+  })));
+  const { channelParticipants, connectedChannelId, connecting, screenSharers, voiceParticipants } = useVoiceStore(useShallow((s) => ({
+    channelParticipants: s.channelParticipants, connectedChannelId: s.connectedChannelId, connecting: s.connecting,
+    screenSharers: s.screenSharers, voiceParticipants: s.participants,
+  })));
+  const [collapsedRooms, toggleRoomCollapsed] = useToggleSet(loadCollapsedRooms, saveCollapsedRooms);
+  const [dropTargetRoomId, setDropTargetRoomId] = useState<string | null>(null);
 
-  const isInVoice = !!connectedChannelId || connecting;
-  const voiceChannels = useMemo(() => channels.filter((c) => c.type === "voice"), [channels]);
-
-  const voiceWithUsers = useMemo(() => voiceChannels
-    .map((c) => {
-      const participants = channelParticipants[c.id] ?? [];
-      return { channel: c, participants };
-    })
-    .filter((r) => r.participants.length > 0 || connectedChannelId === r.channel.id), [voiceChannels, channelParticipants, connectedChannelId]);
-
+  const inVoice = !!connectedChannelId || connecting;
+  const occupied = useMemo(() => channels
+    .filter((c) => c.type === "voice")
+    .map((channel) => ({ key: channel.id, channel, participants: channelParticipants[channel.id] ?? [] }))
+    .filter((r) => r.participants.length > 0 || r.channel.id === connectedChannelId), [channels, channelParticipants, connectedChannelId]);
   const screenSharerIds = useMemo(() => new Set(screenSharers.map((s) => s.participantId)), [screenSharers]);
+  const createButton = useCreateButtonAnimation(occupied.length === 0 || occupied.some((r) => r.participants.length >= 2));
 
-  // Show Create Room only if no active rooms exist, or any room has 2+ participants
-  const showCreateBtn = voiceWithUsers.length === 0
-    || voiceWithUsers.some((r) => r.participants.length >= 2);
-  const [createBtnVisible, setCreateBtnVisible] = useState(showCreateBtn);
-  const [createBtnAnim, setCreateBtnAnim] = useState("");
-  const createBtnTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const prevShowCreateBtn = useRef(showCreateBtn);
+  const onUserContextMenu = useCallback((e: React.MouseEvent, userId: string, username: string, roomId: string) => {
+    onOverlay({ kind: "userMenu", x: e.clientX, y: e.clientY, userId, username, roomId });
+  }, [onOverlay]);
 
-  useEffect(() => {
-    if (showCreateBtn && !prevShowCreateBtn.current) {
-      clearTimeout(createBtnTimerRef.current);
-      setCreateBtnVisible(true);
-      setCreateBtnAnim("create-room-btn-enter");
-    } else if (!showCreateBtn && prevShowCreateBtn.current) {
-      clearTimeout(createBtnTimerRef.current);
-      setCreateBtnAnim("create-room-btn-exit");
-      createBtnTimerRef.current = setTimeout(() => {
-        setCreateBtnVisible(false);
-        setCreateBtnAnim("");
-      }, 350);
+  function join(room: Channel) {
+    // Locked rooms are knocked on, unless we made the room or moderate the server.
+    if (room.isLocked && room.creatorId !== selfId && !isOwnerOrAdmin) {
+      gateway.send({ type: "room_knock", channelId: room.id });
+      return;
     }
-    prevShowCreateBtn.current = showCreateBtn;
-  }, [showCreateBtn]);
+    selectChannel(room.id);
+    useVoiceStore.getState().joinVoiceChannel(room.id);
+  }
 
-  useEffect(() => {
-    return () => clearTimeout(createBtnTimerRef.current);
-  }, []);
+  function inviteDroppedMember(e: React.DragEvent, room: Channel) {
+    setDropTargetRoomId(null);
+    try {
+      const { userId } = JSON.parse(e.dataTransfer.getData(MEMBER_DRAG_TYPE)) as { userId?: string };
+      if (userId) api.inviteToRoom(serverId, room.id, userId).catch(() => {});
+    } catch {
+      // Not a member drag.
+    }
+  }
+
+  async function createRoom() {
+    const participants = useVoiceStore.getState().channelParticipants;
+    const takenNames = new Set(channels
+      .filter((c) => c.isRoom && ((participants[c.id]?.length ?? 0) > 0 || c.id === connectedChannelId))
+      .map((c) => c.name));
+    let n = 1;
+    while (takenNames.has(`Room ${n}`)) n++;
+    try {
+      const room = await api.createRoom(serverId, `Room ${n}`);
+      // Show it now rather than waiting for the room_created event.
+      useChatStore.setState((s) => (s.channels.some((c) => c.id === room.id) ? s : { channels: [...s.channels, room] }));
+      selectChannel(room.id);
+      useVoiceStore.getState().joinVoiceChannel(room.id);
+    } catch (err) {
+      dbg("ui", "Failed to create room:", err);
+    }
+  }
 
   return (
     <div className="join-voice-section">
       <div className="voice-room-users-list">
         <AnimatedList
-          items={voiceWithUsers.map(({ channel: vc, participants }) => ({ key: vc.id, channel: vc, participants }))}
-          duration={ANIMATED_LIST_DURATION_MS}
-          renderItem={({ channel: vc, participants }, state) => {
+          items={occupied}
+          duration={ROOM_ANIMATION_MS}
+          renderItem={({ channel: room, participants }, state) => {
             const isExiting = state === "exiting";
-            const isRoomCollapsed = collapsedRooms.has(vc.id);
-            const isCurrent = connectedChannelId === vc.id;
-            const isLocked = !!vc.isLocked;
-            const wrapperClass = isExiting ? "voice-room-exit" : state === "entering" ? "voice-room-enter" : "";
-            // When exiting, freeze the detailed view so content doesn't collapse mid-animation
-            const showDetailed = isRoomCollapsed ? false : isExiting || isInVoice;
+            const isCurrent = connectedChannelId === room.id;
+            // An exiting room keeps its detailed view so it doesn't collapse mid-animation.
+            const showDetailed = !collapsedRooms.has(room.id) && (isExiting || inVoice);
+            const groupClass = [
+              "voice-room-group",
+              isCurrent && "voice-room-current",
+              dropTargetRoomId === room.id && "voice-room-drop-target",
+              room.isLocked && "voice-room-locked",
+            ].filter(Boolean).join(" ");
             return (
-              <RoomWrapper key={vc.id} className={`voice-room-group-wrapper ${wrapperClass}`} isExiting={isExiting}>
+              <RoomWrapper
+                key={room.id}
+                className={`voice-room-group-wrapper ${isExiting ? "voice-room-exit" : state === "entering" ? "voice-room-enter" : ""}`}
+                isExiting={isExiting}
+              >
                 <div
-                  className={`voice-room-group ${isCurrent ? "voice-room-current" : ""}${dragHighlightRoom === vc.id ? " voice-room-drop-target" : ""}${isLocked ? " voice-room-locked" : ""}`}
-                  onClick={() => {
-                    if (isExiting) return;
-                    if (vc.isLocked && vc.creatorId !== user?.id && !isOwnerOrAdmin) {
-                      gateway.send({ type: "room_knock", channelId: vc.id });
-                      return;
-                    }
-                    selectChannel(vc.id);
-                    useVoiceStore.getState().joinVoiceChannel(vc.id);
-                  }}
+                  className={groupClass}
+                  onClick={() => { if (!isExiting) join(room); }}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    if (!isExiting) onRoomContextMenu(e, vc);
+                    if (!isExiting) onOverlay({ kind: "roomMenu", x: e.clientX, y: e.clientY, room });
                   }}
                   onDragOver={(e) => {
-                    if (e.dataTransfer.types.includes("application/flux-member")) {
-                      e.preventDefault();
-                      setDragHighlightRoom(vc.id);
-                    }
+                    if (!e.dataTransfer.types.includes(MEMBER_DRAG_TYPE)) return;
+                    e.preventDefault();
+                    setDropTargetRoomId(room.id);
                   }}
-                  onDragLeave={() => setDragHighlightRoom(null)}
-                  onDrop={(e) => {
-                    setDragHighlightRoom(null);
-                    try {
-                      const data = JSON.parse(e.dataTransfer.getData("application/flux-member"));
-                      if (data.userId && activeServerId) {
-                        api.inviteToRoom(activeServerId, vc.id, data.userId).catch(() => {});
-                      }
-                    } catch {}
-                  }}
+                  onDragLeave={() => setDropTargetRoomId(null)}
+                  onDrop={(e) => inviteDroppedMember(e, room)}
                 >
                   <div className="voice-room-group-inner">
                     <div className="voice-room-group-header">
                       <button
                         className="voice-room-collapse-toggle"
-                        onClick={(e) => { e.stopPropagation(); setCollapsedRooms((prev) => {
-                          const next = new Set(prev);
-                          if (next.has(vc.id)) next.delete(vc.id); else next.add(vc.id);
-                          saveCollapsedRooms(next);
-                          return next;
-                        }); }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleRoomCollapsed(room.id);
+                        }}
                       >
-                        <ChevronRight size={10} className={`voice-room-chevron ${isRoomCollapsed ? "" : "voice-room-chevron-open"}`} />
+                        <ChevronRight size={10} className={`voice-room-chevron ${collapsedRooms.has(room.id) ? "" : "voice-room-chevron-open"}`} />
                       </button>
                       <div className={`voice-room-group-label ${!isCurrent ? "voice-room-group-label-joinable" : ""}`}>
-                        {renamingRoomId === vc.id ? (
-                          <RoomRenameInput
-                            channel={vc}
-                            activeServerId={activeServerId}
-                            onDone={() => setRenamingRoomId(null)}
-                          />
+                        {renamingRoomId === room.id ? (
+                          <RoomRenameInput channel={room} serverId={serverId} onDone={onRenameDone} />
                         ) : (
-                          <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{vc.name}</span>
+                          <span className="voice-room-group-name">{room.name}</span>
                         )}
                         <span className="voice-room-group-count">{participants.length}</span>
-                        {(vc.creatorId === user?.id || isOwnerOrAdmin) && (
-                          <LockToggleButton channel={vc} activeServerId={activeServerId} />
-                        )}
+                        {(room.creatorId === selfId || isOwnerOrAdmin) && <LockToggleButton channel={room} serverId={serverId} />}
                       </div>
                     </div>
                     {showDetailed ? (
@@ -206,12 +194,10 @@ export function JoinVoiceSection({
                         <AnimatedUserRows
                           participants={participants}
                           members={members}
-                          connectedChannelId={connectedChannelId}
-                          channelId={vc.id}
-                          voiceParticipants={voiceParticipants}
+                          roomId={room.id}
+                          voiceParticipants={isCurrent ? voiceParticipants : null}
                           screenSharerIds={screenSharerIds}
-                          isOwnerOrAdmin={isOwnerOrAdmin}
-                          onUserContextMenu={onUserContextMenu}
+                          onUserContextMenu={isOwnerOrAdmin ? onUserContextMenu : undefined}
                         />
                       </div>
                     ) : (
@@ -225,31 +211,9 @@ export function JoinVoiceSection({
         />
       </div>
 
-      {createBtnVisible && (
-        <div className={`create-room-btn-wrapper ${createBtnAnim}`}>
-          <button
-            className="create-room-btn"
-            onClick={async () => {
-              if (!activeServerId) return;
-              const cp = useVoiceStore.getState().channelParticipants;
-              const activeRoomNames = new Set(rooms.filter((r) => (cp[r.id]?.length ?? 0) > 0 || connectedChannelId === r.id).map((r) => r.name));
-              let n = 1;
-              while (activeRoomNames.has(`Room ${n}`)) n++;
-              const name = `Room ${n}`;
-              try {
-                const newRoom = await api.createRoom(activeServerId, name);
-                // Optimistically add room to channels before WebSocket event arrives
-                useChatStore.setState((s) => {
-                  if (s.channels.some((c) => c.id === newRoom.id)) return s;
-                  return { channels: [...s.channels, newRoom] };
-                });
-                selectChannel(newRoom.id);
-                useVoiceStore.getState().joinVoiceChannel(newRoom.id);
-              } catch (err) {
-                dbg("ui", "Failed to create room:", err);
-              }
-            }}
-          >
+      {createButton.visible && (
+        <div className={`create-room-btn-wrapper ${createButton.animation}`}>
+          <button className="create-room-btn" onClick={createRoom}>
             <Plus size={14} />
             <span>Create Room</span>
           </button>

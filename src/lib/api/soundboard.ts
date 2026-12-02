@@ -1,50 +1,26 @@
 import type { SoundboardSound } from "@/types/shared.js";
+import { del, get, patch, post } from "./base.js";
 
-import { request } from "./base.js";
+export const getSoundboardSounds = (serverId: string) => get<SoundboardSound[]>(`/servers/${serverId}/soundboard`);
 
-// ── Soundboard ──
-
-export async function getSoundboardSounds(serverId: string) {
-  return request<SoundboardSound[]>(`/servers/${serverId}/soundboard`);
-}
-
-export async function createSoundboardSound(serverId: string, data: {
+export const createSoundboardSound = (serverId: string, sound: {
   name: string;
   emoji?: string;
   audioAttachmentId: string;
   volume: number;
-}) {
-  return request<SoundboardSound>(`/servers/${serverId}/soundboard`, {
-    method: "POST",
-    body: JSON.stringify(data),
-  });
-}
+}) => post<SoundboardSound>(`/servers/${serverId}/soundboard`, sound);
 
-export async function updateSoundboardSound(
-  serverId: string,
-  soundId: string,
-  data: { name: string; emoji?: string; volume: number },
-) {
-  return request<SoundboardSound>(`/servers/${serverId}/soundboard/${soundId}`, {
-    method: "PATCH",
-    body: JSON.stringify(data),
-  });
-}
+export const updateSoundboardSound = (serverId: string, soundId: string, update: {
+  name: string;
+  emoji?: string;
+  volume: number;
+}) => patch<SoundboardSound>(`/servers/${serverId}/soundboard/${soundId}`, update);
 
-export async function deleteSoundboardSound(serverId: string, soundId: string) {
-  return request<void>(`/servers/${serverId}/soundboard/${soundId}`, {
-    method: "DELETE",
-  });
-}
+export const deleteSoundboardSound = (serverId: string, soundId: string) =>
+  del(`/servers/${serverId}/soundboard/${soundId}`);
 
-export async function favoriteSoundboardSound(serverId: string, soundId: string) {
-  return request<void>(`/servers/${serverId}/soundboard/${soundId}/favorite`, {
-    method: "POST",
-  });
-}
+export const favoriteSoundboardSound = (serverId: string, soundId: string) =>
+  post(`/servers/${serverId}/soundboard/${soundId}/favorite`);
 
-export async function unfavoriteSoundboardSound(serverId: string, soundId: string) {
-  return request<void>(`/servers/${serverId}/soundboard/${soundId}/favorite`, {
-    method: "DELETE",
-  });
-}
+export const unfavoriteSoundboardSound = (serverId: string, soundId: string) =>
+  del(`/servers/${serverId}/soundboard/${soundId}/favorite`);

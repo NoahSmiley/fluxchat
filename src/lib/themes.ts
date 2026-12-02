@@ -15,9 +15,11 @@ export interface ThemeColors {
   "--radius-lg": string;
 }
 
+type PresetId = "liminal" | "minimal";
+
 export interface PresetTheme {
   type: "preset";
-  id: "liminal" | "minimal";
+  id: PresetId;
   name: string;
   colors: ThemeColors;
 }
@@ -29,10 +31,9 @@ export interface CustomTheme {
   colors: ThemeColors;
 }
 
-export type ActiveTheme =
-  | { type: "preset"; id: "liminal" | "minimal" }
-  | { type: "custom"; id: string };
+export type ActiveTheme = { type: "preset"; id: PresetId } | { type: "custom"; id: string };
 
+/** The default theme. Its colors are the stylesheet's :root values. */
 export const LIMINAL_THEME: PresetTheme = {
   type: "preset",
   id: "liminal",
@@ -55,7 +56,7 @@ export const LIMINAL_THEME: PresetTheme = {
   },
 };
 
-export const MINIMAL_THEME: PresetTheme = {
+const MINIMAL_THEME: PresetTheme = {
   type: "preset",
   id: "minimal",
   name: "Minimal",
@@ -96,14 +97,10 @@ export const THEME_COLOR_LABELS: Record<keyof ThemeColors, string> = {
   "--radius-lg": "Radius Large",
 };
 
-export function resolveThemeColors(
-  activeTheme: ActiveTheme,
-  customThemes: CustomTheme[],
-): ThemeColors | null {
-  if (activeTheme.type === "preset") {
-    if (activeTheme.id === "liminal") return null; // use CSS :root defaults
-    if (activeTheme.id === "minimal") return MINIMAL_THEME.colors;
-  }
-  const custom = customThemes.find((t) => t.id === activeTheme.id);
-  return custom ? custom.colors : null;
+export const THEME_KEYS = Object.keys(THEME_COLOR_LABELS) as (keyof ThemeColors)[];
+
+/** The colors to set on the document, or null to keep the stylesheet's (Liminal). */
+export function resolveThemeColors(activeTheme: ActiveTheme, customThemes: CustomTheme[]): ThemeColors | null {
+  if (activeTheme.type === "preset") return activeTheme.id === "minimal" ? MINIMAL_THEME.colors : null;
+  return customThemes.find((t) => t.id === activeTheme.id)?.colors ?? null;
 }

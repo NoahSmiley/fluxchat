@@ -1,24 +1,26 @@
-import { defineConfig, Plugin } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { resolve } from "path";
 import { readFileSync } from "fs";
 
-// Serve .mjs files from public/ as raw JS instead of going through Vite's
-// module transform pipeline. ONNX runtime dynamically imports its WASM
-// loader (.mjs) and Vite rejects it because public/ files aren't modules.
+const { version } = JSON.parse(readFileSync(resolve(__dirname, "package.json"), "utf8")) as { version: string };
+
+// ONNX Runtime (used by the VAD) dynamically imports its wasm loader from public/,
+// and Vite's dev server refuses to transform public .mjs files. Serve them raw.
 function servePublicMjs(): Plugin {
   return {
     name: "serve-public-mjs",
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         if (req.url && /^\/[^@].*\.mjs(\?.*)?$/.test(req.url)) {
-          const filePath = resolve(__dirname, "public", req.url.split("?")[0].slice(1));
           try {
-            const content = readFileSync(filePath);
+            const content = readFileSync(resolve(__dirname, "public", req.url.split("?")[0].slice(1)));
             res.setHeader("Content-Type", "application/javascript");
             res.end(content);
             return;
-          } catch { /* fall through to next handler */ }
+          } catch {
+            // Not in public/: let Vite handle it.
+          }
         }
         next();
       });
@@ -26,7 +28,8 @@ function servePublicMjs(): Plugin {
   };
 }
 
-// https://vitejs.dev/config/
+const apiTarget = `http://localhost:${process.env.API_PORT || "3001"}`;
+
 export default defineConfig({
   plugins: [servePublicMjs(), react()],
   resolve: {
@@ -38,35 +41,29 @@ export default defineConfig({
   optimizeDeps: {
     exclude: ["onnxruntime-web"],
   },
-  // Vite options tailored for Tauri development
+  // Keep Tauri's CLI output visible.
   clearScreen: false,
   server: {
     host: "127.0.0.1",
     port: parseInt(process.env.VITE_PORT || "1420"),
     strictPort: true,
-    // COEP temporarily removed to test Spotify SDK compatibility
-    // SharedArrayBuffer (Krisp WASM) needs COEP — will restore after test
+    // No Cross-Origin-Embedder-Policy: it breaks the Spotify SDK.
     headers: {
       "Cross-Origin-Opener-Policy": "same-origin",
     },
     proxy: {
-      "/api": `http://localhost:${process.env.API_PORT || "3001"}`,
-      "/gateway": {
-        target: `http://localhost:${process.env.API_PORT || "3001"}`,
-        ws: true,
-      },
+      "/api": apiTarget,
+      "/gateway": { target: apiTarget, ws: true },
     },
   },
   define: {
-    __APP_VERSION__: JSON.stringify(process.env.npm_package_version),
+    __APP_VERSION__: JSON.stringify(version),
   },
   build: {
     outDir: "dist",
-    // Tauri uses Chromium on Windows and WebKit on macOS/Linux
+    // Tauri renders with WebView2 (Chromium) on Windows and WebKit elsewhere.
     target: process.env.TAURI_ENV_PLATFORM === "windows" ? "chrome105" : "safari13",
-    // Don't minify for debug builds
-    minify: !process.env.TAURI_ENV_DEBUG ? "esbuild" : false,
-    // Produce sourcemaps for debug builds
+    minify: process.env.TAURI_ENV_DEBUG ? false : "esbuild",
     sourcemap: !!process.env.TAURI_ENV_DEBUG,
     rollupOptions: {
       input: {
@@ -74,9 +71,9 @@ export default defineConfig({
       },
       output: {
         manualChunks: {
-          "livekit": ["livekit-client"],
-          "emoji": ["@emoji-mart/data"],
-          "dnd": ["@dnd-kit/core", "@dnd-kit/sortable", "@dnd-kit/utilities"],
+          livekit: ["livekit-client"],
+          emoji: ["@emoji-mart/data"],
+          dnd: ["@dnd-kit/core", "@dnd-kit/sortable", "@dnd-kit/utilities"],
         },
       },
     },

@@ -7,6 +7,10 @@
   flex-direction: column;
   min-height: 0;
 }
+.channel-list-spacer {
+  flex: 1;
+}
+
 
 .channel-item {
   display: flex;
@@ -186,6 +190,9 @@
 .channel-category-root:first-child {
   margin-top: 0;
 }
+.channel-category-root.games-section {
+  margin-top: 12px;
+}
 
 .channel-category-header:hover {
   background: rgba(255, 255, 255, 0.03);
@@ -260,6 +267,9 @@
   font-size: 14px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
   pointer-events: none;
+}
+.channel-drag-overlay .channel-game-icon {
+  height: 20px;
 }
 
 

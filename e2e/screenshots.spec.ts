@@ -1,8 +1,7 @@
-import { test, expect, type Page, type Browser } from "@playwright/test";
+import { test } from "@playwright/test";
 import {
   registerUser,
   loginUser,
-  createChannel,
   createChannelViaAPI,
   selectChannel,
   sendMessage,
@@ -16,25 +15,28 @@ import { dirname, resolve, join } from "node:path";
 import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
+// Renders the athion.me marketing screenshots into a sibling checkout of that site. It
+// writes outside this repo, so it only runs on request: FLUX_SCREENSHOTS=1 npx playwright test screenshots
 const SCREENSHOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../athion/public/flux");
-
-mkdirSync(SCREENSHOT_DIR, { recursive: true });
+const enabled = !!process.env.FLUX_SCREENSHOTS;
+if (enabled) mkdirSync(SCREENSHOT_DIR, { recursive: true });
 
 const users = {
-  noah: { email: "noah@test.com", username: "noah", password: "TestPass123!" },
-  alex: { email: "alex@test.com", username: "alex", password: "TestPass123!" },
-  sarah: { email: "sarah@test.com", username: "sarah", password: "TestPass123!" },
-  james: { email: "james@test.com", username: "james", password: "TestPass123!" },
+  noah: { email: "noah@test.com", username: "noah" },
+  alex: { email: "alex@test.com", username: "alex" },
+  sarah: { email: "sarah@test.com", username: "sarah" },
+  james: { email: "james@test.com", username: "james" },
 };
 
 test.describe("Flux Screenshots", () => {
+  test.skip(!enabled, "Writes into ../athion/public/flux; set FLUX_SCREENSHOTS=1 to run");
   test.describe.configure({ mode: "serial" });
   test.setTimeout(120_000);
 
   test("setup — register users and create channels", async ({ browser }) => {
     const noahCtx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
     const noahPage = await noahCtx.newPage();
-    await registerUser(noahPage, users.noah.email, users.noah.username, users.noah.password);
+    await registerUser(noahPage, users.noah);
     await waitForAppReady(noahPage);
 
     const textCat = await createChannelViaAPI(noahPage, "Text Channels", "category");
@@ -49,7 +51,7 @@ test.describe("Flux Screenshots", () => {
     for (const user of [users.alex, users.sarah, users.james]) {
       const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
       const page = await ctx.newPage();
-      await registerUser(page, user.email, user.username, user.password);
+      await registerUser(page, user);
       await waitForAppReady(page);
       await page.close();
       await ctx.close();
@@ -84,7 +86,7 @@ test.describe("Flux Screenshots", () => {
     for (const msg of conversation) {
       const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
       const page = await ctx.newPage();
-      await loginUser(page, msg.user.email, msg.user.password);
+      await loginUser(page, msg.user);
       await waitForAppReady(page);
       await selectChannel(page, "general");
       await sendMessage(page, msg.message);
@@ -108,7 +110,7 @@ test.describe("Flux Screenshots", () => {
     for (const msg of devMessages) {
       const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
       const page = await ctx.newPage();
-      await loginUser(page, msg.user.email, msg.user.password);
+      await loginUser(page, msg.user);
       await waitForAppReady(page);
       await selectChannel(page, "dev");
       await sendMessage(page, msg.message);
@@ -122,7 +124,7 @@ test.describe("Flux Screenshots", () => {
   test("screenshot — hero (full app, #general)", async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
     const page = await ctx.newPage();
-    await loginUser(page, users.noah.email, users.noah.password);
+    await loginUser(page, users.noah);
     await waitForAppReady(page);
     await selectChannel(page, "general");
     await waitForMessage(page, "Switching to this full time");
@@ -138,7 +140,7 @@ test.describe("Flux Screenshots", () => {
   test("screenshot — messaging (cropped fragments)", async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
     const page = await ctx.newPage();
-    await loginUser(page, users.noah.email, users.noah.password);
+    await loginUser(page, users.noah);
     await waitForAppReady(page);
     await selectChannel(page, "general");
     await waitForMessage(page, "Switching to this full time");
@@ -200,7 +202,7 @@ test.describe("Flux Screenshots", () => {
   test("screenshot — voice section (cropped #dev messages)", async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
     const page = await ctx.newPage();
-    await loginUser(page, users.noah.email, users.noah.password);
+    await loginUser(page, users.noah);
     await waitForAppReady(page);
     await selectChannel(page, "dev");
     await waitForMessage(page, "Every pixel perfect");
@@ -243,7 +245,7 @@ test.describe("Flux Screenshots", () => {
   test("screenshot — settings (cropped content)", async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
     const page = await ctx.newPage();
-    await loginUser(page, users.noah.email, users.noah.password);
+    await loginUser(page, users.noah);
     await waitForAppReady(page);
 
     await openSettings(page);
