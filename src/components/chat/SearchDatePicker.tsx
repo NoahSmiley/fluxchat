@@ -1,125 +1,87 @@
-import { useState, useImperativeHandle, forwardRef } from "react";
+import { useState, useImperativeHandle, type Ref } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-
-type DateMode = "before" | "on" | "after";
+import type { DateFilterKey } from "./SearchFilterDropdown.js";
 
 const MONTH_NAMES = [
   "January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December",
 ];
 
-function daysInMonth(year: number, month: number): number {
-  return new Date(year, month + 1, 0).getDate();
-}
+const LABELS: Record<DateFilterKey, string> = { before: "Before Date", on: "On Date", after: "After Date" };
 
-function formatDate(year: number, month: number, day: number): string {
-  return `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+const daysInMonth = (year: number, month: number) => new Date(year, month + 1, 0).getDate();
+
+const formatDate = (year: number, month: number, day: number) =>
+  `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+
+/** A typed YYYY-MM-DD, or today. */
+function initialDate(typed: string | null) {
+  const m = typed?.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) {
+    const year = parseInt(m[1]);
+    const month = parseInt(m[2]) - 1;
+    return { year, month, day: Math.min(parseInt(m[3]), daysInMonth(year, month)) };
+  }
+  const today = new Date();
+  return { year: today.getFullYear(), month: today.getMonth(), day: today.getDate() };
 }
 
 export interface SearchDatePickerHandle {
   apply: () => void;
 }
 
-interface SearchDatePickerProps {
-  mode: DateMode;
-  onApply: (dateStr: string) => void;
-  initialDate?: string | null;
+function Stepper({ value, onStep }: { value: string | number; onStep: (delta: number) => void }) {
+  return (
+    <div className="search-date-stepper">
+      <button onMouseDown={(e) => { e.preventDefault(); onStep(-1); }}><ChevronLeft size={11} /></button>
+      <span>{value}</span>
+      <button onMouseDown={(e) => { e.preventDefault(); onStep(1); }}><ChevronRight size={11} /></button>
+    </div>
+  );
 }
 
-export const SearchDatePicker = forwardRef<SearchDatePickerHandle, SearchDatePickerProps>(
-  function SearchDatePicker({ mode, onApply, initialDate }, ref) {
-    const todayInit = new Date();
+export function SearchDatePicker({ ref, mode, onApply, initialDate: typed }: {
+  ref: Ref<SearchDatePickerHandle>;
+  mode: DateFilterKey;
+  onApply: (date: string) => void;
+  initialDate: string | null;
+}) {
+  const [date, setDate] = useState(() => initialDate(typed));
+  const { year, month, day } = date;
 
-    function parseInitial(): { year: number; month: number; day: number } {
-      if (initialDate) {
-        const m = initialDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-        if (m) {
-          const y = parseInt(m[1]);
-          const mo = parseInt(m[2]) - 1;
-          const d = parseInt(m[3]);
-          return { year: y, month: mo, day: Math.min(d, daysInMonth(y, mo)) };
-        }
-      }
-      return { year: todayInit.getFullYear(), month: todayInit.getMonth(), day: todayInit.getDate() };
-    }
+  // Changing year or month clamps the day to the new month's length.
+  const update = (next: { year: number; month: number; day: number }) =>
+    setDate({ ...next, day: Math.min(next.day, daysInMonth(next.year, next.month)) });
+  const apply = () => onApply(formatDate(year, month, Math.min(day, daysInMonth(year, month))));
 
-    const init = parseInitial();
-    const [pickerYear, setPickerYear] = useState(init.year);
-    const [pickerMonth, setPickerMonth] = useState(init.month);
-    const [pickerDay, setPickerDay] = useState(init.day);
+  useImperativeHandle(ref, () => ({ apply }));
 
-    function handleMonthChange(newMonth: number) {
-      setPickerMonth(newMonth);
-      const maxD = daysInMonth(pickerYear, newMonth);
-      if (pickerDay > maxD) setPickerDay(maxD);
-    }
-
-    function handleYearChange(delta: number) {
-      const newYear = pickerYear + delta;
-      setPickerYear(newYear);
-      const maxD = daysInMonth(newYear, pickerMonth);
-      if (pickerDay > maxD) setPickerDay(maxD);
-    }
-
-    function handleDayChange(delta: number) {
-      const maxD = daysInMonth(pickerYear, pickerMonth);
-      setPickerDay((d) => Math.max(1, Math.min(maxD, d + delta)));
-    }
-
-    function handleApply() {
-      const maxD = daysInMonth(pickerYear, pickerMonth);
-      const safeDay = Math.min(pickerDay, maxD);
-      const dateStr = formatDate(pickerYear, pickerMonth, safeDay);
-      onApply(dateStr);
-    }
-
-    useImperativeHandle(ref, () => ({ apply: handleApply }));
-
-    const label = mode === "before" ? "Before Date" : mode === "on" ? "On Date" : "After Date";
-
-    return (
-      <>
-        <div className="search-filter-section-label">{label}</div>
-        <div className="search-date-picker">
-          <div className="search-date-picker-fields">
-            <div className="search-date-picker-field">
-              <span className="search-date-picker-label">Year</span>
-              <div className="search-date-stepper">
-                <button onMouseDown={(e) => { e.preventDefault(); handleYearChange(-1); }}><ChevronLeft size={11} /></button>
-                <span>{pickerYear}</span>
-                <button onMouseDown={(e) => { e.preventDefault(); handleYearChange(1); }}><ChevronRight size={11} /></button>
-              </div>
-            </div>
-            <div className="search-date-picker-field">
-              <span className="search-date-picker-label">Month</span>
-              <select
-                className="search-date-select"
-                value={pickerMonth}
-                onChange={(e) => handleMonthChange(parseInt(e.target.value))}
-              >
-                {MONTH_NAMES.map((name, idx) => (
-                  <option key={idx} value={idx}>{name}</option>
-                ))}
-              </select>
-            </div>
-            <div className="search-date-picker-field">
-              <span className="search-date-picker-label">Day</span>
-              <div className="search-date-stepper">
-                <button onMouseDown={(e) => { e.preventDefault(); handleDayChange(-1); }}><ChevronLeft size={11} /></button>
-                <span>{String(pickerDay).padStart(2, "0")}</span>
-                <button onMouseDown={(e) => { e.preventDefault(); handleDayChange(1); }}><ChevronRight size={11} /></button>
-              </div>
-            </div>
+  return (
+    <>
+      <div className="search-filter-section-label">{LABELS[mode]}</div>
+      <div className="search-date-picker">
+        <div className="search-date-picker-fields">
+          <div className="search-date-picker-field">
+            <span className="search-date-picker-label">Year</span>
+            <Stepper value={year} onStep={(delta) => update({ ...date, year: year + delta })} />
           </div>
-          <div className="search-date-preview">{formatDate(pickerYear, pickerMonth, pickerDay)}</div>
-          <button
-            className="search-date-apply"
-            onMouseDown={(e) => { e.preventDefault(); handleApply(); }}
-          >
-            Apply
-          </button>
+          <div className="search-date-picker-field">
+            <span className="search-date-picker-label">Month</span>
+            <select className="search-date-select" value={month} onChange={(e) => update({ ...date, month: parseInt(e.target.value) })}>
+              {MONTH_NAMES.map((name, i) => <option key={i} value={i}>{name}</option>)}
+            </select>
+          </div>
+          <div className="search-date-picker-field">
+            <span className="search-date-picker-label">Day</span>
+            <Stepper
+              value={String(day).padStart(2, "0")}
+              onStep={(delta) => setDate({ ...date, day: Math.max(1, Math.min(daysInMonth(year, month), day + delta)) })}
+            />
+          </div>
         </div>
-      </>
-    );
-  }
-);
+        <div className="search-date-preview">{formatDate(year, month, day)}</div>
+        <button className="search-date-apply" onMouseDown={(e) => { e.preventDefault(); apply(); }}>Apply</button>
+      </div>
+    </>
+  );
+}
