@@ -1,20 +1,16 @@
 import SwiftUI
 
-/// Displays "User is typing..." or "User1, User2 are typing..." above the
-/// message input when other users are typing in the current channel.
+/// "Alice is typing...", up to three names, then "Several people are typing...".
 struct TypingIndicator: View {
     let usernames: [String]
 
     var body: some View {
         if !usernames.isEmpty {
             HStack(spacing: 6) {
-                // Animated dots
                 TypingDots()
-
-                Text(typingText)
+                Text(label)
                     .font(.caption)
                     .foregroundStyle(.gray)
-
                 Spacer()
             }
             .padding(.horizontal, 16)
@@ -23,21 +19,15 @@ struct TypingIndicator: View {
         }
     }
 
-    private var typingText: String {
+    private var label: String {
         switch usernames.count {
-        case 1:
-            return "\(usernames[0]) is typing..."
-        case 2:
-            return "\(usernames[0]) and \(usernames[1]) are typing..."
-        case 3:
-            return "\(usernames[0]), \(usernames[1]), and \(usernames[2]) are typing..."
-        default:
-            return "Several people are typing..."
+        case 1: "\(usernames[0]) is typing..."
+        case 2: "\(usernames[0]) and \(usernames[1]) are typing..."
+        case 3: "\(usernames[0]), \(usernames[1]), and \(usernames[2]) are typing..."
+        default: "Several people are typing..."
         }
     }
 }
-
-// MARK: - Animated Dots
 
 private struct TypingDots: View {
     @State private var phase = 0.0
@@ -48,22 +38,18 @@ private struct TypingDots: View {
                 Circle()
                     .fill(Color.gray)
                     .frame(width: 5, height: 5)
-                    .offset(y: dotOffset(for: index))
+                    .offset(y: offset(for: index))
             }
         }
         .onAppear {
-            withAnimation(
-                .easeInOut(duration: 0.6)
-                .repeatForever(autoreverses: true)
-            ) {
-                phase = 1.0
+            withAnimation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true)) {
+                phase = 1
             }
         }
     }
 
-    private func dotOffset(for index: Int) -> CGFloat {
-        let delay = Double(index) * 0.15
-        let progress = max(0, min(1, phase - delay))
+    private func offset(for index: Int) -> CGFloat {
+        let progress = max(0, min(1, phase - Double(index) * 0.15))
         return -3 * sin(progress * .pi)
     }
 }
@@ -75,5 +61,5 @@ private struct TypingDots: View {
         TypingIndicator(usernames: ["Alice", "Bob", "Charlie"])
     }
     .padding()
-    .background(Color(red: 0.11, green: 0.11, blue: 0.14))
+    .background(Theme.bgSecondary)
 }

@@ -1,11 +1,13 @@
 import SwiftUI
 
+/// A voice channel: who is in it (outlined green while speaking), and controls to join, or to
+/// mute, deafen and leave once in.
 struct VoiceView: View {
     let channel: Channel
 
-    @Environment(AuthState.self) private var authState
     @Environment(ChatState.self) private var chatState
     @Environment(VoiceState.self) private var voiceState
+
     private var isInThisChannel: Bool {
         voiceState.isConnected && voiceState.currentChannelId == channel.id
     }
@@ -22,13 +24,16 @@ struct VoiceView: View {
                 if participants.isEmpty && !isInThisChannel {
                     emptyState
                 } else {
-                    participantGrid
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 100, maximum: 140), spacing: 16)], spacing: 16) {
+                        ForEach(participants) { participantCard($0) }
+                    }
+                    .padding(20)
                 }
             }
             .background(Theme.bgSecondary)
 
             Rectangle().fill(Theme.border).frame(height: 1)
-            controlBar
+            controls
         }
         .background(Theme.bgPrimary)
     }
@@ -48,16 +53,6 @@ struct VoiceView: View {
             Spacer()
         }
         .frame(maxWidth: .infinity)
-    }
-
-    private var participantGrid: some View {
-        let columns = [GridItem(.adaptive(minimum: 100, maximum: 140), spacing: 16)]
-        return LazyVGrid(columns: columns, spacing: 16) {
-            ForEach(participants) { participant in
-                participantCard(participant)
-            }
-        }
-        .padding(20)
     }
 
     private func participantCard(_ participant: VoiceParticipant) -> some View {
@@ -88,36 +83,21 @@ struct VoiceView: View {
         )
     }
 
-    private var controlBar: some View {
+    private var controls: some View {
         HStack(spacing: 16) {
             if isInThisChannel {
-                Button { voiceState.toggleMute() } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: voiceState.isMuted ? "mic.slash.fill" : "mic.fill")
-                            .font(.system(size: 20))
-                            .foregroundStyle(voiceState.isMuted ? Theme.danger : Theme.textPrimary)
-                            .frame(width: 44, height: 44)
-                            .background(Theme.bgTertiary)
-                            .clipShape(Circle())
-                        Text(voiceState.isMuted ? "Unmute" : "Mute")
-                            .font(.system(size: 10))
-                            .foregroundStyle(Theme.textMuted)
-                    }
-                }
-
-                Button { voiceState.toggleDeafen() } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: voiceState.isDeafened ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                            .font(.system(size: 20))
-                            .foregroundStyle(voiceState.isDeafened ? Theme.danger : Theme.textPrimary)
-                            .frame(width: 44, height: 44)
-                            .background(Theme.bgTertiary)
-                            .clipShape(Circle())
-                        Text(voiceState.isDeafened ? "Undeafen" : "Deafen")
-                            .font(.system(size: 10))
-                            .foregroundStyle(Theme.textMuted)
-                    }
-                }
+                controlButton(
+                    icon: voiceState.isMuted ? "mic.slash.fill" : "mic.fill",
+                    label: voiceState.isMuted ? "Unmute" : "Mute",
+                    isActive: voiceState.isMuted,
+                    action: voiceState.toggleMute
+                )
+                controlButton(
+                    icon: voiceState.isDeafened ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                    label: voiceState.isDeafened ? "Undeafen" : "Deafen",
+                    isActive: voiceState.isDeafened,
+                    action: voiceState.toggleDeafen
+                )
 
                 Spacer()
 
@@ -155,5 +135,21 @@ struct VoiceView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .background(Theme.bgPrimary)
+    }
+
+    private func controlButton(icon: String, label: String, isActive: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 20))
+                    .foregroundStyle(isActive ? Theme.danger : Theme.textPrimary)
+                    .frame(width: 44, height: 44)
+                    .background(Theme.bgTertiary)
+                    .clipShape(Circle())
+                Text(label)
+                    .font(.system(size: 10))
+                    .foregroundStyle(Theme.textMuted)
+            }
+        }
     }
 }

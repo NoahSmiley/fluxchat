@@ -1,46 +1,25 @@
 import SwiftUI
 
-/// Displays the list of DM conversations for the current user.
-/// Matches the desktop Flux DM sidebar with near-black monochrome aesthetic.
+/// The user's DM conversations with a name filter. Not shown anywhere yet: the drawer has no DM
+/// entry point. Hand `onSelect` the drawer's `onSelectDM` to wire it up.
 struct DMListView: View {
-    @Environment(AuthState.self) private var authState
     @Environment(ChatState.self) private var chatState
-    @Environment(CryptoState.self) private var cryptoState
 
-    @State private var searchText = ""
+    let onSelect: (DMChannel) -> Void
 
-    // MARK: - Desktop Color Palette
-
-    private let bgPrimary = Color(red: 0.039, green: 0.039, blue: 0.039)       // #0a0a0a
-    private let bgSecondary = Color(red: 0.055, green: 0.055, blue: 0.055)     // #0e0e0e
-    private let bgInput = Color(red: 0.086, green: 0.086, blue: 0.086)         // #161616
-    private let bgTertiary = Color(red: 0.102, green: 0.102, blue: 0.102)      // #1a1a1a
-    private let borderColor = Color(red: 0.086, green: 0.086, blue: 0.086)     // #161616
-    private let textPrimary = Color(red: 0.91, green: 0.91, blue: 0.91)        // #e8e8e8
-    private let textSecondary = Color(red: 0.533, green: 0.533, blue: 0.533)   // #888888
-    private let textMuted = Color(red: 0.333, green: 0.333, blue: 0.333)       // #555555
-    private let selectedBg = Color.white.opacity(0.08)
-
-    // MARK: - Filtered Channels
+    @State private var filter = ""
 
     private var filteredChannels: [DMChannel] {
-        if searchText.isEmpty {
-            return chatState.dmChannels
-        }
-        return chatState.dmChannels.filter {
-            $0.otherUser.username.localizedCaseInsensitiveContains(searchText)
-        }
+        guard !filter.isEmpty else { return chatState.dmChannels }
+        return chatState.dmChannels.filter { $0.otherUser.username.localizedCaseInsensitiveContains(filter) }
     }
-
-    // MARK: - Body
 
     var body: some View {
         VStack(spacing: 0) {
-            // Section label (desktop dm-header-label style)
             HStack {
                 Text("DIRECT MESSAGES")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(textMuted)
+                    .foregroundStyle(Theme.textMuted)
                     .tracking(0.5)
                 Spacer()
             }
@@ -48,174 +27,106 @@ struct DMListView: View {
             .padding(.top, 16)
             .padding(.bottom, 10)
 
-            // Search bar
-            searchBar
+            filterField
 
-            // Content
             if chatState.dmChannels.isEmpty {
-                emptyState
+                placeholder(icon: "bubble.left.and.bubble.right", title: "No conversations yet",
+                            detail: "Start a DM from a user's profile")
             } else if filteredChannels.isEmpty {
-                noResultsState
+                placeholder(icon: nil, title: "No results found", detail: nil)
             } else {
-                dmList
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(filteredChannels) { channel in
+                            row(channel)
+                                .onTapGesture { onSelect(channel) }
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.top, 4)
+                }
+                .refreshable { await chatState.loadDMChannels() }
             }
         }
-        .background(bgPrimary)
-        .task {
-            await chatState.loadDMChannels()
-        }
+        .background(Theme.bgPrimary)
+        .task { await chatState.loadDMChannels() }
     }
 
-    // MARK: - Search Bar
-
-    private var searchBar: some View {
+    private var filterField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .foregroundStyle(textMuted)
+                .foregroundStyle(Theme.textMuted)
                 .font(.system(size: 13))
-
-            TextField("Search conversations...", text: $searchText)
-                .foregroundStyle(textPrimary)
+            TextField("Search conversations...", text: $filter)
+                .foregroundStyle(Theme.textPrimary)
                 .font(.system(size: 14))
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .background(bgInput)
+        .background(Theme.bgInput)
         .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(bgTertiary, lineWidth: 1)
-        )
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.bgTertiary, lineWidth: 1))
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
     }
 
-    // MARK: - DM List
+    private func row(_ channel: DMChannel) -> some View {
+        let isSelected = chatState.selectedDMChannelId == channel.id
+        let isOnline = chatState.onlineUsers.contains(channel.otherUser.id)
+        let onlineGreen = Color(red: 0.298, green: 0.686, blue: 0.314)
 
-    private var dmList: some View {
-        ScrollView {
-            LazyVStack(spacing: 2) {
-                ForEach(filteredChannels) { channel in
-                    DMRowView(
-                        channel: channel,
-                        isSelected: chatState.selectedDMChannelId == channel.id,
-                        isOnline: chatState.onlineUsers.contains(channel.otherUser.id),
-                        textPrimary: textPrimary,
-                        textSecondary: textSecondary,
-                        selectedBg: selectedBg,
-                        bgPrimary: bgPrimary
-                    )
-                    .onTapGesture {
-                        Task {
-                            await chatState.selectDM(channel.id)
-                        }
-                    }
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.top, 4)
-        }
-        .refreshable {
-            await chatState.loadDMChannels()
-        }
-    }
-
-    // MARK: - Empty State
-
-    private var emptyState: some View {
-        VStack(spacing: 12) {
-            Spacer()
-
-            Image(systemName: "bubble.left.and.bubble.right")
-                .font(.system(size: 36))
-                .foregroundStyle(textMuted.opacity(0.6))
-
-            Text("No conversations yet")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(textMuted)
-
-            Text("Start a DM from a user's profile")
-                .font(.system(size: 13))
-                .foregroundStyle(textMuted.opacity(0.7))
-
-            Spacer()
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    // MARK: - No Search Results
-
-    private var noResultsState: some View {
-        VStack(spacing: 8) {
-            Spacer()
-
-            Text("No results found")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(textMuted)
-
-            Spacer()
-        }
-        .frame(maxWidth: .infinity)
-    }
-}
-
-// MARK: - DM Row View
-
-/// A single row in the DM list showing the other user's avatar, name, and
-/// online status indicator. Matches desktop Flux DM sidebar entry styling.
-private struct DMRowView: View {
-    let channel: DMChannel
-    let isSelected: Bool
-    let isOnline: Bool
-    let textPrimary: Color
-    let textSecondary: Color
-    let selectedBg: Color
-    let bgPrimary: Color
-
-    var body: some View {
-        HStack(spacing: 12) {
-            // Avatar with online indicator
+        return HStack(spacing: 12) {
             ZStack(alignment: .bottomTrailing) {
-                AvatarView(
-                    username: channel.otherUser.username,
-                    image: channel.otherUser.image,
-                    size: 36
-                )
-
-                // Online indicator dot
+                AvatarView(username: channel.otherUser.username, image: channel.otherUser.image, size: 36)
                 if isOnline {
                     Circle()
-                        .fill(Color(red: 0.298, green: 0.686, blue: 0.314)) // muted green
+                        .fill(onlineGreen)
                         .frame(width: 10, height: 10)
-                        .overlay(
-                            Circle()
-                                .stroke(bgPrimary, lineWidth: 2)
-                        )
+                        .overlay(Circle().stroke(Theme.bgPrimary, lineWidth: 2))
                         .offset(x: 1, y: 1)
                 }
             }
 
-            // Username
             Text(channel.otherUser.username)
                 .font(.system(size: 14, weight: isSelected ? .semibold : .medium))
-                .foregroundStyle(isSelected ? .white : textSecondary)
+                .foregroundStyle(isSelected ? .white : Theme.textSecondary)
                 .lineLimit(1)
 
             Spacer()
 
-            // Online text indicator
             if isOnline {
                 Circle()
-                    .fill(Color(red: 0.298, green: 0.686, blue: 0.314))
+                    .fill(onlineGreen)
                     .frame(width: 6, height: 6)
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(isSelected ? selectedBg : .clear)
+        .background(isSelected ? Color.white.opacity(0.08) : .clear)
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle())
+    }
+
+    private func placeholder(icon: String?, title: String, detail: String?) -> some View {
+        VStack(spacing: 12) {
+            Spacer()
+            if let icon {
+                Image(systemName: icon)
+                    .font(.system(size: 36))
+                    .foregroundStyle(Theme.textMuted.opacity(0.6))
+            }
+            Text(title)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(Theme.textMuted)
+            if let detail {
+                Text(detail)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.textMuted.opacity(0.7))
+            }
+            Spacer()
+        }
+        .frame(maxWidth: .infinity)
     }
 }

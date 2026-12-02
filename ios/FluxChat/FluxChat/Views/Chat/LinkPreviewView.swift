@@ -1,40 +1,32 @@
+import OSLog
 import SwiftUI
 
-/// Displays a rich link preview card for the first URL found in a message.
-/// Fetches preview data from the server's `/link-preview` endpoint and caches
-/// results in a shared actor-isolated dictionary to avoid redundant network calls.
-///
-/// Styled as a dark card matching the Flux aesthetic:
-/// - Background: #1a1a1a (Theme.bgTertiary)
-/// - Border: #161616 (Theme.border)
-/// - Rounded corners, optional image, domain label, title, description
+/// A card for the first link in a message, built from the server's /link-preview. Previews are
+/// kept for the life of the app, so scrolling back past a link does not fetch it again.
 struct LinkPreviewView: View {
     let messageText: String
 
     @State private var preview: LinkPreview?
     @State private var isLoading = false
-    @State private var hasFailed = false
+
+    @MainActor private static var cache: [String: LinkPreview] = [:]
+    private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
     var body: some View {
         Group {
             if let preview {
-                linkCard(preview)
+                card(preview)
             } else if isLoading {
                 loadingPlaceholder
             }
-            // If hasFailed or no URL found, show nothing
         }
-        .task(id: messageText) {
-            await loadPreview()
-        }
+        .task(id: messageText) { await load() }
     }
 
-    // MARK: - Link Card
-
-    private func linkCard(_ preview: LinkPreview) -> some View {
+    private func card(_ preview: LinkPreview) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Optional preview image
-            if let imageURL = preview.image, let url = URL(string: imageURL) {
-                AsyncImage(url: url) { phase in
+            if let imageURL = preview.image.flatMap(URL.init(string:)) {
+                AsyncImage(url: imageURL) { phase in
                     switch phase {
                     case .success(let image):
                         image
@@ -49,33 +41,24 @@ struct LinkPreviewView: View {
                         Rectangle()
                             .fill(Color.white.opacity(0.03))
                             .frame(height: 140)
-                            .overlay(
-                                ProgressView()
-                                    .tint(Theme.textMuted)
-                            )
+                            .overlay(ProgressView().tint(Theme.textMuted))
                     }
                 }
             }
 
-            // Text content
             VStack(alignment: .leading, spacing: 4) {
-                // Domain
                 if let domain = preview.domain {
                     Text(domain.uppercased())
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(Theme.textMuted)
                         .tracking(0.5)
                 }
-
-                // Title
                 if let title = preview.title, !title.isEmpty {
                     Text(title)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Theme.accent)
                         .lineLimit(2)
                 }
-
-                // Description
                 if let description = preview.description, !description.isEmpty {
                     Text(description)
                         .font(.system(size: 12))
@@ -88,14 +71,9 @@ struct LinkPreviewView: View {
         .frame(maxWidth: 340, alignment: .leading)
         .background(Theme.bgTertiary)
         .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(Theme.border, lineWidth: 1)
-        )
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border, lineWidth: 1))
         .padding(.top, 6)
     }
-
-    // MARK: - Loading Placeholder
 
     private var loadingPlaceholder: some View {
         HStack(spacing: 8) {
@@ -110,70 +88,27 @@ struct LinkPreviewView: View {
         .padding(.top, 4)
     }
 
-    // MARK: - Data Loading
-
-    private func loadPreview() async {
-        guard let url = extractFirstURL(from: messageText) else { return }
-
-        // Check cache first
-        if let cached = LinkPreviewCache.shared.get(url: url) {
-            self.preview = cached
+    private func load() async {
+        // An edit can remove or change the link.
+        preview = nil
+        guard let url = Self.firstLink(in: messageText) else { return }
+        if let cached = Self.cache[url] {
+            preview = cached
             return
         }
 
         isLoading = true
-        hasFailed = false
-
+        defer { isLoading = false }
         do {
             let result = try await MessageAPI.getLinkPreview(url: url)
-            LinkPreviewCache.shared.set(url: url, preview: result)
-            await MainActor.run {
-                self.preview = result
-                self.isLoading = false
-            }
+            Self.cache[url] = result
+            preview = result
         } catch {
-            print("[LinkPreviewView] Failed to load preview for \(url): \(error.localizedDescription)")
-            await MainActor.run {
-                self.isLoading = false
-                self.hasFailed = true
-            }
+            Logger.chat.error("Link preview failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 
-    // MARK: - URL Extraction
-
-    /// Extracts the first URL found in the message text using NSDataDetector.
-    private func extractFirstURL(from text: String) -> String? {
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
-            return nil
-        }
-        let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        let matches = detector.matches(in: text, options: [], range: range)
-        return matches.first?.url?.absoluteString
-    }
-}
-
-// MARK: - Link Preview Cache
-
-/// A simple in-memory cache for link preview results, keyed by URL string.
-/// Thread-safe via actor isolation.
-final class LinkPreviewCache: @unchecked Sendable {
-    static let shared = LinkPreviewCache()
-
-    private var cache: [String: LinkPreview] = [:]
-    private let lock = NSLock()
-
-    private init() {}
-
-    func get(url: String) -> LinkPreview? {
-        lock.lock()
-        defer { lock.unlock() }
-        return cache[url]
-    }
-
-    func set(url: String, preview: LinkPreview) {
-        lock.lock()
-        defer { lock.unlock() }
-        cache[url] = preview
+    private static func firstLink(in text: String) -> String? {
+        linkDetector?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text))?.url?.absoluteString
     }
 }
