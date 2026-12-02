@@ -99,11 +99,11 @@ impl GatewayState {
     /// Force-clear all voice participants for a channel (used when admin deletes a room
     /// that has stale participant entries from disconnected clients).
     pub async fn clear_voice_channel(&self, channel_id: &str) {
+        // Same lock order as voice_join/voice_leave (clients, then participants).
+        let mut clients = self.clients.write().await;
         let mut vp = self.voice_participants.write().await;
         vp.remove(channel_id);
 
-        // Also clear voice_channel_id from any clients that still reference this channel
-        let mut clients = self.clients.write().await;
         for client in clients.values_mut() {
             if client.voice_channel_id.as_deref() == Some(channel_id) {
                 client.voice_channel_id = None;

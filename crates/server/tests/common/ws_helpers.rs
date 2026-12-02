@@ -4,6 +4,9 @@ use futures::{SinkExt, StreamExt};
 use serde_json::Value;
 use tokio_tungstenite::tungstenite::Message;
 
+pub type WsStream =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
 /// Start the test app on a random TCP port and return the base URL.
 pub async fn start_server() -> (String, sqlx::SqlitePool) {
     let pool = super::setup_test_db().await;
@@ -24,11 +27,7 @@ pub async fn start_server() -> (String, sqlx::SqlitePool) {
 }
 
 /// Connect a WebSocket with a session token.
-pub async fn ws_connect(
-    base: &str,
-    token: &str,
-) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>
-{
+pub async fn ws_connect(base: &str, token: &str) -> WsStream {
     let ws_url = format!(
         "{}/gateway?token={}",
         base.replace("http://", "ws://"),
@@ -40,9 +39,7 @@ pub async fn ws_connect(
 
 /// Read next text message parsed as JSON, with timeout.
 pub async fn recv_json(
-    ws: &mut tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
+    ws: &mut WsStream,
 ) -> Option<Value> {
     let timeout = tokio::time::timeout(std::time::Duration::from_secs(3), ws.next()).await;
     match timeout {
@@ -53,9 +50,7 @@ pub async fn recv_json(
 
 /// Drain all pending messages until timeout.
 pub async fn drain_messages(
-    ws: &mut tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
+    ws: &mut WsStream,
 ) -> Vec<Value> {
     let mut messages = Vec::new();
     loop {
@@ -75,9 +70,7 @@ pub async fn drain_messages(
 
 /// Send a JSON message over WebSocket.
 pub async fn send_json(
-    ws: &mut tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
+    ws: &mut WsStream,
     value: &Value,
 ) {
     ws.send(Message::Text(serde_json::to_string(value).unwrap().into()))

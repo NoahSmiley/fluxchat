@@ -2,6 +2,7 @@ mod common;
 
 use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum_test::TestServer;
+use common::ws_helpers::{drain_messages, send_json, start_server, ws_connect, WsStream};
 use serde_json::json;
 
 fn auth_header(token: &str) -> (HeaderName, HeaderValue) {
@@ -179,68 +180,73 @@ async fn delete_empty_room_as_creator() {
     assert_eq!(count, 0, "Room should be deleted from database");
 }
 
+/// Joins `room_id` over the gateway and returns a fresh observer's view of the room's
+/// voice participants (from the initial `voice_state` events sent on connect).
+async fn occupy_room(base: &str, token: &str, room_id: &str) -> WsStream {
+    let mut ws = ws_connect(base, token).await;
+    drain_messages(&mut ws).await;
+    send_json(
+        &mut ws,
+        &json!({ "type": "voice_state_update", "channelId": room_id, "action": "join" }),
+    )
+    .await;
+    drain_messages(&mut ws).await;
+    ws
+}
+
+async fn room_participant_count(base: &str, token: &str, room_id: &str) -> usize {
+    let mut observer = ws_connect(base, token).await;
+    drain_messages(&mut observer)
+        .await
+        .iter()
+        .find(|m| m["type"] == "voice_state" && m["channelId"] == room_id)
+        .map_or(0, |m| m["participants"].as_array().map_or(0, Vec::len))
+}
+
 #[tokio::test]
-async fn delete_room_with_participants_returns_403() {
-    // This test uses a live server with WebSocket to add a voice participant.
-    // The axum-test TestServer doesn't run the gateway, so we start a real server.
-    let pool = common::setup_test_db().await;
-    let app = common::create_test_app(pool.clone());
-
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let base = format!("http://127.0.0.1:{}", addr.port());
-
-    tokio::spawn(async move {
-        axum::serve(listener, app).await.unwrap();
-    });
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-
+async fn delete_occupied_room_clears_its_participants() {
+    let (base, pool) = start_server().await;
     let (user_id, token) =
         common::create_test_user(&pool, "alice@test.com", "alice", "pass123").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let room_id = common::create_room(&pool, &server_id, "Active Room", &user_id).await;
 
-    // Connect via WS and join voice in this room
-    use futures::SinkExt;
-    use tokio_tungstenite::{connect_async, tungstenite::Message};
+    let _ws = occupy_room(&base, &token, &room_id).await;
+    assert_eq!(room_participant_count(&base, &token, &room_id).await, 1);
 
-    let ws_url = format!("{}/gateway?token={}", base.replace("http://", "ws://"), token);
-    let (mut ws, _) = connect_async(&ws_url).await.unwrap();
-
-    // Drain initial messages
-    loop {
-        let timeout = tokio::time::timeout(std::time::Duration::from_millis(200),
-            futures::StreamExt::next(&mut ws)).await;
-        match timeout {
-            Ok(Some(Ok(_))) => {},
-            _ => break,
-        }
-    }
-
-    // Join voice in the room
-    ws.send(Message::Text(
-        serde_json::to_string(&json!({
-            "type": "voice_state_update",
-            "channelId": room_id,
-            "action": "join"
-        }))
-        .unwrap()
-        .into(),
-    ))
-    .await
-    .unwrap();
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-
-    // Try to delete room via HTTP — should fail
-    let client = reqwest::Client::new();
-    let res = client
-        .delete(format!("{}/api/servers/{}/channels/{}", base, server_id, room_id))
-        .header("Authorization", format!("Bearer {}", token))
+    let res = reqwest::Client::new()
+        .delete(format!("{base}/api/servers/{server_id}/channels/{room_id}"))
+        .bearer_auth(&token)
         .send()
         .await
         .unwrap();
 
-    assert_eq!(res.status(), 403, "Cannot delete a room with active participants");
+    assert_eq!(res.status(), 204);
+    assert_eq!(room_participant_count(&base, &token, &room_id).await, 0);
+}
+
+#[tokio::test]
+async fn rejected_room_delete_leaves_participants_alone() {
+    let (base, pool) = start_server().await;
+    let (owner_id, owner_token) =
+        common::create_test_user(&pool, "owner@test.com", "owner", "pass123").await;
+    let (member_id, member_token) =
+        common::create_test_user(&pool, "member@test.com", "member", "pass123").await;
+    let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
+    common::add_member(&pool, &member_id, &server_id, "member").await;
+    let room_id = common::create_room(&pool, &server_id, "Owner Room", &owner_id).await;
+
+    let _ws = occupy_room(&base, &owner_token, &room_id).await;
+
+    let res = reqwest::Client::new()
+        .delete(format!("{base}/api/servers/{server_id}/channels/{room_id}"))
+        .bearer_auth(&member_token)
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(res.status(), 403);
+    assert_eq!(room_participant_count(&base, &owner_token, &room_id).await, 1);
 }
 
 #[tokio::test]

@@ -178,12 +178,6 @@ pub async fn delete_channel(
     let is_admin_or_owner = matches!(role.as_deref(), Some("owner") | Some("admin"));
 
     if channel.is_room == 1 {
-        // Force-clear any stale voice participants so the room can be deleted.
-        // Stale entries can accumulate from WebSocket reconnect races.
-        state.gateway.clear_voice_channel(&channel_id).await;
-    }
-
-    if channel.is_room == 1 {
         let is_creator = channel.creator_id.as_deref() == Some(&user.id);
         if !is_admin_or_owner && !is_creator {
             return (StatusCode::FORBIDDEN).into_response();
@@ -197,6 +191,12 @@ pub async fn delete_channel(
         .bind(&server_id)
         .execute(&state.db)
         .await;
+
+    if channel.is_room == 1 {
+        // Occupied rooms can be deleted: drop their participants, including stale
+        // entries left behind by WebSocket reconnect races.
+        state.gateway.clear_voice_channel(&channel_id).await;
+    }
 
     state
         .gateway
