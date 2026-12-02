@@ -1,66 +1,7 @@
+import type { StoreApi } from "zustand";
 import type { SpotifyAccount, ListeningSession, QueueItem, SpotifyTrack, WSServerEvent } from "@/types/shared.js";
 
-// ═══════════════════════════════════════════════════════════════════
-// PKCE helpers
-// ═══════════════════════════════════════════════════════════════════
-
-export function generateRandomString(length: number): string {
-  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
-  const values = crypto.getRandomValues(new Uint8Array(length));
-  return Array.from(values, (v) => chars[v % chars.length]).join("");
-}
-
-async function sha256(plain: string): Promise<ArrayBuffer> {
-  const encoder = new TextEncoder();
-  return crypto.subtle.digest("SHA-256", encoder.encode(plain));
-}
-
-function base64urlEncode(buf: ArrayBuffer): string {
-  return btoa(String.fromCharCode(...new Uint8Array(buf)))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-}
-
-export async function generateCodeChallenge(verifier: string): Promise<string> {
-  const hash = await sha256(verifier);
-  return base64urlEncode(hash);
-}
-
-// ═══════════════════════════════════════════════════════════════════
-// Spotify Web Playback SDK type declarations
-// ═══════════════════════════════════════════════════════════════════
-
-declare global {
-  interface Window {
-    Spotify?: {
-      Player: new (options: {
-        name: string;
-        getOAuthToken: (cb: (token: string) => void) => void;
-        volume?: number;
-      }) => SpotifyPlayer;
-    };
-    onSpotifyWebPlaybackSDKReady?: () => void;
-  }
-}
-
-export interface SpotifyPlayer {
-  connect(): Promise<boolean>;
-  disconnect(): void;
-  addListener(event: string, cb: (data: any) => void): void;
-  removeListener(event: string): void;
-  getCurrentState(): Promise<SpotifyPlayerState | null>;
-  setName(name: string): Promise<void>;
-  getVolume(): Promise<number>;
-  setVolume(volume: number): Promise<void>;
-  pause(): Promise<void>;
-  resume(): Promise<void>;
-  togglePlay(): Promise<void>;
-  seek(positionMs: number): Promise<void>;
-  previousTrack(): Promise<void>;
-  nextTrack(): Promise<void>;
-}
-
+/** Spotify Web Playback SDK (https://sdk.scdn.co/spotify-player.js), as far as we use it. */
 export interface SpotifyPlayerState {
   paused: boolean;
   position: number;
@@ -76,6 +17,47 @@ export interface SpotifyPlayerState {
   };
 }
 
+interface SpotifyPlayerEvents {
+  ready: { device_id: string };
+  not_ready: { device_id: string };
+  player_state_changed: SpotifyPlayerState | null;
+  initialization_error: { message: string };
+  authentication_error: { message: string };
+  account_error: { message: string };
+  playback_error: { message: string };
+}
+
+export type SpotifyPlayerEvent = keyof SpotifyPlayerEvents;
+
+export interface SpotifyPlayer {
+  connect(): Promise<boolean>;
+  disconnect(): void;
+  addListener<E extends SpotifyPlayerEvent>(event: E, callback: (data: SpotifyPlayerEvents[E]) => void): boolean;
+  removeListener(event: SpotifyPlayerEvent): boolean;
+  setVolume(volume: number): Promise<void>;
+  pause(): Promise<void>;
+  resume(): Promise<void>;
+  seek(positionMs: number): Promise<void>;
+}
+
+declare global {
+  interface Window {
+    Spotify?: {
+      Player: new (options: {
+        name: string;
+        getOAuthToken: (callback: (token: string) => void) => void;
+        volume?: number;
+      }) => SpotifyPlayer;
+    };
+    onSpotifyWebPlaybackSDKReady?: () => void;
+    /** Survive Vite HMR re-evaluating the store, so dev reloads keep one player device. */
+    __fluxSpotifyPlayer?: SpotifyPlayer | null;
+    __fluxSpotifyDeviceId?: string | null;
+  }
+}
+
+export type MusicSource = "spotify" | "youtube";
+
 export interface SpotifyState {
   account: SpotifyAccount | null;
   player: SpotifyPlayer | null;
@@ -87,9 +69,10 @@ export interface SpotifyState {
   isHost: boolean;
   searchResults: SpotifyTrack[];
   searchLoading: boolean;
+  /** Waiting for the OAuth flow in the browser to link the account. */
   polling: boolean;
   oauthError: string | null;
-  searchSource: "spotify" | "youtube";
+  searchSource: MusicSource;
   searchInput: string;
 
   loadAccount: () => Promise<void>;
@@ -98,6 +81,7 @@ export interface SpotifyState {
   initializeSDK: () => void;
   connectPlayer: () => void;
   disconnectPlayer: () => void;
+  /** The SDK device id, reconnecting the player if needed; null if it never comes up. */
   ensureDeviceId: () => Promise<string | null>;
   updateActivity: () => void;
   searchTracks: (query: string) => Promise<void>;
@@ -107,83 +91,16 @@ export interface SpotifyState {
   endSession: () => Promise<void>;
   addTrackToQueue: (track: SpotifyTrack) => Promise<void>;
   removeFromQueue: (itemId: string) => Promise<void>;
+  /** Plays `trackUri` for the whole session, or resumes without one. */
   play: (trackUri?: string, source?: string) => Promise<void>;
   pause: () => void;
+  /** Skips to `trackUri`, or the head of the queue. */
   skip: (trackUri?: string) => void;
   seek: (ms: number) => void;
   setVolume: (vol: number) => void;
   handleWSEvent: (event: WSServerEvent) => void;
-  cleanup: () => void;
   setSearchInput: (input: string) => void;
-  setSearchSource: (source: "spotify" | "youtube") => void;
+  setSearchSource: (source: MusicSource) => void;
 }
 
-// ═══════════════════════════════════════════════════════════════════
-// HMR persistence helpers
-// ═══════════════════════════════════════════════════════════════════
-
-// window properties survive Vite HMR module re-evaluation,
-// so we keep the Spotify Player alive instead of recreating it every time.
-const W = window as any;
-
-export function getPersistedPlayer(): SpotifyPlayer | null {
-  return W.__fluxSpotifyPlayer ?? null;
-}
-
-export function getPersistedDeviceId(): string | null {
-  return W.__fluxSpotifyDeviceId ?? null;
-}
-
-export function persistPlayer(player: SpotifyPlayer | null, deviceId: string | null) {
-  W.__fluxSpotifyPlayer = player;
-  W.__fluxSpotifyDeviceId = deviceId;
-}
-
-// ═══════════════════════════════════════════════════════════════════
-// Shared helpers
-// ═══════════════════════════════════════════════════════════════════
-
-import { useYouTubeStore, getYouTubeAudio } from "@/stores/youtube.js";
-import * as api from "@/lib/api/index.js";
-import { dbg } from "@/lib/debug.js";
-
-/** Helper to get YouTube store state (synchronous). */
-export function yt() {
-  return useYouTubeStore.getState();
-}
-
-export { useYouTubeStore, getYouTubeAudio, dbg };
-
-/** Play a track on a Spotify device, retrying on 404 (device not yet registered). */
-export async function playOnDevice(deviceId: string, uris: string[], positionMs?: number): Promise<boolean> {
-  dbg("spotify", `playOnDevice deviceId=${deviceId} positionMs=${positionMs ?? 0}`, { uris });
-  const bodyObj: Record<string, unknown> = { uris };
-  if (positionMs != null && positionMs > 0) {
-    bodyObj.position_ms = Math.round(positionMs);
-  }
-  for (let attempt = 0; attempt < 4; attempt++) {
-    try {
-      const { accessToken } = await api.getSpotifyToken();
-      const res = await fetch(`https://api.spotify.com/v1/me/player/play?device_id=${deviceId}`, {
-        method: "PUT",
-        headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify(bodyObj),
-      });
-      if (res.ok) {
-        dbg("spotify", `playOnDevice success on attempt ${attempt + 1}`);
-        return true;
-      }
-      if (res.status === 404 && attempt < 3) {
-        dbg("spotify", `playOnDevice 404 on attempt ${attempt + 1}, retrying...`);
-        await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
-        continue;
-      }
-      dbg("spotify", `playOnDevice failed status=${res.status}`, await res.text().catch(() => ""));
-      return false;
-    } catch (e) {
-      dbg("spotify", "playOnDevice error", e);
-      return false;
-    }
-  }
-  return false;
-}
+export type SpotifyStore = StoreApi<SpotifyState>;

@@ -12,7 +12,7 @@ vi.mock("../../lib/api/index.js", () => ({
   getListeningSession: vi.fn(),
   deleteListeningSession: vi.fn(),
   addToQueue: vi.fn(),
-  removeFromQueue: vi.fn(),
+  removeFromQueue: vi.fn(() => Promise.resolve({ success: true })),
   getStoredToken: vi.fn(() => null),
   setStoredToken: vi.fn(),
   getSession: vi.fn(() => Promise.resolve(null)),
@@ -326,35 +326,6 @@ describe("useSpotifyStore", () => {
       const remaining = useSpotifyStore.getState().queue;
       expect(remaining).toHaveLength(1);
       expect(remaining[0].trackUri).toBe("spotify:track:first");
-    });
-  });
-
-  // ── cleanup ──
-
-  describe("cleanup", () => {
-    it("disconnects player", () => {
-      const mockPlayer = {
-        disconnect: vi.fn(),
-        connect: vi.fn(() => Promise.resolve(true)),
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        getCurrentState: vi.fn(),
-        setName: vi.fn(),
-        getVolume: vi.fn(),
-        setVolume: vi.fn(),
-        pause: vi.fn(),
-        resume: vi.fn(),
-        togglePlay: vi.fn(),
-        seek: vi.fn(),
-        previousTrack: vi.fn(),
-        nextTrack: vi.fn(),
-      };
-      useSpotifyStore.setState({ player: mockPlayer as any });
-
-      useSpotifyStore.getState().cleanup();
-
-      expect(mockPlayer.disconnect).toHaveBeenCalled();
-      expect(useSpotifyStore.getState().player).toBeNull();
     });
   });
 });

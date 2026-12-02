@@ -1,41 +1,24 @@
-import {
-  Mic, MicOff, Headphones, HeadphoneOff,
-  PhoneOff, Monitor, MonitorOff,
-} from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
+import { Mic, MicOff, Headphones, HeadphoneOff, PhoneOff, Monitor, MonitorOff } from "lucide-react";
+import { useVoiceStore } from "@/stores/voice/index.js";
 
-interface VoiceControlsBarProps {
-  isMuted: boolean;
-  isDeafened: boolean;
-  isScreenSharing: boolean;
-  toggleMute: () => void;
-  toggleDeafen: () => void;
-  toggleScreenShare: () => void;
-  leaveVoiceChannel: () => void;
-}
+export function VoiceControlsBar() {
+  const { isMuted, isDeafened, isScreenSharing, toggleMute, toggleDeafen, toggleScreenShare, leaveVoiceChannel } = useVoiceStore(useShallow((s) => ({
+    isMuted: s.isMuted,
+    isDeafened: s.isDeafened,
+    isScreenSharing: s.isScreenSharing,
+    toggleMute: s.toggleMute,
+    toggleDeafen: s.toggleDeafen,
+    toggleScreenShare: s.toggleScreenShare,
+    leaveVoiceChannel: s.leaveVoiceChannel,
+  })));
 
-export function VoiceControlsBar({
-  isMuted,
-  isDeafened,
-  isScreenSharing,
-  toggleMute,
-  toggleDeafen,
-  toggleScreenShare,
-  leaveVoiceChannel,
-}: VoiceControlsBarProps) {
   return (
     <div className="voice-controls-bar">
-      <button
-        className={`voice-ctrl-btn ${isMuted ? "active" : ""}`}
-        onClick={toggleMute}
-        title={isMuted ? "Unmute" : "Mute"}
-      >
+      <button className={`voice-ctrl-btn ${isMuted ? "active" : ""}`} onClick={toggleMute} title={isMuted ? "Unmute" : "Mute"}>
         {isMuted ? <MicOff size={20} /> : <Mic size={20} />}
       </button>
-      <button
-        className={`voice-ctrl-btn ${isDeafened ? "active" : ""}`}
-        onClick={toggleDeafen}
-        title={isDeafened ? "Undeafen" : "Deafen"}
-      >
+      <button className={`voice-ctrl-btn ${isDeafened ? "active" : ""}`} onClick={toggleDeafen} title={isDeafened ? "Undeafen" : "Deafen"}>
         {isDeafened ? <HeadphoneOff size={20} /> : <Headphones size={20} />}
       </button>
       <button
@@ -45,11 +28,7 @@ export function VoiceControlsBar({
       >
         {isScreenSharing ? <MonitorOff size={20} /> : <Monitor size={20} />}
       </button>
-      <button
-        className="voice-ctrl-btn disconnect"
-        onClick={leaveVoiceChannel}
-        title="Disconnect"
-      >
+      <button className="voice-ctrl-btn disconnect" onClick={leaveVoiceChannel} title="Disconnect">
         <PhoneOff size={20} />
       </button>
     </div>

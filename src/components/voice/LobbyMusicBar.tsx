@@ -1,8 +1,9 @@
 import { useShallow } from "zustand/react/shallow";
 import { useVoiceStore } from "@/stores/voice/index.js";
+import { LOBBY_DEFAULT_VOLUME } from "@/stores/voice/lobby.js";
 import { Music, X, Volume1, VolumeX } from "lucide-react";
 
-// ── Lobby Music Bar (Easter Egg) ──
+/** Controls for the waiting-room music, shown while it plays. */
 export function LobbyMusicBar() {
   const { lobbyMusicPlaying, lobbyMusicVolume, setLobbyMusicVolume, stopLobbyMusicAction } = useVoiceStore(useShallow((s) => ({
     lobbyMusicPlaying: s.lobbyMusicPlaying, lobbyMusicVolume: s.lobbyMusicVolume,
@@ -20,7 +21,7 @@ export function LobbyMusicBar() {
       <div className="lobby-music-controls">
         <button
           className="lobby-music-mute-btn"
-          onClick={() => setLobbyMusicVolume(lobbyMusicVolume > 0 ? 0 : 0.15)}
+          onClick={() => setLobbyMusicVolume(lobbyMusicVolume > 0 ? 0 : LOBBY_DEFAULT_VOLUME)}
           title={lobbyMusicVolume === 0 ? "Unmute" : "Mute"}
         >
           {lobbyMusicVolume === 0 ? <VolumeX size={16} /> : <Volume1 size={16} />}

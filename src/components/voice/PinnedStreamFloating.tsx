@@ -1,11 +1,33 @@
 import { useEffect, useRef, useCallback, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { Track, RoomEvent, VideoQuality, type RemoteTrackPublication } from "livekit-client";
-import { useVoiceStore } from "@/stores/voice/index.js";
 import { X } from "lucide-react";
-import type { VoiceState } from "@/stores/voice/types.js";
+import { useVoiceStore } from "@/stores/voice/index.js";
+import type { FloatingCorner } from "@/stores/voice/types.js";
+import { useScreenShareVideo } from "./useScreenShareVideo.js";
 
-type Corner = VoiceState["floatingCorner"];
+const MIN_WIDTH = 200;
+const MAX_WIDTH = 800;
+
+function nearestCorner(x: number, y: number): FloatingCorner {
+  const vertical = y < window.innerHeight / 2 ? "top" : "bottom";
+  const horizontal = x < window.innerWidth / 2 ? "left" : "right";
+  return `${vertical}-${horizontal}`;
+}
+
+/** Runs `onMove` / `onUp` for document mouse events while `active`, with text selection off. */
+function useDocumentDrag(active: boolean, onMove: (e: MouseEvent) => void, onUp: (e: MouseEvent) => void) {
+  useEffect(() => {
+    if (!active) return;
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseup", onUp);
+    document.body.style.userSelect = "none";
+    return () => {
+      document.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseup", onUp);
+      document.body.style.userSelect = "";
+    };
+  }, [active, onMove, onUp]);
+}
 
 interface Props {
   participantId: string;
@@ -13,164 +35,74 @@ interface Props {
   onGoToStreams: () => void;
 }
 
+/** Picture-in-picture of the pinned stream: drag to snap to a corner, resize from the inner corner. */
 export function PinnedStreamFloating({ participantId, username, onGoToStreams }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const { room, screenRoom, floatingCorner, setFloatingCorner, dismissFloating, floatingSize, setFloatingSize } = useVoiceStore(useShallow((s) => ({
-    room: s.room, screenRoom: s.screenRoom,
-    floatingCorner: s.floatingCorner, setFloatingCorner: s.setFloatingCorner,
-    dismissFloating: s.dismissFloating, floatingSize: s.floatingSize, setFloatingSize: s.setFloatingSize,
+  const { room, floatingCorner, setFloatingCorner, dismissFloating, floatingSize, setFloatingSize } = useVoiceStore(useShallow((s) => ({
+    room: s.screenRoom ?? s.room,
+    floatingCorner: s.floatingCorner,
+    setFloatingCorner: s.setFloatingCorner,
+    dismissFloating: s.dismissFloating,
+    floatingSize: s.floatingSize,
+    setFloatingSize: s.setFloatingSize,
   })));
-  const lkRoom = screenRoom ?? room;
+  useScreenShareVideo(videoRef, room, participantId, "preview");
 
-  const [dragging, setDragging] = useState(false);
-  const [dragOffset, setDragOffset] = useState<{ x: number; y: number } | null>(null);
   const dragStart = useRef<{ mouseX: number; mouseY: number; elX: number; elY: number } | null>(null);
+  const [dragPosition, setDragPosition] = useState<{ x: number; y: number } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const resizeStart = useRef<{ mouseX: number; mouseY: number; width: number } | null>(null);
   const [resizing, setResizing] = useState(false);
-  const resizeStart = useRef<{ mouseX: number; mouseY: number; w: number; h: number } | null>(null);
 
-  // ── Attach LiveKit video track ──
-  const attachTrack = useCallback(() => {
-    if (!lkRoom || !videoRef.current) return;
-    let track: Track | undefined;
-    if (participantId === lkRoom.localParticipant.identity) {
-      for (const pub of lkRoom.localParticipant.videoTrackPublications.values()) {
-        if (pub.source === Track.Source.ScreenShare && pub.track) { track = pub.track; break; }
-      }
-    } else {
-      const p = lkRoom.remoteParticipants.get(participantId);
-      if (p) {
-        for (const pub of p.videoTrackPublications.values()) {
-          if (pub.source === Track.Source.ScreenShare && pub.track) {
-            track = pub.track;
-            const rpub = pub as RemoteTrackPublication;
-            requestAnimationFrame(() => {
-              rpub.setVideoDimensions({ width: 640, height: 360 });
-              rpub.setVideoQuality(VideoQuality.MEDIUM);
-            });
-            break;
-          }
-        }
-      }
-    }
-    if (track && videoRef.current) track.attach(videoRef.current);
-  }, [lkRoom, participantId]);
-
-  useEffect(() => {
-    if (!lkRoom) return;
-    attachTrack();
-    const onSub = (track: Track, _pub: RemoteTrackPublication, participant: { identity: string }) => {
-      if (participant.identity === participantId && track.kind === Track.Kind.Video) attachTrack();
-    };
-    lkRoom.on(RoomEvent.TrackSubscribed, onSub);
-    return () => {
-      lkRoom.off(RoomEvent.TrackSubscribed, onSub);
-      if (videoRef.current) {
-        const findTrack = (): Track | undefined => {
-          if (participantId === lkRoom.localParticipant.identity) {
-            for (const pub of lkRoom.localParticipant.videoTrackPublications.values()) {
-              if (pub.source === Track.Source.ScreenShare && pub.track) return pub.track;
-            }
-          } else {
-            const p = lkRoom.remoteParticipants.get(participantId);
-            if (p) for (const pub of p.videoTrackPublications.values()) {
-              if (pub.source === Track.Source.ScreenShare && pub.track) return pub.track;
-            }
-          }
-        };
-        const t = findTrack();
-        if (t && videoRef.current) t.detach(videoRef.current);
-      }
-    };
-  }, [lkRoom, participantId, attachTrack]);
-
-  // ── Drag logic ──
   const onMouseDown = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
-    const el = containerRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return;
     dragStart.current = { mouseX: e.clientX, mouseY: e.clientY, elX: rect.left, elY: rect.top };
     setDragging(true);
-    setDragOffset(null);
+    setDragPosition(null);
   }, []);
 
-  useEffect(() => {
-    if (!dragging) return;
-    const onMove = (e: MouseEvent) => {
-      if (!dragStart.current) return;
-      const dx = e.clientX - dragStart.current.mouseX;
-      const dy = e.clientY - dragStart.current.mouseY;
-      setDragOffset({ x: dragStart.current.elX + dx, y: dragStart.current.elY + dy });
-    };
-    const onUp = (e: MouseEvent) => {
-      setDragging(false);
-      setDragOffset(null);
-      dragStart.current = null;
-      // Snap to nearest corner
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
-      const cx = e.clientX;
-      const cy = e.clientY;
-      const newCorner: Corner =
-        cx < vw / 2 && cy < vh / 2 ? "top-left" :
-        cx >= vw / 2 && cy < vh / 2 ? "top-right" :
-        cx < vw / 2 ? "bottom-left" : "bottom-right";
-      setFloatingCorner(newCorner);
-    };
-    document.addEventListener("mousemove", onMove);
-    document.addEventListener("mouseup", onUp);
-    document.body.style.userSelect = "none";
-    return () => {
-      document.removeEventListener("mousemove", onMove);
-      document.removeEventListener("mouseup", onUp);
-      document.body.style.userSelect = "";
-    };
-  }, [dragging, setFloatingCorner]);
+  const onDragMove = useCallback((e: MouseEvent) => {
+    const start = dragStart.current;
+    if (start) setDragPosition({ x: start.elX + e.clientX - start.mouseX, y: start.elY + e.clientY - start.mouseY });
+  }, []);
 
-  // ── Resize logic ──
+  const onDragEnd = useCallback((e: MouseEvent) => {
+    dragStart.current = null;
+    setDragging(false);
+    setDragPosition(null);
+    setFloatingCorner(nearestCorner(e.clientX, e.clientY));
+  }, [setFloatingCorner]);
+
   const onResizeMouseDown = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    resizeStart.current = { mouseX: e.clientX, mouseY: e.clientY, w: floatingSize.width, h: floatingSize.height };
+    resizeStart.current = { mouseX: e.clientX, mouseY: e.clientY, width: floatingSize.width };
     setResizing(true);
   }, [floatingSize]);
 
-  useEffect(() => {
-    if (!resizing) return;
-    const onMove = (e: MouseEvent) => {
-      if (!resizeStart.current) return;
-      const corner = floatingCorner;
-      // Resize direction depends on which corner the PiP is in
-      const dx = corner.includes("right")
-        ? resizeStart.current.mouseX - e.clientX   // dragging left to grow
-        : e.clientX - resizeStart.current.mouseX;   // dragging right to grow
-      const dy = corner.includes("bottom")
-        ? resizeStart.current.mouseY - e.clientY
-        : e.clientY - resizeStart.current.mouseY;
-      // Maintain 16:9 aspect ratio based on the larger axis
-      const delta = Math.max(dx, dy);
-      const newW = Math.max(200, Math.min(800, resizeStart.current.w + delta));
-      const newH = Math.round(newW * 9 / 16);
-      setFloatingSize({ width: newW, height: newH });
-    };
-    const onUp = () => {
-      setResizing(false);
-      resizeStart.current = null;
-    };
-    document.addEventListener("mousemove", onMove);
-    document.addEventListener("mouseup", onUp);
-    document.body.style.userSelect = "none";
-    return () => {
-      document.removeEventListener("mousemove", onMove);
-      document.removeEventListener("mouseup", onUp);
-      document.body.style.userSelect = "";
-    };
-  }, [resizing, floatingCorner, setFloatingSize]);
+  const onResizeMove = useCallback((e: MouseEvent) => {
+    const start = resizeStart.current;
+    if (!start) return;
+    // The handle sits on the inner corner, so growing means moving away from the snapped corner.
+    const dx = floatingCorner.includes("right") ? start.mouseX - e.clientX : e.clientX - start.mouseX;
+    const dy = floatingCorner.includes("bottom") ? start.mouseY - e.clientY : e.clientY - start.mouseY;
+    const width = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, start.width + Math.max(dx, dy)));
+    setFloatingSize({ width, height: Math.round((width * 9) / 16) });
+  }, [floatingCorner, setFloatingSize]);
 
-  // While dragging, use absolute position; otherwise use CSS class for corner
-  const style: React.CSSProperties = dragOffset
-    ? { position: "fixed", left: dragOffset.x, top: dragOffset.y, width: floatingSize.width, height: floatingSize.height, transition: "none" }
+  const onResizeEnd = useCallback(() => {
+    resizeStart.current = null;
+    setResizing(false);
+  }, []);
+
+  useDocumentDrag(dragging, onDragMove, onDragEnd);
+  useDocumentDrag(resizing, onResizeMove, onResizeEnd);
+
+  const style: React.CSSProperties = dragPosition
+    ? { position: "fixed", left: dragPosition.x, top: dragPosition.y, width: floatingSize.width, height: floatingSize.height, transition: "none" }
     : { width: floatingSize.width, height: floatingSize.height };
 
   return (
@@ -193,11 +125,7 @@ export function PinnedStreamFloating({ participantId, username, onGoToStreams }:
           <X size={12} />
         </button>
       </div>
-      {/* Resize handle — corner opposite to the PiP's snapped corner */}
-      <div
-        className={`floating-stream-resize corner-${floatingCorner}`}
-        onMouseDown={onResizeMouseDown}
-      />
+      <div className={`floating-stream-resize corner-${floatingCorner}`} onMouseDown={onResizeMouseDown} />
     </div>
   );
 }

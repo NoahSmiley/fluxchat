@@ -13,19 +13,24 @@ class MockBroadcastChannel {
   }
 }
 
-const tauri = vi.hoisted(() => ({
-  handlers: new Map<string, (event: { payload: unknown }) => void>(),
-  unlisten: vi.fn(),
-  emit: vi.fn(() => Promise.resolve()),
-}));
+const tauri = vi.hoisted(() => {
+  const state = {
+    handlers: new Map<string, (event: { payload: unknown }) => void>(),
+    unlisten: vi.fn(),
+    emit: vi.fn(() => Promise.resolve()),
+    /** Holds `listen` open until released, to simulate a slow registration. */
+    gate: Promise.resolve() as Promise<void>,
+    listen: vi.fn(),
+  };
+  state.listen.mockImplementation(async (name: string, handler: (event: { payload: unknown }) => void) => {
+    await state.gate;
+    state.handlers.set(name, handler);
+    return state.unlisten;
+  });
+  return state;
+});
 
-vi.mock("@tauri-apps/api/event", () => ({
-  emit: tauri.emit,
-  listen: vi.fn(async (name: string, handler: (event: { payload: unknown }) => void) => {
-    tauri.handlers.set(name, handler);
-    return tauri.unlisten;
-  }),
-}));
+vi.mock("@tauri-apps/api/event", () => ({ emit: tauri.emit, listen: tauri.listen }));
 
 const chatState: ChatStateMessage = { type: "chat-state", messages: [], activeChannelId: "ch1", channelName: "general" };
 
@@ -121,9 +126,9 @@ describe("broadcast inside Tauri", () => {
     await vi.dynamicImportSettled();
 
     broadcastState(chatState);
-    sendCommand({ type: "stop-watching" });
+    sendCommand({ type: "request-state" });
     expect(tauri.emit).toHaveBeenCalledWith("flux-state", chatState);
-    expect(tauri.emit).toHaveBeenCalledWith("flux-command", { type: "stop-watching" });
+    expect(tauri.emit).toHaveBeenCalledWith("flux-command", { type: "request-state" });
   });
 
   it("delivers Tauri events to subscribers", async () => {
@@ -136,11 +141,25 @@ describe("broadcast inside Tauri", () => {
     expect(callback).toHaveBeenCalledWith({ type: "request-state" });
   });
 
-  it("drops a Tauri listener that finishes subscribing after cleanup", async () => {
+  it("never registers a Tauri listener when cleaned up before the event module loads", async () => {
     const { onStateUpdate } = await loadBroadcast();
+    tauri.listen.mockClear();
     const cleanup = onStateUpdate(vi.fn());
     cleanup();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(tauri.listen).not.toHaveBeenCalled();
+  });
+
+  it("releases a Tauri listener that finishes registering after cleanup", async () => {
+    const { onStateUpdate } = await loadBroadcast();
+    let release!: () => void;
+    tauri.gate = new Promise<void>((resolve) => { release = resolve; });
+    const cleanup = onStateUpdate(vi.fn());
+    await vi.waitFor(() => expect(tauri.listen).toHaveBeenCalled());
+    cleanup();
+    release();
     await vi.waitFor(() => expect(tauri.unlisten).toHaveBeenCalled());
+    tauri.gate = Promise.resolve();
   });
 });
 

@@ -1,10 +1,7 @@
 import type { Message } from "@/types/shared.js";
 import { isTauri } from "./tauri.js";
 
-// The main window and its popout windows (chat, screen share) keep in sync by
-// broadcasting state one way and commands the other. Tauri events reach other
-// webviews; BroadcastChannel covers the browser/dev case.
-
+/** Main window → pop-outs. */
 export interface ChatStateMessage {
   type: "chat-state";
   messages: Message[];
@@ -15,80 +12,72 @@ export interface ChatStateMessage {
 export interface VoiceStateMessage {
   type: "voice-state";
   connectedChannelId: string | null;
-  watchingScreenShare: string | null;
   screenSharerParticipantId: string | null;
   screenSharerUsername: string | null;
 }
 
 export type StateMessage = ChatStateMessage | VoiceStateMessage;
 
+/** Pop-outs → main window. */
 type CommandMessage =
   | { type: "send-message"; content: string }
-  | { type: "watch-screenshare"; participantId: string }
-  | { type: "stop-watching" }
   | { type: "request-state" };
 
-interface Topic {
-  /** Same name for the Tauri event and the BroadcastChannel. */
-  tauri: string;
+/**
+ * Pop-outs are separate webviews. Tauri events reach across them; BroadcastChannel covers the
+ * browser (dev server and web builds). Every message goes out on both and both are listened to.
+ */
+interface Route {
+  tauriEvent: string;
   channel: string;
 }
 
-const STATE: Topic = { tauri: "flux-state", channel: "flux-state" };
-const COMMANDS: Topic = { tauri: "flux-command", channel: "flux-commands" };
+const STATE: Route = { tauriEvent: "flux-state", channel: "flux-state" };
+const COMMANDS: Route = { tauriEvent: "flux-command", channel: "flux-commands" };
 
 type TauriEvents = typeof import("@tauri-apps/api/event");
 
 const tauriEvents: Promise<TauriEvents | null> = isTauri
   ? import("@tauri-apps/api/event").catch(() => null)
   : Promise.resolve(null);
+let tauri: TauriEvents | null = null;
+void tauriEvents.then((events) => { tauri = events; });
 
-// Publishing is synchronous, so keep emit handy once the module has loaded.
-let tauriEmit: TauriEvents["emit"] | null = null;
-tauriEvents.then((events) => { tauriEmit = events?.emit ?? null; });
-
-function publish(topic: Topic, payload: StateMessage | CommandMessage) {
-  tauriEmit?.(topic.tauri, payload).catch(() => {});
+function publish(route: Route, message: StateMessage | CommandMessage) {
+  tauri?.emit(route.tauriEvent, message).catch(() => {});
   try {
-    const channel = new BroadcastChannel(topic.channel);
-    channel.postMessage(payload);
+    const channel = new BroadcastChannel(route.channel);
+    channel.postMessage(message);
     channel.close();
-  } catch {
-    // No BroadcastChannel in this webview; Tauri events carried it.
-  }
+  } catch { /* no BroadcastChannel in this runtime */ }
 }
 
-function subscribe<T>(topic: Topic, callback: (payload: T) => void): () => void {
-  let closeChannel: (() => void) | undefined;
-  try {
-    const channel = new BroadcastChannel(topic.channel);
-    channel.onmessage = (e: MessageEvent<T>) => callback(e.data);
-    closeChannel = () => channel.close();
-  } catch {
-    // No BroadcastChannel; rely on Tauri events.
-  }
-
-  let unlisten: (() => void) | undefined;
+function subscribe<T>(route: Route, callback: (message: T) => void): () => void {
   let closed = false;
-  tauriEvents.then(async (events) => {
-    if (!events) return;
-    const stop = await events.listen<T>(topic.tauri, (event) => callback(event.payload));
+  let unlisten: (() => void) | null = null;
+  let channel: BroadcastChannel | null = null;
+  try {
+    channel = new BroadcastChannel(route.channel);
+    channel.onmessage = (event: MessageEvent<T>) => callback(event.data);
+  } catch { /* no BroadcastChannel in this runtime */ }
+
+  void tauriEvents.then(async (events) => {
+    if (!events || closed) return;
+    const stop = await events.listen<T>(route.tauriEvent, (event) => callback(event.payload));
+    // Unsubscribed while the listener was being registered.
     if (closed) stop();
     else unlisten = stop;
   });
 
   return () => {
     closed = true;
-    closeChannel?.();
+    channel?.close();
     unlisten?.();
   };
 }
 
-/** Main window → popouts. */
 export const broadcastState = (message: StateMessage) => publish(STATE, message);
 export const onStateUpdate = (callback: (message: StateMessage) => void) => subscribe(STATE, callback);
-
-/** Popouts → main window. */
 export const sendCommand = (command: CommandMessage) => publish(COMMANDS, command);
 export const onCommand = (callback: (command: CommandMessage) => void) => subscribe(COMMANDS, callback);
 

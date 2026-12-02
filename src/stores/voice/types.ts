@@ -1,24 +1,38 @@
-import type { ScalabilityMode } from "livekit-client";
 import type { Room } from "livekit-client";
+import type { StoreApi } from "zustand";
 import type { VoiceParticipant } from "@/types/shared.js";
-
-// ═══════════════════════════════════════════════════════════════════
-// Types & Constants
-// ═══════════════════════════════════════════════════════════════════
 
 export interface AudioSettings {
   audioInputDeviceId: string;
   audioOutputDeviceId: string;
   dtx: boolean;
+  /** Krisp noise filter; the browser's own suppression runs only while Krisp is off. */
   noiseSuppression: boolean;
   echoCancellation: boolean;
   autoGainControl: boolean;
   voiceGating: boolean;
-  sensitivity: number; // VAD threshold 0.0–1.0
+  /** Voice gating threshold, 0 (most sensitive) to 1. */
+  sensitivity: number;
   adaptiveBitrate: boolean;
-  micVolume: number;     // 0.0–2.0 (default 1.0 = 100%)
-  speakerVolume: number; // 0.0–2.0 (default 1.0 = 100%)
+  /** Linear gain, 0–2. */
+  micVolume: number;
+  /** Linear gain, 0–2. */
+  speakerVolume: number;
 }
+
+export const DEFAULT_SETTINGS: AudioSettings = {
+  audioInputDeviceId: "",
+  audioOutputDeviceId: "",
+  dtx: false,
+  noiseSuppression: true,
+  echoCancellation: true,
+  autoGainControl: true,
+  voiceGating: true,
+  sensitivity: 0.5,
+  adaptiveBitrate: true,
+  micVolume: 1.0,
+  speakerVolume: 1.0,
+};
 
 export interface VoiceUser {
   userId: string;
@@ -39,107 +53,78 @@ export interface ScreenSharePreset {
   height: number;
   frameRate: number;
   maxBitrate: number;
-  codec: "h264" | "vp9";
-  scalabilityMode: ScalabilityMode;
-  degradationPreference: "balanced" | "maintain-resolution" | "maintain-framerate";
+  degradationPreference: RTCDegradationPreference;
   contentHint: "detail" | "motion" | "text";
 }
 
+// Every preset publishes H.264 with a single layer (L1T1): browsers handle H.264 temporal layers poorly.
 export const SCREEN_SHARE_PRESETS: Record<ScreenShareQuality, ScreenSharePreset> = {
-  // H.264 (hardware-accelerated), L1T1 (no SVC layering — browsers don't support H.264 temporal layers well)
-  "1080p144":{ width: 1920, height: 1080, frameRate: 144, maxBitrate: 12_000_000, codec: "h264", scalabilityMode: "L1T1", degradationPreference: "balanced", contentHint: "motion" },
-  "1080p60": { width: 1920, height: 1080, frameRate: 60,  maxBitrate: 6_000_000,  codec: "h264", scalabilityMode: "L1T1", degradationPreference: "balanced", contentHint: "motion" },
-  "1080p30": { width: 1920, height: 1080, frameRate: 30,  maxBitrate: 4_000_000,  codec: "h264", scalabilityMode: "L1T1", degradationPreference: "balanced", contentHint: "detail" },
-  "720p60":  { width: 1280, height: 720,  frameRate: 60,  maxBitrate: 4_000_000,  codec: "h264", scalabilityMode: "L1T1", degradationPreference: "balanced", contentHint: "motion" },
-  "720p30":  { width: 1280, height: 720,  frameRate: 30,  maxBitrate: 2_500_000,  codec: "h264", scalabilityMode: "L1T1", degradationPreference: "balanced", contentHint: "detail" },
-  "480p30":  { width: 854,  height: 480,  frameRate: 30,  maxBitrate: 1_500_000,  codec: "h264", scalabilityMode: "L1T1", degradationPreference: "balanced", contentHint: "detail" },
-  // Lossless: high-bitrate h264 + maintain-resolution + uncapped framerate
-  "Lossless":{ width: 1920, height: 1080, frameRate: 240, maxBitrate: 20_000_000, codec: "h264", scalabilityMode: "L1T1", degradationPreference: "maintain-resolution", contentHint: "detail" },
+  "1080p144": { width: 1920, height: 1080, frameRate: 144, maxBitrate: 12_000_000, degradationPreference: "balanced", contentHint: "motion" },
+  "1080p60":  { width: 1920, height: 1080, frameRate: 60,  maxBitrate: 6_000_000,  degradationPreference: "balanced", contentHint: "motion" },
+  "1080p30":  { width: 1920, height: 1080, frameRate: 30,  maxBitrate: 4_000_000,  degradationPreference: "balanced", contentHint: "detail" },
+  "720p60":   { width: 1280, height: 720,  frameRate: 60,  maxBitrate: 4_000_000,  degradationPreference: "balanced", contentHint: "motion" },
+  "720p30":   { width: 1280, height: 720,  frameRate: 30,  maxBitrate: 2_500_000,  degradationPreference: "balanced", contentHint: "detail" },
+  "480p30":   { width: 854,  height: 480,  frameRate: 30,  maxBitrate: 1_500_000,  degradationPreference: "balanced", contentHint: "detail" },
+  "Lossless": { width: 1920, height: 1080, frameRate: 240, maxBitrate: 20_000_000, degradationPreference: "maintain-resolution", contentHint: "detail" },
 };
 
-export const DEFAULT_SETTINGS: AudioSettings = {
-  audioInputDeviceId: "",
-  audioOutputDeviceId: "",
-  dtx: false,
-  noiseSuppression: true,
-  echoCancellation: true,
-  autoGainControl: true,
-  voiceGating: true,
-  sensitivity: 0.5,
-  adaptiveBitrate: true,
-  micVolume: 1.0,
-  speakerVolume: 1.0,
-};
+export type FloatingCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 
 export interface VoiceState {
-  // ── Connection state ──
   room: Room | null;
-  screenRoom: Room | null; // Self-hosted LiveKit room for screen share (hybrid mode)
+  /** Hybrid deployments carry screen share on a second, self-hosted LiveKit room. */
+  screenRoom: Room | null;
   connectedChannelId: string | null;
   connecting: boolean;
   connectionError: string | null;
 
-  // ── Local user controls ──
   isMuted: boolean;
   isDeafened: boolean;
-
-  // ── Audio settings ──
   audioSettings: AudioSettings;
-
-  // ── Per-user volume ──
   participantVolumes: Record<string, number>;
-
-  // Debounced speaking state — instant on, 200ms hold off (no flicker)
   speakingUserIds: Set<string>;
+  /** Last time the local user started speaking (idle detection). */
+  lastSpokeAt: number;
 
-  // ── Screen share ──
+  participants: VoiceUser[];
+  /** Gateway-announced occupants of every voice channel, for the sidebar. */
+  channelParticipants: Record<string, VoiceParticipant[]>;
+
   isScreenSharing: boolean;
   screenSharers: ScreenShareInfo[];
   pinnedScreenShare: string | null;
   theatreMode: boolean;
   screenShareQuality: ScreenShareQuality;
-  floatingCorner: "top-left" | "top-right" | "bottom-left" | "bottom-right";
-  floatingDismissed: boolean; // true when user clicked X on the floating PiP
-  floatingSize: { width: number; height: number }; // resizable PiP dimensions
+  floatingCorner: FloatingCorner;
+  /** The user closed the picture-in-picture stream. */
+  floatingDismissed: boolean;
+  floatingSize: { width: number; height: number };
 
-  // ── Participants ──
-  participants: VoiceUser[];
-  channelParticipants: Record<string, VoiceParticipant[]>;
-
-  // ── Idle detection ──
-  lastSpokeAt: number;
-
-  // ── Lobby music (easter egg) ──
   lobbyMusicPlaying: boolean;
   lobbyMusicVolume: number;
 
-  // ── Actions: Core Connection ──
   joinVoiceChannel: (channelId: string) => Promise<void>;
   leaveVoiceChannel: () => void;
   toggleMute: () => void;
   toggleDeafen: () => void;
+  /** Push-to-talk / push-to-mute; `silent` skips the mute click. */
   setMuted: (muted: boolean, silent?: boolean) => void;
   setParticipantVolume: (participantId: string, volume: number) => void;
-  // ── Actions: Audio Settings ──
-  updateAudioSetting: (key: keyof AudioSettings, value: boolean | number | string) => void;
+  updateAudioSetting: <K extends keyof AudioSettings>(key: K, value: AudioSettings[K]) => void;
+  /** Applies a new channel bitrate (the adaptive bitrate ceiling) to the live connection. */
   applyBitrate: (bitrate: number) => void;
 
-  // ── Actions: Screen Sharing ──
   toggleScreenShare: (displaySurface?: "monitor" | "window") => Promise<void>;
   pinScreenShare: (participantId: string) => void;
   unpinScreenShare: () => void;
   toggleTheatreMode: () => void;
   setScreenShareQuality: (quality: ScreenShareQuality) => void;
-  setFloatingCorner: (corner: VoiceState["floatingCorner"]) => void;
+  setFloatingCorner: (corner: FloatingCorner) => void;
   dismissFloating: () => void;
   setFloatingSize: (size: { width: number; height: number }) => void;
 
-  // ── Actions: Lobby Music ──
   setLobbyMusicVolume: (volume: number) => void;
   stopLobbyMusicAction: () => void;
-
-  // ── Internal ──
-  _updateParticipants: () => void;
-  _updateScreenSharers: () => void;
-  _setChannelParticipants: (channelId: string, participants: VoiceParticipant[]) => void;
 }
+
+export type VoiceStore = StoreApi<VoiceState>;

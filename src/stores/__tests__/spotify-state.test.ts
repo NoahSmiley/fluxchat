@@ -237,9 +237,8 @@ describe("useSpotifyStore", () => {
     });
 
     it("sets searchLoading during search", async () => {
-      let resolveSearch: (v: unknown) => void;
-      const searchPromise = new Promise((r) => { resolveSearch = r; });
-      mockedApi.searchSpotifyTracks.mockReturnValue(searchPromise as any);
+      let resolveSearch: (v: { tracks: { items: SpotifyTrack[] } }) => void;
+      mockedApi.searchSpotifyTracks.mockReturnValue(new Promise((r) => { resolveSearch = r; }));
 
       const promise = useSpotifyStore.getState().searchTracks("test");
       expect(useSpotifyStore.getState().searchLoading).toBe(true);
@@ -260,7 +259,7 @@ describe("useSpotifyStore", () => {
     });
 
     it("handles null response gracefully", async () => {
-      mockedApi.searchSpotifyTracks.mockResolvedValue(null as any);
+      mockedApi.searchSpotifyTracks.mockResolvedValue(null as unknown as { tracks: { items: SpotifyTrack[] } });
 
       await useSpotifyStore.getState().searchTracks("test");
 

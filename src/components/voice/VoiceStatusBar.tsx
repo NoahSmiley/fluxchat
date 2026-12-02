@@ -16,18 +16,16 @@ export function VoiceStatusBar() {
 
   const isConnected = !!connectedChannelId;
   const [visible, setVisible] = useState(isConnected);
-  const [animClass, setAnimClass] = useState(isConnected ? "" : "");
+  const [animClass, setAnimClass] = useState("");
   const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const wasConnectedRef = useRef(isConnected);
 
   useEffect(() => {
     if (isConnected && !wasConnectedRef.current) {
-      // Entering
       clearTimeout(timerRef.current);
       setVisible(true);
       setAnimClass("voice-status-bar-enter");
     } else if (!isConnected && wasConnectedRef.current) {
-      // Exiting
       clearTimeout(timerRef.current);
       setAnimClass("voice-status-bar-exit");
       timerRef.current = setTimeout(() => {

@@ -1,104 +1,48 @@
-import { useState, useRef, useEffect, type FormEvent } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { Music, LogOut } from "lucide-react";
 import { useSpotifyStore } from "@/stores/spotify/index.js";
 import { useYouTubeStore } from "@/stores/youtube.js";
-import { useAuthStore } from "@/stores/auth.js";
-import { Music, LogOut } from "lucide-react";
 import { MusicVisualizer } from "./MusicVisualizer.js";
 import { MusicNowPlaying } from "./MusicNowPlaying.js";
 import { MusicSearch } from "./MusicSearch.js";
 import { MusicQueue } from "./MusicQueue.js";
+import { useNowPlaying } from "./useNowPlaying.js";
 
-export function MusicPanel({ voiceChannelId }: { voiceChannelId: string }) {
-  const { user } = useAuthStore();
-  const {
-    account, session, queue, isHost, playerState,
-    searchResults, searchLoading: spotifySearchLoading, volume,
-    searchSource,
-    searchInput,
-    startSession, loadSession, endSession, addTrackToQueue, removeFromQueue,
-    play, pause, skip, seek, setVolume, searchTracks,
-    setSearchInput, setSearchSource,
-  } = useSpotifyStore(useShallow((s) => ({
-    account: s.account, session: s.session, queue: s.queue, isHost: s.isHost, playerState: s.playerState,
-    searchResults: s.searchResults, searchLoading: s.searchLoading, volume: s.volume,
-    searchSource: s.searchSource, searchInput: s.searchInput,
-    startSession: s.startSession, loadSession: s.loadSession, endSession: s.endSession,
-    addTrackToQueue: s.addTrackToQueue, removeFromQueue: s.removeFromQueue,
-    play: s.play, pause: s.pause, skip: s.skip, seek: s.seek, setVolume: s.setVolume,
-    searchTracks: s.searchTracks, setSearchInput: s.setSearchInput, setSearchSource: s.setSearchSource,
-  })));
-  const {
-    youtubeTrack, youtubePaused, youtubeProgress, youtubeDuration,
-    youtubeSearchResults, searchLoading: youtubeSearchLoading, searchError,
-    searchYouTube, addYouTubeToQueue,
-  } = useYouTubeStore(useShallow((s) => ({
-    youtubeTrack: s.youtubeTrack, youtubePaused: s.youtubePaused, youtubeProgress: s.youtubeProgress,
-    youtubeDuration: s.youtubeDuration, youtubeSearchResults: s.youtubeSearchResults,
-    searchLoading: s.searchLoading, searchError: s.searchError,
-    searchYouTube: s.searchYouTube, addYouTubeToQueue: s.addYouTubeToQueue,
-  })));
-  const searchLoading = spotifySearchLoading || youtubeSearchLoading;
+const KONAMI = ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowRight", "ArrowLeft", "ArrowRight"];
+
+/** The Konami code toggles the shader visualizer ("vibe mode"). */
+function useVibeMode() {
   const [vibeMode, setVibeMode] = useState(false);
-  const konamiRef = useRef<string[]>([]);
-
-  const spotifyTrack = playerState?.track_window?.current_track;
-  const activeSource = youtubeTrack ? "youtube" : spotifyTrack ? "spotify" : null;
-  const currentTrackName = activeSource === "youtube" ? youtubeTrack!.name : spotifyTrack?.name;
-  const currentTrackArtist = activeSource === "youtube"
-    ? youtubeTrack!.artist
-    : spotifyTrack?.artists.map(a => a.name).join(", ");
-  const albumArtUrl = activeSource === "youtube" ? youtubeTrack!.imageUrl : spotifyTrack?.album.images[0]?.url;
-  const isPaused = activeSource === "youtube" ? youtubePaused : (playerState?.paused ?? true);
-  const hasTrack = activeSource !== null;
-
-  const progressMs = activeSource === "youtube" ? youtubeProgress : (playerState?.position ?? 0);
-  const durationMs = activeSource === "youtube" ? youtubeDuration : (playerState?.duration ?? 0);
-
-  // Konami code: arrow sequence toggles vibe mode
+  const keys = useRef<string[]>([]);
   useEffect(() => {
-    const KONAMI = ["ArrowUp","ArrowUp","ArrowDown","ArrowDown","ArrowLeft","ArrowRight","ArrowLeft","ArrowRight"];
     function onKey(e: KeyboardEvent) {
-      konamiRef.current.push(e.key);
-      if (konamiRef.current.length > KONAMI.length) {
-        konamiRef.current = konamiRef.current.slice(-KONAMI.length);
-      }
-      if (konamiRef.current.length === KONAMI.length && konamiRef.current.every((k, i) => k === KONAMI[i])) {
-        setVibeMode((v) => !v);
-        konamiRef.current = [];
+      keys.current = [...keys.current, e.key].slice(-KONAMI.length);
+      if (keys.current.length === KONAMI.length && keys.current.every((k, i) => k === KONAMI[i])) {
+        setVibeMode((on) => !on);
+        keys.current = [];
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+  return [vibeMode, setVibeMode] as const;
+}
 
-  function detectUrlSource(input: string): "youtube" | "spotify" | null {
-    if (/youtube\.com\/|youtu\.be\//.test(input)) return "youtube";
-    if (/open\.spotify\.com\/track\//.test(input)) return "spotify";
-    return null;
-  }
+export function MusicPanel({ voiceChannelId }: { voiceChannelId: string }) {
+  const { linked, session, isHost, startSession, endSession, spotifyPaused } = useSpotifyStore(useShallow((s) => ({
+    linked: !!s.account?.linked,
+    session: s.session,
+    isHost: s.isHost,
+    startSession: s.startSession,
+    endSession: s.endSession,
+    spotifyPaused: s.playerState?.paused ?? true,
+  })));
+  const youtubePaused = useYouTubeStore((s) => s.youtubePaused);
+  const track = useNowPlaying();
+  const [vibeMode, setVibeMode] = useVibeMode();
 
-  function handleSearch(e: FormEvent) {
-    e.preventDefault();
-    const q = searchInput.trim();
-    if (!q) return;
-
-    // Auto-switch source tab when a URL is pasted
-    const urlSource = detectUrlSource(q);
-    if (urlSource && urlSource !== searchSource) {
-      setSearchSource(urlSource);
-    }
-
-    const source = urlSource ?? searchSource;
-    if (source === "youtube") {
-      searchYouTube(q);
-    } else {
-      searchTracks(q);
-    }
-  }
-
-  // ── Not linked ──
-  if (!account?.linked) {
+  if (!linked) {
     return (
       <div className="music-panel">
         <div className="music-panel-empty">
@@ -109,7 +53,6 @@ export function MusicPanel({ voiceChannelId }: { voiceChannelId: string }) {
     );
   }
 
-  // ── No session ──
   if (!session) {
     return (
       <div className="music-panel">
@@ -125,39 +68,25 @@ export function MusicPanel({ voiceChannelId }: { voiceChannelId: string }) {
     );
   }
 
-  const searchUI = (
-    <MusicSearch
-      searchSource={searchSource}
-      searchInput={searchInput}
-      searchLoading={searchLoading}
-      searchError={searchError}
-      searchResults={searchResults}
-      youtubeSearchResults={youtubeSearchResults}
-      setSearchSource={setSearchSource}
-      setSearchInput={setSearchInput}
-      onSearch={handleSearch}
-      play={play}
-      addTrackToQueue={addTrackToQueue}
-      addYouTubeToQueue={addYouTubeToQueue}
-    />
-  );
-
+  const albumArtUrl = track?.albumArtUrl;
   return (
     <div className={`music-panel ${vibeMode ? "vibe-mode" : ""} ${albumArtUrl && !vibeMode ? "has-backdrop" : ""}`}>
-      {/* Fullscreen shader visualizer */}
-      {vibeMode && hasTrack && (
-        <MusicVisualizer isPaused={isPaused} albumArtUrl={albumArtUrl} onClose={() => setVibeMode(false)} />
+      {vibeMode && track && (
+        <MusicVisualizer isPaused={track.source === "youtube" ? youtubePaused : spotifyPaused} onClose={() => setVibeMode(false)} />
       )}
 
-      {/* Blurred album backdrop (hidden in vibe mode) */}
       {albumArtUrl && !vibeMode && (
         <div className="music-backdrop">
           <img src={albumArtUrl} alt="" crossOrigin="anonymous" />
         </div>
       )}
 
-      {/* Empty state: session started but nothing playing */}
-      {!hasTrack && (
+      {track ? (
+        <>
+          <MusicNowPlaying track={track} vibeMode={vibeMode} />
+          <MusicSearch />
+        </>
+      ) : (
         <div className="music-empty-session">
           <div className="music-empty-hero">
             <div className="music-empty-vinyl">
@@ -172,41 +101,12 @@ export function MusicPanel({ voiceChannelId }: { voiceChannelId: string }) {
               <p>Search for a track to get the party started</p>
             </div>
           </div>
-          {searchUI}
+          <MusicSearch />
         </div>
       )}
 
-      {/* Now Playing (only when track active) */}
-      {hasTrack && (
-        <MusicNowPlaying
-          currentTrackName={currentTrackName}
-          currentTrackArtist={currentTrackArtist}
-          albumArtUrl={albumArtUrl}
-          isPaused={isPaused}
-          vibeMode={vibeMode}
-          progressMs={progressMs}
-          durationMs={durationMs}
-          volume={volume}
-          play={play}
-          pause={pause}
-          skip={skip}
-          seek={seek}
-          setVolume={setVolume}
-        />
-      )}
+      <MusicQueue hasTrack={!!track} />
 
-      {/* Search (always visible when a track is playing) */}
-      {hasTrack && searchUI}
-
-      {/* Queue */}
-      <MusicQueue
-        queue={queue}
-        hasTrack={hasTrack}
-        play={play}
-        removeFromQueue={removeFromQueue}
-      />
-
-      {/* End session (host only) */}
       {isHost && (
         <button className="music-end-session" onClick={endSession}>
           <LogOut size={14} /> End Jam

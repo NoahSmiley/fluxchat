@@ -1,4 +1,9 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "ignore": ["public/**", "scripts/launcher.mjs"]
+  "ignore": [
+    "scripts/launcher.mjs"
+  ],
+  "ignoreDependencies": [
+    "onnxruntime-web"
+  ]
 }

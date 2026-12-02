@@ -7,4 +7,6 @@ export interface VoiceTokenResponse {
   screenUrl: string | null;
 }
 
-export const getVoiceToken = (channelId: string) => post<VoiceTokenResponse>("/voice/token", { channelId });
+/** `viewer` tokens join as a separate, subscribe-only identity (used by pop-out windows). */
+export const getVoiceToken = (channelId: string, { viewer = false } = {}) =>
+  post<VoiceTokenResponse>("/voice/token", { channelId, ...(viewer && { viewer: true }) });

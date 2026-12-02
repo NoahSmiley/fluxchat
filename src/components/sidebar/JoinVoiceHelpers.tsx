@@ -5,7 +5,7 @@ import type { VoiceUser } from "@/stores/voice/types.js";
 import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
 import { playLockSound, playUnlockSound } from "@/lib/sounds.js";
-import { avatarColor, ringClass, ringGradientStyle, bannerBackground } from "@/lib/avatarColor.js";
+import { avatarColor, ringClass, ringGradientStyle } from "@/lib/avatarColor.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { AnimatedList } from "@/components/AnimatedList.js";
 import { VoiceUserRow } from "@/components/voice/VoiceUserRow.js";
@@ -126,7 +126,6 @@ export const AnimatedUserRows = memo(function AnimatedUserRows({
               username={p.username}
               image={member?.image}
               member={member}
-              banner={bannerBackground(member?.bannerCss, member?.bannerPatternSeed)}
               ringStyle={{ ...ringGradientStyle(member?.ringPatternSeed, member?.ringStyle) }}
               ringClassName={ringClass(member?.ringStyle, member?.ringSpin, member?.role, false, member?.ringPatternSeed)}
               isMuted={voiceUser?.isMuted}

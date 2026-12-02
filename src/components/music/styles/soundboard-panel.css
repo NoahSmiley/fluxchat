@@ -29,7 +29,6 @@
 
 .soundboard-btn-emoji { font-size: 22px; line-height: 1; }
 .soundboard-btn-icon img, .soundboard-btn-emoji img { pointer-events: none; -webkit-user-drag: none; }
-.soundboard-btn-img { width: 28px; height: 28px; border-radius: 4px; object-fit: cover; }
 .soundboard-btn-name { font-size: 11px; color: var(--text-secondary); text-align: center; line-height: 1.2; word-break: break-word; max-width: 100%; }
 .soundboard-btn-spacer { font-size: 11px; line-height: 1.2; height: calc(11px * 1.2); flex-shrink: 0; }
 .soundboard-btn-row { display: flex; align-items: center; justify-content: space-evenly; width: 100%; }
