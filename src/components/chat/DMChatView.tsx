@@ -37,7 +37,7 @@ function DMMessageRow({ msg, isOwn, self, other, member, text }: {
     <div className={`message ${isOwn ? "own" : ""}`}>
       <div
         className={`message-avatar-ring ${ringClass(ringStyle, isOwn ? self?.ringSpin : member?.ringSpin, member?.role, false, ringPatternSeed)}`}
-        style={{ "--ring-color": color, ...ringGradientStyle(ringPatternSeed, ringStyle) } as React.CSSProperties}
+        style={{ "--ring-color": color, ...ringGradientStyle(ringPatternSeed, ringStyle) }}
       >
         <div className="message-avatar">
           {image ? (

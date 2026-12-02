@@ -79,7 +79,7 @@ export const UserCard = memo(function UserCard({ member, activity, isOnline, sta
       <div className="user-card-avatar-wrapper">
         <div
           className={`user-card-avatar-ring ${ringClass(member.ringStyle, member.ringSpin, member.role, false, member.ringPatternSeed)} ${isOnline ? "online" : ""}`}
-          style={{ "--ring-color": color, ...ringGradientStyle(member.ringPatternSeed, member.ringStyle) } as React.CSSProperties}
+          style={{ "--ring-color": color, ...ringGradientStyle(member.ringPatternSeed, member.ringStyle) }}
         >
           <div className="user-card-avatar" style={{ background: member.image ? "transparent" : color }}>
             {member.image ? (

@@ -58,7 +58,7 @@ export function SortableChannelItem({
   const row = useSortableRow(channel.id, isOwnerOrAdmin && !pinned, isDragging, {
     paddingLeft: depth * INDENT_PX,
     "--ch-indent": `${depth * INDENT_PX}px`,
-  } as React.CSSProperties);
+  });
   const openContextMenu = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();

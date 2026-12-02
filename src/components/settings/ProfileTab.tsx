@@ -161,7 +161,7 @@ export function ProfileTab() {
         <div className="ring-preview-container">
           <div
             className={`ring-preview-avatar-ring ring-style-${user?.ringStyle ?? "default"} ${user?.ringSpin ? "ring-spin-active" : ""}`}
-            style={{ "--ring-color": color } as React.CSSProperties}
+            style={{ "--ring-color": color }}
           >
             <div className="ring-preview-avatar" style={{ background: user?.image ? "var(--bg-primary)" : color }}>
               {user?.image ? <img src={user.image} alt={user.username} className="ring-preview-img" /> : initial}
@@ -176,7 +176,7 @@ export function ProfileTab() {
               disabled={savingRing}
               onClick={() => save({ ringStyle: rs.value }, setSavingRing, "Failed to update ring")}
             >
-              <div className={`ring-style-swatch ring-style-${rs.value}`} style={{ "--ring-color": color } as React.CSSProperties} />
+              <div className={`ring-style-swatch ring-style-${rs.value}`} style={{ "--ring-color": color }} />
               <span className="ring-style-label">{rs.label}</span>
             </button>
           ))}

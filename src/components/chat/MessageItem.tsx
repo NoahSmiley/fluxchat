@@ -53,7 +53,7 @@ function Avatar({ name, sender }: { name: string; sender: MemberWithUser | undef
   return (
     <div
       className={`message-avatar-ring ${ringClass(sender?.ringStyle, sender?.ringSpin, sender?.role ?? "member", false, sender?.ringPatternSeed)}`}
-      style={{ "--ring-color": color, ...ringGradientStyle(sender?.ringPatternSeed, sender?.ringStyle) } as React.CSSProperties}
+      style={{ "--ring-color": color, ...ringGradientStyle(sender?.ringPatternSeed, sender?.ringStyle) }}
     >
       <div className="message-avatar">
         {sender?.image && !imageFailed ? (

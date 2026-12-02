@@ -123,7 +123,7 @@ export function ServerSidebar() {
                 }}
                 onContextMenu={(e) => toggleCard(e, m.userId)}
               >
-                <div className={`member-avatar-ring ${rc}`} style={{ "--ring-color": color, ...ringGradientStyle(m.ringPatternSeed, m.ringStyle) } as CSSProperties}>
+                <div className={`member-avatar-ring ${rc}`} style={{ "--ring-color": color, ...ringGradientStyle(m.ringPatternSeed, m.ringStyle) }}>
                   <div className="member-avatar" style={{ background: m.image ? "transparent" : color }}>
                     {m.image ? (
                       <img src={m.image} alt={m.username} className="avatar-img-sm" onError={(e) => { e.currentTarget.style.display = "none"; }} />

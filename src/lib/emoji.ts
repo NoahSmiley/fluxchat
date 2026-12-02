@@ -1,22 +1,10 @@
 import twemoji from "twemoji";
-import data from "@emoji-mart/data";
+import data, { type EmojiMartData } from "@emoji-mart/data";
 import type { CustomEmoji } from "@/types/shared.js";
 import { API_BASE } from "./serverUrl.js";
 
-interface EmojiEntry {
-  id: string;
-  name: string;
-  keywords?: string[];
-  skins: { native: string }[];
-}
-
-interface EmojiCategory {
-  id: string;
-  emojis: string[];
-}
-
-/** @emoji-mart/data ships as untyped JSON. */
-export const emojiData = data as unknown as { categories: EmojiCategory[]; emojis: Record<string, EmojiEntry> };
+/** The package types its JSON but doesn't declare it as the default export. */
+export const emojiData = data as EmojiMartData;
 
 export const nativeToId = new Map(Object.entries(emojiData.emojis).map(([id, entry]) => [entry.skins[0].native, id]));
 

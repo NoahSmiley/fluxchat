@@ -1,15 +1,15 @@
 /**
- * Debug logging utility for Flux.
+ * Debug log. Every dbg() call lands in a ring buffer; it is also printed to the
+ * console when debug logging is on (Settings > Debug, or
+ * `localStorage.setItem("flux-debug", "true")`).
  *
- * Toggle via Settings or by running in the DevTools console:
- *   localStorage.setItem("flux-debug", "true")
- *
- * Logs are stored in a ring buffer so you can dump them at any time:
- *   window.__fluxDebugLogs          — the raw array
- *   window.__fluxDumpLogs()         — copy all logs to clipboard as text
+ * From DevTools: `__fluxDebugLogs` is the buffer, `__fluxDumpLogs()` copies it as text.
  */
 
 const MAX_LOG_ENTRIES = 2000;
+const STORAGE_KEY = "flux-debug";
+const SCOPE_STYLE = "color: #5865f2; font-weight: bold";
+const MESSAGE_STYLE = "color: inherit; font-weight: normal";
 
 interface LogEntry {
   ts: string;
@@ -18,78 +18,56 @@ interface LogEntry {
   data?: unknown;
 }
 
+declare global {
+  interface Window {
+    __fluxDebugLogs: LogEntry[];
+    __fluxDumpLogs: () => string;
+  }
+}
+
 const logBuffer: LogEntry[] = [];
 
-function isEnabled(): boolean {
+export function getDebugEnabled(): boolean {
   try {
-    return localStorage.getItem("flux-debug") === "true";
+    return localStorage.getItem(STORAGE_KEY) === "true";
   } catch {
     return false;
   }
 }
 
 export function setDebugEnabled(enabled: boolean) {
-  localStorage.setItem("flux-debug", enabled ? "true" : "false");
-  if (enabled) {
-    console.log(
-      "%c[Flux Debug] Enabled — logs will appear here and in window.__fluxDebugLogs",
-      "color: #5865f2; font-weight: bold",
-    );
-  } else {
-    console.log("%c[Flux Debug] Disabled", "color: #999");
-  }
-}
-
-export function getDebugEnabled(): boolean {
-  return isEnabled();
-}
-
-function pushEntry(entry: LogEntry) {
-  logBuffer.push(entry);
-  if (logBuffer.length > MAX_LOG_ENTRIES) {
-    logBuffer.shift();
-  }
+  localStorage.setItem(STORAGE_KEY, String(enabled));
+  if (enabled) console.log("%c[Flux Debug] Enabled; logs also collect in window.__fluxDebugLogs", SCOPE_STYLE);
+  else console.log("%c[Flux Debug] Disabled", "color: #999");
 }
 
 export function dbg(scope: string, msg: string, data?: unknown) {
-  const ts = new Date().toISOString();
-  const entry: LogEntry = { ts, scope, msg, ...(data !== undefined ? { data } : {}) };
-  pushEntry(entry);
+  logBuffer.push({ ts: new Date().toISOString(), scope, msg, ...(data !== undefined && { data }) });
+  if (logBuffer.length > MAX_LOG_ENTRIES) logBuffer.shift();
 
-  if (!isEnabled()) return;
-
-  const prefix = `%c[${scope}]%c ${msg}`;
-  const scopeStyle = "color: #5865f2; font-weight: bold";
-  const msgStyle = "color: inherit; font-weight: normal";
-
-  if (data !== undefined) {
-    console.log(prefix, scopeStyle, msgStyle, data);
-  } else {
-    console.log(prefix, scopeStyle, msgStyle);
-  }
+  if (!getDebugEnabled()) return;
+  const args: unknown[] = [`%c[${scope}]%c ${msg}`, SCOPE_STYLE, MESSAGE_STYLE];
+  if (data !== undefined) args.push(data);
+  console.log(...args);
 }
 
-/** Dump all buffered logs as a formatted string (useful for pasting into a bug report). */
+/** The buffered log as text, for pasting into a bug report. */
 export function dumpLogs(): string {
   return logBuffer
     .map((e) => {
       const line = `[${e.ts}] [${e.scope}] ${e.msg}`;
-      if (e.data !== undefined) {
-        try {
-          return `${line} ${JSON.stringify(e.data)}`;
-        } catch {
-          return `${line} [unserializable]`;
-        }
+      if (e.data === undefined) return line;
+      try {
+        return `${line} ${JSON.stringify(e.data)}`;
+      } catch {
+        return `${line} [unserializable]`;
       }
-      return line;
     })
     .join("\n");
 }
 
-// Expose on window for easy DevTools access
-const W = window as any;
-W.__fluxDebugLogs = logBuffer;
-W.__fluxDumpLogs = () => {
+window.__fluxDebugLogs = logBuffer;
+window.__fluxDumpLogs = () => {
   const text = dumpLogs();
   navigator.clipboard.writeText(text).then(
     () => console.log(`Copied ${logBuffer.length} log entries to clipboard.`),

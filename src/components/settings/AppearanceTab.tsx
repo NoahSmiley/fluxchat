@@ -1,6 +1,6 @@
 import { useShallow } from "zustand/react/shallow";
 import { useUIStore, type SidebarPosition, type AppBorderStyle } from "@/stores/ui.js";
-import { PRESET_THEMES, LIMINAL_THEME, THEME_COLOR_LABELS, type ActiveTheme, type ThemeColors } from "@/lib/themes.js";
+import { PRESET_THEMES, LIMINAL_THEME, THEME_COLOR_LABELS, THEME_KEYS, type ActiveTheme, type ThemeColors } from "@/lib/themes.js";
 import { SettingsCard, SettingsRow, ToggleSwitch } from "./SettingsCard.js";
 
 const SIDEBAR_POSITIONS: { value: SidebarPosition; label: string }[] = [
@@ -22,7 +22,7 @@ const APP_BORDER_STYLES: { value: AppBorderStyle; label: string }[] = [
 ];
 
 const RADIUS_KEYS: (keyof ThemeColors)[] = ["--radius", "--radius-lg"];
-const COLOR_KEYS = (Object.keys(THEME_COLOR_LABELS) as (keyof ThemeColors)[]).filter((k) => !RADIUS_KEYS.includes(k));
+const COLOR_KEYS = THEME_KEYS.filter((k) => !RADIUS_KEYS.includes(k));
 
 function ThemeOption({ name, colors, active, onClick }: { name: string; colors: ThemeColors; active: boolean; onClick: () => void }) {
   return (
