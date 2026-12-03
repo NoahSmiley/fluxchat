@@ -68,6 +68,15 @@ describe("ContextMenu", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it("closes before running the item, so an item can replace the menu in its owner's state", () => {
+    const calls: string[] = [];
+    const onClose = renderMenu([{ label: "Edit channel", onClick: () => calls.push("open settings") }]);
+    onClose.mockImplementation(() => calls.push("close"));
+
+    act(() => item("Edit channel").click());
+    expect(calls).toEqual(["close", "open settings"]);
+  });
+
   it("stays open after a keepOpen item, and marks checkable items", () => {
     const toggle = vi.fn();
     const onClose = renderMenu([{ label: "Mute @mentions", checked: true, onClick: toggle, keepOpen: true }]);
