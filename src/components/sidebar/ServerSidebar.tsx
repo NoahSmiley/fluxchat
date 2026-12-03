@@ -1,40 +1,20 @@
-import { useState, useMemo, useEffect, type CSSProperties } from "react";
+import { useMemo, useState, type DragEvent, type MouseEvent, type ReactNode, type WheelEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { Settings } from "lucide-react";
-import type { MemberWithUser } from "@/types/shared.js";
-import { Avatar } from "@/components/ui/index.js";
+import { MessagesSquare, Settings } from "lucide-react";
+import type { MemberWithUser, PresenceStatus } from "@/types/shared.js";
+import { Avatar, IconButton, Popover, Tooltip, type Side } from "@/components/ui/index.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useDMStore } from "@/stores/dm/index.js";
 import { useUIStore, type SidebarPosition } from "@/stores/ui.js";
+import { useVoiceStore } from "@/stores/voice/index.js";
+import { speakingLevelOf } from "@/components/voice/speakingLevel.js";
 import { FluxLogo } from "@/components/FluxLogo.js";
-import { UserCard } from "./MemberList.js";
+import { STATUS_LABELS, UserCard } from "./MemberList.js";
+import { MEMBER_DRAG_TYPE, useVoiceRooms } from "./voicePresence.js";
 
-type CardPosition = { top?: number; right?: number; left?: number; bottom?: number };
-
-const GAP = 8;
-const RIGHT_RAIL_CARD_OFFSET = 72;
-
-/** Where a member's card opens, beside the avatar and away from the screen edge the rail is on. */
-function cardPosition(rect: DOMRect, rail: SidebarPosition): CardPosition {
-  switch (rail) {
-    case "right": return { top: rect.top, right: RIGHT_RAIL_CARD_OFFSET };
-    case "top": return { top: rect.bottom + GAP, left: rect.left };
-    case "bottom": return { bottom: window.innerHeight - rect.top + GAP, left: rect.left };
-    default: return { top: rect.top };
-  }
-}
-
-function tooltipPosition(rect: DOMRect, rail: SidebarPosition): CSSProperties {
-  const centerX = rect.left + rect.width / 2;
-  const centerY = rect.top + rect.height / 2;
-  switch (rail) {
-    case "right": return { left: rect.left - GAP, top: centerY, transform: "translate(-100%, -50%)" };
-    case "top": return { left: centerX, top: rect.bottom + GAP, transform: "translateX(-50%)" };
-    case "bottom": return { left: centerX, top: rect.top - GAP, transform: "translate(-50%, -100%)" };
-    default: return { left: rect.right + GAP, top: centerY, transform: "translateY(-50%)" };
-  }
-}
+/** Floating things open away from the window edge the rail sits on. */
+const FACING: Record<SidebarPosition, Side> = { left: "right", right: "left", top: "bottom", bottom: "top" };
 
 /** You first, then online members, then offline members, each alphabetically. */
 function sortMembers(members: MemberWithUser[], onlineUsers: Set<string>, selfId: string | undefined) {
@@ -47,110 +27,215 @@ function sortMembers(members: MemberWithUser[], onlineUsers: Set<string>, selfId
   ];
 }
 
+/** A rail destination (home, direct messages): a square with an indicator when it's the open view. */
+function RailItem({ label, active, side, onClick, className, children }: {
+  label: string;
+  active: boolean;
+  side: Side;
+  onClick: () => void;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <Tooltip content={label} side={side} describe={false}>
+      <button
+        type="button"
+        className={`rail-item ${className ?? ""}`}
+        aria-label={label}
+        aria-current={active ? "page" : undefined}
+        onClick={onClick}
+      >
+        {children}
+      </button>
+    </Tooltip>
+  );
+}
+
+function RailMember({ member, status, isSelf, isOnline, room, speaking, selected, side, onOpen, onCard }: {
+  member: MemberWithUser;
+  status: PresenceStatus;
+  isSelf: boolean;
+  isOnline: boolean;
+  /** The room they're in, if any. */
+  room: string | null;
+  /** In your room: their avatar rings while they talk. */
+  speaking: boolean;
+  selected: boolean;
+  side: Side;
+  onOpen: (e: MouseEvent<HTMLButtonElement>) => void;
+  onCard: (e: MouseEvent<HTMLButtonElement>) => void;
+}) {
+  // Offline members are dimmed instead of dotted; only you see that you're invisible.
+  const shown: PresenceStatus = status === "invisible" && !isSelf ? "offline" : status;
+  const dot = shown === "offline" ? null : shown;
+  const detail = room ? `In ${room}` : STATUS_LABELS[isOnline || isSelf ? shown : "offline"];
+
+  const startDrag = (e: DragEvent<HTMLButtonElement>) => {
+    e.dataTransfer.setData(MEMBER_DRAG_TYPE, JSON.stringify({ userId: member.userId }));
+    e.dataTransfer.effectAllowed = "copy";
+  };
+
+  return (
+    <div className="rail-member-slot" role="listitem" data-self={isSelf || undefined}>
+      <Tooltip
+        side={side}
+        describe={false}
+        content={<span className="rail-tooltip">{member.username}<span className="rail-tooltip-detail">{detail}</span></span>}
+      >
+        <button
+          type="button"
+          className="rail-member sidebar-member-avatar"
+          aria-label={`${member.username}${isSelf ? " (you)" : ""}, ${detail}`}
+          data-offline={!isOnline && !isSelf ? "" : undefined}
+          data-selected={selected || undefined}
+          draggable={!isSelf}
+          onDragStart={isSelf ? undefined : startDrag}
+          onClick={onOpen}
+          onContextMenu={onCard}
+        >
+          <Avatar
+            name={member.username}
+            src={member.image}
+            size={32}
+            status={dot}
+            level={speaking ? speakingLevelOf(member.userId) : undefined}
+            decorative
+          />
+        </button>
+      </Tooltip>
+    </div>
+  );
+}
+
+/**
+ * The rail: the Flux mark (home), direct messages, everyone on the server with their presence (and
+ * a speaking ring for people in your room), and settings. It runs down the left or right edge, or
+ * along the top or bottom as a bar.
+ */
 export function ServerSidebar() {
   const { servers, selectServer, members, onlineUsers, userStatuses, userActivities } = useChatStore(useShallow((s) => ({
     servers: s.servers, selectServer: s.selectServer, members: s.members,
     onlineUsers: s.onlineUsers, userStatuses: s.userStatuses, userActivities: s.userActivities,
   })));
   const selfId = useAuthStore((s) => s.user?.id);
+  const showingDMs = useDMStore((s) => s.showingDMs);
+  // Who's in your room (from the voice connection, so it holds in the DM view too).
+  const { connected, voiceParticipants } = useVoiceStore(useShallow((s) => ({
+    connected: !!s.connectedChannelId, voiceParticipants: s.participants,
+  })));
+  const inYourRoom = useMemo(
+    () => new Set(connected ? voiceParticipants.map((p) => p.userId) : []),
+    [connected, voiceParticipants],
+  );
   const rail = useUIStore((s) => s.sidebarPosition);
-  const [card, setCard] = useState<{ userId: string; position: CardPosition } | null>(null);
-  const [tooltip, setTooltip] = useState<{ username: string; style: CSSProperties } | null>(null);
+  const side = FACING[rail];
+  const horizontal = rail === "top" || rail === "bottom";
+  const roomOf = useVoiceRooms();
 
+  const [card, setCard] = useState<{ userId: string; anchor: HTMLElement } | null>(null);
+  const [cardOpen, setCardOpen] = useState(false);
   const sortedMembers = useMemo(() => sortMembers(members, onlineUsers, selfId), [members, onlineUsers, selfId]);
   const cardMember = card && members.find((m) => m.userId === card.userId);
+  const homeServer = servers[0];
 
-  useEffect(() => {
-    if (!card) return;
-    const close = () => setCard(null);
-    document.addEventListener("click", close);
-    return () => document.removeEventListener("click", close);
-  }, [card]);
+  const openCard = (userId: string, anchor: HTMLElement) => {
+    setCard({ userId, anchor });
+    setCardOpen(true);
+  };
 
-  function openDM(userId: string) {
-    setCard(null);
+  const openDM = (userId: string) => {
+    setCardOpen(false);
     const dms = useDMStore.getState();
     dms.showDMs();
     dms.openDM(userId);
-  }
+  };
 
-  function toggleCard(e: React.MouseEvent, userId: string) {
-    e.preventDefault();
-    e.stopPropagation();
-    setTooltip(null);
-    setCard(card?.userId === userId ? null : { userId, position: cardPosition(e.currentTarget.getBoundingClientRect(), rail) });
-  }
-
-  const homeServer = servers[0];
+  // A vertical wheel scrolls the bar sideways when the rail runs along the top or bottom.
+  const scrollSideways = (e: WheelEvent<HTMLDivElement>) => {
+    if (!horizontal || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    e.currentTarget.scrollLeft += e.deltaY;
+  };
 
   return (
-    <div className="server-sidebar">
-      <div
-        className="server-sidebar-logo"
-        title={homeServer?.name ?? "Flux"}
-        onClick={() => { if (homeServer) selectServer(homeServer.id); }}
-        style={{ cursor: homeServer ? "pointer" : "default" }}
-      >
-        <FluxLogo size={24} />
+    <nav className="rail server-sidebar" data-rail={rail} aria-label="Flux">
+      <div className="rail-group">
+        <RailItem
+          label={homeServer?.name ?? "Flux"}
+          active={!showingDMs}
+          side={side}
+          className="server-sidebar-logo"
+          onClick={() => { if (homeServer) selectServer(homeServer.id); }}
+        >
+          <FluxLogo size={24} />
+        </RailItem>
+        <RailItem label="Direct messages" active={showingDMs} side={side} onClick={() => useDMStore.getState().showDMs()}>
+          <MessagesSquare />
+        </RailItem>
       </div>
 
-      {sortedMembers.length > 0 && (
-        <div className="sidebar-members">
-          {sortedMembers.map((m) => {
-            const isSelf = m.userId === selfId;
-            const isOnline = isSelf || onlineUsers.has(m.userId);
-            const status = userStatuses[m.userId] ?? "offline";
-            // Offline members are dimmed instead; only you see that you're invisible.
-            const dot = status === "offline" || (status === "invisible" && !isSelf) ? null : status;
-            const avatarClass = [
-              "sidebar-member-avatar",
-              isSelf && "sticky-self",
-              !isOnline && "offline",
-              card?.userId === m.userId && "selected",
-            ].filter(Boolean).join(" ");
-            return (
-              <div
-                key={m.userId}
-                className={avatarClass}
-                onMouseEnter={(e) => setTooltip({ username: m.username, style: tooltipPosition(e.currentTarget.getBoundingClientRect(), rail) })}
-                onMouseLeave={() => setTooltip(null)}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setTooltip(null);
-                  openDM(m.userId);
-                }}
-                onContextMenu={(e) => toggleCard(e, m.userId)}
-              >
-                <Avatar name={m.username} src={m.image} size={36} status={dot} decorative />
-              </div>
-            );
-          })}
-        </div>
-      )}
+      <div className="rail-divider" aria-hidden="true" />
 
-      {cardMember && (
-        <div onClick={(e) => e.stopPropagation()}>
+      <div className="rail-members" role="list" aria-label="Members" onWheel={scrollSideways}>
+        {sortedMembers.map((m) => {
+          const isSelf = m.userId === selfId;
+          const room = roomOf.get(m.userId) ?? null;
+          return (
+            <RailMember
+              key={m.userId}
+              member={m}
+              status={userStatuses[m.userId] ?? (onlineUsers.has(m.userId) ? "online" : "offline")}
+              isSelf={isSelf}
+              isOnline={onlineUsers.has(m.userId)}
+              room={room?.name ?? null}
+              speaking={inYourRoom.has(m.userId)}
+              selected={cardOpen && card?.userId === m.userId}
+              side={side}
+              onOpen={(e) => (isSelf ? openCard(m.userId, e.currentTarget) : openDM(m.userId))}
+              onCard={(e) => {
+                e.preventDefault();
+                openCard(m.userId, e.currentTarget);
+              }}
+            />
+          );
+        })}
+      </div>
+
+      <div className="rail-group rail-end">
+        <IconButton
+          label="Settings"
+          icon={<Settings />}
+          tooltipSide={side}
+          className="rail-settings"
+          onClick={() => useUIStore.getState().openSettings()}
+        />
+      </div>
+
+      <Popover
+        open={cardOpen && !!cardMember}
+        onOpenChange={(open) => { if (!open) setCardOpen(false); }}
+        anchor={card?.anchor}
+        side={side}
+        align="start"
+        offset={8}
+        flush
+        aria-label={cardMember ? `${cardMember.username}'s profile` : "Profile"}
+      >
+        {cardMember && (
           <UserCard
             member={cardMember}
             activity={userActivities[cardMember.userId]}
             isOnline={onlineUsers.has(cardMember.userId)}
             status={userStatuses[cardMember.userId]}
-            position={card.position}
+            voiceRoom={roomOf.get(cardMember.userId)?.name}
             onDM={() => openDM(cardMember.userId)}
+            onEditProfile={() => {
+              setCardOpen(false);
+              useUIStore.getState().openSettings();
+            }}
             isSelf={cardMember.userId === selfId}
           />
-        </div>
-      )}
-
-      {tooltip && <div className="avatar-name-tooltip" style={tooltip.style}>{tooltip.username}</div>}
-
-      <div className="server-sidebar-spacer" />
-
-      <div className="server-sidebar-settings">
-        <button className="server-sidebar-settings-btn" onClick={() => useUIStore.getState().openSettings()} title="User Settings">
-          <Settings size={18} />
-        </button>
-      </div>
-    </div>
+        )}
+      </Popover>
+    </nav>
   );
 }

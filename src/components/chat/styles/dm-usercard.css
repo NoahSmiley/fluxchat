@@ -1,173 +1,173 @@
-/* ── User Card Popup ── */
+/* ── User card ──
+   A member's profile in a flush Popover: their banner (when they set one), face, name and role,
+   status, what they're doing, and Message (or, on your own card, Edit profile). */
 .user-card {
-  position: absolute;
-  z-index: var(--z-popover);
-  width: 260px;
-  border-radius: 12px;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+  --avatar-cutout: var(--bg-tertiary);
+
+  width: 288px;
 }
 
 .user-card-banner {
-  height: 60px;
-  border-radius: 12px 12px 0 0;
+  height: 72px;
+  background-position: center;
+  background-size: cover;
+  border-radius: var(--radius) var(--radius) 0 0;
 }
 
-.user-card-avatar-wrapper {
-  --avatar-cutout: var(--bg-secondary);
+.user-card-head {
   display: flex;
-  justify-content: flex-start;
-  padding: 0 16px;
-  margin-top: -24px;
-  position: relative;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: var(--space-4) var(--space-4) var(--space-3);
 }
-
-/* Frame the avatar in the card's surface where it overlaps the banner. */
-.user-card-avatar-wrapper .ui-avatar {
-  outline: 3px solid var(--bg-secondary);
+/* Under a banner, the face overlaps its lower edge, framed in the card's surface. */
+.user-card[data-banner] .user-card-head > .ui-avatar {
+  margin-top: calc(-1 * (var(--space-4) + 28px));
+  outline: 4px solid var(--bg-tertiary);
 }
-
-.user-card-body { padding: 12px 16px 16px; }
 
 .user-card-name {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text-primary);
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-2);
+  max-width: 100%;
+  margin-top: var(--space-3);
+}
+.user-card-username {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-xl);
+  line-height: var(--leading-xl);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.user-card-meta { font-size: 10px; color: var(--text-muted); margin-top: 6px; display: flex; align-items: center; gap: 4px; }
+.user-card-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-secondary);
+}
+.user-card-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+.user-card-joined {
+  color: var(--text-muted);
+}
+
+.user-card-status-dot {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  background: var(--status-offline);
+  border-radius: var(--radius-pill);
+}
+.user-card-status-dot[data-status="online"] { background: var(--status-online); }
+.user-card-status-dot[data-status="idle"] { background: var(--status-idle); }
+.user-card-status-dot[data-status="dnd"] { background: var(--status-dnd); }
+
+.user-card-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.user-card-voice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+}
+.user-card-voice svg {
+  flex-shrink: 0;
+  width: var(--icon-dense);
+  height: var(--icon-dense);
+  color: var(--accent);
+}
+.user-card-voice strong {
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
 
 .user-card-activity {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-top: 10px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.025);
+  gap: var(--space-3);
 }
 
 .user-card-album-art {
+  flex-shrink: 0;
   width: 40px;
   height: 40px;
-  border-radius: 6px;
-  flex-shrink: 0;
   object-fit: cover;
+  border-radius: var(--radius-sm);
 }
 
-.user-card-activity-info { display: flex; flex-direction: column; min-width: 0; }
-
+.user-card-activity-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
 .user-card-activity-label {
-  font-size: 9px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
   color: var(--text-muted);
 }
-
-.user-card-activity-name {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-primary);
-  white-space: nowrap;
+.user-card-activity-name,
+.user-card-activity-artist {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
-
-.user-card-activity-artist { font-size: 11px; color: var(--text-secondary); }
-
-/* ── Status selector (self user card) ── */
-.status-selector-wrapper { position: relative; flex-wrap: wrap; }
-
-.status-selector-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: 4px;
-  padding: 3px 8px;
+.user-card-activity-name {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+.user-card-activity-artist {
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
   color: var(--text-secondary);
-  font-size: 11px;
-  cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
-}
-.status-selector-btn:hover { background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.15); }
-
-.status-chevron { transition: transform 0.15s; }
-.status-chevron.open { transform: rotate(180deg); }
-
-.user-card-joined { color: var(--text-secondary); font-size: 11px; margin-left: 4px; }
-
-.status-picker-dropdown {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  margin-top: 4px;
-  background: var(--bg-secondary);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 6px;
-  padding: 4px;
-  z-index: var(--z-dropdown);
-  min-width: 160px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
 }
 
-.status-picker-option {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 6px 10px;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-primary);
-  font-size: 12px;
-  cursor: pointer;
-  transition: background 0.1s;
+.user-card-actions {
+  padding: var(--space-1) var(--space-4) var(--space-4);
 }
-.status-picker-option:hover { background: rgba(255, 255, 255, 0.08); }
-.status-picker-option.active { background: rgba(255, 255, 255, 0.05); font-weight: 600; }
-
-.user-card-actions { display: flex; gap: 6px; margin-top: 14px; }
-
-.user-card-dm-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  flex: 1;
-  margin-top: 0;
-  padding: 7px 0;
-  border: none;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text-primary);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.1s;
+.user-card-section + .user-card-actions {
+  padding-top: 0;
 }
-.user-card-dm-btn:hover { background: rgba(255, 255, 255, 0.14); }
 
-/* ── Mention Avatars ── */
-.mention-avatar { width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0; object-fit: cover; }
+/* ── Mention suggestions (the chat composer's list) ──
+   Used by chat (MessageInput); kept here until that list moves to the Avatar primitive. */
+.mention-avatar { width: 22px; height: 22px; border-radius: var(--radius-pill); flex-shrink: 0; object-fit: cover; }
 
 .mention-avatar-fallback {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #fff;
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--font-2xs);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
 }
 
-.mention-special-icon { background: #5865f2 !important; font-size: 13px; font-weight: 700; }
+.mention-special-icon {
+  font-size: var(--font-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text-secondary);
+  background: var(--bg-hover) !important;
+}
 
 .mention-avatar-wrapper { position: relative; flex-shrink: 0; }
 
@@ -177,13 +177,13 @@
   right: -1px;
   width: 12px;
   height: 12px;
-  border-radius: 50%;
+  border-radius: var(--radius-pill);
   border: 2px solid var(--bg-secondary);
 }
-.mention-status-dot.online { background: #43b581; }
-.mention-status-dot.idle { background: #faa61a; }
-.mention-status-dot.dnd { background: #f04747; }
-.mention-status-dot.offline { background: #747f8d; }
+.mention-status-dot.online { background: var(--status-online); }
+.mention-status-dot.idle { background: var(--status-idle); }
+.mention-status-dot.dnd { background: var(--status-dnd); }
+.mention-status-dot.offline { background: var(--status-offline); }
 
 .mention-username { flex: 1; min-width: 0; }
-.mention-offline-label { font-size: 11px; color: var(--text-muted); margin-left: auto; }
+.mention-offline-label { font-size: var(--font-2xs); color: var(--text-muted); margin-left: auto; }

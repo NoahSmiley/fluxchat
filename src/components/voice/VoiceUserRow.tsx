@@ -1,133 +1,110 @@
-import { useState, useRef, useCallback, useEffect, memo } from "react";
-import { createPortal } from "react-dom";
+import { useState, memo, type MouseEvent, type ReactElement } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { HeadphoneOff, MicOff, ScreenShare } from "lucide-react";
 import type { MemberWithUser } from "@/types/shared.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useDMStore } from "@/stores/dm/index.js";
+import { useUIStore } from "@/stores/ui.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { UserCard } from "@/components/sidebar/MemberList.js";
-import { Mic, MicOff, HeadphoneOff, Radio } from "lucide-react";
-import { Avatar } from "@/components/ui/index.js";
+import { Avatar, Popover, Tooltip } from "@/components/ui/index.js";
 import { speakingLevelOf } from "./speakingLevel.js";
 
-/** Subscribes to its own speaking flag so a speaking change re-renders only this icon. */
-function SpeakingMic({ userId, isMuted, isDeafened }: { userId: string; isMuted?: boolean; isDeafened?: boolean }) {
-  const isSpeaking = useVoiceStore((s) => s.speakingUserIds.has(userId));
-  if (isDeafened) {
-    return <HeadphoneOff size={12} className="voice-speaking-mic deafened" />;
-  }
-  if (isMuted) {
-    return <MicOff size={14} className={`voice-speaking-mic muted ${isSpeaking ? "active" : ""}`} />;
-  }
-  return <Mic size={14} className={`voice-speaking-mic ${isSpeaking ? "active" : ""}`} />;
+/** A state icon with its name on hover. */
+function StateIcon({ label, className, children }: { label: string; className: string; children: ReactElement }) {
+  return (
+    <Tooltip content={label} describe={false}>
+      <span className={`voice-user-icon ${className}`} role="img" aria-label={label}>{children}</span>
+    </Tooltip>
+  );
 }
 
-/** A sidebar voice user; hovering opens their user card. */
+/**
+ * Someone in a room, in the sidebar: their face (with a speaking ring in your room), name, and
+ * mute, deafen and screen share state. Clicking opens their card.
+ */
 export const VoiceUserRow = memo(function VoiceUserRow({
-  userId, username, image, member,
+  userId, username, image, member, live = true,
   isMuted, isDeafened, isStreaming, onContextMenu,
 }: {
   userId: string;
   username: string;
   image?: string | null;
   member?: MemberWithUser;
+  /** In the room you're connected to: speaking and mute state are known. */
+  live?: boolean;
   isMuted?: boolean;
   isDeafened?: boolean;
   isStreaming?: boolean;
-  onContextMenu?: (e: React.MouseEvent) => void;
+  onContextMenu?: (e: MouseEvent) => void;
 }) {
-  const [showCard, setShowCard] = useState(false);
-  const [cardPos, setCardPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
-  const rowRef = useRef<HTMLDivElement>(null);
-  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const dismissTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isHovered = useRef(false);
-  const mountedAt = useRef(Date.now());
+  const [cardOpen, setCardOpen] = useState(false);
+  // The card opens beside the whole row (past its state icons), not just the name.
+  const [rowEl, setRowEl] = useState<HTMLDivElement | null>(null);
   const myUserId = useAuthStore((s) => s.user?.id);
+  const speaking = useVoiceStore((s) => live && s.speakingUserIds.has(userId));
   const { onlineUsers, userStatuses, userActivities } = useChatStore(useShallow((s) => ({
     onlineUsers: s.onlineUsers, userStatuses: s.userStatuses, userActivities: s.userActivities,
   })));
-  const { openDM, showDMs } = useDMStore(useShallow((s) => ({
-    openDM: s.openDM, showDMs: s.showDMs,
-  })));
 
-  useEffect(() => {
-    mountedAt.current = Date.now();
-    return () => {
-      if (hoverTimer.current) clearTimeout(hoverTimer.current);
-      if (dismissTimer.current) clearTimeout(dismissTimer.current);
-    };
-  }, []);
-
-  const cancelDismiss = useCallback(() => {
-    if (dismissTimer.current) {
-      clearTimeout(dismissTimer.current);
-      dismissTimer.current = null;
-    }
-  }, []);
-
-  const scheduleDismiss = useCallback(() => {
-    cancelDismiss();
-    dismissTimer.current = setTimeout(() => {
-      setShowCard(false);
-    }, 100);
-  }, [cancelDismiss]);
-
-  const handleMouseEnter = () => {
-    isHovered.current = true;
-    cancelDismiss();
-    if (!member) return;
-    // A row that just appeared under the cursor (a room expanding) is not a hover.
-    if (Date.now() - mountedAt.current < 400) return;
-    hoverTimer.current = setTimeout(() => {
-      if (rowRef.current && isHovered.current) {
-        const rect = rowRef.current.getBoundingClientRect();
-        setCardPos({ top: rect.top - 40, left: rect.right + 8 });
-        setShowCard(true);
-      }
-    }, 350);
-  };
-
-  const handleMouseLeave = () => {
-    isHovered.current = false;
-    if (hoverTimer.current) clearTimeout(hoverTimer.current);
-    scheduleDismiss();
-  };
+  const row = (
+    <button
+      type="button"
+      className="voice-user-main"
+      aria-label={`${username}${isMuted ? ", muted" : ""}${isDeafened ? ", deafened" : ""}`}
+      // The room around this row joins on click; a person's row opens their card instead.
+      onClick={(e) => e.stopPropagation()}
+      onContextMenu={onContextMenu ? (e) => {
+        setCardOpen(false);
+        onContextMenu(e);
+      } : undefined}
+    >
+      <Avatar name={username} src={image} size={24} level={live ? speakingLevelOf(userId) : undefined} decorative />
+      <span className="voice-user-name">{username}</span>
+    </button>
+  );
 
   return (
-    <>
-      <div
-        ref={rowRef}
-        className="voice-channel-user"
-        onMouseEnter={handleMouseEnter}
-        onMouseLeave={handleMouseLeave}
-        onClick={() => { if (hoverTimer.current) clearTimeout(hoverTimer.current); }}
-        onContextMenu={onContextMenu ? (e) => {
-          if (hoverTimer.current) clearTimeout(hoverTimer.current);
-          setShowCard(false);
-          onContextMenu(e);
-        } : undefined}
-      >
-        <Avatar name={username} src={image} size={20} level={speakingLevelOf(userId)} decorative />
-        <span className="voice-user-name">{username}</span>
-        {isStreaming && <Radio size={12} className="voice-user-streaming-icon" />}
-        <SpeakingMic userId={userId} isMuted={isMuted} isDeafened={isDeafened} />
-      </div>
-      {showCard && member && createPortal(
-        <div className="voice-user-card-overlay" onMouseEnter={cancelDismiss} onMouseLeave={scheduleDismiss}>
+    <div ref={setRowEl} className="voice-user" data-speaking={speaking || undefined} data-selected={cardOpen || undefined}>
+      {member ? (
+        <Popover
+          trigger={row}
+          anchor={rowEl}
+          open={cardOpen}
+          onOpenChange={setCardOpen}
+          side="right"
+          align="start"
+          offset={16}
+          flush
+          aria-label={`${username}'s profile`}
+        >
           <UserCard
             member={member}
             activity={userActivities[userId]}
             isOnline={onlineUsers.has(userId)}
             status={userStatuses[userId]}
-            position={{ top: cardPos.top, left: cardPos.left }}
-            onDM={() => { openDM(userId); showDMs(); setShowCard(false); }}
+            onDM={() => {
+              setCardOpen(false);
+              const dms = useDMStore.getState();
+              dms.showDMs();
+              dms.openDM(userId);
+            }}
+            onEditProfile={() => {
+              setCardOpen(false);
+              useUIStore.getState().openSettings();
+            }}
             isSelf={userId === myUserId}
           />
-        </div>,
-        document.body
+        </Popover>
+      ) : row}
+      {(isStreaming || isMuted || isDeafened) && (
+        <span className="voice-user-state">
+          {isStreaming && <StateIcon label="Sharing screen" className="voice-user-live"><ScreenShare /></StateIcon>}
+          {isMuted && <StateIcon label="Muted" className="voice-user-off"><MicOff /></StateIcon>}
+          {isDeafened && <StateIcon label="Deafened" className="voice-user-off"><HeadphoneOff /></StateIcon>}
+        </span>
       )}
-    </>
+    </div>
   );
 });

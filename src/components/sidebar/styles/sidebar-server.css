@@ -1,175 +1,169 @@
-/* ── Server Sidebar Cell (grid wrapper) ── */
-.server-sidebar-cell {
-  display: flex;
-  min-height: 0;
-  overflow: hidden;
-}
+/* ── The rail ──
+   Home and direct messages, everyone on the server, settings. A column on the left or right edge,
+   a bar along the top or bottom (data-rail). Items are 40px squares; the open destination gets the
+   active tint and a 2px accent indicator on the rail's outer edge. */
+.rail {
+  --avatar-cutout: var(--bg-secondary);
+  --rail-gutter: var(--space-2);
 
-/* ── Server Sidebar ── */
-.server-sidebar {
-  flex: 1;
-  min-height: 0;
-  background: var(--bg-primary);
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 0 0 8px;
-  gap: 8px;
-  overflow-y: auto;
-  overflow-x: hidden;
-  scrollbar-width: none; /* Firefox */
-  border-right: 1px solid var(--border);
+  flex: 1;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-2) 0;
+  background: var(--bg-secondary);
 }
-.server-sidebar::-webkit-scrollbar {
-  display: none; /* Chrome/Edge */
-}
+.rail[data-rail="left"] { border-right: 1px solid var(--border); }
+.rail[data-rail="right"] { border-left: 1px solid var(--border); }
+.rail:is([data-rail="top"], [data-rail="bottom"]) {
+  --rail-gutter: var(--space-1);
 
-.server-sidebar-logo {
-  color: var(--text-muted);
-  height: 48px;
+  flex-direction: row;
+  padding: 0 var(--space-2);
+}
+.rail[data-rail="top"] { border-bottom: 1px solid var(--border); }
+.rail[data-rail="bottom"] { border-top: 1px solid var(--border); }
+
+.rail-group {
   display: flex;
+  flex-direction: inherit;
   align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: color 0.15s;
   flex-shrink: 0;
-}
-.server-sidebar-logo:hover {
-  color: var(--text-primary);
+  gap: var(--space-1);
 }
 
-/* ── Sidebar Member Avatars ── */
-.sidebar-members {
+.rail-divider {
+  flex-shrink: 0;
+  width: 24px;
+  height: 1px;
+  background: var(--border);
+}
+.rail:is([data-rail="top"], [data-rail="bottom"]) .rail-divider {
+  width: 1px;
+  height: 24px;
+}
+
+/* Members scroll; the bar's scrollbar stays hidden, the wheel scrolls it sideways. */
+.rail-members {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  overflow-y: auto;
-  overflow-x: hidden;
-  scrollbar-width: none;
   flex: 1;
-  min-height: 0;
+  gap: var(--space-1);
   width: 100%;
-  padding: 2px 0;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-0-5) 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.rail-members::-webkit-scrollbar { display: none; }
+.rail:is([data-rail="top"], [data-rail="bottom"]) .rail-members {
+  flex-direction: row;
+  width: auto;
+  height: 100%;
+  padding: 0 var(--space-0-5);
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
-.sidebar-members::-webkit-scrollbar {
-  display: none;
-}
-
-.sidebar-member-avatar {
-  cursor: pointer;
+.rail-member-slot {
   flex-shrink: 0;
-  transition: transform 0.15s, opacity 0.15s;
-  border-radius: 50%;
-  position: relative;
 }
-
-.sidebar-member-avatar.sticky-self {
+/* You stay in view at the start of the list. */
+.rail-member-slot[data-self] {
   position: sticky;
   top: 0;
+  left: 0;
   z-index: var(--z-sticky);
-  background: var(--bg-primary);
-  padding: 2px 0;
+  background: var(--bg-secondary);
 }
 
-.sidebar-member-avatar:hover {
-  transform: scale(1.1);
-}
-
-.sidebar-member-avatar.offline {
-  opacity: 0.35;
-}
-
-.sidebar-member-avatar.offline:hover {
-  opacity: 0.7;
-}
-
-.sidebar-member-avatar.selected {
-  transform: scale(1.1);
-}
-
-/* User card from sidebar — position fixed to viewport */
-.server-sidebar .user-card {
-  position: fixed;
-  left: 72px;
-  right: auto;
-  z-index: var(--z-popover);
-}
-
-/* ── Sidebar Position Variants ── */
-
-/* Right: server sidebar on the right edge */
-.app-layout.sidebar-right .server-sidebar {
-  border-right: none;
-  border-left: 1px solid var(--border);
-}
-.app-layout.sidebar-right .server-sidebar .user-card {
-  left: auto;
-  right: 72px;
-}
-
-/* Top: server sidebar as horizontal bar at top */
-.app-layout.sidebar-top .server-sidebar {
-  flex-direction: row;
+.rail-item,
+.rail-member {
+  position: relative;
+  display: inline-flex;
   align-items: center;
-  border-right: none;
-  border-bottom: 1px solid var(--border);
-  padding: 0 140px 0 8px;
-  gap: 16px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  width: 100%;
-  height: 48px;
-}
-.app-layout.sidebar-top .server-sidebar .sidebar-members {
-  flex-direction: row;
-  overflow-x: auto;
-  overflow-y: hidden;
-  width: auto;
-  min-height: unset;
-  align-items: center;
-}
-.app-layout.sidebar-top .server-sidebar-logo {
+  justify-content: center;
+  width: 40px;
+  height: 40px;
   padding: 0;
+  color: var(--text-secondary);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out);
 }
-.app-layout.sidebar-top .server-sidebar-spacer {
-  flex: 1;
+.rail-item > svg.lucide {
+  width: var(--icon-toolbar);
+  height: var(--icon-toolbar);
 }
-.app-layout.sidebar-top .server-sidebar .user-card {
-  left: auto;
-  top: 56px;
+.rail-item:hover,
+.rail-member:hover {
+  color: var(--text-primary);
+  background: var(--bg-modifier-hover);
+}
+.rail-item[aria-current="page"],
+.rail-member[data-selected] {
+  color: var(--text-primary);
+  background: var(--bg-modifier-active);
 }
 
-/* Bottom: server sidebar as horizontal bar at bottom */
-.app-layout.sidebar-bottom .server-sidebar {
-  flex-direction: row;
-  align-items: center;
-  border-right: none;
-  border-top: 1px solid var(--border);
-  padding: 0 8px;
-  gap: 16px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  width: 100%;
-  height: 48px;
+.rail-item[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  background: var(--accent);
+  border-radius: var(--radius-pill);
 }
-.app-layout.sidebar-bottom .server-sidebar .sidebar-members {
-  flex-direction: row;
-  overflow-x: auto;
-  overflow-y: hidden;
-  width: auto;
-  min-height: unset;
-  align-items: center;
+.rail[data-rail="left"] .rail-item[aria-current="page"]::before {
+  top: 12px;
+  bottom: 12px;
+  left: calc(-1 * var(--rail-gutter));
+  width: 2px;
 }
-.app-layout.sidebar-bottom .server-sidebar-logo {
-  padding: 0;
+.rail[data-rail="right"] .rail-item[aria-current="page"]::before {
+  top: 12px;
+  bottom: 12px;
+  right: calc(-1 * var(--rail-gutter));
+  width: 2px;
 }
-.app-layout.sidebar-bottom .server-sidebar-spacer {
-  flex: 1;
+.rail[data-rail="top"] .rail-item[aria-current="page"]::before {
+  left: 12px;
+  right: 12px;
+  top: calc(-1 * var(--rail-gutter));
+  height: 2px;
 }
-.app-layout.sidebar-bottom .server-sidebar .user-card {
-  left: auto;
-  bottom: 56px;
-  top: auto;
+.rail[data-rail="bottom"] .rail-item[aria-current="page"]::before {
+  left: 12px;
+  right: 12px;
+  bottom: calc(-1 * var(--rail-gutter));
+  height: 2px;
+}
+
+/* Offline members are dimmed rather than dotted. */
+.rail-member > .ui-avatar {
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.rail-member[data-offline] > .ui-avatar {
+  opacity: 0.4;
+}
+.rail-member[data-offline]:is(:hover, [data-selected]) > .ui-avatar {
+  opacity: 0.75;
+}
+
+/* A member's tooltip: their name, then where they are or their status. */
+.rail-tooltip {
+  display: flex;
+  flex-direction: column;
+}
+.rail-tooltip-detail {
+  font-weight: var(--weight-regular);
+  color: var(--text-secondary);
 }

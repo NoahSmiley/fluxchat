@@ -1,4 +1,5 @@
-export function FluxLogo({ size = 40 }: { size?: number }) {
+/** The Flux mark: a ring with two arrows leaving it. Drawn in the current text color. */
+export function FluxLogo({ size = 40, className }: { size?: number; className?: string }) {
   return (
     <svg
       width={size}
@@ -8,6 +9,9 @@ export function FluxLogo({ size = 40 }: { size?: number }) {
       stroke="currentColor"
       strokeLinecap="round"
       strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+      focusable="false"
     >
       {/* Ring (filled donut) */}
       <path
