@@ -1,75 +1,35 @@
-import type { RefObject } from "react";
-import type { CustomEmoji } from "@/types/shared.js";
-import { CustomEmojiCell, StandardEmojiCell, type EmojiContextMenuHandler } from "./EmojiGrid.js";
+import type { KeyboardEvent } from "react";
+import { Search } from "lucide-react";
+import { Input } from "./ui/index.js";
 
-export interface EmojiSearchMatches {
-  custom: CustomEmoji[];
-  /** Native characters. */
-  standard: string[];
-}
-
-export function EmojiSearchInput({ search, onSearchChange, searchRef }: {
-  search: string;
-  onSearchChange: (value: string) => void;
-  searchRef: RefObject<HTMLInputElement | null>;
+/**
+ * The picker's search field. Focus stays here while the arrow keys move through the grid
+ * (aria-activedescendant names the highlighted emoji).
+ */
+export function EmojiSearchField({ value, onChange, onKeyDown, gridId, activeId }: {
+  value: string;
+  onChange: (value: string) => void;
+  onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => void;
+  gridId: string;
+  activeId: string | null;
 }) {
   return (
-    <div className="emoji-picker-search">
-      <input
-        ref={searchRef}
-        className="emoji-picker-search-input"
-        placeholder="Search emoji..."
-        value={search}
-        onChange={(e) => onSearchChange(e.target.value)}
+    <div className="ep-search">
+      <Input
+        size="sm"
+        icon={<Search />}
+        placeholder="Search emoji"
+        aria-label="Search emoji"
+        role="combobox"
+        aria-expanded
+        aria-controls={gridId}
+        aria-activedescendant={activeId ?? undefined}
+        autoComplete="off"
+        spellCheck={false}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={onKeyDown}
       />
-    </div>
-  );
-}
-
-export function EmojiSearchResults({ pending, matches, query, standardFavorites, customFavoriteIds, onSelect, onEmojiContextMenu }: {
-  pending: boolean;
-  matches: EmojiSearchMatches | null;
-  query: string;
-  standardFavorites: Set<string>;
-  customFavoriteIds: Set<string>;
-  onSelect: (emoji: string) => void;
-  onEmojiContextMenu: EmojiContextMenuHandler;
-}) {
-  if (pending) {
-    return (
-      <div className="emoji-picker-searching">
-        <div className="loading-spinner" />
-      </div>
-    );
-  }
-  if (!matches) return null;
-  if (matches.custom.length === 0 && matches.standard.length === 0) {
-    return <div className="emoji-picker-no-results">No results for "{query}"</div>;
-  }
-
-  const cellProps = { onSelect, onContextMenu: onEmojiContextMenu };
-  return (
-    <div>
-      {matches.custom.length > 0 && (
-        <>
-          <div className="emoji-picker-section-header">Custom Emoji</div>
-          <div className="emoji-picker-grid">
-            {matches.custom.map((emoji) => (
-              <CustomEmojiCell key={emoji.id} emoji={emoji} isFavorite={customFavoriteIds.has(emoji.id)} {...cellProps} />
-            ))}
-          </div>
-        </>
-      )}
-      {matches.standard.length > 0 && (
-        <>
-          <div className="emoji-picker-section-header">Standard Emoji</div>
-          <div className="emoji-picker-grid">
-            {matches.standard.map((native) => (
-              <StandardEmojiCell key={native} native={native} isFavorite={standardFavorites.has(native)} {...cellProps} />
-            ))}
-          </div>
-        </>
-      )}
     </div>
   );
 }

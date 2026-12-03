@@ -1,192 +1,105 @@
-import { useState, useEffect, useRef, type ReactNode, type RefObject } from "react";
-import { ChevronDown } from "lucide-react";
-import type { CustomEmoji } from "@/types/shared.js";
-import { customEmojiUrl, emojiData, nativeToId, twemojiHtml } from "@/lib/emoji.js";
-import { CATEGORY_NAMES, FAVORITES_ICON } from "./emojiPickerData.js";
+import { memo, useCallback, useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
+import { customEmojiUrl, twemojiHtml } from "@/lib/emoji.js";
+import { CELL_SIZE, GRID_COLUMNS, type PickerCell, type PickerSection } from "./emojiPickerData.js";
 
-export type EmojiMenuTarget = { kind: "standard"; native: string } | { kind: "custom"; emoji: CustomEmoji };
-
-export type EmojiContextMenuHandler = (e: React.MouseEvent, target: EmojiMenuTarget, isFavorite: boolean) => void;
-
-export interface UploaderGroup {
-  uploaderId: string;
-  uploaderUsername: string;
-  uploaderImage: string | null;
-  emojis: CustomEmoji[];
+export function cellId(pickerId: string, key: string) {
+  return `${pickerId}-${key.replace(/[^A-Za-z0-9_-]/g, (ch) => ch.codePointAt(0)!.toString(16))}`;
 }
 
-interface CellProps {
-  isFavorite: boolean;
-  onSelect: (emoji: string) => void;
-  onContextMenu: EmojiContextMenuHandler;
+/** The emoji itself at any size: twemoji for standard, the uploaded image for custom. */
+export function EmojiGlyph({ cell, className }: { cell: PickerCell; className?: string }) {
+  if (cell.custom) return <img className={`custom-emoji ${className ?? ""}`} src={customEmojiUrl(cell.custom)} alt={cell.shortcode} draggable={false} />;
+  return <span className={className} dangerouslySetInnerHTML={{ __html: twemojiHtml(cell.native ?? cell.value) }} />;
 }
 
-export function StandardEmojiCell({ native, isFavorite, onSelect, onContextMenu }: CellProps & { native: string }) {
-  const id = nativeToId.get(native);
-  return (
-    <button
-      className="emoji-cell"
-      onClick={() => onSelect(native)}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        onContextMenu(e, { kind: "standard", native }, isFavorite);
-      }}
-      title={id ? `:${id}:` : native}
-    >
-      <span dangerouslySetInnerHTML={{ __html: twemojiHtml(native) }} />
-    </button>
-  );
-}
-
-export function CustomEmojiCell({ emoji, isFavorite, onSelect, onContextMenu }: CellProps & { emoji: CustomEmoji }) {
-  const label = `:${emoji.name}:`;
-  return (
-    <button
-      className="emoji-cell"
-      onClick={() => onSelect(label)}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        onContextMenu(e, { kind: "custom", emoji }, isFavorite);
-      }}
-      title={label}
-    >
-      <img src={customEmojiUrl(emoji)} alt={label} className="custom-emoji" />
-    </button>
-  );
-}
-
-/** Defers rendering a section's cells until it scrolls near the viewport. */
-function LazySection({ children, estimatedHeight, scrollContainer }: {
-  children: ReactNode;
-  estimatedHeight: number;
-  scrollContainer: RefObject<HTMLDivElement | null>;
+const Cell = memo(function Cell({ cell, id, active, onPick, onHover, onMenu }: {
+  cell: PickerCell;
+  id: string;
+  active: boolean;
+  onPick: (cell: PickerCell) => void;
+  onHover: (cell: PickerCell) => void;
+  onMenu: (e: MouseEvent, cell: PickerCell) => void;
 }) {
-  const [visible, setVisible] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+  return (
+    <button
+      type="button"
+      id={id}
+      role="option"
+      tabIndex={-1}
+      className="emoji-cell"
+      data-active={active || undefined}
+      aria-label={cell.name}
+      aria-selected={active}
+      onClick={() => onPick(cell)}
+      onMouseEnter={() => onHover(cell)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onMenu(e, cell);
+      }}
+    >
+      <EmojiGlyph cell={cell} />
+    </button>
+  );
+});
+
+/** Renders a section's cells only once it scrolls near the viewport; ~1,900 images at once is slow. */
+function useNearViewport(ref: RefObject<HTMLElement | null>, root: RefObject<HTMLElement | null>, eager: boolean) {
+  const [near, setNear] = useState(eager);
   useEffect(() => {
     const el = ref.current;
-    if (visible || !el) return;
+    if (near || !el || typeof IntersectionObserver === "undefined") {
+      if (!near && typeof IntersectionObserver === "undefined") setNear(true);
+      return;
+    }
     const observer = new IntersectionObserver(
-      ([entry]) => { if (entry.isIntersecting) setVisible(true); },
-      { root: scrollContainer.current, rootMargin: "200px" },
+      ([entry]) => { if (entry.isIntersecting) setNear(true); },
+      { root: root.current, rootMargin: "240px 0px" },
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [visible, scrollContainer]);
-  return (
-    <div ref={ref} style={visible ? undefined : { minHeight: estimatedHeight }}>
-      {visible && children}
-    </div>
-  );
+  }, [near, ref, root]);
+  return near;
 }
 
-const CELLS_PER_ROW = 10;
-const CELL_SIZE = 32;
-
-function Section({ id, title, count, emptyText, collapsed, onToggle, scrollRef, sectionRef, children }: {
-  id: string;
-  title: ReactNode;
-  count: number;
-  emptyText?: string;
-  collapsed: Set<string>;
-  onToggle: (id: string) => void;
+export function EmojiSection({ section, pickerId, activeKey, scrollRef, eager, sectionRef, onPick, onHover, onMenu }: {
+  section: PickerSection;
+  pickerId: string;
+  activeKey: string | null;
   scrollRef: RefObject<HTMLDivElement | null>;
-  sectionRef: (el: HTMLDivElement | null) => void;
-  children: ReactNode;
+  /** Render at once (the first sections, search results). */
+  eager: boolean;
+  sectionRef: (el: HTMLElement | null) => void;
+  onPick: (cell: PickerCell) => void;
+  onHover: (sectionId: string, cell: PickerCell) => void;
+  onMenu: (e: MouseEvent, cell: PickerCell) => void;
 }) {
-  const isCollapsed = collapsed.has(id);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const sectionId = section.id;
+  const hover = useCallback((cell: PickerCell) => onHover(sectionId, cell), [onHover, sectionId]);
+  const near = useNearViewport(gridRef, scrollRef, eager);
+  const rows = Math.ceil(section.cells.length / GRID_COLUMNS);
+
   return (
-    <div ref={sectionRef}>
-      <div className="emoji-picker-section-header emoji-picker-section-toggle" onClick={() => onToggle(id)}>
-        {title}
-        <ChevronDown size={10} className={`emoji-section-chevron${isCollapsed ? " collapsed" : ""}`} />
-      </div>
-      {!isCollapsed && (count === 0 && emptyText ? (
-        <div className="emoji-picker-empty">{emptyText}</div>
+    <section ref={sectionRef} className="ep-section" role="group" data-section={section.id} aria-label={section.title}>
+      <h3 className="ep-section-title">{section.title}</h3>
+      {section.cells.length === 0 ? (
+        section.empty && <p className="ep-empty">{section.empty}</p>
       ) : (
-        <LazySection estimatedHeight={Math.ceil(count / CELLS_PER_ROW) * CELL_SIZE} scrollContainer={scrollRef}>
-          <div className="emoji-picker-grid">{children}</div>
-        </LazySection>
-      ))}
-    </div>
-  );
-}
-
-interface EmojiGridProps {
-  uploaderGroups: UploaderGroup[];
-  customEmojis: CustomEmoji[];
-  standardFavorites: Set<string>;
-  customFavoriteIds: Set<string>;
-  collapsed: Set<string>;
-  scrollRef: RefObject<HTMLDivElement | null>;
-  /** Section elements in tab order: favorites, standard categories, then uploader groups. */
-  sectionRefs: RefObject<(HTMLDivElement | null)[]>;
-  onSelect: (emoji: string) => void;
-  onToggleSection: (id: string) => void;
-  onEmojiContextMenu: EmojiContextMenuHandler;
-}
-
-export function EmojiGrid({
-  uploaderGroups, customEmojis, standardFavorites, customFavoriteIds, collapsed,
-  scrollRef, sectionRefs, onSelect, onToggleSection, onEmojiContextMenu,
-}: EmojiGridProps) {
-  const cellProps = { onSelect, onContextMenu: onEmojiContextMenu };
-  const sectionProps = { collapsed, onToggle: onToggleSection, scrollRef };
-  const setSectionRef = (index: number) => (el: HTMLDivElement | null) => { sectionRefs.current[index] = el; };
-
-  return (
-    <>
-      <Section
-        {...sectionProps}
-        id="favorites"
-        title={<><span dangerouslySetInnerHTML={{ __html: twemojiHtml(FAVORITES_ICON) }} /> Favorites</>}
-        count={standardFavorites.size + customFavoriteIds.size}
-        emptyText="No favorites yet"
-        sectionRef={setSectionRef(0)}
-      >
-        {[...standardFavorites].map((native) => (
-          <StandardEmojiCell key={native} native={native} isFavorite {...cellProps} />
-        ))}
-        {[...customFavoriteIds].map((id) => {
-          const emoji = customEmojis.find((e) => e.id === id);
-          return emoji && <CustomEmojiCell key={id} emoji={emoji} isFavorite {...cellProps} />;
-        })}
-      </Section>
-
-      {emojiData.categories.map((cat, i) => (
-        <Section
-          {...sectionProps}
-          key={cat.id}
-          id={cat.id}
-          title={CATEGORY_NAMES[cat.id] ?? cat.id}
-          count={cat.emojis.length}
-          sectionRef={setSectionRef(i + 1)}
-        >
-          {cat.emojis.map((id) => {
-            const native = emojiData.emojis[id]?.skins[0].native;
-            return native && (
-              <StandardEmojiCell key={id} native={native} isFavorite={standardFavorites.has(native)} {...cellProps} />
-            );
-          })}
-        </Section>
-      ))}
-
-      {uploaderGroups.map((group, i) => (
-        <Section
-          {...sectionProps}
-          key={group.uploaderId}
-          id={group.uploaderId}
-          title={<>{group.uploaderImage && <img src={group.uploaderImage} alt={group.uploaderUsername} />}{group.uploaderUsername}</>}
-          count={group.emojis.length}
-          sectionRef={setSectionRef(1 + emojiData.categories.length + i)}
-        >
-          {group.emojis.map((emoji) => (
-            <CustomEmojiCell key={emoji.id} emoji={emoji} isFavorite={customFavoriteIds.has(emoji.id)} {...cellProps} />
+        <div ref={gridRef} className="ep-grid" style={near ? undefined : { height: rows * CELL_SIZE }}>
+          {near && section.cells.map((cell) => (
+            <Cell
+              key={cell.key}
+              cell={cell}
+              id={cellId(pickerId, `${section.id}-${cell.key}`)}
+              active={activeKey === `${section.id}-${cell.key}`}
+              onPick={onPick}
+              onHover={hover}
+              onMenu={onMenu}
+            />
           ))}
-        </Section>
-      ))}
-    </>
+        </div>
+      )}
+    </section>
   );
 }
