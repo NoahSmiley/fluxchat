@@ -74,6 +74,11 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
     "std",
     "CFCGTypes",
 ] }
+# CGImage: the Go Live picker's thumbnails (src/mac/thumbnails.rs).
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CGImage",
+] }
 objc2-core-media = { version = "0.3.2", default-features = false, features = [
     "std",
     "CMSampleBuffer",
@@ -82,6 +87,7 @@ objc2-core-media = { version = "0.3.2", default-features = false, features = [
 ] }
 objc2-screen-capture-kit = { version = "0.3.2", default-features = false, features = [
     "std",
+    "SCScreenshotManager",
     "SCShareableContent",
     "SCStream",
     "block2",

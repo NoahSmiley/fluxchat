@@ -203,6 +203,75 @@ pub async fn stream_list_targets(stream: State<'_, Stream>) -> Result<Vec<Stream
     stream.0.targets().await.map_err(|e| e.to_string())
 }
 
+/// A still picture of a stream target for the Go Live picker.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamThumbnail {
+    id: String,
+    width: u32,
+    height: u32,
+    /// `data:image/jpeg;base64,...`
+    data_url: String,
+}
+
+/// Pictures of the targets `ids` (from `stream_list_targets`), each fitted inside `max_size`
+/// pixels square. macOS 14 and later (ScreenCaptureKit's screenshots); elsewhere, and for
+/// targets that can't be captured, none: the picker shows the target's icon and name instead.
+/// Fails only when screen capture isn't allowed at all.
+#[tauri::command]
+pub async fn stream_thumbnails(
+    ids: Vec<String>,
+    max_size: u32,
+) -> Result<Vec<StreamThumbnail>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        use base64::Engine;
+        let shots = tauri::async_runtime::spawn_blocking(move || {
+            flux_stream::mac::thumbnails::thumbnails(&ids, max_size)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+        Ok(shots
+            .into_iter()
+            .map(|t| StreamThumbnail {
+                data_url: format!(
+                    "data:image/jpeg;base64,{}",
+                    base64::engine::general_purpose::STANDARD.encode(&t.jpeg)
+                ),
+                id: t.id,
+                width: t.width,
+                height: t.height,
+            })
+            .collect())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (ids, max_size);
+        Ok(Vec::new())
+    }
+}
+
+/// Stops the native stream as the app quits, so viewers see it end at once instead of when the
+/// server notices the connection gone. Waits up to two seconds.
+pub fn stop_stream_on_exit(app: &AppHandle) {
+    let Some(stream) = app.try_state::<Stream>() else {
+        return;
+    };
+    if !stream.0.is_streaming() {
+        return;
+    }
+    let app = app.clone();
+    let (done, wait) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        if let Some(stream) = app.try_state::<Stream>() {
+            tauri::async_runtime::block_on(stream.0.stop());
+        }
+        let _ = done.send(());
+    });
+    let _ = wait.recv_timeout(std::time::Duration::from_secs(2));
+}
+
 /// The hardware encoders this machine has (measured once per run: about a second the first
 /// time).
 #[tauri::command]
