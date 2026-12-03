@@ -14,6 +14,9 @@
 //! callback will take plus 1 ms. A callback that finds the ring short
 //! (the thread was late) raises the lead by 1 ms, up to the device period
 //! plus 30 ms of read-ahead; it relaxes by 0.5 ms per 10 s without one.
+//! On Windows the lead never drops below one device period: the thread
+//! renders as soon as each callback has taken its buffer, as it cannot
+//! sleep to a point within a period there.
 //!
 //! Clocks. Remote audio is pulled on the output device's clock: when this
 //! playout owns libwebrtc's playout clock (see [`PulledSource`]), it pulls
@@ -116,6 +119,19 @@ const LEAD_START_US: u32 = 3_000;
 #[cfg(windows)]
 const LEAD_START_US: u32 = 12_000;
 const LEAD_MIN_US: u32 = 2_000;
+/// The lowest lead for a device period. Below one period the thread sleeps
+/// until a point between callbacks; on Windows that sleep ends on the
+/// system timer tick (about 15.6 ms unless raised), often after the next
+/// callback has woken the thread and moved the point on, so the ring ran
+/// dry, the lead rose 1 ms, relaxed back after 10 s, and the output dropped
+/// out again every 20 s or so. There the floor is the period itself.
+fn lead_floor_us(period_us: u64) -> u32 {
+    if cfg!(windows) {
+        (period_us.min(u64::from(u32::MAX)) as u32).max(LEAD_MIN_US)
+    } else {
+        LEAD_MIN_US
+    }
+}
 const READ_AHEAD_MAX_US: u32 = 30_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -227,7 +243,9 @@ pub(crate) struct DeviceTiming {
     /// Frames per callback the backend announced (before the first one).
     announced_frames: AtomicU32,
     /// Time of the last callback (ns since the playout's epoch; 0: none
-    /// yet) and how many frames it took.
+    /// yet) and how many frames it took (0 until the second callback: the
+    /// first can ask for the device's whole buffer, see
+    /// [`PlayoutShared::on_callback`]).
     last_ns: AtomicU64,
     last_frames: AtomicU32,
     /// Frames the callbacks have read from the ring since it was attached.
@@ -428,11 +446,19 @@ impl PlayoutShared {
     /// (`got` of them from the ring).
     pub(crate) fn on_callback(&self, frames: usize, got: usize) {
         let t = &self.timing;
-        t.last_frames.store(frames as u32, Ordering::Relaxed);
+        // A stream's first callback can ask for the device's whole buffer
+        // rather than one period (WASAPI fills all of it before it starts:
+        // 22 ms against a 10 ms period). That is not the period, so it does
+        // not size the renders, and what the prefill could not cover is the
+        // stream starting, not this thread being late.
+        let first = t.last_ns.load(Ordering::Acquire) == 0;
+        if !first {
+            t.last_frames.store(frames as u32, Ordering::Relaxed);
+        }
         t.consumed.fetch_add(got as u64, Ordering::AcqRel);
         t.last_ns.store(self.now_ns().max(1), Ordering::Release);
         self.stats.callbacks.fetch_add(1, Ordering::Relaxed);
-        if got < frames {
+        if got < frames && !first {
             self.stats.device_underruns.fetch_add(1, Ordering::Relaxed);
         }
     }
@@ -621,6 +647,8 @@ impl PlayoutShared {
                 t.announced_frames.load(Ordering::Relaxed)
             } as u64;
             let period_us = frames * 1_000_000 / rate as u64;
+            let floor_us = lead_floor_us(period_us);
+            lead_us = lead_us.max(floor_us);
 
             // A short ring means this thread was late: render further ahead.
             let short = self.stats.device_underruns.load(Ordering::Relaxed);
@@ -628,8 +656,8 @@ impl PlayoutShared {
                 seen_short = short;
                 lead_us = (lead_us + 1_000).min(period_us as u32 + READ_AHEAD_MAX_US);
                 clean_since = Instant::now();
-            } else if clean_since.elapsed() > Duration::from_secs(10) && lead_us > LEAD_MIN_US {
-                lead_us = (lead_us - 500).max(LEAD_MIN_US);
+            } else if clean_since.elapsed() > Duration::from_secs(10) && lead_us > floor_us {
+                lead_us = (lead_us - 500).max(floor_us);
                 clean_since = Instant::now();
             }
             self.stats.lead_us.store(lead_us, Ordering::Relaxed);
@@ -1489,5 +1517,29 @@ mod tests {
         let fill_ms = p.stats.buffer_us.load(Ordering::Relaxed) as f32 / 1000.0;
         assert!(fill_ms < 25.0, "fill {fill_ms} ms");
         assert_eq!(p.stats.underruns.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn the_first_callback_does_not_set_the_period() {
+        let (p, _rx) = setup(10.0, RATE);
+        // WASAPI's first callback takes the whole buffer, more than was prefilled.
+        p.on_callback(1056, 600);
+        assert_eq!(p.timing.last_frames.load(Ordering::Relaxed), 0);
+        assert_eq!(p.stats.device_underruns.load(Ordering::Relaxed), 0);
+        p.on_callback(480, 480);
+        assert_eq!(p.timing.last_frames.load(Ordering::Relaxed), 480);
+        p.on_callback(480, 200);
+        assert_eq!(p.stats.device_underruns.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn the_lead_floor_is_the_period_only_on_windows() {
+        let floor = lead_floor_us(10_000);
+        if cfg!(windows) {
+            assert_eq!(floor, 10_000);
+            assert_eq!(lead_floor_us(500), LEAD_MIN_US);
+        } else {
+            assert_eq!(floor, LEAD_MIN_US);
+        }
     }
 }
