@@ -1079,7 +1079,11 @@ async fn publish_video(
     });
     let track =
         LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(video.clone()));
-    webrtc_sys::flux::set_video_start_bitrate((bps * 9 / 10 / 1000) as u32);
+    let start = std::env::var("FLUX_STREAM_START")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or(0.9);
+    webrtc_sys::flux::set_video_start_bitrate((bps as f64 * start / 1000.0) as u32);
     match local
         .publish_track(
             LocalTrack::Video(track.clone()),

@@ -345,6 +345,9 @@ fn encode_loop(
     let source_fps = ladder.fps();
     let mut last_stats = Instant::now();
     let mut last_bytes = 0u64;
+    // Frames the current encoder session had dropped at the last check.
+    let mut session_dropped = 0u64;
+    let mut session_started = Instant::now();
     let mut done_seen = 0u64;
     loop {
         if shared.stop.load(Ordering::Relaxed) {
@@ -398,8 +401,20 @@ fn encode_loop(
             c.encode_us_max.store(st.encode_us_max, Ordering::Relaxed);
             c.encoder_dropped_session
                 .store(st.frames_dropped, Ordering::Relaxed);
-            if matches!(change, Change::None) {
+            // A new session's first frames include its warm-up (tens of ms): judge its speed
+            // once it has run for a while.
+            if matches!(change, Change::None) && session_started.elapsed() > Duration::from_secs(2)
+            {
                 change = ladder.on_encode_time(st.encode_us_mean, now);
+            }
+            // Frames the encoder dropped to stay within the target outrank a rate update.
+            let dropped = st.frames_dropped.saturating_sub(session_dropped);
+            session_dropped = st.frames_dropped;
+            if !matches!(change, Change::Resize { .. }) {
+                match ladder.on_encoder_drops(dropped, now) {
+                    Change::None => {}
+                    c => change = c,
+                }
             }
         }
         match change {
@@ -429,6 +444,8 @@ fn encode_loop(
                 }
                 c.encoder_dropped.fetch_add(dropped, Ordering::Relaxed);
                 c.encoder_dropped_session.store(0, Ordering::Relaxed);
+                session_dropped = 0;
+                session_started = Instant::now();
                 c.resolution_changes.fetch_add(1, Ordering::Relaxed);
                 want_key = true;
                 key_asked_at = Some(now);

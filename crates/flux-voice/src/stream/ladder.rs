@@ -17,8 +17,9 @@ pub const MIN_DETAIL_FPS: u32 = 5;
 /// How long the estimate must sit below the current rung's floor before a step down (unless
 /// it is far below).
 const DOWN_AFTER: Duration = Duration::from_secs(1);
-/// The first seconds, while the bandwidth estimator settles (and viewers joining ask for
-/// keyframes): only a target far below the floor steps down sooner.
+/// The first seconds, while the bandwidth estimator settles (an ICE route change resets it,
+/// viewers joining ask for keyframes): a step down waits this long unless the target is far
+/// below the floor.
 const STARTUP: Duration = Duration::from_secs(3);
 /// How long it must leave room for the next rung up before a step up.
 const UP_AFTER: Duration = Duration::from_secs(4);
@@ -202,7 +203,10 @@ impl Ladder {
                 let floor = self.floor(self.rung, self.fps);
                 if bps < floor && self.rung < last && self.constrained(bps) {
                     let since = *self.below_since.get_or_insert(now);
-                    if now.duration_since(since) >= self.down_after(now) || bps * 10 < floor * 6 {
+                    // Far below the floor the encoder would drop frames to meet the target:
+                    // frames come before resolution, even while the estimator settles.
+                    let far_below = bps * 10 < floor * 6;
+                    if now.duration_since(since) >= self.down_after(now) || far_below {
                         return self.resize(self.rung + 1);
                     }
                 } else {
@@ -262,6 +266,36 @@ impl Ladder {
         Change::Rate {
             bps: self.bps(),
             fps: self.fps,
+        }
+    }
+
+    /// The hardware encoder dropped frames in the last second to stay within the target (the
+    /// low-latency encoder skips frames rather than overshoot): give up resolution (Motion) or
+    /// frame rate (Detail) at once, as frames come first.
+    pub fn on_encoder_drops(&mut self, dropped: u64, now: Instant) -> Change {
+        if dropped == 0 {
+            return Change::None;
+        }
+        self.below_since = None;
+        match self.mode {
+            ContentMode::Motion if self.rung + 1 < self.rungs.len() => {
+                // Not straight back up while the estimate stays where it is.
+                self.above_since = Some(now);
+                self.resize(self.rung + 1)
+            }
+            _ => {
+                let fps = (self.fps * 3 / 4).max(MIN_DETAIL_FPS);
+                if fps < self.fps {
+                    self.fps = fps;
+                    self.above_since = Some(now);
+                    Change::Rate {
+                        bps: self.bps(),
+                        fps,
+                    }
+                } else {
+                    Change::None
+                }
+            }
         }
     }
 
@@ -506,6 +540,45 @@ mod tests {
                 Change::Rate { .. }
             ));
         }
+    }
+
+    #[test]
+    fn frames_the_encoder_drops_cost_resolution_or_frame_rate() {
+        let base = Instant::now();
+        let mut l = Ladder::new(
+            ContentMode::Motion,
+            Codec::H264,
+            (1920, 1080),
+            120,
+            18_000_000,
+            0,
+        );
+        assert_eq!(l.on_encoder_drops(0, t(base, 0)), Change::None);
+        assert!(matches!(
+            l.on_encoder_drops(5, t(base, 1000)),
+            Change::Resize {
+                width: 1280,
+                height: 720,
+                fps: 120,
+                ..
+            }
+        ));
+        let mut d = Ladder::new(
+            ContentMode::Detail,
+            Codec::H264,
+            (1920, 1080),
+            60,
+            12_000_000,
+            0,
+        );
+        assert_eq!(
+            d.on_encoder_drops(3, t(base, 0)),
+            Change::Rate {
+                bps: 12_000_000,
+                fps: 45
+            }
+        );
+        assert_eq!(d.size(), (1920, 1080));
     }
 
     #[test]
