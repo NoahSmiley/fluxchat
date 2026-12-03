@@ -12,6 +12,8 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
+ *
+ * Modified for Flux: the changes are marked "Flux:" (see README.md).
  */
 
 #include "livekit/peer_connection.h"
@@ -24,6 +26,7 @@
 #include "api/scoped_refptr.h"
 #include "livekit/candidate.h"
 #include "livekit/data_channel.h"
+#include "livekit/flux.h"
 #include "livekit/jsep.h"
 #include "livekit/media_stream.h"
 #include "livekit/rtc_error.h"
@@ -56,6 +59,10 @@ webrtc::PeerConnectionInterface::RTCConfiguration to_native_rtc_configuration(
           config.ice_transport_type);
 
   rtc_config.enable_sctp_snap = config.enable_sctp_snap;
+
+  // Flux: mark media packets with DSCP (EF for audio) so networks that honour
+  // it queue voice first.
+  rtc_config.set_dscp(true);
 
   return rtc_config;
 }
@@ -237,8 +244,13 @@ void PeerConnection::get_stats(
 std::shared_ptr<RtpTransceiver> PeerConnection::add_transceiver(
     std::shared_ptr<MediaStreamTrack> track,
     RtpTransceiverInit init) const {
-  auto result = peer_connection_->AddTransceiver(
-      track->rtc_track(), to_native_rtp_transceiver_init(init));
+  auto native_init = to_native_rtp_transceiver_init(init);
+  if (track->rtc_track()->kind() ==
+      webrtc::MediaStreamTrackInterface::kAudioKind) {
+    flux::RaiseAudioPriority(native_init.send_encodings);
+  }
+  auto result =
+      peer_connection_->AddTransceiver(track->rtc_track(), native_init);
   if (!result.ok())
     throw BridgeException(serialize_error(to_error(result.error())));
 
@@ -249,9 +261,12 @@ std::shared_ptr<RtpTransceiver> PeerConnection::add_transceiver(
 std::shared_ptr<RtpTransceiver> PeerConnection::add_transceiver_for_media(
     MediaType media_type,
     RtpTransceiverInit init) const {
+  auto native_init = to_native_rtp_transceiver_init(init);
+  if (static_cast<webrtc::MediaType>(media_type) == webrtc::MediaType::AUDIO) {
+    flux::RaiseAudioPriority(native_init.send_encodings);
+  }
   auto result = peer_connection_->AddTransceiver(
-      static_cast<webrtc::MediaType>(media_type),
-      to_native_rtp_transceiver_init(init));
+      static_cast<webrtc::MediaType>(media_type), native_init);
 
   if (!result.ok())
     throw BridgeException(serialize_error(to_error(result.error())));

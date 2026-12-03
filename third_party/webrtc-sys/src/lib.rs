@@ -11,12 +11,15 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+//
+// Modified for Flux: adds the `flux` module (see README.md).
 
 #[cfg(target_os = "android")]
 pub mod android;
 pub mod apm;
 pub mod audio_device_controller;
 pub mod audio_mixer;
+pub mod flux;
 pub mod audio_resampler;
 pub mod audio_track;
 pub mod candidate;

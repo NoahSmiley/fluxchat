@@ -7,6 +7,8 @@ members = [
     "crates/flux-audio",
     "crates/flux-voice",
 ]
+# Vendored and patched (see [patch.crates-io] below); not linted as ours.
+exclude = ["third_party/webrtc-sys"]
 
 # The voice engine runs in real time even in development builds (`npm run tauri
 # dev`, debug tests), so its DSP and the neural model runtime are always
@@ -133,3 +135,10 @@ opt-level = 3
 debug = false
 debug-assertions = false
 overflow-checks = false
+
+# webrtc-sys 0.3.55 with Flux's additions to its C++ glue (third_party/
+# webrtc-sys/src/flux.cpp): Opus FEC from the first packet, NetEq's resume
+# rule, remote audio pulled on the output device's clock, DSCP, and a test
+# network simulator. Same prebuilt libwebrtc; only the glue is rebuilt.
+[patch.crates-io]
+webrtc-sys = { path = "third_party/webrtc-sys" }

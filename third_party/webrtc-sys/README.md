@@ -1,5 +1,15 @@
 # webrtc-sys
 
+> Vendored copy of LiveKit's webrtc-sys 0.3.55 (Apache-2.0, see LICENSE and
+> NOTICE.md), modified for Flux. The changes are in the C++ glue only and
+> link against the same prebuilt libwebrtc: `src/flux.cpp`,
+> `include/livekit/flux.h` and `src/flux.rs` are new, and the edits to
+> `build.rs`, `src/lib.rs`, `src/peer_connection.cpp`,
+> `src/peer_connection_factory.cpp`, `src/jsep.cpp`,
+> `src/synthetic_audio_device.cpp` and
+> `include/livekit/synthetic_audio_device.h` are marked `Flux:`. The workspace
+> uses it through `[patch.crates-io]`.
+
 This crate provides wrapper over the WebRTC API for use from Rust.
 We use the crate [cxx.rs](https://cxx.rs/) to simplify our bindings.
 

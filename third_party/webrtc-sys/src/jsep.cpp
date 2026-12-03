@@ -12,6 +12,8 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
+ *
+ * Modified for Flux: the changes are marked "Flux:" (see README.md).
  */
 
 #include "livekit/jsep.h"
@@ -19,6 +21,7 @@
 #include <iomanip>
 #include <memory>
 
+#include "livekit/flux.h"
 #include "livekit/rtc_error.h"
 #include "rtc_base/ref_counted_object.h"
 #include "rust/cxx.h"
@@ -151,6 +154,8 @@ NativeCreateSdpObserver::NativeCreateSdpObserver(
 
 void NativeCreateSdpObserver::OnSuccess(
     webrtc::SessionDescriptionInterface* desc) {
+  // Flux: offers carry NACK for Opus (answers follow the remote offer).
+  flux::AddOpusNack(desc);
   // We have ownership of desc
   on_success_(std::move(ctx_),
               std::make_unique<SessionDescription>(

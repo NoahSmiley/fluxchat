@@ -12,6 +12,8 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
+ *
+ * Modified for Flux: the changes are marked "Flux:" (see README.md).
  */
 
 #pragma once
@@ -115,6 +117,11 @@ class SyntheticAudioDevice : public webrtc::AudioDeviceModule {
 #endif  // WEBRTC_IOS
 
   int32_t SetObserver(webrtc::AudioDeviceObserver* sink) override;
+
+  // Flux: pulls 10 ms of remote audio now, on the caller's thread (the
+  // voice client's playout thread, on the output device's clock). False
+  // when playout is not running.
+  bool PullPlayout();
 
  private:
   mutable webrtc::Mutex mutex_;

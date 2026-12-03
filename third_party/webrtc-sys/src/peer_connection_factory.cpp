@@ -12,6 +12,8 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
+ *
+ * Modified for Flux: the changes are marked "Flux:" (see README.md).
  */
 
 #include "livekit/peer_connection_factory.h"
@@ -22,6 +24,7 @@
 
 #include "api/audio_codecs/builtin_audio_decoder_factory.h"
 #include "api/audio_codecs/builtin_audio_encoder_factory.h"
+#include "livekit/flux.h"
 #include "api/audio/builtin_audio_processing_builder.h"
 #include "api/create_modular_peer_connection_factory.h"
 #include "api/environment/environment_factory.h"
@@ -161,7 +164,9 @@ PeerConnectionFactory::PeerConnectionFactory(
   dependencies.network_thread = rtc_runtime_->network_thread();
   dependencies.worker_thread = rtc_runtime_->worker_thread();
   dependencies.signaling_thread = rtc_runtime_->signaling_thread();
-  dependencies.socket_factory = rtc_runtime_->network_thread()->socketserver();
+  // Flux: the network simulator wraps the sockets when FLUX_NET_SIM is set.
+  dependencies.socket_factory = flux::SocketFactoryFor(
+      rtc_runtime_->network_thread()->socketserver());
   dependencies.event_log_factory = std::make_unique<webrtc::RtcEventLogFactory>();
   dependencies.env = env_;
 
@@ -192,7 +197,11 @@ PeerConnectionFactory::PeerConnectionFactory(
   dependencies.video_encoder_factory = std::move(video_encoder_factory);
   dependencies.video_decoder_factory =
       std::move(std::make_unique<livekit_ffi::VideoDecoderFactory>());
-  dependencies.audio_encoder_factory = webrtc::CreateBuiltinAudioEncoderFactory();
+  // Flux: Opus encoders plan for at least 30 % loss (in-band FEC from the
+  // first packet), and NetEq resumes after a concealment at its full target.
+  dependencies.audio_encoder_factory =
+      flux::WrapAudioEncoderFactory(webrtc::CreateBuiltinAudioEncoderFactory());
+  dependencies.neteq_factory = flux::CreateNetEqFactory();
   dependencies.audio_decoder_factory = webrtc::CreateBuiltinAudioDecoderFactory();
   dependencies.audio_processing_builder = std::make_unique<webrtc::BuiltinAudioProcessingBuilder>();
 

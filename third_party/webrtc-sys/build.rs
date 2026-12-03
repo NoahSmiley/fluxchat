@@ -11,6 +11,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+//
+// Modified for Flux: builds src/flux.cpp too (see README.md).
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -57,6 +59,9 @@ fn main() {
         "src/audio_mixer.rs",
         "src/packet_trailer.rs",
     ];
+    // Flux additions (plain C ABI, declared in src/flux.rs).
+    println!("cargo:rerun-if-changed=src/flux.cpp");
+    println!("cargo:rerun-if-changed=include/livekit/flux.h");
 
     if is_desktop {
         rust_files.push("src/desktop_capturer.rs");
@@ -99,6 +104,7 @@ fn main() {
         "src/av1_bitstream.cpp",
         "src/packet_trailer.cpp",
         "src/packet_trailer_av1.cpp",
+        "src/flux.cpp",
     ]);
 
     if is_desktop {

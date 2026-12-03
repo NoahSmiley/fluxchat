@@ -12,9 +12,13 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
+ *
+ * Modified for Flux: the changes are marked "Flux:" (see README.md).
  */
 
 #include "livekit/synthetic_audio_device.h"
+
+#include "livekit/flux.h"
 
 const int kSampleRate = 48000;
 const int kChannels = 2;
@@ -53,6 +57,11 @@ int32_t SyntheticAudioDevice::Init() {
 
   audio_task_ =
       webrtc::RepeatingTaskHandle::Start(audio_queue_.get(), [this]() {
+        // Flux: while a voice client pulls remote audio on its device clock
+        // (flux_claim_playout_clock), this timer stays out of the way.
+        if (flux::ExternalPlayout()) {
+          return webrtc::TimeDelta::Millis(10);
+        }
         webrtc::MutexLock lock(&mutex_);
 
         if (playing_) {
@@ -72,10 +81,27 @@ int32_t SyntheticAudioDevice::Init() {
       });
 
   initialized_ = true;
+  flux::RegisterSyntheticDevice(this);
   return 0;
 }
 
+bool SyntheticAudioDevice::PullPlayout() {
+  webrtc::MutexLock lock(&mutex_);
+  if (!playing_ || audio_transport_ == nullptr) {
+    return false;
+  }
+  int64_t elapsed_time_ms = -1;
+  int64_t ntp_time_ms = -1;
+  size_t n_samples_out = 0;
+  audio_transport_->NeedMorePlayData(kSamplesPer10Ms, kBytesPerSample,
+                                     kChannels, kSampleRate, data_.data(),
+                                     n_samples_out, &elapsed_time_ms,
+                                     &ntp_time_ms);
+  return true;
+}
+
 int32_t SyntheticAudioDevice::Terminate() {
+  flux::UnregisterSyntheticDevice(this);
   {
     webrtc::MutexLock lock(&mutex_);
     if (!initialized_)
