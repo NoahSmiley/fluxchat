@@ -70,6 +70,16 @@ extern "C" {
     fn flux_net_sim_uplink_loss(p: f32);
     fn flux_set_offer_opus_nack(enabled: bool);
     fn flux_set_field_trial(key: *const std::ffi::c_char, value: *const std::ffi::c_char);
+    fn flux_set_video_start_bitrate(kbps: u32);
+}
+
+/// The start bitrate (kbps) for video senders negotiated from now on (0: libwebrtc's own),
+/// put on the video codecs of the remote answer, so the bandwidth estimator starts there
+/// instead of at 300 kbps whatever the codec. Set it around one publication only: a start
+/// in a later renegotiation would restart a converged estimator.
+pub fn set_video_start_bitrate(kbps: u32) {
+    // SAFETY: stores an atomic.
+    unsafe { flux_set_video_start_bitrate(kbps) }
 }
 
 /// Sets field trial `key` to `value` (libwebrtc's format; empty clears it) for peer

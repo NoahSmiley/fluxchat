@@ -762,6 +762,11 @@ impl Inner {
         });
         let mut published = None;
         let mut last_error = String::new();
+        // The estimator starts near the stream's bitrate rather than at 300 kbps (the
+        // server's answer does not carry the SDK's start bitrate for every codec). Set for
+        // this publication only: the encode thread clears it once WebRTC's first target
+        // arrives (the answer has been applied by then).
+        webrtc_sys::flux::set_video_start_bitrate((bps * 9 / 10 / 1000) as u32);
         while !codecs.is_empty() {
             let codec = codecs.remove(0);
             let track = LocalVideoTrack::create_video_track(
@@ -788,6 +793,7 @@ impl Inner {
             }
         }
         let Some((codec, video_track, mime)) = published else {
+            webrtc_sys::flux::set_video_start_bitrate(0);
             let _ = room.close().await;
             return Err(VoiceError::LiveKit(format!(
                 "no codec was accepted for the stream: {last_error}"

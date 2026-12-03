@@ -372,6 +372,8 @@ fn encode_loop(
         if let Some(rc) = shared.video.take_rate_control_request() {
             let bps = rc.target_bitrate_bps;
             if c.first_target_bps.load(Ordering::Relaxed) == 0 && bps > 0 {
+                // The stream's start bitrate (set around its publication) has done its job.
+                webrtc_sys::flux::set_video_start_bitrate(0);
                 c.first_target_bps.store(bps, Ordering::Relaxed);
                 log::info!("stream: first network target {} kbps", bps / 1000);
             }
