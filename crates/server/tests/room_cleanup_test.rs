@@ -29,7 +29,7 @@ async fn cleanup_timer_scheduled_on_last_leave() {
     // Join voice in the room
     send_json(
         &mut ws,
-        &json!({"type": "voice_state_update", "channelId": room_id, "action": "join"}),
+        &json!({"type": "voice_state_update", "channelId": room_id, "action": "join", "e2ee": 1}),
     )
     .await;
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -64,7 +64,7 @@ async fn cleanup_cancelled_on_rejoin() {
     // Join → leave → rejoin quickly
     send_json(
         &mut ws,
-        &json!({"type": "voice_state_update", "channelId": room_id, "action": "join"}),
+        &json!({"type": "voice_state_update", "channelId": room_id, "action": "join", "e2ee": 1}),
     )
     .await;
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -80,7 +80,7 @@ async fn cleanup_cancelled_on_rejoin() {
     // Rejoin before cleanup fires
     send_json(
         &mut ws,
-        &json!({"type": "voice_state_update", "channelId": room_id, "action": "join"}),
+        &json!({"type": "voice_state_update", "channelId": room_id, "action": "join", "e2ee": 1}),
     )
     .await;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
@@ -109,7 +109,7 @@ async fn cleanup_deletes_room_and_broadcasts() {
     // Join and leave voice
     send_json(
         &mut ws,
-        &json!({"type": "voice_state_update", "channelId": room_id, "action": "join"}),
+        &json!({"type": "voice_state_update", "channelId": room_id, "action": "join", "e2ee": 1}),
     )
     .await;
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;

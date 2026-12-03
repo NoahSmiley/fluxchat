@@ -3,7 +3,10 @@
 //!
 //! Lock order: `channel_subs`, `dm_subs`, `clients`, `voice_participants`.
 //! Anything holding more than one of these takes them in that order.
-//! `room_passes` and `cleanup_timers` are only ever held alone.
+//! `room_passes`, `cleanup_timers` and the e2ee relay's lock (`e2ee`) are only
+//! ever held alone. The relay hears of every voice join and leave once the
+//! voice locks are released, and sends through the connections' queues
+//! without taking any gateway lock.
 
 mod broadcast;
 mod voice;
@@ -17,6 +20,7 @@ use std::time::Duration;
 use tokio::sync::{mpsc, RwLock};
 use tokio::task::JoinHandle;
 
+use crate::e2ee::{E2eeRelay, E2eeTiming};
 use crate::ws::events::{ActivityInfo, ServerEvent};
 
 pub type ClientId = u64;
@@ -62,6 +66,8 @@ pub struct GatewayState {
     /// until the room closes, so a reconnect doesn't need a second knock.
     room_passes: RwLock<HashMap<String, HashSet<String>>>,
     next_join: AtomicU64,
+    /// The calls' end-to-end encryption groups (docs/E2EE.md).
+    e2ee: E2eeRelay,
 }
 
 impl Default for GatewayState {
@@ -82,6 +88,10 @@ fn unsubscribe(subs: &mut HashMap<String, HashSet<ClientId>>, key: &str, client_
 
 impl GatewayState {
     pub fn new() -> Self {
+        Self::with_e2ee_timing(E2eeTiming::default())
+    }
+
+    pub fn with_e2ee_timing(timing: E2eeTiming) -> Self {
         Self {
             next_id: AtomicU64::new(1),
             clients: RwLock::default(),
@@ -91,7 +101,12 @@ impl GatewayState {
             cleanup_timers: RwLock::default(),
             room_passes: RwLock::default(),
             next_join: AtomicU64::new(1),
+            e2ee: E2eeRelay::new(timing),
         }
+    }
+
+    pub fn e2ee(&self) -> &E2eeRelay {
+        &self.e2ee
     }
 
     pub async fn grant_room_pass(&self, channel_id: &str, user_id: &str) {
@@ -153,6 +168,7 @@ impl GatewayState {
                 voice::take_participant(&mut voice, channel_id, &client.user_id, client_id);
             }
         }
+        self.e2ee.connection_closed(client_id);
         Some(client)
     }
 
@@ -296,6 +312,7 @@ impl GatewayState {
 
         tracing::info!("Cleaning up empty temporary room {channel_id}");
         self.room_passes.write().await.remove(channel_id);
+        self.e2ee.channel_cleared(channel_id);
         sqlx::query("DELETE FROM channels WHERE id = ?")
             .bind(channel_id)
             .execute(db)

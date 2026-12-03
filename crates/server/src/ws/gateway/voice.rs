@@ -84,12 +84,13 @@ impl GatewayState {
         channel_id: &str,
         exit_sound_url: Option<String>,
     ) -> Option<LeftVoice> {
-        {
+        let (user_id, tx, left) = {
             let mut clients = self.clients.write().await;
             let mut voice = self.voice_participants.write().await;
             let client = clients.get_mut(&client_id)?;
             let user_id = client.user_id.clone();
             let username = client.username.clone();
+            let tx = client.tx.clone();
             let previous = client.voice_channel_id.replace(channel_id.to_string());
 
             let mut joined = None;
@@ -126,34 +127,51 @@ impl GatewayState {
                     exit_sound_url,
                 },
             );
-            left
+            (user_id, tx, left)
+        };
+
+        if let Some(left) = &left {
+            self.e2ee.voice_left(&left.channel_id, &user_id, client_id);
         }
+        self.e2ee.voice_joined(channel_id, &user_id, client_id, tx);
+        left
     }
 
     pub async fn voice_leave(&self, client_id: ClientId) -> Option<LeftVoice> {
-        let mut clients = self.clients.write().await;
-        let mut voice = self.voice_participants.write().await;
-        let client = clients.get_mut(&client_id)?;
-        let channel_id = client.voice_channel_id.take()?;
-        let exit_sound_url = take_participant(&mut voice, &channel_id, &client.user_id, client_id)
-            .and_then(|p| p.exit_sound_url);
-        Some(LeftVoice {
-            channel_id,
-            exit_sound_url,
-        })
+        let (user_id, left) = {
+            let mut clients = self.clients.write().await;
+            let mut voice = self.voice_participants.write().await;
+            let client = clients.get_mut(&client_id)?;
+            let channel_id = client.voice_channel_id.take()?;
+            let exit_sound_url =
+                take_participant(&mut voice, &channel_id, &client.user_id, client_id)
+                    .and_then(|p| p.exit_sound_url);
+            (
+                client.user_id.clone(),
+                LeftVoice {
+                    channel_id,
+                    exit_sound_url,
+                },
+            )
+        };
+        self.e2ee.voice_left(&left.channel_id, &user_id, client_id);
+        Some(left)
     }
 
     /// Empties a voice channel, including entries left behind by clients that
     /// disconnected without leaving.
     pub async fn clear_voice_channel(&self, channel_id: &str) {
-        let mut clients = self.clients.write().await;
-        let mut voice = self.voice_participants.write().await;
-        voice.remove(channel_id);
-        for client in clients.values_mut() {
-            if client.voice_channel_id.as_deref() == Some(channel_id) {
-                client.voice_channel_id = None;
+        {
+            let mut clients = self.clients.write().await;
+            let mut voice = self.voice_participants.write().await;
+            voice.remove(channel_id);
+            for client in clients.values_mut() {
+                if client.voice_channel_id.as_deref() == Some(channel_id) {
+                    client.voice_channel_id = None;
+                }
             }
         }
+        self.e2ee.channel_cleared(channel_id);
     }
 
     pub async fn update_drink_count(&self, user_id: &str, channel_id: &str, drink_count: i32) {

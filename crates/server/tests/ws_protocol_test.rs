@@ -2,7 +2,7 @@
 //! all depend on.
 
 use flux_server::models::{Attachment, Channel, DmMessage, Message, QueueItem, VoiceParticipant};
-use flux_server::ws::events::{ActivityInfo, ClientEvent, PlaybackControl, ServerEvent};
+use flux_server::ws::events::{ActivityInfo, ClientEvent, E2eeAdd, PlaybackControl, ServerEvent};
 use serde_json::{json, Value};
 
 fn encode(event: ServerEvent) -> Value {
@@ -361,6 +361,52 @@ fn server_events() {
         encode(ServerEvent::Error { message: s("nope") }),
         json!({"type": "error", "message": "nope"})
     );
+    e2ee_server_events();
+}
+
+/// docs/E2EE.md, server to client.
+fn e2ee_server_events() {
+    assert_eq!(
+        encode(ServerEvent::E2eeCreate {
+            channel_id: s("v1")
+        }),
+        json!({"type": "e2ee_create", "channelId": "v1"})
+    );
+    assert_eq!(
+        encode(ServerEvent::E2eeProposals {
+            channel_id: s("v1"),
+            epoch: 3,
+            add: vec![E2eeAdd {
+                user_id: s("u2"),
+                key_package: s("a3A=")
+            }],
+            remove: vec![s("u3")]
+        }),
+        json!({"type": "e2ee_proposals", "channelId": "v1", "epoch": 3, "add": [{"userId": "u2", "keyPackage": "a3A="}], "remove": ["u3"]})
+    );
+    assert_eq!(
+        encode(ServerEvent::E2eeCommit {
+            channel_id: s("v1"),
+            epoch: 4,
+            commit: s("Yw==")
+        }),
+        json!({"type": "e2ee_commit", "channelId": "v1", "epoch": 4, "commit": "Yw=="})
+    );
+    assert_eq!(
+        encode(ServerEvent::E2eeWelcome {
+            channel_id: s("v1"),
+            epoch: 4,
+            welcome: s("dw==")
+        }),
+        json!({"type": "e2ee_welcome", "channelId": "v1", "epoch": 4, "welcome": "dw=="})
+    );
+    assert_eq!(
+        encode(ServerEvent::E2eeExecute {
+            channel_id: s("v1"),
+            epoch: 4
+        }),
+        json!({"type": "e2ee_execute", "channelId": "v1", "epoch": 4})
+    );
 }
 
 fn spotify_playback_sync() -> ServerEvent {
@@ -411,8 +457,12 @@ fn client_events() {
         matches!(decode(json!({"type": "leave_channel", "channelId": "c1"})), ClientEvent::LeaveChannel { channel_id } if channel_id == "c1")
     );
     assert!(matches!(
-        decode(json!({"type": "voice_state_update", "channelId": "v1", "action": "join"})),
-        ClientEvent::VoiceStateUpdate { channel_id, action } if channel_id == "v1" && action == "join"
+        decode(json!({"type": "voice_state_update", "channelId": "v1", "action": "join", "e2ee": 1})),
+        ClientEvent::VoiceStateUpdate { channel_id, action, e2ee: 1 } if channel_id == "v1" && action == "join"
+    ));
+    assert!(matches!(
+        decode(json!({"type": "voice_state_update", "channelId": "v1", "action": "leave"})),
+        ClientEvent::VoiceStateUpdate { action, e2ee: 0, .. } if action == "leave"
     ));
     assert!(matches!(
         decode(json!({"type": "add_reaction", "messageId": "m1", "emoji": "+1"})),
@@ -466,6 +516,31 @@ fn client_events() {
     );
     assert!(matches!(decode(json!({"type": "ping"})), ClientEvent::Ping));
     spotify_playback_control();
+    e2ee_client_events();
+}
+
+/// docs/E2EE.md, client to server.
+fn e2ee_client_events() {
+    assert!(matches!(
+        decode(json!({"type": "e2ee_key_package", "channelId": "v1", "keyPackage": "a3A="})),
+        ClientEvent::E2eeKeyPackage { channel_id, key_package } if channel_id == "v1" && key_package == "a3A="
+    ));
+    assert!(matches!(
+        decode(json!({"type": "e2ee_commit", "channelId": "v1", "epoch": 2, "commit": "Yw==", "welcome": "dw=="})),
+        ClientEvent::E2eeCommit { channel_id, epoch: 2, commit, welcome: Some(w) } if channel_id == "v1" && commit == "Yw==" && w == "dw=="
+    ));
+    assert!(matches!(
+        decode(json!({"type": "e2ee_commit", "channelId": "v1", "epoch": 2, "commit": "Yw=="})),
+        ClientEvent::E2eeCommit { welcome: None, .. }
+    ));
+    assert!(matches!(
+        decode(json!({"type": "e2ee_ready", "channelId": "v1", "epoch": 3})),
+        ClientEvent::E2eeReady { channel_id, epoch: 3 } if channel_id == "v1"
+    ));
+    assert!(matches!(
+        decode(json!({"type": "e2ee_reset", "channelId": "v1", "keyPackage": "a3A="})),
+        ClientEvent::E2eeReset { channel_id, key_package } if channel_id == "v1" && key_package == "a3A="
+    ));
 }
 
 fn spotify_playback_control() {

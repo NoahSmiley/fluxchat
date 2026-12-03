@@ -8,14 +8,22 @@ use crate::ws::events::ServerEvent;
 use crate::ws::gateway::LeftVoice;
 use crate::AppState;
 
-/// `action` is `join` or `leave`; anything else is ignored.
+/// `action` is `join` or `leave`; anything else is ignored. A join must
+/// declare the call protocol (`e2ee`): every call is end-to-end encrypted.
 pub(super) async fn voice_state(
     state: &AppState,
     conn: &Connection,
     channel_id: &str,
     action: &str,
+    e2ee: u32,
 ) -> sqlx::Result<()> {
     match action {
+        "join" if e2ee != crate::e2ee::PROTOCOL => {
+            let refused = ServerEvent::Error {
+                message: "Calls are end-to-end encrypted. Update Flux to join.".to_string(),
+            };
+            state.gateway.send_to(conn.id, &refused).await;
+        }
         "join" => join(state, conn, channel_id).await?,
         "leave" => {
             if let Some(left) = state.gateway.voice_leave(conn.id).await {

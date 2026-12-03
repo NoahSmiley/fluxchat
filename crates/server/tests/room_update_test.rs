@@ -153,7 +153,7 @@ async fn occupy_room(base: &str, token: &str, room_id: &str) -> WsStream {
     drain_messages(&mut ws).await;
     send_json(
         &mut ws,
-        &json!({ "type": "voice_state_update", "channelId": room_id, "action": "join" }),
+        &json!({ "type": "voice_state_update", "channelId": room_id, "action": "join", "e2ee": 1 }),
     )
     .await;
     drain_messages(&mut ws).await;

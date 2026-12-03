@@ -19,7 +19,7 @@ async fn voice_join_broadcasts_state() {
 
     send_json(
         &mut ws1,
-        &json!({"type": "voice_state_update", "channelId": vc_id, "action": "join"}),
+        &json!({"type": "voice_state_update", "channelId": vc_id, "action": "join", "e2ee": 1}),
     )
     .await;
 
@@ -41,7 +41,7 @@ async fn voice_leave_broadcasts_state() {
 
     send_json(
         &mut ws,
-        &json!({"type": "voice_state_update", "channelId": vc_id, "action": "join"}),
+        &json!({"type": "voice_state_update", "channelId": vc_id, "action": "join", "e2ee": 1}),
     )
     .await;
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -76,7 +76,7 @@ async fn voice_drink_update() {
 
     send_json(
         &mut ws,
-        &json!({"type": "voice_state_update", "channelId": vc_id, "action": "join"}),
+        &json!({"type": "voice_state_update", "channelId": vc_id, "action": "join", "e2ee": 1}),
     )
     .await;
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;

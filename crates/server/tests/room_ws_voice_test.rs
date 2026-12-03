@@ -23,7 +23,7 @@ async fn room_voice_join_broadcasts_participants() {
     // Alice joins the room
     send_json(
         &mut ws1,
-        &json!({"type": "voice_state_update", "channelId": room_id, "action": "join"}),
+        &json!({"type": "voice_state_update", "channelId": room_id, "action": "join", "e2ee": 1}),
     )
     .await;
 
@@ -49,7 +49,7 @@ async fn room_voice_leave_broadcasts_empty() {
     // Join then leave
     send_json(
         &mut ws,
-        &json!({"type": "voice_state_update", "channelId": room_id, "action": "join"}),
+        &json!({"type": "voice_state_update", "channelId": room_id, "action": "join", "e2ee": 1}),
     )
     .await;
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -89,7 +89,7 @@ async fn room_voice_multiple_users_in_room() {
     // Both join
     send_json(
         &mut ws1,
-        &json!({"type": "voice_state_update", "channelId": room_id, "action": "join"}),
+        &json!({"type": "voice_state_update", "channelId": room_id, "action": "join", "e2ee": 1}),
     )
     .await;
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -98,7 +98,7 @@ async fn room_voice_multiple_users_in_room() {
 
     send_json(
         &mut ws2,
-        &json!({"type": "voice_state_update", "channelId": room_id, "action": "join"}),
+        &json!({"type": "voice_state_update", "channelId": room_id, "action": "join", "e2ee": 1}),
     )
     .await;
 
@@ -127,7 +127,7 @@ async fn room_voice_switch_between_rooms() {
     // Join room 1
     send_json(
         &mut ws,
-        &json!({"type": "voice_state_update", "channelId": room1_id, "action": "join"}),
+        &json!({"type": "voice_state_update", "channelId": room1_id, "action": "join", "e2ee": 1}),
     )
     .await;
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -141,7 +141,7 @@ async fn room_voice_switch_between_rooms() {
     .await;
     send_json(
         &mut ws,
-        &json!({"type": "voice_state_update", "channelId": room2_id, "action": "join"}),
+        &json!({"type": "voice_state_update", "channelId": room2_id, "action": "join", "e2ee": 1}),
     )
     .await;
 

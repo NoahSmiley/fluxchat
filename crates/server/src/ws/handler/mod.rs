@@ -1,5 +1,6 @@
 mod chat;
 mod dm;
+mod e2ee;
 mod keys;
 mod lifecycle;
 mod presence;
@@ -156,9 +157,11 @@ async fn dispatch(state: &AppState, conn: &Connection, event: ClientEvent) {
             ciphertext,
             mls_epoch,
         } => dm::send_dm(state, conn, dm_channel_id, ciphertext, mls_epoch).await,
-        ClientEvent::VoiceStateUpdate { channel_id, action } => {
-            voice::voice_state(state, conn, &channel_id, &action).await
-        }
+        ClientEvent::VoiceStateUpdate {
+            channel_id,
+            action,
+            e2ee,
+        } => voice::voice_state(state, conn, &channel_id, &action, e2ee).await,
         ClientEvent::VoiceDrinkUpdate {
             channel_id,
             drink_count,
@@ -189,6 +192,30 @@ async fn dispatch(state: &AppState, conn: &Connection, event: ClientEvent) {
         } => keys::share_server_key(state, conn, server_id, user_id, encrypted_key).await,
         ClientEvent::RequestServerKey { server_id } => {
             keys::request_server_key(state, conn, server_id).await
+        }
+        ClientEvent::E2eeKeyPackage {
+            channel_id,
+            key_package,
+        }
+        | ClientEvent::E2eeReset {
+            channel_id,
+            key_package,
+        } => {
+            e2ee::key_package(state, conn, &channel_id, key_package);
+            Ok(())
+        }
+        ClientEvent::E2eeCommit {
+            channel_id,
+            epoch,
+            commit,
+            welcome,
+        } => {
+            e2ee::commit(state, conn, &channel_id, epoch, commit, welcome);
+            Ok(())
+        }
+        ClientEvent::E2eeReady { channel_id, epoch } => {
+            e2ee::ready(state, conn, &channel_id, epoch);
+            Ok(())
         }
         ClientEvent::Ping => Ok(()),
     };
