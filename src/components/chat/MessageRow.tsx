@@ -73,7 +73,6 @@ export const MessageRow = memo(function MessageRow({
       data-flash={flash || undefined}
       data-fresh={fresh || undefined}
       data-editing={editor ? "" : undefined}
-      aria-label={head ? undefined : `${authorName}, ${formatClock(createdAt)}`}
       onMouseEnter={() => onHover?.(id)}
       onMouseLeave={() => onHover?.(null)}
       onContextMenu={(e) => onContextMenu?.(e, id)}
@@ -100,7 +99,11 @@ export const MessageRow = memo(function MessageRow({
           </div>
         </>
       ) : (
-        <Time createdAt={createdAt} full={false} className="msg-gutter-time" />
+        <>
+          {/* Follow-ups still say who wrote them, to a screen reader. */}
+          <span className="msg-follow-author">{authorName}</span>
+          <Time createdAt={createdAt} full={false} className="msg-gutter-time" />
+        </>
       )}
       {editor ?? (
         <div className="msg-body" data-emoji-only={emojiOnly || undefined}>

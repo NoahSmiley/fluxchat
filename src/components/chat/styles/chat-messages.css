@@ -347,6 +347,16 @@
   cursor: default;
 }
 
+/* Follow-ups name their author for screen readers only. */
+.msg-follow-author {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* Follow-ups: the time sits in the gutter, on hover only. */
 .msg-gutter-time {
   position: absolute;
