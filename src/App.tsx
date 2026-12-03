@@ -11,6 +11,8 @@ import { UpdateToast } from "./components/UpdateToast.js";
 
 /** Every UI primitive in every state, for checking visuals. Dev builds only; tree-shaken from production. */
 const UIShowcase = import.meta.env.DEV ? lazy(() => import("./dev/UIShowcase.js")) : null;
+/** The real chat components on local fixture data, every chat state. Dev builds only. */
+const ChatFixture = import.meta.env.DEV ? lazy(() => import("./dev/ChatFixture.js")) : null;
 
 export function App() {
   const signedIn = useAuthStore((s) => !!s.user);
@@ -44,6 +46,7 @@ export function App() {
           <Route path="/login" element={signedIn ? <Navigate to="/" /> : <LoginPage />} />
           <Route path="/spotify-callback" element={<SpotifyCallback />} />
           {UIShowcase && <Route path="/__ui" element={<Suspense><UIShowcase /></Suspense>} />}
+          {ChatFixture && <Route path="/__chat" element={<Suspense><ChatFixture /></Suspense>} />}
           <Route path="/*" element={signedIn ? <MainLayout /> : <Navigate to="/login" />} />
         </Routes>
         {isTauri && <UpdateToast />}
