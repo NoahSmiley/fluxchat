@@ -33,10 +33,13 @@ function useImagePicker(onPicked: (dataUrl: string, file: File) => void, onError
   return { inputRef, handleChange, open: () => inputRef.current?.click() };
 }
 
+type ErrorPlace = "avatar" | "header" | "username";
+
 /** The username, with an inline editor: Enter saves, Escape cancels. */
-function UsernameRow({ username, saving, onSave }: {
+function UsernameRow({ username, saving, error, onSave }: {
   username: string;
   saving: boolean;
+  error?: string;
   onSave: (name: string) => Promise<boolean>;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -50,13 +53,13 @@ function UsernameRow({ username, saving, onSave }: {
 
   if (draft === null) {
     return (
-      <SettingsRow label="Username" description={username}>
+      <SettingsRow label="Username" description={username} below={error && <SettingsError>{error}</SettingsError>}>
         <Button onClick={() => setDraft(username)}>Edit</Button>
       </SettingsRow>
     );
   }
   return (
-    <SettingsRow label="Username" htmlFor={id} description="2 to 32 characters">
+    <SettingsRow label="Username" htmlFor={id} description="2 to 32 characters" below={error && <SettingsError>{error}</SettingsError>}>
       <div ref={editRef} className="settings-actions profile-field-edit">
         <Input
           id={id}
@@ -80,20 +83,23 @@ export function ProfileTab() {
   const { user, updateProfile, logout } = useAuthStore(useShallow((s) => ({
     user: s.user, updateProfile: s.updateProfile, logout: s.logout,
   })));
-  const [error, setError] = useState<string | null>(null);
+  // An error shows under the row it came from.
+  const [error, setError] = useState<{ where: ErrorPlace; message: string } | null>(null);
+  const errorAt = (where: ErrorPlace) => (error?.where === where ? error.message : undefined);
+  const reportAt = (where: ErrorPlace) => (message: string | null) => setError(message ? { where, message } : null);
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingBanner, setSavingBanner] = useState(false);
   const [avatarToCrop, setAvatarToCrop] = useState<string | null>(null);
   const [bannerToCrop, setBannerToCrop] = useState<string | null>(null);
 
-  async function save(update: ProfileUpdate, setBusy: (busy: boolean) => void, failure: string) {
+  async function save(update: ProfileUpdate, setBusy: (busy: boolean) => void, failure: string, where: ErrorPlace) {
     setBusy(true);
     setError(null);
     try {
       await updateProfile(update);
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : failure);
+      setError({ where, message: err instanceof Error ? err.message : failure });
       return false;
     } finally {
       setBusy(false);
@@ -102,19 +108,19 @@ export function ProfileTab() {
 
   // GIFs skip the cropper so their animation survives.
   const avatarPicker = useImagePicker((dataUrl, file) => {
-    if (file.type === "image/gif") save({ image: dataUrl }, setSavingProfile, "Failed to upload image");
+    if (file.type === "image/gif") save({ image: dataUrl }, setSavingProfile, "Failed to upload image", "avatar");
     else setAvatarToCrop(dataUrl);
-  }, setError);
-  const bannerPicker = useImagePicker((dataUrl) => setBannerToCrop(dataUrl), setError);
+  }, reportAt("avatar"));
+  const bannerPicker = useImagePicker((dataUrl) => setBannerToCrop(dataUrl), reportAt("header"));
 
   async function saveUsername(draft: string) {
     const trimmed = draft.trim();
     if (!trimmed || trimmed === user?.username) return true;
     if (trimmed.length < 2 || trimmed.length > 32) {
-      setError("Username must be 2-32 characters");
+      setError({ where: "username", message: "Username must be 2-32 characters" });
       return false;
     }
-    return save({ username: trimmed }, setSavingProfile, "Failed to update username");
+    return save({ username: trimmed }, setSavingProfile, "Failed to update username", "username");
   }
 
   const username = user?.username ?? "";
@@ -135,13 +141,11 @@ export function ProfileTab() {
         </div>
       </div>
 
-      {error && <SettingsError>{error}</SettingsError>}
-
       <SettingsSection label="Pictures">
-        <SettingsRow label="Avatar" description="A square image. GIFs keep their animation.">
+        <SettingsRow label="Avatar" description="A square image. GIFs keep their animation." below={errorAt("avatar") && <SettingsError>{errorAt("avatar")}</SettingsError>}>
           <div className="settings-actions">
             {user?.image && (
-              <Button variant="ghost" onClick={() => save({ image: null }, setSavingProfile, "Failed to remove image")} disabled={savingProfile}>
+              <Button variant="ghost" onClick={() => save({ image: null }, setSavingProfile, "Failed to remove image", "avatar")} disabled={savingProfile}>
                 Remove
               </Button>
             )}
@@ -149,10 +153,10 @@ export function ProfileTab() {
             <input ref={avatarPicker.inputRef} type="file" accept="image/*,image/gif" hidden onChange={avatarPicker.handleChange} />
           </div>
         </SettingsRow>
-        <SettingsRow label="Header" description="A wide image across the top of your profile, cropped to 3:1.">
+        <SettingsRow label="Header" description="A wide image across the top of your profile, cropped to 3:1." below={errorAt("header") && <SettingsError>{errorAt("header")}</SettingsError>}>
           <div className="settings-actions">
             {user?.bannerCss && (
-              <Button variant="ghost" onClick={() => save({ bannerCss: null }, setSavingBanner, "Failed to remove header")} disabled={savingBanner}>
+              <Button variant="ghost" onClick={() => save({ bannerCss: null }, setSavingBanner, "Failed to remove header", "header")} disabled={savingBanner}>
                 Remove
               </Button>
             )}
@@ -163,7 +167,7 @@ export function ProfileTab() {
       </SettingsSection>
 
       <SettingsSection label="Account">
-        <UsernameRow username={username} saving={savingProfile} onSave={saveUsername} />
+        <UsernameRow username={username} saving={savingProfile} error={errorAt("username")} onSave={saveUsername} />
         <SettingsRow label="Email" description={user?.email} />
         <SettingsRow label="Sign out" description="Sign out of Flux on this device.">
           <Button onClick={logout}>Sign out</Button>
@@ -176,7 +180,7 @@ export function ProfileTab() {
           imageUrl={avatarToCrop}
           onConfirm={(cropped) => {
             setAvatarToCrop(null);
-            save({ image: cropped }, setSavingProfile, "Failed to upload image");
+            save({ image: cropped }, setSavingProfile, "Failed to upload image", "avatar");
           }}
           onCancel={() => setAvatarToCrop(null)}
         />
@@ -187,7 +191,7 @@ export function ProfileTab() {
           imageUrl={bannerToCrop}
           onConfirm={(cropped) => {
             setBannerToCrop(null);
-            save({ bannerCss: cropped }, setSavingBanner, "Failed to upload header");
+            save({ bannerCss: cropped }, setSavingBanner, "Failed to upload header", "header");
           }}
           onCancel={() => setBannerToCrop(null)}
         />

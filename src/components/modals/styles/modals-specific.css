@@ -37,8 +37,6 @@
 .dialog-name {
   font-weight: var(--weight-medium);
   color: var(--text-primary);
-  text-transform: none;
-  letter-spacing: normal;
   user-select: text;
   -webkit-user-select: text;
 }

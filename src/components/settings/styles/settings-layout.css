@@ -98,7 +98,7 @@
   color: var(--text-primary);
 }
 
-.settings-content {
+.settings-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -220,7 +220,7 @@ label.settings-row-label {
   line-height: var(--leading-sm);
   color: var(--danger);
 }
-.settings-content > .settings-error {
+.settings-scroll > .settings-error {
   margin-bottom: var(--space-4);
 }
 

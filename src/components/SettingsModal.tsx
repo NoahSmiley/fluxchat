@@ -97,7 +97,7 @@ export function SettingsSheet({ open, onClose, tab, onSelect, serverName, childr
           {/* Keyed by page, so each page opens at its top. */}
           <div
             key={tab}
-            className="settings-content"
+            className="settings-scroll"
             onScroll={(e: UIEvent<HTMLDivElement>) => setScrolled(e.currentTarget.scrollTop > 0)}
           >
             {children}

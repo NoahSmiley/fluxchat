@@ -63,7 +63,7 @@ export function SoundboardTab({ serverId }: { serverId: string }) {
   return (
     <div className="soundboard-tab">
       <SettingsSection>
-        <SettingsRow label="Soundboard" description="Short sounds anyone in a room on this server can play.">
+        <SettingsRow label="Server sounds" description="Short clips anyone in a room on this server can play, up to 10 seconds each.">
           <Button variant="primary" icon={<Plus />} onClick={() => setAdding(true)}>Add sound</Button>
         </SettingsRow>
       </SettingsSection>

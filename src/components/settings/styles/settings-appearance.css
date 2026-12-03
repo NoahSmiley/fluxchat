@@ -98,6 +98,11 @@
   background-size: cover;
   background-position: center;
 }
+/* No header yet: a short band, not a large blank slab. */
+.profile-preview-banner[data-empty] {
+  aspect-ratio: auto;
+  height: 72px;
+}
 
 .profile-preview-identity {
   display: flex;

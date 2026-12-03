@@ -69,9 +69,9 @@ export function DeleteChannelDialog({ channel, serverId, onCancel, onDeleted }: 
           {isCategory
             ? "will be deleted, with every channel inside it and all of their messages."
             : "will be deleted, with all of its messages."}{" "}
-          This can't be undone.
+          This can't be undone. Type its name to confirm.
         </p>
-        <DialogField label={<>Type <span className="dialog-name">{channel.name}</span> to confirm</>}>
+        <DialogField label={isCategory ? "Category name" : "Channel name"}>
           <Input
             value={confirmText}
             onChange={(e) => setConfirmText(e.target.value)}
@@ -153,7 +153,7 @@ export function ChannelSettingsModal({ channel, serverId, onClose }: {
               {isCategory ? "Removes it, the channels inside it and their messages." : "Removes it and all of its messages."}
             </span>
           </div>
-          <Button size="sm" onClick={() => setConfirmingDelete(true)}>Delete {noun}</Button>
+          <Button size="sm" onClick={() => setConfirmingDelete(true)}>Delete</Button>
         </div>
       </Dialog>
 

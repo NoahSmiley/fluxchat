@@ -20,7 +20,7 @@ export function SpotifyTab() {
         </SettingsRow>
       ) : (
         <SettingsRow
-          label="Spotify"
+          label="Not linked"
           description={polling
             ? "Finish signing in to Spotify in your browser. This page updates when you are done."
             : "Link a Spotify Premium account to listen together in rooms."}
