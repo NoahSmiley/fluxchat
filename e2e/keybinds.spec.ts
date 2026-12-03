@@ -44,7 +44,7 @@ test.describe("Keybinds Settings", () => {
     await page.waitForTimeout(300);
 
     // Should show recording state with "Press a key..." text
-    await expect(page.locator('.keybind-button.recording').first()).toBeVisible({ timeout: 3000 });
+    await expect(page.locator('.keybind-button[data-recording]').first()).toBeVisible({ timeout: 3000 });
   });
 
   test("pressing Escape cancels recording", async ({ page }) => {
@@ -62,7 +62,7 @@ test.describe("Keybinds Settings", () => {
     await page.waitForTimeout(300);
 
     // Recording mode should exit
-    await expect(page.locator('.keybind-button.recording')).not.toBeVisible({ timeout: 2000 });
+    await expect(page.locator('.keybind-button[data-recording]')).not.toBeVisible({ timeout: 2000 });
   });
 
   test("pressing a key sets the keybind", async ({ page }) => {

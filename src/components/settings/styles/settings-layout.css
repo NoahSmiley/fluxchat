@@ -1,369 +1,253 @@
-/* ── Settings Page (full-screen) ── */
-.settings-page {
-  position: fixed;
-  top: var(--titlebar-height);
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: var(--z-modal);
+/* ── Settings sheet ──
+   A Dialog (size="sheet", bare): grouped navigation on --bg-secondary, the page on the sheet's
+   raised surface. Pages are sections of hairline-separated rows; no cards. */
+
+.settings-layout {
   display: flex;
-  background: var(--bg-primary);
+  flex: 1;
+  min-height: 0;
+  height: 100%;
 }
 
+/* Navigation */
 .settings-nav {
-  width: 220px;
-  background: var(--bg-secondary);
-  border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  padding: 0 12px 16px;
+  gap: var(--space-5);
+  width: 220px;
   flex-shrink: 0;
-  padding-top: 12px;
+  padding: var(--space-6) var(--space-3);
+  overflow-y: auto;
+  background: var(--bg-secondary);
+  border-right: 1px solid var(--border);
 }
 
-.settings-nav-header {
-  padding: 0 8px 16px;
+.settings-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
 }
 
-.settings-nav-header h2 {
-  font-size: 11px;
-  font-weight: 700;
+.settings-nav-label {
+  padding: 0 var(--space-2) var(--space-1-5);
+  font-size: var(--font-2xs);
+  line-height: var(--leading-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-2xs);
   text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-muted);
-  margin: 0;
-}
-
-.settings-nav-item {
-  display: block;
-  width: 100%;
-  padding: 8px 12px;
-  border: none;
-  background: none;
-  color: var(--text-secondary);
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-  border-radius: 6px;
-  transition: background 0.1s, color 0.1s;
-}
-
-.settings-nav-item:hover {
-  background: rgba(255, 255, 255, 0.03);
-  color: var(--text-primary);
-}
-
-.settings-nav-item.active {
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--text-primary);
-  font-weight: 500;
-}
-
-.settings-nav-divider {
-  padding: 12px 12px 4px;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.settings-nav-spacer {
-  flex: 1;
-}
-
-.settings-nav-close {
+.settings-nav-item {
   display: flex;
   align-items: center;
-  gap: 8px;
   width: 100%;
-  padding: 8px 12px;
-  border: none;
-  background: none;
-  color: var(--text-muted);
-  font-size: 13px;
-  cursor: pointer;
-  border-radius: 6px;
-  transition: background 0.1s, color 0.1s;
-}
-
-.settings-nav-close:hover {
-  background: rgba(255, 255, 255, 0.03);
-  color: var(--text-primary);
-}
-
-.settings-content {
-  flex: 1;
-  overflow-y: auto;
-  padding: 24px 48px 48px;
-  max-width: 640px;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.1) transparent;
-}
-.settings-content::-webkit-scrollbar {
-  width: 6px;
-}
-.settings-content::-webkit-scrollbar-track {
+  height: 32px;
+  padding: 0 var(--space-2);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+  text-align: left;
+  color: var(--text-secondary);
   background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
-.settings-content::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 3px;
-}
-.settings-content::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.2);
-}
-
-.settings-content-title {
-  font-size: 20px;
-  font-weight: 600;
+.settings-nav-item:hover {
   color: var(--text-primary);
-  margin: 0 0 24px;
+  background: var(--bg-modifier-hover);
 }
-
-/* ── Settings Cards ── */
-.settings-card {
-  background: rgba(255, 255, 255, 0.015);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 20px;
-  margin-bottom: 16px;
-  isolation: isolate;
-  overflow: hidden;
-}
-
-.settings-card-title {
-  font-size: 14px;
-  font-weight: 600;
+.settings-nav-item[aria-current="page"] {
   color: var(--text-primary);
-  margin: 0 0 16px;
+  background: var(--bg-modifier-active);
 }
 
-.settings-card-desc {
-  font-size: 12px;
-  color: var(--text-muted);
-  margin: 0 0 12px;
-  line-height: 1.4;
-}
-.settings-card-desc:last-child {
-  margin-bottom: 0;
-}
-.settings-card-empty { opacity: 0.5; }
-.settings-card-intro { margin-bottom: 12px; }
-.settings-loading { color: var(--text-muted); padding: 16px; }
-
-.settings-row-form { gap: 8px; }
-.settings-row-form input { flex: 1; }
-.settings-row-error-text { color: var(--danger); }
-/* ── Native voice: noise model note and mic test meters ── */
-.voice-model-fallback { color: var(--text-secondary); margin-top: 2px; }
-.voice-meter-row { display: flex; align-items: center; gap: 12px; padding: 6px 0; }
-.voice-meter-label { width: 120px; flex-shrink: 0; font-size: 12px; color: var(--text-muted); }
-.voice-meter { flex: 1; height: 6px; border-radius: 3px; background: rgba(255,255,255,0.06); overflow: hidden; }
-.voice-meter-fill { height: 100%; background: var(--text-secondary); transition: width 0.1s linear; }
-
-/* ── Intro/Exit Sounds ── */
-.settings-sound-section {
-  padding: 12px 0;
-  border-top: 1px solid var(--border);
-}
-.settings-sound-section:first-of-type { border-top: none; padding-top: 0; }
-.settings-sound-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.settings-sound-info {
+/* The page */
+.settings-main {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  flex: 1;
+  min-width: 0;
 }
-.settings-sound-actions {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-.settings-sound-actions .btn-small {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 10px;
-  font-size: 11px;
-}
-.settings-sound-icon-btn {
+
+.settings-header {
   display: flex;
   align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: color 0.15s, background 0.15s;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-shrink: 0;
+  padding: var(--space-6) var(--space-5) var(--space-4) var(--space-10);
+  border-bottom: 1px solid transparent;
+  transition: border-color var(--dur-2) var(--ease-out);
 }
-.settings-sound-icon-btn:hover {
+/* A hairline under the title once the page scrolls beneath it. */
+.settings-header[data-scrolled] {
+  border-bottom-color: var(--border);
+}
+
+.settings-title {
+  font-size: var(--font-2xl);
+  line-height: var(--leading-2xl);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-2xl);
   color: var(--text-primary);
-  background: rgba(255, 255, 255, 0.06);
-}
-.settings-sound-icon-btn--danger:hover {
-  color: var(--danger);
-  background: rgba(255, 80, 80, 0.08);
-}
-.settings-sound-editor {
-  margin-top: 8px;
-}
-.settings-sound-editor-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 6px;
-}
-.settings-sound-editor-btns {
-  display: flex;
-  gap: 6px;
 }
 
-/* ── Settings Rows ── */
+.settings-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-2) var(--space-10) var(--space-12);
+}
+
+/* ── Sections and rows ── */
+.settings-section + .settings-section {
+  margin-top: var(--space-8);
+}
+
+.settings-section-label {
+  margin-bottom: var(--space-1);
+  font-size: var(--font-2xs);
+  line-height: var(--leading-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-2xs);
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+/* Label and description on the left, the control on the right, full-width content under both. */
 .settings-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--border);
+  column-gap: var(--space-6);
+  row-gap: var(--space-3);
+  min-height: 56px;
+  padding: var(--space-3) 0;
 }
-
-.settings-row:last-child {
-  border-bottom: none;
+.settings-row[data-align="top"] {
+  align-items: start;
+}
+.settings-section-rows > .settings-row + .settings-row {
+  border-top: 1px solid var(--border);
 }
 
 .settings-row-info {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  flex: 1;
+  gap: var(--space-0-5);
   min-width: 0;
 }
 
 .settings-row-label {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-primary);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+label.settings-row-label {
+  cursor: default;
 }
 
 .settings-row-desc {
-  font-size: 11px;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.settings-row-control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.settings-row-below {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+/* Buttons and fields side by side in a row's control. */
+.settings-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+/* A form's actions under its sections (soundboard add and edit). */
+.settings-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-6);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+/* Fields and sliders in a row take a steady width so the controls line up. */
+.settings-field {
+  width: 240px;
+}
+.settings-slider {
+  width: 260px;
+}
+
+/* A value that is not a control ("Always"). */
+.settings-value {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
   color: var(--text-muted);
-  line-height: 1.3;
 }
 
-.settings-row-error {
-  font-size: 12px;
-  color: #f87171;
-  margin-top: 4px;
+.settings-version {
+  font-weight: var(--weight-regular);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
 }
 
-.settings-select {
-  padding: 6px 28px 6px 10px;
-  border: 1px solid rgba(255,255,255,0.07);
-  border-radius: 6px;
-  background: rgba(255,255,255,0.025);
-  color: var(--text-primary);
-  font-size: 13px;
-  font-family: inherit;
-  outline: none;
-  cursor: pointer;
-  appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 8px center;
-  transition: border-color 0.15s;
-  min-width: 180px;
+.settings-error {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--danger);
+}
+.settings-scroll > .settings-error {
+  margin-bottom: var(--space-4);
 }
 
-.settings-select:hover {
-  border-color: rgba(255,255,255,0.2);
-}
-
-.settings-select:focus {
-  border-color: rgba(255,255,255,0.3);
-}
-
-.settings-select option {
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-}
-
-/* ── Voice Device Selection ── */
-.voice-device-row {
+.settings-notes {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--border);
+  gap: var(--space-1);
 }
-.voice-device-row:last-child {
-  border-bottom: none;
-}
-.voice-device-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-.voice-device-select {
-  width: 100%;
-  min-width: unset;
+.settings-note {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
 }
 
-.settings-radio-row {
+.settings-footnote {
+  padding: var(--space-3) 0;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+}
+.settings-section-rows > .settings-row + .settings-footnote {
+  border-top: 1px solid var(--border);
+}
+
+.settings-loading {
   display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--border);
-  cursor: pointer;
-}
-
-.settings-radio-row:last-child {
-  border-bottom: none;
-}
-
-.settings-radio {
-  margin-top: 2px;
-  flex-shrink: 0;
-  width: 15px;
-  height: 15px;
-  accent-color: var(--accent, #5865f2);
-  cursor: pointer;
-}
-
-.settings-input {
-  padding: 7px 12px;
-  border: 1px solid rgba(255,255,255,0.07);
-  border-radius: 6px;
-  background: rgba(255,255,255,0.025);
-  color: var(--text-primary);
-  font-size: 13px;
-  font-family: inherit;
-  outline: none;
-  transition: border-color 0.15s;
-}
-
-.settings-input:focus {
-  border-color: rgba(222,155,53,0.5);
-}
-
-.settings-input::placeholder {
+  justify-content: center;
+  padding: var(--space-8) 0;
   color: var(--text-muted);
 }
-

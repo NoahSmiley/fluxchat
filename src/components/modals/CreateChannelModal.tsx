@@ -1,9 +1,11 @@
-import { useState, type FormEvent } from "react";
-import { Folder } from "lucide-react";
+import { useId, useRef, useState, type FormEvent } from "react";
+import { Folder, Hash } from "lucide-react";
 import type { Channel } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
 import { useChatStore } from "@/stores/chat/index.js";
+import { Button, Dialog, Input, SegmentedControl } from "@/components/ui/index.js";
 import { toChannelName } from "./ChannelSettingsModal.js";
+import { DialogError, DialogField } from "./DialogField.js";
 
 const MAX_CATEGORY_DEPTH = 3;
 
@@ -14,6 +16,8 @@ function depthUnder(channels: Channel[], parentId: string | undefined): number {
   return depth;
 }
 
+type NewChannelType = "text" | "category";
+
 export function CreateChannelModal({ serverId, parentId, onClose }: {
   serverId: string;
   parentId?: string;
@@ -21,9 +25,12 @@ export function CreateChannelModal({ serverId, parentId, onClose }: {
 }) {
   const canCreateCategory = useChatStore((s) => depthUnder(s.channels, parentId) < MAX_CATEGORY_DEPTH);
   const [name, setName] = useState("");
-  const [type, setType] = useState<"text" | "category">("text");
+  const [type, setType] = useState<NewChannelType>("text");
   const [error, setError] = useState("");
   const [creating, setCreating] = useState(false);
+  const formId = useId();
+  const nameRef = useRef<HTMLInputElement>(null);
+  const noun = type === "category" ? "category" : "channel";
 
   async function create(e: FormEvent) {
     e.preventDefault();
@@ -42,41 +49,46 @@ export function CreateChannelModal({ serverId, parentId, onClose }: {
   }
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h3>Create Channel</h3>
-        {error && <div className="auth-error">{error}</div>}
-
-        <div className="channel-type-select">
-          <button type="button" className={`channel-type-option ${type === "text" ? "selected" : ""}`} onClick={() => setType("text")}>
-            # Text
-          </button>
-          {canCreateCategory && (
-            <button type="button" className={`channel-type-option ${type === "category" ? "selected" : ""}`} onClick={() => setType("category")}>
-              <Folder size={16} /> Category
-            </button>
-          )}
-        </div>
-
-        <form onSubmit={create}>
-          <div className="field">
-            <span>Channel Name</span>
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(toChannelName(e.target.value))}
-              placeholder={type === "category" ? "category-name" : "new-channel"}
-              autoFocus
-            />
-          </div>
-          <div className="modal-actions">
-            <button type="button" className="btn-small" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn-primary modal-submit" disabled={!name.trim() || creating}>
-              {creating ? "Creating..." : "Create"}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+    <Dialog
+      open
+      onClose={onClose}
+      size="sm"
+      initialFocus={nameRef}
+      title={`Create ${noun}`}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button type="submit" form={formId} variant="primary" disabled={!name.trim()} loading={creating}>
+            Create {noun}
+          </Button>
+        </>
+      }
+    >
+      <form id={formId} className="dialog-form" onSubmit={create}>
+        {canCreateCategory && (
+          <SegmentedControl
+            aria-label="Type"
+            fullWidth
+            value={type}
+            onChange={setType}
+            options={[
+              { value: "text", label: "Text channel", icon: <Hash /> },
+              { value: "category", label: "Category", icon: <Folder /> },
+            ]}
+          />
+        )}
+        <DialogField label="Name" hint="Lowercase, with dashes for spaces.">
+          <Input
+            ref={nameRef}
+            value={name}
+            onChange={(e) => setName(toChannelName(e.target.value))}
+            placeholder={type === "category" ? "category-name" : "new-channel"}
+            icon={type === "category" ? <Folder /> : <Hash />}
+            spellCheck={false}
+          />
+        </DialogField>
+        {error && <DialogError>{error}</DialogError>}
+      </form>
+    </Dialog>
   );
 }

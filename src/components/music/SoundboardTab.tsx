@@ -3,6 +3,8 @@ import { Plus } from "lucide-react";
 import * as api from "@/lib/api/index.js";
 import type { SoundboardSound } from "@/types/shared.js";
 import { useChatStore } from "@/stores/chat/index.js";
+import { Button, Spinner } from "@/components/ui/index.js";
+import { SettingsRow, SettingsSection } from "@/components/settings/SettingsSection.js";
 import { SoundboardAddForm } from "./SoundboardAddForm.js";
 import { SoundboardEditForm } from "./SoundboardEditForm.js";
 import { SoundboardListItem } from "./SoundboardListItem.js";
@@ -60,20 +62,19 @@ export function SoundboardTab({ serverId }: { serverId: string }) {
 
   return (
     <div className="soundboard-tab">
-      <div className="soundboard-list-header">
-        <p className="settings-card-desc">Sounds available in voice channels on this server.</p>
-        <button className="btn-small btn-primary" onClick={() => setAdding(true)}>
-          <Plus size={12} /> Add Sound
-        </button>
-      </div>
+      <SettingsSection>
+        <SettingsRow label="Server sounds" description="Short clips anyone in a room on this server can play, up to 10 seconds each.">
+          <Button variant="primary" icon={<Plus />} onClick={() => setAdding(true)}>Add sound</Button>
+        </SettingsRow>
+      </SettingsSection>
 
-      {loading ? (
-        <p style={{ color: "var(--text-secondary)", fontSize: 13 }}>Loading...</p>
-      ) : sounds.length === 0 ? (
-        <p style={{ color: "var(--text-secondary)", fontSize: 13 }}>No sounds yet. Add one above.</p>
-      ) : (
-        <div className="soundboard-list">
-          {sounds.map((sound) => (
+      <SettingsSection label={loading ? "Sounds" : `${sounds.length} ${sounds.length === 1 ? "sound" : "sounds"}`}>
+        {loading ? (
+          <div className="settings-loading"><Spinner label="Loading sounds" /></div>
+        ) : sounds.length === 0 ? (
+          <p className="settings-footnote">No sounds yet.</p>
+        ) : (
+          sounds.map((sound) => (
             <SoundboardListItem
               key={sound.id}
               sound={sound}
@@ -81,9 +82,9 @@ export function SoundboardTab({ serverId }: { serverId: string }) {
               onEdit={setEditing}
               onDelete={handleDelete}
             />
-          ))}
-        </div>
-      )}
+          ))
+        )}
+      </SettingsSection>
     </div>
   );
 }

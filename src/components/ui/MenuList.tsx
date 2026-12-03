@@ -111,8 +111,10 @@ export function MenuList({
     const entry = entries[index];
     if (!isMenuItem(entry) || entry.disabled) return;
     if (entry.onClick) {
-      entry.onClick();
+      // Close first, then run: an item that opens something in the slot that held the menu (the
+      // channel menu opening its settings dialog) must not be undone by the menu's own close.
       if (!entry.keepOpen) onClose();
+      entry.onClick();
     } else if (hasSubmenu(entry)) {
       openSubmenu(index, true);
     }

@@ -16,7 +16,7 @@ test.describe("Channel Management", () => {
       await menu.locator('.context-menu-item:has-text("Edit channel")').click();
       await page.waitForTimeout(500);
 
-      await expect(page.locator(".modal").first()).toBeVisible({ timeout: 3000 });
+      await expect(page.locator('[role="dialog"]').first()).toBeVisible({ timeout: 3000 });
     });
 
     test("can rename a text channel via settings", async ({ page }) => {
@@ -30,12 +30,12 @@ test.describe("Channel Management", () => {
       await menu.locator('.context-menu-item:has-text("Edit channel")').click();
       await page.waitForTimeout(500);
 
-      const nameInput = page.locator('.modal input[type="text"]').first();
+      const nameInput = page.locator('[role="dialog"] input').first();
       await nameInput.clear();
       await nameInput.fill("renamed-channel");
 
       // Save
-      await page.locator('.modal button[type="submit"], .modal button:has-text("Save")').first().click();
+      await page.locator('[role="dialog"] button[type="submit"]').first().click();
       await page.waitForTimeout(1000);
 
       // Verify sidebar shows new name
@@ -51,13 +51,13 @@ test.describe("Channel Management", () => {
       await menu.locator('.context-menu-item:has-text("Edit channel")').click();
       await page.waitForTimeout(500);
 
-      await expect(page.locator(".modal").first()).toBeVisible();
+      await expect(page.locator('[role="dialog"]').first()).toBeVisible();
 
       // Close modal
-      await page.locator('.modal-overlay').first().click({ position: { x: 5, y: 5 } });
+      await page.locator('.ui-dialog-scrim').first().click({ position: { x: 5, y: 5 } });
       await page.waitForTimeout(500);
 
-      await expect(page.locator(".modal")).not.toBeVisible({ timeout: 3000 });
+      await expect(page.locator('[role="dialog"]')).not.toBeVisible({ timeout: 3000 });
     });
   });
 
@@ -73,7 +73,7 @@ test.describe("Channel Management", () => {
       await menu.locator('.context-menu-item:has-text("Delete channel")').click();
       await page.waitForTimeout(500);
 
-      await expect(page.locator(".modal").first()).toBeVisible({ timeout: 3000 });
+      await expect(page.locator('[role="dialog"]').first()).toBeVisible({ timeout: 3000 });
     });
 
     test("confirming delete removes channel from sidebar", async ({ page }) => {
@@ -90,13 +90,13 @@ test.describe("Channel Management", () => {
       await page.waitForTimeout(500);
 
       // Type the channel name to confirm deletion (use pressSequentially for React)
-      const confirmInput = page.locator('.delete-confirm-modal input, .modal input[type="text"]').first();
+      const confirmInput = page.locator('[role="dialog"] input').first();
       await confirmInput.click();
       await confirmInput.pressSequentially(chanName, { delay: 20 });
       await page.waitForTimeout(500);
 
       // Wait for the Delete button to be enabled, then click
-      const deleteBtn = page.locator('.modal .btn-danger').first();
+      const deleteBtn = page.locator('[role="dialog"] button[data-variant="danger"]').first();
       await expect(deleteBtn).toBeEnabled({ timeout: 3000 });
       await deleteBtn.click();
       await page.waitForTimeout(2000);
@@ -133,8 +133,8 @@ test.describe("Channel Management", () => {
       await page.waitForTimeout(500);
 
       // Fill in the create channel modal
-      await page.locator('.modal input[type="text"]').fill(childName);
-      await page.locator('.modal button[type="submit"]').click();
+      await page.locator('[role="dialog"] input').fill(childName);
+      await page.locator('[role="dialog"] button[type="submit"]').click();
       await page.waitForTimeout(1000);
 
       // Child channel should appear

@@ -22,6 +22,6 @@ test.describe("Soundboard", () => {
     await openServerSettings(page);
     await page.locator('.settings-nav-item:has-text("Soundboard")').click();
     await page.waitForTimeout(500);
-    await expect(page.locator('.settings-content-title:has-text("Soundboard"), .settings-card-title:has-text("Soundboard")').first()).toBeVisible({ timeout: 3000 });
+    await expect(page.locator('.settings-title:has-text("Soundboard")').first()).toBeVisible({ timeout: 3000 });
   });
 });

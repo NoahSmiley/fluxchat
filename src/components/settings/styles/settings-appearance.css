@@ -1,181 +1,129 @@
-/* ── Appearance Settings UI ── */
+/* ── Appearance and profile ── */
 
-/* A row of choice tiles (themes): a swatch over a label. */
-.choice-tiles {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  justify-content: center;
-  padding: 0 0 8px;
-}
-
-.choice-tile {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--bg-secondary);
-  border: 2px solid transparent;
-  cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
-  min-width: 72px;
-}
-
-.choice-tile:hover { background: var(--bg-hover); }
-.choice-tile.active { border-color: var(--accent); background: var(--bg-hover); }
-
-.choice-tile-label {
-  font-size: 11px;
-  color: var(--text-secondary);
-  font-weight: 500;
-}
-
-/* ── Profile Header Preview ── */
-.banner-preview {
-  width: 100%;
-  height: 64px;
-  border-radius: 8px;
-  margin-bottom: 12px;
-  background-size: cover;
-  background-position: center;
-}
-
-/* ── Theme Swatches ── */
+/* A theme's ground with its accent in the lower right corner (segments and list options). */
 .theme-swatch {
-  width: 32px;
-  height: 32px;
-  border-radius: 6px;
   position: relative;
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
   overflow: hidden;
-  border: 1px solid var(--border);
+  background: var(--swatch-bg);
+  border: 1px solid color-mix(in srgb, var(--text-primary) 18%, transparent);
+  border-radius: var(--radius-xs);
 }
-
-.theme-swatch-accent {
+.theme-swatch::after {
+  content: "";
   position: absolute;
-  bottom: 0;
   right: 0;
-  width: 12px;
-  height: 12px;
-  border-radius: 4px 0 0 0;
+  bottom: 0;
+  width: 6px;
+  height: 6px;
+  background: var(--swatch-accent);
 }
 
-.theme-swatch-add {
-  background: transparent !important;
-  border: 2px dashed var(--text-muted);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 16px;
-  color: var(--text-muted);
-  font-weight: 600;
-}
-
-/* ── Custom Theme Editor ── */
-.custom-theme-editor {
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid var(--border);
-}
-
-.custom-theme-name-row {
-  margin-bottom: 14px;
-}
-
-.custom-theme-name-input {
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 6px 12px;
-  color: var(--text-primary);
-  font-size: 13px;
-  font-family: inherit;
-  outline: none;
-  width: 100%;
-  transition: border-color 0.15s;
-}
-.custom-theme-name-input:focus {
-  border-color: var(--accent);
-}
-
-.custom-theme-colors-grid {
+/* Custom theme colors: a swatch (the system picker) beside the hex value. */
+.color-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--space-8);
 }
 
-.custom-theme-color-row {
+.color-field {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 4px 0;
+  gap: var(--space-3);
+  min-height: 44px;
+  border-top: 1px solid var(--border);
+}
+/* The first line of the two columns sits under the row's description, not under a hairline. */
+.color-field:nth-child(-n + 2) {
+  border-top: none;
 }
 
-.custom-theme-color-label {
-  font-size: 12px;
+.color-field-label {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
   color: var(--text-secondary);
 }
 
-.custom-theme-color-input {
-  -webkit-appearance: none;
-  appearance: none;
+.color-field-control {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.color-field-swatch {
+  position: relative;
   width: 28px;
   height: 28px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  cursor: pointer;
+  flex-shrink: 0;
+  background: var(--swatch);
+  border: 1px solid color-mix(in srgb, var(--text-primary) 18%, transparent);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+/* The native color input covers the swatch, invisible, so a click opens the system picker. */
+.color-field-swatch input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   padding: 0;
-  background: none;
-}
-.custom-theme-color-input::-webkit-color-swatch-wrapper {
-  padding: 2px;
-}
-.custom-theme-color-input::-webkit-color-swatch {
   border: none;
-  border-radius: 2px;
-}
-
-.custom-theme-radius-row {
-  display: flex;
-  gap: 16px;
-  margin-top: 12px;
-}
-
-.custom-theme-radius-row .custom-theme-color-row {
-  flex: 1;
-}
-
-.custom-theme-radius-input {
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 4px 8px;
-  color: var(--text-primary);
-  font-size: 12px;
-  font-family: inherit;
-  outline: none;
-  width: 64px;
-  text-align: center;
-}
-.custom-theme-radius-input:focus {
-  border-color: var(--accent);
-}
-
-.custom-theme-delete {
-  margin-top: 16px;
-  padding: 6px 14px;
-  border-radius: var(--radius);
-  background: transparent;
-  border: 1px solid var(--danger);
-  color: var(--danger);
-  font-size: 12px;
-  font-weight: 500;
+  opacity: 0;
   cursor: pointer;
-  transition: background 0.15s;
-}
-.custom-theme-delete:hover {
-  background: rgba(255, 68, 68, 0.1);
 }
 
+.color-field-hex {
+  width: 96px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Profile: how others see you, the header with the avatar over its lower edge. */
+.profile-preview {
+  margin: var(--space-2) 0 var(--space-8);
+  overflow: hidden;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.profile-preview-banner {
+  aspect-ratio: 3 / 1;
+  max-height: 168px;
+  width: 100%;
+  background-color: var(--bg-hover);
+  background-size: cover;
+  background-position: center;
+}
+/* No header yet: a short band, not a large blank slab. */
+.profile-preview-banner[data-empty] {
+  aspect-ratio: auto;
+  height: 72px;
+}
+
+.profile-preview-identity {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3);
+  padding: 0 var(--space-4) var(--space-4);
+  margin-top: -36px;
+}
+
+.profile-preview-avatar {
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: var(--space-1);
+  background: var(--bg-secondary);
+  border-radius: var(--radius-pill);
+}
+
+.profile-preview-name {
+  padding-bottom: var(--space-1-5);
+  font-size: var(--font-xl);
+  line-height: var(--leading-xl);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}

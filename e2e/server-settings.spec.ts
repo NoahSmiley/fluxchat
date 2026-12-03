@@ -10,7 +10,7 @@ test.describe("Server Settings Page", () => {
 
     await openServerSettings(page);
     // Server settings page should be visible
-    await expect(page.locator(".settings-page").first()).toBeVisible({ timeout: 5000 });
+    await expect(page.locator(".settings-layout").first()).toBeVisible({ timeout: 5000 });
   });
 
   test("Overview tab shows server name", async ({ page }) => {
@@ -41,10 +41,10 @@ test.describe("Server Settings Page", () => {
     await registerUser(page, user);
 
     await openServerSettings(page);
-    await expect(page.locator(".settings-page").first()).toBeVisible({ timeout: 5000 });
+    await expect(page.locator(".settings-layout").first()).toBeVisible({ timeout: 5000 });
 
     // Click close/back button
-    const closeBtn = page.locator('.settings-nav-close').first();
+    const closeBtn = page.locator('.settings-header button[aria-label="Close"]').first();
     await closeBtn.click();
     await page.waitForTimeout(500);
 
@@ -63,8 +63,8 @@ test.describe("Server Settings Page", () => {
     await page.waitForTimeout(500);
 
     // At least one member should be listed (the current user)
-    // Members are rendered as .settings-row items inside a .settings-card titled "Members"
-    const members = page.locator('.settings-card:has-text("Members") .settings-row .settings-row-label');
+    // Members are rendered as .member-row rows on the Members page.
+    const members = page.locator('.member-row .settings-row-label');
     const count = await members.count();
     expect(count).toBeGreaterThanOrEqual(1);
   });

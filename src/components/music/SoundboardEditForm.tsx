@@ -1,8 +1,10 @@
 import { useState } from "react";
-import { Play, X } from "lucide-react";
+import { Play } from "lucide-react";
 import * as api from "@/lib/api/index.js";
 import type { SoundboardSound, CustomEmoji } from "@/types/shared.js";
 import { playSoundboardClip, soundboardAudioUrl } from "@/lib/soundboard.js";
+import { Button } from "@/components/ui/index.js";
+import { SettingsError, SettingsRow, SettingsSection } from "@/components/settings/SettingsSection.js";
 import { SoundboardFields } from "./SoundboardFields.js";
 
 interface SoundboardEditFormProps {
@@ -39,43 +41,29 @@ export function SoundboardEditForm({ serverId, sound, customEmojis, onSave, onCa
 
   return (
     <div className="soundboard-add-form">
-      <div className="soundboard-add-header">
-        <h3>Edit Sound</h3>
-        <button className="icon-btn" onClick={onCancel}><X size={16} /></button>
-      </div>
+      {error && <SettingsError>{error}</SettingsError>}
 
-      {error && <div className="auth-error">{error}</div>}
+      <SettingsSection label="Edit sound">
+        <SettingsRow label="Audio file" description={sound.audioFilename}>
+          <span className="settings-value">Can't be changed</span>
+        </SettingsRow>
+        <SoundboardFields
+          serverId={serverId}
+          customEmojis={customEmojis}
+          name={name}
+          emoji={emoji}
+          volume={volume}
+          onNameChange={setName}
+          onEmojiChange={setEmoji}
+          onVolumeChange={setVolume}
+          autoFocusName
+        />
+      </SettingsSection>
 
-      <div className="settings-row settings-row-col">
-        <span className="settings-row-label">Audio File</span>
-        <div className="soundboard-file-locked">
-          <span>{sound.audioFilename}</span>
-        </div>
-      </div>
-
-      <SoundboardFields
-        serverId={serverId}
-        customEmojis={customEmojis}
-        name={name}
-        emoji={emoji}
-        volume={volume}
-        onNameChange={setName}
-        onEmojiChange={setEmoji}
-        onVolumeChange={setVolume}
-        autoFocusName
-      />
-
-      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-        <button className="btn-small" onClick={() => playSoundboardClip(soundboardAudioUrl(sound), volume)}>
-          <Play size={12} /> Preview
-        </button>
-        <button
-          className="btn-small btn-primary"
-          onClick={handleSave}
-          disabled={saving || !name.trim()}
-        >
-          {saving ? "Saving..." : "Save Sound"}
-        </button>
+      <div className="settings-form-actions">
+        <Button variant="ghost" onClick={onCancel}>Cancel</Button>
+        <Button icon={<Play />} onClick={() => playSoundboardClip(soundboardAudioUrl(sound), volume)}>Preview</Button>
+        <Button variant="primary" onClick={handleSave} disabled={!name.trim()} loading={saving}>Save sound</Button>
       </div>
     </div>
   );

@@ -1,87 +1,393 @@
-/* ── Range Slider ── */
-.settings-range {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 140px;
-  height: 4px;
-  background: var(--border);
-  border-radius: 2px;
+/* ── Settings controls that are not primitives: keybinds, meters, progress, stats ── */
+
+/* Keybinds: the bound key as a keycap. Recording holds a steady accent border, no pulse. */
+.keybind-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.keybind-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 112px;
+  height: 32px;
+  padding: 0 var(--space-3);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
   cursor: pointer;
+  transition: border-color var(--dur-1) var(--ease-out);
+}
+.keybind-button:hover {
+  border-color: color-mix(in srgb, var(--text-primary) 16%, var(--border));
+}
+.keybind-button[data-recording] {
+  color: var(--text-primary);
+  border-color: var(--accent);
+}
+
+.keybind-unset {
+  color: var(--text-muted);
+}
+
+/* The clear button's place, kept when there is nothing to clear so the fields line up. */
+.keybind-clear-space {
+  width: 28px;
   flex-shrink: 0;
 }
 
-.settings-range::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--text-primary);
-  cursor: pointer;
-  border: none;
+/* Level meters (mic test): label, track, value on one grid, the dBFS scale on the same columns. */
+.mic-test {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
 }
 
-.settings-range::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--text-primary);
-  cursor: pointer;
-  border: none;
+.level-meters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
 }
 
-.settings-range::-webkit-slider-runnable-track {
-  height: 4px;
-  border-radius: 2px;
+.level-meter {
+  display: grid;
+  grid-template-columns: 80px minmax(0, 1fr) 72px;
+  align-items: center;
+  column-gap: var(--space-3);
 }
 
-.settings-range::-moz-range-track {
-  height: 4px;
-  background: var(--border);
-  border-radius: 2px;
+.level-meter-label {
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-secondary);
 }
 
-/* ── Toggle Switch ── */
-.toggle-switch {
+.level-meter-track {
   position: relative;
-  width: 40px;
-  height: 22px;
-  border-radius: 11px;
-  border: none;
-  background: var(--bg-tertiary);
-  cursor: pointer;
-  padding: 0;
-  flex-shrink: 0;
-  transition: background 0.2s;
+  height: 6px;
+  background: var(--bg-modifier-active);
+  border-radius: var(--radius-xs);
+  overflow: hidden;
 }
 
-.toggle-switch.on {
+.level-meter-fill {
+  height: 100%;
+  background: var(--text-secondary);
+  transition: width var(--dur-1) linear;
+}
+.level-meter[data-clipping] .level-meter-fill {
+  background: var(--danger);
+}
+
+.level-meter-peak {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
   background: var(--text-primary);
 }
 
-.toggle-switch.disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
+.level-meter-value {
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--text-primary);
+}
+.level-meter[data-clipping] .level-meter-value {
+  color: var(--danger);
 }
 
-.toggle-switch-thumb {
+.level-meter-ticks {
+  position: relative;
+  height: var(--leading-2xs);
+}
+
+.level-meter-tick {
   position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: #fff;
-  transition: transform 0.2s ease;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  top: 0;
+  translate: -50% 0;
+  font-size: var(--font-2xs);
+  line-height: var(--leading-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+.level-meter-tick:first-child { translate: 0 0; }
+.level-meter-tick:last-child { translate: -100% 0; }
+
+/* Readouts: small labelled values in a row (mic test). */
+.readout {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+.readout-cell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+.readout dt {
+  font-size: var(--font-2xs);
+  line-height: var(--leading-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-2xs);
+  text-transform: uppercase;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.readout dd {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Names, not numbers: tabular figures would space out "DPDFNet-2". */
+.readout dd.readout-text {
+  font-variant-numeric: normal;
 }
 
-.toggle-switch.on .toggle-switch-thumb {
-  transform: translateX(18px);
-  background: var(--bg-primary);
+/* Voice gating: the live speech meter sits under the sensitivity slider, on the slider's scale.
+   Its fill reaches the thumb's center exactly when the gate opens; the thumb is 14px. */
+.gate-control {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 260px;
 }
 
-/* ── Sidebar Settings Button ── */
+.gate-meter {
+  --gate-thumb: 14px;
+
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.gate-meter-track {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 4px;
+  background: var(--bg-modifier-active);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+
+.gate-meter-fill {
+  height: 100%;
+  width: calc(var(--gate-thumb) / 2 + var(--gate-fill) * (100% - var(--gate-thumb)));
+  background: var(--text-muted);
+  border-radius: var(--radius-pill);
+  transition: width var(--dur-1) linear;
+}
+.gate-meter[data-open] .gate-meter-fill {
+  background: var(--accent);
+}
+
+.gate-meter-state {
+  min-width: 4ch;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  text-align: right;
+  color: var(--text-muted);
+}
+.gate-meter[data-open] .gate-meter-state {
+  color: var(--accent);
+}
+
+/* Progress (update download, emoji upload) */
+.progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.progress-track {
+  flex: 1;
+  height: 4px;
+  background: var(--bg-modifier-active);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width var(--dur-2) var(--ease-out);
+}
+.progress-value {
+  min-width: 4ch;
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--text-secondary);
+}
+
+/* Stats (debug): label and value pairs in two columns, values in tabular figures. */
+.stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--space-8);
+  padding-top: var(--space-1);
+}
+.stat {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--border);
+}
+.stat dt {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+}
+.stat dd {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* Members (server settings) */
+.member-row {
+  min-height: 52px;
+}
+.member-row-who {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.member-row-you {
+  font-weight: var(--weight-regular);
+  color: var(--text-muted);
+}
+
+/* Custom emojis (server settings) */
+.emoji-upload-drop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  padding: 0;
+  color: var(--text-muted);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  overflow: hidden;
+  transition: border-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+.emoji-upload-drop:hover {
+  color: var(--text-primary);
+  border-color: color-mix(in srgb, var(--text-primary) 16%, var(--border));
+}
+.emoji-upload-drop svg {
+  width: var(--icon-dense);
+  height: var(--icon-dense);
+}
+.emoji-upload-preview {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.emoji-upload-name {
+  width: 180px;
+}
+
+.emoji-row {
+  grid-template-columns: 32px minmax(0, 1fr) auto auto;
+  column-gap: var(--space-3);
+  min-height: 52px;
+}
+.emoji-row-img {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+}
+.emoji-row-name {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.emoji-row-uploader {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+}
+
+/* Sound trimming (join and leave sounds, soundboard) */
+.sound-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.sound-editor-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.sound-editor-length {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+.sound-editor-length[data-over] {
+  color: var(--danger);
+}
+.sound-editor-max {
+  color: var(--text-muted);
+}
+
+.trim-waveform-wrapper {
+  position: relative;
+  width: 100%;
+  height: 64px;
+  overflow: hidden;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  cursor: ew-resize;
+}
+.trim-waveform-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* ── Used outside settings, kept here until their owners move them ──
+   .server-sidebar-settings: the settings button in src/components/sidebar/ServerSidebar.tsx.
+   .update-toast: src/components/UpdateToast.tsx. */
 .server-sidebar-settings {
   display: flex;
   flex-direction: column;
@@ -115,60 +421,6 @@
   background: var(--bg-tertiary);
 }
 
-/* ── Keybind Button ── */
-.keybind-button-group {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
-.keybind-button {
-  min-width: 80px;
-  padding: 4px 12px;
-  border-radius: 4px;
-  border: 1px solid var(--border);
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-  font-size: 12px;
-  font-family: monospace;
-  cursor: pointer;
-  text-align: center;
-  transition: border-color 0.2s, background 0.2s;
-}
-
-.keybind-button:hover {
-  border-color: var(--text-muted);
-}
-
-.keybind-button.recording {
-  border-color: var(--accent);
-  background: rgba(34, 211, 238, 0.1);
-  animation: keybind-pulse 1s ease-in-out infinite;
-}
-
-@keyframes keybind-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.6; }
-}
-
-.keybind-clear {
-  padding: 4px;
-  border: none;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  border-radius: 4px;
-  display: flex;
-  align-items: center;
-}
-
-.keybind-clear:hover {
-  color: #ed4245;
-  background: rgba(237, 66, 69, 0.1);
-}
-
-/* ── Update Toast ── */
 .update-toast {
   position: fixed;
   bottom: 24px;
@@ -181,7 +433,7 @@
   align-items: center;
   gap: 12px;
   z-index: var(--z-toast);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-popover);
   animation: toast-slide-in 0.3s ease;
   max-width: 360px;
 }
@@ -225,7 +477,7 @@
 
 .update-toast-btn.primary {
   background: var(--accent);
-  color: #000;
+  color: var(--on-accent);
 }
 
 .update-toast-dismiss {
@@ -235,21 +487,4 @@
   cursor: pointer;
   padding: 2px;
   line-height: 1;
-}
-
-/* ── Settings Update Section ── */
-.update-progress-bar {
-  width: 100%;
-  height: 4px;
-  background: var(--bg-input);
-  border-radius: 2px;
-  overflow: hidden;
-  margin-top: 8px;
-}
-
-.update-progress-fill {
-  height: 100%;
-  background: var(--accent);
-  transition: width 0.3s ease;
-  border-radius: 2px;
 }

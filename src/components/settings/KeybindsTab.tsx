@@ -2,33 +2,48 @@ import { useEffect } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { X } from "lucide-react";
 import { useKeybindsStore, type KeybindAction, type KeybindEntry } from "@/stores/keybinds.js";
-import { SettingsCard, SettingsRow } from "./SettingsCard.js";
+import { IconButton, Kbd } from "@/components/ui/index.js";
+import { SettingsRow, SettingsSection } from "./SettingsSection.js";
 
 const ACTIONS: Record<KeybindAction, { label: string; description: string }> = {
-  "push-to-talk": { label: "Push to Talk", description: "Hold key to unmute, release to mute" },
-  "push-to-mute": { label: "Push to Mute", description: "Hold key to mute, release to unmute" },
-  "toggle-mute": { label: "Toggle Mute", description: "Press to toggle microphone mute" },
-  "toggle-deafen": { label: "Toggle Deafen", description: "Press to toggle deafen (mutes all audio)" },
+  "push-to-talk": { label: "Push to talk", description: "Hold to unmute, release to mute" },
+  "push-to-mute": { label: "Push to mute", description: "Hold to mute, release to unmute" },
+  "toggle-mute": { label: "Toggle mute", description: "Mute or unmute your microphone" },
+  "toggle-deafen": { label: "Toggle deafen", description: "Mute or unmute everything you hear" },
 };
 
-function KeybindButton({ entry }: { entry: KeybindEntry }) {
+/**
+ * The key bound to an action, as a keycap. Pressing it starts recording: the field holds a steady
+ * accent border and waits for the next key or mouse button (Escape cancels).
+ */
+function KeybindField({ entry }: { entry: KeybindEntry }) {
   const { recording, startRecording, stopRecording, clearKeybind } = useKeybindsStore(useShallow((s) => ({
     recording: s.recording, startRecording: s.startRecording, stopRecording: s.stopRecording, clearKeybind: s.clearKeybind,
   })));
   const isRecording = recording === entry.action;
+  const { label } = ACTIONS[entry.action];
 
   return (
-    <div className="keybind-button-group">
+    <div className="keybind-field">
       <button
-        className={`keybind-button ${isRecording ? "recording" : ""}`}
+        type="button"
+        className="keybind-button"
+        data-recording={isRecording || undefined}
+        aria-label={isRecording ? `${label}: press a key, or Escape to cancel` : `${label}: ${entry.label ?? "not set"}. Change`}
         onClick={() => (isRecording ? stopRecording() : startRecording(entry.action))}
       >
-        {isRecording ? "Press a key..." : (entry.label ?? "Not set")}
+        {isRecording ? (
+          <span className="keybind-prompt">Press keys</span>
+        ) : entry.label ? (
+          <Kbd>{entry.label}</Kbd>
+        ) : (
+          <span className="keybind-unset">Not set</span>
+        )}
       </button>
-      {entry.key && (
-        <button className="keybind-clear" onClick={() => clearKeybind(entry.action)} title="Clear keybind">
-          <X size={12} />
-        </button>
+      {entry.key && !isRecording ? (
+        <IconButton size="sm" label="Clear" icon={<X />} onClick={() => clearKeybind(entry.action)} />
+      ) : (
+        <span className="keybind-clear-space" aria-hidden="true" />
       )}
     </div>
   );
@@ -41,12 +56,18 @@ export function KeybindsTab() {
   useEffect(() => () => useKeybindsStore.getState().stopRecording(), []);
 
   return (
-    <SettingsCard title="Voice Controls" description="Active only when connected to a voice channel.">
+    <SettingsSection label="Voice">
       {keybinds.map((entry) => (
-        <SettingsRow key={entry.action} label={ACTIONS[entry.action].label} description={ACTIONS[entry.action].description}>
-          <KeybindButton entry={entry} />
+        <SettingsRow
+          key={entry.action}
+          className="keybind-row"
+          label={ACTIONS[entry.action].label}
+          description={ACTIONS[entry.action].description}
+        >
+          <KeybindField entry={entry} />
         </SettingsRow>
       ))}
-    </SettingsCard>
+      <p className="settings-footnote">Keybinds work only while you are in a room.</p>
+    </SettingsSection>
   );
 }

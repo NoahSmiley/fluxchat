@@ -13,7 +13,7 @@ test.describe("User Profile", () => {
     await openSettings(page);
 
     // The settings page should be visible with Profile as the active tab
-    await expect(page.locator(".settings-page").first()).toBeVisible({ timeout: 5000 });
+    await expect(page.locator(".settings-layout").first()).toBeVisible({ timeout: 5000 });
     await expect(page.locator('.settings-nav-item.active:has-text("Profile")').first()).toBeVisible({ timeout: 3000 });
     // Should show username, email, avatar sections
     await expect(page.locator("text=Avatar").first()).toBeVisible({ timeout: 3000 });
@@ -25,19 +25,19 @@ test.describe("User Profile", () => {
     await openSettings(page);
 
     // The username should be shown in the Username card
-    await expect(page.locator(`.settings-row-label:has-text("${user.username}")`).first()).toBeVisible({ timeout: 5000 });
+    await expect(page.locator(`.settings-row-desc:has-text("${user.username}")`).first()).toBeVisible({ timeout: 5000 });
   });
 
   test("edit username via settings", async ({ page }) => {
     await openSettings(page);
 
     // Click Edit button next to username
-    await page.locator('.settings-card:has-text("Username") button:has-text("Edit")').click();
+    await page.locator('.settings-row:has-text("Username") button:has-text("Edit")').click();
     await page.waitForTimeout(300);
 
     // Clear and type new username
     const newUsername = `edited_${Date.now()}`.slice(0, 20);
-    const usernameInput = page.locator('.profile-field-edit input[type="text"]').first();
+    const usernameInput = page.locator('.profile-field-edit input').first();
     await usernameInput.clear();
     await usernameInput.fill(newUsername);
 
@@ -46,17 +46,17 @@ test.describe("User Profile", () => {
     await page.waitForTimeout(1000);
 
     // Verify the new username is displayed
-    await expect(page.locator(`.settings-row-label:has-text("${newUsername}")`).first()).toBeVisible({ timeout: 5000 });
+    await expect(page.locator(`.settings-row-desc:has-text("${newUsername}")`).first()).toBeVisible({ timeout: 5000 });
   });
 
   test("email is displayed and not editable", async ({ page }) => {
     await openSettings(page);
 
     // Email should be displayed
-    await expect(page.locator(`.settings-row-label:has-text("${user.email}")`).first()).toBeVisible({ timeout: 5000 });
+    await expect(page.locator(`.settings-row-desc:has-text("${user.email}")`).first()).toBeVisible({ timeout: 5000 });
 
     // There should be no Edit button for email
-    const emailCard = page.locator('.settings-card:has-text("Email")');
+    const emailCard = page.locator('.settings-row:has-text("Email")');
     await expect(emailCard.locator('button:has-text("Edit")')).not.toBeVisible({ timeout: 2000 });
   });
 

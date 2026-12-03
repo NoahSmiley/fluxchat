@@ -45,7 +45,7 @@ test.describe("Context Menus", () => {
       await page.waitForTimeout(500);
 
       // Channel settings modal should appear
-      await expect(page.locator(".modal").first()).toBeVisible({ timeout: 3000 });
+      await expect(page.locator('[role="dialog"]').first()).toBeVisible({ timeout: 3000 });
     });
 
     test("Delete channel opens confirm dialog", async ({ page }) => {
@@ -60,7 +60,7 @@ test.describe("Context Menus", () => {
       await page.waitForTimeout(500);
 
       // Delete confirm dialog should appear
-      await expect(page.locator(".modal").first()).toBeVisible({ timeout: 3000 });
+      await expect(page.locator('[role="dialog"]').first()).toBeVisible({ timeout: 3000 });
     });
 
     test("context menu closes on Escape", async ({ page }) => {

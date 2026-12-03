@@ -20,7 +20,7 @@ test.describe("Appearance Settings", () => {
 
     // Look for sidebar position option - "Left" should be selected
     // At minimum the Appearance tab with Sidebar Position card should be visible
-    await expect(page.locator('.settings-card-title:has-text("Sidebar Position")').first()).toBeVisible({ timeout: 5000 });
+    await expect(page.locator('.settings-row-label:has-text("Sidebar position")').first()).toBeVisible({ timeout: 5000 });
   });
 
   test("switching sidebar position to Right changes layout", async ({ page }) => {
@@ -117,7 +117,7 @@ test.describe("Appearance Settings", () => {
     await navigateToSettingsTab(page, "Appearance");
 
     // Find a toggle switch and click it
-    const toggle = page.locator('.settings-row:has-text("Highlight") .toggle-switch').first();
+    const toggle = page.locator('.settings-row:has-text("Highlight") [role="switch"]').first();
     await expect(toggle).toBeVisible({ timeout: 3000 });
     const wasBefore = await toggle.isChecked().catch(() => false);
     await toggle.click();
@@ -128,7 +128,7 @@ test.describe("Appearance Settings", () => {
     await openSettings(page);
     await navigateToSettingsTab(page, "Appearance");
 
-    const isAfter = await page.locator('.settings-row:has-text("Highlight") .toggle-switch').first().isChecked().catch(() => false);
+    const isAfter = await page.locator('.settings-row:has-text("Highlight") [role="switch"]').first().isChecked().catch(() => false);
     expect(isAfter).not.toBe(wasBefore);
   });
 });
