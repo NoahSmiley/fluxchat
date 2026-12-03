@@ -1,229 +1,205 @@
-.channel-list {
-  padding: 8px 0;
-  flex: 1;
-  overflow-y: auto;
-  overflow-x: hidden;
-  display: flex;
-  flex-direction: column;
+/* ── Channel rows and categories ──
+   Each row lives in a slot that folds (height and fade) when its category collapses. The slot's
+   clip spans the column, so a row's edge markers (unread, selected) can sit on the column's edge. */
+.channel-slot {
+  --channel-fold:
+    grid-template-rows var(--dur-3) var(--ease-in-out),
+    opacity var(--dur-3) var(--ease-in-out),
+    visibility 0s;
+
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: var(--channel-fold);
+}
+.channel-slot[data-hidden] {
+  --channel-fold:
+    grid-template-rows var(--dur-3-exit) var(--ease-in),
+    opacity var(--dur-2-exit) var(--ease-in),
+    visibility 0s linear var(--dur-3-exit);
+
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+}
+.channel-slot-clip {
   min-height: 0;
+  overflow: hidden;
+  padding-bottom: var(--space-0-5);
 }
-.channel-list-spacer {
-  flex: 1;
+/* A root category opens a group: space above it. */
+.channel-slot[data-kind="category"] > .channel-slot-clip {
+  padding-top: var(--space-2);
 }
 
-
-.channel-item {
+.channel-row,
+.channel-category {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 8px 16px;
+  height: 28px;
+  margin: 0 var(--space-2);
+  padding-left: var(--channel-indent, 0px);
+  border-radius: var(--radius-md);
+}
+
+.channel-row {
+  color: var(--text-secondary);
+  transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+.channel-row:hover {
+  color: var(--text-primary);
+  background: var(--bg-modifier-hover);
+}
+
+.channel-row-main {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: var(--space-2);
+  min-width: 0;
+  height: 100%;
+  padding: 0 var(--space-2);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: inherit;
+  text-align: left;
   background: none;
   border: none;
-  color: var(--text-secondary);
-  font-size: 14px;
+  border-radius: inherit;
   cursor: pointer;
-  text-align: left;
+}
+.channel-row-main:focus-visible,
+.channel-category-toggle:focus-visible {
+  outline-offset: -2px;
 }
 
-.channel-item:hover {
-  color: var(--text-primary);
-}
-
-.channel-item.active {
-  color: var(--text-primary);
-}
-
-.channel-item.unread {
-  color: var(--text-primary);
-  font-weight: 600;
-}
-
-/* Left-edge semicircle pill for channels with unread messages */
-.channel-item-has-unread::before {
-  content: "";
-  position: absolute;
-  left: calc(-8px - var(--ch-indent, 0px));
-  top: 50%;
-  transform: translateY(-50%);
-  width: 3px;
-  height: 8px;
-  border-radius: 0 3px 3px 0;
-  background: var(--text-primary);
-}
-
-/* Mention count badge — red pill on right side */
-.channel-mention-badge {
+.channel-row-icon {
   flex-shrink: 0;
-  margin-right: 8px;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 4px;
-  border-radius: 8px;
-  background: #ed4245;
-  color: #fff;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 15px;
-  text-align: center;
-  box-sizing: border-box;
+  width: var(--icon-dense);
+  height: var(--icon-dense);
+  color: var(--text-muted);
 }
 
-.channel-type-icon {
-  opacity: 0.5;
-  flex-shrink: 0;
-  margin-left: 8px;
-}
-
-.channel-item:hover .channel-type-icon,
-.channel-item.active .channel-type-icon {
-  opacity: 0.8;
-}
-
-.channel-game-icon {
-  height: 18px;
-  width: 18px;
-  object-fit: contain;
-  flex-shrink: 0;
-  border-radius: 4px;
-  opacity: 0.7;
-}
-
-.channel-item:hover .channel-game-icon,
-.channel-item.active .channel-game-icon {
-  opacity: 1;
-}
-
-/* ── Server Sidebar User ── */
-.server-sidebar-spacer {
-  flex: 0;
-}
-
-/* ── Channel Settings Icon ── */
-.channel-item-wrapper {
-  display: flex;
-  align-items: center;
-  margin: 2px 8px;
-  border-radius: 6px;
-  position: relative;
-}
-
-.channel-item-wrapper:hover {
-  background: rgba(255, 255, 255, 0.03);
-}
-
-.channel-item-wrapper:has(.channel-item.active) {
-  background: rgba(255, 255, 255, 0.05);
-}
-
-.channel-sortable-active {
-  position: relative;
-}
-
-.channel-sortable-active > .channel-item-wrapper {
-  position: relative;
-}
-
-.channel-sortable-active > .channel-item-wrapper::before {
-  content: "";
-  position: absolute;
-  left: calc(-8px - var(--ch-indent, 0px));
-  top: 2px;
-  bottom: 2px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--text-primary);
-}
-
-.channel-item-wrapper .channel-item {
+.channel-row-name {
   flex: 1;
   min-width: 0;
-  padding: 4px 0;
-}
-
-.channel-item-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  flex: 1;
-  min-width: 0;
 }
 
-.channel-settings-btn {
-  width: 28px;
-  height: 28px;
-  border: none;
-  background: none;
-  color: var(--text-muted);
-  font-size: 13px;
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.15s;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.channel-item-wrapper:hover .channel-settings-btn {
-  opacity: 1;
-}
-
-.channel-settings-btn:hover {
+/* Unread: bold, and a short white pill on the column's edge. */
+.channel-row[data-unread] {
   color: var(--text-primary);
 }
-
-
-/* ── Category Headers ── */
-.channel-category-header {
-  display: flex;
-  align-items: center;
-  margin: 2px 8px;
-  border-radius: 6px;
-  position: relative;
-  min-height: 28px;
+.channel-row[data-unread] .channel-row-name {
+  font-weight: var(--weight-semibold);
+}
+.channel-row[data-unread] .channel-row-icon {
+  color: var(--text-secondary);
+}
+.channel-row[data-unread]::before {
+  content: "";
+  position: absolute;
+  top: 10px;
+  left: calc(-1 * var(--space-2));
+  width: 4px;
+  height: 8px;
+  background: var(--text-primary);
+  border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
 }
 
-.channel-category-root {
-  margin-top: 12px;
+/* Selected: the active tint, and a 2px accent bar on the column's edge. */
+.channel-row[data-active] {
+  color: var(--text-primary);
+  background: var(--bg-modifier-active);
 }
-.channel-category-root:first-child {
-  margin-top: 0;
+.channel-row[data-active] .channel-row-name {
+  font-weight: var(--weight-medium);
+}
+.channel-row[data-active] .channel-row-icon {
+  color: var(--text-secondary);
+}
+.channel-row[data-active]::before {
+  content: "";
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: calc(-1 * var(--space-2));
+  width: 2px;
+  background: var(--accent);
+  border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
 }
 
-.channel-category-header:hover {
-  background: rgba(255, 255, 255, 0.03);
+/* Muted: quieter, with the bell-off mark. Mentions still show. */
+.channel-row[data-muted]:not([data-active]) {
+  color: var(--text-muted);
+}
+.channel-row[data-muted]:not([data-active]):hover {
+  color: var(--text-secondary);
+}
+.channel-row-muted {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin-right: var(--space-2);
+  color: var(--text-muted);
 }
 
-.channel-category-header:hover .channel-settings-btn {
-  opacity: 1;
+.channel-row-badge {
+  margin-right: var(--space-2);
 }
 
-.channel-category-drop-target {
-  background: rgba(88, 166, 255, 0.12);
-  outline: 1px dashed rgba(88, 166, 255, 0.5);
-  outline-offset: -1px;
+/* Edit (admins): shown while the row is hovered or focused. */
+.channel-row-action {
+  display: none;
+}
+:is(.channel-row, .channel-category):is(:hover, :focus-within) .channel-row-action {
+  display: inline-flex;
+}
+:is(.channel-row, .channel-category):is(:hover, :focus-within):has(.channel-row-action) .channel-row-muted {
+  display: none;
+}
+
+/* ── Categories: an 11px label with a disclosure chevron ── */
+.channel-category {
+  color: var(--text-muted);
 }
 
 .channel-category-toggle {
   display: flex;
   align-items: center;
-  gap: 4px;
   flex: 1;
-  padding: 4px 0;
+  gap: var(--space-1);
+  min-width: 0;
+  height: 100%;
+  padding: 0 var(--space-2) 0 var(--space-1);
+  color: inherit;
+  text-align: left;
   background: none;
   border: none;
-  color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  border-radius: inherit;
   cursor: pointer;
-  text-align: left;
+  transition: color var(--dur-1) var(--ease-out);
 }
-
 .channel-category-toggle:hover {
   color: var(--text-secondary);
+}
+.channel-category-toggle[data-pinned] {
+  cursor: default;
+}
+
+.channel-category-chevron {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  transition: transform var(--dur-2) var(--ease-in-out);
+}
+.channel-category-toggle[aria-expanded="true"] .channel-category-chevron {
+  transform: rotate(90deg);
+}
+.channel-category-toggle[data-pinned] .channel-category-chevron {
+  visibility: hidden;
 }
 
 .channel-category-name {
@@ -232,55 +208,50 @@
   white-space: nowrap;
 }
 
-.channel-chevron {
-  flex-shrink: 0;
-  transition: transform 0.15s;
+.channel-category[data-muted] .channel-category-name {
+  opacity: 0.7;
 }
 
-.channel-chevron-open {
-  transform: rotate(90deg);
+/* ── Dragging to reorder ── */
+.channel-list[data-dragging] {
+  cursor: grabbing;
 }
 
-.channel-chevron-hidden {
+/* The row being dragged leaves an outlined gap where it will land. */
+.channel-row[data-dragging],
+.channel-category[data-dragging] {
+  background: transparent;
+  outline: 1px solid var(--border);
+  outline-offset: -1px;
+}
+:is(.channel-row, .channel-category)[data-dragging] > *,
+:is(.channel-row, .channel-category)[data-dragging]::before {
   visibility: hidden;
 }
 
-.channel-muted {
-  opacity: 0.45;
+/* Hovering a category long enough arms dropping into it. */
+.channel-category[data-drop-target] {
+  color: var(--text-primary);
+  background: var(--accent-soft);
+  outline: 1px solid var(--accent-line);
+  outline-offset: -1px;
 }
 
-
-
-/* ── Drag Overlay ── */
 .channel-drag-overlay {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  gap: var(--space-2);
+  height: 28px;
+  padding: 0 var(--space-3) 0 var(--space-2);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
   color: var(--text-primary);
-  font-size: 14px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-  pointer-events: none;
+  background: var(--bg-tertiary);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+  cursor: grabbing;
 }
-.channel-drag-overlay .channel-game-icon {
-  height: 20px;
-}
-
-
-/* ── Avatar username tooltip (server sidebar) ── */
-.avatar-name-tooltip {
-  position: fixed;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 6px 10px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-primary);
-  pointer-events: none;
-  z-index: var(--z-tooltip);
-  white-space: nowrap;
+.channel-drag-overlay .channel-row-icon {
+  color: var(--text-secondary);
 }

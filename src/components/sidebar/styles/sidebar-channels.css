@@ -1,201 +1,51 @@
-/* ── Channel Sidebar ── */
+/* ── The sidebar column's content: header, sections, empty lines, conversations ──
+   Rows sit 8px in from the column's edges; their state indicators sit on the column's edge. */
 .channel-sidebar {
-  background: var(--bg-secondary);
   display: flex;
   flex-direction: column;
-  border-right: 1px solid var(--border);
-  overflow: hidden;
-  height: 100%;
-  position: relative;
-  z-index: var(--z-rail);
-}
-
-.channel-add-floating-btn {
-  flex-shrink: 0;
-  width: 100%;
-  height: 28px;
-  border: none;
-  background: none;
-  color: var(--text-muted);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 0;
-  transition: opacity 0.2s, color 0.15s, background 0.15s;
-}
-.channel-list:hover .channel-add-floating-btn {
-  opacity: 0.4;
-}
-.channel-add-floating-btn:hover {
-  opacity: 1;
-  color: var(--text-primary);
-  background: rgba(255, 255, 255, 0.04);
-}
-
-/* ── Join Voice Button (Sidebar) ── */
-.join-voice-section {
-  padding: 0 8px;
-  flex-shrink: 1;
-  min-height: 56px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-}
-.create-room-btn-wrapper {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 40px;
-  padding: 4px 0 12px;
-}
-
-@keyframes create-btn-enter {
-  0%   { opacity: 0; min-height: 0; height: 0; }
-  60%  { opacity: 0; min-height: 40px; }
-  100% { opacity: 1; min-height: 40px; }
-}
-@keyframes create-btn-exit {
-  0%   { opacity: 1; min-height: 40px; }
-  40%  { opacity: 0; min-height: 40px; }
-  100% { opacity: 0; min-height: 0; height: 0; }
-}
-.create-room-btn-enter {
-  animation: create-btn-enter 0.35s ease both;
-  overflow: hidden;
-}
-.create-room-btn-exit {
-  animation: create-btn-exit 0.35s ease both;
-  pointer-events: none;
-  overflow: hidden;
-}
-
-.create-room-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  width: 90%;
-  margin: 0 auto;
-  padding: 10px 10px;
-  border: none;
-  border-radius: 6px;
-  background: none;
-  color: #4ade80;
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.15s, color 0.15s;
-}
-.create-room-btn:hover {
-  background: rgba(74, 222, 128, 0.1);
-  color: #4ade80;
-}
-
-/* ── Voice Room Users in Sidebar (compact avatars) ── */
-.voice-room-users-list {
-  display: flex;
-  flex-direction: column;
-}
-
-/* Wrapper for each room group — grid for enter, height for exit */
-.voice-room-group-wrapper {
-  display: grid;
-  grid-template-rows: 1fr;
-  margin-top: 8px;
-}
-.voice-room-group-wrapper:first-child { margin-top: 8px; }
-.voice-room-group-wrapper:last-child { margin-bottom: 8px; }
-.voice-room-group-wrapper > .voice-room-group {
-  overflow: hidden;
-  min-height: 0;
-}
-
-@keyframes room-enter {
-  0%   { grid-template-rows: 0fr; opacity: 0; margin-top: 0; }
-  100% { grid-template-rows: 1fr; opacity: 1; }
-}
-
-@keyframes room-exit-h {
-  to { height: 0; opacity: 0; margin-top: 0; }
-}
-
-/* Enter: expand via grid (works well for expanding) */
-.voice-room-group-wrapper.voice-room-enter {
-  animation: room-enter 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-/* Exit: collapse via measured height (smooth pixel interpolation) */
-.voice-room-group-wrapper.voice-room-exit {
-  display: block;
-  overflow: hidden;
-  height: var(--room-h);
-  animation: room-exit-h 0.35s cubic-bezier(0.4, 0, 1, 1) both;
-  pointer-events: none;
-}
-.voice-room-group {
-  border-radius: 10px;
-  cursor: pointer;
-  border: 1px solid rgba(255, 255, 255, 0.04);
-  background: color-mix(in srgb, var(--bg-primary) 85%, var(--bg-secondary));
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
-  transition: background 0.2s, border-color 0.2s, transform 0.15s;
-}
-/* Inner element holds the padding — inside overflow:hidden so it collapses cleanly */
-.voice-room-group-inner {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px 14px;
-}
-.voice-room-group:hover {
-  background: var(--bg-secondary);
-  border-color: rgba(255, 255, 255, 0.06);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
-}
-.voice-room-current {
-  background: var(--bg-secondary);
-  border-color: rgba(255, 255, 255, 0.06);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
-}
-.voice-room-group-header {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-.voice-room-collapse-toggle {
-  background: none;
-  border: none;
-  padding: 2px;
-  cursor: pointer;
-  color: var(--text-muted);
-  display: flex;
-  align-items: center;
-  opacity: 0.5;
-  transition: opacity 0.15s;
-}
-.voice-room-collapse-toggle:hover { opacity: 1; }
-.voice-room-chevron { transition: transform 0.15s; }
-.voice-room-chevron-open { transform: rotate(90deg); }
-
-.voice-room-group-label {
-  font-size: 11.5px;
-  font-weight: 650;
-  letter-spacing: 0.03em;
-  color: var(--text-secondary);
-  text-transform: uppercase;
-  display: flex;
-  align-items: center;
-  gap: 5px;
   flex: 1;
-  min-width: 0;
-  cursor: pointer;
-  border-radius: 4px;
-  padding: 2px 8px 2px 4px;
-  transition: color 0.2s;
+  min-height: 0;
+  background: var(--bg-secondary);
 }
-.voice-room-group-name {
+
+/* 48px, the same height as the main view's header, so their hairlines meet. */
+.sidebar-header {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 48px;
+  padding: 0 var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.sidebar-header-button,
+.sidebar-header-static {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: var(--space-2);
+  min-width: 0;
+  height: 32px;
+  padding: 0 var(--space-2);
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-md);
+}
+.sidebar-header-button {
+  cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+.sidebar-header-button:hover,
+.sidebar-header-button[aria-expanded="true"] {
+  background: var(--bg-modifier-hover);
+}
+
+.sidebar-header-title {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -203,49 +53,149 @@
   white-space: nowrap;
 }
 
-.voice-room-group-label-joinable:hover,
-.voice-room-group:hover .voice-room-group-label-joinable { color: var(--accent); }
-.voice-room-locked .voice-room-group-label-joinable:hover,
-.voice-room-locked:hover .voice-room-group-label-joinable { color: #fca5a5; }
-
-.voice-room-group-count {
-  font-size: 10px;
-  font-weight: 700;
-  background: rgba(34, 211, 238, 0.12);
-  padding: 1px 6px;
-  border-radius: 10px;
-  line-height: 16px;
-  min-width: 18px;
-  text-align: center;
-  color: var(--accent);
+.sidebar-header-chevron {
+  flex-shrink: 0;
+  width: var(--icon-dense);
+  height: var(--icon-dense);
+  color: var(--text-muted);
+  transition: transform var(--dur-2) var(--ease-in-out);
+}
+.sidebar-header-button[aria-expanded="true"] .sidebar-header-chevron {
+  transform: rotate(180deg);
 }
 
-@keyframes voice-participant-fade-in {
-  from { opacity: 0; transform: translateX(-10px); }
-  to   { opacity: 1; transform: translateX(0); }
+.sidebar-header-note {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+.sidebar-header-note svg {
+  width: 14px;
+  height: 14px;
 }
 
-.voice-room-detailed {
+.sidebar-scroll {
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-2) 0 var(--space-4);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.sidebar-section + .sidebar-section {
+  margin-top: var(--space-4);
+}
+
+.sidebar-section-header {
   display: flex;
-  flex-direction: column;
-  gap: 1px;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+  margin: 0 var(--space-2) var(--space-0-5);
+  padding-left: var(--space-2);
 }
-.voice-room-detailed > *:nth-child(1) { animation: voice-participant-fade-in 0.3s cubic-bezier(0.16,1,0.3,1) 0.02s both; }
-.voice-room-detailed > *:nth-child(2) { animation: voice-participant-fade-in 0.3s cubic-bezier(0.16,1,0.3,1) 0.05s both; }
-.voice-room-detailed > *:nth-child(3) { animation: voice-participant-fade-in 0.3s cubic-bezier(0.16,1,0.3,1) 0.08s both; }
-.voice-room-detailed > *:nth-child(4) { animation: voice-participant-fade-in 0.3s cubic-bezier(0.16,1,0.3,1) 0.11s both; }
-.voice-room-detailed > *:nth-child(5) { animation: voice-participant-fade-in 0.3s cubic-bezier(0.16,1,0.3,1) 0.14s both; }
-.voice-room-detailed > *:nth-child(n+6) { animation: voice-participant-fade-in 0.3s cubic-bezier(0.16,1,0.3,1) 0.17s both; }
-
-.voice-room-avatars {
+.sidebar-section-title {
+  color: var(--text-muted);
+}
+.sidebar-section-action {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+  margin-right: calc(-1 * var(--space-0-5));
 }
-.voice-room-avatars > *:nth-child(1) { animation: voice-participant-fade-in 0.25s cubic-bezier(0.16,1,0.3,1) 0.02s both; }
-.voice-room-avatars > *:nth-child(2) { animation: voice-participant-fade-in 0.25s cubic-bezier(0.16,1,0.3,1) 0.04s both; }
-.voice-room-avatars > *:nth-child(3) { animation: voice-participant-fade-in 0.25s cubic-bezier(0.16,1,0.3,1) 0.06s both; }
-.voice-room-avatars > *:nth-child(4) { animation: voice-participant-fade-in 0.25s cubic-bezier(0.16,1,0.3,1) 0.08s both; }
-.voice-room-avatars > *:nth-child(n+5) { animation: voice-participant-fade-in 0.25s cubic-bezier(0.16,1,0.3,1) 0.1s both; }
 
+.sidebar-empty {
+  margin: 0 var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+}
 
+/* ── Fold: rows that join or leave (rooms, people, the voice panel) open and close in height ── */
+.fold-slot {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+.fold-slot-clip {
+  min-height: 0;
+}
+/* Clip only while moving, so speaking rings and focus rings aren't cut at rest. */
+.fold-slot:is([data-state="entering"], [data-state="exiting"]) > .fold-slot-clip {
+  overflow: hidden;
+}
+.fold-slot[data-state="entering"] {
+  animation: fold-in var(--dur-3) var(--ease-out);
+}
+.fold-slot[data-state="exiting"] {
+  animation: fold-out var(--dur-3-exit) var(--ease-in) forwards;
+  pointer-events: none;
+}
+[data-theme="minimal"] .fold-slot[data-state="exiting"] {
+  display: none;
+}
+@keyframes fold-in {
+  from { grid-template-rows: 0fr; opacity: 0; }
+}
+@keyframes fold-out {
+  to { grid-template-rows: 0fr; opacity: 0; }
+}
+
+/* ── Direct message conversations ── */
+.dm-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 36px;
+  margin: 0 var(--space-2) var(--space-0-5);
+  color: var(--text-secondary);
+  border-radius: var(--radius-md);
+  transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+.dm-row:hover {
+  color: var(--text-primary);
+  background: var(--bg-modifier-hover);
+}
+.dm-row[data-active] {
+  color: var(--text-primary);
+  background: var(--bg-modifier-active);
+}
+.dm-row[data-active]::before {
+  content: "";
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: calc(-1 * var(--space-2));
+  width: 2px;
+  background: var(--accent);
+  border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+}
+
+.dm-row-main {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: var(--space-2);
+  min-width: 0;
+  height: 100%;
+  padding: 0 var(--space-2);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: inherit;
+  cursor: pointer;
+}
+.dm-row-main:focus-visible {
+  outline-offset: -2px;
+}
+.dm-row[data-active] .dm-row-name {
+  font-weight: var(--weight-medium);
+}
+.dm-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

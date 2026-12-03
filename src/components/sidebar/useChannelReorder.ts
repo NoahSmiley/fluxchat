@@ -84,5 +84,10 @@ export function useChannelReorder(flatList: TreeNode[], serverId: string) {
     saveChannelOrder(serverId, computeReorder(channels, String(active.id), String(over.id), intoCategoryId));
   }
 
-  return { activeId, dropTargetCategoryId, onDragStart, onDragOver, onDragEnd };
+  function onDragCancel() {
+    setActiveId(null);
+    clearDropTarget();
+  }
+
+  return { activeId, dropTargetCategoryId, onDragStart, onDragOver, onDragEnd, onDragCancel };
 }

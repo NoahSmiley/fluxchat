@@ -183,13 +183,18 @@ function roomMenuItems(room: Channel, serverId: string, actions: { rename: () =>
   ];
 }
 
-export function ChannelSidebarMenus({ overlay, open, serverId, isOwnerOrAdmin, collapsed, onToggleCollapse, onRenameRoom }: {
+export function ChannelSidebarMenus({
+  overlay, open, serverId, isOwnerOrAdmin, collapsed, onToggleCollapse, collapsedRooms, onToggleRoomCollapse, onRenameRoom,
+}: {
   overlay: SidebarOverlay | null;
   open: (overlay: SidebarOverlay | null) => void;
   serverId: string;
   isOwnerOrAdmin: boolean;
   collapsed: Set<string>;
   onToggleCollapse: (id: string) => void;
+  /** Rooms showing only their faces instead of the list of people. */
+  collapsedRooms: Set<string>;
+  onToggleRoomCollapse: (roomId: string) => void;
   onRenameRoom: (roomId: string) => void;
 }) {
   const selfId = useAuthStore((s) => s.user?.id);
@@ -222,8 +227,13 @@ export function ChannelSidebarMenus({ overlay, open, serverId, isOwnerOrAdmin, c
       );
     case "roomMenu": {
       const { room } = overlay;
-      if (room.creatorId !== selfId && !isOwnerOrAdmin) return null;
-      const items = roomMenuItems(room, serverId, { rename: () => onRenameRoom(room.id), close });
+      const items: ContextMenuEntry[] = [{
+        label: collapsedRooms.has(room.id) ? "Show people" : "Show faces only",
+        onClick: () => { onToggleRoomCollapse(room.id); close(); },
+      }];
+      if (room.creatorId === selfId || isOwnerOrAdmin) {
+        items.push({ type: "separator" }, ...roomMenuItems(room, serverId, { rename: () => onRenameRoom(room.id), close }));
+      }
       return <ContextMenu x={overlay.x} y={overlay.y} onClose={close} items={items} />;
     }
     case "userMenu": {

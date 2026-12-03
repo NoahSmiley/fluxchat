@@ -1,99 +1,170 @@
-import { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback, type ReactNode } from "react";
+import { useState, useMemo, useCallback } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { ChevronRight, Plus } from "lucide-react";
-import type { Channel } from "@/types/shared.js";
+import { Lock, LockOpen, Plus, Volume2 } from "lucide-react";
+import type { Channel, MemberWithUser, VoiceParticipant } from "@/types/shared.js";
+import type { VoiceUser } from "@/stores/voice/types.js";
 import * as api from "@/lib/api/index.js";
 import { gateway } from "@/lib/ws.js";
-import { dbg } from "@/lib/debug.js";
-import { loadCollapsedRooms, saveCollapsedRooms } from "@/lib/channel-tree.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
-import { AnimatedList } from "@/components/AnimatedList.js";
+import { IconButton } from "@/components/ui/index.js";
+import { AnimatedList, type ItemState } from "@/components/AnimatedList.js";
 import type { SidebarOverlay } from "./ChannelSidebarMenus.js";
-import { CollapsedAvatars, RoomRenameInput, LockToggleButton, AnimatedUserRows } from "./JoinVoiceHelpers.js";
-import { useToggleSet } from "./useToggleSet.js";
+import { AnimatedUserRows, CollapsedAvatars, createRoom, RoomRenameInput, ROW_MOTION_MS, toggleRoomLock } from "./JoinVoiceHelpers.js";
+import { SectionHeader } from "./SectionHeader.js";
+import { MEMBER_DRAG_TYPE } from "./voicePresence.js";
 
-const ROOM_ANIMATION_MS = 500;
-const CREATE_BUTTON_EXIT_MS = 350;
-const MEMBER_DRAG_TYPE = "application/flux-member";
-
-/** Tracks its height while shown so the exit animation can start from it. */
-function RoomWrapper({ className, isExiting, children }: { className: string; isExiting: boolean; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const lastHeightRef = useRef(0);
-
-  useLayoutEffect(() => {
-    if (!isExiting && ref.current) lastHeightRef.current = ref.current.offsetHeight;
-  });
-
-  useLayoutEffect(() => {
-    if (isExiting) ref.current?.style.setProperty("--room-h", `${lastHeightRef.current}px`);
-  }, [isExiting]);
-
-  return <div ref={ref} className={className}>{children}</div>;
+interface RoomItemProps {
+  room: Channel;
+  participants: VoiceParticipant[];
+  state: ItemState;
+  serverId: string;
+  members: MemberWithUser[];
+  /** You're connected to it. */
+  connected: boolean;
+  /** It's the open view. */
+  viewing: boolean;
+  collapsed: boolean;
+  canManage: boolean;
+  /** You'd have to knock to get in. */
+  mustKnock: boolean;
+  renaming: boolean;
+  dropTarget: boolean;
+  voiceParticipants: VoiceUser[] | null;
+  screenSharerIds: Set<string>;
+  onJoin: () => void;
+  onRenameDone: () => void;
+  onMenu: (e: React.MouseEvent) => void;
+  onDropTarget: (on: boolean) => void;
+  onDropMember: (e: React.DragEvent) => void;
+  onUserContextMenu?: (e: React.MouseEvent, userId: string, username: string, roomId: string) => void;
 }
 
-/** "Create Room" shows when nobody is in a room or some room already has company; it animates in and out. */
-function useCreateButtonAnimation(show: boolean) {
-  const [visible, setVisible] = useState(show);
-  const [animation, setAnimation] = useState("");
-  const wasShown = useRef(show);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+/** A room: its row (click to join, or knock when locked) and the people in it. */
+function RoomItem(props: RoomItemProps) {
+  const { room, participants, state, connected, viewing, collapsed, canManage, mustKnock, renaming } = props;
+  const exiting = state === "exiting";
+  const count = participants.length;
+  const RoomIcon = room.isLocked ? Lock : Volume2;
+  const action = connected ? `Open ${room.name}` : mustKnock ? `Knock on ${room.name}` : `Join ${room.name}`;
 
-  useEffect(() => {
-    if (show === wasShown.current) return;
-    wasShown.current = show;
-    clearTimeout(timer.current);
-    if (show) {
-      setVisible(true);
-      setAnimation("create-room-btn-enter");
-    } else {
-      setAnimation("create-room-btn-exit");
-      timer.current = setTimeout(() => {
-        setVisible(false);
-        setAnimation("");
-      }, CREATE_BUTTON_EXIT_MS);
-    }
-  }, [show]);
-
-  useEffect(() => () => clearTimeout(timer.current), []);
-  return { visible, animation };
+  return (
+    <div className="fold-slot room-slot" data-state={state}>
+      <div className="fold-slot-clip">
+        <div
+          className="room voice-room-group"
+          data-connected={connected || undefined}
+          data-locked={room.isLocked || undefined}
+          data-drop-target={props.dropTarget || undefined}
+          onClick={() => { if (!exiting && !renaming) props.onJoin(); }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!exiting) props.onMenu(e);
+          }}
+          onDragOver={(e) => {
+            if (!e.dataTransfer.types.includes(MEMBER_DRAG_TYPE)) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "copy";
+            props.onDropTarget(true);
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) props.onDropTarget(false);
+          }}
+          onDrop={props.onDropMember}
+        >
+          <div className="room-row" data-active={viewing || undefined}>
+            {renaming ? (
+              <div className="room-row-main">
+                <RoomIcon className="room-row-icon" aria-hidden="true" />
+                <RoomRenameInput channel={room} serverId={props.serverId} onDone={props.onRenameDone} />
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="room-row-main"
+                aria-label={`${action}, ${count} ${count === 1 ? "person" : "people"}${room.isLocked ? ", locked" : ""}`}
+                aria-current={viewing ? "page" : undefined}
+              >
+                <RoomIcon className="room-row-icon" aria-hidden="true" />
+                <span className="room-row-name">{room.name}</span>
+              </button>
+            )}
+            {collapsed && count > 0 && <CollapsedAvatars participants={participants} members={props.members} />}
+            <span className="room-row-count tabular-nums" aria-hidden="true">{count}</span>
+            {canManage && !renaming && (
+              <IconButton
+                size="sm"
+                label={room.isLocked ? "Unlock room" : "Lock room"}
+                icon={room.isLocked ? <LockOpen /> : <Lock />}
+                className="room-row-action"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleRoomLock(room.id, props.serverId);
+                }}
+              />
+            )}
+          </div>
+          {!collapsed && count > 0 && (
+            <div className="room-people">
+              <AnimatedUserRows
+                participants={participants}
+                members={props.members}
+                roomId={room.id}
+                voiceParticipants={props.voiceParticipants}
+                screenSharerIds={props.screenSharerIds}
+                onUserContextMenu={props.onUserContextMenu}
+              />
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 }
 
-export function JoinVoiceSection({ serverId, isOwnerOrAdmin, renamingRoomId, onRenameDone, onOverlay }: {
+/**
+ * The Rooms section: every room someone is in (and the one you're in), with the people in each,
+ * who is talking, and their mute and deafen state. Click a room to join it; locked rooms are
+ * knocked on. Rooms and people fold in and out as they come and go.
+ */
+export function JoinVoiceSection({ serverId, isOwnerOrAdmin, renamingRoomId, collapsedRooms, onRenameDone, onOverlay }: {
   serverId: string;
   isOwnerOrAdmin: boolean;
   renamingRoomId: string | null;
+  collapsedRooms: Set<string>;
   onRenameDone: () => void;
   onOverlay: (overlay: SidebarOverlay) => void;
 }) {
   const selfId = useAuthStore((s) => s.user?.id);
-  const { channels, members, selectChannel } = useChatStore(useShallow((s) => ({
-    channels: s.channels, members: s.members, selectChannel: s.selectChannel,
+  const { channels, members, activeChannelId, selectChannel } = useChatStore(useShallow((s) => ({
+    channels: s.channels, members: s.members, activeChannelId: s.activeChannelId, selectChannel: s.selectChannel,
   })));
-  const { channelParticipants, connectedChannelId, connecting, screenSharers, voiceParticipants } = useVoiceStore(useShallow((s) => ({
-    channelParticipants: s.channelParticipants, connectedChannelId: s.connectedChannelId, connecting: s.connecting,
+  const { channelParticipants, connectedChannelId, screenSharers, voiceParticipants } = useVoiceStore(useShallow((s) => ({
+    channelParticipants: s.channelParticipants, connectedChannelId: s.connectedChannelId,
     screenSharers: s.screenSharers, voiceParticipants: s.participants,
   })));
-  const [collapsedRooms, toggleRoomCollapsed] = useToggleSet(loadCollapsedRooms, saveCollapsedRooms);
   const [dropTargetRoomId, setDropTargetRoomId] = useState<string | null>(null);
 
-  const inVoice = !!connectedChannelId || connecting;
-  const occupied = useMemo(() => channels
+  const rooms = useMemo(() => channels
     .filter((c) => c.type === "voice")
     .map((channel) => ({ key: channel.id, channel, participants: channelParticipants[channel.id] ?? [] }))
     .filter((r) => r.participants.length > 0 || r.channel.id === connectedChannelId), [channels, channelParticipants, connectedChannelId]);
   const screenSharerIds = useMemo(() => new Set(screenSharers.map((s) => s.participantId)), [screenSharers]);
-  const createButton = useCreateButtonAnimation(occupied.length === 0 || occupied.some((r) => r.participants.length >= 2));
 
   const onUserContextMenu = useCallback((e: React.MouseEvent, userId: string, username: string, roomId: string) => {
     onOverlay({ kind: "userMenu", x: e.clientX, y: e.clientY, userId, username, roomId });
   }, [onOverlay]);
 
+  const mustKnock = (room: Channel) => room.isLocked && room.creatorId !== selfId && !isOwnerOrAdmin;
+
   function join(room: Channel) {
-    // Locked rooms are knocked on, unless we made the room or moderate the server.
-    if (room.isLocked && room.creatorId !== selfId && !isOwnerOrAdmin) {
+    if (room.id === connectedChannelId) {
+      selectChannel(room.id);
+      return;
+    }
+    if (mustKnock(room)) {
       gateway.send({ type: "room_knock", channelId: room.id });
       return;
     }
@@ -111,114 +182,44 @@ export function JoinVoiceSection({ serverId, isOwnerOrAdmin, renamingRoomId, onR
     }
   }
 
-  async function createRoom() {
-    const participants = useVoiceStore.getState().channelParticipants;
-    const takenNames = new Set(channels
-      .filter((c) => c.isRoom && ((participants[c.id]?.length ?? 0) > 0 || c.id === connectedChannelId))
-      .map((c) => c.name));
-    let n = 1;
-    while (takenNames.has(`Room ${n}`)) n++;
-    try {
-      const room = await api.createRoom(serverId, `Room ${n}`);
-      // Show it now rather than waiting for the room_created event.
-      useChatStore.setState((s) => (s.channels.some((c) => c.id === room.id) ? s : { channels: [...s.channels, room] }));
-      selectChannel(room.id);
-      useVoiceStore.getState().joinVoiceChannel(room.id);
-    } catch (err) {
-      dbg("ui", "Failed to create room:", err);
-    }
-  }
-
   return (
-    <div className="join-voice-section">
-      <div className="voice-room-users-list">
+    <section className="sidebar-section" aria-label="Rooms">
+      <SectionHeader
+        title="Rooms"
+        action={<IconButton size="sm" label="Create room" icon={<Plus />} onClick={() => createRoom(serverId)} />}
+      />
+      {rooms.length === 0 && <p className="sidebar-empty">Nobody is in a room.</p>}
+      <div className="room-list">
         <AnimatedList
-          items={occupied}
-          duration={ROOM_ANIMATION_MS}
-          renderItem={({ channel: room, participants }, state) => {
-            const isExiting = state === "exiting";
-            const isCurrent = connectedChannelId === room.id;
-            // An exiting room keeps its detailed view so it doesn't collapse mid-animation.
-            const showDetailed = !collapsedRooms.has(room.id) && (isExiting || inVoice);
-            const groupClass = [
-              "voice-room-group",
-              isCurrent && "voice-room-current",
-              dropTargetRoomId === room.id && "voice-room-drop-target",
-              room.isLocked && "voice-room-locked",
-            ].filter(Boolean).join(" ");
-            return (
-              <RoomWrapper
-                key={room.id}
-                className={`voice-room-group-wrapper ${isExiting ? "voice-room-exit" : state === "entering" ? "voice-room-enter" : ""}`}
-                isExiting={isExiting}
-              >
-                <div
-                  className={groupClass}
-                  onClick={() => { if (!isExiting) join(room); }}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    if (!isExiting) onOverlay({ kind: "roomMenu", x: e.clientX, y: e.clientY, room });
-                  }}
-                  onDragOver={(e) => {
-                    if (!e.dataTransfer.types.includes(MEMBER_DRAG_TYPE)) return;
-                    e.preventDefault();
-                    setDropTargetRoomId(room.id);
-                  }}
-                  onDragLeave={() => setDropTargetRoomId(null)}
-                  onDrop={(e) => inviteDroppedMember(e, room)}
-                >
-                  <div className="voice-room-group-inner">
-                    <div className="voice-room-group-header">
-                      <button
-                        className="voice-room-collapse-toggle"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleRoomCollapsed(room.id);
-                        }}
-                      >
-                        <ChevronRight size={10} className={`voice-room-chevron ${collapsedRooms.has(room.id) ? "" : "voice-room-chevron-open"}`} />
-                      </button>
-                      <div className={`voice-room-group-label ${!isCurrent ? "voice-room-group-label-joinable" : ""}`}>
-                        {renamingRoomId === room.id ? (
-                          <RoomRenameInput channel={room} serverId={serverId} onDone={onRenameDone} />
-                        ) : (
-                          <span className="voice-room-group-name">{room.name}</span>
-                        )}
-                        <span className="voice-room-group-count">{participants.length}</span>
-                        {(room.creatorId === selfId || isOwnerOrAdmin) && <LockToggleButton channel={room} serverId={serverId} />}
-                      </div>
-                    </div>
-                    {showDetailed ? (
-                      <div className="voice-room-detailed">
-                        <AnimatedUserRows
-                          participants={participants}
-                          members={members}
-                          roomId={room.id}
-                          voiceParticipants={isCurrent ? voiceParticipants : null}
-                          screenSharerIds={screenSharerIds}
-                          onUserContextMenu={isOwnerOrAdmin ? onUserContextMenu : undefined}
-                        />
-                      </div>
-                    ) : (
-                      <CollapsedAvatars participants={participants} members={members} />
-                    )}
-                  </div>
-                </div>
-              </RoomWrapper>
-            );
-          }}
+          items={rooms}
+          duration={ROW_MOTION_MS}
+          renderItem={({ channel: room, participants }, state) => (
+            <RoomItem
+              key={room.id}
+              room={room}
+              participants={participants}
+              state={state}
+              serverId={serverId}
+              members={members}
+              connected={connectedChannelId === room.id}
+              viewing={activeChannelId === room.id}
+              collapsed={collapsedRooms.has(room.id)}
+              canManage={room.creatorId === selfId || isOwnerOrAdmin}
+              mustKnock={mustKnock(room)}
+              renaming={renamingRoomId === room.id}
+              dropTarget={dropTargetRoomId === room.id}
+              voiceParticipants={connectedChannelId === room.id ? voiceParticipants : null}
+              screenSharerIds={screenSharerIds}
+              onJoin={() => join(room)}
+              onRenameDone={onRenameDone}
+              onMenu={(e) => onOverlay({ kind: "roomMenu", x: e.clientX, y: e.clientY, room })}
+              onDropTarget={(on) => setDropTargetRoomId(on ? room.id : null)}
+              onDropMember={(e) => inviteDroppedMember(e, room)}
+              onUserContextMenu={isOwnerOrAdmin ? onUserContextMenu : undefined}
+            />
+          )}
         />
       </div>
-
-      {createButton.visible && (
-        <div className={`create-room-btn-wrapper ${createButton.animation}`}>
-          <button className="create-room-btn" onClick={createRoom}>
-            <Plus size={14} />
-            <span>Create Room</span>
-          </button>
-        </div>
-      )}
-    </div>
+    </section>
   );
 }
