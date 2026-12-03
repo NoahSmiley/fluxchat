@@ -289,12 +289,15 @@ pub struct StreamStats {
 struct Session {
     room: Room,
     identity: String,
-    codec: Codec,
-    mode: StreamMode,
+    request: StreamRequest,
+    synthetic: Option<(u32, u32, u32)>,
     capture_size: (u32, u32),
+    fps: u32,
     preset_bps: u64,
-    video_track: LocalVideoTrack,
-    audio_track: Option<LocalAudioTrack>,
+    caps: Vec<StreamCaps>,
+    codec: Mutex<Codec>,
+    video: Mutex<Option<(LocalVideoTrack, NativeVideoSource)>>,
+    audio: Option<(NativeAudioSource, LocalAudioTrack)>,
     pipeline: Mutex<Option<Pipeline>>,
     counters: Arc<Counters>,
     secure: Arc<AtomicBool>,
@@ -303,6 +306,12 @@ struct Session {
     tasks: Mutex<Vec<JoinHandle<()>>>,
     encryption: Mutex<HashMap<String, EncryptionState>>,
     negotiated: Mutex<String>,
+}
+
+impl Session {
+    fn video_track(&self) -> Option<LocalVideoTrack> {
+        self.video.lock().as_ref().map(|(t, _)| t.clone())
+    }
 }
 
 struct Inner {
@@ -403,6 +412,28 @@ impl StreamClient {
     #[cfg(feature = "harness")]
     pub fn measure_without_encryption(&self, on: bool) {
         self.inner.unencrypted.store(on, Ordering::Relaxed);
+    }
+
+    /// Moves a running stream to `codec` (docs/STREAMING.md, "Codec choice": when a viewer who
+    /// can't decode the current codec joins, or the last one who couldn't leaves). The first
+    /// frame in the new codec is a keyframe; the capture restarts with it. Returns the codec
+    /// now streamed.
+    pub async fn set_codec(&self, codec: StreamCodec) -> Result<StreamCodec, VoiceError> {
+        let inner = self.inner.clone();
+        self.run(async move {
+            let _op = inner.op.lock().await;
+            let Some(s) = inner.session() else {
+                return Err(VoiceError::Stream("not streaming".into()));
+            };
+            inner.switch_codec(&s, codec.into()).await?;
+            let now = *s.codec.lock();
+            Ok(match now {
+                Codec::Av1 => StreamCodec::Av1,
+                Codec::Hevc => StreamCodec::Hevc,
+                Codec::H264 => StreamCodec::H264,
+            })
+        })
+        .await
     }
 
     pub fn is_streaming(&self) -> bool {
@@ -756,44 +787,22 @@ impl Inner {
         let identity = local.identity().0;
 
         // Video: the first codec the server takes.
-        let video = NativeVideoSource::new_encoded(VideoResolution {
-            width: size.0,
-            height: size.1,
-        });
         let mut published = None;
         let mut last_error = String::new();
-        // The estimator starts near the stream's bitrate rather than at 300 kbps (the
-        // server's answer does not carry the SDK's start bitrate for every codec). Set for
-        // this publication only: the encode thread clears it once WebRTC's first target
-        // arrives (the answer has been applied by then).
-        webrtc_sys::flux::set_video_start_bitrate((bps * 9 / 10 / 1000) as u32);
         while !codecs.is_empty() {
             let codec = codecs.remove(0);
-            let track = LocalVideoTrack::create_video_track(
-                "screen",
-                RtcVideoSource::Native(video.clone()),
-            );
-            match local
-                .publish_track(
-                    LocalTrack::Video(track.clone()),
-                    video_options(codec, bps, fps),
-                )
-                .await
-            {
-                Ok(p) => {
-                    let mime = p.mime_type();
-                    log::info!("stream: published {} as {mime:?}", codec_name(codec));
-                    published = Some((codec, track, mime));
+            match publish_video(&local, codec, size, bps, fps).await {
+                Ok(v) => {
+                    published = Some((codec, v));
                     break;
                 }
                 Err(e) => {
                     log::warn!("stream: the server did not take {}: {e}", codec_name(codec));
-                    last_error = e.to_string();
+                    last_error = e;
                 }
             }
         }
-        let Some((codec, video_track, mime)) = published else {
-            webrtc_sys::flux::set_video_start_bitrate(0);
+        let Some((codec, (video_track, video, mime))) = published else {
             let _ = room.close().await;
             return Err(VoiceError::LiveKit(format!(
                 "no codec was accepted for the stream: {last_error}"
@@ -840,20 +849,21 @@ impl Inner {
             None
         };
 
-        let secure = Arc::new(AtomicBool::new(false));
-        let counters = Arc::new(Counters::default());
         let session = Arc::new(Session {
             room,
             identity: identity.clone(),
-            codec,
-            mode: req.mode,
+            request: req.clone(),
+            synthetic,
             capture_size: size,
+            fps,
             preset_bps: bps,
-            video_track,
-            audio_track: audio.as_ref().map(|(_, t)| t.clone()),
+            caps,
+            codec: Mutex::new(codec),
+            video: Mutex::new(Some((video_track, video))),
+            audio,
             pipeline: Mutex::new(None),
-            counters: counters.clone(),
-            secure: secure.clone(),
+            counters: Arc::new(Counters::default()),
+            secure: Arc::new(AtomicBool::new(false)),
             state: Mutex::new(StreamState::Starting),
             closing: AtomicBool::new(false),
             tasks: Mutex::new(Vec::new()),
@@ -866,68 +876,13 @@ impl Inner {
                 "the server did not take an encrypted stream".into(),
             ));
         }
-
-        // Capture, then the encode pipeline on its frames.
-        let slot = SlotHandle::new();
-        let audio_sink = audio.as_ref().map(|(source, _)| {
-            pipeline::audio_sink(source.clone(), secure.clone(), counters.clone())
-        });
-        let target_id = req.target_id.clone();
-        let frames = pipeline::frame_sink(&slot);
-        let capturer = tokio::task::spawn_blocking(move || match synthetic {
-            #[cfg(target_os = "macos")]
-            Some((w, h, f)) => flux_stream::synthetic::start(w, h, f, frames, audio_sink),
-            #[cfg(not(target_os = "macos"))]
-            Some(_) => Err(flux_stream::StreamError::Platform(
-                "the synthetic source runs on macOS".into(),
-            )),
-            None => start_platform_capture(
-                &CaptureConfig {
-                    target_id,
-                    max_size: Some(size),
-                    fps: Some(fps),
-                    cursor: req.cursor,
-                    audio: req.audio,
-                },
-                frames,
-                audio_sink,
-            ),
-        })
-        .await
-        .map_err(|e| VoiceError::Stream(e.to_string()))?;
-        let capturer = match capturer {
-            Ok(c) => c,
+        let (width, height) = match self.start_media(&session).await {
+            Ok(size) => size,
             Err(e) => {
                 let _ = session.room.close().await;
-                return Err(stream_error(e));
+                return Err(e);
             }
         };
-        let sizes = rungs(size.0, size.1);
-        let start_rung = caps
-            .iter()
-            .find(|k| k.codec == codec_name(codec))
-            .map(|k| {
-                let ns = 1e9 / (k.max_fps.max(1) as f64 * k.max_width as f64 * k.max_height as f64);
-                ladder::start_rung(&sizes, fps, ns)
-            })
-            .unwrap_or(0);
-        let pipeline = Pipeline::start(
-            PipelineConfig {
-                codec,
-                mode: req.mode.into(),
-                size,
-                fps,
-                cap_bps: bps,
-                start_rung,
-            },
-            video,
-            capturer,
-            &slot,
-            secure,
-            counters,
-        )
-        .map_err(VoiceError::Stream)?;
-        *session.pipeline.lock() = Some(pipeline);
         *self.session.lock() = Some(session.clone());
         apply_send_index(&session.room, self.keys.lock().send_index());
 
@@ -937,9 +892,14 @@ impl Inner {
         let stats_task = self
             .rt
             .spawn(run_stats(Arc::downgrade(self), session.clone()));
-        session.tasks.lock().extend([events_task, stats_task]);
+        let codec_task = self
+            .rt
+            .spawn(check_codec(Arc::downgrade(self), session.clone()));
+        session
+            .tasks
+            .lock()
+            .extend([events_task, stats_task, codec_task]);
         self.set_state(&session, StreamState::Live, None);
-        let (width, height) = sizes[start_rung.min(sizes.len() - 1)];
         log::info!(
             "stream: {} {}x{} (capture {}x{}) at {fps} fps, {} kbps, {:?}",
             codec_name(codec),
@@ -957,8 +917,125 @@ impl Inner {
             height,
             fps,
             bitrate_kbps: bps / 1000,
-            audio: session.audio_track.is_some(),
+            audio: session.audio.is_some(),
         })
+    }
+
+    /// Starts capture and the encode pipeline for the session's current video publication.
+    /// Returns the size the encoder starts at.
+    async fn start_media(self: &Arc<Self>, s: &Arc<Session>) -> Result<(u32, u32), VoiceError> {
+        let codec = *s.codec.lock();
+        let video = s
+            .video
+            .lock()
+            .as_ref()
+            .map(|(_, v)| v.clone())
+            .ok_or_else(|| VoiceError::Stream("no video publication".into()))?;
+        let (size, fps, req) = (s.capture_size, s.fps, s.request.clone());
+        let slot = SlotHandle::new();
+        let audio_sink = s.audio.as_ref().map(|(source, _)| {
+            pipeline::audio_sink(source.clone(), s.secure.clone(), s.counters.clone())
+        });
+        let frames = pipeline::frame_sink(&slot);
+        let synthetic = s.synthetic;
+        let capturer = tokio::task::spawn_blocking(move || match synthetic {
+            #[cfg(target_os = "macos")]
+            Some((w, h, f)) => flux_stream::synthetic::start(w, h, f, frames, audio_sink),
+            #[cfg(not(target_os = "macos"))]
+            Some(_) => Err(flux_stream::StreamError::Platform(
+                "the synthetic source runs on macOS".into(),
+            )),
+            None => start_platform_capture(
+                &CaptureConfig {
+                    target_id: req.target_id,
+                    max_size: Some(size),
+                    fps: Some(fps),
+                    cursor: req.cursor,
+                    audio: req.audio,
+                },
+                frames,
+                audio_sink,
+            ),
+        })
+        .await
+        .map_err(|e| VoiceError::Stream(e.to_string()))?
+        .map_err(stream_error)?;
+        let sizes = rungs(size.0, size.1);
+        let start_rung = s
+            .caps
+            .iter()
+            .find(|k| k.codec == codec_name(codec))
+            .map(|k| {
+                let ns = 1e9 / (k.max_fps.max(1) as f64 * k.max_width as f64 * k.max_height as f64);
+                ladder::start_rung(&sizes, fps, ns)
+            })
+            .unwrap_or(0);
+        let pipeline = Pipeline::start(
+            PipelineConfig {
+                codec,
+                mode: s.request.mode.into(),
+                size,
+                fps,
+                cap_bps: s.preset_bps,
+                start_rung,
+            },
+            video,
+            capturer,
+            &slot,
+            s.secure.clone(),
+            s.counters.clone(),
+        )
+        .map_err(VoiceError::Stream)?;
+        *s.pipeline.lock() = Some(pipeline);
+        Ok(sizes[start_rung.min(sizes.len() - 1)])
+    }
+
+    /// Moves the stream to another codec: a new video publication and encoder session (the
+    /// first frame in the new codec is a keyframe). The capture restarts with it.
+    async fn switch_codec(
+        self: &Arc<Self>,
+        s: &Arc<Session>,
+        codec: Codec,
+    ) -> Result<(), VoiceError> {
+        if *s.codec.lock() == codec || s.closing.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        if !s.caps.iter().any(|k| k.codec == codec_name(codec)) {
+            return Err(VoiceError::Stream(format!(
+                "this computer cannot encode {} in hardware",
+                codec_name(codec)
+            )));
+        }
+        log::info!("stream: switching to {}", codec_name(codec));
+        self.set_state(s, StreamState::Starting, None);
+        let pipeline = s.pipeline.lock().take();
+        if let Some(mut p) = pipeline {
+            let _ = tokio::task::spawn_blocking(move || p.stop()).await;
+        }
+        let local = s.room.local_participant();
+        let old = s.video.lock().take();
+        if let Some((track, _)) = old {
+            let sid = local
+                .track_publications()
+                .into_iter()
+                .find(|(_, p)| p.track().is_some_and(|t| t.sid() == track.sid()))
+                .map(|(sid, _)| sid);
+            if let Some(sid) = sid {
+                let _ = local.unpublish_track(&sid).await;
+            }
+        }
+        let (track, video, mime) =
+            publish_video(&local, codec, s.capture_size, s.preset_bps, s.fps)
+                .await
+                .map_err(VoiceError::LiveKit)?;
+        *s.codec.lock() = codec;
+        *s.video.lock() = Some((track, video));
+        *s.negotiated.lock() = mime;
+        self.secure(s);
+        self.start_media(s).await?;
+        apply_send_index(&s.room, self.keys.lock().send_index());
+        self.set_state(s, StreamState::Live, None);
+        Ok(())
     }
 
     async fn stop(self: &Arc<Self>, error: Option<String>) {
@@ -982,6 +1059,118 @@ impl Inner {
             t.abort();
         }
         self.set_state(s, StreamState::Stopped, error);
+    }
+}
+
+/// Publishes the stream's video track in `codec` from a fresh pre-encoded source. The
+/// estimator starts near the stream's bitrate rather than at 300 kbps (the server's answer does
+/// not carry the SDK's start bitrate for every codec); the start is set for this publication
+/// only: the encode thread clears it once WebRTC's first target arrives.
+async fn publish_video(
+    local: &LocalParticipant,
+    codec: Codec,
+    size: (u32, u32),
+    bps: u64,
+    fps: u32,
+) -> Result<(LocalVideoTrack, NativeVideoSource, String), String> {
+    let video = NativeVideoSource::new_encoded(VideoResolution {
+        width: size.0,
+        height: size.1,
+    });
+    let track =
+        LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(video.clone()));
+    webrtc_sys::flux::set_video_start_bitrate((bps * 9 / 10 / 1000) as u32);
+    match local
+        .publish_track(
+            LocalTrack::Video(track.clone()),
+            video_options(codec, bps, fps),
+        )
+        .await
+    {
+        Ok(p) => {
+            let mime = p.mime_type();
+            log::info!("stream: published {} ({mime:?})", codec_name(codec));
+            Ok((track, video, mime))
+        }
+        Err(e) => {
+            webrtc_sys::flux::set_video_start_bitrate(0);
+            Err(e.to_string())
+        }
+    }
+}
+
+fn codec_from_mime(mime: &str) -> Option<Codec> {
+    match mime.to_ascii_lowercase().as_str() {
+        "video/h264" => Some(Codec::H264),
+        "video/h265" | "video/hevc" => Some(Codec::Hevc),
+        "video/av1" => Some(Codec::Av1),
+        _ => None,
+    }
+}
+
+/// A server that doesn't take the codec asked for may still accept the publication and
+/// negotiate another (one without HEVC answers H.264): the pass-through then drops every frame.
+/// The negotiated codec shows in the sender's stats within moments; on a mismatch the stream
+/// moves to the codec the server chose (or H.264).
+async fn check_codec(inner: std::sync::Weak<Inner>, s: Arc<Session>) {
+    use livekit::webrtc::stats::RtcStats;
+    for _ in 0..40 {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        if s.closing.load(Ordering::Relaxed) {
+            return;
+        }
+        let Some(track) = s.video_track() else {
+            return;
+        };
+        let Ok(stats) = track.get_stats().await else {
+            continue;
+        };
+        let mut codecs = HashMap::new();
+        let mut codec_id = None;
+        for st in &stats {
+            match st {
+                RtcStats::Codec(k) => {
+                    codecs.insert(k.rtc.id.clone(), k.codec.mime_type.clone());
+                }
+                RtcStats::OutboundRtp(o) if o.stream.kind == "video" => {
+                    codec_id = Some(o.stream.codec_id.clone());
+                }
+                _ => {}
+            }
+        }
+        let Some(mime) = codec_id.and_then(|id| codecs.get(&id).cloned()) else {
+            continue;
+        };
+        let ours = *s.codec.lock();
+        let negotiated = codec_from_mime(&mime);
+        if negotiated == Some(ours) {
+            return;
+        }
+        let Some(inner) = inner.upgrade() else {
+            return;
+        };
+        let to = negotiated
+            .filter(|c| s.caps.iter().any(|k| k.codec == codec_name(*c)))
+            .unwrap_or(Codec::H264);
+        log::warn!(
+            "stream: the server negotiated {mime} for a {} stream; moving to {}",
+            codec_name(ours),
+            codec_name(to)
+        );
+        let _op = inner.op.lock().await;
+        if let Err(e) = inner.switch_codec(&s, to).await {
+            log::error!("stream: could not move to {}: {e}", codec_name(to));
+            return;
+        }
+        inner.emit(VoiceEvent::StreamState {
+            state: StreamState::Live,
+            error: Some(format!(
+                "Streaming in {} (the server did not take {})",
+                codec_name(to),
+                codec_name(ours)
+            )),
+        });
+        return;
     }
 }
 
@@ -1093,9 +1282,9 @@ async fn snapshot(s: &Session, prev: Option<&mut Prev>) -> StreamStats {
     let get = |a: &std::sync::atomic::AtomicU64| a.load(Ordering::Relaxed);
     let mut out = StreamStats {
         state: *s.state.lock(),
-        codec: codec_name(s.codec).into(),
+        codec: codec_name(*s.codec.lock()).into(),
         negotiated_codec: s.negotiated.lock().clone(),
-        mode: format!("{:?}", s.mode).to_lowercase(),
+        mode: format!("{:?}", s.request.mode).to_lowercase(),
         capture_width: s.capture_size.0,
         capture_height: s.capture_size.1,
         width: c.width.load(Ordering::Relaxed),
@@ -1140,7 +1329,12 @@ async fn snapshot(s: &Session, prev: Option<&mut Prev>) -> StreamStats {
             bytes: get(&c.bytes),
         };
     }
-    if let Ok(stats) = s.video_track.get_stats().await {
+    let track = s.video_track();
+    let stats = match &track {
+        Some(t) => t.get_stats().await.ok(),
+        None => None,
+    };
+    if let Some(stats) = stats {
         let mut codecs = HashMap::new();
         let mut codec_id = None;
         for st in &stats {

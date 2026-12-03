@@ -10,8 +10,8 @@ use flux_voice::client::ReceiveStats;
 use flux_voice::models::ModelEntry;
 use flux_voice::{
     ClientConfig, CpalBackend, DeviceList, EncryptionState, JoinInfo, JoinRequest, PlayoutConfig,
-    SettingsPatch, StreamCaps, StreamClient, StreamInfo, StreamRequest, StreamStats, StreamTarget,
-    VoiceClient, VoiceEvent, VoiceSettings, VoiceStats,
+    SettingsPatch, StreamCaps, StreamClient, StreamCodec, StreamInfo, StreamRequest, StreamStats,
+    StreamTarget, VoiceClient, VoiceEvent, VoiceSettings, VoiceStats,
 };
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -257,4 +257,14 @@ pub fn stream_set_send_key_index(stream: State<'_, Stream>, index: u32) -> Resul
 #[tauri::command]
 pub async fn stream_stats(stream: State<'_, Stream>) -> Result<StreamStats, String> {
     Ok(stream.0.stats().await)
+}
+
+/// Moves the running stream to another codec (a viewer who can't decode the current one
+/// joined, or the last one left); resolves to the codec now streamed.
+#[tauri::command]
+pub async fn stream_set_codec(
+    stream: State<'_, Stream>,
+    codec: StreamCodec,
+) -> Result<StreamCodec, String> {
+    stream.0.set_codec(codec).await.map_err(|e| e.to_string())
 }

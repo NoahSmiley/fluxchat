@@ -305,6 +305,12 @@ export const nativeStream = {
     invoke<void>("stream_set_key", { identity, index, key: Array.from(key) }),
   /** The stream's sender switches to the key at `index` (on `e2ee_execute`). */
   setSendKeyIndex: (index: number) => invoke<void>("stream_set_send_key_index", { index }),
+  /**
+   * Moves the running stream to `codec` (docs/STREAMING.md, "Codec choice": a viewer who can't
+   * decode the current codec joined, or the last one who couldn't left). The first frame in the
+   * new codec is a keyframe. Resolves to the codec now streamed.
+   */
+  setCodec: (codec: NativeStreamCodec) => invoke<NativeStreamCodec>("stream_set_codec", { codec }),
   stats: () => invoke<NativeStreamStats>("stream_stats"),
   /** Subscribes to the stream's notifications alone; resolves to the unsubscribe function. */
   onEvent: (handler: (event: NativeStreamEvent) => void): Promise<() => void> =>
