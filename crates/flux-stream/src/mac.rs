@@ -256,6 +256,51 @@ pub fn bench_encoder(
 mod tests {
     use super::*;
 
+    /// A session smaller than the captured frames scales them (on the GPU) itself: the
+    /// resolution ladder relies on it.
+    #[test]
+    fn the_encoder_scales_larger_frames_to_its_size() {
+        use std::sync::{Arc, Mutex};
+        let pool = Pool::nv12(2560, 1440, 2).unwrap();
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let g2 = got.clone();
+        let config = EncoderConfig {
+            codec: Codec::H264,
+            width: 1280,
+            height: 720,
+            fps: 60,
+            bitrate_bps: 4_000_000,
+            mode: ContentMode::Motion,
+            keyframe_interval: Duration::from_secs(60),
+        };
+        let mut enc = create_encoder(
+            &config,
+            Box::new(move |f| g2.lock().unwrap().push((f.width, f.height, f.keyframe))),
+        )
+        .unwrap();
+        for i in 0..3 {
+            let s = pool.get().unwrap();
+            enc.encode(
+                &crate::Frame {
+                    width: 2560,
+                    height: 1440,
+                    timestamp_us: i * 16_667,
+                    repeated: false,
+                    surface: s,
+                },
+                i == 2,
+            )
+            .unwrap();
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        drop(enc);
+        let got = got.lock().unwrap();
+        assert_eq!(
+            *got,
+            vec![(1280, 720, true), (1280, 720, false), (1280, 720, true)]
+        );
+    }
+
     /// Encode speed per size and codec (`cargo test -p flux-stream bench -- --ignored --nocapture`).
     #[test]
     #[ignore]

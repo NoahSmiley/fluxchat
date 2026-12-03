@@ -378,18 +378,11 @@ impl Encoder for VtEncoder {
         self.config.bitrate_bps = bitrate_bps;
         let s = self.session;
         let avg = cf::number_i64(bitrate_bps.min(i64::MAX as u64) as i64);
-        // At most 1.5x the average over any second and 3x over any 100 ms: room for a
-        // keyframe, no long bursts for the pacer to queue.
+        // At most 1.5x the average over any second: room for a keyframe, no long overshoot.
+        // (A shorter window makes the low-latency encoder drop the frames after a keyframe.)
         let bytes = cf::number_i64((bitrate_bps as f64 * 1.5 / 8.0) as i64);
         let one = cf::number_f64(1.0);
-        let short_bytes = cf::number_i64((bitrate_bps as f64 * 0.3 / 8.0) as i64);
-        let short = cf::number_f64(0.1);
-        let limits = cf::array(&[
-            bytes.as_ptr(),
-            one.as_ptr(),
-            short_bytes.as_ptr(),
-            short.as_ptr(),
-        ]);
+        let limits = cf::array(&[bytes.as_ptr(), one.as_ptr()]);
         // SAFETY: a live session and CF objects owned for the call.
         unsafe {
             status(

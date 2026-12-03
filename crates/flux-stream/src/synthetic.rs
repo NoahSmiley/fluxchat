@@ -283,16 +283,21 @@ impl Renderer {
         let (noise_w, noise_h) = (w / 3 * 2 + 64, h / 3 * 2 + 64);
         let mut noise = vec![0u8; noise_w * noise_h];
         let mut nrng = Lcg(0xabcdef);
-        // Smooth-ish noise: random blobs blurred by a running average.
-        for v in noise.iter_mut() {
-            *v = 16 + nrng.below(220) as u8;
-        }
+        // Video-like: smooth blobs (random values on a 24 px grid, interpolated) with a little
+        // grain on top, so the box costs what natural video costs to encode.
+        let grid = 24usize;
+        let (gw, gh) = (noise_w / grid + 2, noise_h / grid + 2);
+        let g: Vec<i32> = (0..gw * gh).map(|_| 30 + nrng.below(190) as i32).collect();
         for r in 0..noise_h {
-            let row = &mut noise[r * noise_w..(r + 1) * noise_w];
-            let mut acc = row[0] as u32 * 4;
-            for v in row.iter_mut() {
-                acc = acc - acc / 4 + *v as u32;
-                *v = (acc / 4).min(235) as u8;
+            let (gy, fy) = (r / grid, (r % grid) as i32);
+            for c in 0..noise_w {
+                let (gx, fx) = (c / grid, (c % grid) as i32);
+                let at = |x: usize, y: usize| g[y * gw + x];
+                let top = at(gx, gy) * (grid as i32 - fx) + at(gx + 1, gy) * fx;
+                let bottom = at(gx, gy + 1) * (grid as i32 - fx) + at(gx + 1, gy + 1) * fx;
+                let v = (top * (grid as i32 - fy) + bottom * fy) / (grid * grid) as i32;
+                let grain = nrng.below(9) as i32 - 4;
+                noise[r * noise_w + c] = (v + grain).clamp(16, 235) as u8;
             }
         }
         Renderer {
