@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
-import { Heart, Volume2, VolumeX, Music } from "lucide-react";
+import { AudioLines, Headphones, Star, Volume2, VolumeX } from "lucide-react";
 import * as api from "@/lib/api/index.js";
 import { gateway } from "@/lib/ws.js";
 import type { SoundboardSound } from "@/types/shared.js";
@@ -8,6 +8,7 @@ import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { renderEmoji } from "@/lib/emoji.js";
 import { getSoundboardVolume, playSoundboardClip, setSoundboardVolume, soundboardAudioUrl } from "@/lib/soundboard.js";
+import { IconButton, Slider, Spinner } from "@/components/ui/index.js";
 
 interface SoundGroups {
   favorites: SoundboardSound[];
@@ -33,6 +34,7 @@ function groupSounds(sounds: SoundboardSound[], myUsername: string | undefined):
   };
 }
 
+/** The sounds in a room: a press plays one for everyone; preview and favorite on hover. */
 export function SoundboardPanel({ serverId, channelId }: { serverId: string; channelId: string }) {
   const customEmojis = useChatStore((s) => s.customEmojis);
   const myUsername = useAuthStore((s) => s.user?.username);
@@ -57,32 +59,27 @@ export function SoundboardPanel({ serverId, channelId }: { serverId: string; cha
     setSounds((prev) => prev.map((s) => (s.id === soundId ? { ...s, favorited } : s)));
   }
 
-  function handleToggleFavorite(e: React.MouseEvent, sound: SoundboardSound) {
-    e.stopPropagation();
+  function toggleFavorite(sound: SoundboardSound) {
     const favorited = !sound.favorited;
     setFavorited(sound.id, favorited);
     const request = favorited ? api.favoriteSoundboardSound : api.unfavoriteSoundboardSound;
     request(serverId, sound.id).catch(() => setFavorited(sound.id, !favorited));
   }
 
-  function handlePreview(e: React.MouseEvent, sound: SoundboardSound) {
-    e.stopPropagation();
-    playSoundboardClip(soundboardAudioUrl(sound), sound.volume * masterVolume);
-  }
-
   if (loading) {
-    return <div className="soundboard-panel"><p className="soundboard-empty">Loading…</p></div>;
+    return (
+      <div className="soundboard-panel">
+        <div className="call-empty" role="status"><Spinner size={20} /></div>
+      </div>
+    );
   }
 
   if (sounds.length === 0) {
     return (
       <div className="soundboard-panel">
-        <div className="streams-empty">
-          <div className="streams-empty-icon">
-            <Music size={48} />
-          </div>
-          <h3>No Sounds Yet</h3>
-          <p>Admins can add sounds in Server Settings → Soundboard.</p>
+        <div className="call-empty">
+          <h2 className="call-empty-title">No sounds yet</h2>
+          <p className="call-empty-text">Admins add sounds in Server settings, under Soundboard.</p>
         </div>
       </div>
     );
@@ -90,81 +87,79 @@ export function SoundboardPanel({ serverId, channelId }: { serverId: string; cha
 
   function renderSound(sound: SoundboardSound, keyPrefix = "") {
     return (
-      <button
-        key={`${keyPrefix}${sound.id}`}
-        className="soundboard-btn"
-        onClick={() => gateway.send({ type: "play_sound", channelId, soundId: sound.id })}
-        title={sound.name}
-      >
-        <div className="soundboard-btn-spacer" />
-        <div className="soundboard-btn-row">
-          <div className="soundboard-mini-btn" onClick={(e) => handlePreview(e, sound)}>
-            <Volume2 size={15} />
-          </div>
-          <div className="soundboard-btn-icon">
-            {sound.emoji && (
-              <span className="soundboard-btn-emoji" dangerouslySetInnerHTML={{ __html: renderEmoji(sound.emoji, customEmojis, API_BASE) }} />
-            )}
-          </div>
-          <div
-            className={`soundboard-mini-btn${sound.favorited ? " favorited" : ""}`}
-            onClick={(e) => handleToggleFavorite(e, sound)}
-          >
-            <Heart size={15} fill={sound.favorited ? "currentColor" : "none"} />
-          </div>
+      <li key={`${keyPrefix}${sound.id}`} className="soundboard-sound">
+        <button
+          type="button"
+          className="soundboard-btn"
+          onClick={() => gateway.send({ type: "play_sound", channelId, soundId: sound.id })}
+          aria-label={`Play ${sound.name} for everyone`}
+        >
+          <span className="soundboard-btn-icon" aria-hidden="true">
+            {sound.emoji
+              ? <span className="soundboard-btn-emoji" dangerouslySetInnerHTML={{ __html: renderEmoji(sound.emoji, customEmojis, API_BASE) }} />
+              : <AudioLines />}
+          </span>
+          <span className="soundboard-btn-name">{sound.name}</span>
+        </button>
+        <div className="soundboard-sound-actions">
+          <IconButton
+            size="sm"
+            label="Preview for you"
+            icon={<Headphones />}
+            onClick={() => playSoundboardClip(soundboardAudioUrl(sound), sound.volume * masterVolume)}
+          />
+          <IconButton
+            size="sm"
+            className="soundboard-fav"
+            label={sound.favorited ? "Remove from favorites" : "Add to favorites"}
+            icon={<Star fill={sound.favorited ? "currentColor" : "none"} />}
+            pressed={sound.favorited}
+            onClick={() => toggleFavorite(sound)}
+          />
         </div>
-        <span className="soundboard-btn-name">{sound.name}</span>
-      </button>
+      </li>
     );
   }
 
-  const hasTopSection = favorites.length > 0 || ownSounds.length > 0;
+  const groups = [
+    ...(favorites.length > 0 ? [{ key: "favorites", label: "Favorites", sounds: favorites, prefix: "fav-" }] : []),
+    ...(ownSounds.length > 0 && myUsername ? [{ key: "own", label: myUsername, sounds: ownSounds, prefix: "" }] : []),
+    ...otherGroups.map(({ username, sounds: group }) => ({ key: `by-${username}`, label: username, sounds: group, prefix: "" })),
+  ];
 
   return (
     <div className="soundboard-panel">
-      <div className="soundboard-volume-row">
-        <span className="soundboard-volume-title">Soundboard Volume</span>
-        <div className="soundboard-volume-control">
-          {masterVolume === 0 ? <VolumeX size={12} /> : <Volume2 size={12} />}
-          <input
-            type="range"
-            min={0} max={1} step={0.01}
-            value={masterVolume}
-            onChange={(e) => handleMasterVolume(parseFloat(e.target.value))}
-            className="soundboard-volume-slider"
-          />
-          <span className="soundboard-volume-label">{Math.round(masterVolume * 100)}%</span>
-        </div>
-      </div>
-      {hasTopSection && (
-        <div className="soundboard-top-section">
-          {favorites.length > 0 && (
-            <div className="soundboard-group">
-              <span className="soundboard-group-label">Favorites</span>
-              <div className="soundboard-grid">
-                {favorites.map((sound) => renderSound(sound, "fav-"))}
-              </div>
-            </div>
-          )}
-          {ownSounds.length > 0 && (
-            <div className="soundboard-group">
-              <span className="soundboard-group-label">{myUsername}</span>
-              <div className="soundboard-grid">
-                {ownSounds.map((sound) => renderSound(sound))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-      {hasTopSection && otherGroups.length > 0 && <div className="soundboard-divider" />}
-      {otherGroups.map(({ username, sounds: group }) => (
-        <div key={username} className="soundboard-group">
-          <span className="soundboard-group-label">{username}</span>
-          <div className="soundboard-grid">
-            {group.map((sound) => renderSound(sound))}
+      <div className="soundboard-inner">
+        <div className="soundboard-toolbar">
+          <span className="soundboard-hint">Plays for everyone in the room</span>
+          <div className="soundboard-volume">
+            <IconButton
+              size="sm"
+              label={masterVolume === 0 ? "Unmute sounds" : "Mute sounds"}
+              icon={masterVolume === 0 ? <VolumeX /> : <Volume2 />}
+              onClick={() => handleMasterVolume(masterVolume === 0 ? 1 : 0)}
+            />
+            <Slider
+              className="soundboard-volume-slider"
+              aria-label="Soundboard volume"
+              min={0}
+              max={100}
+              value={Math.round(masterVolume * 100)}
+              onChange={(v) => handleMasterVolume(v / 100)}
+              showValue
+              formatValue={(v) => `${v}%`}
+            />
           </div>
         </div>
-      ))}
+        {groups.map((group) => (
+          <section key={group.key} className="soundboard-group" aria-label={group.label}>
+            <h3 className="soundboard-group-label type-2xs">{group.label}</h3>
+            <ul className="soundboard-grid">
+              {group.sounds.map((sound) => renderSound(sound, group.prefix))}
+            </ul>
+          </section>
+        ))}
+      </div>
     </div>
   );
 }

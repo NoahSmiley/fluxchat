@@ -90,18 +90,26 @@ export function WaveformCanvas({
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx) return;
 
-    const W = canvas.width;
-    const H = canvas.height;
+    // Draw at the device's resolution, in the theme's colors.
+    const dpr = window.devicePixelRatio || 1;
+    const W = Math.max(1, Math.round(canvas.clientWidth * dpr));
+    const H = Math.max(1, Math.round(canvas.clientHeight * dpr));
+    if (canvas.width !== W) canvas.width = W;
+    if (canvas.height !== H) canvas.height = H;
+    const style = getComputedStyle(canvas);
+    const wave = style.getPropertyValue("--text-secondary").trim() || "gray";
+    const accent = style.getPropertyValue("--accent").trim() || "cyan";
+
     const data = audioBuffer.getChannelData(0);
-    const samplesPerPx = Math.floor(data.length / W);
-
+    const samplesPerPx = Math.max(1, Math.floor(data.length / W));
     ctx.clearRect(0, 0, W, H);
 
-    // Draw waveform
+    // The waveform: peak per device pixel column.
+    ctx.fillStyle = wave;
+    ctx.globalAlpha = 0.45;
     for (let x = 0; x < W; x++) {
       let max = 0;
       const startIdx = x * samplesPerPx;
@@ -109,21 +117,20 @@ export function WaveformCanvas({
         const v = Math.abs(data[startIdx + s] ?? 0);
         if (v > max) max = v;
       }
-      const barH = Math.max(2, max * H);
-      ctx.fillStyle = "rgba(255,255,255,0.35)";
+      const barH = Math.max(dpr, max * H);
       ctx.fillRect(x, (H - barH) / 2, 1, barH);
     }
 
-    // Draw selection region
+    // The selection, and its two edges.
     const selX1 = Math.round((startSec / duration) * W);
     const selX2 = Math.round((endSec / duration) * W);
-    ctx.fillStyle = "rgba(88, 166, 255, 0.25)";
+    ctx.fillStyle = accent;
+    ctx.globalAlpha = 0.16;
     ctx.fillRect(selX1, 0, selX2 - selX1, H);
-
-    // Draw handles
-    ctx.fillStyle = "#58a6ff";
-    ctx.fillRect(selX1, 0, 3, H);
-    ctx.fillRect(selX2 - 3, 0, 3, H);
+    ctx.globalAlpha = 1;
+    const edge = Math.round(2 * dpr);
+    ctx.fillRect(selX1, 0, edge, H);
+    ctx.fillRect(selX2 - edge, 0, edge, H);
   }, [audioBuffer, startSec, endSec, duration]);
 
   function secFromPointer(e: React.PointerEvent): number {
@@ -162,9 +169,8 @@ export function WaveformCanvas({
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
-      style={{ cursor: "ew-resize" }}
     >
-      <canvas ref={canvasRef} className="trim-waveform-canvas" width={600} height={64} />
+      <canvas ref={canvasRef} className="trim-waveform-canvas" />
     </div>
   );
 }

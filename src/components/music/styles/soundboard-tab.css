@@ -1,56 +1,265 @@
-/* ── Server settings soundboard tab ── */
-.soundboard-tab { display: flex; flex-direction: column; gap: 16px; }
-.soundboard-list-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.soundboard-list { display: flex; flex-direction: column; gap: 4px; }
-
-.soundboard-list-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 6px; background: rgba(255,255,255,0.03); border: 1px solid var(--border); }
-.soundboard-list-icon { width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; font-size: 22px; }
-.soundboard-list-info { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
-.soundboard-list-name { font-size: 13px; font-weight: 500; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.soundboard-list-vol { font-size: 11px; color: var(--text-muted); flex-shrink: 0; }
-
-/* Add sound form */
-.soundboard-add-form { display: flex; flex-direction: column; gap: 16px; max-width: 540px; }
-.soundboard-add-header { display: flex; align-items: center; justify-content: space-between; }
-.soundboard-add-header h3 { font-size: 16px; font-weight: 600; color: var(--text-primary); margin: 0; }
-
-.settings-row-col { flex-direction: column; align-items: flex-start; gap: 6px; }
-
-.settings-input {
-  width: 100%; padding: 8px 10px; background: var(--bg-input);
-  border: 1px solid var(--border); border-radius: var(--radius);
-  color: var(--text-primary); font-size: 13px; outline: none; box-sizing: border-box;
-}
-.settings-input:focus { border-color: var(--accent); }
-
-.soundboard-file-label {
-  display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px;
-  background: rgba(255,255,255,0.06); border: 1px solid var(--border);
-  border-radius: var(--radius); cursor: pointer; font-size: 13px;
-  color: var(--text-secondary); transition: background 0.15s;
-}
-.soundboard-file-label:hover { background: rgba(255,255,255,0.1); }
-
-.soundboard-file-picked { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-secondary); }
-
-.soundboard-file-locked {
-  display: flex; align-items: center; gap: 8px; padding: 7px 14px;
-  background: rgba(255,255,255,0.03); border: 1px solid var(--border);
-  border-radius: var(--radius); font-size: 13px; color: var(--text-muted);
-  opacity: 0.6; cursor: not-allowed;
+/* ── Server settings: the soundboard list, and the add and edit forms ──
+   Settings rows: label and description on the left, the control on the right, hairlines between. */
+.soundboard-tab {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
 }
 
-.icon-btn {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 28px; height: 28px; padding: 0; background: transparent;
-  border: 1px solid transparent; border-radius: 6px; color: var(--text-secondary);
-  cursor: pointer; flex-shrink: 0; transition: background 0.1s, color 0.1s, border-color 0.1s;
+.soundboard-tab-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
 }
-.icon-btn:hover { background: rgba(255, 255, 255, 0.08); border-color: var(--border); color: var(--text-primary); }
-.icon-btn.danger:hover { background: rgba(240, 71, 71, 0.15); border-color: rgba(240, 71, 71, 0.4); color: #f04747; }
 
-/* Waveform trim UI */
-.trim-waveform-wrapper { position: relative; height: 64px; border-radius: 6px; overflow: hidden; background: var(--bg-secondary); width: 100%; }
-.trim-waveform-canvas { display: block; width: 100%; height: 100%; }
-.trim-duration-label { font-size: 12px; color: var(--text-secondary); margin-top: 4px; }
-.trim-duration-label.over { color: #f04747; font-weight: 600; }
+.soundboard-tab-desc,
+.soundboard-tab-confirm {
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  color: var(--text-secondary);
+}
+
+.soundboard-tab-status {
+  display: flex;
+  padding: var(--space-4) 0;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+}
+
+.soundboard-tab-label {
+  display: flex;
+  gap: var(--space-1-5);
+  margin-top: var(--space-2);
+  color: var(--text-muted);
+}
+
+.soundboard-tab-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.soundboard-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.soundboard-list-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 56px;
+  padding: var(--space-2) 0;
+}
+.soundboard-list-item + .soundboard-list-item {
+  border-top: 1px solid var(--border);
+}
+
+.soundboard-list-info {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.soundboard-list-name,
+.soundboard-list-meta {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.soundboard-list-name {
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.soundboard-list-meta {
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+}
+
+.soundboard-list-vol {
+  min-width: 40px;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* ── Add and edit ── */
+.sb-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-width: 640px;
+}
+
+.sb-form-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: calc(-1 * var(--space-1));
+}
+
+.sb-form-title {
+  font-size: var(--font-xl);
+  line-height: var(--leading-xl);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.sb-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.sb-row,
+.sb-trim {
+  padding: var(--space-4) 0;
+}
+.sb-rows > * + * {
+  border-top: 1px solid var(--border);
+}
+
+.sb-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-6);
+}
+
+.sb-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.sb-row-label {
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.sb-row-desc {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+}
+
+.sb-row-control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+.sb-field {
+  width: 240px;
+}
+
+.sb-emoji-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.sb-emoji-value {
+  display: inline-flex;
+  font-size: 18px;
+  line-height: 1;
+}
+.sb-emoji-value img {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
+.sb-file {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 280px;
+  height: 32px;
+  padding: 0 var(--space-0-5) 0 var(--space-3);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-primary);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.sb-file[data-locked] {
+  padding-right: var(--space-3);
+  color: var(--text-muted);
+}
+
+.sb-file-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sb-file-length {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.sb-trim {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.trim-waveform-wrapper {
+  position: relative;
+  height: 64px;
+  overflow: hidden;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.trim-waveform-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.sb-trim-length {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.sb-trim-length[data-over] {
+  color: var(--danger);
+}
+
+.sb-error {
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-radius: var(--radius-md);
+}
+
+.sb-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
