@@ -34,6 +34,9 @@ use super::device::{Ctx, Gpu};
 use super::texture::{create_texture, texture_desc};
 use crate::{Result, StreamError};
 
+/// How often a new desktop image is looked for while none is ready.
+const POLL: Duration = Duration::from_millis(1);
+
 pub(crate) struct DdaSource {
     gpu: Arc<Gpu>,
     output: IDXGIOutput1,
@@ -246,9 +249,25 @@ impl Source for DdaSource {
         };
         let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
         let mut resource: Option<IDXGIResource> = None;
-        let ms = timeout.as_millis().min(u128::from(u32::MAX)) as u32;
-        // SAFETY: valid out-pointers; a successful acquire is always paired with ReleaseFrame.
-        match unsafe { dup.AcquireNextFrame(ms, &mut info, &mut resource) } {
+        // Polled, never a blocking wait: AcquireNextFrame holds the shared device's multithread
+        // lock while it waits, which stalls every encoder session on the device (NVENC encodes
+        // went from 6 ms to 25 ms at 5120x1440, dropping half the frames). The poll costs at
+        // most POLL of extra latency.
+        let deadline = std::time::Instant::now() + timeout;
+        let acquired = loop {
+            // SAFETY: valid out-pointers; a successful acquire is always paired with
+            // ReleaseFrame.
+            match unsafe { dup.AcquireNextFrame(0, &mut info, &mut resource) } {
+                Err(e)
+                    if e.code() == DXGI_ERROR_WAIT_TIMEOUT
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(POLL);
+                }
+                other => break other,
+            }
+        };
+        match acquired {
             Ok(()) => {}
             Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(Next::Timeout),
             Err(e) if e.code() == DXGI_ERROR_ACCESS_LOST => {
