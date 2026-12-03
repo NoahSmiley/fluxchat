@@ -519,14 +519,17 @@ impl Session {
                 .ctx("MFT_MESSAGE_SET_D3D_MANAGER")?;
 
             let codec_api: ICodecAPI = transform.cast().ctx("ICodecAPI")?;
-            // Some encoders take the rate control mode only before the types are set, others
-            // only after: set it on both sides.
+            // Some encoders take the rate control mode and GOP only before the types are set,
+            // others only after: set them on both sides. (NVIDIA's MFTs accept a GOP size after
+            // the types without error but keep their default, a keyframe every second.)
             let _ = set_u32(
                 &codec_api,
                 &CODECAPI_AVEncCommonRateControlMode,
                 eAVEncCommonRateControlMode_CBR.0 as u32,
             );
             let _ = set_bool(&codec_api, &CODECAPI_AVLowLatencyMode, true);
+            let _ = set_u32(&codec_api, &CODECAPI_AVEncMPVDefaultBPictureCount, 0);
+            let _ = set_u32(&codec_api, &CODECAPI_AVEncMPVGOPSize, gop_frames(config));
 
             let output = MFCreateMediaType().ctx("MFCreateMediaType")?;
             output
