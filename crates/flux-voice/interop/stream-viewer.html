@@ -1,0 +1,292 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>flux stream interop</title>
+  <script src="livekit-client.umd.js"></script>
+  <!-- src/lib/e2ee/livekit-keys.ts, bundled by stream-view.mjs (window.FluxKeys). -->
+  <script src="flux-keys.js"></script>
+</head>
+<body>
+<script>
+// The stream harness's browser side (crates/flux-voice/examples/stream_e2e.rs).
+//
+// view(): joins the screen room with livekit-client the way the app's viewer does
+// (FluxKeyProvider + the E2EE worker, jitter buffer target 0), takes every decoded frame of the
+// first screen share through MediaStreamTrackProcessor, and reads its stamp (the synthetic
+// source's frame number and capture time, crates/flux-stream/src/synthetic.rs) from the luma.
+// Latency is the page's wall clock (performance.timeOrigin + now) minus the stamp, at the moment
+// the decoded frame reaches the page (before display). Every `qualityEvery`th frame's luma goes
+// back to node for PSNR / SSIM against the source.
+//
+// publish(): the old path for a before/after. A canvas draws moving screen-like content with
+// the same stamp, canvas.captureStream feeds livekit-client, published with the webview's screen
+// share settings (src/stores/voice/screen-share.ts: H.264, one layer, L1T1, the preset's bitrate).
+
+const hexBytes = (hex) => new Uint8Array(hex.match(/../g).map((b) => parseInt(b, 16)));
+const wallUs = () => (performance.timeOrigin + performance.now()) * 1000;
+
+async function encryptedRoom(keys) {
+  const { Room, RoomEvent } = LivekitClient;
+  const opts = { adaptiveStream: false, dynacast: false };
+  if (!keys) return { room: new Room(opts), log: [] };
+  const keyProvider = new FluxKeys.FluxKeyProvider();
+  for (const k of keys) await keyProvider.setKey(k.identity, k.index, hexBytes(k.hex));
+  const worker = new Worker("livekit-client.e2ee.worker.js");
+  const room = new Room({ ...opts, encryption: { keyProvider, worker } });
+  const log = [];
+  room.on(RoomEvent.EncryptionError, (error, participant) =>
+    log.push({ t: Date.now(), type: "error", identity: participant?.identity ?? null, message: error.message }));
+  return { room, log };
+}
+
+// The stamp layout (synthetic.rs `stamp`): 42 x 2 cells across the top; cell = (w/42) x (h/27).
+const COLS = 42, ROWS = 2, TIME_BITS = 40n;
+function crc8(bytes) {
+  let crc = 0;
+  for (const b of bytes) {
+    crc ^= b;
+    for (let i = 0; i < 8; i++) crc = crc & 0x80 ? ((crc << 1) ^ 0x07) & 0xff : (crc << 1) & 0xff;
+  }
+  return crc;
+}
+function readStamp(y, stride, w, h) {
+  const cw = Math.max(1, Math.floor(w / COLS)), ch = Math.max(1, Math.floor(h / 27));
+  const x0 = Math.floor(cw / 4), y0 = Math.floor(ch / 4), sw = Math.max(1, Math.floor(cw / 2)), sh = Math.max(1, Math.floor(ch / 2));
+  const cells = [];
+  for (let row = 0; row < ROWS; row++) for (let col = 0; col < COLS; col++) {
+    let sum = 0;
+    for (let r = 0; r < sh; r++) {
+      const line = (row * ch + y0 + r) * stride + col * cw + x0;
+      for (let c = 0; c < sw; c++) sum += y[line + c];
+    }
+    cells.push(sum / (sw * sh) > 125);
+  }
+  if (!cells[0] || cells[1] || cells[82] || !cells[83]) return null;
+  let data = 0n;
+  for (let i = 2; i < 74; i++) data = (data << 1n) | (cells[i] ? 1n : 0n);
+  let crc = 0;
+  for (let i = 74; i < 82; i++) crc = (crc << 1) | (cells[i] ? 1 : 0);
+  const bytes = [];
+  for (let i = 8; i >= 0; i--) bytes.push(Number((data >> BigInt(i * 8)) & 0xffn));
+  if (crc8(bytes) !== crc) return null;
+  return { frame: Number(data >> TIME_BITS), time: Number(data & ((1n << TIME_BITS) - 1n)) };
+}
+function writeStampBits(frame, timeUs) {
+  const time = BigInt(Math.round(timeUs)) & ((1n << TIME_BITS) - 1n);
+  const data = (BigInt(frame) << TIME_BITS) | time;
+  const bytes = [];
+  for (let i = 8; i >= 0; i--) bytes.push(Number((data >> BigInt(i * 8)) & 0xffn));
+  const crc = crc8(bytes);
+  const bits = [true, false];
+  for (let i = 71; i >= 0; i--) bits.push(((data >> BigInt(i)) & 1n) === 1n);
+  for (let i = 7; i >= 0; i--) bits.push(((crc >> i) & 1) === 1);
+  bits.push(false, true);
+  return bits;
+}
+const unwrapTime = (stamp, nowUs) => {
+  const m = 2 ** 40;
+  return nowUs - (((nowUs - stamp) % m) + m) % m;
+};
+
+async function inboundStats(track) {
+  const out = {};
+  const stats = (await track.getRTCStatsReport?.()) ?? (await track.receiver?.getStats());
+  if (!stats) return { error: "no stats" };
+  const codecs = {};
+  stats.forEach((s) => { if (s.type === "codec") codecs[s.id] = s.mimeType; });
+  stats.forEach((s) => {
+    if (s.type !== "inbound-rtp" || s.kind !== "video") return;
+    Object.assign(out, {
+      codec: codecs[s.codecId] ?? null,
+      decoder: s.decoderImplementation, powerEfficientDecoder: s.powerEfficientDecoder,
+      framesReceived: s.framesReceived, framesDecoded: s.framesDecoded, framesDropped: s.framesDropped,
+      keyFramesDecoded: s.keyFramesDecoded, packetsReceived: s.packetsReceived, packetsLost: s.packetsLost,
+      nackCount: s.nackCount, pliCount: s.pliCount, firCount: s.firCount,
+      freezeCount: s.freezeCount, totalFreezesDuration: s.totalFreezesDuration,
+      jitterBufferMs: s.jitterBufferEmittedCount ? (s.jitterBufferDelay / s.jitterBufferEmittedCount) * 1000 : null,
+      jitterBufferTargetMs: s.jitterBufferEmittedCount ? (s.jitterBufferTargetDelay / s.jitterBufferEmittedCount) * 1000 : null,
+      decodeMs: s.framesDecoded ? (s.totalDecodeTime / s.framesDecoded) * 1000 : null,
+      assemblyMs: s.framesAssembledFromMultiplePackets ? (s.totalAssemblyTime / s.framesAssembledFromMultiplePackets) * 1000 : null,
+      processingMs: s.framesDecoded ? (s.totalProcessingDelay / s.framesDecoded) * 1000 : null,
+      bytesReceived: s.bytesReceived, frameWidth: s.frameWidth, frameHeight: s.frameHeight,
+    });
+  });
+  return out;
+}
+
+window.view = async (url, token, seconds, keys, qualityEvery) => {
+  const { RoomEvent, Track } = LivekitClient;
+  const { room, log } = await encryptedRoom(keys);
+  let found;
+  const subscribed = new Promise((resolve) => {
+    room.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
+      if (track.kind !== Track.Kind.Video || found) return;
+      found = { track, publication, participant, at: Date.now() };
+      resolve();
+    });
+  });
+  await room.connect(url, token);
+  const deadline = performance.now() + seconds * 1000;
+  await Promise.race([subscribed, new Promise((r) => setTimeout(r, seconds * 1000))]);
+  if (!found) {
+    await room.disconnect();
+    return { error: "no video track", encryptionLog: log, frames: [] };
+  }
+  const { track, publication, participant } = found;
+  const receiver = track.receiver;
+  // The app's screen share viewer: no jitter buffer padding.
+  try { receiver.jitterBufferTarget = 0; } catch {}
+  try { receiver.playoutDelayHint = 0; } catch {}
+  const processor = new MediaStreamTrackProcessor({ track: track.mediaStreamTrack, maxBufferSize: 64 });
+  const reader = processor.readable.getReader();
+  const frames = [];
+  let unstamped = 0, samples = 0;
+  let buf = new Uint8Array(0);
+  // The receiver goes away when the publisher stops: keep the latest snapshot.
+  let webrtc = { error: "no stats" };
+  let statsAt = 0;
+  while (performance.now() < deadline) {
+    if (performance.now() - statsAt > 1000 && track.receiver) {
+      statsAt = performance.now();
+      inboundStats(track).then((s) => { if (s.framesDecoded !== undefined) webrtc = s; }).catch(() => {});
+    }
+    const next = await Promise.race([reader.read(), new Promise((r) => setTimeout(() => r({ timeout: true }), 250))]);
+    if (next.timeout) continue;
+    if (next.done) break;
+    const vf = next.value;
+    const arrived = wallUs();
+    const w = vf.visibleRect.width, h = vf.visibleRect.height;
+    const band = 2 * Math.floor(h / 27) + 2;
+    try {
+      const rect = { x: 0, y: 0, width: w, height: Math.min(h, band + (band % 2)) };
+      const size = vf.allocationSize({ rect });
+      if (buf.length < size) buf = new Uint8Array(size);
+      const layout = await vf.copyTo(buf, { rect });
+      const s = readStamp(buf.subarray(layout[0].offset), layout[0].stride, w, h);
+      if (!s) {
+        unstamped++;
+      } else {
+        frames.push([s.frame, Math.round(arrived - unwrapTime(s.time, arrived)), w, h]);
+        if (qualityEvery && s.frame % qualityEvery === 0) {
+          const full = new Uint8Array(vf.allocationSize());
+          const l = await vf.copyTo(full);
+          const y = new Uint8Array(w * h);
+          for (let r = 0; r < h; r++) y.set(full.subarray(l[0].offset + r * l[0].stride, l[0].offset + r * l[0].stride + w), r * w);
+          let bin = "";
+          for (let i = 0; i < y.length; i += 0x8000) bin += String.fromCharCode(...y.subarray(i, i + 0x8000));
+          await window.dumpLuma(s.frame, w, h, btoa(bin));
+          samples++;
+        }
+      }
+    } finally {
+      vf.close();
+    }
+  }
+  await room.disconnect();
+  return {
+    from: participant.identity, codec: publication.mimeType, encryption: publication.trackInfo?.encryption ?? null,
+    frames, unstamped, samples, encryptionLog: log, webrtc, format: null,
+  };
+};
+
+window.publish = async (url, token, seconds, keys, width, height, fps, bitrateKbps) => {
+  const { Track, VideoPreset } = LivekitClient;
+  const { room, log } = await encryptedRoom(keys);
+  await room.connect(url, token);
+  if (keys) await room.setE2EEEnabled(true);
+  const canvas = document.createElement("canvas");
+  canvas.width = width; canvas.height = height;
+  const ctx = canvas.getContext("2d", { alpha: false, desynchronized: true });
+  // A document to scroll: text-like strokes, pictures; a noise "video"; a moving block.
+  const doc = document.createElement("canvas");
+  doc.width = width; doc.height = height * 2;
+  const d = doc.getContext("2d");
+  d.fillStyle = "#ebebeb"; d.fillRect(0, 0, doc.width, doc.height);
+  let seed = 12345;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+  const lineH = Math.max(6, Math.round(22 * height / 1080));
+  for (let y = 0; y < doc.height - lineH; y += lineH) {
+    const r = rnd(100);
+    if (r < 8) {
+      const g = d.createLinearGradient(0, y, width / 2, y + lineH * 5);
+      g.addColorStop(0, `hsl(${rnd(360)},60%,40%)`); g.addColorStop(1, `hsl(${rnd(360)},60%,70%)`);
+      d.fillStyle = g; d.fillRect(width / 12 + rnd(width / 3), y, width / 4 + rnd(width / 4), lineH * 5); y += lineH * 6;
+    } else if (r >= 14) {
+      d.fillStyle = rnd(10) === 0 ? "#3060c0" : "#202020";
+      let x = width / 12;
+      const end = width - width / 12 - rnd(width / 4);
+      while (x < end) { const gw = 4 + rnd(8); d.fillRect(x, y + lineH * 0.2, gw, lineH * 0.6); x += gw + 2 + (rnd(6) === 0 ? lineH / 2 : 0); }
+    }
+  }
+  const noise = document.createElement("canvas");
+  noise.width = Math.floor(width / 3 * 2 + 64); noise.height = Math.floor(height / 3 * 2 + 64);
+  const n = noise.getContext("2d");
+  const img = n.createImageData(noise.width, noise.height);
+  for (let i = 0; i < img.data.length; i += 4) { const v = 16 + rnd(220); img.data[i] = v; img.data[i + 1] = v * 0.9; img.data[i + 2] = v * 0.8; img.data[i + 3] = 255; }
+  n.putImageData(img, 0, 0);
+  const cw = Math.floor(width / COLS), ch = Math.floor(height / 27);
+  const stream = canvas.captureStream(0);
+  const [vt] = stream.getVideoTracks();
+  vt.contentHint = "motion";
+  const track = new LivekitClient.LocalVideoTrack(vt, undefined, true);
+  // Every frame drawn is captured.
+  let frame = 0;
+  const draw = () => {
+    const s = (frame * 4) % (height * 2);
+    ctx.drawImage(doc, 0, s, width, Math.min(height, height * 2 - s), 0, 0, width, Math.min(height, height * 2 - s));
+    if (height * 2 - s < height) ctx.drawImage(doc, 0, 0, width, height - (height * 2 - s), 0, height * 2 - s, width, height - (height * 2 - s));
+    const bw = Math.floor(width / 3), bh = Math.floor(height / 3);
+    ctx.drawImage(noise, (frame * 5) % (noise.width - bw), (frame * 3) % (noise.height - bh), bw, bh, width - bw - width / 16, height / 2, bw, bh);
+    const size = Math.floor(height / 8), span = (width - size) * 2, p = (frame * Math.max(2, Math.floor(width / 240))) % span;
+    ctx.fillStyle = `rgb(${60 + frame % 120},40,200)`; ctx.fillRect(p < span / 2 ? p : span - p, height / 4, size, size);
+    const bits = writeStampBits(frame, wallUs());
+    for (let i = 0; i < bits.length; i++) {
+      ctx.fillStyle = bits[i] ? "#ffffff" : "#000000";
+      ctx.fillRect((i % COLS) * cw, Math.floor(i / COLS) * ch, cw, ch);
+    }
+    vt.requestFrame();
+    frame++;
+  };
+  const publication = await room.localParticipant.publishTrack(track, {
+    source: Track.Source.ScreenShare,
+    videoCodec: "h264",
+    screenShareEncoding: { maxBitrate: bitrateKbps * 1000, maxFramerate: fps, priority: "high" },
+    screenShareSimulcastLayers: [],
+    simulcast: false,
+    scalabilityMode: "L1T1",
+    degradationPreference: "balanced",
+    backupCodec: false,
+  });
+  const start = performance.now();
+  let drawMs = 0;
+  while (performance.now() - start < seconds * 1000) {
+    const due = start + (frame * 1000) / fps;
+    const wait = due - performance.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    const t = performance.now();
+    draw();
+    drawMs += performance.now() - t;
+  }
+  const out = { framesDrawn: frame, drawMs: drawMs / Math.max(1, frame), encryptionLog: log };
+  const stats = await track.sender.getStats();
+  const codecs = {};
+  stats.forEach((s) => { if (s.type === "codec") codecs[s.id] = s.mimeType; });
+  stats.forEach((s) => {
+    if (s.type === "outbound-rtp" && s.kind === "video") Object.assign(out, {
+      codec: codecs[s.codecId] ?? null, encoder: s.encoderImplementation, powerEfficientEncoder: s.powerEfficientEncoder,
+      framesEncoded: s.framesEncoded, framesSent: s.framesSent, keyFramesEncoded: s.keyFramesEncoded,
+      encodeMs: s.framesEncoded ? (s.totalEncodeTime / s.framesEncoded) * 1000 : null,
+      meanKbps: (s.bytesSent * 8) / 1000 / seconds, targetKbps: s.targetBitrate / 1000,
+      qualityLimitationReason: s.qualityLimitationReason, qualityLimitationDurations: s.qualityLimitationDurations,
+      frameWidth: s.frameWidth, frameHeight: s.frameHeight, framesPerSecond: s.framesPerSecond,
+      packetSendDelayMs: s.packetsSent ? (s.totalPacketSendDelay / s.packetsSent) * 1000 : null,
+      nackCount: s.nackCount, pliCount: s.pliCount,
+    });
+  });
+  await room.disconnect();
+  return out;
+};
+</script>
+</body>
+</html>
