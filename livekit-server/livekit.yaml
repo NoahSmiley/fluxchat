@@ -26,6 +26,10 @@ room:
     - mime: video/vp9
     - mime: video/vp8
     - mime: video/av1
+    # The desktop app's native stream sends HEVC from the hardware encoder when every viewer
+    # decodes it (docs/STREAMING.md, "Codec choice"); without this the server refuses it and the
+    # stream falls back to H.264.
+    - mime: video/h265
     - mime: video/h264
   sync_streams: true
 

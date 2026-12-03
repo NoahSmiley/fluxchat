@@ -182,7 +182,11 @@ void PeerConnection::set_remote_description(
       webrtc::make_ref_counted<NativeSetRemoteSdpObserver>(std::move(ctx),
                                                         on_complete);
 
-  peer_connection_->SetRemoteDescription(desc->clone()->release(), observer);
+  std::unique_ptr<webrtc::SessionDescriptionInterface> remote =
+      desc->clone()->release();
+  // Flux: the stream's start bitrate on the video it sends.
+  flux::ApplyVideoStartBitrate(remote.get());
+  peer_connection_->SetRemoteDescription(std::move(remote), observer);
 }
 
 void PeerConnection::restart_ice() const {

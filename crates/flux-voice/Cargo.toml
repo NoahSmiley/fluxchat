@@ -10,6 +10,8 @@ name = "flux_voice"
 
 [dependencies]
 flux-audio = { path = "../flux-audio" }
+# Screen capture and hardware encoding for the native stream publisher (src/stream.rs).
+flux-stream = { path = "../flux-stream" }
 
 # The 0.12.x line is the one whose libwebrtc (0.4.2) links webrtc-sys 0.3.55,
 # the same prebuilt libwebrtc flux-audio compiles its APM shim against. A
@@ -37,6 +39,14 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
+[features]
+# Measurement switches for the stream harness (examples/stream_e2e.rs): never in the app.
+harness = []
+
+[[example]]
+name = "stream_e2e"
+required-features = ["harness"]
 
 [dev-dependencies]
 livekit-api = "0.4"

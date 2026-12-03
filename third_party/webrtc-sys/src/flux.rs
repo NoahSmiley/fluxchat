@@ -69,6 +69,26 @@ extern "C" {
     fn flux_net_stats(out: *mut NetStats);
     fn flux_net_sim_uplink_loss(p: f32);
     fn flux_set_offer_opus_nack(enabled: bool);
+    fn flux_set_field_trial(key: *const std::ffi::c_char, value: *const std::ffi::c_char);
+    fn flux_set_video_start_bitrate(kbps: u32);
+}
+
+/// The start bitrate (kbps) for video senders negotiated from now on (0: libwebrtc's own),
+/// put on the video codecs of the remote answer, so the bandwidth estimator starts there
+/// instead of at 300 kbps whatever the codec. Set it around one publication only: a start
+/// in a later renegotiation would restart a converged estimator.
+pub fn set_video_start_bitrate(kbps: u32) {
+    // SAFETY: stores an atomic.
+    unsafe { flux_set_video_start_bitrate(kbps) }
+}
+
+/// Sets field trial `key` to `value` (libwebrtc's format; empty clears it) for peer
+/// connections and video streams created from now on, ahead of the factory's own trials.
+pub fn set_field_trial(key: &str, value: &str) {
+    let k = std::ffi::CString::new(key.replace('\0', "")).unwrap_or_default();
+    let v = std::ffi::CString::new(value.replace('\0', "")).unwrap_or_default();
+    // SAFETY: both strings are copied before this returns.
+    unsafe { flux_set_field_trial(k.as_ptr(), v.as_ptr()) }
 }
 
 /// Whether this process's offers carry NACK for Opus (the default; libwebrtc

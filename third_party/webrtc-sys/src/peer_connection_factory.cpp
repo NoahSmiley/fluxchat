@@ -134,11 +134,15 @@ webrtc::Environment CreateEnvironment(bool zero_playout_delay,
     views.push_back(std::make_unique<EnableWarpFieldTrials>());
   }
 
+  // Flux: trials set at run time (flux_set_field_trial) come first; the
+  // factory's own (or libwebrtc's defaults) after them.
+  std::unique_ptr<webrtc::FieldTrialsView> base;
   if (views.empty()) {
-    return webrtc::CreateEnvironment();
+    base = webrtc::CreateEnvironment().field_trials().CreateCopy();
+  } else {
+    base = std::make_unique<CompositeFieldTrials>(std::move(views));
   }
-  return webrtc::CreateEnvironment(
-      std::make_unique<CompositeFieldTrials>(std::move(views)));
+  return webrtc::CreateEnvironment(flux::WithFluxFieldTrials(std::move(base)));
 }
 
 }  // namespace

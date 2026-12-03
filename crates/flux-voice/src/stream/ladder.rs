@@ -1,0 +1,593 @@
+//! How the stream gives way when the network or the encoder can't carry it
+//! (docs/STREAMING.md, "Encoding" and "Quality"): bitrate first, then the content mode's
+//! second choice. **Motion** holds the frame rate and steps the resolution down a rung;
+//! **Detail** holds the resolution and lowers the frame rate, stepping down a rung only when
+//! even a few frames a second would not fit. Steps up wait until the estimate has had room
+//! for the bigger picture for a while, so the stream does not flap.
+//!
+//! Pure logic: the pipeline feeds it the network's target and the encoder's time per frame
+//! and applies what it returns.
+
+use std::time::{Duration, Instant};
+
+use flux_stream::{Codec, ContentMode};
+
+/// Lowest frame rate Detail mode goes to before giving up resolution.
+pub const MIN_DETAIL_FPS: u32 = 5;
+/// How long the estimate must sit below the current rung's floor before a step down (unless
+/// it is far below).
+const DOWN_AFTER: Duration = Duration::from_secs(1);
+/// The first seconds, while the bandwidth estimator settles (an ICE route change resets it,
+/// viewers joining ask for keyframes): a step down waits this long unless the target is far
+/// below the floor.
+const STARTUP: Duration = Duration::from_secs(3);
+/// How long it must leave room for the next rung up before a step up.
+const UP_AFTER: Duration = Duration::from_secs(4);
+/// How long the encoder must run over its time budget before it is given less to do.
+const SLOW_AFTER: Duration = Duration::from_secs(1);
+/// After the encoder was too slow for a rung, how long before trying it again.
+const SPEED_HOLD: Duration = Duration::from_secs(30);
+/// Share of the frame interval the encoder may use.
+const SPEED_BUDGET: f64 = 0.85;
+
+/// Bits per pixel per frame below which a rung looks worse than the next one down, at 60 fps
+/// (screen content; HEVC needs about a third less than H.264 for the same picture).
+fn bpp_floor(codec: Codec) -> f64 {
+    match codec {
+        Codec::H264 => 0.035,
+        Codec::Hevc => 0.024,
+        Codec::Av1 => 0.020,
+    }
+}
+
+/// The bitrate a rung needs at `fps`: more frames share more of their content, so the need
+/// grows slower than the frame rate.
+pub fn floor_bps(codec: Codec, w: u32, h: u32, fps: u32) -> u64 {
+    let at60 = bpp_floor(codec) * w as f64 * h as f64 * 60.0;
+    (at60 * (fps.max(1) as f64 / 60.0).powf(0.6)) as u64
+}
+
+/// The highest frame rate `bps` carries at `w` x `h` (inverse of [`floor_bps`]).
+fn fps_for(codec: Codec, w: u32, h: u32, bps: u64) -> f64 {
+    let at60 = bpp_floor(codec) * w as f64 * h as f64 * 60.0;
+    60.0 * (bps as f64 / at60).powf(1.0 / 0.6)
+}
+
+/// The rungs below a capture size: 1440, 1080, 720, 540 and 360 lines at its aspect ratio,
+/// with even sizes.
+pub fn rungs(width: u32, height: u32) -> Vec<(u32, u32)> {
+    let mut out = vec![(width & !1, height & !1)];
+    for lines in [1440u32, 1080, 720, 540, 360] {
+        // Compare on the short side, so portrait windows step too.
+        let short = width.min(height);
+        if lines >= short {
+            continue;
+        }
+        let s = lines as f64 / short as f64;
+        let w = ((width as f64 * s).round() as u32 & !1).max(2);
+        let h = ((height as f64 * s).round() as u32 & !1).max(2);
+        out.push((w, h));
+    }
+    out
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    None,
+    /// New encoder target, same session.
+    Rate {
+        bps: u64,
+        fps: u32,
+    },
+    /// A new rung: a new session at this size (a keyframe).
+    Resize {
+        width: u32,
+        height: u32,
+        bps: u64,
+        fps: u32,
+    },
+}
+
+pub struct Ladder {
+    mode: ContentMode,
+    codec: Codec,
+    rungs: Vec<(u32, u32)>,
+    rung: usize,
+    max_fps: u32,
+    fps: u32,
+    cap_bps: u64,
+    target_bps: u64,
+    below_since: Option<Instant>,
+    above_since: Option<Instant>,
+    slow_since: Option<Instant>,
+    /// The encoder was too slow above this rung until then.
+    speed_floor: Option<(usize, Instant)>,
+    /// What the encoder actually produced over the last second (0: not known yet).
+    output_bps: u64,
+    started: Instant,
+}
+
+impl Ladder {
+    /// `start_rung` is the first rung the encoder is expected to keep up with.
+    pub fn new(
+        mode: ContentMode,
+        codec: Codec,
+        size: (u32, u32),
+        fps: u32,
+        cap_bps: u64,
+        start_rung: usize,
+    ) -> Ladder {
+        let rungs = rungs(size.0, size.1);
+        let rung = start_rung.min(rungs.len() - 1);
+        Ladder {
+            mode,
+            codec,
+            rungs,
+            rung,
+            max_fps: fps.max(1),
+            fps: fps.max(1),
+            cap_bps,
+            target_bps: cap_bps,
+            below_since: None,
+            above_since: None,
+            slow_since: None,
+            speed_floor: (rung > 0).then(|| (rung, Instant::now() + SPEED_HOLD)),
+            output_bps: 0,
+            started: Instant::now(),
+        }
+    }
+
+    /// The encoder's output over the last second.
+    pub fn set_output(&mut self, bps: u64) {
+        self.output_bps = bps;
+    }
+
+    /// Whether the encoder is pressing against `target`: content that needs less than the
+    /// target looks the same at any lower target above what it uses, so it gives nothing up.
+    fn constrained(&self, target: u64) -> bool {
+        self.output_bps == 0 || self.output_bps * 10 >= target * 8
+    }
+
+    /// How long the estimate must stay low before a step down: longer while the estimator
+    /// settles after the start.
+    fn down_after(&self, now: Instant) -> Duration {
+        if now.duration_since(self.started) < STARTUP {
+            STARTUP
+        } else {
+            DOWN_AFTER
+        }
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        self.rungs[self.rung]
+    }
+
+    pub fn fps(&self) -> u32 {
+        self.fps
+    }
+
+    /// What the encoder runs at: the network's target within the preset's ceiling.
+    pub fn bps(&self) -> u64 {
+        self.target_bps.min(self.cap_bps)
+    }
+
+    fn floor(&self, rung: usize, fps: u32) -> u64 {
+        let (w, h) = self.rungs[rung];
+        floor_bps(self.codec, w, h, fps)
+    }
+
+    fn resize(&mut self, rung: usize) -> Change {
+        self.rung = rung;
+        self.below_since = None;
+        self.above_since = None;
+        self.slow_since = None;
+        let (width, height) = self.size();
+        Change::Resize {
+            width,
+            height,
+            bps: self.bps(),
+            fps: self.fps,
+        }
+    }
+
+    fn speed_blocked(&self, rung: usize, now: Instant) -> bool {
+        matches!(self.speed_floor, Some((floor, until)) if rung < floor && now < until)
+    }
+
+    /// The network's estimate changed (or was repeated).
+    pub fn on_target(&mut self, bps: u64, now: Instant) -> Change {
+        self.target_bps = bps;
+        let last = self.rungs.len() - 1;
+        match self.mode {
+            ContentMode::Motion => {
+                let floor = self.floor(self.rung, self.fps);
+                if bps < floor && self.rung < last && self.constrained(bps) {
+                    let since = *self.below_since.get_or_insert(now);
+                    // Far below the floor the encoder would drop frames to meet the target:
+                    // frames come before resolution, even while the estimator settles.
+                    let far_below = bps * 10 < floor * 6;
+                    if now.duration_since(since) >= self.down_after(now) || far_below {
+                        return self.resize(self.rung + 1);
+                    }
+                } else {
+                    self.below_since = None;
+                }
+                if self.rung > 0 && !self.speed_blocked(self.rung - 1, now) {
+                    let up = self.floor(self.rung - 1, self.fps);
+                    if bps * 10 >= up * 13 {
+                        let since = *self.above_since.get_or_insert(now);
+                        if now.duration_since(since) >= UP_AFTER {
+                            return self.resize(self.rung - 1);
+                        }
+                    } else {
+                        self.above_since = None;
+                    }
+                }
+            }
+            ContentMode::Detail => {
+                let (w, h) = self.size();
+                let fits = fps_for(self.codec, w, h, bps).floor() as u32;
+                let constrained = self.constrained(bps);
+                if fits < MIN_DETAIL_FPS && self.rung < last && constrained {
+                    let since = *self.below_since.get_or_insert(now);
+                    if now.duration_since(since) >= self.down_after(now) {
+                        return self.resize(self.rung + 1);
+                    }
+                } else {
+                    self.below_since = None;
+                }
+                let want = if constrained {
+                    fits.clamp(MIN_DETAIL_FPS, self.max_fps)
+                } else {
+                    self.max_fps
+                };
+                if want < self.fps {
+                    self.fps = want;
+                    self.above_since = None;
+                } else if want > self.fps {
+                    let since = *self.above_since.get_or_insert(now);
+                    if now.duration_since(since) >= UP_AFTER / 2 {
+                        self.fps = want;
+                        self.above_since = None;
+                    }
+                }
+                // Full frame rate with room for the next rung: go back up.
+                if self.fps == self.max_fps
+                    && self.rung > 0
+                    && !self.speed_blocked(self.rung - 1, now)
+                {
+                    let up = self.floor(self.rung - 1, MIN_DETAIL_FPS * 2);
+                    if bps >= up {
+                        return self.resize(self.rung - 1);
+                    }
+                }
+            }
+        }
+        Change::Rate {
+            bps: self.bps(),
+            fps: self.fps,
+        }
+    }
+
+    /// The hardware encoder dropped frames in the last second to stay within the target (the
+    /// low-latency encoder skips frames rather than overshoot): give up resolution (Motion) or
+    /// frame rate (Detail) at once, as frames come first.
+    pub fn on_encoder_drops(&mut self, dropped: u64, now: Instant) -> Change {
+        if dropped == 0 {
+            return Change::None;
+        }
+        self.below_since = None;
+        match self.mode {
+            ContentMode::Motion if self.rung + 1 < self.rungs.len() => {
+                // Not straight back up while the estimate stays where it is.
+                self.above_since = Some(now);
+                self.resize(self.rung + 1)
+            }
+            _ => {
+                let fps = (self.fps * 3 / 4).max(MIN_DETAIL_FPS);
+                if fps < self.fps {
+                    self.fps = fps;
+                    self.above_since = Some(now);
+                    Change::Rate {
+                        bps: self.bps(),
+                        fps,
+                    }
+                } else {
+                    Change::None
+                }
+            }
+        }
+    }
+
+    /// The encoder's mean time per frame over the last second.
+    pub fn on_encode_time(&mut self, mean_us: u32, now: Instant) -> Change {
+        if mean_us == 0 {
+            return Change::None;
+        }
+        let budget = SPEED_BUDGET * 1e6 / self.fps as f64;
+        if (mean_us as f64) <= budget {
+            self.slow_since = None;
+            return Change::None;
+        }
+        let since = *self.slow_since.get_or_insert(now);
+        if now.duration_since(since) < SLOW_AFTER {
+            return Change::None;
+        }
+        self.slow_since = None;
+        match self.mode {
+            ContentMode::Motion if self.rung + 1 < self.rungs.len() => {
+                self.speed_floor = Some((self.rung + 1, now + SPEED_HOLD));
+                self.resize(self.rung + 1)
+            }
+            _ => {
+                // Detail (or the smallest rung): fewer frames instead.
+                let fps = ((1e6 / mean_us as f64) * SPEED_BUDGET).floor() as u32;
+                let fps = fps.clamp(MIN_DETAIL_FPS, self.max_fps);
+                if fps < self.fps {
+                    self.fps = fps;
+                    self.max_fps = fps;
+                    return Change::Rate {
+                        bps: self.bps(),
+                        fps,
+                    };
+                }
+                Change::None
+            }
+        }
+    }
+}
+
+/// The first rung an encoder that takes `ns_per_pixel` keeps up with at `fps` (within the
+/// speed budget, with a margin for the encoder's warm-up and other load).
+pub fn start_rung(sizes: &[(u32, u32)], fps: u32, ns_per_pixel: f64) -> usize {
+    let budget_ns = SPEED_BUDGET * 0.9 * 1e9 / fps.max(1) as f64;
+    sizes
+        .iter()
+        .position(|(w, h)| *w as f64 * *h as f64 * ns_per_pixel <= budget_ns)
+        .unwrap_or(sizes.len().saturating_sub(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn t(base: Instant, ms: u64) -> Instant {
+        base + Duration::from_millis(ms)
+    }
+
+    #[test]
+    fn rungs_follow_the_aspect_ratio() {
+        assert_eq!(
+            rungs(2560, 1440),
+            vec![
+                (2560, 1440),
+                (1920, 1080),
+                (1280, 720),
+                (960, 540),
+                (640, 360)
+            ]
+        );
+        let r = rungs(3456, 2234);
+        assert_eq!(r[0], (3456, 2234));
+        assert_eq!(r[1], (2228, 1440));
+        assert_eq!(rungs(1280, 720), vec![(1280, 720), (960, 540), (640, 360)]);
+    }
+
+    #[test]
+    fn motion_holds_the_frame_rate_and_steps_resolution() {
+        let base = Instant::now();
+        let mut l = Ladder::new(
+            ContentMode::Motion,
+            Codec::H264,
+            (2560, 1440),
+            60,
+            20_000_000,
+            0,
+        );
+        // Plenty: just a new rate.
+        assert_eq!(
+            l.on_target(18_000_000, t(base, 0)),
+            Change::Rate {
+                bps: 18_000_000,
+                fps: 60
+            }
+        );
+        // Under 1440p's floor (7.7 Mbps) at the start: the estimator gets 3 s to settle.
+        assert!(matches!(
+            l.on_target(6_000_000, t(base, 100)),
+            Change::Rate { .. }
+        ));
+        assert!(matches!(
+            l.on_target(6_000_000, t(base, 1200)),
+            Change::Rate { .. }
+        ));
+        assert_eq!(
+            l.on_target(6_000_000, t(base, 3200)),
+            Change::Resize {
+                width: 1920,
+                height: 1080,
+                bps: 6_000_000,
+                fps: 60
+            }
+        );
+        // Far below at once: the next rung immediately.
+        assert!(matches!(
+            l.on_target(1_000_000, t(base, 3300)),
+            Change::Resize {
+                width: 1280,
+                height: 720,
+                ..
+            }
+        ));
+        // Recovery must hold before stepping back up.
+        assert!(matches!(
+            l.on_target(20_000_000, t(base, 4000)),
+            Change::Rate { .. }
+        ));
+        assert!(matches!(
+            l.on_target(20_000_000, t(base, 7000)),
+            Change::Rate { .. }
+        ));
+        assert!(matches!(
+            l.on_target(20_000_000, t(base, 8100)),
+            Change::Resize {
+                width: 1920,
+                height: 1080,
+                ..
+            }
+        ));
+        assert_eq!(l.fps(), 60);
+        // Past the start, a second under the floor is enough.
+        assert!(matches!(
+            l.on_target(3_000_000, t(base, 9000)),
+            Change::Rate { .. }
+        ));
+        assert!(matches!(
+            l.on_target(3_000_000, t(base, 10_100)),
+            Change::Resize {
+                width: 1280,
+                height: 720,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn content_that_needs_less_keeps_its_resolution() {
+        let base = Instant::now();
+        let mut l = Ladder::new(
+            ContentMode::Motion,
+            Codec::H264,
+            (1920, 1080),
+            60,
+            12_000_000,
+            0,
+        );
+        // A still page uses 1 Mbps of a 3 Mbps target: under 1080p's floor, nothing to gain.
+        l.set_output(1_000_000);
+        for s in 0..10 {
+            assert!(matches!(
+                l.on_target(3_000_000, t(base, s * 1000)),
+                Change::Rate { .. }
+            ));
+        }
+        // Once it presses against the target, the floor applies.
+        l.set_output(2_900_000);
+        let _ = l.on_target(3_000_000, t(base, 10_000));
+        assert!(matches!(
+            l.on_target(3_000_000, t(base, 11_100)),
+            Change::Resize {
+                width: 1280,
+                height: 720,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn detail_gives_up_frames_before_resolution() {
+        let base = Instant::now();
+        let mut l = Ladder::new(
+            ContentMode::Detail,
+            Codec::Hevc,
+            (2560, 1440),
+            60,
+            20_000_000,
+            0,
+        );
+        match l.on_target(2_000_000, t(base, 0)) {
+            Change::Rate { fps, .. } => assert!((MIN_DETAIL_FPS..60).contains(&fps), "{fps}"),
+            c => panic!("{c:?}"),
+        }
+        assert_eq!(l.size(), (2560, 1440));
+        // Not even a few frames fit: one rung down (once the start has settled).
+        let _ = l.on_target(150_000, t(base, 100));
+        assert!(matches!(
+            l.on_target(150_000, t(base, 3200)),
+            Change::Resize {
+                width: 1920,
+                height: 1080,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_slow_encoder_gets_a_smaller_rung_and_keeps_it() {
+        let base = Instant::now();
+        let mut l = Ladder::new(
+            ContentMode::Motion,
+            Codec::Hevc,
+            (3456, 2234),
+            120,
+            40_000_000,
+            0,
+        );
+        assert_eq!(l.on_encode_time(9_000, t(base, 0)), Change::None);
+        assert!(matches!(
+            l.on_encode_time(9_000, t(base, 1100)),
+            Change::Resize {
+                width: 2228,
+                height: 1440,
+                ..
+            }
+        ));
+        assert_eq!(l.on_encode_time(5_000, t(base, 2000)), Change::None);
+        // Bandwidth to spare does not take it back up while the hold lasts.
+        for s in 3..20 {
+            assert!(matches!(
+                l.on_target(40_000_000, t(base, s * 1000)),
+                Change::Rate { .. }
+            ));
+        }
+    }
+
+    #[test]
+    fn frames_the_encoder_drops_cost_resolution_or_frame_rate() {
+        let base = Instant::now();
+        let mut l = Ladder::new(
+            ContentMode::Motion,
+            Codec::H264,
+            (1920, 1080),
+            120,
+            18_000_000,
+            0,
+        );
+        assert_eq!(l.on_encoder_drops(0, t(base, 0)), Change::None);
+        assert!(matches!(
+            l.on_encoder_drops(5, t(base, 1000)),
+            Change::Resize {
+                width: 1280,
+                height: 720,
+                fps: 120,
+                ..
+            }
+        ));
+        let mut d = Ladder::new(
+            ContentMode::Detail,
+            Codec::H264,
+            (1920, 1080),
+            60,
+            12_000_000,
+            0,
+        );
+        assert_eq!(
+            d.on_encoder_drops(3, t(base, 0)),
+            Change::Rate {
+                bps: 12_000_000,
+                fps: 45
+            }
+        );
+        assert_eq!(d.size(), (1920, 1080));
+    }
+
+    #[test]
+    fn the_start_rung_fits_the_encoder() {
+        let r = rungs(3456, 2234);
+        // HEVC fast mode on an M4 Pro: about 1.2 ns per pixel.
+        assert_eq!(start_rung(&r, 60, 1.2), 0);
+        assert_eq!(start_rung(&r, 120, 1.2), 1);
+        // H.264: about 2 ns per pixel.
+        assert_eq!(start_rung(&r, 120, 2.0), 2);
+    }
+}

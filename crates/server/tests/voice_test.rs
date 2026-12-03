@@ -183,3 +183,55 @@ async fn viewer_tokens_only_watch_the_screen_room() {
         assert_ne!(c["video"]["canPublish"], true);
     }
 }
+
+#[tokio::test]
+async fn desktop_clients_get_a_stream_token_that_only_publishes_the_screen() {
+    let (server, token, channel) = configured_server().await;
+    let res = server
+        .post("/api/voice/token")
+        .authorization_bearer(&token)
+        .json(&json!({ "channelId": channel, "stream": true }))
+        .await;
+
+    res.assert_status_ok();
+    let body: serde_json::Value = res.json();
+    let voice = claims(&body["token"]);
+    let stream = claims(&body["streamToken"]);
+    // The native publisher: <userId>-stream in the screen room, the screen and its audio only,
+    // watching nothing.
+    assert_eq!(
+        stream["sub"],
+        format!("{}-stream", voice["sub"].as_str().unwrap())
+    );
+    assert_eq!(stream["video"]["room"], format!("{channel}:screen"));
+    assert_eq!(stream["video"]["canPublish"], true);
+    assert_eq!(
+        stream["video"]["canPublishSources"],
+        json!(["screen_share", "screen_share_audio"])
+    );
+    assert_ne!(stream["video"]["canSubscribe"], true);
+    // Everything else is as before: the webview still watches the screen room as the member.
+    let screen = claims(&body["screenToken"]);
+    assert_eq!(screen["sub"], voice["sub"]);
+    assert_eq!(voice["video"]["canPublishSources"], json!(["microphone"]));
+}
+
+#[tokio::test]
+async fn no_stream_token_unless_asked_or_for_viewers() {
+    let (server, token, channel) = configured_server().await;
+    let body: serde_json::Value = server
+        .post("/api/voice/token")
+        .authorization_bearer(&token)
+        .json(&json!({ "channelId": channel }))
+        .await
+        .json();
+    assert!(body.get("streamToken").is_none());
+
+    let body: serde_json::Value = server
+        .post("/api/voice/token")
+        .authorization_bearer(&token)
+        .json(&json!({ "channelId": channel, "viewer": true, "stream": true }))
+        .await
+        .json();
+    assert!(body.get("streamToken").is_none());
+}

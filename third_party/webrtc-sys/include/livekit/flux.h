@@ -29,6 +29,7 @@
 #include <cstdint>
 
 #include "api/audio_codecs/audio_encoder_factory.h"
+#include "api/field_trials_view.h"
 #include "api/jsep.h"
 #include "api/neteq/neteq_factory.h"
 #include "api/rtp_parameters.h"
@@ -65,6 +66,20 @@ bool ExternalPlayout();
 // publisher's mic had no retransmission towards the server.
 void AddOpusNack(webrtc::SessionDescriptionInterface* desc);
 
+// Field trials Flux sets at run time (flux_set_field_trial), consulted before
+// `base` (the factory's own trials). Every peer connection factory's
+// environment goes through it, so a trial set before a peer connection or a
+// video stream is created applies to it.
+std::unique_ptr<webrtc::FieldTrialsView> WithFluxFieldTrials(
+    std::unique_ptr<webrtc::FieldTrialsView> base);
+
+// Puts the start bitrate set with flux_set_video_start_bitrate on the video
+// codecs this side sends in a remote answer (as x-google-start-bitrate), so
+// the bandwidth estimator starts there instead of at 300 kbps. libwebrtc
+// takes the send codecs' parameters from the remote description, and the
+// server's answer does not repeat the SDK's offer munging for every codec.
+void ApplyVideoStartBitrate(webrtc::SessionDescriptionInterface* desc);
+
 // Raises an audio sender's encodings to high network priority, which marks
 // its packets DSCP EF (with RTCConfiguration::set_dscp) and lets the
 // network queue voice first. The SDK leaves audio at low (DSCP 0).
@@ -99,6 +114,15 @@ struct FluxNetStats {
 // FEC floor (0 disables it; libwebrtc caps what reaches Opus at 0.2).
 void flux_set_opus_loss_floor(float fraction);
 void flux_opus_stats(FluxOpusStats* out);
+
+// Sets (or, with an empty value, clears) field trial `key` for peer
+// connections and streams created from now on, in libwebrtc's value format
+// (e.g. key "WebRTC-ProbingScreenshareBwe", value "2.5,300,80,40,-60,3").
+void flux_set_field_trial(const char* key, const char* value);
+
+// The start bitrate (kbps) for video senders negotiated from now on (0: leave
+// libwebrtc's). See ApplyVideoStartBitrate.
+void flux_set_video_start_bitrate(uint32_t kbps);
 
 // NetEq waits after a concealment until the buffer holds this percentage of
 // its target delay before decoding again (50 = libwebrtc's own rule).

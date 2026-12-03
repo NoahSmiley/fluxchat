@@ -34,6 +34,7 @@
 #include "api/task_queue/pending_task_safety_flag.h"
 #include "api/units/time_delta.h"
 #include "api/units/timestamp.h"
+#include "pc/rtp_media_utils.h"
 #include "livekit/synthetic_audio_device.h"
 #include "media/base/codec.h"
 #include "media/base/media_constants.h"
@@ -308,6 +309,38 @@ class DelayManagerTrials : public webrtc::FieldTrialsView {
  private:
   webrtc::Environment base_;  // keeps the factory's own trials alive
   std::string value_;
+};
+
+// Start bitrate for video senders, kbps (flux_set_video_start_bitrate).
+std::atomic<uint32_t> g_video_start_kbps{0};
+
+// Field trials set from Rust at run time (flux_set_field_trial).
+std::mutex g_trials_mu;
+std::map<std::string, std::string, std::less<>> g_trials;
+
+class FluxFieldTrials final : public webrtc::FieldTrialsView {
+ public:
+  explicit FluxFieldTrials(std::unique_ptr<webrtc::FieldTrialsView> base)
+      : base_(std::move(base)) {}
+
+  std::string Lookup(absl::string_view key) const override {
+    {
+      std::lock_guard<std::mutex> lock(g_trials_mu);
+      auto it = g_trials.find(key);
+      if (it != g_trials.end()) {
+        return it->second;
+      }
+    }
+    return base_ ? base_->Lookup(key) : std::string();
+  }
+
+  std::unique_ptr<webrtc::FieldTrialsView> CreateCopy() const override {
+    return std::make_unique<FluxFieldTrials>(base_ ? base_->CreateCopy()
+                                                   : nullptr);
+  }
+
+ private:
+  std::unique_ptr<webrtc::FieldTrialsView> base_;
 };
 
 webrtc::Environment WithDelayConfig(const webrtc::Environment& env) {
@@ -755,6 +788,31 @@ void AddOpusNack(webrtc::SessionDescriptionInterface* desc) {
   }
 }
 
+void ApplyVideoStartBitrate(webrtc::SessionDescriptionInterface* desc) {
+  const uint32_t kbps = g_video_start_kbps.load();
+  if (kbps == 0 || desc == nullptr || desc->description() == nullptr ||
+      (desc->GetType() != webrtc::SdpType::kAnswer &&
+       desc->GetType() != webrtc::SdpType::kPrAnswer)) {
+    return;
+  }
+  for (auto& content : desc->description()->contents()) {
+    webrtc::MediaContentDescription* media = content.media_description();
+    // The remote side receives what this side sends.
+    if (media == nullptr || media->type() != webrtc::MediaType::VIDEO ||
+        !webrtc::RtpTransceiverDirectionHasRecv(media->direction())) {
+      continue;
+    }
+    std::vector<webrtc::Codec> codecs = media->codecs();
+    for (auto& codec : codecs) {
+      if (codec.GetResiliencyType() != webrtc::Codec::ResiliencyType::kNone) {
+        continue;
+      }
+      codec.SetParam(webrtc::kCodecParamStartBitrate, static_cast<int>(kbps));
+    }
+    media->set_codecs(codecs);
+  }
+}
+
 bool ExternalPlayout() {
   return g_external.load(std::memory_order_acquire);
 }
@@ -769,6 +827,11 @@ void UnregisterSyntheticDevice(SyntheticAudioDevice* device) {
   if (g_synthetic == device) {
     g_synthetic = nullptr;
   }
+}
+
+std::unique_ptr<webrtc::FieldTrialsView> WithFluxFieldTrials(
+    std::unique_ptr<webrtc::FieldTrialsView> base) {
+  return std::make_unique<FluxFieldTrials>(std::move(base));
 }
 
 }  // namespace flux
@@ -856,6 +919,22 @@ void flux_set_offer_opus_nack(bool enabled) {
 
 void flux_net_sim_uplink_loss(float p) {
   g_up_loss.store(std::clamp(p, 0.0f, 1.0f));
+}
+
+void flux_set_video_start_bitrate(uint32_t kbps) {
+  g_video_start_kbps.store(kbps);
+}
+
+void flux_set_field_trial(const char* key, const char* value) {
+  if (key == nullptr) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(g_trials_mu);
+  if (value == nullptr || value[0] == '\0') {
+    g_trials.erase(key);
+  } else {
+    g_trials[key] = value;
+  }
 }
 
 }  // extern "C"

@@ -158,6 +158,10 @@ pub trait Capturer: Send {
     fn stats(&self) -> CaptureStats {
         CaptureStats::default()
     }
+    /// Delivers the last frame again now (as `repeated`), for a keyframe a viewer asked for
+    /// while the screen is still. Backends that keep no last frame may ignore it (the next
+    /// change, or the zero-hertz repeat, then carries the keyframe).
+    fn request_repeat(&mut self) {}
 }
 
 /// Counters and diagnostics for a running capture: where frames went, so the harness can tell

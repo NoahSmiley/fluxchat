@@ -15,6 +15,9 @@ pub struct VoiceTokenRequest {
     channel_id: String,
     /// Viewers (pop-out windows) watch screen shares and cannot publish.
     viewer: Option<bool>,
+    /// The desktop app's native stream publisher (docs/STREAMING.md) also needs a token: it
+    /// joins the screen room as `<userId>-stream`.
+    stream: Option<bool>,
 }
 
 /// Two rooms per voice channel, both on the self-hosted LiveKit server:
@@ -25,6 +28,11 @@ pub struct VoiceTokenRequest {
 ///   web client (in the desktop app that is the webview, which then carries no voice at all).
 ///
 /// Viewers only ever get the screen room, in both pairs.
+///
+/// A desktop client that asks (`stream: true`) also gets `streamToken`: the native stream
+/// publisher's, for `<userId>-stream` in the screen room, which may publish the screen share
+/// and its audio and nothing else, and subscribes to nothing. Viewers map `<userId>-stream`
+/// back to the member (docs/STREAMING.md, "Rooms and identities").
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceTokenResponse {
@@ -32,6 +40,13 @@ pub struct VoiceTokenResponse {
     url: String,
     screen_token: String,
     screen_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream_token: Option<String>,
+}
+
+/// The native stream publisher's identity in the screen room.
+pub fn stream_identity(user_id: &str) -> String {
+    format!("{user_id}-stream")
 }
 
 /// LiveKit room carrying a channel's screen shares.
@@ -45,6 +60,7 @@ struct Participant<'a> {
     room: &'a str,
     /// Track sources the participant may publish (empty: none).
     sources: &'a [&'a str],
+    subscribe: bool,
 }
 
 fn livekit_token(
@@ -60,7 +76,7 @@ fn livekit_token(
             room: who.room.to_string(),
             can_publish: !who.sources.is_empty(),
             can_publish_sources: who.sources.iter().map(|s| s.to_string()).collect(),
-            can_subscribe: true,
+            can_subscribe: who.subscribe,
             can_update_own_metadata: true,
             ..Default::default()
         })
@@ -112,12 +128,14 @@ pub async fn get_token(
             name: &name,
             room: &screen_room,
             sources: &[],
+            subscribe: true,
         })?;
         return Ok(Json(VoiceTokenResponse {
             screen_token: token.clone(),
             screen_url: config.livekit_url.clone(),
             token,
             url: config.livekit_url.clone(),
+            stream_token: None,
         }));
     }
 
@@ -126,17 +144,31 @@ pub async fn get_token(
         name: &user.username,
         room: &body.channel_id,
         sources: &["microphone"],
+        subscribe: true,
     })?;
     let screen_token = sign(&Participant {
         identity: &user.id,
         name: &user.username,
         room: &screen_room,
         sources: &["screen_share", "screen_share_audio"],
+        subscribe: true,
     })?;
+    let stream_token = if body.stream.unwrap_or(false) {
+        Some(sign(&Participant {
+            identity: &stream_identity(&user.id),
+            name: &user.username,
+            room: &screen_room,
+            sources: &["screen_share", "screen_share_audio"],
+            subscribe: false,
+        })?)
+    } else {
+        None
+    };
     Ok(Json(VoiceTokenResponse {
         token,
         url: config.livekit_url.clone(),
         screen_token,
         screen_url: config.livekit_url.clone(),
+        stream_token,
     }))
 }
