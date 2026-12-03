@@ -7,7 +7,6 @@ import { buildTree, flattenTree } from "@/lib/channel-tree.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { isMuteActive, useNotifStore } from "@/stores/notifications.js";
 import type { SidebarOverlay } from "./ChannelSidebarMenus.js";
-import { GamesSection, isGamesCategory, isInGamesSection } from "./GamesSection.js";
 import { ChannelIcon, DRAG_ACTIVATION, SortableChannelItem } from "./SortableChannelItem.js";
 import { useChannelReorder } from "./useChannelReorder.js";
 
@@ -27,11 +26,8 @@ export function ChannelTree({ serverId, isOwnerOrAdmin, collapsed, onToggleColla
   })));
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: DRAG_ACTIVATION }));
 
-  // Voice channels and rooms are listed by JoinVoiceSection, and the games category by GamesSection.
-  const treeChannels = useMemo(() => {
-    const gamesCategoryId = channels.find(isGamesCategory)?.id ?? null;
-    return channels.filter((c) => !c.isRoom && c.type !== "voice" && !isInGamesSection(c, gamesCategoryId));
-  }, [channels]);
+  // Voice channels and rooms are listed by JoinVoiceSection.
+  const treeChannels = useMemo(() => channels.filter((c) => !c.isRoom && c.type !== "voice"), [channels]);
   const flatList = useMemo(
     () => flattenTree(buildTree(treeChannels), collapsed, activeChannelId),
     [treeChannels, collapsed, activeChannelId],
@@ -89,14 +85,6 @@ export function ChannelTree({ serverId, isOwnerOrAdmin, collapsed, onToggleColla
           )}
         </DragOverlay>
       </DndContext>
-
-      <GamesSection
-        serverId={serverId}
-        isOwnerOrAdmin={isOwnerOrAdmin}
-        collapsed={collapsed}
-        onToggleCollapse={onToggleCollapse}
-        onOverlay={onOverlay}
-      />
 
       <div className="channel-list-spacer" />
       <button className="channel-add-floating-btn" onClick={() => onOverlay({ kind: "create" })} title="Create Channel">

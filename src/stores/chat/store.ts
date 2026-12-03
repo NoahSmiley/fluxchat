@@ -3,7 +3,6 @@ import type { Message, Reaction } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
 import { gateway } from "@/lib/ws.js";
 import { dbg } from "@/lib/debug.js";
-import { isGameChannel } from "@/lib/gameChannels.js";
 import { useAuthStore } from "@/stores/auth.js";
 import type { ChatState, ReactionsByMessage } from "./types.js";
 import { channelSnapshots, serverSnapshots, snapshotChannel, snapshotServer } from "./snapshots.js";
@@ -37,7 +36,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
   userActivities: {},
   activeServerId: null,
   activeChannelId: null,
-  activeGameId: null,
   hasMoreMessages: false,
   messageCursor: null,
   loadingMessages: false,
@@ -102,29 +100,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
   selectChannel: async (channelId) => {
     const current = get();
     if (current.activeChannelId === channelId) return;
-    if (current.activeChannelId && !isGameChannel(current.activeChannelId)) {
-      snapshotChannel(current.activeChannelId, current);
-    }
-
-    if (isGameChannel(channelId)) {
-      set({
-        activeChannelId: channelId,
-        activeGameId: channelId,
-        messages: [],
-        reactions: {},
-        hasMoreMessages: false,
-        messageCursor: null,
-        loadingMessages: false,
-        ...CLEARED_SEARCH,
-      });
-      return;
-    }
+    if (current.activeChannelId) snapshotChannel(current.activeChannelId, current);
 
     get().markChannelRead(channelId);
     const cached = channelSnapshots.get(channelId);
     set({
       activeChannelId: channelId,
-      activeGameId: null,
       messages: cached?.messages ?? [],
       reactions: cached?.reactions ?? {},
       hasMoreMessages: cached?.hasMore ?? false,
@@ -160,7 +141,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
     set({
       activeServerId: null,
       activeChannelId: null,
-      activeGameId: null,
       channels: [],
       messages: [],
       reactions: {},
@@ -246,7 +226,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
       ...(s.activeServerId === serverId && {
         activeServerId: null,
         activeChannelId: null,
-        activeGameId: null,
         channels: [],
         messages: [],
         members: [],

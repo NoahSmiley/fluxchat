@@ -75,7 +75,6 @@ export function handleServerDeleted({ serverId }: WSServerEventOf<"server_delete
     ...(s.activeServerId === serverId && {
       activeServerId: null,
       activeChannelId: null,
-      activeGameId: null,
       channels: [],
       messages: [],
       members: [],

@@ -5,7 +5,6 @@ import { useDMStore } from "@/stores/dm/index.js";
 import { useUIStore, type SidebarPosition } from "@/stores/ui.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { gateway } from "@/lib/ws.js";
-import { GAME_CHANNEL_MAP } from "@/lib/gameChannels.js";
 import { requestNotificationPermission } from "@/lib/notifications.js";
 import { useKeybindListener } from "@/hooks/useKeybindListener.js";
 import { useIdleDetection } from "@/hooks/useIdleDetection.js";
@@ -108,10 +107,9 @@ function FloatingStream({ viewingVoice }: { viewingVoice: boolean }) {
 
 function MainView({ showingDMs }: { showingDMs: boolean }) {
   const activeDMChannelId = useDMStore((s) => s.activeDMChannelId);
-  const { activeServerId, activeChannelId, activeGameId, activeChannelType } = useChatStore(useShallow((s) => ({
+  const { activeServerId, activeChannelId, activeChannelType } = useChatStore(useShallow((s) => ({
     activeServerId: s.activeServerId,
     activeChannelId: s.activeChannelId,
-    activeGameId: s.activeGameId,
     activeChannelType: s.channels.find((c) => c.id === s.activeChannelId)?.type,
   })));
 
@@ -124,8 +122,6 @@ function MainView({ showingDMs }: { showingDMs: boolean }) {
       </div>
     );
   }
-  const game = activeGameId ? GAME_CHANNEL_MAP.get(activeGameId) : undefined;
-  if (game) return <Suspense fallback={null}><game.component /></Suspense>;
   if (activeChannelId) return activeChannelType === "voice" ? <VoiceChannelView /> : <ChatView />;
   return <div className="empty-state">{!activeServerId && <p>Loading...</p>}</div>;
 }

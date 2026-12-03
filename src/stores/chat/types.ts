@@ -46,8 +46,6 @@ export interface ChatState {
   userActivities: Record<string, ActivityInfo>;
   activeServerId: string | null;
   activeChannelId: string | null;
-  /** Set while a client-only game page (see lib/gameChannels) is open. */
-  activeGameId: string | null;
   hasMoreMessages: boolean;
   messageCursor: string | null;
   loadingMessages: boolean;
