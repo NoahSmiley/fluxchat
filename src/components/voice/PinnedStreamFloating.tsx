@@ -4,6 +4,7 @@ import { Maximize2, X } from "lucide-react";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { IconButton } from "@/components/ui/index.js";
 import type { FloatingCorner } from "@/stores/voice/types.js";
+import { OwnStreamPreview } from "./OwnStreamPreview.js";
 import { useScreenShareVideo } from "./useScreenShareVideo.js";
 
 const MIN_WIDTH = 200;
@@ -31,27 +32,32 @@ function useDocumentDrag(active: boolean, onMove: (e: MouseEvent) => void, onUp:
 }
 
 interface Props {
+  /** The member sharing. */
   participantId: string;
+  /** Who publishes it in the screen room (the member, or `<userId>-stream`). */
+  identity: string;
   username: string;
   onGoToStreams: () => void;
 }
 
 /**
  * Picture-in-picture of the pinned stream: drag to snap to a corner, resize from the inner corner,
- * double-click to open it in the call. Its controls show on hover.
+ * double-click to open it in the call. Its controls show on hover. Our own native stream shows
+ * its local preview.
  */
-export function PinnedStreamFloating({ participantId, username, onGoToStreams }: Props) {
+export function PinnedStreamFloating({ participantId, identity, username, onGoToStreams }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const { room, floatingCorner, setFloatingCorner, dismissFloating, floatingSize, setFloatingSize } = useVoiceStore(useShallow((s) => ({
+  const { room, ownNative, floatingCorner, setFloatingCorner, dismissFloating, floatingSize, setFloatingSize } = useVoiceStore(useShallow((s) => ({
     room: s.screenRoom ?? s.room,
+    ownNative: s.localIdentity === participantId && identity !== participantId,
     floatingCorner: s.floatingCorner,
     setFloatingCorner: s.setFloatingCorner,
     dismissFloating: s.dismissFloating,
     floatingSize: s.floatingSize,
     setFloatingSize: s.setFloatingSize,
   })));
-  useScreenShareVideo(videoRef, room, participantId, "preview");
+  useScreenShareVideo(videoRef, ownNative ? null : room, identity, "preview");
 
   const dragStart = useRef<{ mouseX: number; mouseY: number; elX: number; elY: number } | null>(null);
   const [dragPosition, setDragPosition] = useState<{ x: number; y: number } | null>(null);
@@ -119,10 +125,12 @@ export function PinnedStreamFloating({ participantId, username, onGoToStreams }:
       onMouseDown={onMouseDown}
       onDoubleClick={onGoToStreams}
       role="region"
-      aria-label={`${username}'s screen, picture in picture`}
+      aria-label={ownNative ? "Your stream, picture in picture" : `${username}'s screen, picture in picture`}
     >
-      <video ref={videoRef} autoPlay playsInline muted className="floating-stream-video" />
-      <span className="stream-chip floating-stream-label">{username}</span>
+      {ownNative
+        ? <OwnStreamPreview className="floating-stream-video" size={640} />
+        : <video ref={videoRef} autoPlay playsInline muted className="floating-stream-video" />}
+      <span className="stream-chip floating-stream-label">{ownNative ? "You" : username}</span>
       <div className="stream-chip floating-stream-actions" onMouseDown={stopDrag} onDoubleClick={stopDrag}>
         <IconButton size="sm" label="Open in call" icon={<Maximize2 />} tooltipSide="bottom" onClick={onGoToStreams} />
         <IconButton size="sm" label="Close" icon={<X />} tooltipSide="bottom" onClick={dismissFloating} />

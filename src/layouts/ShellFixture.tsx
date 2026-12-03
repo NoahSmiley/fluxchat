@@ -153,7 +153,7 @@ function useFixtureStores(params: URLSearchParams) {
         { userId: "u-jordan", username: "jordan", isMuted: true, isDeafened: true },
       ],
       speakingUserIds: inVoice ? new Set(["u-maya", "u-noah"]) : new Set(),
-      screenSharers: inVoice ? [{ participantId: "u-maya", username: "maya" }] : [],
+      screenSharers: inVoice ? [{ participantId: "u-maya", identity: "u-maya-stream", username: "maya" }] : [],
       isMuted: false,
       isDeafened: false,
       joinVoiceChannel: async (id) => { useVoiceStore.setState({ connectedChannelId: id }); },

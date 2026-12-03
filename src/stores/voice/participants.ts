@@ -1,4 +1,5 @@
 import { Track, type Participant } from "livekit-client";
+import { isStreamIdentity, memberOf } from "./stream-identity.js";
 import type { ScreenShareInfo, VoiceStore, VoiceUser } from "./types.js";
 
 /** LiveKit name, falling back to a short identity. */
@@ -45,15 +46,21 @@ export function syncParticipants(store: VoiceStore) {
 
 /**
  * Rebuilds `screenSharers` from whichever room carries screen share, keeping the pin on a sharer
- * that is still live, otherwise pinning the first one.
+ * that is still live, otherwise pinning the first one. A native stream (`<userId>-stream`) is
+ * listed as its member; a member who somehow shares both ways is listed once, by the native one.
  */
 export function syncScreenSharers(store: VoiceStore) {
   const { room, screenRoom, pinnedScreenShare } = store.getState();
   const source = screenRoom ?? room;
   if (!source) return;
-  const sharers: ScreenShareInfo[] = [source.localParticipant, ...source.remoteParticipants.values()]
-    .filter(hasScreenShare)
-    .map((p) => ({ participantId: p.identity, username: displayName(p) }));
+  const byMember = new Map<string, ScreenShareInfo>();
+  for (const p of [source.localParticipant, ...source.remoteParticipants.values()]) {
+    if (!hasScreenShare(p)) continue;
+    const member = memberOf(p.identity);
+    if (byMember.has(member) && !isStreamIdentity(p.identity)) continue;
+    byMember.set(member, { participantId: member, identity: p.identity, username: displayName(p) });
+  }
+  const sharers = [...byMember.values()];
   const pinStillLive = sharers.some((s) => s.participantId === pinnedScreenShare);
   store.setState({
     screenSharers: sharers,

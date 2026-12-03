@@ -53,7 +53,13 @@ export interface VoiceUser {
 }
 
 export interface ScreenShareInfo {
+  /** The member sharing (their user id): pins, tiles, names and avatars key on it. */
   participantId: string;
+  /**
+   * Who publishes the stream in the screen room: the member themselves (a browser share) or
+   * `<userId>-stream` (the desktop app's native stream). The video is looked up by this.
+   */
+  identity: string;
   username: string;
 }
 

@@ -7,11 +7,16 @@ export interface VoiceTokenResponse {
   /** The screen room on the same server: screen share and its audio (null from older servers). */
   screenToken: string | null;
   screenUrl: string | null;
+  /**
+   * With `stream: true`: the desktop app's native stream publisher, `<userId>-stream` in the
+   * screen room (docs/STREAMING.md). Absent otherwise, and from older servers.
+   */
+  streamToken?: string;
 }
 
 /**
  * `viewer` tokens join the screen room as a separate, subscribe-only identity (pop-out windows);
- * both pairs then point at the screen room.
+ * both pairs then point at the screen room. `stream` adds the native stream publisher's token.
  */
-export const getVoiceToken = (channelId: string, { viewer = false } = {}) =>
-  post<VoiceTokenResponse>("/voice/token", { channelId, ...(viewer && { viewer: true }) });
+export const getVoiceToken = (channelId: string, { viewer = false, stream = false } = {}) =>
+  post<VoiceTokenResponse>("/voice/token", { channelId, ...(viewer && { viewer: true }), ...(stream && { stream: true }) });

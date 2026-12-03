@@ -49,12 +49,14 @@ pub fn run() -> tauri::Result<()> {
             voice::voice_stats,
             voice::stream_caps,
             voice::stream_list_targets,
+            voice::stream_open_permission_settings,
             voice::stream_set_codec,
             voice::stream_set_key,
             voice::stream_set_send_key_index,
             voice::stream_start,
             voice::stream_stats,
             voice::stream_stop,
+            voice::stream_thumbnails,
             #[cfg(windows)]
             global_keys::start_global_key_listen,
             #[cfg(windows)]
@@ -75,5 +77,11 @@ pub fn run() -> tauri::Result<()> {
         Ok(())
     });
 
-    builder.run(context)
+    builder.build(context)?.run(|app, event| {
+        // Quitting ends a native stream cleanly (the webview may not get to say so).
+        if let tauri::RunEvent::Exit = event {
+            voice::stop_stream_on_exit(app);
+        }
+    });
+    Ok(())
 }

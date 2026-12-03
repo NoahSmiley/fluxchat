@@ -1,0 +1,376 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { FakeCallE2EE, FakeRemotePublication, FakeRemoteTrack, FakeRoom, installMediaFakes } from "./voice-fakes.js";
+
+/**
+ * The desktop app's native stream in a call (src/stores/voice/native-stream.ts): going live from
+ * the picker, its key, its codec following the viewers, stopping, and how the webview treats our
+ * own `<userId>-stream` and everyone else's.
+ */
+
+const mocks = vi.hoisted(() => ({
+  getVoiceToken: vi.fn(),
+  send: vi.fn(),
+  broadcastState: vi.fn(),
+  invoke: vi.fn(async (_command: string, _args?: unknown): Promise<unknown> => undefined),
+  listeners: [] as ((event: { payload: unknown }) => void)[],
+}));
+
+vi.mock("livekit-client", async () => (await import("./voice-fakes.js")).fakeLiveKitModule());
+vi.mock("@/lib/tauri.js", () => ({ isTauri: true }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async (_name: string, handler: (event: { payload: unknown }) => void) => {
+    mocks.listeners.push(handler);
+    return () => {};
+  }),
+}));
+vi.mock("@/lib/api/index.js", () => ({ getVoiceToken: mocks.getVoiceToken }));
+vi.mock("@/lib/ws.js", () => ({ gateway: { send: mocks.send, on: vi.fn(), onConnect: vi.fn() } }));
+vi.mock("@/lib/broadcast.js", () => ({ broadcastState: mocks.broadcastState, onCommand: vi.fn(), isPopout: () => false }));
+vi.mock("@/lib/debug.js", () => ({ dbg: vi.fn() }));
+vi.mock("@/lib/e2ee/call.js", async () => (await import("./voice-fakes.js")).fakeE2EEModules.call());
+vi.mock("@/lib/e2ee/identity.js", async () => (await import("./voice-fakes.js")).fakeE2EEModules.identity());
+vi.mock("@/lib/e2ee/known-keys.js", async () => (await import("./voice-fakes.js")).fakeE2EEModules.knownKeys());
+vi.mock("@/lib/e2ee/livekit-keys.js", async () => (await import("./voice-fakes.js")).fakeE2EEModules.livekitKeys());
+vi.mock("@/lib/sounds.js", () => ({
+  playPresenceSound: vi.fn(),
+  playMuteSound: vi.fn(),
+  playUnmuteSound: vi.fn(),
+  playDeafenSound: vi.fn(),
+  playUndeafenSound: vi.fn(),
+  playStreamStartSound: vi.fn(),
+}));
+vi.mock("@/stores/auth.js", () => ({ useAuthStore: { getState: () => ({ user: { id: "me", username: "Me" } }) } }));
+vi.mock("@/stores/spotify/store.js", () => ({ useSpotifyStore: { getState: () => ({ leaveSession: vi.fn() }) } }));
+vi.mock("@/stores/chat/store.js", () => ({
+  useChatStore: {
+    getState: () => ({
+      activeServerId: "srv",
+      activeChannelId: "ch1",
+      channels: [{ id: "ch1", type: "voice", serverId: "srv", bitrate: 96_000 }],
+      selectChannel: vi.fn(),
+    }),
+  },
+}));
+vi.mock("@ricky0123/vad-web", () => ({ MicVAD: { new: vi.fn() } }));
+
+import { useVoiceStore } from "@/stores/voice/index.js";
+import { useGoLiveStore } from "@/stores/voice/native-stream.js";
+import type { CallKeys } from "@/stores/voice/e2ee.js";
+import type { NativeStreamCaps, NativeStreamTarget } from "@/stores/voice/native.js";
+
+/** The store loaded (and set up the native stream) with the imports above. */
+const stoppedAtStartup = mocks.invoke.mock.calls.some(([c]) => c === "stream_stop");
+const initialVoice = useVoiceStore.getState();
+const initialGoLive = useGoLiveStore.getState();
+const flush = () => new Promise((r) => setTimeout(r, 0));
+const calls = (command: string) => mocks.invoke.mock.calls.filter(([c]) => c === command).map(([, args]) => args);
+const commands = () => mocks.invoke.mock.calls.map(([c]) => c);
+const emit = (payload: unknown) => mocks.listeners.forEach((listener) => listener({ payload }));
+
+const MACBOOK: NativeStreamTarget = {
+  id: "display:1", kind: "display", name: "Built-in Display", appName: null, width: 3456, height: 2234, refreshHz: 120,
+};
+const EDITOR: NativeStreamTarget = { id: "window:9", kind: "window", name: "main.rs", appName: "Zed", width: 2400, height: 1500, refreshHz: 120 };
+const CAPS: NativeStreamCaps[] = [
+  { codec: "hevc", maxWidth: 4096, maxHeight: 2304, maxFps: 240, name: "Apple HEVC (HW)" },
+  { codec: "h264", maxWidth: 4096, maxHeight: 2304, maxFps: 200, name: "Apple H.264 (HW)" },
+];
+const KEY = new Uint8Array(32).fill(7);
+
+function screenRoom(): FakeRoom {
+  return FakeRoom.created[0];
+}
+
+function keys(): CallKeys {
+  return (FakeCallE2EE.created[0].options as unknown as { keys: CallKeys }).keys;
+}
+
+/** A member of the screen room who watches and says what they decode. */
+function viewer(identity: string, decodes?: string) {
+  const p = screenRoom().addRemote(identity);
+  if (decodes !== undefined) p.attributes = { "flux.decode": decodes };
+  return p;
+}
+
+/** Someone publishing a screen share in the screen room (a member, or a `-stream`). */
+function publisher(identity: string, name: string) {
+  const room = screenRoom();
+  const p = room.addRemote(identity);
+  p.name = name;
+  const video = new FakeRemotePublication("screen_share", `TR_${identity}_v`);
+  const audio = new FakeRemotePublication("screen_share_audio", `TR_${identity}_a`);
+  p.videoTrackPublications.set(video.trackSid, video);
+  room.emit("trackPublished", video, p);
+  room.emit("trackPublished", audio, p);
+  return { participant: p, video, audio };
+}
+
+async function join() {
+  await useVoiceStore.getState().joinVoiceChannel("ch1");
+  await flush();
+}
+
+async function goLive(target = MACBOOK) {
+  await useVoiceStore.getState().toggleScreenShare();
+  await flush();
+  useGoLiveStore.getState().setChoice({ ...useGoLiveStore.getState().choice, tab: target.kind, targetId: target.id });
+  await useGoLiveStore.getState().goLive();
+}
+
+beforeEach(async () => {
+  vi.clearAllMocks();
+  localStorage.clear();
+  installMediaFakes();
+  vi.stubGlobal("Worker", class { terminate = vi.fn(); });
+  FakeRoom.created = [];
+  FakeCallE2EE.created = [];
+  mocks.getVoiceToken.mockImplementation(async (_channelId: string, options?: { stream?: boolean }) => ({
+    token: "voice-t", url: "wss://lk", screenToken: "screen-t", screenUrl: "wss://lk",
+    ...(options?.stream && { streamToken: "stream-t" }),
+  }));
+  mocks.invoke.mockImplementation(async (command: string, args?: unknown) => {
+    switch (command) {
+      case "voice_join": return { identity: "me", name: "Me" };
+      case "stream_list_targets": return [MACBOOK, EDITOR];
+      case "stream_caps": return CAPS;
+      case "stream_thumbnails": return [];
+      case "stream_start": {
+        const { request } = args as { request: { codec: string } };
+        return { identity: "me-stream", codec: request.codec, width: 1670, height: 1080, fps: 60, bitrateKbps: 12_000, audio: true };
+      }
+      case "stream_set_codec": return (args as { codec: string }).codec;
+      default: return undefined;
+    }
+  });
+  useVoiceStore.setState(initialVoice, true);
+  useGoLiveStore.setState(initialGoLive, true);
+  await flush();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  useVoiceStore.getState().leaveVoiceChannel();
+});
+
+describe("what the webview decodes", () => {
+  it("tells the screen room, so streamers pick a codec it shows", async () => {
+    await join();
+    await flush();
+    // jsdom has no WebRTC: H.264, the floor every client decodes.
+    expect(screenRoom().localParticipant.setAttributes).toHaveBeenCalledWith({ "flux.decode": "h264" });
+  });
+});
+
+describe("frame keys for native streams", () => {
+  it("installs every member's screen key for them and for their native stream", async () => {
+    await join();
+    await keys().setRemoteKey("screen", "bob", 3, KEY);
+
+    const provider = (useVoiceStore.getState().screenRoom as unknown as FakeRoom).options.e2ee as { keyProvider: { setKey: ReturnType<typeof vi.fn> } };
+    expect(provider.keyProvider.setKey.mock.calls.map(([identity, index]) => [identity, index])).toEqual([["bob", 3], ["bob-stream", 3]]);
+    // Pop-outs get both too.
+    const [message] = mocks.broadcastState.mock.calls.filter(([m]) => m.type === "screen-keys").map(([m]) => m).slice(-1);
+    expect(message.keys.map((k: { identity: string }) => k.identity)).toEqual(["bob", "bob-stream"]);
+  });
+
+  it("gives our own screen key to the native stream as <userId>-stream and sends with it", async () => {
+    await join();
+    keys().setOwnKey("screen", 5, KEY);
+    await keys().syncNativeStreamKey();
+
+    expect(calls("stream_set_key")[0]).toEqual({ identity: "me-stream", index: 5, key: Array.from(KEY) });
+    expect(calls("stream_set_send_key_index")).toContainEqual({ index: 5 });
+    const order = commands();
+    expect(order.indexOf("stream_set_key")).toBeLessThan(order.indexOf("stream_set_send_key_index"));
+    // Our voice key never goes there, nor the stream key to voice.
+    const streamKeys = calls("stream_set_key").length;
+    keys().setOwnKey("voice", 5, KEY);
+    await flush();
+    expect(calls("stream_set_key")).toHaveLength(streamKeys);
+    expect(calls("voice_set_e2ee_key")).toEqual([{ identity: "me", index: 5, key: Array.from(KEY) }]);
+  });
+
+  it("ends on the newest key when epochs change while a key is going in", async () => {
+    await join();
+    keys().setOwnKey("screen", 1, KEY);
+    keys().setOwnKey("screen", 2, KEY);
+    await keys().syncNativeStreamKey();
+    expect(calls("stream_set_send_key_index").slice(-1)).toEqual([{ index: 2 }]);
+  });
+});
+
+describe("going live", () => {
+  it("opens the picker instead of the browser's share dialog", async () => {
+    await join();
+    await useVoiceStore.getState().toggleScreenShare();
+    await flush();
+    expect(useGoLiveStore.getState()).toMatchObject({ pickerOpen: true, targets: [MACBOOK, EDITOR], caps: CAPS });
+    expect(screenRoom().localParticipant.setScreenShareEnabled).not.toHaveBeenCalled();
+  });
+
+  it("starts the stream with its own token, after its key, at the codec every viewer decodes", async () => {
+    await join();
+    keys().setOwnKey("screen", 4, KEY);
+    viewer("bob", "hevc,h264");
+    viewer("carol", "av1,hevc,h264");
+    await goLive();
+
+    expect(mocks.getVoiceToken).toHaveBeenLastCalledWith("ch1", { stream: true });
+    const order = commands();
+    expect(order.lastIndexOf("stream_set_send_key_index")).toBeLessThan(order.indexOf("stream_start"));
+    expect(calls("stream_start")).toEqual([{
+      request: { url: "wss://lk", token: "stream-t", targetId: "display:1", preset: "1080p60", mode: "motion", codec: "hevc", audio: true, cursor: true },
+    }]);
+    expect(useVoiceStore.getState().isScreenSharing).toBe(true);
+    expect(useGoLiveStore.getState()).toMatchObject({ pickerOpen: false, starting: false, codec: "hevc", live: { target: MACBOOK } });
+    // The choice is remembered.
+    expect(JSON.parse(localStorage.getItem("flux-go-live")!)).toMatchObject({ targetId: "display:1", resolution: "1080p" });
+  });
+
+  it("sends H.264 to a room with a viewer who hasn't said what it decodes", async () => {
+    await join();
+    viewer("bob", "hevc,h264");
+    viewer("ios-user");
+    await goLive();
+    expect(calls("stream_start")[0]).toMatchObject({ request: { codec: "h264" } });
+  });
+
+  it("moves to H.264 when a viewer who can't show HEVC joins, and back when they can", async () => {
+    await join();
+    viewer("bob", "hevc,h264");
+    await goLive();
+    vi.useFakeTimers();
+
+    const dave = viewer("dave");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls("stream_set_codec")).toEqual([{ codec: "h264" }]);
+    expect(useGoLiveStore.getState().codec).toBe("h264");
+
+    dave.attributes = { "flux.decode": "hevc,h264" };
+    screenRoom().emit("participantAttributesChanged", dave.attributes, dave);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls("stream_set_codec")).toEqual([{ codec: "h264" }, { codec: "hevc" }]);
+
+    // Other streamers' publishers never count as viewers.
+    publisher("bob-stream", "Bob");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls("stream_set_codec")).toHaveLength(2);
+  });
+
+  it("explains a missing Screen Recording permission", async () => {
+    await join();
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "voice_join") return { identity: "me", name: "Me" };
+      if (command === "stream_list_targets") throw "stream: screen capture permission denied";
+      return undefined;
+    });
+    await useVoiceStore.getState().toggleScreenShare();
+    await flush();
+    expect(useGoLiveStore.getState()).toMatchObject({ pickerOpen: true, permissionDenied: true, targets: [] });
+  });
+
+  it("keeps the picker open with the reason when the stream can't start", async () => {
+    await join();
+    const fallback = mocks.invoke.getMockImplementation()!;
+    mocks.invoke.mockImplementation(async (command: string, args?: unknown) => {
+      if (command === "stream_start") throw "stream: this computer has no hardware video encoder";
+      return fallback(command, args);
+    });
+    await goLive();
+    expect(useGoLiveStore.getState()).toMatchObject({
+      pickerOpen: true, starting: false, live: null, startError: "This computer has no hardware video encoder",
+    });
+    expect(useVoiceStore.getState().isScreenSharing).toBe(false);
+  });
+});
+
+describe("while live", () => {
+  it("shows the engine's state, stats and fallbacks", async () => {
+    await join();
+    await goLive();
+    emit({ type: "streamState", state: "live", error: "Streaming in h264 (hevc was not available)" });
+    emit({ type: "streamStats", stats: { state: "live", codec: "h264", width: 1670, height: 1080, encodedFps: 60, bitrateKbps: 11_800 } });
+    emit({ type: "streamEncryption", identity: "me-stream", state: "ok" });
+
+    expect(useGoLiveStore.getState()).toMatchObject({
+      engineState: "live",
+      codec: "h264",
+      encryption: "ok",
+      notice: { tone: "info", text: "Streaming in H.264 (HEVC was not available)" },
+    });
+  });
+
+  it("says why when the engine ends the stream", async () => {
+    await join();
+    await goLive();
+    emit({ type: "streamState", state: "stopped", error: "stream: window:9 is gone" });
+    await flush();
+
+    expect(useVoiceStore.getState().isScreenSharing).toBe(false);
+    expect(useGoLiveStore.getState()).toMatchObject({ live: null, notice: { tone: "error", text: "Your stream stopped: what you shared closed or disconnected." } });
+    expect(commands()).toContain("stream_stop");
+  });
+});
+
+describe("stopping", () => {
+  it("stops from the controls", async () => {
+    await join();
+    await goLive();
+    mocks.invoke.mockClear();
+    await useVoiceStore.getState().toggleScreenShare();
+    expect(commands()).toEqual(["stream_stop"]);
+    expect(useVoiceStore.getState().isScreenSharing).toBe(false);
+    expect(useGoLiveStore.getState().live).toBeNull();
+  });
+
+  it("stops when leaving the call or switching rooms", async () => {
+    await join();
+    await goLive();
+    mocks.invoke.mockClear();
+    useVoiceStore.getState().leaveVoiceChannel();
+    await flush();
+    expect(commands()).toContain("stream_stop");
+    expect(useGoLiveStore.getState().live).toBeNull();
+  });
+
+  it("stops a stream left running by an earlier page as the app starts", () => {
+    expect(stoppedAtStartup).toBe(true);
+  });
+});
+
+describe("streams in the screen room", () => {
+  it("never watches or plays our own native stream, and lists it as ours", async () => {
+    await join();
+    const { participant, video, audio } = publisher("me-stream", "Me");
+    expect(video.setSubscribed).toHaveBeenCalledWith(false);
+    expect(audio.setSubscribed).toHaveBeenCalledWith(false);
+
+    // Subscribed anyway (it raced the unsubscribe): not played.
+    const track = new FakeRemoteTrack("audio");
+    screenRoom().emit("trackSubscribed", track, audio, participant);
+    expect(track.attach).not.toHaveBeenCalled();
+
+    expect(useVoiceStore.getState().screenSharers).toEqual([{ participantId: "me", identity: "me-stream", username: "Me" }]);
+  });
+
+  it("lists another member's native stream as that member", async () => {
+    await join();
+    publisher("bob-stream", "Bob");
+    expect(useVoiceStore.getState().screenSharers).toEqual([{ participantId: "bob", identity: "bob-stream", username: "Bob" }]);
+    expect(useVoiceStore.getState().pinnedScreenShare).toBe("bob");
+  });
+
+  it("plays screen share video and audio with no jitter buffer target", async () => {
+    await join();
+    const { participant, video, audio } = publisher("bob-stream", "Bob");
+    const videoTrack = new FakeRemoteTrack("video");
+    const audioTrack = new FakeRemoteTrack("audio");
+    screenRoom().emit("trackSubscribed", videoTrack, video, participant);
+    screenRoom().emit("trackSubscribed", audioTrack, audio, participant);
+    expect(videoTrack.receiver.jitterBufferTarget).toBe(0);
+    expect(audioTrack.receiver.jitterBufferTarget).toBe(0);
+    // And the screen audio plays.
+    expect(audioTrack.attach).toHaveBeenCalled();
+  });
+});

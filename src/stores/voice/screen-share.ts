@@ -1,5 +1,7 @@
 import { Track, type LocalTrackPublication, type Room, type TrackPublishDefaults } from "livekit-client";
 import { dbg } from "@/lib/debug.js";
+import { isNativeVoice } from "./native.js";
+import { useGoLiveStore } from "./native-stream.js";
 import { SCREEN_SHARE_PRESETS, type ScreenSharePreset, type ScreenShareQuality, type VoiceStore } from "./types.js";
 
 /** Publish defaults for screen share, shared by the voice room and the hybrid screen room. */
@@ -26,8 +28,18 @@ function applyCaptureConstraints(track: MediaStreamTrack, preset: ScreenSharePre
   }).catch((e) => dbg("voice", "Screen share constraints rejected", e));
 }
 
-/** Starts or stops sharing; `isScreenSharing` follows the room's local publish events. */
+/**
+ * Starts or stops sharing. In the desktop app that is the native stream: starting opens the Go
+ * Live picker. In a browser `isScreenSharing` follows the room's local publish events.
+ */
 export async function toggleScreenShare(store: VoiceStore, displaySurface?: "monitor" | "window") {
+  if (isNativeVoice()) {
+    if (!store.getState().connectedChannelId) return;
+    const goLive = useGoLiveStore.getState();
+    if (store.getState().isScreenSharing || goLive.live || goLive.starting) await goLive.stop();
+    else goLive.openPicker();
+    return;
+  }
   const { room, screenRoom, isScreenSharing, screenShareQuality } = store.getState();
   const target = screenRoom ?? room;
   if (!target) return;

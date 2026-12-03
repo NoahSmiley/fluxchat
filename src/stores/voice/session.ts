@@ -16,6 +16,8 @@ import {
   isNativeVoice, nativeVoice, useNativeVoiceStore,
   type NativeEncryptionState, type NativeParticipant, type NativeSettings, type NativeVoiceEvent,
 } from "./native.js";
+import { reportDecoders } from "./decode-caps.js";
+import { initNativeStream, stopNativeStream, type StreamContext } from "./native-stream.js";
 import { displayName, syncParticipants, syncScreenSharers } from "./participants.js";
 import { RemoteAudio } from "./remote-audio.js";
 import { bindScreenRoom, bindVoiceRoom } from "./room-events.js";
@@ -74,7 +76,7 @@ class VoiceSession {
 
   /** Joins the call's encryption group; the gateway must already have heard the voice join. */
   startEncryption(selfId: string) {
-    const keys = new CallKeys(selfId, { voice: this.voiceKeys, screen: this.screenKeys });
+    const keys = new CallKeys(selfId, { voice: this.voiceKeys, screen: this.screenKeys, nativeStream: this.native });
     this.encryption = new CallEncryption(this.channelId, selfId, keys, this.store);
     void this.encryption.start();
   }
@@ -101,6 +103,8 @@ class VoiceSession {
     try {
       await screenRoom.setE2EEEnabled(true);
       await screenRoom.connect(url, token);
+      // What this client decodes in hardware, for the streamers' codec choice.
+      void reportDecoders(screenRoom);
     } catch (e) {
       dbg("voice", "Screen share room unavailable; voice continues without screen share", e);
       this.screenRoom = null;
@@ -176,7 +180,11 @@ class VoiceSession {
     this.remoteAudio.dispose();
     this.encryption?.dispose();
     stopLobbyMusic(this.store);
-    if (this.native) nativeVoice.leave().catch((e) => dbg("voice", "Leaving native voice failed", e));
+    if (this.native) {
+      // Leaving the call or switching rooms ends our stream with it.
+      void stopNativeStream();
+      nativeVoice.leave().catch((e) => dbg("voice", "Leaving native voice failed", e));
+    }
     const closing = [this.screenRoom, this.room].filter((room) => room !== null).map(closeRoom);
     Promise.allSettled(closing).then(() => this.workers.forEach((worker) => worker.terminate()));
   }
@@ -571,11 +579,26 @@ function handleNativeEvent(store: VoiceStore, event: NativeVoiceEvent) {
   }
 }
 
+/** What the native stream needs from the call it starts in; null when not in one. */
+function streamContext(store: VoiceStore): StreamContext | null {
+  const session = active;
+  const { connectedChannelId, localIdentity } = store.getState();
+  if (!session?.native || session.disposed || connectedChannelId !== session.channelId || !localIdentity) return null;
+  return {
+    channelId: session.channelId,
+    selfId: localIdentity,
+    screenRoom: session.screenRoom,
+    syncKey: () => session.encryption?.keys.syncNativeStreamKey() ?? Promise.resolve(),
+    isCurrent: () => active === session && !session.disposed,
+  };
+}
+
 /** In the desktop app: listens to the native engine and keeps its settings in step with the store. */
 export function initNativeVoice(store: VoiceStore) {
   if (!isNativeVoice()) return;
   nativeVoice.onEvent((event) => handleNativeEvent(store, event))
     .catch((e) => dbg("voice", "Native voice events unavailable", e));
+  initNativeStream(store, () => streamContext(store));
   const push = () => nativeVoice.configure(nativeSettings(store.getState().audioSettings))
     .catch((e) => dbg("voice", "Configuring native voice failed", e));
   void push();

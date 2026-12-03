@@ -48,6 +48,82 @@
   flex-shrink: 0;
 }
 
+/* What the native stream sends, measured by the engine once a second. */
+.stream-own-stats {
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* The stream details popover: one row per stage of the pipeline. */
+.stream-details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 312px;
+  max-width: 100%;
+}
+
+.stream-details-title {
+  color: var(--text-muted);
+}
+
+.stream-details-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+
+.stream-details-row {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: var(--space-3);
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+}
+.stream-details-row dt {
+  color: var(--text-muted);
+}
+.stream-details-row dd {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.stream-details-empty {
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+}
+
+/* A fallback the stream made while live, or why it ended. */
+.stream-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-4);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.stream-notice > svg {
+  flex: none;
+  width: var(--icon-dense);
+  height: var(--icon-dense);
+  color: var(--text-muted);
+}
+.stream-notice[data-tone="error"] > svg {
+  color: var(--danger);
+}
+.stream-notice-text {
+  flex: 1;
+  min-width: 0;
+}
+
 /* Not a voice style: the app-wide .loading-spinner (App, LoginPage, EmojiSearch, modals) turns
    with this. It stays until those move to the Spinner primitive. */
 @keyframes spin {

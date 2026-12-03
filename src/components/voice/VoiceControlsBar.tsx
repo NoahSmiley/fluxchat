@@ -1,6 +1,8 @@
 import { useShallow } from "zustand/react/shallow";
 import { Headphones, HeadphoneOff, Mic, MicOff, MonitorOff, MonitorUp, PhoneOff, Settings } from "lucide-react";
 import { useVoiceStore } from "@/stores/voice/index.js";
+import { isNativeVoice } from "@/stores/voice/native.js";
+import { useGoLiveStore } from "@/stores/voice/native-stream.js";
 import { useKeybindsStore, type KeybindAction } from "@/stores/keybinds.js";
 import { useUIStore } from "@/stores/ui.js";
 import { IconButton } from "@/components/ui/index.js";
@@ -27,6 +29,11 @@ export function VoiceControlsBar() {
   const openSettings = useUIStore((s) => s.openSettings);
   const muteKey = useKeybind("toggle-mute");
   const deafenKey = useKeybind("toggle-deafen");
+  // The desktop app streams natively: Go Live, with a picker.
+  const native = isNativeVoice();
+  const startingStream = useGoLiveStore((s) => s.starting);
+  const sharing = isScreenSharing || startingStream;
+  const shareLabel = native ? (sharing ? "Stop streaming" : "Go live") : (sharing ? "Stop sharing" : "Share your screen");
 
   return (
     <div className="call-controls">
@@ -51,9 +58,9 @@ export function VoiceControlsBar() {
         />
         <IconButton
           size="lg"
-          label={isScreenSharing ? "Stop sharing" : "Share your screen"}
-          icon={isScreenSharing ? <MonitorOff /> : <MonitorUp />}
-          pressed={isScreenSharing}
+          label={shareLabel}
+          icon={sharing ? <MonitorOff /> : <MonitorUp />}
+          pressed={sharing}
           onClick={() => toggleScreenShare()}
         />
         <IconButton size="lg" label="Settings" icon={<Settings />} onClick={openSettings} />

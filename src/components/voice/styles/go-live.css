@@ -1,0 +1,225 @@
+/* ── Go live: the native stream's picker ──
+   Targets as pictures in a grid, the choices under them as settings rows (label and plain-words
+   hint on the left, the control on the right, hairlines between). The picked target is the only
+   accent: a 2px edge. */
+
+.golive.ui-dialog {
+  --dialog-w: 760px;
+}
+
+.golive .ui-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding-bottom: 0;
+}
+
+/* The targets: three across, the grid scrolls when there are many windows. */
+.golive-targets {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+  max-height: 340px;
+  min-height: 176px;
+  margin: 0 calc(var(--space-1) * -1);
+  padding: var(--space-1);
+  overflow-y: auto;
+}
+
+.golive-targets-status {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 160px;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+}
+
+.golive-target {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font: inherit;
+}
+
+.golive-thumb {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 16 / 10;
+  margin-bottom: var(--space-1-5);
+  overflow: hidden;
+  color: var(--text-muted);
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  transition: border-color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
+}
+.golive-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.golive-thumb svg {
+  width: 28px;
+  height: 28px;
+}
+
+.golive-target:hover .golive-thumb {
+  border-color: var(--text-muted);
+}
+.golive-target[aria-pressed="true"] .golive-thumb {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.golive-target:focus-visible {
+  outline: none;
+}
+.golive-target:focus-visible .golive-thumb {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+
+.golive-target-name {
+  overflow: hidden;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.golive-target-meta {
+  overflow: hidden;
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The choices. */
+.golive-settings {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+}
+
+.golive-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-6);
+  min-height: 52px;
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--border);
+}
+.golive-row:last-child {
+  border-bottom: none;
+}
+
+.golive-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+  max-width: 380px;
+}
+
+.golive-row-label {
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.golive-row-hint {
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-secondary);
+}
+
+.golive-row-control {
+  display: flex;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+/* The footer: what will go out (or why it didn't), then the actions. */
+.golive-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.golive-summary.golive-error {
+  color: var(--danger);
+  white-space: normal;
+}
+
+/* Screen Recording permission. */
+.golive-permission {
+  display: flex;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  margin-bottom: var(--space-4);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.golive-permission-icon {
+  flex: none;
+  width: var(--icon-call);
+  height: var(--icon-call);
+  margin-top: var(--space-0-5);
+  color: var(--text-secondary);
+}
+
+.golive-permission-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+}
+
+.golive-permission-title {
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.golive-permission-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-left: var(--space-5);
+}
+
+.golive-permission-actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}

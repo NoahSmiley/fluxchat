@@ -187,10 +187,22 @@ const fakeScreenTrack = {
     if (video) video.srcObject = null;
     return [];
   },
+  /** A viewer's receive stats: HEVC, hardware decoded, a few ms in the jitter buffer. */
+  async getRTCStatsReport() {
+    return new Map<string, unknown>([
+      ["c1", { type: "codec", id: "c1", mimeType: "video/H265" }],
+      ["in", {
+        type: "inbound-rtp", kind: "video", codecId: "c1", framesDecoded: 600, totalDecodeTime: 1.2,
+        jitterBufferEmittedCount: 600, jitterBufferDelay: 2.4,
+      }],
+    ]) as unknown as RTCStatsReport;
+  },
 };
 
 const fakeScreenPublication = {
   track: fakeScreenTrack,
+  /** Several layers (simulcast), for the viewer quality menu: `?layers=1`. */
+  simulcasted: new URLSearchParams(location.search).get("layers") === "1",
   setVideoDimensions() {},
   setVideoQuality() {},
 };
