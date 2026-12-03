@@ -154,6 +154,10 @@ pub struct EncodedFrame {
 /// A running capture. Frames and audio arrive on the backend's own threads.
 pub trait Capturer: Send {
     fn stop(&mut self);
+    /// Delivers the last frame again now (as `repeated`), for a keyframe a viewer asked for
+    /// while the screen is still. Backends that keep no last frame may ignore it (the next
+    /// change, or the zero-hertz repeat, then carries the keyframe).
+    fn request_repeat(&mut self) {}
 }
 
 pub type FrameSink = Box<dyn FnMut(Frame) + Send>;

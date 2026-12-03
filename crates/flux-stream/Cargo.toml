@@ -6,7 +6,46 @@ description = "Screen capture and hardware encoding for Flux streams (docs/STREA
 
 [dependencies]
 thiserror = "2"
+log = "0.4"
 
 # Platform backends add their own dependencies under target-specific tables:
 # [target.'cfg(target_os = "macos")'.dependencies] for ScreenCaptureKit / VideoToolbox,
 # [target.'cfg(windows)'.dependencies] for Windows.Graphics.Capture / Media Foundation / NVENC.
+
+# macOS: ScreenCaptureKit through objc2 (an Objective-C API: the stream delegate is a class
+# defined here); VideoToolbox, CoreMedia, CoreVideo and IOSurface are C APIs called directly
+# (src/mac/ffi.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.3"
+block2 = "0.6.2"
+dispatch2 = "0.3.0"
+libc = "0.2"
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSEnumerator",
+    "NSError",
+    "NSString",
+    "NSObject",
+] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CFCGTypes",
+] }
+objc2-core-media = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CMSampleBuffer",
+    "CMTime",
+    "CMBase",
+] }
+objc2-screen-capture-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "SCShareableContent",
+    "SCStream",
+    "block2",
+    "dispatch2",
+    "libc",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "objc2-core-media",
+] }
