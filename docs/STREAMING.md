@@ -116,13 +116,17 @@ testing another GPU.
   textures (BT.709 limited range, signalled in the VUI) at `max_size`, letterboxed if the aspect
   differs. Desktop Duplication can only capture monitors on the shared device's GPU, draws the
   cursor in with GDI on a GPU texture, and turns rotated monitors upright. A window that resizes
-  keeps the stream's size; its content is fitted in. A still screen repeats the last frame at 5 Hz.
+  keeps the stream's size; its content is fitted in. Below the display's rate a frame that comes
+  early waits for its slot (replaced if a newer one comes first), so the last change on screen
+  always goes out. A still screen repeats the last frame at 5 Hz.
 - Audio: a display share takes everything playing except Flux's process tree (WebView2's
   processes are in that tree); a window share only the shared app's tree.
 - Encoding: `create_encoder` uses NVENC on NVIDIA (falling back to Media Foundation if a session
   won't open, e.g. the consumer driver's limit on concurrent sessions) and the MFT elsewhere. Both
   run CBR without B-frames, IDR on request plus a time-based safety keyframe, and drop (and count)
-  the oldest waiting frame rather than queue more than two or three. `encoder_caps` opens real
+  the oldest waiting frame rather than queue more than two or three. A session that fails every
+  frame for half a second makes `encode` return an error, so the caller can open another
+  (for instance with `EncoderBackend::MediaFoundation`). `encoder_caps` opens real
   sessions from 4K down and times encodes (about a second, then cached).
 - Windows-only extras: `start_capture_with` (`CaptureOptions`: BGRA output, repeat rate, forcing
   Desktop Duplication), `create_encoder_with` (`EncoderOptions`: backend, NVENC intra refresh),

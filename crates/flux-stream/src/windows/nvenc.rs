@@ -119,6 +119,9 @@ const DLL: windows::core::PCWSTR = windows::core::w!("nvEncodeAPI.dll");
 
 /// Frames waiting while one encodes; beyond this the oldest are dropped (and counted).
 const QUEUE_MAX: usize = 2;
+/// Frames in a row the session may fail before `encode` reports it broken (about half a second
+/// at 60 fps), so the caller can open another session rather than stream nothing.
+const MAX_CONSECUTIVE_FAILURES: u32 = 30;
 /// Registered input textures (capture pools reuse a handful); the cache resets past this.
 const MAX_REGISTERED: usize = 16;
 
@@ -611,7 +614,7 @@ impl Session {
     }
 
     /// Applies one message; frames go to `queue`. Returns false on `Stop`.
-    fn handle(&mut self, msg: Msg, queue: &mut VecDeque<Pending>, shared: &Shared) -> bool {
+    fn handle(&mut self, msg: Msg, queue: &mut VecDeque<Pending>) -> bool {
         match msg {
             Msg::Frame {
                 surface,
@@ -627,10 +630,9 @@ impl Session {
                 });
             }
             Msg::Rate { bitrate, fps } => {
-                if let Err(e) = self.reconfigure(bitrate, fps) {
-                    *shared.failed.lock().unwrap_or_else(PoisonError::into_inner) =
-                        Some(e.to_string());
-                }
+                // A refused change leaves the session running at its previous rate; the next
+                // estimate from the network tries again.
+                let _ = self.reconfigure(bitrate, fps);
             }
             Msg::Stop => return false,
         }
@@ -639,18 +641,19 @@ impl Session {
 
     fn run(mut self, rx: Receiver<Msg>, mut sink: EncodedSink, shared: &Shared) {
         let mut queue: VecDeque<Pending> = VecDeque::new();
+        let mut consecutive_failures = 0u32;
         loop {
             // Block for the next message when idle, then take whatever else is already waiting.
             if queue.is_empty() {
                 let Ok(m) = rx.recv() else { break };
-                if !self.handle(m, &mut queue, shared) {
+                if !self.handle(m, &mut queue) {
                     break;
                 }
             }
             let mut running = true;
             while running {
                 match rx.try_recv() {
-                    Ok(m) => running = self.handle(m, &mut queue, shared),
+                    Ok(m) => running = self.handle(m, &mut queue),
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => running = false,
                 }
@@ -683,6 +686,7 @@ impl Session {
             };
             match self.encode(&surface, key) {
                 Ok(Some((data, keyframe))) => {
+                    consecutive_failures = 0;
                     let now = Instant::now();
                     let encode_us = now
                         .duration_since(submitted)
@@ -714,7 +718,11 @@ impl Session {
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
                         .dropped(1);
-                    if !self.gpu.alive() {
+                    consecutive_failures += 1;
+                    // A lost device, or a session that fails every frame, is reported to the
+                    // caller (which can open another, e.g. Media Foundation) instead of going
+                    // dark.
+                    if !self.gpu.alive() || consecutive_failures >= MAX_CONSECUTIVE_FAILURES {
                         *shared.failed.lock().unwrap_or_else(PoisonError::into_inner) =
                             Some(e.to_string());
                         break;

@@ -65,6 +65,9 @@ use crate::{
 /// Frames waiting for the encoder to ask for input. Beyond this the oldest is dropped (and
 /// counted): queueing more would only add latency.
 const QUEUE_MAX: usize = 3;
+/// Frames in a row the session may fail to take before `encode` reports it broken (about half a
+/// second at 60 fps), so the caller can open another session rather than stream nothing.
+const MAX_CONSECUTIVE_FAILURES: u32 = 30;
 
 pub(crate) struct MfEncoder {
     tx: Sender<Msg>,
@@ -289,6 +292,12 @@ struct Pending {
     submitted: Instant,
 }
 
+enum Submitted {
+    Accepted(InFlight),
+    /// The encoder wasn't ready after all; the frame comes back to be queued again.
+    NotAccepting(Pending),
+}
+
 pub(crate) fn subtype(codec: Codec) -> GUID {
     match codec {
         Codec::H264 => MFVideoFormat_H264,
@@ -347,7 +356,13 @@ pub(crate) fn enumerate(gpu: &Gpu, codec: Codec) -> Vec<IMFActivate> {
                 &mut count,
             )
             .is_ok();
+        // Some older drivers register their MFT without adapter binding: an empty answer by
+        // LUID falls back to the vendor-filtered list too.
+        let by_luid = by_luid && count > 0;
         if !by_luid {
+            if !list.is_null() {
+                CoTaskMemFree(Some(list as *const _));
+            }
             list = std::ptr::null_mut();
             count = 0;
             if MFTEnumEx(
@@ -637,6 +652,7 @@ impl Session {
         let mut queue: VecDeque<Pending> = VecDeque::new();
         let mut in_flight: VecDeque<InFlight> = VecDeque::new();
         let mut last_sample_time = i64::MIN;
+        let mut consecutive_failures = 0u32;
         let fail = |msg: String| {
             *shared.failed.lock().unwrap_or_else(PoisonError::into_inner) = Some(msg);
         };
@@ -707,9 +723,16 @@ impl Session {
                     break;
                 };
                 match self.submit(pending, &mut last_sample_time) {
-                    Ok(f) => {
+                    Ok(Submitted::Accepted(f)) => {
                         need_input -= 1;
+                        consecutive_failures = 0;
                         in_flight.push_back(f);
+                    }
+                    Ok(Submitted::NotAccepting(p)) => {
+                        // Our count of input requests ran ahead of the encoder's: resync and
+                        // wait for its next request with the frame back at the front.
+                        need_input = 0;
+                        queue.push_front(p);
                     }
                     Err(e) => {
                         shared
@@ -717,7 +740,10 @@ impl Session {
                             .lock()
                             .unwrap_or_else(PoisonError::into_inner)
                             .dropped(1);
-                        if !self.gpu.alive() {
+                        consecutive_failures += 1;
+                        // A lost device, or a session that fails every frame, is reported to
+                        // the caller (which can open another) instead of going dark.
+                        if !self.gpu.alive() || consecutive_failures >= MAX_CONSECUTIVE_FAILURES {
                             fail(format!("{}: {e}", self.name));
                             return;
                         }
@@ -727,7 +753,7 @@ impl Session {
         }
     }
 
-    fn submit(&mut self, p: Pending, last_sample_time: &mut i64) -> Result<InFlight> {
+    fn submit(&mut self, p: Pending, last_sample_time: &mut i64) -> Result<Submitted> {
         let input = self.input.prepare(&p.surface)?;
         // Sample times must increase; capture times do, but a caller may re-encode a frame.
         let sample_time =
@@ -756,10 +782,11 @@ impl Session {
         // input.
         match unsafe { self.transform.ProcessInput(0, &sample, 0) } {
             Ok(()) => {}
-            Err(e) if self.copy_input.is_none() && e.code() != MF_E_NOTACCEPTING => {
+            Err(e) if e.code() == MF_E_NOTACCEPTING => return Ok(Submitted::NotAccepting(p)),
+            Err(e) if self.copy_input.is_none() => {
                 // The encoder won't read our texture as it is (bind flags, format details):
                 // from now on, copy each frame (GPU to GPU) into samples from its own allocator.
-                let copy = CopyInput::new(&self.manager, &self.input_type)
+                let copy = CopyInput::new(&self.transform, &self.manager, &self.input_type)
                     .map_err(|c| StreamError::Platform(format!("ProcessInput: {e}; {c}")))?;
                 let sample = copy.fill(&self.gpu, input.texture())?;
                 stamp(&sample, sample_time, duration)?;
@@ -770,12 +797,12 @@ impl Session {
             }
             Err(e) => return Err(StreamError::Platform(format!("ProcessInput: {e}"))),
         }
-        Ok(InFlight {
+        Ok(Submitted::Accepted(InFlight {
             sample_time,
             timestamp_us: p.timestamp_us,
             submitted: p.submitted,
             _surface: input,
-        })
+        }))
     }
 
     fn take_output(
@@ -949,7 +976,11 @@ struct CopyInput {
 }
 
 impl CopyInput {
-    fn new(manager: &IMFDXGIDeviceManager, input_type: &IMFMediaType) -> Result<Self> {
+    fn new(
+        transform: &IMFTransform,
+        manager: &IMFDXGIDeviceManager,
+        input_type: &IMFMediaType,
+    ) -> Result<Self> {
         // SAFETY: standard allocator creation; the raw pointer is adopted by the smart pointer
         // exactly once.
         unsafe {
@@ -960,8 +991,11 @@ impl CopyInput {
             allocator
                 .SetDirectXManager(manager)
                 .ctx("IMFVideoSampleAllocatorEx::SetDirectXManager")?;
+            // The input stream's attributes carry the texture bind flags and usage the encoder
+            // wants (MF_SA_D3D11_BINDFLAGS / MF_SA_D3D11_USAGE), where it states them.
+            let wanted = transform.GetInputStreamAttributes(0).ok();
             allocator
-                .InitializeSampleAllocatorEx(2, 8, None::<&IMFAttributes>, input_type)
+                .InitializeSampleAllocatorEx(2, 8, wanted.as_ref(), input_type)
                 .ctx("InitializeSampleAllocatorEx")?;
             Ok(Self { allocator })
         }

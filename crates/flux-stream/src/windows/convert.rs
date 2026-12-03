@@ -127,6 +127,8 @@ impl Converter {
         };
 
         let vctx = &gpu.video_context;
+        // The video context is shared with other threads' converters: hold the device lock.
+        let _lock = gpu.lock();
         // SAFETY: state setters on the processor we just created; arguments are valid locals.
         unsafe {
             vctx.VideoProcessorSetStreamFrameFormat(

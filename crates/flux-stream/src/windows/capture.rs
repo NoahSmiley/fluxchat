@@ -270,61 +270,55 @@ impl Session {
         })
     }
 
+    /// Every frame the source produces is converted at once (releasing the source's buffer).
+    /// Below the display's rate, a frame that comes before its slot waits as `pending` and goes
+    /// out when the slot opens, unless a newer one replaces it first; so the last change on
+    /// screen always reaches the stream, however short the burst that made it.
     fn run(mut self, mut sink: FrameSink, shared: &Shared) {
         let interval_us = 1_000_000 / i64::from(self.fps);
+        // When the next new frame may go out (only while thinning to the fps cap).
         let mut next_due_us: Option<i64> = None;
+        let mut pending: Option<(Surface, i64)> = None;
         let mut last: Option<Surface> = None;
         let mut last_sent = Instant::now();
+        // Timestamps handed to the sink only ever increase (a repeat is stamped with the time it
+        // is sent; a late-delivered frame may carry an earlier presentation time).
+        let mut last_ts = i64::MIN;
         let stats = shared.stats.clone();
+        let (width, height) = self.out_size;
 
         while !shared.stop.load(Ordering::SeqCst) {
-            let wait = if last.is_some() {
-                self.repeat_interval
-                    .saturating_sub(last_sent.elapsed())
-                    .max(Duration::from_millis(1))
+            let mut wait = if last.is_some() {
+                self.repeat_interval.saturating_sub(last_sent.elapsed())
             } else {
                 Duration::from_millis(100)
             };
-            let mut produced: Option<(Surface, i64)> = None;
+            if let (Some(_), Some(due)) = (&pending, next_due_us) {
+                let until_due = u64::try_from(due - now_us()).unwrap_or(0);
+                wait = wait.min(Duration::from_micros(until_due));
+            }
+            let wait = wait.max(Duration::from_millis(1));
+
+            let mut converted: Option<(Surface, i64)> = None;
             let mut failure: Option<StreamError> = None;
-            let mut skipped = false;
             let next = {
                 let gpu = &self.gpu;
                 let pool = &self.pool;
                 let converter = &mut self.converter;
-                let (format, out_size, fps, thin) =
-                    (self.format, self.out_size, self.fps, self.thin);
-                let mut deliver = |frame: SourceFrame<'_>| {
-                    if thin {
-                        let due = next_due_us.unwrap_or(frame.timestamp_us);
-                        // 1 ms of slack absorbs presentation jitter without letting extra
-                        // frames through.
-                        if frame.timestamp_us + 1_000 < due {
-                            skipped = true;
-                            return;
-                        }
-                        let base = if due < frame.timestamp_us - interval_us {
-                            frame.timestamp_us
-                        } else {
-                            due
-                        };
-                        next_due_us = Some(base + interval_us);
+                let (format, out_size, fps) = (self.format, self.out_size, self.fps);
+                let mut deliver = |frame: SourceFrame<'_>| match convert(
+                    gpu, pool, converter, &frame, format, out_size, fps,
+                ) {
+                    Ok(Some(surface)) => converted = Some((surface, frame.timestamp_us)),
+                    Ok(None) => {
+                        failure = Some(StreamError::Platform("frame pool exhausted".into()))
                     }
-                    match convert(gpu, pool, converter, &frame, format, out_size, fps) {
-                        Ok(Some(surface)) => produced = Some((surface, frame.timestamp_us)),
-                        Ok(None) => {
-                            failure = Some(StreamError::Platform("frame pool exhausted".into()))
-                        }
-                        Err(e) => failure = Some(e),
-                    }
+                    Err(e) => failure = Some(e),
                 };
                 self.source.next(wait, &mut deliver)
             };
 
             let mut s = stats.lock().unwrap_or_else(PoisonError::into_inner);
-            if skipped {
-                s.frames_skipped += 1;
-            }
             if let Some(e) = failure {
                 s.frames_dropped += 1;
                 let note = format!("capture: dropped a frame ({e})");
@@ -333,40 +327,7 @@ impl Session {
                 }
             }
             match next {
-                Ok(Next::Frame) => {
-                    if let Some((surface, ts)) = produced {
-                        s.frames_delivered += 1;
-                        drop(s);
-                        last = Some(surface.clone());
-                        last_sent = Instant::now();
-                        let (width, height) = self.out_size;
-                        sink(Frame {
-                            width,
-                            height,
-                            timestamp_us: ts,
-                            repeated: false,
-                            surface,
-                        });
-                    }
-                }
-                Ok(Next::Timeout) => {
-                    if let Some(surface) = last
-                        .as_ref()
-                        .filter(|_| last_sent.elapsed() >= self.repeat_interval)
-                    {
-                        s.frames_repeated += 1;
-                        drop(s);
-                        last_sent = Instant::now();
-                        let (width, height) = self.out_size;
-                        sink(Frame {
-                            width,
-                            height,
-                            timestamp_us: now_us(),
-                            repeated: true,
-                            surface: surface.clone(),
-                        });
-                    }
-                }
+                Ok(Next::Frame | Next::Timeout) => {}
                 Ok(Next::Closed) => {
                     s.notes.push("capture: the target went away".into());
                     break;
@@ -387,6 +348,59 @@ impl Session {
                     drop(s);
                     // A failing source shouldn't spin.
                     std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                }
+            }
+            if let Some(frame) = converted {
+                // Superseded before its slot came: left out to hold the frame rate.
+                if pending.replace(frame).is_some() {
+                    s.frames_skipped += 1;
+                }
+            }
+
+            let now = now_us();
+            // 1 ms of slack absorbs presentation jitter without letting extra frames through.
+            let slot_open = !self.thin || next_due_us.is_none_or(|due| now + 1_000 >= due);
+            if slot_open {
+                if let Some((surface, ts)) = pending.take() {
+                    if self.thin {
+                        let base = match next_due_us {
+                            Some(due) if due >= now - interval_us => due,
+                            _ => now, // idle for a while: the schedule restarts here
+                        };
+                        next_due_us = Some(base + interval_us);
+                    }
+                    let ts = ts.max(last_ts.saturating_add(1));
+                    last_ts = ts;
+                    s.frames_delivered += 1;
+                    drop(s);
+                    last = Some(surface.clone());
+                    last_sent = Instant::now();
+                    sink(Frame {
+                        width,
+                        height,
+                        timestamp_us: ts,
+                        repeated: false,
+                        surface,
+                    });
+                    continue;
+                }
+            }
+            // Nothing new: repeat the last frame at the zero-hertz rate.
+            if pending.is_none() && last_sent.elapsed() >= self.repeat_interval {
+                if let Some(surface) = last.clone() {
+                    let ts = now.max(last_ts.saturating_add(1));
+                    last_ts = ts;
+                    s.frames_repeated += 1;
+                    drop(s);
+                    last_sent = Instant::now();
+                    sink(Frame {
+                        width,
+                        height,
+                        timestamp_us: ts,
+                        repeated: true,
+                        surface,
+                    });
                 }
             }
         }

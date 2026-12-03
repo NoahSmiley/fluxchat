@@ -352,16 +352,28 @@ fn wave_format(format: SampleFormat) -> WAVEFORMATEXTENSIBLE {
 }
 
 /// Signals when ActivateAudioInterfaceAsync completes. Agile (the `implement` default), as the
-/// API requires of its completion handler.
+/// API requires of its completion handler. It also owns the activation request, so the
+/// parameters stay valid for as long as the asynchronous activation holds the handler, even if
+/// we stop waiting for it.
 #[implement(IActivateAudioInterfaceCompletionHandler)]
-struct Activated(Arc<(Mutex<bool>, Condvar)>);
+struct Activated {
+    done: Arc<(Mutex<bool>, Condvar)>,
+    _request: Box<ActivationRequest>,
+}
+
+/// The process loopback parameters and the VT_BLOB PROPVARIANT pointing at them, together on
+/// the heap (the blob points into the same allocation, which never moves).
+struct ActivationRequest {
+    params: AUDIOCLIENT_ACTIVATION_PARAMS,
+    prop: PROPVARIANT,
+}
 
 impl IActivateAudioInterfaceCompletionHandler_Impl for Activated_Impl {
     fn ActivateCompleted(
         &self,
         _op: Ref<IActivateAudioInterfaceAsyncOperation>,
     ) -> windows::core::Result<()> {
-        let (done, cv) = &*self.0;
+        let (done, cv) = &*self.done;
         *done.lock().unwrap_or_else(PoisonError::into_inner) = true;
         cv.notify_all();
         Ok(())
@@ -369,39 +381,49 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for Activated_Impl {
 }
 
 fn activate_process_loopback(pid: u32, include: bool) -> Result<IAudioClient> {
-    let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
-        ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
-        Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
-            ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
-                TargetProcessId: pid,
-                ProcessLoopbackMode: if include {
-                    PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE
-                } else {
-                    PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE
+    let mut request = Box::new(ActivationRequest {
+        params: AUDIOCLIENT_ACTIVATION_PARAMS {
+            ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
+            Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
+                ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
+                    TargetProcessId: pid,
+                    ProcessLoopbackMode: if include {
+                        PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE
+                    } else {
+                        PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE
+                    },
                 },
             },
         },
-    };
-    let mut prop = PROPVARIANT::default();
-    // SAFETY: fills the VT_BLOB arm of a zeroed PROPVARIANT. The blob points at `params`, which
-    // outlives the activation (we wait for completion below). PROPVARIANT has no Drop here, so
-    // nothing tries to free the borrowed blob.
+        prop: PROPVARIANT::default(),
+    });
+    let params_ptr = &mut request.params as *mut AUDIOCLIENT_ACTIVATION_PARAMS as *mut u8;
+    // SAFETY: fills the VT_BLOB arm of a zeroed PROPVARIANT. The blob points at `params` in the
+    // same heap allocation, owned by the handler below for as long as the activation can read
+    // it. PROPVARIANT has no Drop here, so nothing tries to free the borrowed blob.
     unsafe {
-        let inner = &mut *prop.Anonymous.Anonymous;
+        let inner = &mut *request.prop.Anonymous.Anonymous;
         inner.vt = VT_BLOB;
         inner.Anonymous.blob = BLOB {
             cbSize: size_of::<AUDIOCLIENT_ACTIVATION_PARAMS>() as u32,
-            pBlobData: &mut params as *mut _ as *mut u8,
+            pBlobData: params_ptr,
         };
     }
+    let prop_ptr: *const PROPVARIANT = &request.prop;
     let state = Arc::new((Mutex::new(false), Condvar::new()));
-    let handler: IActivateAudioInterfaceCompletionHandler = Activated(state.clone()).into();
-    // SAFETY: valid device path, IID, activation params and handler.
+    let handler: IActivateAudioInterfaceCompletionHandler = Activated {
+        done: state.clone(),
+        _request: request,
+    }
+    .into();
+    // SAFETY: valid device path, IID and handler; `prop_ptr` points into the boxed request now
+    // owned by the handler (moving the Box didn't move its contents), which the activation keeps
+    // alive until it completes.
     let op = unsafe {
         ActivateAudioInterfaceAsync(
             VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
             &IAudioClient::IID,
-            Some(&prop),
+            Some(prop_ptr),
             &handler,
         )
     }

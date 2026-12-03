@@ -112,11 +112,19 @@ impl DdaSource {
     fn duplicate(&mut self) -> Result<()> {
         let output: IDXGIOutput = self.output.cast().ctx("IDXGIOutput")?;
         // SAFETY: duplication of a live output on the shared device. DuplicateOutput1 (Windows
-        // 10 1703+) is the one a per-monitor-DPI-aware process like Flux is allowed to call.
+        // 10 1703+) is the one a per-monitor-DPI-aware process like Flux is allowed to call; the
+        // original is the fallback when it's missing or fails for another reason than access
+        // (the secure desktop, which the original would hit too).
         let dup = unsafe {
-            match output.cast::<IDXGIOutput5>() {
+            let first = match output.cast::<IDXGIOutput5>() {
                 Ok(o5) => o5.DuplicateOutput1(&self.gpu.device, 0, &[DXGI_FORMAT_B8G8R8A8_UNORM]),
-                Err(_) => self.output.DuplicateOutput(&self.gpu.device),
+                Err(e) => Err(e),
+            };
+            match first {
+                Err(e) if e.code() != E_ACCESSDENIED => {
+                    self.output.DuplicateOutput(&self.gpu.device)
+                }
+                other => other,
             }
         }
         .map_err(|e| {
