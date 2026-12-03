@@ -174,7 +174,7 @@ window.view = async (url, token, seconds, keys, qualityEvery) => {
       if (!s) {
         unstamped++;
       } else {
-        frames.push([s.frame, Math.round(arrived - unwrapTime(s.time, arrived)), w, h]);
+        frames.push([s.frame, Math.round(arrived - unwrapTime(s.time, arrived)), w, h, Math.round(arrived)]);
         if (qualityEvery && s.frame % qualityEvery === 0) {
           const full = new Uint8Array(vf.allocationSize());
           const l = await vf.copyTo(full);

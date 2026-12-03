@@ -146,6 +146,13 @@ extern "C" {
     pub fn CFNumberGetTypeID() -> CFTypeID;
     pub fn CFBooleanGetTypeID() -> CFTypeID;
     pub fn CFStringGetTypeID() -> CFTypeID;
+    pub fn CFStringCreateWithBytes(
+        alloc: CFAllocatorRef,
+        bytes: *const u8,
+        n: CFIndex,
+        encoding: u32,
+        external: Boolean,
+    ) -> CFStringRef;
     pub fn CFDictionaryGetTypeID() -> CFTypeID;
     pub fn CFDictionaryCreateMutable(
         allocator: CFAllocatorRef,

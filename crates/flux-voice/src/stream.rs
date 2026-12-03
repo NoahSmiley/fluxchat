@@ -23,7 +23,9 @@ use std::time::{Duration, Instant};
 
 use flux_stream::{CaptureConfig, Codec, ContentMode, TargetKind};
 use livekit::e2ee::EncryptionType;
-use livekit::options::{AudioEncoding, TrackPublishOptions, VideoCodec, VideoEncoding};
+use livekit::options::{
+    AudioEncoding, TrackPublishOptions, VideoCodec, VideoEncoding, VideoPreset,
+};
 use livekit::prelude::*;
 use livekit::webrtc::audio_source::native::NativeAudioSource;
 use livekit::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
@@ -37,7 +39,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::JoinHandle;
 
 pub use ladder::{floor_bps, rungs};
-use pipeline::{Counters, Pipeline, PipelineConfig, SlotHandle};
+use pipeline::{Counters, LayerConfig, Pipeline, PipelineConfig, SlotHandle, MAX_LAYERS};
 
 use crate::e2ee::{self, EncryptionState, FrameKeys};
 use crate::events::{EventSink, VoiceEvent};
@@ -170,6 +172,11 @@ pub struct StreamRequest {
     /// Overrides the preset's bitrate (kbps), for measurements.
     #[serde(default)]
     pub bitrate_kbps: Option<u64>,
+    /// Quality levels (simulcast): 1 (or 0) streams one; 2 or 3 also stream smaller copies
+    /// (about 1080p and 720p under a larger stream), so the server can give each viewer the
+    /// one their connection takes while the others keep the full picture.
+    #[serde(default)]
+    pub layers: u32,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -183,6 +190,22 @@ pub struct StreamInfo {
     pub fps: u32,
     pub bitrate_kbps: u64,
     pub audio: bool,
+    /// Quality levels streamed (1 without simulcast).
+    pub layers: u32,
+}
+
+/// One simulcast layer's state, in [`StreamStats::layers`].
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LayerStats {
+    pub width: u32,
+    pub height: u32,
+    /// The network's share for it (0: paused, nobody takes it or it does not fit).
+    pub target_kbps: f32,
+    /// Encoded over the last second.
+    pub bitrate_kbps: f32,
+    pub encode_ms: f32,
+    pub dropped_encoder: u64,
 }
 
 /// Something that can be streamed, for the picker.
@@ -284,6 +307,8 @@ pub struct StreamStats {
     pub fraction_lost: f32,
     pub available_outgoing_kbps: f32,
     pub quality_limitation: String,
+    /// Simulcast layers, smallest first (empty for one layer).
+    pub layers: Vec<LayerStats>,
 }
 
 struct Session {
@@ -294,6 +319,8 @@ struct Session {
     capture_size: (u32, u32),
     fps: u32,
     preset_bps: u64,
+    /// Simulcast layers of the current codec (empty: one layer).
+    layers: Mutex<Vec<LayerConfig>>,
     caps: Vec<StreamCaps>,
     codec: Mutex<Codec>,
     video: Mutex<Option<(LocalVideoTrack, NativeVideoSource)>>,
@@ -338,10 +365,29 @@ pub struct StreamClient {
 /// paces at 2.5x (the old video default: a frame leaves in well under a frame interval) and
 /// has the pacer catch up once 300 ms are queued, keeping the experiment's probing of an
 /// application-limited link. `FLUX_STREAM_PACING` overrides the value, for measurements.
+///
+/// When more is in flight than the congestion window allows, libwebrtc by default drops
+/// frames before the encoder (`DropFrame:true`). Dropping a pre-encoded frame breaks the
+/// reference chain: the pass-through then holds every frame until a keyframe, which on a
+/// congested link is exactly what it cannot afford, and the next drop starts it over (with
+/// an 8 Mbps uplink, ten keyframes in the stream's first second). With `DropFrame:false` the
+/// window lowers the encoder's target instead, which the encoder follows within a frame.
+/// `FLUX_STREAM_CWND` overrides it, for measurements.
 fn apply_transport_trials() {
     let value =
         std::env::var("FLUX_STREAM_PACING").unwrap_or_else(|_| "2.5,300,80,40,-60,3".to_string());
     webrtc_sys::flux::set_field_trial("WebRTC-ProbingScreenshareBwe", &value);
+    let cwnd = std::env::var("FLUX_STREAM_CWND")
+        .unwrap_or_else(|_| "QueueSize:350,MinBitrate:30000,DropFrame:false".to_string());
+    webrtc_sys::flux::set_field_trial("WebRTC-CongestionWindow", &cwnd);
+    // An ICE route change (the connection settling on another candidate pair, often a few
+    // hundred ms in) resets the estimator to the start bitrate; with this it resets to the
+    // lower of the start and its current estimate instead of jumping above a slow link.
+    // Measured with an 8 Mbps uplink at 1440p60: without it the reset sent the estimate back to
+    // 14 Mbps, the queue overflowed and the target collapsed to 0.3 Mbps for nine seconds
+    // (p95 latency 1 s, 159 frames lost); with it, no frame lost and steady p95 25 ms.
+    let reset = std::env::var("FLUX_STREAM_ROUTE_RESET").unwrap_or_else(|_| "Enabled".into());
+    webrtc_sys::flux::set_field_trial("WebRTC-Bwe-SafeResetOnRouteChange", &reset);
 }
 
 impl StreamClient {
@@ -603,7 +649,94 @@ fn room_options(keys: &FrameKeys) -> RoomOptions {
     options
 }
 
-fn video_options(codec: Codec, bps: u64, fps: u32) -> TrackPublishOptions {
+/// The encoder's time per pixel for `codec` from its measured throughput (`encoder_caps`).
+fn ns_per_pixel(caps: &[StreamCaps], codec: Codec) -> Option<f64> {
+    caps.iter()
+        .find(|k| k.codec == codec_name(codec))
+        .map(|k| 1e9 / (k.max_fps.max(1) as f64 * k.max_width as f64 * k.max_height as f64))
+}
+
+/// The simulcast layers for a stream of `size` at `fps` and `bps` (smallest first, the last
+/// the stream itself), or none for `layers` 0 or 1, fitted to the encoder: all layers share
+/// one engine, so when they would take more than 90% of a frame interval (`ns_per_pixel`)
+/// the largest steps down a rung (H.264 at 3456 x 2234 is the engine's whole capacity alone).
+fn layer_configs(
+    size: (u32, u32),
+    fps: u32,
+    bps: u64,
+    layers: u32,
+    ns_per_pixel: Option<f64>,
+) -> Vec<LayerConfig> {
+    let budget_ns = 0.9 * 1e9 / fps.max(1) as f64;
+    let sizes = rungs(size.0, size.1);
+    for top in &sizes {
+        let l = layers_under(*top, fps, bps, layers);
+        let ns: f64 = l
+            .iter()
+            .map(|c| c.width as f64 * c.height as f64 * ns_per_pixel.unwrap_or(0.0))
+            .sum();
+        if ns <= budget_ns || l.len() < 2 {
+            return l;
+        }
+    }
+    Vec::new()
+}
+
+/// Copies at about 1080 and 720 lines under a stream larger than 1080p, 720 and 360 under
+/// 1080p, 360 under 720p, with bitrates on the presets' curve at half their weight.
+fn layers_under(size: (u32, u32), fps: u32, bps: u64, layers: u32) -> Vec<LayerConfig> {
+    let layers = (layers as usize).min(MAX_LAYERS);
+    if layers <= 1 {
+        return Vec::new();
+    }
+    let short = size.0.min(size.1);
+    let wanted: &[u32] = if short > 1080 {
+        &[1080, 720]
+    } else if short > 720 {
+        &[720, 360]
+    } else {
+        &[360]
+    };
+    let sizes = rungs(size.0, size.1);
+    let mut out: Vec<LayerConfig> = wanted
+        .iter()
+        .take(layers - 1)
+        .filter_map(|lines| sizes.iter().find(|(w, h)| (*w).min(*h) == *lines))
+        .map(|&(width, height)| {
+            let rate = width as f64 * height as f64 * fps as f64;
+            let at = 20e6 * (rate / (2560.0 * 1440.0 * 60.0)).powf(0.75) * 0.5;
+            LayerConfig {
+                width,
+                height,
+                max_bps: (at.max(500e3) as u64).min(bps),
+            }
+        })
+        .collect();
+    out.reverse();
+    out.push(LayerConfig {
+        width: size.0,
+        height: size.1,
+        max_bps: bps,
+    });
+    if out.len() < 2 {
+        return Vec::new();
+    }
+    out
+}
+
+fn video_options(codec: Codec, bps: u64, fps: u32, layers: &[LayerConfig]) -> TrackPublishOptions {
+    let presets: Vec<VideoPreset> = layers
+        .iter()
+        .take(layers.len().saturating_sub(1))
+        .map(|l| VideoPreset {
+            width: l.width,
+            height: l.height,
+            encoding: VideoEncoding {
+                max_bitrate: l.max_bps,
+                max_framerate: fps as f64,
+            },
+        })
+        .collect();
     TrackPublishOptions {
         source: TrackSource::Screenshare,
         video_codec: match codec {
@@ -616,8 +749,10 @@ fn video_options(codec: Codec, bps: u64, fps: u32) -> TrackPublishOptions {
             max_bitrate: bps,
             max_framerate: fps as f64,
         }),
-        // One layer from the hardware encoder; resolution steps happen in the encoder.
-        simulcast: false,
+        // One layer from the hardware encoder (resolution steps happen in the encoder), or
+        // the simulcast layers it encodes.
+        simulcast: !presets.is_empty(),
+        simulcast_layers: (!presets.is_empty()).then_some(presets),
         degradation_preference: Some(DegradationPreference::MaintainResolution),
         dtx: false,
         red: false,
@@ -776,10 +911,14 @@ impl Inner {
             ));
         }
 
+        let layers = layer_configs(size, fps, bps, req.layers, ns_per_pixel(&caps, wanted));
         let mut options = room_options(&self.keys.lock());
         if self.unencrypted.load(Ordering::Relaxed) {
             options.encryption = None;
         }
+        // With simulcast, the server pauses layers no viewer takes: none of their frames are
+        // encoded then.
+        options.dynacast = !layers.is_empty();
         let (room, events) = Room::connect(&req.url, &req.token, options)
             .await
             .map_err(|e| VoiceError::LiveKit(e.to_string()))?;
@@ -791,9 +930,10 @@ impl Inner {
         let mut last_error = String::new();
         while !codecs.is_empty() {
             let codec = codecs.remove(0);
-            match publish_video(&local, codec, size, bps, fps).await {
+            let layers = layer_configs(size, fps, bps, req.layers, ns_per_pixel(&caps, codec));
+            match publish_video(&local, codec, size, bps, fps, &layers).await {
                 Ok(v) => {
-                    published = Some((codec, v));
+                    published = Some((codec, v, layers));
                     break;
                 }
                 Err(e) => {
@@ -802,7 +942,7 @@ impl Inner {
                 }
             }
         }
-        let Some((codec, (video_track, video, mime))) = published else {
+        let Some((codec, (video_track, video, mime), layers)) = published else {
             let _ = room.close().await;
             return Err(VoiceError::LiveKit(format!(
                 "no codec was accepted for the stream: {last_error}"
@@ -857,6 +997,7 @@ impl Inner {
             capture_size: size,
             fps,
             preset_bps: bps,
+            layers: Mutex::new(layers),
             caps,
             codec: Mutex::new(codec),
             video: Mutex::new(Some((video_track, video))),
@@ -910,6 +1051,7 @@ impl Inner {
             bps / 1000,
             req.mode
         );
+        let layers = session.layers.lock().len().max(1) as u32;
         Ok(StreamInfo {
             identity,
             codec: codec_name(codec),
@@ -918,6 +1060,7 @@ impl Inner {
             fps,
             bitrate_kbps: bps / 1000,
             audio: session.audio.is_some(),
+            layers,
         })
     }
 
@@ -932,6 +1075,8 @@ impl Inner {
             .map(|(_, v)| v.clone())
             .ok_or_else(|| VoiceError::Stream("no video publication".into()))?;
         let (size, fps, req) = (s.capture_size, s.fps, s.request.clone());
+        let layers = s.layers.lock().clone();
+        let top = layers.last().map(|l| (l.width, l.height));
         let slot = SlotHandle::new();
         let audio_sink = s.audio.as_ref().map(|(source, _)| {
             pipeline::audio_sink(source.clone(), s.secure.clone(), s.counters.clone())
@@ -977,7 +1122,8 @@ impl Inner {
                 size,
                 fps,
                 cap_bps: s.preset_bps,
-                start_rung,
+                start_rung: if layers.is_empty() { start_rung } else { 0 },
+                layers,
             },
             video,
             capturer,
@@ -987,7 +1133,7 @@ impl Inner {
         )
         .map_err(VoiceError::Stream)?;
         *s.pipeline.lock() = Some(pipeline);
-        Ok(sizes[start_rung.min(sizes.len() - 1)])
+        Ok(top.unwrap_or(sizes[start_rung.min(sizes.len() - 1)]))
     }
 
     /// Moves the stream to another codec: a new video publication and encoder session (the
@@ -1024,10 +1170,18 @@ impl Inner {
                 let _ = local.unpublish_track(&sid).await;
             }
         }
+        let layers = layer_configs(
+            s.capture_size,
+            s.fps,
+            s.preset_bps,
+            s.request.layers,
+            ns_per_pixel(&s.caps, codec),
+        );
         let (track, video, mime) =
-            publish_video(&local, codec, s.capture_size, s.preset_bps, s.fps)
+            publish_video(&local, codec, s.capture_size, s.preset_bps, s.fps, &layers)
                 .await
                 .map_err(VoiceError::LiveKit)?;
+        *s.layers.lock() = layers;
         *s.codec.lock() = codec;
         *s.video.lock() = Some((track, video));
         *s.negotiated.lock() = mime;
@@ -1058,6 +1212,8 @@ impl Inner {
         for t in s.tasks.lock().drain(..) {
             t.abort();
         }
+        webrtc_sys::flux::set_video_max_bitrate(0);
+        webrtc_sys::flux::set_video_start_bitrate(0);
         self.set_state(s, StreamState::Stopped, error);
     }
 }
@@ -1072,22 +1228,37 @@ async fn publish_video(
     size: (u32, u32),
     bps: u64,
     fps: u32,
+    layers: &[LayerConfig],
 ) -> Result<(LocalVideoTrack, NativeVideoSource, String), String> {
+    // With simulcast, the largest layer is the stream (it may be under the capture size).
+    let size = layers.last().map_or(size, |l| (l.width, l.height));
     let video = NativeVideoSource::new_encoded(VideoResolution {
         width: size.0,
         height: size.1,
     });
     let track =
         LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(video.clone()));
+    // A third of the stream's bitrate: libwebrtc's first probes (at three and six times the
+    // start, up to the max bitrate) find what the link carries within about 100 ms, so a fast
+    // link is at the full rate almost at once, while on a slow one the first keyframes are a
+    // third the size (an 8 Mbps uplink at 1440p: p95 latency 68 against 132 ms in the first
+    // seconds). `FLUX_STREAM_START` overrides the share, for measurements.
     let start = std::env::var("FLUX_STREAM_START")
         .ok()
         .and_then(|v| v.parse::<f64>().ok())
-        .unwrap_or(0.9);
-    webrtc_sys::flux::set_video_start_bitrate((bps as f64 * start / 1000.0) as u32);
+        .unwrap_or(0.3);
+    // With simulcast the estimator starts where all layers fit.
+    let total: u64 = if layers.is_empty() {
+        bps
+    } else {
+        layers.iter().map(|l| l.max_bps).sum()
+    };
+    webrtc_sys::flux::set_video_start_bitrate((total as f64 * start / 1000.0) as u32);
+    webrtc_sys::flux::set_video_max_bitrate(max_bitrate_kbps(total));
     match local
         .publish_track(
             LocalTrack::Video(track.clone()),
-            video_options(codec, bps, fps),
+            video_options(codec, bps, fps, layers),
         )
         .await
     {
@@ -1101,6 +1272,21 @@ async fn publish_video(
             Err(e.to_string())
         }
     }
+}
+
+/// The transport's ceiling for a stream whose video needs at most `video_bps`: room for the
+/// audio, packet overhead and retransmissions above it. libwebrtc probes up to it (without one,
+/// only to 5 Mbps, and a probe's result replaces the estimate). `FLUX_STREAM_MAX_BITRATE`
+/// scales it for measurements (0: none).
+fn max_bitrate_kbps(video_bps: u64) -> u32 {
+    let scale = std::env::var("FLUX_STREAM_MAX_BITRATE")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or(1.3);
+    if scale <= 0.0 {
+        return 0;
+    }
+    ((video_bps as f64 * scale + 500_000.0) / 1000.0) as u32
 }
 
 fn codec_from_mime(mime: &str) -> Option<Codec> {
@@ -1259,6 +1445,7 @@ struct Prev {
     repeated: u64,
     encoded: u64,
     bytes: u64,
+    layer_bytes: [u64; MAX_LAYERS],
 }
 
 async fn run_stats(inner: std::sync::Weak<Inner>, s: Arc<Session>) {
@@ -1314,6 +1501,20 @@ async fn snapshot(s: &Session, prev: Option<&mut Prev>) -> StreamStats {
         resolution_changes: get(&c.resolution_changes),
         encoder_errors: get(&c.encoder_errors),
         audio_frames_sent: get(&c.audio_frames),
+        layers: s
+            .layers
+            .lock()
+            .iter()
+            .enumerate()
+            .map(|(i, l)| LayerStats {
+                width: l.width,
+                height: l.height,
+                target_kbps: get(&c.layer_target_bps[i]) as f32 / 1000.0,
+                encode_ms: c.layer_encode_us[i].load(Ordering::Relaxed) as f32 / 1000.0,
+                dropped_encoder: get(&c.layer_dropped[i]),
+                ..LayerStats::default()
+            })
+            .collect(),
         ..StreamStats::default()
     };
     if let Some(prev) = prev {
@@ -1324,6 +1525,10 @@ async fn snapshot(s: &Session, prev: Option<&mut Prev>) -> StreamStats {
             out.repeat_fps = (out.frames_repeated - prev.repeated) as f32 / secs;
             out.encoded_fps = (out.frames_encoded - prev.encoded) as f32 / secs;
             out.bitrate_kbps = (get(&c.bytes) - prev.bytes) as f32 * 8.0 / 1000.0 / secs;
+            for (i, l) in out.layers.iter_mut().enumerate() {
+                l.bitrate_kbps =
+                    (get(&c.layer_bytes[i]) - prev.layer_bytes[i]) as f32 * 8.0 / 1000.0 / secs;
+            }
         }
         *prev = Prev {
             at: Some(now),
@@ -1331,6 +1536,7 @@ async fn snapshot(s: &Session, prev: Option<&mut Prev>) -> StreamStats {
             repeated: out.frames_repeated,
             encoded: out.frames_encoded,
             bytes: get(&c.bytes),
+            layer_bytes: std::array::from_fn(|i| get(&c.layer_bytes[i])),
         };
     }
     let track = s.video_track();
@@ -1407,6 +1613,26 @@ mod tests {
     }
 
     #[test]
+    fn simulcast_layers_step_under_the_stream() {
+        assert!(layer_configs((2560, 1440), 60, 20_000_000, 1, None).is_empty());
+        let l = layer_configs((3456, 2234), 60, 34_000_000, 3, Some(1.2));
+        let sizes: Vec<_> = l.iter().map(|l| (l.width, l.height)).collect();
+        assert_eq!(sizes, vec![(1114, 720), (1670, 1080), (3456, 2234)]);
+        assert!(l[0].max_bps < l[1].max_bps && l[1].max_bps < l[2].max_bps);
+        let l = layer_configs((1920, 1080), 60, 12_000_000, 3, None);
+        let sizes: Vec<_> = l.iter().map(|l| (l.width, l.height)).collect();
+        assert_eq!(sizes, vec![(640, 360), (1280, 720), (1920, 1080)]);
+        assert_eq!(
+            layer_configs((2560, 1440), 60, 20_000_000, 2, None).len(),
+            2
+        );
+        // An encoder that can't carry the display's size and its copies: the largest steps
+        // down (H.264 in low-latency mode, about 2 ns per pixel).
+        let l = layer_configs((3456, 2234), 60, 34_000_000, 3, Some(2.0));
+        assert_eq!((l[2].width, l[2].height), (2228, 1440));
+    }
+
+    #[test]
     fn source_bitrate_follows_the_table() {
         let p = StreamPreset::Source;
         let b = p.bitrate(2560, 1440, 60);
@@ -1425,6 +1651,7 @@ mod tests {
         assert_eq!(r.mode, StreamMode::Detail);
         assert_eq!(r.codec, StreamCodec::H264);
         assert!(!r.audio && r.cursor);
+        assert_eq!(r.layers, 0);
         assert_eq!(
             parse_synthetic("synthetic:2560x1440@120"),
             Some((2560, 1440, 120))

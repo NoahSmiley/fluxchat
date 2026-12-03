@@ -31,7 +31,22 @@ room:
     # stream falls back to H.264.
     - mime: video/h265
     - mime: video/h264
+    # Retransmissions on their own stream (RTX) for every video codec. Without it LiveKit
+    # negotiates none: senders retransmit and pad on the media stream itself, and a lost
+    # padding packet leaves a gap no retransmission can fill, so a viewer holds every later
+    # frame until it gives up and asks for a keyframe (3 s). Measured with the stream harness
+    # at 2% loss, 1440p60: 347 of 900 frames lost and 3 s freezes without, none lost with.
+    - mime: video/rtx
   sync_streams: true
+  # Viewers render video as soon as it is decoded: no jitter buffer padding (WebKit, the
+  # desktop app's viewer, otherwise holds 16-32 ms; it has no jitterBufferTarget). With RTX
+  # this loses nothing under loss: frames that wait for a retransmission are shown late, not
+  # dropped (harness, 1440p60 H.264, 2% / 5% / burst loss: 0 frames missing, latency the same
+  # as with no playout delay or a 0-100 ms one). Changing this needs a server restart.
+  playout_delay:
+    enabled: true
+    min: 0
+    max: 0
 
 # Bitrates are left to the clients.
 limit:

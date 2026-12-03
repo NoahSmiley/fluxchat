@@ -56,7 +56,12 @@ pub fn create_encoder(config: &EncoderConfig, out: EncodedSink) -> Result<Box<dy
             config.fps,
         ));
     };
-    if config.width > cap.max_width || config.height > cap.max_height {
+    // The probe finds the largest 16:9 size the engine encodes; other shapes fit by their
+    // pixel count and longer side (3456 x 2234 encodes in H.264 though 2234 > 2160).
+    let longest = cap.max_width.max(cap.max_height);
+    if config.width as u64 * config.height as u64 > cap.max_width as u64 * cap.max_height as u64
+        || config.width.max(config.height) > longest
+    {
         return Err(StreamError::NoHardwareEncoder(
             config.codec,
             config.width,
@@ -135,8 +140,9 @@ fn probe_caps() -> Vec<EncoderCaps> {
         }) else {
             continue;
         };
-        let fps = bench_encoder(codec, w, h, 10, true, 40_000_000)
-            .map_or(0, |b| (1e6 / b.encode_us_mean.max(1) as f64).floor() as u32);
+        // The stream keeps two frames in the encoder (Apple's engines encode two at once:
+        // twice the frame rate of one at a time at the same time per frame).
+        let fps = bench_throughput(codec, w, h, 24, 2, 40_000_000).map_or(0, |f| f as u32);
         caps.push(EncoderCaps {
             codec,
             max_width: w,
@@ -147,6 +153,96 @@ fn probe_caps() -> Vec<EncoderCaps> {
     }
     caps.sort_by(|a, b| b.codec.cmp(&a.codec));
     caps
+}
+
+/// Frames per second the encoder sustains at `w` x `h` with up to `inflight` frames in it at
+/// once (the synthetic source's moving picture, as fast as it takes them, after warm-up).
+pub fn bench_throughput(
+    codec: Codec,
+    w: u32,
+    h: u32,
+    frames: u32,
+    inflight: u64,
+    bitrate_bps: u64,
+) -> Option<f64> {
+    use std::sync::{Arc, Condvar, Mutex};
+    let pool = Pool::nv12(w, h, 4).ok()?;
+    let mut renderer = crate::synthetic::Renderer::new(w, h);
+    let surfaces: Vec<Surface> = (0..4)
+        .map(|i| {
+            let mut s = pool.get()?;
+            let mut m = s.write();
+            let (y, ys) = m.plane_mut(0);
+            let (yp, ylen) = (y.as_mut_ptr(), y.len());
+            let (uv, uvs) = m.plane_mut(1);
+            // SAFETY: the two planes of one locked buffer do not overlap.
+            let y = unsafe { std::slice::from_raw_parts_mut(yp, ylen) };
+            renderer.render_nv12(i as u64 * 7, y, ys, uv, uvs);
+            drop(m);
+            Ok::<_, StreamError>(s)
+        })
+        .collect::<Result<_>>()
+        .ok()?;
+    let done = Arc::new((Mutex::new(Vec::<Instant>::new()), Condvar::new()));
+    let d2 = done.clone();
+    let config = EncoderConfig {
+        codec,
+        width: w,
+        height: h,
+        fps: 60,
+        bitrate_bps,
+        mode: ContentMode::Motion,
+        keyframe_interval: Duration::from_secs(60),
+    };
+    let mut enc = encoder::VtEncoder::new(
+        &config,
+        Box::new(move |_| {
+            d2.0.lock().unwrap().push(Instant::now());
+            d2.1.notify_all();
+        }),
+    )
+    .ok()?;
+    let start = Instant::now();
+    for i in 0..frames {
+        // Wait for room in the encoder.
+        let deadline = Instant::now() + Duration::from_millis(500);
+        loop {
+            let st = enc.stats();
+            if st.frames_in - st.frames_out - st.frames_dropped < inflight
+                || Instant::now() > deadline
+            {
+                break;
+            }
+            let (lock, cv) = &*done;
+            let got = lock.lock().unwrap();
+            let _ = cv.wait_timeout(got, Duration::from_millis(2)).unwrap();
+        }
+        let frame = crate::Frame {
+            width: w,
+            height: h,
+            timestamp_us: i as i64 * 16_667,
+            repeated: false,
+            surface: surfaces[i as usize % 4].clone(),
+        };
+        enc.encode(&frame, false).ok()?;
+        if start.elapsed() > Duration::from_secs(5) {
+            break;
+        }
+    }
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while {
+        let st = enc.stats();
+        st.frames_in > st.frames_out + st.frames_dropped
+    } && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    drop(enc);
+    let got = done.0.lock().unwrap();
+    // After warm-up: the first frames include the session's start.
+    let (first, last) = (got.get(3)?, got.last()?);
+    let n = got.len().saturating_sub(4);
+    (n > 0 && last > first).then(|| n as f64 / last.duration_since(*first).as_secs_f64())
 }
 
 /// What [`bench_encoder`] measured.

@@ -65,6 +65,21 @@ pub fn number_f64(v: f64) -> Cf {
     }
 }
 
+/// A CFString with this text.
+pub fn string(s: &str) -> Cf {
+    // SAFETY: the bytes are copied; the result is a new +1 object.
+    unsafe {
+        Cf::from_create(CFStringCreateWithBytes(
+            kCFAllocatorDefault,
+            s.as_ptr(),
+            s.len() as CFIndex,
+            kCFStringEncodingUTF8,
+            0,
+        ))
+        .expect("CFStringCreateWithBytes")
+    }
+}
+
 pub fn boolean(v: bool) -> CFTypeRef {
     // SAFETY: the boolean constants are immortal statics.
     unsafe {

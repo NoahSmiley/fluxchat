@@ -28,6 +28,9 @@
 
 #include <cstdint>
 
+#include <optional>
+#include <vector>
+
 #include "api/audio_codecs/audio_encoder_factory.h"
 #include "api/field_trials_view.h"
 #include "api/jsep.h"
@@ -85,6 +88,41 @@ void ApplyVideoStartBitrate(webrtc::SessionDescriptionInterface* desc);
 // network queue voice first. The SDK leaves audio at low (DSCP 0).
 void RaiseAudioPriority(std::vector<webrtc::RtpEncodingParameters>& encodings);
 
+// A video sender's codec preferences with RTX added (unless turned off with
+// flux_set_video_rtx). LiveKit's SDK offers only the codec it settled on, and
+// preferences without "rtx" negotiate no RTX: retransmissions then go out on
+// the media SSRC and, worse, so does the pacer's padding, whose losses
+// nothing can repair (the receiver then holds every later frame until a
+// keyframe, three seconds by default). Returns false when nothing changed.
+bool AddVideoRtx(std::vector<webrtc::RtpCodecCapability>& codecs);
+
+// Simulcast of the pre-encoded stream (one native stream per process).
+//
+// The capture side hands every layer of one capture to the source as a
+// single payload, so WebRTC sees one frame per capture (frames handed in
+// back to back would be dropped as stale): "FLXLAYR1", a layer count, then
+// per layer its index, keyframe flag, width, height and length (16 bytes,
+// little-endian), then the layers' bytes in the same order.
+struct SimulcastLayerData {
+  int index;
+  int width;
+  int height;
+  bool keyframe;
+  const uint8_t* data;
+  size_t size;
+};
+// The layers of a container payload, or nothing when it is not one.
+std::optional<std::vector<SimulcastLayerData>> ParseLayers(const uint8_t* data,
+                                                           size_t size);
+// The pass-through encoder's per-layer allocation (bits/s) and frame rate.
+void SetSimulcastRates(const std::vector<uint32_t>& bps, double fps);
+// A viewer of layer `index` asked for a keyframe.
+void RequestSimulcastKeyframe(int index);
+// The pass-through's reference chain broke (a frame WebRTC dropped before it,
+// or the first frames before it took over): layer `layer` (-1: a single-layer
+// stream) needs a keyframe now, not after any spacing between keyframes.
+void RequestUrgentKeyframe(int layer);
+
 }  // namespace flux
 }  // namespace livekit_ffi
 
@@ -109,6 +147,8 @@ struct FluxNetStats {
   int32_t max_dscp;      // highest DSCP the stack asked for on a UDP socket (-1: never)
   int32_t socket_tos;    // what the OS socket reports for it afterwards (-1: unknown)
   uint32_t installed;    // 1 when the simulator is in the socket path
+  uint64_t up_queue_dropped;    // outgoing packets dropped by the rate cap's queue
+  uint64_t down_queue_dropped;  // incoming RTP dropped by the rate cap's queue
 };
 
 // FEC floor (0 disables it; libwebrtc caps what reaches Opus at 0.2).
@@ -120,9 +160,32 @@ void flux_opus_stats(FluxOpusStats* out);
 // (e.g. key "WebRTC-ProbingScreenshareBwe", value "2.5,300,80,40,-60,3").
 void flux_set_field_trial(const char* key, const char* value);
 
+struct FluxSimulcastRates {
+  uint32_t generation;  // bumps with every allocation
+  uint32_t count;       // layers in the allocation
+  uint32_t bps[4];      // per layer, smallest first (0: paused)
+  double fps;
+};
+// The latest per-layer allocation of the pre-encoded stream.
+void flux_simulcast_rates(FluxSimulcastRates* out);
+// Layers viewers asked keyframes for since the last call (bit per index).
+uint32_t flux_take_simulcast_keyframes();
+
+// Whether video senders' codec preferences get RTX (on by default; see
+// AddVideoRtx).
+void flux_set_video_rtx(bool enabled);
+
 // The start bitrate (kbps) for video senders negotiated from now on (0: leave
 // libwebrtc's). See ApplyVideoStartBitrate.
 void flux_set_video_start_bitrate(uint32_t kbps);
+// The max bitrate (kbps) for video senders (0: libwebrtc's): put on the video
+// codecs of every remote answer while set (x-google-max-bitrate). Without one
+// libwebrtc caps every bandwidth probe at 5 Mbps, and a probe's result
+// replaces the estimate: a stream that starts at 18 Mbps falls to about 5
+// within a second and climbs back only slowly.
+void flux_set_video_max_bitrate(uint32_t kbps);
+// Keyframes the pass-through needs at once (RequestUrgentKeyframe), as bits.
+uint32_t flux_take_urgent_keyframes();
 
 // NetEq waits after a concealment until the buffer holds this percentage of
 // its target delay before decoding again (50 = libwebrtc's own rule).
@@ -157,6 +220,14 @@ void flux_net_sim_configure(uint32_t loss_model,
 void flux_net_stats(FluxNetStats* out);
 // Random loss of outgoing RTP (the uplink), next to the incoming model.
 void flux_net_sim_uplink_loss(float p);
+// Loss of outgoing RTP with the same models as flux_net_sim_configure (0
+// none, 1 random with rate p, 2 Gilbert-Elliott with p good to bad and r bad
+// to good).
+void flux_net_sim_uplink(uint32_t loss_model, float p, float r);
+// A bottleneck link (0 kbps: none): outgoing UDP (uplink) or incoming RTP
+// (downlink) leaves at most at `kbps`, queued up to `queue_ms`, the rest
+// dropped at the tail as a router would.
+void flux_net_sim_rate(uint32_t up_kbps, uint32_t down_kbps, uint32_t queue_ms);
 
 // Whether offers carry NACK for Opus (on by default).
 void flux_set_offer_opus_nack(bool enabled);

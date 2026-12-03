@@ -20,6 +20,8 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <utility>
+#include <vector>
 
 #include "api/video/encoded_image.h"
 #include "api/video/video_frame_buffer.h"
@@ -55,6 +57,17 @@ class EncodedRateControlState {
  private:
   std::mutex mutex_;
   EncodedRateControlRequest request_;
+};
+
+// One simulcast layer of a multi-layer access unit (Flux): the same capture
+// encoded at another size by its own encoder session.
+struct EncodedLayer {
+  // The layer's simulcast index: 0 is the smallest.
+  int index = 0;
+  int width = 0;
+  int height = 0;
+  bool keyframe = false;
+  webrtc::scoped_refptr<webrtc::EncodedImageBuffer> payload;
 };
 
 // A native WebRTC frame buffer carrying one encoded video access unit.
@@ -117,7 +130,15 @@ class EncodedVideoFrameBuffer : public webrtc::VideoFrameBuffer {
 
   static EncodedVideoFrameBuffer* FromNative(webrtc::VideoFrameBuffer* buffer);
 
+  // Simulcast (Flux): the layers this capture was encoded at, smallest first.
+  // Empty for a single-layer access unit (the payload above).
+  const std::vector<EncodedLayer>& layers() const { return layers_; }
+  void set_layers(std::vector<EncodedLayer> layers) {
+    layers_ = std::move(layers);
+  }
+
  private:
+  std::vector<EncodedLayer> layers_;
   int width_;
   int height_;
   EncodedVideoCodec codec_;

@@ -88,6 +88,24 @@ unsafe fn set_prop(
     }
 }
 
+/// Sets a session property by its key's name (the key constants are CFStrings holding their
+/// own names), so keys newer than the oldest macOS this runs on need no link-time symbol.
+///
+/// # Safety
+/// `session` must be a live compression session and `value` a CF object.
+unsafe fn set_named(session: VTCompressionSessionRef, name: &str, value: CFTypeRef) {
+    let key = cf::string(name);
+    let r = VTSessionSetProperty(session, key.as_ptr(), value);
+    if r != 0 {
+        log::debug!("VideoToolbox: {name} not applied (OSStatus {r})");
+    }
+}
+
+/// `FLUX_STREAM_VT_*` measurement switches (vt_bench, the stream harness): a number.
+fn knob(name: &str) -> Option<f64> {
+    std::env::var(name).ok().and_then(|v| v.parse().ok())
+}
+
 impl VtEncoder {
     pub fn new(config: &EncoderConfig, out: EncodedSink) -> Result<VtEncoder> {
         let shared = Box::into_raw(Box::new(Shared {
@@ -216,12 +234,25 @@ impl VtEncoder {
             );
             // Outside low-latency mode the engine is told to hurry (it then halves HEVC's
             // time per frame); inside it the setting changes nothing.
+            let speed = knob("FLUX_STREAM_VT_SPEED").map_or(!self.low_latency, |v| v != 0.0);
             set_prop(
                 s,
                 "PrioritizeEncodingSpeedOverQuality",
                 kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality,
-                cf::boolean(!self.low_latency),
+                cf::boolean(speed),
             );
+            if knob("FLUX_STREAM_VT_RTFPS").is_some_and(|v| v != 0.0) {
+                let f = cf::number_f64(c.fps.max(1) as f64);
+                set_named(s, "MaximumRealTimeFrameRate", f.as_ptr());
+            }
+            if let Some(qp) = knob("FLUX_STREAM_VT_MAXQP") {
+                let q = cf::number_i64(qp as i64);
+                set_named(s, "MaxAllowedFrameQP", q.as_ptr());
+            }
+            if let Some(qp) = knob("FLUX_STREAM_VT_MINQP") {
+                let q = cf::number_i64(qp as i64);
+                set_named(s, "MinAllowedFrameQP", q.as_ptr());
+            }
             set_prop(
                 s,
                 "ColorPrimaries",
@@ -253,17 +284,24 @@ impl VtEncoder {
     }
 }
 
-/// Whether a session runs VideoToolbox's low-latency rate control: always, unless
-/// `FLUX_STREAM_VT=fast` asks for the normal mode with speed priority (for measurements).
+/// Whether a session runs VideoToolbox's low-latency rate control: for H.264 (and AV1), not
+/// for HEVC; `FLUX_STREAM_VT=ll` or `fast` picks one for every codec (for measurements).
 ///
-/// Measured on an M4 Pro, the normal mode encodes HEVC about twice as fast (4.8 against
-/// 8.3 ms per 2560x1440 frame, 9 against 19 ms at 3456x2234; H.264 takes the same time
-/// either way), but its rate control follows a falling target only slowly: when the estimate
-/// dropped at the start of a 1440p120 stream it kept sending 12 Mbps into a 2 Mbps estimate
-/// and frames waited up to a second in the pacer. Low-latency mode holds every frame to the
-/// target; where it is too slow for the frame rate the stream takes a smaller rung instead.
-pub(crate) fn use_low_latency_mode(_config: &EncoderConfig) -> bool {
-    !matches!(std::env::var("FLUX_STREAM_VT").as_deref(), Ok("fast"))
+/// Measured on an M4 Pro (crates/flux-stream/examples/vt_bench.rs), the normal mode with speed
+/// priority encodes HEVC twice as fast: 4.9 against 8.4 ms per 2560x1440 frame (low-latency
+/// HEVC is at its limit at 120 fps), 9.2 against 19.4 ms at 3456x2234, where low-latency HEVC
+/// manages 60 fps only with two frames in flight and nothing to spare. Its rate control, with
+/// the tighter data rate limit below, follows a falling target within a second (30 to 4 Mbps:
+/// 3.8, 4.2, 3.9 Mbps the next three seconds) and spends what the content needs rather than
+/// the whole target. H.264 is no faster in that mode and overshoots a low target two to four
+/// times, so it stays in low-latency mode, which holds every second to the target by dropping
+/// frames.
+pub(crate) fn use_low_latency_mode(config: &EncoderConfig) -> bool {
+    match std::env::var("FLUX_STREAM_VT").as_deref() {
+        Ok("fast") => false,
+        Ok("ll") => true,
+        _ => config.codec != Codec::Hevc,
+    }
 }
 
 /// Creates a hardware compression session, in low-latency mode when `low_latency`.
@@ -372,11 +410,19 @@ impl Encoder for VtEncoder {
         self.config.bitrate_bps = bitrate_bps;
         let s = self.session;
         let avg = cf::number_i64(bitrate_bps.min(i64::MAX as u64) as i64);
-        // At most 2x the average over any second: room for a keyframe and the frames after
-        // it. (A tighter limit makes the low-latency encoder drop the frames after a keyframe
-        // to pay for it; overshooting a little is the network's estimate to absorb.)
-        let bytes = cf::number_i64((bitrate_bps as f64 * 2.0 / 8.0) as i64);
-        let one = cf::number_f64(1.0);
+        // Low-latency mode: at most 2x the average over any second, room for a keyframe and
+        // the frames after it (a tighter limit makes it drop the frames after a keyframe to pay
+        // for it). The normal mode follows its average loosely, so it gets a hard 1.5x over a
+        // quarter second: it then tracks a falling target within a second.
+        let (factor, window) = if self.low_latency {
+            (2.0, 1.0)
+        } else {
+            (1.5, 0.25)
+        };
+        let factor = knob("FLUX_STREAM_VT_LIMIT").unwrap_or(factor);
+        let window = knob("FLUX_STREAM_VT_WINDOW").unwrap_or(window);
+        let bytes = cf::number_i64((bitrate_bps as f64 * factor * window / 8.0) as i64);
+        let one = cf::number_f64(window);
         let limits = cf::array(&[bytes.as_ptr(), one.as_ptr()]);
         // SAFETY: a live session and CF objects owned for the call.
         unsafe {
@@ -650,13 +696,6 @@ unsafe fn av1_config_obus(desc: CMFormatDescriptionRef) -> Option<Vec<u8>> {
         static kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms: CFStringRef;
         fn CFDataGetLength(d: CFTypeRef) -> CFIndex;
         fn CFDataGetBytePtr(d: CFTypeRef) -> *const u8;
-        fn CFStringCreateWithBytes(
-            alloc: CFAllocatorRef,
-            bytes: *const u8,
-            n: CFIndex,
-            encoding: u32,
-            external: Boolean,
-        ) -> CFStringRef;
     }
     let atoms = CMFormatDescriptionGetExtension(
         desc,
