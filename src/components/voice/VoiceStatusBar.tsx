@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { Headphones, HeadphoneOff, Mic, MicOff, PhoneOff } from "lucide-react";
 import { useChatStore } from "@/stores/chat/index.js";
@@ -77,6 +78,8 @@ export function VoiceStatusPanel({ roomName, reading, muted, deafened, muteShort
   );
 }
 
+const MEASURING: ConnectionReading = { quality: "unknown", latencyMs: null, reconnecting: false, detail: "Measuring the connection" };
+
 /** Room names by id, so the panel keeps its label while the DM view has the channels unloaded. */
 const knownRooms = new Map<string, { name: string; serverId: string }>();
 
@@ -92,8 +95,12 @@ function LiveVoicePanel() {
     })));
   const room = useChatStore((s) => s.channels.find((c) => c.id === connectedChannelId));
   if (room) knownRooms.set(room.id, { name: room.name, serverId: room.serverId });
-  const known = connectedChannelId ? knownRooms.get(connectedChannelId) : undefined;
-  const reading = useConnectionQuality() ?? { quality: "lost", latencyMs: null, reconnecting: false, detail: "Disconnected" };
+  const live = useConnectionQuality();
+  // While the panel folds away after leaving, it keeps showing what it last showed.
+  const last = useRef<{ known?: { name: string; serverId: string }; reading: ConnectionReading }>({ reading: MEASURING });
+  if (connectedChannelId) last.current.known = knownRooms.get(connectedChannelId);
+  if (live) last.current.reading = live;
+  const { known, reading } = last.current;
   const muteShortcut = useKeybindLabel("toggle-mute");
   const deafenShortcut = useKeybindLabel("toggle-deafen");
 
