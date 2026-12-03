@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { SpeakingDetector } from "@/stores/voice/speaking.js";
+import { clearSpeakingLevels, setSpeakingLevels, speakingLevel, speechLevel } from "@/stores/voice/levels.js";
 
 /** Feeds the same level until the moving average settles. */
 function settle(detector: SpeakingDetector, level: number, start = 0) {
@@ -46,5 +47,30 @@ describe("SpeakingDetector", () => {
     const detector = new SpeakingDetector();
     detector.update([["a", 0.5], ["b", 0.5]], 0);
     expect(detector.update([["a", 0.5]], 50)).toEqual(new Set(["a"]));
+  });
+});
+
+describe("speaking levels", () => {
+  it("gives current speakers their smoothed level and nobody else one", () => {
+    const detector = new SpeakingDetector();
+    detector.update([["a", 0.5], ["b", 0.01]], 0);
+    const levels = new Map(detector.speakerLevels());
+    expect([...levels.keys()]).toEqual(["a"]);
+    expect(levels.get("a")).toBeGreaterThan(0);
+  });
+
+  it("maps raw levels onto a decibel scale and keeps speakers visible", () => {
+    expect(speechLevel(0)).toBe(0);
+    expect(speechLevel(0.01)).toBe(0);
+    expect(speechLevel(1)).toBe(1);
+    expect(speechLevel(0.5)).toBeCloseTo(1, 2);
+    expect(speechLevel(0.1)).toBeCloseTo(20 / 34, 5);
+
+    setSpeakingLevels([["a", 0.001], ["b", 0.3]]);
+    expect(speakingLevel("a")).toBe(0.15);
+    expect(speakingLevel("b")).toBeCloseTo(speechLevel(0.3), 5);
+    expect(speakingLevel("c")).toBe(0);
+    clearSpeakingLevels();
+    expect(speakingLevel("b")).toBe(0);
   });
 });
