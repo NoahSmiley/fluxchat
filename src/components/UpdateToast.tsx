@@ -1,9 +1,74 @@
 import { useEffect, useState } from "react";
-import { X } from "lucide-react";
+import { ArrowDownToLine, CircleAlert, RotateCw } from "lucide-react";
 import { useUIStore } from "@/stores/ui.js";
-import { useUpdater } from "@/hooks/useUpdater.js";
+import { useUpdater, type UpdateStatus } from "@/hooks/useUpdater.js";
+import { Button, Spinner } from "@/components/ui/index.js";
+import { AnimatedList } from "@/components/AnimatedList.js";
+import { Toast, ToastPortal, TOAST_EXIT_MS } from "@/layouts/Toasts.js";
 
-/** Checks for an update on launch and offers to install it. */
+type ShownStatus = Extract<UpdateStatus, "available" | "downloading" | "ready" | "error">;
+
+/** The update notice for one updater state; exported for the dev shell fixture. */
+export function UpdateToastView({ status, version, progress, state, onInstall, onRelaunch, onDismiss }: {
+  status: ShownStatus;
+  version: string | null;
+  progress: number;
+  state?: "entering" | "exiting" | "idle";
+  onInstall: () => void;
+  onRelaunch: () => void;
+  onDismiss: () => void;
+}) {
+  switch (status) {
+    case "available":
+      return (
+        <Toast
+          state={state}
+          icon={<ArrowDownToLine />}
+          title={version ? `Flux ${version} is available` : "An update is available"}
+          description="Download it now; a restart finishes the update."
+          actions={(
+            <>
+              <Button size="sm" variant="ghost" onClick={onDismiss}>Later</Button>
+              <Button size="sm" variant="primary" onClick={onInstall}>Update</Button>
+            </>
+          )}
+        />
+      );
+    case "downloading":
+      return (
+        <Toast
+          state={state}
+          icon={<Spinner size={16} label="Downloading" />}
+          title={<>Downloading update <span className="tabular-nums">{progress}%</span></>}
+        />
+      );
+    case "ready":
+      return (
+        <Toast
+          state={state}
+          icon={<RotateCw />}
+          title="Update ready"
+          description="Restart Flux to finish updating."
+          actions={<Button size="sm" variant="primary" onClick={onRelaunch}>Restart</Button>}
+        />
+      );
+    case "error":
+      return (
+        <Toast
+          state={state}
+          icon={<CircleAlert />}
+          title="The update didn't install"
+          description="Flux will try again next time it starts."
+          actions={<Button size="sm" variant="ghost" onClick={onDismiss}>Dismiss</Button>}
+        />
+      );
+  }
+}
+
+const isShown = (status: UpdateStatus): status is ShownStatus =>
+  status === "available" || status === "downloading" || status === "ready" || status === "error";
+
+/** Checks for an update on launch and offers to install it (desktop app only). */
 export function UpdateToast() {
   const betaUpdates = useUIStore((s) => s.betaUpdates);
   const { status, version, progress, checkForUpdate, downloadAndInstall, relaunch } = useUpdater(betaUpdates);
@@ -13,31 +78,25 @@ export function UpdateToast() {
     checkForUpdate();
   }, [checkForUpdate]);
 
-  if (dismissed || status === "idle" || status === "checking" || status === "up-to-date") return null;
-
+  const shown = !dismissed && isShown(status) ? [{ key: "update", status }] : [];
   return (
-    <div className="update-toast">
-      <div className="update-toast-info">
-        <span className="update-toast-title">
-          {status === "available" && `Update v${version} available`}
-          {status === "downloading" && `Downloading update... ${progress}%`}
-          {status === "ready" && "Update ready"}
-          {status === "error" && "Update failed"}
-        </span>
-        <span className="update-toast-desc">
-          {status === "available" && "A new version of Flux is ready to install."}
-          {status === "ready" && "Restart to apply the update."}
-        </span>
-      </div>
-      <div className="update-toast-actions">
-        {status === "available" && <button className="update-toast-btn primary" onClick={downloadAndInstall}>Update</button>}
-        {status === "ready" && <button className="update-toast-btn primary" onClick={relaunch}>Restart</button>}
-      </div>
-      {(status === "available" || status === "error") && (
-        <button className="update-toast-dismiss" onClick={() => setDismissed(true)}>
-          <X size={14} />
-        </button>
-      )}
-    </div>
+    <ToastPortal>
+      <AnimatedList
+        items={shown}
+        duration={TOAST_EXIT_MS}
+        renderItem={(item, state) => (
+          <UpdateToastView
+            key={item.key}
+            status={item.status}
+            version={version}
+            progress={progress}
+            state={state}
+            onInstall={downloadAndInstall}
+            onRelaunch={relaunch}
+            onDismiss={() => setDismissed(true)}
+          />
+        )}
+      />
+    </ToastPortal>
   );
 }

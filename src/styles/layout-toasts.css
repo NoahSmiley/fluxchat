@@ -1,0 +1,86 @@
+/* ── Toasts: one stack in the bottom-right corner, clear of the rail, on the toast layer ── */
+.toast-viewport {
+  position: fixed;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-2);
+  width: min(340px, calc(100vw - var(--space-8)));
+  pointer-events: none;
+}
+:root[data-rail="right"] .toast-viewport {
+  right: calc(var(--rail-size) + var(--space-4));
+}
+:root[data-rail="bottom"] .toast-viewport {
+  bottom: calc(var(--rail-bar-size) + var(--space-4));
+}
+
+.toast {
+  --ui-y: var(--travel-lg);
+
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--space-3);
+  row-gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
+  background: var(--bg-tertiary);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-popover);
+  pointer-events: auto;
+  animation: ui-in var(--dur-3) var(--ease-out);
+}
+.toast[data-state="closed"] {
+  --ui-y: 0px;
+  animation: ui-out var(--dur-2-exit) var(--ease-in) forwards;
+  pointer-events: none;
+}
+[data-theme="minimal"] .toast[data-state="closed"] {
+  display: none;
+}
+
+.toast-icon {
+  display: inline-flex;
+  margin-top: 1px;
+  color: var(--text-secondary);
+}
+.toast-icon > svg {
+  width: var(--icon-dense);
+  height: var(--icon-dense);
+}
+
+.toast-body {
+  grid-column: 2;
+  min-width: 0;
+}
+.toast:not(:has(.toast-icon)) .toast-body {
+  grid-column: 1 / -1;
+}
+
+.toast-title {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.toast-title strong {
+  font-weight: var(--weight-semibold);
+}
+
+.toast-description {
+  margin-top: var(--space-0-5);
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+}
+
+.toast-actions {
+  grid-column: 2;
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-right: calc(-1 * var(--space-1));
+}
