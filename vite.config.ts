@@ -45,6 +45,9 @@ export default defineConfig({
   assetsInclude: ["**/*.onnx"],
   optimizeDeps: {
     exclude: ["onnxruntime-web"],
+    // Scan only the app's own entry. By default Vite crawls every HTML file under the project,
+    // including the git worktrees in .claude/, and re-optimizes whenever one of them changes.
+    entries: ["index.html"],
   },
   // Keep Tauri's CLI output visible.
   clearScreen: false,
@@ -61,6 +64,9 @@ export default defineConfig({
       "/api": apiTarget,
       "/gateway": { target: apiTarget, ws: true },
     },
+    // Worktrees under .claude/ and the Rust build output are not part of this app; watching them
+    // reloads the page whenever another checkout changes.
+    watch: { ignored: ["**/.claude/**", "**/target/**"] },
   },
   define: {
     __APP_VERSION__: JSON.stringify(version),
