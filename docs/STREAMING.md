@@ -267,11 +267,14 @@ encoder):
 
 H.264 stops at 4096 pixels wide on NVIDIA, so the app's stream steps down a size when no
 encoder opens. At 5120x1440 and 240 fps HEVC and AV1 fall behind (171 and 194 fps); the app
-caps capture at 144. NVENC HEVC on P3 falls behind at about a gigapixel a second (5120x1440 at
-144, 3840x1080 at 240): at 5120x1440 and 144 P2 took 6.4 ms with nothing dropped, P1 4.0 ms. Every file decodes cleanly, its colours within 1/255 of the source, BT.709
-limited range signalled. A window share's audio held only that app (another app playing at the
-same time was 43 dB down, at the noise floor); a display share held both. Still unproven: AMD and
-Intel, and Flux's own voice kept out of a share's audio in a real call. The platform-free parts
-(bitstream clean-up, stats, scaling geometry, clock rebasing) are unit-tested on any host
+caps capture at 144. The NVENC HEVC column is preset P3, which falls behind at about a gigapixel
+a second (5120x1440 at 144, 3840x1080 at 240). HEVC for motion therefore uses P2 from 4
+megapixels at 144 fps: at 5120x1440 and 144 P2 held 144 fps at 6.4 ms with nothing dropped, and
+on game footage at that size it scored within 0.05 VMAF and 0.06 dB PSNR of P3 at 17 to 50 Mbps.
+Every file decodes cleanly, its colours within 1/255 of the source, BT.709 limited range
+signalled. A window share's audio held only that app (another app playing at the same time was
+43 dB down, at the noise floor); a display share held both. Still unproven: AMD and Intel, and
+Flux's own voice kept out of a share's audio in a real call. The platform-free parts (bitstream
+clean-up, stats, scaling geometry, clock rebasing, NVENC presets) are unit-tested on any host
 (`cargo test -p flux-stream --test windows_pure`); see the header of
 `crates/flux-stream/examples/win_capture_encode.rs` to run the rest.
