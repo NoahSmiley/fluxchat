@@ -1,0 +1,1229 @@
+//! The native stream: screen share captured and encoded in hardware (`flux-stream`) and
+//! published into the call's screen room (docs/STREAMING.md).
+//!
+//! The publisher joins the screen room (`<channelId>:screen`) as `<userId>-stream`, end to end
+//! encrypted with that member's `screen` frame keys (docs/E2EE.md), and publishes:
+//!
+//! * a ScreenShare video track from LiveKit's pre-encoded source: the hardware encoder's
+//!   access units go out as they are, WebRTC only packetizes, paces, estimates bandwidth,
+//!   retransmits and encrypts. Its rate and keyframe requests drive the encoder;
+//! * a ScreenShareAudio track: the captured app audio as stereo Opus in music mode (no DTX,
+//!   no echo cancellation, noise suppression or gain control).
+//!
+//! The webview stays in the screen room as `<userId>` to watch; it never publishes the screen
+//! while this runs.
+
+mod ladder;
+mod pipeline;
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use flux_stream::{CaptureConfig, Codec, ContentMode, TargetKind};
+use livekit::e2ee::EncryptionType;
+use livekit::options::{AudioEncoding, TrackPublishOptions, VideoCodec, VideoEncoding};
+use livekit::prelude::*;
+use livekit::webrtc::audio_source::native::NativeAudioSource;
+use livekit::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
+use livekit::webrtc::rtp_parameters::DegradationPreference;
+use livekit::webrtc::rtp_sender::VideoEncoderBackend;
+use livekit::webrtc::video_source::native::NativeVideoSource;
+use livekit::webrtc::video_source::{RtcVideoSource, VideoResolution};
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::task::JoinHandle;
+
+pub use ladder::{floor_bps, rungs};
+use pipeline::{Counters, Pipeline, PipelineConfig, SlotHandle};
+
+use crate::e2ee::{self, EncryptionState, FrameKeys};
+use crate::events::{EventSink, VoiceEvent};
+use crate::VoiceError;
+
+/// Quality presets (docs/STREAMING.md, "Quality"). The size is a ceiling: the capture keeps
+/// its aspect ratio inside it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StreamPreset {
+    /// The display's own size (up to 4K worth of pixels) at its refresh rate (up to 144).
+    #[serde(rename = "source")]
+    Source,
+    #[serde(rename = "1440p120")]
+    P1440x120,
+    #[serde(rename = "1440p60")]
+    P1440x60,
+    #[serde(rename = "1080p120")]
+    P1080x120,
+    #[default]
+    #[serde(rename = "1080p60")]
+    P1080x60,
+    #[serde(rename = "720p60")]
+    P720x60,
+}
+
+impl StreamPreset {
+    /// The bounding box and frame rate (`None`: the source's).
+    fn limits(self) -> (Option<(u32, u32)>, Option<u32>) {
+        match self {
+            StreamPreset::Source => (None, None),
+            StreamPreset::P1440x120 => (Some((2560, 1440)), Some(120)),
+            StreamPreset::P1440x60 => (Some((2560, 1440)), Some(60)),
+            StreamPreset::P1080x120 => (Some((1920, 1080)), Some(120)),
+            StreamPreset::P1080x60 => (Some((1920, 1080)), Some(60)),
+            StreamPreset::P720x60 => (Some((1280, 720)), Some(60)),
+        }
+    }
+
+    /// The starting bitrate (and ceiling) for a stream at `w` x `h` and `fps`: the table's
+    /// values for the named presets, and for Source the same curve through them (bitrate grows
+    /// as the pixel rate to the power 0.75), between 6 and 50 Mbps.
+    pub fn bitrate(self, w: u32, h: u32, fps: u32) -> u64 {
+        match self {
+            StreamPreset::P1440x120 => 30_000_000,
+            StreamPreset::P1440x60 => 20_000_000,
+            StreamPreset::P1080x120 => 18_000_000,
+            StreamPreset::P1080x60 => 12_000_000,
+            StreamPreset::P720x60 => 6_000_000,
+            StreamPreset::Source => {
+                let rate = w as f64 * h as f64 * fps as f64;
+                let base = 2560.0 * 1440.0 * 60.0;
+                (20e6 * (rate / base).powf(0.75)).clamp(6e6, 50e6) as u64
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StreamMode {
+    /// Games, video: hold the frame rate, give up resolution first.
+    #[default]
+    Motion,
+    /// Text, code: hold the resolution, give up frame rate first.
+    Detail,
+}
+
+impl From<StreamMode> for ContentMode {
+    fn from(m: StreamMode) -> Self {
+        match m {
+            StreamMode::Motion => ContentMode::Motion,
+            StreamMode::Detail => ContentMode::Detail,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StreamCodec {
+    Av1,
+    #[default]
+    Hevc,
+    H264,
+}
+
+impl From<StreamCodec> for Codec {
+    fn from(c: StreamCodec) -> Self {
+        match c {
+            StreamCodec::Av1 => Codec::Av1,
+            StreamCodec::Hevc => Codec::Hevc,
+            StreamCodec::H264 => Codec::H264,
+        }
+    }
+}
+
+fn codec_name(c: Codec) -> &'static str {
+    match c {
+        Codec::Av1 => "av1",
+        Codec::Hevc => "hevc",
+        Codec::H264 => "h264",
+    }
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Starts a stream with a token from `POST /api/voice/token` (`streamToken`, for
+/// `<userId>-stream` in the screen room).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamRequest {
+    pub url: String,
+    pub token: String,
+    /// From [`StreamClient::targets`], or `synthetic:<w>x<h>@<fps>` (the stamped test source).
+    pub target_id: String,
+    #[serde(default)]
+    pub preset: StreamPreset,
+    #[serde(default)]
+    pub mode: StreamMode,
+    /// The best codec every viewer decodes (docs/STREAMING.md, "Codec choice"). Falls back
+    /// AV1 -> HEVC -> H.264 when this Mac can't encode it or the server won't take it.
+    #[serde(default)]
+    pub codec: StreamCodec,
+    /// Capture the target's audio (never Flux's own).
+    #[serde(default = "yes")]
+    pub audio: bool,
+    #[serde(default = "yes")]
+    pub cursor: bool,
+    /// Overrides the preset's bitrate (kbps), for measurements.
+    #[serde(default)]
+    pub bitrate_kbps: Option<u64>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamInfo {
+    pub identity: String,
+    /// The codec published (after any fallback).
+    pub codec: &'static str,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub bitrate_kbps: u64,
+    pub audio: bool,
+}
+
+/// Something that can be streamed, for the picker.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamTarget {
+    pub id: String,
+    /// `display`, `window` or `application`.
+    pub kind: &'static str,
+    pub name: String,
+    pub app_name: Option<String>,
+    pub width: u32,
+    pub height: u32,
+    pub refresh_hz: u32,
+}
+
+/// A hardware encoder this machine has.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamCaps {
+    pub codec: &'static str,
+    pub max_width: u32,
+    pub max_height: u32,
+    pub max_fps: u32,
+    pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StreamState {
+    Starting,
+    Live,
+    Reconnecting,
+    #[default]
+    Stopped,
+}
+
+/// The stream's pipeline, once a second: what each stage did, and where frames were lost.
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamStats {
+    pub state: StreamState,
+    pub codec: String,
+    /// What the server negotiated for the video track (`video/H265`, `video/H264`).
+    pub negotiated_codec: String,
+    pub mode: String,
+    pub capture_width: u32,
+    pub capture_height: u32,
+    /// What the encoder runs at now (the ladder's rung and frame rate).
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    /// Over the last second: new frames captured, zero-hertz repeats, access units out.
+    pub capture_fps: f32,
+    pub repeat_fps: f32,
+    pub encoded_fps: f32,
+    /// Time in the hardware encoder per frame, mean and worst over the last second.
+    pub encode_ms: f32,
+    pub encode_max_ms: f32,
+    /// Encoded bitrate over the last second; the network's target (and its first value);
+    /// the preset's ceiling; what the encoder was told.
+    pub bitrate_kbps: f32,
+    pub target_kbps: f32,
+    pub first_target_kbps: f32,
+    pub preset_kbps: f32,
+    pub encoder_kbps: f32,
+    pub frames_captured: u64,
+    pub frames_repeated: u64,
+    pub frames_encoded: u64,
+    pub frames_sent: u64,
+    /// Lost to capture outrunning the encoder (the newest frame was taken instead).
+    pub dropped_queue: u64,
+    /// Dropped by the hardware encoder.
+    pub dropped_encoder: u64,
+    /// Refused by LiveKit's encoded source.
+    pub dropped_send: u64,
+    /// Handed to WebRTC but not sent (dropped before its pass-through encoder).
+    pub dropped_webrtc: u64,
+    /// Skipped on purpose: Detail mode's lower frame rate; not yet encrypted.
+    pub skipped_rate: u64,
+    pub skipped_insecure: u64,
+    pub keyframes: u64,
+    pub keyframe_requests: u64,
+    pub resolution_changes: u64,
+    pub encoder_errors: u64,
+    pub audio_frames_sent: u64,
+    /// libwebrtc's view of the video stream.
+    pub rtp_frames_encoded: u64,
+    pub rtp_frames_sent: u64,
+    pub rtp_key_frames: u64,
+    pub packets_sent: u64,
+    pub retransmitted_packets: u64,
+    pub nack_count: u64,
+    pub pli_count: u64,
+    pub fir_count: u64,
+    /// Mean time packets waited in the pacer.
+    pub packet_send_delay_ms: f32,
+    pub rtt_ms: f32,
+    pub fraction_lost: f32,
+    pub available_outgoing_kbps: f32,
+    pub quality_limitation: String,
+}
+
+struct Session {
+    room: Room,
+    identity: String,
+    codec: Codec,
+    mode: StreamMode,
+    capture_size: (u32, u32),
+    preset_bps: u64,
+    video_track: LocalVideoTrack,
+    audio_track: Option<LocalAudioTrack>,
+    pipeline: Mutex<Option<Pipeline>>,
+    counters: Arc<Counters>,
+    secure: Arc<AtomicBool>,
+    state: Mutex<StreamState>,
+    closing: AtomicBool,
+    tasks: Mutex<Vec<JoinHandle<()>>>,
+    encryption: Mutex<HashMap<String, EncryptionState>>,
+    negotiated: Mutex<String>,
+}
+
+struct Inner {
+    events: EventSink,
+    /// Measurements only (`harness` feature): publish without end-to-end encryption.
+    unencrypted: AtomicBool,
+    keys: Mutex<FrameKeys>,
+    session: Mutex<Option<Arc<Session>>>,
+    op: tokio::sync::Mutex<()>,
+    rt: tokio::runtime::Handle,
+}
+
+/// The native stream publisher. One stream at a time.
+pub struct StreamClient {
+    inner: Arc<Inner>,
+    runtime: Option<tokio::runtime::Runtime>,
+}
+
+/// libwebrtc's transport settings for screen share video (docs/STREAMING.md, "Latency").
+///
+/// libwebrtc paces screen content at 1.0x the bandwidth estimate and lets up to 2.9 s queue
+/// in the pacer (its default-on `WebRTC-ProbingScreenshareBwe` settings), so every frame
+/// larger than the average waits there: a 1440p keyframe for well over 100 ms. The stream
+/// paces at 2.5x (the old video default: a frame leaves in well under a frame interval) and
+/// has the pacer catch up once 300 ms are queued, keeping the experiment's probing of an
+/// application-limited link. `FLUX_STREAM_PACING` overrides the value, for measurements.
+fn apply_transport_trials() {
+    let value =
+        std::env::var("FLUX_STREAM_PACING").unwrap_or_else(|_| "2.5,300,80,40,-60,3".to_string());
+    webrtc_sys::flux::set_field_trial("WebRTC-ProbingScreenshareBwe", &value);
+}
+
+impl StreamClient {
+    pub fn new(events: EventSink) -> Result<StreamClient, VoiceError> {
+        apply_transport_trials();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("flux-stream-rt")
+            .enable_all()
+            .build()
+            .map_err(|e| VoiceError::Audio(format!("cannot start the stream runtime: {e}")))?;
+        let inner = Arc::new(Inner {
+            events,
+            unencrypted: AtomicBool::new(false),
+            keys: Mutex::new(FrameKeys::default()),
+            session: Mutex::new(None),
+            op: tokio::sync::Mutex::new(()),
+            rt: runtime.handle().clone(),
+        });
+        Ok(StreamClient {
+            inner,
+            runtime: Some(runtime),
+        })
+    }
+
+    async fn run<T: Send + 'static>(
+        &self,
+        f: impl std::future::Future<Output = T> + Send + 'static,
+    ) -> T {
+        self.inner.rt.spawn(f).await.expect("stream task panicked")
+    }
+
+    /// Displays, windows and applications to stream.
+    pub async fn targets(&self) -> Result<Vec<StreamTarget>, VoiceError> {
+        let list = self
+            .inner
+            .rt
+            .spawn_blocking(platform_targets)
+            .await
+            .map_err(|e| VoiceError::Stream(e.to_string()))??;
+        Ok(list)
+    }
+
+    /// The hardware encoders (measured once per process: about a second the first time).
+    pub async fn caps(&self) -> Vec<StreamCaps> {
+        self.inner
+            .rt
+            .spawn_blocking(platform_caps)
+            .await
+            .unwrap_or_default()
+    }
+
+    pub async fn start(&self, req: StreamRequest) -> Result<StreamInfo, VoiceError> {
+        let inner = self.inner.clone();
+        self.run(async move { inner.start(req).await }).await
+    }
+
+    /// Stops the stream and drops its frame keys and send index (keys set from here on are
+    /// for the next stream).
+    pub async fn stop(&self) {
+        self.inner.keys.lock().reset();
+        let inner = self.inner.clone();
+        self.run(async move { inner.stop(None).await }).await
+    }
+
+    /// Publishes the next streams without end-to-end encryption, to measure what encryption
+    /// costs. Only in the measurement harness (the `harness` feature).
+    #[cfg(feature = "harness")]
+    pub fn measure_without_encryption(&self, on: bool) {
+        self.inner.unencrypted.store(on, Ordering::Relaxed);
+    }
+
+    pub fn is_streaming(&self) -> bool {
+        self.inner.session.lock().is_some()
+    }
+
+    /// Installs `key` (a member's 32-byte `screen` frame secret, docs/E2EE.md) for participant
+    /// `identity` in the screen room (for our own sender, `<userId>-stream`) at ring index
+    /// `index` (epoch mod 16). Our own key is sent with once
+    /// [`Self::set_stream_send_key_index`] picks its index. Works before a stream starts.
+    pub async fn set_stream_key(
+        &self,
+        identity: String,
+        index: u32,
+        key: Vec<u8>,
+    ) -> Result<(), VoiceError> {
+        e2ee::check_key(index, &key)?;
+        let inner = self.inner.clone();
+        // PBKDF2 (100,000 rounds) runs here: off the media threads.
+        self.inner
+            .rt
+            .spawn_blocking(move || {
+                let (provider, generation) = inner.keys.lock().provider();
+                e2ee::install(&provider, &identity, index, key.clone());
+                inner.keys.lock().record(generation, &identity, index, key);
+            })
+            .await
+            .map_err(|e| VoiceError::Stream(e.to_string()))
+    }
+
+    /// The stream's sender switches to the key at `index` (set it on `e2ee_execute`). Until it
+    /// is set, nothing the stream sends can be decrypted: LiveKit drops every frame.
+    pub fn set_stream_send_key_index(&self, index: u32) -> Result<(), VoiceError> {
+        e2ee::check_index(index)?;
+        let send = {
+            let mut keys = self.inner.keys.lock();
+            keys.set_send_index(index);
+            keys.send_index()
+        };
+        if let Some(s) = self.inner.session() {
+            apply_send_index(&s.room, send);
+        }
+        Ok(())
+    }
+
+    /// The pipeline and libwebrtc's view of it.
+    pub async fn stats(&self) -> StreamStats {
+        let inner = self.inner.clone();
+        self.run(async move {
+            match inner.session() {
+                Some(s) => snapshot(&s, None).await,
+                None => StreamStats::default(),
+            }
+        })
+        .await
+    }
+
+    pub fn shutdown(&mut self) {
+        let inner = self.inner.clone();
+        if let Some(rt) = self.runtime.take() {
+            rt.block_on(async move {
+                let i2 = inner.clone();
+                inner
+                    .rt
+                    .spawn(async move { i2.stop(None).await })
+                    .await
+                    .ok();
+            });
+            rt.shutdown_timeout(Duration::from_secs(2));
+        }
+    }
+}
+
+impl Drop for StreamClient {
+    fn drop(&mut self) {
+        if let Some(s) = self.inner.session.lock().take() {
+            if let Some(mut p) = s.pipeline.lock().take() {
+                p.stop();
+            }
+        }
+        if let Some(rt) = self.runtime.take() {
+            rt.shutdown_background();
+        }
+    }
+}
+
+fn platform_targets() -> Result<Vec<StreamTarget>, VoiceError> {
+    #[cfg(any(target_os = "macos", windows))]
+    {
+        let list = flux_stream::platform::list_targets().map_err(stream_error)?;
+        Ok(list
+            .into_iter()
+            .map(|t| StreamTarget {
+                id: t.id,
+                kind: match t.kind {
+                    TargetKind::Display => "display",
+                    TargetKind::Window => "window",
+                    TargetKind::Application => "application",
+                },
+                name: t.name,
+                app_name: t.app_name,
+                width: t.width,
+                height: t.height,
+                refresh_hz: t.refresh_hz,
+            })
+            .collect())
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    Err(VoiceError::Stream(
+        "no screen capture on this platform".into(),
+    ))
+}
+
+fn platform_caps() -> Vec<StreamCaps> {
+    #[cfg(any(target_os = "macos", windows))]
+    {
+        flux_stream::platform::encoder_caps()
+            .into_iter()
+            .map(|c| StreamCaps {
+                codec: codec_name(c.codec),
+                max_width: c.max_width,
+                max_height: c.max_height,
+                max_fps: c.max_fps,
+                name: c.name,
+            })
+            .collect()
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    Vec::new()
+}
+
+fn stream_error(e: flux_stream::StreamError) -> VoiceError {
+    VoiceError::Stream(e.to_string())
+}
+
+/// The capture size for a preset: inside its box (Source: at most 4K worth of pixels).
+fn capture_size(native: (u32, u32), preset: StreamPreset) -> (u32, u32) {
+    let (w, h) = (native.0 as f64, native.1 as f64);
+    let s = match preset.limits().0 {
+        Some((bw, bh)) => (bw as f64 / w).min(bh as f64 / h).min(1.0),
+        None => ((3840.0 * 2160.0) / (w * h)).sqrt().min(1.0),
+    };
+    (
+        ((w * s).round() as u32 & !1).max(2),
+        ((h * s).round() as u32 & !1).max(2),
+    )
+}
+
+/// `synthetic:<w>x<h>@<fps>`.
+fn parse_synthetic(id: &str) -> Option<(u32, u32, u32)> {
+    let rest = id.strip_prefix("synthetic:")?;
+    let (size, fps) = rest.split_once('@')?;
+    let (w, h) = size.split_once('x')?;
+    Some((w.parse().ok()?, h.parse().ok()?, fps.parse().ok()?))
+}
+
+fn room_options(keys: &FrameKeys) -> RoomOptions {
+    let mut options = RoomOptions::default();
+    options.encryption = Some(keys.options());
+    // The publisher only sends.
+    options.auto_subscribe = false;
+    options.adaptive_stream = false;
+    options.dynacast = false;
+    // One peer connection: the SDK then offers Opus with stereo=1, so the screen audio is
+    // encoded in stereo music mode.
+    options.single_peer_connection = true;
+    options
+}
+
+fn video_options(codec: Codec, bps: u64, fps: u32) -> TrackPublishOptions {
+    TrackPublishOptions {
+        source: TrackSource::Screenshare,
+        video_codec: match codec {
+            Codec::Av1 => VideoCodec::AV1,
+            Codec::Hevc => VideoCodec::H265,
+            Codec::H264 => VideoCodec::H264,
+        },
+        video_encoder: VideoEncoderBackend::PreEncoded,
+        video_encoding: Some(VideoEncoding {
+            max_bitrate: bps,
+            max_framerate: fps as f64,
+        }),
+        // One layer from the hardware encoder; resolution steps happen in the encoder.
+        simulcast: false,
+        degradation_preference: Some(DegradationPreference::MaintainResolution),
+        dtx: false,
+        red: false,
+        ..TrackPublishOptions::default()
+    }
+}
+
+fn audio_options() -> TrackPublishOptions {
+    TrackPublishOptions {
+        source: TrackSource::ScreenshareAudio,
+        audio_encoding: Some(AudioEncoding {
+            max_bitrate: 128_000,
+        }),
+        dtx: false,
+        // See client.rs: asking for RED makes the server register the track as RED.
+        red: false,
+        ..TrackPublishOptions::default()
+    }
+}
+
+/// Points every local frame cryptor (video and audio) at the send index.
+fn apply_send_index(room: &Room, index: i32) {
+    let local = room.local_participant().identity();
+    for ((identity, _), cryptor) in room.e2ee_manager().frame_cryptors() {
+        if identity == local {
+            cryptor.set_key_index(index);
+        }
+    }
+}
+
+/// Whether every local publication sends through an enabled frame cryptor (pointed at the
+/// send index on the way); `None` with nothing published.
+fn local_encrypted(room: &Room, send_index: i32) -> Option<bool> {
+    let local = room.local_participant();
+    let identity = local.identity();
+    let cryptors = room.e2ee_manager().frame_cryptors();
+    let mut published = false;
+    for (sid, publication) in local.track_publications() {
+        published = true;
+        match cryptors.get(&(identity.clone(), sid)) {
+            Some(c) if publication.encryption_type() != EncryptionType::None && c.enabled() => {
+                c.set_key_index(send_index);
+            }
+            _ => return Some(false),
+        }
+    }
+    published.then_some(true)
+}
+
+impl Inner {
+    fn emit(&self, e: VoiceEvent) {
+        (self.events)(e);
+    }
+
+    fn session(&self) -> Option<Arc<Session>> {
+        self.session.lock().clone()
+    }
+
+    fn set_state(&self, s: &Session, state: StreamState, error: Option<String>) {
+        *s.state.lock() = state;
+        self.emit(VoiceEvent::StreamState { state, error });
+    }
+
+    /// Feeds the encoder's output to LiveKit only while every publication is encrypted.
+    fn secure(&self, s: &Session) -> bool {
+        if self.unencrypted.load(Ordering::Relaxed) {
+            s.secure.store(true, Ordering::Relaxed);
+            return true;
+        }
+        let send_index = self.keys.lock().send_index();
+        let ok = local_encrypted(&s.room, send_index) == Some(true);
+        s.secure.store(ok, Ordering::Relaxed);
+        if !ok {
+            log::error!("the stream is not encrypted end to end; not sending it");
+            self.set_encryption(s, &s.identity, EncryptionState::Unencrypted);
+        }
+        ok
+    }
+
+    fn set_encryption(&self, s: &Session, identity: &str, state: EncryptionState) {
+        {
+            let mut states = s.encryption.lock();
+            if states.get(identity) == Some(&state) {
+                return;
+            }
+            states.insert(identity.to_string(), state);
+        }
+        self.emit(VoiceEvent::StreamEncryption {
+            identity: identity.to_string(),
+            state,
+        });
+    }
+
+    async fn start(self: &Arc<Self>, req: StreamRequest) -> Result<StreamInfo, VoiceError> {
+        let _op = self.op.lock().await;
+        let old = self.session.lock().take();
+        if let Some(old) = old {
+            self.close(&old, None).await;
+        }
+        self.emit(VoiceEvent::StreamState {
+            state: StreamState::Starting,
+            error: None,
+        });
+        match self.start_inner(req).await {
+            Ok(info) => Ok(info),
+            Err(e) => {
+                self.emit(VoiceEvent::StreamState {
+                    state: StreamState::Stopped,
+                    error: Some(e.to_string()),
+                });
+                Err(e)
+            }
+        }
+    }
+
+    async fn start_inner(self: &Arc<Self>, req: StreamRequest) -> Result<StreamInfo, VoiceError> {
+        let limit_fps = req.preset.limits().1;
+        // The target's own size and rate.
+        let synthetic = parse_synthetic(&req.target_id);
+        let (native, refresh) = match synthetic {
+            Some((w, h, fps)) => ((w, h), fps),
+            None => {
+                let id = req.target_id.clone();
+                let t = tokio::task::spawn_blocking(move || {
+                    platform_targets().map(|l| l.into_iter().find(|t| t.id == id))
+                })
+                .await
+                .map_err(|e| VoiceError::Stream(e.to_string()))??
+                .ok_or_else(|| VoiceError::Stream(format!("{} is gone", req.target_id)))?;
+                ((t.width, t.height), t.refresh_hz)
+            }
+        };
+        let size = if synthetic.is_some() {
+            native
+        } else {
+            capture_size(native, req.preset)
+        };
+        let fps = limit_fps.map_or(refresh, |f| f.min(refresh)).clamp(1, 144);
+        let bps = req
+            .bitrate_kbps
+            .map(|k| k * 1000)
+            .unwrap_or_else(|| req.preset.bitrate(size.0, size.1, fps));
+
+        // Codecs to try, best first: the one asked for, then what this Mac encodes below it.
+        let caps = tokio::task::spawn_blocking(platform_caps)
+            .await
+            .unwrap_or_default();
+        let wanted: Codec = req.codec.into();
+        let mut codecs: Vec<Codec> = [Codec::Av1, Codec::Hevc, Codec::H264]
+            .into_iter()
+            .filter(|c| *c <= wanted && caps.iter().any(|k| k.codec == codec_name(*c)))
+            .collect();
+        if codecs.is_empty() {
+            return Err(VoiceError::Stream(
+                "this computer has no hardware video encoder".into(),
+            ));
+        }
+
+        let mut options = room_options(&self.keys.lock());
+        if self.unencrypted.load(Ordering::Relaxed) {
+            options.encryption = None;
+        }
+        let (room, events) = Room::connect(&req.url, &req.token, options)
+            .await
+            .map_err(|e| VoiceError::LiveKit(e.to_string()))?;
+        let local = room.local_participant();
+        let identity = local.identity().0;
+
+        // Video: the first codec the server takes.
+        let video = NativeVideoSource::new_encoded(VideoResolution {
+            width: size.0,
+            height: size.1,
+        });
+        let mut published = None;
+        let mut last_error = String::new();
+        while !codecs.is_empty() {
+            let codec = codecs.remove(0);
+            let track = LocalVideoTrack::create_video_track(
+                "screen",
+                RtcVideoSource::Native(video.clone()),
+            );
+            match local
+                .publish_track(
+                    LocalTrack::Video(track.clone()),
+                    video_options(codec, bps, fps),
+                )
+                .await
+            {
+                Ok(p) => {
+                    let mime = p.mime_type();
+                    log::info!("stream: published {} as {mime:?}", codec_name(codec));
+                    published = Some((codec, track, mime));
+                    break;
+                }
+                Err(e) => {
+                    log::warn!("stream: the server did not take {}: {e}", codec_name(codec));
+                    last_error = e.to_string();
+                }
+            }
+        }
+        let Some((codec, video_track, mime)) = published else {
+            let _ = room.close().await;
+            return Err(VoiceError::LiveKit(format!(
+                "no codec was accepted for the stream: {last_error}"
+            )));
+        };
+        if codec != wanted {
+            self.emit(VoiceEvent::StreamState {
+                state: StreamState::Starting,
+                error: Some(format!(
+                    "Streaming in {} ({} was not available)",
+                    codec_name(codec),
+                    codec_name(wanted)
+                )),
+            });
+        }
+
+        // Audio: the captured app audio, stereo music.
+        let audio = if req.audio {
+            let source = NativeAudioSource::new(
+                AudioSourceOptions {
+                    echo_cancellation: false,
+                    noise_suppression: false,
+                    auto_gain_control: false,
+                },
+                48_000,
+                2,
+                0,
+            );
+            let track = LocalAudioTrack::create_audio_track(
+                "screen-audio",
+                RtcAudioSource::Native(source.clone()),
+            );
+            match local
+                .publish_track(LocalTrack::Audio(track.clone()), audio_options())
+                .await
+            {
+                Ok(_) => Some((source, track)),
+                Err(e) => {
+                    log::warn!("stream: screen audio not published: {e}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        let secure = Arc::new(AtomicBool::new(false));
+        let counters = Arc::new(Counters::default());
+        let session = Arc::new(Session {
+            room,
+            identity: identity.clone(),
+            codec,
+            mode: req.mode,
+            capture_size: size,
+            preset_bps: bps,
+            video_track,
+            audio_track: audio.as_ref().map(|(_, t)| t.clone()),
+            pipeline: Mutex::new(None),
+            counters: counters.clone(),
+            secure: secure.clone(),
+            state: Mutex::new(StreamState::Starting),
+            closing: AtomicBool::new(false),
+            tasks: Mutex::new(Vec::new()),
+            encryption: Mutex::new(HashMap::new()),
+            negotiated: Mutex::new(mime),
+        });
+        if !self.secure(&session) {
+            let _ = session.room.close().await;
+            return Err(VoiceError::E2ee(
+                "the server did not take an encrypted stream".into(),
+            ));
+        }
+
+        // Capture, then the encode pipeline on its frames.
+        let slot = SlotHandle::new();
+        let audio_sink = audio.as_ref().map(|(source, _)| {
+            pipeline::audio_sink(source.clone(), secure.clone(), counters.clone())
+        });
+        let target_id = req.target_id.clone();
+        let frames = pipeline::frame_sink(&slot);
+        let capturer = tokio::task::spawn_blocking(move || match synthetic {
+            #[cfg(target_os = "macos")]
+            Some((w, h, f)) => flux_stream::synthetic::start(w, h, f, frames, audio_sink),
+            #[cfg(not(target_os = "macos"))]
+            Some(_) => Err(flux_stream::StreamError::Platform(
+                "the synthetic source runs on macOS".into(),
+            )),
+            None => start_platform_capture(
+                &CaptureConfig {
+                    target_id,
+                    max_size: Some(size),
+                    fps: Some(fps),
+                    cursor: req.cursor,
+                    audio: req.audio,
+                },
+                frames,
+                audio_sink,
+            ),
+        })
+        .await
+        .map_err(|e| VoiceError::Stream(e.to_string()))?;
+        let capturer = match capturer {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = session.room.close().await;
+                return Err(stream_error(e));
+            }
+        };
+        let sizes = rungs(size.0, size.1);
+        let start_rung = caps
+            .iter()
+            .find(|k| k.codec == codec_name(codec))
+            .map(|k| {
+                let ns = 1e9 / (k.max_fps.max(1) as f64 * k.max_width as f64 * k.max_height as f64);
+                ladder::start_rung(&sizes, fps, ns)
+            })
+            .unwrap_or(0);
+        let pipeline = Pipeline::start(
+            PipelineConfig {
+                codec,
+                mode: req.mode.into(),
+                size,
+                fps,
+                cap_bps: bps,
+                start_rung,
+            },
+            video,
+            capturer,
+            &slot,
+            secure,
+            counters,
+        )
+        .map_err(VoiceError::Stream)?;
+        *session.pipeline.lock() = Some(pipeline);
+        *self.session.lock() = Some(session.clone());
+        apply_send_index(&session.room, self.keys.lock().send_index());
+
+        let events_task = self
+            .rt
+            .spawn(run_events(Arc::downgrade(self), session.clone(), events));
+        let stats_task = self
+            .rt
+            .spawn(run_stats(Arc::downgrade(self), session.clone()));
+        session.tasks.lock().extend([events_task, stats_task]);
+        self.set_state(&session, StreamState::Live, None);
+        let (width, height) = sizes[start_rung.min(sizes.len() - 1)];
+        log::info!(
+            "stream: {} {}x{} (capture {}x{}) at {fps} fps, {} kbps, {:?}",
+            codec_name(codec),
+            width,
+            height,
+            size.0,
+            size.1,
+            bps / 1000,
+            req.mode
+        );
+        Ok(StreamInfo {
+            identity,
+            codec: codec_name(codec),
+            width,
+            height,
+            fps,
+            bitrate_kbps: bps / 1000,
+            audio: session.audio_track.is_some(),
+        })
+    }
+
+    async fn stop(self: &Arc<Self>, error: Option<String>) {
+        let _op = self.op.lock().await;
+        let current = self.session.lock().take();
+        if let Some(s) = current {
+            self.close(&s, error).await;
+        }
+    }
+
+    async fn close(&self, s: &Arc<Session>, error: Option<String>) {
+        s.closing.store(true, Ordering::Relaxed);
+        s.secure.store(false, Ordering::Relaxed);
+        let pipeline = s.pipeline.lock().take();
+        if let Some(mut p) = pipeline {
+            // Joins the capture and encode threads.
+            let _ = tokio::task::spawn_blocking(move || p.stop()).await;
+        }
+        let _ = s.room.close().await;
+        for t in s.tasks.lock().drain(..) {
+            t.abort();
+        }
+        self.set_state(s, StreamState::Stopped, error);
+    }
+}
+
+#[cfg(any(target_os = "macos", windows))]
+fn start_platform_capture(
+    config: &CaptureConfig,
+    frames: flux_stream::FrameSink,
+    audio: Option<flux_stream::AudioSink>,
+) -> flux_stream::Result<Box<dyn flux_stream::Capturer>> {
+    flux_stream::platform::start_capture(config, frames, audio)
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn start_platform_capture(
+    _: &CaptureConfig,
+    _: flux_stream::FrameSink,
+    _: Option<flux_stream::AudioSink>,
+) -> flux_stream::Result<Box<dyn flux_stream::Capturer>> {
+    Err(flux_stream::StreamError::Platform(
+        "no screen capture on this platform".into(),
+    ))
+}
+
+async fn run_events(
+    inner: std::sync::Weak<Inner>,
+    s: Arc<Session>,
+    mut events: UnboundedReceiver<RoomEvent>,
+) {
+    while let Some(event) = events.recv().await {
+        let Some(inner) = inner.upgrade() else {
+            return;
+        };
+        if s.closing.load(Ordering::Relaxed) {
+            return;
+        }
+        match event {
+            RoomEvent::E2eeStateChanged {
+                participant: livekit::prelude::Participant::Local(p),
+                state,
+            } => inner.set_encryption(&s, &p.identity().0, state.into()),
+            // A full reconnect republishes the tracks; nothing is sent until they are known to
+            // be encrypted again (every new sender starts at index 0, so this also points it
+            // at ours).
+            RoomEvent::LocalTrackUnpublished { .. } => s.secure.store(false, Ordering::Relaxed),
+            RoomEvent::LocalTrackPublished { .. } | RoomEvent::LocalTrackRepublished { .. } => {
+                inner.secure(&s);
+            }
+            RoomEvent::Reconnecting => inner.set_state(&s, StreamState::Reconnecting, None),
+            RoomEvent::Reconnected => {
+                inner.secure(&s);
+                inner.set_state(&s, StreamState::Live, None);
+            }
+            RoomEvent::Disconnected { reason } => {
+                let me = inner.clone();
+                let reason = format!("{reason:?}");
+                let s2 = s.clone();
+                inner.rt.spawn(async move {
+                    let _op = me.op.lock().await;
+                    let current = {
+                        let mut slot = me.session.lock();
+                        match slot.as_ref() {
+                            Some(c) if Arc::ptr_eq(c, &s2) => slot.take(),
+                            _ => None,
+                        }
+                    };
+                    if let Some(c) = current {
+                        me.close(&c, Some(reason)).await;
+                    }
+                });
+                return;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Counter values at the previous tick, for per-second rates.
+#[derive(Default, Clone, Copy)]
+struct Prev {
+    at: Option<Instant>,
+    captured: u64,
+    repeated: u64,
+    encoded: u64,
+    bytes: u64,
+}
+
+async fn run_stats(inner: std::sync::Weak<Inner>, s: Arc<Session>) {
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut prev = Prev::default();
+    loop {
+        tick.tick().await;
+        let Some(inner) = inner.upgrade() else {
+            return;
+        };
+        if s.closing.load(Ordering::Relaxed) {
+            return;
+        }
+        let stats = snapshot(&s, Some(&mut prev)).await;
+        inner.emit(VoiceEvent::StreamStats {
+            stats: Box::new(stats),
+        });
+    }
+}
+
+async fn snapshot(s: &Session, prev: Option<&mut Prev>) -> StreamStats {
+    use livekit::webrtc::stats::RtcStats;
+    let c = &s.counters;
+    let get = |a: &std::sync::atomic::AtomicU64| a.load(Ordering::Relaxed);
+    let mut out = StreamStats {
+        state: *s.state.lock(),
+        codec: codec_name(s.codec).into(),
+        negotiated_codec: s.negotiated.lock().clone(),
+        mode: format!("{:?}", s.mode).to_lowercase(),
+        capture_width: s.capture_size.0,
+        capture_height: s.capture_size.1,
+        width: c.width.load(Ordering::Relaxed),
+        height: c.height.load(Ordering::Relaxed),
+        fps: c.fps.load(Ordering::Relaxed),
+        encode_ms: c.encode_us_mean.load(Ordering::Relaxed) as f32 / 1000.0,
+        encode_max_ms: c.encode_us_max.load(Ordering::Relaxed) as f32 / 1000.0,
+        target_kbps: get(&c.target_bps) as f32 / 1000.0,
+        first_target_kbps: get(&c.first_target_bps) as f32 / 1000.0,
+        preset_kbps: s.preset_bps as f32 / 1000.0,
+        encoder_kbps: get(&c.encoder_bps) as f32 / 1000.0,
+        frames_captured: get(&c.captured),
+        frames_repeated: get(&c.repeated),
+        frames_encoded: get(&c.encoded),
+        frames_sent: get(&c.sent),
+        dropped_queue: get(&c.dropped_queue),
+        dropped_encoder: get(&c.encoder_dropped) + get(&c.encoder_dropped_session),
+        dropped_send: get(&c.dropped_send),
+        skipped_rate: get(&c.skipped_rate),
+        skipped_insecure: get(&c.skipped_insecure),
+        keyframes: get(&c.keyframes),
+        keyframe_requests: get(&c.keyframe_requests),
+        resolution_changes: get(&c.resolution_changes),
+        encoder_errors: get(&c.encoder_errors),
+        audio_frames_sent: get(&c.audio_frames),
+        ..StreamStats::default()
+    };
+    if let Some(prev) = prev {
+        let now = Instant::now();
+        if let Some(at) = prev.at {
+            let secs = now.duration_since(at).as_secs_f32().max(0.001);
+            out.capture_fps = (out.frames_captured - prev.captured) as f32 / secs;
+            out.repeat_fps = (out.frames_repeated - prev.repeated) as f32 / secs;
+            out.encoded_fps = (out.frames_encoded - prev.encoded) as f32 / secs;
+            out.bitrate_kbps = (get(&c.bytes) - prev.bytes) as f32 * 8.0 / 1000.0 / secs;
+        }
+        *prev = Prev {
+            at: Some(now),
+            captured: out.frames_captured,
+            repeated: out.frames_repeated,
+            encoded: out.frames_encoded,
+            bytes: get(&c.bytes),
+        };
+    }
+    if let Ok(stats) = s.video_track.get_stats().await {
+        let mut codecs = HashMap::new();
+        let mut codec_id = None;
+        for st in &stats {
+            match st {
+                RtcStats::Codec(k) => {
+                    codecs.insert(k.rtc.id.clone(), k.codec.mime_type.clone());
+                }
+                RtcStats::OutboundRtp(o) if o.stream.kind == "video" => {
+                    out.rtp_frames_encoded += o.outbound.frames_encoded as u64;
+                    out.rtp_frames_sent += o.outbound.frames_sent as u64;
+                    out.rtp_key_frames += o.outbound.key_frames_encoded as u64;
+                    out.packets_sent += o.sent.packets_sent;
+                    out.retransmitted_packets += o.outbound.retransmitted_packets_sent;
+                    out.nack_count += o.outbound.nack_count as u64;
+                    out.pli_count += o.outbound.pli_count as u64;
+                    out.fir_count += o.outbound.fir_count as u64;
+                    if o.sent.packets_sent > 0 {
+                        out.packet_send_delay_ms = (o.outbound.total_packet_send_delay * 1000.0
+                            / o.sent.packets_sent as f64)
+                            as f32;
+                    }
+                    out.quality_limitation =
+                        format!("{:?}", o.outbound.quality_limitation_reason).to_lowercase();
+                    codec_id = Some(o.stream.codec_id.clone());
+                }
+                RtcStats::RemoteInboundRtp(r) if r.stream.kind == "video" => {
+                    out.rtt_ms = (r.remote_inbound.round_trip_time * 1000.0) as f32;
+                    out.fraction_lost = r.remote_inbound.fraction_lost as f32;
+                }
+                RtcStats::CandidatePair(p) if p.candidate_pair.nominated => {
+                    out.available_outgoing_kbps =
+                        (p.candidate_pair.available_outgoing_bitrate / 1000.0) as f32;
+                }
+                _ => {}
+            }
+        }
+        if let Some(mime) = codec_id.and_then(|id| codecs.get(&id)) {
+            out.negotiated_codec = mime.clone();
+        }
+        out.dropped_webrtc = out.frames_sent.saturating_sub(out.rtp_frames_encoded + 1);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presets_fit_the_capture_inside_their_box() {
+        assert_eq!(
+            capture_size((3456, 2234), StreamPreset::P1440x60),
+            (2228, 1440)
+        );
+        assert_eq!(
+            capture_size((1920, 1080), StreamPreset::P1440x60),
+            (1920, 1080)
+        );
+        // Source: the display's own size, at most 4K worth of pixels.
+        assert_eq!(
+            capture_size((3456, 2234), StreamPreset::Source),
+            (3456, 2234)
+        );
+        let (w, h) = capture_size((4112, 2658), StreamPreset::Source);
+        assert!(w * h <= 3840 * 2160 && (w as f64 / h as f64 - 4112.0 / 2658.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn source_bitrate_follows_the_table() {
+        let p = StreamPreset::Source;
+        let b = p.bitrate(2560, 1440, 60);
+        assert!((19_000_000..21_000_000).contains(&b), "{b}");
+        assert!(p.bitrate(3456, 2234, 120) <= 50_000_000);
+        assert_eq!(p.bitrate(640, 360, 30), 6_000_000);
+    }
+
+    #[test]
+    fn requests_parse_from_the_app() {
+        let r: StreamRequest = serde_json::from_str(
+            r#"{"url":"ws://x","token":"t","targetId":"display:1","preset":"1440p120","mode":"detail","codec":"h264","audio":false}"#,
+        )
+        .unwrap();
+        assert_eq!(r.preset, StreamPreset::P1440x120);
+        assert_eq!(r.mode, StreamMode::Detail);
+        assert_eq!(r.codec, StreamCodec::H264);
+        assert!(!r.audio && r.cursor);
+        assert_eq!(
+            parse_synthetic("synthetic:2560x1440@120"),
+            Some((2560, 1440, 120))
+        );
+    }
+}

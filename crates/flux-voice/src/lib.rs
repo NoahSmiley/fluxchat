@@ -28,6 +28,9 @@
 //!   devices and [`sim`] for tests and the headless harness.
 //! * [`e2ee`]: end-to-end frame encryption with the keys the call's MLS
 //!   group hands in (docs/E2EE.md).
+//! * [`stream::StreamClient`]: the native screen share publisher, hardware
+//!   capture and encoding from `flux-stream` into the screen room
+//!   (docs/STREAMING.md).
 //!
 //! Everything runs locally: no service other than the LiveKit server the
 //! client is told to join, no paid SDK.
@@ -46,6 +49,7 @@ mod rt;
 pub mod settings;
 pub mod sim;
 mod speaking;
+pub mod stream;
 mod stretch;
 
 pub use backend::{AudioBackend, DeviceInfo, DeviceList, StreamFormat};
@@ -55,6 +59,10 @@ pub use e2ee::EncryptionState;
 pub use events::{ConnectionState, EventSink, Participant, VoiceEvent, VoiceStats};
 pub use playout::{PlayoutConfig, ReceiveJitter};
 pub use settings::{SettingsPatch, VoiceSettings};
+pub use stream::{
+    StreamCaps, StreamClient, StreamCodec, StreamInfo, StreamMode, StreamPreset, StreamRequest,
+    StreamState, StreamStats, StreamTarget,
+};
 
 /// The pipeline's sample rate (WebRTC's and Opus's native rate).
 pub const RATE: u32 = flux_audio::SAMPLE_RATE;
@@ -123,4 +131,6 @@ pub enum VoiceError {
     NotRunning,
     #[error("end-to-end encryption: {0}")]
     E2ee(String),
+    #[error("stream: {0}")]
+    Stream(String),
 }

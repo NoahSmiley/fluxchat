@@ -2159,6 +2159,7 @@ version = "0.1.0"
 dependencies = [
  "cpal",
  "flux-audio",
+ "flux-stream",
  "futures-util",
  "libc",
  "livekit",

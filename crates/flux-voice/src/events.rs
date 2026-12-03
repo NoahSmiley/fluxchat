@@ -143,6 +143,25 @@ pub enum VoiceEvent {
         is_local: bool,
         state: EncryptionState,
     },
+    /// The native stream (screen share publisher, `crate::stream`) changed state; `error`
+    /// says why it stopped or what it fell back to.
+    #[serde(rename_all = "camelCase")]
+    StreamState {
+        state: crate::stream::StreamState,
+        error: Option<String>,
+    },
+    /// The stream's pipeline once a second while it runs.
+    StreamStats {
+        stats: Box<crate::stream::StreamStats>,
+    },
+    /// Frame encryption of the stream's own tracks (video, audio): what its sender does
+    /// (`missingKey`: nothing goes out until a key is at the stream's send index;
+    /// `unencrypted`: the server would not take an encrypted track, so nothing is sent).
+    #[serde(rename_all = "camelCase")]
+    StreamEncryption {
+        identity: String,
+        state: EncryptionState,
+    },
 }
 
 pub type EventSink = Arc<dyn Fn(VoiceEvent) + Send + Sync>;
