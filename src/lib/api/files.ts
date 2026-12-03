@@ -1,4 +1,4 @@
-import type { Attachment, LinkPreview } from "@/types/shared.js";
+import type { Attachment, Embed } from "@/types/shared.js";
 import { API_BASE } from "@/lib/serverUrl.js";
 import { get, getStoredToken } from "./base.js";
 
@@ -28,9 +28,10 @@ export function getFileUrl(id: string, filename: string): string {
   return `${API_BASE}/files/${id}/${encodeURIComponent(filename)}`;
 }
 
-export async function getLinkPreview(url: string): Promise<LinkPreview | null> {
+/** The embed for one link (null when it shows nothing or the request fails). */
+export async function getLinkPreview(url: string): Promise<Embed | null> {
   try {
-    return await get<LinkPreview>(`/link-preview?url=${encodeURIComponent(url)}`);
+    return await get<Embed | null>(`/link-preview?url=${encodeURIComponent(url)}`);
   } catch {
     return null;
   }

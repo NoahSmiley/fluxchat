@@ -13,6 +13,8 @@ export interface MessageRowProps {
   editedAt?: string | null;
   html: string;
   emojiOnly?: boolean;
+  /** The text is a single link: an image or GIF embed of it stands in for it. */
+  linkOnly?: boolean;
   reply?: ReplyQuote | null;
   /** The reply quote's author, for its small avatar. */
   replyAuthorImage?: string | null;
@@ -55,7 +57,7 @@ function Time({ createdAt, full, className }: { createdAt: string; full: boolean
  * avatar, name and time; follow-ups keep only the text, with the time in the gutter on hover.
  */
 export const MessageRow = memo(function MessageRow({
-  id, head, authorName, authorImage, createdAt, editedAt, html, emojiOnly, reply, replyAuthorImage, mentionsMe, own,
+  id, head, authorName, authorImage, createdAt, editedAt, html, emojiOnly, linkOnly, reply, replyAuthorImage, mentionsMe, own,
   channelLabel, active, flash, fresh, focusTarget, editor, extras, toolbar, onHover, onContextMenu, onKeyDown, onFocusChange,
   onReplyClick,
 }: MessageRowProps) {
@@ -106,7 +108,7 @@ export const MessageRow = memo(function MessageRow({
         </>
       )}
       {editor ?? (
-        <div className="msg-body" data-emoji-only={emojiOnly || undefined}>
+        <div className="msg-body" data-emoji-only={emojiOnly || undefined} data-link-only={linkOnly || undefined}>
           <span dangerouslySetInnerHTML={{ __html: html }} />
           {editedAt && (
             <Tooltip content={`Edited ${formatFullDate(editedAt)}`}>

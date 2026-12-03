@@ -141,6 +141,14 @@ describe("renderMessageContent", () => {
     expect(html).toContain('rel="noopener noreferrer"');
   });
 
+  it("links <url> without its brackets, and leaves trailing punctuation out of links", () => {
+    expect(renderMessageContent("see <https://example.com/a>.", [], API_BASE))
+      .toBe('see <a href="https://example.com/a" target="_blank" rel="noopener noreferrer">https://example.com/a</a>.');
+    expect(renderMessageContent("(https://example.com/b)", [], API_BASE))
+      .toBe('(<a href="https://example.com/b" target="_blank" rel="noopener noreferrer">https://example.com/b</a>)');
+    expect(renderMessageContent('a <b> https://x.example/"onmouseover=alert(1)', [], API_BASE)).not.toContain('"onmouseover');
+  });
+
   it("converts @mentions into spans when memberUsernames is provided", () => {
     const members = new Set(["alice"]);
     const html = renderMessageContent("Hey @alice!", [], API_BASE, members);

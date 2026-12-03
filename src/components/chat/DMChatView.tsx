@@ -13,7 +13,8 @@ import { Composer } from "./Composer.js";
 import { ReplyBar } from "./ComposerParts.js";
 import { MessageRow } from "./MessageRow.js";
 import { MessageToolbar } from "./MessageToolbar.js";
-import { LinkEmbed } from "./LinkEmbed.js";
+import { MessageEmbeds } from "./embeds/MessageEmbeds.js";
+import { ImageViewer } from "./ImageViewer.js";
 import { ChannelStart, DayDivider } from "./ListMarkers.js";
 import { messageMenuEntries, type MessageCapabilities } from "./messageActions.js";
 import { buildListItems } from "./messageGroups.js";
@@ -21,7 +22,6 @@ import { composeReply, renderMessage } from "./renderMessage.js";
 import { useScrollAnchor } from "./useScrollAnchor.js";
 import { useChatUi } from "./chatUiStore.js";
 
-const MAX_EMBEDS = 3;
 const LOAD_MORE_PX = 400;
 const STATUS_LABELS: Record<string, string> = { online: "Online", idle: "Idle", dnd: "Do not disturb", offline: "Offline", invisible: "Offline" };
 
@@ -209,17 +209,15 @@ export function DMChatView() {
                   createdAt={msg.createdAt}
                   html={body.html}
                   emojiOnly={body.emojiOnly}
+                  linkOnly={body.linkOnly}
                   reply={body.reply}
                   replyAuthorImage={body.reply ? imageOf(body.reply.author === self?.username ? self.id : other?.id ?? "") : null}
                   mentionsMe={body.mentionsMe && !own}
                   own={own}
                   active={menu?.id === msg.id}
                   focusTarget={msg.id === list[list.length - 1]?.id}
-                  extras={body.urls.length > 0 && (
-                    <div className="msg-embeds">
-                      {body.urls.slice(0, MAX_EMBEDS).map((url) => <LinkEmbed key={url} url={url} />)}
-                    </div>
-                  )}
+                  // DMs are end-to-end encrypted, so the server can't unfurl them: each link is asked for.
+                  extras={body.urls.length > 0 && <MessageEmbeds links={body.urls} />}
                   toolbar={(menu?.id ?? hoverId) === msg.id ? (
                     <MessageToolbar
                       caps={caps(msg)}
@@ -301,6 +299,8 @@ export function DMChatView() {
           })}
         />
       )}
+
+      <ImageViewer />
     </div>
   );
 }

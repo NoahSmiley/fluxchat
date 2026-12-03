@@ -57,18 +57,28 @@ export function handleTyping({ channelId, userId, active }: WSServerEventOf<"typ
   });
 }
 
-export function handleMessageEdit({ messageId, content, editedAt }: WSServerEventOf<"message_edit">) {
-  const edit = (messages: Message[]) => messages.map((m) => (m.id === messageId ? { ...m, content, editedAt } : m));
+/** Applies `change` to the message wherever it is shown: the channel, search results, snapshots. */
+function updateMessage(messageId: string, change: (m: Message) => Message) {
+  const update = (messages: Message[]) => messages.map((m) => (m.id === messageId ? change(m) : m));
   useChatStore.setState((s) => {
     const inMessages = s.messages.some((m) => m.id === messageId);
     const inSearch = s.searchResults?.some((m) => m.id === messageId) ?? false;
     if (!inMessages && !inSearch) return s;
     return {
-      ...(inMessages && { messages: edit(s.messages) }),
-      ...(inSearch && s.searchResults && { searchResults: edit(s.searchResults) }),
+      ...(inMessages && { messages: update(s.messages) }),
+      ...(inSearch && s.searchResults && { searchResults: update(s.searchResults) }),
     };
   });
-  updateSnapshotMessages(edit);
+  updateSnapshotMessages(update);
+}
+
+/** The old embeds were for the old text; the server sends new ones (until then, links are asked for). */
+export function handleMessageEdit({ messageId, content, editedAt }: WSServerEventOf<"message_edit">) {
+  updateMessage(messageId, (m) => ({ ...m, content, editedAt, embeds: undefined }));
+}
+
+export function handleMessageEmbeds({ messageId, embeds, suppressEmbeds }: WSServerEventOf<"message_embeds">) {
+  updateMessage(messageId, (m) => ({ ...m, embeds, suppressEmbeds: suppressEmbeds || m.suppressEmbeds || undefined }));
 }
 
 export function handleMessageDelete({ messageId }: WSServerEventOf<"message_delete">) {

@@ -18,6 +18,8 @@
 .msg-body a {
   color: var(--accent);
   text-decoration: none;
+  /* Inter turns "3x9" into "3×9"; links must read as written. */
+  font-variant-ligatures: no-contextual;
 }
 .msg-body a:hover {
   color: var(--accent-hover);
@@ -372,59 +374,4 @@ img.custom-emoji {
 .msg-file-audio {
   width: 100%;
   height: 32px;
-}
-
-.msg-embed {
-  display: flex;
-  gap: var(--space-4);
-  width: min(460px, 100%);
-  padding: var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg-tertiary);
-}
-.msg-embed-text {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  flex: 1;
-  min-width: 0;
-}
-.msg-embed-site {
-  font-size: var(--font-xs);
-  line-height: var(--leading-xs);
-  color: var(--text-muted);
-}
-.msg-embed-title {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  font-size: var(--font-md);
-  line-height: var(--leading-md);
-  font-weight: var(--weight-semibold);
-  color: var(--accent);
-}
-.msg-embed-title:hover {
-  color: var(--accent-hover);
-}
-.msg-embed-description {
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  font-size: var(--font-sm);
-  line-height: var(--leading-sm);
-  color: var(--text-secondary);
-  white-space: normal;
-}
-.msg-embed-image {
-  width: 80px;
-  height: 80px;
-  flex-shrink: 0;
-  object-fit: cover;
-  border-radius: var(--radius-sm);
-  background: var(--bg-input);
 }
