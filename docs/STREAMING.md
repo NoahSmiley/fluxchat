@@ -167,13 +167,27 @@ testing another GPU.
 - Contract additions (additive, with defaults): `Capturer::stats` / `CaptureStats`, and
   `Encoder::name`.
 
-What's verified, and how: it was written on a Mac, so the Windows code is proven only to compile
-(`cargo check` / `cargo clippy --target x86_64-pc-windows-msvc -p flux-stream --all-targets`,
-warning-free). The NVENC bindings are generated from the SDK header with compile-time size and
-offset assertions, so their layout matches the C structs. The platform-free parts (bitstream
-clean-up, stats, scaling geometry, clock rebasing) are unit-tested on any host
-(`cargo test -p flux-stream --test windows_pure`). Everything that touches Windows (capture,
-audio, colour, every encoder, the numbers) is unproven until `win_capture_encode` has run on real
-machines: see the header of `crates/flux-stream/examples/win_capture_encode.rs`, ideally on one
-NVIDIA, one AMD and one Intel system, once with `--backend mf`, once with `--dda`, and once with
-`--window N --audio`.
+What's verified, and how: written on a Mac, then run with `win_capture_encode` on one NVIDIA
+system (RTX 5090, driver 621.14, Windows 11 build 26200, a 5120x1440 240 Hz display), with
+something moving on screen for 10 s per run. Mean encode time and frames dropped (capture plus
+encoder):
+
+| Source, backend | H.264 | HEVC | AV1 |
+| --- | --- | --- | --- |
+| window 2546x1432 at 240, WGC, NVENC | 240 fps, 3.2 ms, 0 | 240 fps, 3.9 ms, 0 | 240 fps, 3.3 ms, 1 |
+| window 2546x1432 at 240, WGC, Media Foundation | 239 fps, 2.9 ms, 0 | 239 fps, 3.5 ms, 0 | 238 fps, 2.7 ms, 0 |
+| display 3840x1080 at 240, WGC, NVENC | 241 fps, 3.3 ms, 0 | 235 fps, 8.6 ms, 10 | 241 fps, 3.3 ms, 0 |
+| display 5120x1440 at 144, WGC, NVENC | won't open | 136 fps, 11.4 ms, 15 | 145 fps, 5.5 ms, 0 |
+| display 5120x1440 at 144, WGC, Media Foundation | won't open | 143 fps, 7.0 ms, 0 | 143 fps, 4.7 ms, 0 |
+| display 3840x1080 at 144, Desktop Duplication, NVENC | 145 fps, 3.7 ms, 0 | 144 fps, 5.0 ms, 0 | 144 fps, 3.6 ms, 0 |
+
+H.264 stops at 4096 pixels wide on NVIDIA, so the app's stream steps down a size when no
+encoder opens. At 5120x1440 and 240 fps HEVC and AV1 fall behind (171 and 194 fps); the app
+caps capture at 144. NVENC HEVC on P3 falls behind at about a gigapixel a second (5120x1440 at
+144, 3840x1080 at 240): at 5120x1440 and 144 P2 took 6.4 ms with nothing dropped, P1 4.0 ms. Every file decodes cleanly, its colours within 1/255 of the source, BT.709
+limited range signalled. A window share's audio held only that app (another app playing at the
+same time was 43 dB down, at the noise floor); a display share held both. Still unproven: AMD and
+Intel, and Flux's own voice kept out of a share's audio in a real call. The platform-free parts
+(bitstream clean-up, stats, scaling geometry, clock rebasing) are unit-tested on any host
+(`cargo test -p flux-stream --test windows_pure`); see the header of
+`crates/flux-stream/examples/win_capture_encode.rs` to run the rest.
