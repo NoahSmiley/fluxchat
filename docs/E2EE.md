@@ -49,6 +49,11 @@ Chat messages are not covered here (DMs have their own scheme in `src/lib/crypto
   (the device key only signs).
 - Welcomes carry the ratchet tree (`ratchet_tree` extension), so joiners need nothing else.
 - Commits carry their proposals by value. The server is not an MLS member or external sender.
+- KeyPackages, commits and Welcomes each travel as one MLSMessage (RFC 9420 section 6);
+  commits are PrivateMessages.
+- A committer leaves out an add whose KeyPackage is invalid, isn't for the user id it is listed
+  under, or would put a user or device key in the group twice. The server can't see which; a
+  left-out joiner's Welcome fails and it resets. A commit with no Welcome added nobody.
 
 ## Frame keys
 
@@ -76,6 +81,8 @@ someone is between them. Shown in the call panel; it changes whenever someone jo
 ```
 code = for i in 0..6: (u64 from the first 5 bytes of SHA-256(authenticator || i) big-endian) mod 100000, 5 digits zero-padded
 ```
+
+`i` is a single byte. Groups are joined with single spaces.
 
 ## Messages
 
