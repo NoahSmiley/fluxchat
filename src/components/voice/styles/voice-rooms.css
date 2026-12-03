@@ -3,7 +3,7 @@
    people beneath, or a row of faces while collapsed. The room you're connected to has an accent
    edge; the one you're looking at gets the selected header. */
 .room-dock {
-  padding-top: var(--space-2);
+  padding-top: var(--space-3);
 }
 .room-list {
   display: flex;
@@ -13,12 +13,10 @@
 /* "Create room" pinned to the foot of the sidebar, above the voice panel: centered, in the accent
    since it's the sidebar's one call to action. It folds away while the room rules say no
    (src/lib/rooms.ts). */
+/* Rooms and "Create room" sit at the bottom of the sidebar's one scroll: pushed down when the
+   channels leave room, scrolling with them when they don't. */
 .sidebar-foot {
-  flex: none;
-  max-height: 60%;
-  overflow-x: hidden;
-  overflow-y: auto;
-  border-top: 1px solid var(--border);
+  margin-top: auto;
 }
 .room-create {
   display: flex;

@@ -87,18 +87,18 @@ export function ChannelSidebar() {
             onOverlay={setOverlay}
           />
         </section>
-      </div>
-      <div className="sidebar-foot">
-        <JoinVoiceSection
-          serverId={serverId}
-          isOwnerOrAdmin={isOwnerOrAdmin}
-          renamingRoomId={renamingRoomId}
-          collapsedRooms={collapsedRooms}
-          onToggleRoomCollapse={toggleRoomCollapsed}
-          onRenameDone={() => setRenamingRoomId(null)}
-          onOverlay={setOverlay}
-        />
-        <CreateRoomRow serverId={serverId} />
+        <div className="sidebar-foot">
+          <JoinVoiceSection
+            serverId={serverId}
+            isOwnerOrAdmin={isOwnerOrAdmin}
+            renamingRoomId={renamingRoomId}
+            collapsedRooms={collapsedRooms}
+            onToggleRoomCollapse={toggleRoomCollapsed}
+            onRenameDone={() => setRenamingRoomId(null)}
+            onOverlay={setOverlay}
+          />
+          <CreateRoomRow serverId={serverId} />
+        </div>
       </div>
       <ChannelSidebarMenus
         overlay={overlay}
