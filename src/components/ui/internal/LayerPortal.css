@@ -1,0 +1,21 @@
+/* A full-window container per open floating layer. It lets presses through; its content doesn't. */
+.ui-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+:where(.ui-layer > :not(.ui-layer)) {
+  pointer-events: auto;
+}
+
+.ui-layer[data-ui-layer="dropdown"] { z-index: var(--z-dropdown); }
+.ui-layer[data-ui-layer="popover"] { z-index: var(--z-popover); }
+.ui-layer[data-ui-layer="modal"] { z-index: var(--z-modal); }
+.ui-layer[data-ui-layer="toast"] { z-index: var(--z-toast); }
+.ui-layer[data-ui-layer="tooltip"] { z-index: var(--z-tooltip); }
+
+/* Modals leave the desktop titlebar uncovered, so the window can still be moved and closed. */
+body:has(.titlebar) .ui-layer[data-ui-layer="modal"] {
+  top: var(--titlebar-height);
+}

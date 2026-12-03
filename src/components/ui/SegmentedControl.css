@@ -1,0 +1,83 @@
+.ui-segmented {
+  --seg-h: 32px;
+  --seg-pad: var(--space-0-5);
+
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  height: var(--seg-h);
+  padding: var(--seg-pad);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.ui-segmented[data-size="sm"] {
+  --seg-h: 28px;
+  border-radius: var(--radius-sm);
+}
+.ui-segmented[data-full-width] {
+  display: flex;
+  width: 100%;
+}
+.ui-segmented[data-full-width] .ui-segment {
+  flex: 1;
+}
+
+/* The raised key under the chosen segment. */
+.ui-segmented-indicator {
+  position: absolute;
+  top: var(--seg-pad);
+  bottom: var(--seg-pad);
+  left: 0;
+  background: var(--bg-hover);
+  border: 1px solid color-mix(in srgb, var(--text-primary) 10%, transparent);
+  border-radius: calc(var(--radius-md) - var(--seg-pad));
+}
+.ui-segmented[data-size="sm"] .ui-segmented-indicator {
+  border-radius: calc(var(--radius-sm) - var(--seg-pad));
+}
+.ui-segmented-indicator[data-animate] {
+  transition:
+    transform var(--dur-2) var(--ease-in-out),
+    width var(--dur-2) var(--ease-in-out);
+}
+
+.ui-segment {
+  /* Positioned so it paints above the indicator. */
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1-5);
+  padding: 0 var(--space-3);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  color: var(--text-secondary);
+  background: transparent;
+  border: none;
+  border-radius: calc(var(--radius-md) - var(--seg-pad));
+  cursor: pointer;
+  transition: color var(--dur-1) var(--ease-out);
+}
+.ui-segmented[data-size="sm"] .ui-segment {
+  padding: 0 calc(var(--space-2) + var(--space-0-5));
+}
+.ui-segment svg {
+  width: var(--icon-dense);
+  height: var(--icon-dense);
+}
+
+.ui-segment:hover:not(:disabled),
+.ui-segment[aria-checked="true"] {
+  color: var(--text-primary);
+}
+.ui-segment:focus-visible {
+  outline-offset: 0;
+}
+.ui-segment:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}

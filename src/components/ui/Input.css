@@ -1,0 +1,68 @@
+.ui-input {
+  --input-h: 32px;
+  --input-border: var(--border);
+
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--input-h);
+  min-width: 0;
+  padding: 0 var(--space-3);
+  color: var(--text-primary);
+  background: var(--bg-input);
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-md);
+  cursor: text;
+  transition: border-color var(--dur-1) var(--ease-out);
+}
+
+.ui-input[data-size="sm"] {
+  --input-h: 28px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+}
+
+.ui-input:is(:hover, [data-force~="hover"]) {
+  --input-border: color-mix(in srgb, var(--text-primary) 16%, var(--border));
+}
+.ui-input:is(:focus-within, [data-force~="focus"]) {
+  --input-border: var(--accent-line);
+}
+.ui-input[data-invalid] {
+  --input-border: var(--danger-line);
+}
+.ui-input:has(.ui-input-field:disabled) {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.ui-input-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+.ui-input-icon svg {
+  width: var(--icon-dense);
+  height: var(--icon-dense);
+}
+
+/* The bare <input> inside; global field styles (layout-grid.css) must not reach it. */
+.ui-input .ui-input-field {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: inherit;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  outline: none;
+}
+.ui-input .ui-input-field::placeholder {
+  color: var(--text-muted);
+}
+.ui-input .ui-input-field:disabled {
+  cursor: not-allowed;
+}

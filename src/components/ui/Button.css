@@ -1,0 +1,104 @@
+.ui-btn {
+  --btn-h: 32px;
+  --btn-px: var(--space-3);
+  --btn-icon: var(--icon-dense);
+  --btn-bg: transparent;
+  --btn-bg-hover: var(--bg-modifier-hover);
+  --btn-bg-active: var(--bg-modifier-active);
+  --btn-fg: var(--text-primary);
+  --btn-fg-hover: var(--btn-fg);
+  --btn-border: transparent;
+
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1-5);
+  height: var(--btn-h);
+  min-width: var(--btn-h);
+  padding: 0 var(--btn-px);
+  flex-shrink: 0;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  color: var(--btn-fg);
+  background: var(--btn-bg);
+  border: 1px solid var(--btn-border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    border-color var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out);
+}
+
+.ui-btn svg {
+  width: var(--btn-icon);
+  height: var(--btn-icon);
+  flex-shrink: 0;
+}
+
+.ui-btn-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Sizes */
+.ui-btn[data-size="sm"] {
+  --btn-h: 28px;
+  --btn-px: calc(var(--space-2) + var(--space-0-5));
+  border-radius: var(--radius-sm);
+}
+.ui-btn[data-size="lg"] {
+  --btn-h: 40px;
+  --btn-px: var(--space-4);
+  --btn-icon: var(--icon-toolbar);
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+}
+.ui-btn[data-full-width] { width: 100%; }
+
+/* Variants */
+.ui-btn[data-variant="primary"] {
+  --btn-bg: var(--accent);
+  --btn-bg-hover: var(--accent-hover);
+  --btn-bg-active: color-mix(in srgb, var(--accent) 84%, var(--bg-primary));
+  --btn-fg: var(--on-accent);
+}
+.ui-btn[data-variant="secondary"] {
+  --btn-bg: var(--bg-modifier-hover);
+  --btn-bg-hover: var(--bg-modifier-active);
+  --btn-bg-active: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  --btn-border: var(--border);
+}
+.ui-btn[data-variant="ghost"] {
+  --btn-fg: var(--text-secondary);
+  --btn-fg-hover: var(--text-primary);
+}
+.ui-btn[data-variant="danger"] {
+  --btn-bg: var(--danger);
+  --btn-bg-hover: color-mix(in srgb, var(--danger) 86%, var(--text-primary));
+  --btn-bg-active: color-mix(in srgb, var(--danger) 84%, var(--bg-primary));
+  --btn-fg: var(--on-danger);
+}
+
+/* States. [data-force] lets the showcase render a state without the pointer. */
+.ui-btn:is(:hover, [data-force~="hover"]):not(:disabled) {
+  background: var(--btn-bg-hover);
+  color: var(--btn-fg-hover);
+}
+.ui-btn:is(:active, [data-force~="active"]):not(:disabled) {
+  background: var(--btn-bg-active);
+  color: var(--btn-fg-hover);
+}
+.ui-btn[data-force~="focus"] {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+.ui-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.ui-btn[data-loading] {
+  cursor: progress;
+}

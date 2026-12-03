@@ -1,0 +1,155 @@
+import {
+  Children, cloneElement, useEffect, useId, useLayoutEffect, useRef, useState,
+  type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode, type Ref, type RefObject,
+} from "react";
+import { LayerPortal } from "./internal/LayerPortal.js";
+import { pushLayer } from "./internal/layers.js";
+import { focusables, focusWithoutScroll, mergeRefs } from "./internal/focus.js";
+import { rectOf, type Align, type Rect, type Side } from "./internal/position.js";
+import { usePresence } from "./internal/presence.js";
+import { floatingStyle, useFloating } from "./internal/useFloating.js";
+import "./Popover.css";
+
+export interface PopoverProps {
+  /** Controlled open state. Omit it (and pass a trigger) to let the popover manage itself. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** The element that toggles it; gets aria-expanded and aria-controls. */
+  trigger?: ReactElement;
+  /** Where to open when there is no trigger: an element, or a rect such as a pointer position. */
+  anchor?: HTMLElement | Rect | null;
+  side?: Side;
+  align?: Align;
+  offset?: number;
+  children: ReactNode;
+  /** Names the panel (role="dialog") for screen readers. */
+  "aria-label"?: string;
+  /** On open, focus the panel itself (default) or its first control. */
+  autoFocus?: "panel" | "first";
+  /** No inner padding, for content that runs to the edges (a banner, a list). */
+  flush?: boolean;
+  className?: string;
+}
+
+interface TriggerProps {
+  ref?: Ref<HTMLElement>;
+  onClick?: (e: ReactMouseEvent<HTMLElement>) => void;
+}
+
+/**
+ * A floating panel anchored to a trigger or an element: profile cards, pickers, details. Closes on
+ * Escape and on a press outside it (the trigger toggles it), and follows its anchor while open.
+ */
+export function Popover({ open: openProp, onOpenChange, trigger, anchor, ...rest }: PopoverProps) {
+  const [uncontrolled, setUncontrolled] = useState(false);
+  const open = openProp ?? uncontrolled;
+  const [triggerEl, setTriggerEl] = useState<HTMLElement | null>(null);
+  const { present, closing, ref } = usePresence<HTMLDivElement>(open);
+  const id = useId();
+
+  const setOpen = (next: boolean) => {
+    if (openProp === undefined) setUncontrolled(next);
+    onOpenChange?.(next);
+  };
+
+  let triggerNode: ReactElement | null = null;
+  if (trigger) {
+    const child = Children.only(trigger) as ReactElement<TriggerProps>;
+    triggerNode = cloneElement(child, {
+      ref: mergeRefs(child.props.ref, setTriggerEl),
+      "aria-haspopup": "dialog",
+      "aria-expanded": open,
+      "aria-controls": open ? id : undefined,
+      onClick: (e: ReactMouseEvent<HTMLElement>) => {
+        child.props.onClick?.(e);
+        setOpen(!open);
+      },
+    } as Partial<TriggerProps>);
+  }
+
+  const anchorSource = anchor ?? triggerEl;
+  return (
+    <>
+      {triggerNode}
+      {present && anchorSource && (
+        <PopoverPanel
+          {...rest}
+          id={id}
+          anchor={anchorSource}
+          trigger={triggerEl}
+          closing={closing}
+          panelRef={ref}
+          onDismiss={() => setOpen(false)}
+        />
+      )}
+    </>
+  );
+}
+
+function PopoverPanel({
+  id, anchor, trigger, closing, panelRef, onDismiss, side = "bottom", align = "start", offset = 6, children,
+  autoFocus = "panel", flush = false, className, "aria-label": ariaLabel,
+}: Omit<PopoverProps, "open" | "onOpenChange" | "trigger" | "anchor"> & {
+  id: string;
+  anchor: HTMLElement | Rect;
+  trigger: HTMLElement | null;
+  closing: boolean;
+  panelRef: RefObject<HTMLDivElement | null>;
+  onDismiss: () => void;
+}) {
+  const getAnchor = () => (anchor instanceof Element ? rectOf(anchor) : anchor);
+  const placement = useFloating(panelRef, getAnchor, { side, align, offset, track: true }, anchor);
+  const [returnTo] = useState(() => document.activeElement as HTMLElement | null);
+  const onDismissRef = useRef(onDismiss);
+  const layerRef = useRef<HTMLDivElement>(null);
+  const shown = useRef(children);
+  if (!closing) shown.current = children;
+  useLayoutEffect(() => {
+    onDismissRef.current = onDismiss;
+  });
+
+  useEffect(() => {
+    if (closing) return;
+    return pushLayer({
+      contains: (target) => !!layerRef.current?.contains(target) || !!trigger?.contains(target),
+      node: () => layerRef.current,
+      onEscape: () => onDismissRef.current(),
+      onOutsidePress: () => onDismissRef.current(),
+    });
+  }, [closing, trigger]);
+
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    focusWithoutScroll(autoFocus === "first" ? (focusables(panel)[0] ?? panel) : panel);
+    // Only on open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Give focus back when it closes with focus inside (Escape, a button in the panel).
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!closing || !panel) return;
+    const focused = document.activeElement;
+    if (!focused || focused === document.body || panel.contains(focused)) focusWithoutScroll(trigger ?? returnTo);
+  }, [closing, panelRef, trigger, returnTo]);
+
+  return (
+    <LayerPortal kind="popover" closing={closing} containerRef={layerRef}>
+      <div
+        ref={panelRef}
+        id={id}
+        role="dialog"
+        aria-label={ariaLabel}
+        tabIndex={-1}
+        className={`ui-popover ui-motion ${className ?? ""}`}
+        data-side={placement?.side ?? side}
+        data-state={closing ? "closed" : "open"}
+        data-flush={flush || undefined}
+        style={floatingStyle(placement)}
+      >
+        {shown.current}
+      </div>
+    </LayerPortal>
+  );
+}

@@ -1,0 +1,89 @@
+.ui-icon-btn {
+  --ib-size: 32px;
+  --ib-icon: var(--icon-toolbar);
+  --ib-bg: transparent;
+  --ib-bg-hover: var(--bg-modifier-hover);
+  --ib-bg-active: var(--bg-modifier-active);
+  --ib-fg: var(--text-secondary);
+  --ib-fg-hover: var(--text-primary);
+  --ib-border: transparent;
+
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--ib-size);
+  height: var(--ib-size);
+  padding: 0;
+  color: var(--ib-fg);
+  background: var(--ib-bg);
+  border: 1px solid var(--ib-border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out);
+}
+
+.ui-icon-btn svg {
+  width: var(--ib-icon);
+  height: var(--ib-icon);
+}
+
+.ui-icon-btn[data-size="sm"] {
+  --ib-size: 28px;
+  --ib-icon: var(--icon-dense);
+  border-radius: var(--radius-sm);
+}
+.ui-icon-btn[data-size="lg"] {
+  --ib-size: 40px;
+  --ib-icon: var(--icon-call);
+}
+
+.ui-icon-btn[data-variant="secondary"] {
+  --ib-bg: var(--bg-modifier-hover);
+  --ib-bg-hover: var(--bg-modifier-active);
+  --ib-bg-active: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  --ib-fg: var(--text-primary);
+  --ib-border: var(--border);
+}
+.ui-icon-btn[data-variant="primary"] {
+  --ib-bg: var(--accent);
+  --ib-bg-hover: var(--accent-hover);
+  --ib-bg-active: color-mix(in srgb, var(--accent) 84%, var(--bg-primary));
+  --ib-fg: var(--on-accent);
+  --ib-fg-hover: var(--on-accent);
+}
+.ui-icon-btn[data-variant="danger"] {
+  --ib-bg: var(--danger);
+  --ib-bg-hover: color-mix(in srgb, var(--danger) 86%, var(--text-primary));
+  --ib-bg-active: color-mix(in srgb, var(--danger) 84%, var(--bg-primary));
+  --ib-fg: var(--on-danger);
+  --ib-fg-hover: var(--on-danger);
+}
+
+/* A toggle that is on reads as active: accent icon on the accent tint. */
+.ui-icon-btn[aria-pressed="true"] {
+  --ib-bg: var(--accent-soft);
+  --ib-bg-hover: color-mix(in srgb, var(--accent) 20%, transparent);
+  --ib-bg-active: color-mix(in srgb, var(--accent) 26%, transparent);
+  --ib-fg: var(--accent);
+  --ib-fg-hover: var(--accent-hover);
+}
+
+.ui-icon-btn:is(:hover, [data-force~="hover"]):not(:disabled) {
+  background: var(--ib-bg-hover);
+  color: var(--ib-fg-hover);
+}
+.ui-icon-btn:is(:active, [data-force~="active"]):not(:disabled) {
+  background: var(--ib-bg-active);
+  color: var(--ib-fg-hover);
+}
+.ui-icon-btn[data-force~="focus"] {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+.ui-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}

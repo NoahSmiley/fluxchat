@@ -1,0 +1,69 @@
+.ui-toggle {
+  --tg-w: 32px;
+  --tg-h: 18px;
+  --tg-pad: 2px;
+  --tg-thumb: calc(var(--tg-h) - var(--tg-pad) * 2);
+
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  width: var(--tg-w);
+  height: var(--tg-h);
+  padding: 0;
+  background: var(--bg-hover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: background-color var(--dur-2) var(--ease-in-out), border-color var(--dur-2) var(--ease-in-out);
+}
+
+.ui-toggle[data-size="sm"] {
+  --tg-w: 26px;
+  --tg-h: 16px;
+}
+
+.ui-toggle-thumb {
+  position: absolute;
+  /* Inside the 1px border, so the thumb sits --tg-pad from the outer edge. */
+  top: calc(var(--tg-pad) - 1px);
+  left: calc(var(--tg-pad) - 1px);
+  width: var(--tg-thumb);
+  height: var(--tg-thumb);
+  border-radius: var(--radius-pill);
+  background: var(--text-secondary);
+  transition:
+    transform var(--dur-2) var(--ease-in-out),
+    background-color var(--dur-2) var(--ease-in-out);
+}
+
+.ui-toggle:is(:hover, [data-force~="hover"]):not(:disabled) .ui-toggle-thumb {
+  background: var(--text-primary);
+}
+
+.ui-toggle[aria-checked="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.ui-toggle[aria-checked="true"] .ui-toggle-thumb,
+.ui-toggle[aria-checked="true"]:is(:hover, [data-force~="hover"]):not(:disabled) .ui-toggle-thumb {
+  background: var(--on-accent);
+  transform: translateX(calc(var(--tg-w) - var(--tg-h)));
+}
+.ui-toggle[aria-checked="true"]:is(:hover, [data-force~="hover"]):not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.ui-toggle[data-force~="focus"] {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+.ui-toggle:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Reduced motion: the thumb jumps instead of sliding. */
+@media (prefers-reduced-motion: reduce) {
+  .ui-toggle-thumb { transition: background-color var(--dur-1) linear; }
+}

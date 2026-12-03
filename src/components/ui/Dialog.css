@@ -1,0 +1,112 @@
+.ui-layer > .ui-dialog-root {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.ui-dialog-scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--scrim);
+  pointer-events: auto;
+  animation: ui-fade-in var(--dur-3) var(--ease-out);
+}
+.ui-dialog-scrim[data-state="closed"] {
+  animation: ui-fade-out var(--dur-3-exit) var(--ease-in) forwards;
+}
+
+.ui-dialog-positioner {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-8);
+  pointer-events: none;
+}
+
+.ui-dialog {
+  --dialog-w: 520px;
+  --dialog-pad: var(--space-5);
+
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(var(--dialog-w), 100%);
+  max-height: 100%;
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-modal);
+  outline: none;
+  pointer-events: auto;
+  /* Scale from the center, starting 8px low: --ui-* feed the shared ui-in/ui-out keyframes. */
+  --ui-y: var(--travel-lg);
+  --ui-scale: var(--sheet-scale);
+  animation: ui-in var(--dur-3) var(--ease-out);
+}
+.ui-dialog[data-state="closed"] {
+  animation: ui-out var(--dur-3-exit) var(--ease-in) forwards;
+}
+
+.ui-dialog[data-size="sm"] { --dialog-w: 400px; }
+.ui-dialog[data-size="lg"] { --dialog-w: 720px; }
+.ui-dialog[data-size="sheet"] {
+  --dialog-w: 1000px;
+  height: min(760px, 100%);
+  overflow: hidden;
+}
+
+.ui-dialog-header {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--dialog-pad) var(--dialog-pad) 0;
+}
+
+.ui-dialog-heading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1;
+  min-width: 0;
+}
+
+.ui-dialog-title {
+  font-size: var(--font-xl);
+  line-height: var(--leading-xl);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.ui-dialog-description {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+}
+
+.ui-dialog-close {
+  margin: calc(var(--space-1) * -1) calc(var(--space-1-5) * -1) 0 0;
+}
+
+.ui-dialog-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-4) var(--dialog-pad);
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  color: var(--text-secondary);
+}
+
+.ui-dialog-header + .ui-dialog-footer {
+  padding-top: var(--dialog-pad);
+}
+
+.ui-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--dialog-pad) var(--dialog-pad);
+}

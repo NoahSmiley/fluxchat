@@ -1,0 +1,87 @@
+.ui-slider {
+  --slider-track-h: 4px;
+  --slider-thumb: 14px;
+  --slider-track: color-mix(in srgb, var(--text-primary) 12%, transparent);
+
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 96px;
+}
+
+.ui-slider-input {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  height: var(--slider-thumb);
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.ui-slider-input:focus-visible { outline: none; }
+
+/* The fill stops at the value; the thumb always covers its end. */
+.ui-slider-input::-webkit-slider-runnable-track {
+  height: var(--slider-track-h);
+  border-radius: var(--radius-pill);
+  background: linear-gradient(to right, var(--accent) var(--slider-fill), var(--slider-track) var(--slider-fill));
+}
+.ui-slider-input::-moz-range-track {
+  height: var(--slider-track-h);
+  border-radius: var(--radius-pill);
+  background: var(--slider-track);
+}
+.ui-slider-input::-moz-range-progress {
+  height: var(--slider-track-h);
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+
+.ui-slider-input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: var(--slider-thumb);
+  height: var(--slider-thumb);
+  margin-top: calc((var(--slider-track-h) - var(--slider-thumb)) / 2);
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--text-primary);
+  transition: box-shadow var(--dur-1) var(--ease-out);
+}
+.ui-slider-input::-moz-range-thumb {
+  width: var(--slider-thumb);
+  height: var(--slider-thumb);
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--text-primary);
+}
+
+/* Hover and focus put a ring around the thumb, in the surface's own hover tint or the accent. */
+.ui-slider:is(:hover, [data-force~="hover"]):not([data-disabled]) .ui-slider-input::-webkit-slider-thumb {
+  box-shadow: 0 0 0 4px var(--bg-modifier-active);
+}
+.ui-slider-input:focus-visible::-webkit-slider-thumb,
+.ui-slider[data-force~="focus"] .ui-slider-input::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px var(--accent-line);
+}
+.ui-slider-input:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 3px var(--accent-line);
+}
+
+.ui-slider-value {
+  min-width: 4ch;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  text-align: right;
+}
+
+.ui-slider[data-disabled] {
+  opacity: 0.4;
+}
+.ui-slider[data-disabled] .ui-slider-input {
+  cursor: not-allowed;
+}

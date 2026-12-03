@@ -1,0 +1,10 @@
+.ui-spinner {
+  display: inline-block;
+  flex-shrink: 0;
+  width: var(--spinner-size, 16px);
+  height: var(--spinner-size, 16px);
+  border-radius: var(--radius-pill);
+  border: 1.5px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-top-color: currentColor;
+  animation: ui-spin 700ms linear infinite;
+}

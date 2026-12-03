@@ -1,0 +1,63 @@
+.ui-badge {
+  --badge-color: var(--text-secondary);
+  --badge-on: var(--text-primary);
+
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.ui-badge[data-tone="accent"] { --badge-color: var(--accent); --badge-on: var(--on-accent); }
+.ui-badge[data-tone="danger"] { --badge-color: var(--danger); --badge-on: var(--on-danger); }
+.ui-badge[data-tone="mention"] { --badge-color: var(--mention); --badge-on: var(--on-mention); }
+
+/* Label: "Owner", "Beta" */
+.ui-badge[data-kind="label"] {
+  height: 18px;
+  padding: 0 var(--space-1-5);
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  font-weight: var(--weight-medium);
+  border-radius: var(--radius-xs);
+}
+
+/* Count: a pill that is a circle for one digit */
+.ui-badge[data-kind="count"] {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 var(--space-1);
+  font-size: var(--font-2xs);
+  line-height: 1;
+  font-weight: var(--weight-semibold);
+  border-radius: var(--radius-pill);
+}
+
+.ui-badge[data-kind="dot"] {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--badge-color);
+}
+
+.ui-badge[data-variant="soft"] {
+  color: var(--badge-color);
+  background: color-mix(in srgb, var(--badge-color) 14%, transparent);
+}
+.ui-badge[data-variant="solid"]:not([data-kind="dot"]) {
+  color: var(--badge-on);
+  background: var(--badge-color);
+}
+
+/* Neutral reads in text tones, not gray paint. */
+.ui-badge[data-tone="neutral"][data-variant="soft"] {
+  color: var(--text-secondary);
+  background: var(--bg-modifier-active);
+}
+.ui-badge[data-tone="neutral"][data-variant="solid"]:not([data-kind="dot"]) {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
