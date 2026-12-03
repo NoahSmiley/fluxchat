@@ -36,7 +36,9 @@ class Client {
     readonly userId: string,
   ) {
     const keys: KeySink = {
-      setRemoteKey: (purpose, identity, index, key) => this.remote.set(`${purpose}|${identity}|${index}`, hex(key)),
+      setRemoteKey: (purpose, identity, index, key) => {
+        this.remote.set(`${purpose}|${identity}|${index}`, hex(key));
+      },
       setOwnKey: (purpose, index, key) => {
         this.own.set(`${purpose}|${index}`, hex(key));
         this.ownSets.push({ purpose, index, during: this.processing });

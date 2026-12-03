@@ -1,6 +1,5 @@
 import type { WSServerEventOf } from "@/types/shared.js";
 import { useAuthStore } from "@/stores/auth.js";
-import { useCryptoStore } from "@/stores/crypto.js";
 import { useChatStore } from "./store.js";
 
 export function handlePresence({ userId, status }: WSServerEventOf<"presence">) {
@@ -54,8 +53,6 @@ export function handleMemberJoined(event: WSServerEventOf<"member_joined">) {
       }],
     }));
   }
-  // A newcomer has no copy of the server's group key; whoever holds it shares it.
-  useCryptoStore.getState().handleKeyRequested(event.serverId, event.userId);
 }
 
 export function handleMemberLeft({ serverId, userId }: WSServerEventOf<"member_left">) {
@@ -95,12 +92,4 @@ export function handleProfileUpdate({ type: _type, userId, ...changes }: WSServe
   useChatStore.setState((s) => ({
     members: s.members.map((m) => (m.userId === userId ? { ...m, ...changes } : m)),
   }));
-}
-
-export function handleServerKeyShared({ serverId, encryptedKey, senderId }: WSServerEventOf<"server_key_shared">) {
-  useCryptoStore.getState().handleKeyShared(serverId, encryptedKey, senderId);
-}
-
-export function handleServerKeyRequested({ serverId, userId }: WSServerEventOf<"server_key_requested">) {
-  useCryptoStore.getState().handleKeyRequested(serverId, userId);
 }

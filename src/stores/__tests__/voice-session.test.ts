@@ -1,24 +1,34 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
-  FakeAudioContext, FakeGain, FakeNode, FakeRoom, installMediaFakes, routesTo, trackIntervals,
+  FakeAudioContext, FakeCallE2EE, FakeGain, FakeNode, FakeRoom, installMediaFakes, routesTo, trackIntervals,
 } from "./voice-fakes.js";
 
 const mocks = vi.hoisted(() => ({
   getVoiceToken: vi.fn(),
-  send: vi.fn((_event: { type: string; channelId?: string; action?: string }) => {}),
+  send: vi.fn((_event: { type: string; channelId?: string; action?: string; e2ee?: number }) => {}),
+  gatewayHandlers: [] as ((event: { type: string; channelId?: string }) => void)[],
+  connectHandlers: [] as (() => void)[],
   playPresenceSound: vi.fn(),
   leaveSession: vi.fn(),
-  getServerKey: vi.fn((_serverId: string): object | null => null),
   selectChannel: vi.fn(),
   vadNew: vi.fn(),
 }));
 
 vi.mock("livekit-client", async () => (await import("./voice-fakes.js")).fakeLiveKitModule());
 vi.mock("@/lib/api/index.js", () => ({ getVoiceToken: mocks.getVoiceToken }));
-vi.mock("@/lib/ws.js", () => ({ gateway: { send: mocks.send, on: vi.fn(), onConnect: vi.fn() } }));
+vi.mock("@/lib/ws.js", () => ({
+  gateway: {
+    send: mocks.send,
+    on: (handler: (event: { type: string }) => void) => mocks.gatewayHandlers.push(handler),
+    onConnect: (handler: () => void) => mocks.connectHandlers.push(handler),
+  },
+}));
 vi.mock("@/lib/broadcast.js", () => ({ broadcastState: vi.fn(), onCommand: vi.fn(), isPopout: () => true }));
 vi.mock("@/lib/debug.js", () => ({ dbg: vi.fn() }));
-vi.mock("@/lib/crypto.js", () => ({ exportKeyAsBase64: vi.fn(async () => "a2V5") }));
+vi.mock("@/lib/e2ee/call.js", async () => (await import("./voice-fakes.js")).fakeE2EEModules.call());
+vi.mock("@/lib/e2ee/identity.js", async () => (await import("./voice-fakes.js")).fakeE2EEModules.identity());
+vi.mock("@/lib/e2ee/known-keys.js", async () => (await import("./voice-fakes.js")).fakeE2EEModules.knownKeys());
+vi.mock("@/lib/e2ee/livekit-keys.js", async () => (await import("./voice-fakes.js")).fakeE2EEModules.livekitKeys());
 vi.mock("@/lib/sounds.js", () => ({
   playPresenceSound: mocks.playPresenceSound,
   playMuteSound: vi.fn(),
@@ -28,7 +38,6 @@ vi.mock("@/lib/sounds.js", () => ({
   playStreamStartSound: vi.fn(),
 }));
 vi.mock("@/stores/auth.js", () => ({ useAuthStore: { getState: () => ({ user: { id: "me" } }) } }));
-vi.mock("@/stores/crypto.js", () => ({ useCryptoStore: { getState: () => ({ getServerKey: mocks.getServerKey }) } }));
 vi.mock("@/stores/spotify/store.js", () => ({ useSpotifyStore: { getState: () => ({ leaveSession: mocks.leaveSession }) } }));
 vi.mock("@/stores/chat/store.js", () => ({
   useChatStore: {
@@ -90,10 +99,10 @@ beforeEach(() => {
   FakeRoom.created = [];
   FakeRoom.onCreate = null;
   FakeWorker.created = [];
+  FakeCallE2EE.created = [];
   vi.stubGlobal("Worker", FakeWorker);
   mocks.getVoiceToken.mockResolvedValue({ token: "t", url: "wss://lk", screenToken: null, screenUrl: null });
   mocks.vadNew.mockImplementation(async () => ({ destroy: vi.fn(async () => {}), setOptions: vi.fn() }));
-  mocks.getServerKey.mockReturnValue(null);
   useKeybindsStore.getState().clearKeybind("push-to-talk");
   useVoiceStore.setState(initialState, true);
 });
@@ -234,9 +243,9 @@ describe("leaving", () => {
     expect(intervals.live()).toBe(0);
   });
 
-  it("terminates the E2EE workers once the rooms have disconnected", async () => {
-    mocks.getServerKey.mockReturnValue({});
+  it("encrypts the voice room and terminates its worker once the room has disconnected", async () => {
     await join();
+    expect(FakeRoom.created[0].setE2EEEnabled).toHaveBeenCalledWith(true);
     expect(FakeRoom.created[0].options.e2ee).toBeDefined();
     expect(FakeWorker.created).toHaveLength(1);
 
@@ -244,6 +253,51 @@ describe("leaving", () => {
     await flush();
 
     expect(FakeWorker.created[0].terminate).toHaveBeenCalled();
+  });
+});
+
+describe("encryption", () => {
+  const gatewayEvent = (event: { type: string; channelId?: string; epoch?: number; participants?: { userId: string; username: string }[] }) =>
+    mocks.gatewayHandlers.forEach((handler) => handler(event));
+
+  it("joins the call's group after telling the gateway it speaks the protocol", async () => {
+    await join();
+    await flush();
+
+    expect(mocks.send).toHaveBeenCalledWith({ type: "voice_state_update", channelId: "ch1", action: "join", e2ee: 1 });
+    expect(FakeCallE2EE.created).toHaveLength(1);
+    expect(FakeCallE2EE.created[0].options).toMatchObject({ channelId: "ch1", selfUserId: "me" });
+    expect(useVoiceStore.getState().e2ee?.state).toBe("securing");
+  });
+
+  it("hands the gateway's e2ee events to the call", async () => {
+    await join();
+    await flush();
+    gatewayEvent({ type: "e2ee_execute", channelId: "ch1", epoch: 3 });
+    gatewayEvent({ type: "voice_state", channelId: "ch1", participants: [{ userId: "me", username: "Me" }] });
+
+    expect(FakeCallE2EE.created[0].handled).toEqual([{ type: "e2ee_execute", channelId: "ch1", epoch: 3 }]);
+  });
+
+  it("rejoins the group as a newcomer after a gateway reconnect", async () => {
+    await join();
+    await flush();
+    mocks.connectHandlers.forEach((handler) => handler());
+    await flush();
+
+    expect(voiceStateUpdates()).toEqual(["join:ch1", "join:ch1"]);
+    expect(mocks.send).toHaveBeenLastCalledWith({ type: "voice_state_update", channelId: "ch1", action: "join", e2ee: 1 });
+    expect(FakeCallE2EE.created).toHaveLength(2);
+    expect(FakeCallE2EE.created[0].disposed).toBe(true);
+  });
+
+  it("drops the call's encryption on leaving", async () => {
+    await join();
+    await flush();
+    useVoiceStore.getState().leaveVoiceChannel();
+
+    expect(FakeCallE2EE.created[0].disposed).toBe(true);
+    expect(useVoiceStore.getState().e2ee).toBeNull();
   });
 });
 

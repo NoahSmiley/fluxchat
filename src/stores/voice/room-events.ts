@@ -55,10 +55,42 @@ export function bindScreenRoom(room: Room, bindings: RoomBindings) {
   bindScreenShare(room, bindings.store);
 }
 
+/**
+ * A participant counts as unreadable this long after their last decryption error. livekit-client
+ * reports failures but not recoveries, and a key change always fails a few frames as it goes round.
+ */
+const UNREADABLE_FOR_MS = 3000;
+const unreadableTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** Marks whether this client can decrypt `identity`'s frames, for the call's encryption panel. */
+function setUnreadable(store: VoiceStore, identity: string, unreadable: boolean, { expires = true } = {}) {
+  clearTimeout(unreadableTimers.get(identity));
+  unreadableTimers.delete(identity);
+  if (unreadable && expires) unreadableTimers.set(identity, setTimeout(() => setUnreadable(store, identity, false), UNREADABLE_FOR_MS));
+  const current = store.getState().e2eeUnreadable;
+  if (current.has(identity) === unreadable) return;
+  const next = new Set(current);
+  if (unreadable) next.add(identity);
+  else next.delete(identity);
+  store.setState({ e2eeUnreadable: next });
+}
+
 function bindRemoteAudio(room: Room, { store, remoteAudio }: RoomBindings) {
   room
+    .on(RoomEvent.EncryptionError, (_error, participant) => {
+      if (participant && !participant.isLocal) setUnreadable(store, participant.identity, true);
+    })
+    .on(RoomEvent.ParticipantEncryptionStatusChanged, (encrypted, participant) => {
+      if (participant && !participant.isLocal && encrypted) setUnreadable(store, participant.identity, false);
+    })
+    .on(RoomEvent.ParticipantDisconnected, (participant) => setUnreadable(store, participant.identity, false))
     .on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
       if (track.kind !== Track.Kind.Audio) return;
+      // livekit-client plays a track the server marks unencrypted as it comes; calls fail closed.
+      if (!publication.isEncrypted) {
+        setUnreadable(store, participant.identity, true, { expires: false });
+        return;
+      }
       const volume = store.getState().participantVolumes[participant.identity] ?? 1;
       remoteAudio.add(publication.trackSid, track, participant.identity, volume);
     })

@@ -16,7 +16,14 @@ export interface VoiceStateMessage {
   screenSharerUsername: string | null;
 }
 
-export type StateMessage = ChatStateMessage | VoiceStateMessage;
+/** The screen room's frame keys (docs/E2EE.md), so a pop-out can decrypt the stream it shows. */
+export interface ScreenKeysMessage {
+  type: "screen-keys";
+  /** The latest key per sender: LiveKit identity, key index, base64 key bytes. */
+  keys: { identity: string; index: number; key: string }[];
+}
+
+export type StateMessage = ChatStateMessage | VoiceStateMessage | ScreenKeysMessage;
 
 /** Pop-outs → main window. */
 type CommandMessage =

@@ -1,20 +1,20 @@
-import { ExternalE2EEKeyProvider, Room, Track, type RoomOptions } from "livekit-client";
+import { Room, Track, isE2EESupported, type RoomOptions } from "livekit-client";
 import * as api from "@/lib/api/index.js";
 import type { VoiceTokenResponse } from "@/lib/api/voice.js";
 import { gateway } from "@/lib/ws.js";
 import { dbg } from "@/lib/debug.js";
-import { exportKeyAsBase64 } from "@/lib/crypto.js";
 import { playPresenceSound } from "@/lib/sounds.js";
 import { useAuthStore } from "@/stores/auth.js";
-import { useCryptoStore } from "@/stores/crypto.js";
 import { hasPushToTalk, useKeybindsStore } from "@/stores/keybinds.js";
 import { useSpotifyStore } from "@/stores/spotify/store.js";
+import { FluxKeyProvider } from "@/lib/e2ee/livekit-keys.js";
 import { DEFAULT_BITRATE, setAudioBitrate, startAdaptiveBitrate } from "./bitrate.js";
+import { CallEncryption, CallKeys, encryptedRoom } from "./e2ee.js";
 import { rampLobbyMusic, stopLobbyMusic, updateLobbyMusic } from "./lobby.js";
 import { MicChain, captureOptions } from "./mic.js";
 import {
   isNativeVoice, nativeVoice, useNativeVoiceStore,
-  type NativeParticipant, type NativeSettings, type NativeVoiceEvent,
+  type NativeEncryptionState, type NativeParticipant, type NativeSettings, type NativeVoiceEvent,
 } from "./native.js";
 import { displayName, syncParticipants, syncScreenSharers } from "./participants.js";
 import { RemoteAudio } from "./remote-audio.js";
@@ -56,37 +56,36 @@ class VoiceSession {
   private channelBitrate = DEFAULT_BITRATE;
   private stopAdaptiveBitrate: (() => void) | null = null;
   private stopSpeakingMonitor: (() => void) | null = null;
-  private readonly workers: Worker[] = [];
+  readonly workers: Worker[] = [];
+  /** Frame keys for the browser voice room; null when voice runs in the native engine. */
+  readonly voiceKeys: FluxKeyProvider | null;
+  /** Frame keys for the screen room. */
+  readonly screenKeys = new FluxKeyProvider();
+  /** The call's end-to-end encryption, from the gateway voice join on. */
+  encryption: CallEncryption | null = null;
 
   constructor(readonly channelId: string, private readonly store: VoiceStore) {
     this.native = isNativeVoice();
     const { audioSettings } = store.getState();
     // The desktop app's output device ids are the native engine's, which the webview cannot use.
     this.remoteAudio = new RemoteAudio(audioSettings.speakerVolume, this.native ? "" : audioSettings.audioOutputDeviceId);
+    this.voiceKeys = this.native ? null : new FluxKeyProvider();
   }
 
-  async createE2EE(serverKey: CryptoKey): Promise<E2EEOptions | undefined> {
-    try {
-      const keyProvider = new ExternalE2EEKeyProvider();
-      await keyProvider.setKey(await exportKeyAsBase64(serverKey));
-      const worker = new Worker(new URL("livekit-client/e2ee-worker", import.meta.url), { type: "module" });
-      this.workers.push(worker);
-      return { keyProvider, worker };
-    } catch (e) {
-      dbg("voice", "E2EE setup failed; joining unencrypted", e);
-      return undefined;
-    }
+  /** Joins the call's encryption group; the gateway must already have heard the voice join. */
+  startEncryption(selfId: string) {
+    const keys = new CallKeys(selfId, { voice: this.voiceKeys, screen: this.screenKeys });
+    this.encryption = new CallEncryption(this.channelId, selfId, keys, this.store);
+    void this.encryption.start();
   }
 
   /** Joins the screen room; voice continues without screen share if that fails. */
-  async connectScreenRoom(url: string, token: string, serverKey: CryptoKey | null) {
-    // Each room needs its own key provider and worker.
-    const e2ee = serverKey ? await this.createE2EE(serverKey) : undefined;
+  async connectScreenRoom(url: string, token: string) {
     const screenRoom = new Room({
       adaptiveStream: false,
       dynacast: true,
       publishDefaults: SCREEN_SHARE_PUBLISH_DEFAULTS,
-      ...(e2ee && { e2ee }),
+      e2ee: encryptedRoom(this.screenKeys, this.workers),
     });
     this.screenRoom = screenRoom;
     const store = this.store;
@@ -100,6 +99,7 @@ class VoiceSession {
       },
     });
     try {
+      await screenRoom.setE2EEEnabled(true);
       await screenRoom.connect(url, token);
     } catch (e) {
       dbg("voice", "Screen share room unavailable; voice continues without screen share", e);
@@ -174,6 +174,7 @@ class VoiceSession {
     this.stopAdaptiveBitrate?.();
     this.mic?.dispose();
     this.remoteAudio.dispose();
+    this.encryption?.dispose();
     stopLobbyMusic(this.store);
     if (this.native) nativeVoice.leave().catch((e) => dbg("voice", "Leaving native voice failed", e));
     const closing = [this.screenRoom, this.room].filter((room) => room !== null).map(closeRoom);
@@ -205,13 +206,16 @@ function announce(channelId: string | null) {
   if (announcedChannelId && announcedChannelId !== channelId) {
     gateway.send({ type: "voice_state_update", channelId: announcedChannelId, action: "leave" });
   }
-  if (channelId) gateway.send({ type: "voice_state_update", channelId, action: "join" });
+  if (channelId) gateway.send({ type: "voice_state_update", channelId, action: "join", e2ee: 1 });
   announcedChannelId = channelId;
 }
 
 /** After a gateway reconnect or server restart, the server needs to hear where we are again. */
 export function reannounceVoiceState() {
-  if (announcedChannelId) gateway.send({ type: "voice_state_update", channelId: announcedChannelId, action: "join" });
+  if (!announcedChannelId) return;
+  gateway.send({ type: "voice_state_update", channelId: announcedChannelId, action: "join", e2ee: 1 });
+  // The server has lost our place in the call's group too: join it again as a newcomer.
+  if (active?.channelId === announcedChannelId) void active.encryption?.start();
 }
 
 function disconnectedState(): Partial<VoiceState> {
@@ -228,6 +232,9 @@ function disconnectedState(): Partial<VoiceState> {
     isScreenSharing: false,
     screenSharers: [],
     pinnedScreenShare: null,
+    e2ee: null,
+    e2eeNewKeys: [],
+    e2eeUnreadable: new Set<string>(),
   };
 }
 
@@ -246,7 +253,7 @@ export function refreshParticipants(store: VoiceStore) {
   else syncParticipants(store);
 }
 
-function voiceRoomOptions(settings: AudioSettings, bitrate: number, e2ee: E2EEOptions | undefined): RoomOptions {
+function voiceRoomOptions(settings: AudioSettings, bitrate: number, e2ee: E2EEOptions): RoomOptions {
   return {
     adaptiveStream: false,
     dynacast: true,
@@ -259,7 +266,7 @@ function voiceRoomOptions(settings: AudioSettings, bitrate: number, e2ee: E2EEOp
       stopMicTrackOnMute: false,
       ...SCREEN_SHARE_PUBLISH_DEFAULTS,
     },
-    ...(e2ee && { e2ee }),
+    e2ee,
   };
 }
 
@@ -269,10 +276,11 @@ async function joinBrowser(
   session: VoiceSession,
   { token, url, screenToken, screenUrl }: VoiceTokenResponse,
   bitrate: number,
-  serverKey: CryptoKey | null,
 ): Promise<Joined | null> {
+  // Calls are end-to-end encrypted (docs/E2EE.md); a browser that can't encrypt can't join.
+  if (!isE2EESupported() || !session.voiceKeys) throw new Error("This browser can't encrypt calls, so it can't join them.");
   const { audioSettings } = store.getState();
-  const room = new Room(voiceRoomOptions(audioSettings, bitrate, serverKey ? await session.createE2EE(serverKey) : undefined));
+  const room = new Room(voiceRoomOptions(audioSettings, bitrate, encryptedRoom(session.voiceKeys, session.workers)));
   session.room = room;
   // Older servers have no screen room; screen share then shares the voice room.
   const separateScreenRoom = !!screenToken && !!screenUrl;
@@ -286,10 +294,11 @@ async function joinBrowser(
       if (active === session) leaveVoiceChannel(store, { playSound: false });
     },
   });
+  await room.setE2EEEnabled(true);
   await room.connect(url, token);
   if (session.disposed) return null;
   if (separateScreenRoom) {
-    await session.connectScreenRoom(screenUrl, screenToken, serverKey);
+    await session.connectScreenRoom(screenUrl, screenToken);
     if (session.disposed) return null;
   }
 
@@ -312,7 +321,6 @@ async function joinNative(
   session: VoiceSession,
   { token, url, screenToken, screenUrl }: VoiceTokenResponse,
   bitrate: number,
-  serverKey: CryptoKey | null,
 ): Promise<Joined | null> {
   const { audioSettings, participantVolumes } = store.getState();
   // Push-to-talk idles muted.
@@ -323,7 +331,7 @@ async function joinNative(
   });
   if (session.disposed) return null;
   if (screenToken && screenUrl) {
-    await session.connectScreenRoom(screenUrl, screenToken, serverKey);
+    await session.connectScreenRoom(screenUrl, screenToken);
     if (session.disposed) return null;
   } else {
     dbg("voice", "This server has no screen room, so screen share is unavailable in the desktop app");
@@ -344,13 +352,12 @@ export async function joinVoiceChannel(store: VoiceStore, channelId: string) {
     if (session.disposed) return;
 
     chatStore ??= (await import("@/stores/chat/store.js")).useChatStore;
-    const { channels, activeServerId } = chatStore.getState();
+    const { channels } = chatStore.getState();
     const bitrate = channels.find((c) => c.id === channelId)?.bitrate ?? DEFAULT_BITRATE;
-    const serverKey = activeServerId ? useCryptoStore.getState().getServerKey(activeServerId) : null;
 
     const joined = session.native
-      ? await joinNative(store, session, tokens, bitrate, serverKey)
-      : await joinBrowser(store, session, tokens, bitrate, serverKey);
+      ? await joinNative(store, session, tokens, bitrate)
+      : await joinBrowser(store, session, tokens, bitrate);
     if (!joined || session.disposed) return;
 
     const { identity, name, muted } = joined;
@@ -376,6 +383,7 @@ export async function joinVoiceChannel(store: VoiceStore, channelId: string) {
     updateLobbyMusic(store);
     playPresenceSound("join", useAuthStore.getState().user?.introSoundUrl);
     announce(channelId);
+    session.startEncryption(identity);
   } catch (err) {
     if (session.disposed) return;
     dbg("voice", "Joining voice failed", err);
@@ -509,6 +517,9 @@ export function chooseNoiseModel(store: VoiceStore, model: string) {
   applyAudioSetting(store, "noiseModel");
 }
 
+/** Engine encryption states in which a remote participant can't be heard. */
+const UNREADABLE_STATES: ReadonlySet<NativeEncryptionState> = new Set(["decryptionFailed", "missingKey", "unencrypted", "internalError"]);
+
 function handleNativeEvent(store: VoiceStore, event: NativeVoiceEvent) {
   const session = active?.native ? active : null;
   const connected = !!session && store.getState().connectedChannelId === session.channelId;
@@ -540,6 +551,17 @@ function handleNativeEvent(store: VoiceStore, event: NativeVoiceEvent) {
     case "stats":
       useNativeVoiceStore.setState({ stats: event.stats, modelFallback: event.stats.noiseFallback });
       return;
+    case "encryption": {
+      if (!connected || event.isLocal) return;
+      const unreadable = UNREADABLE_STATES.has(event.state);
+      const current = store.getState().e2eeUnreadable;
+      if (current.has(event.identity) === unreadable) return;
+      const next = new Set(current);
+      if (unreadable) next.add(event.identity);
+      else next.delete(event.identity);
+      store.setState({ e2eeUnreadable: next });
+      return;
+    }
     case "devices":
       useNativeVoiceStore.setState({ devices: event.devices, deviceStatus: event.status });
       return;

@@ -22,7 +22,10 @@ vi.mock("@/lib/api/index.js", () => ({ getVoiceToken: mocks.getVoiceToken }));
 vi.mock("@/lib/ws.js", () => ({ gateway: { send: mocks.send, on: vi.fn(), onConnect: vi.fn() } }));
 vi.mock("@/lib/broadcast.js", () => ({ broadcastState: vi.fn(), onCommand: vi.fn(), isPopout: () => false }));
 vi.mock("@/lib/debug.js", () => ({ dbg: vi.fn() }));
-vi.mock("@/lib/crypto.js", () => ({ exportKeyAsBase64: vi.fn(async () => "a2V5") }));
+vi.mock("@/lib/e2ee/call.js", async () => (await import("./voice-fakes.js")).fakeE2EEModules.call());
+vi.mock("@/lib/e2ee/identity.js", async () => (await import("./voice-fakes.js")).fakeE2EEModules.identity());
+vi.mock("@/lib/e2ee/known-keys.js", async () => (await import("./voice-fakes.js")).fakeE2EEModules.knownKeys());
+vi.mock("@/lib/e2ee/livekit-keys.js", async () => (await import("./voice-fakes.js")).fakeE2EEModules.livekitKeys());
 vi.mock("@/lib/sounds.js", () => ({
   playPresenceSound: mocks.playPresenceSound,
   playMuteSound: vi.fn(),
@@ -32,7 +35,6 @@ vi.mock("@/lib/sounds.js", () => ({
   playStreamStartSound: vi.fn(),
 }));
 vi.mock("@/stores/auth.js", () => ({ useAuthStore: { getState: () => ({ user: { id: "me", username: "Me" } }) } }));
-vi.mock("@/stores/crypto.js", () => ({ useCryptoStore: { getState: () => ({ getServerKey: () => null }) } }));
 vi.mock("@/stores/spotify/store.js", () => ({ useSpotifyStore: { getState: () => ({ leaveSession: vi.fn() }) } }));
 vi.mock("@/stores/chat/store.js", () => ({
   useChatStore: {
@@ -70,6 +72,7 @@ async function join() {
 beforeEach(async () => {
   vi.clearAllMocks();
   installMediaFakes();
+  vi.stubGlobal("Worker", class { terminate = vi.fn(); });
   FakeRoom.created = [];
   FakeRoom.onCreate = null;
   mocks.getVoiceToken.mockResolvedValue({ token: "voice-t", url: "wss://lk", screenToken: "screen-t", screenUrl: "wss://lk" });

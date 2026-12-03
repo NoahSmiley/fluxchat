@@ -97,7 +97,7 @@ describe("participants from a pop-out viewer", () => {
 describe("screen sharers", () => {
   function share(room: FakeRoom, identity: string) {
     const participant = room.remoteParticipants.get(identity) ?? room.addRemote(identity);
-    participant.videoTrackPublications.set(`TR_${identity}`, { source: "screen_share" });
+    participant.videoTrackPublications.set(`TR_${identity}`, { source: "screen_share", isEncrypted: true });
     syncScreenSharers(useVoiceStore);
   }
 

@@ -27,15 +27,18 @@ export function keyIndex(epoch: number): number {
 
 /** Where frame keys go: LiveKit's key provider in the webview, or the native voice engine. */
 export interface KeySink {
-  /** The key for frames from participant `identity` (their user id) in the `purpose` room. */
-  setRemoteKey(purpose: FramePurpose, identity: string, index: number, key: Uint8Array): void;
+  /**
+   * The key for frames from participant `identity` (their user id) in the `purpose` room. A
+   * returned promise is awaited before e2ee_ready, so "ready" means the keys are in place.
+   */
+  setRemoteKey(purpose: FramePurpose, identity: string, index: number, key: Uint8Array): void | Promise<void>;
   /** The key this client sends with. Sending switches to it as soon as it is set. */
   setOwnKey(purpose: FramePurpose, index: number, key: Uint8Array): void;
 }
 
 export type E2EEState = "securing" | "encrypted" | "failed";
 
-export interface E2EERosterEntry {
+interface E2EERosterEntry {
   userId: string;
   /** Device key fingerprint, 32 lowercase hex characters. */
   fingerprint: string;
@@ -129,7 +132,7 @@ export class CallE2EE {
     this.queue = this.queue.then(task).catch((err: unknown) => this.log("event failed", err));
   }
 
-  private process(event: E2EEServerEvent): void {
+  private async process(event: E2EEServerEvent): Promise<void> {
     if (this.disposed || !this.member) return;
     switch (event.type) {
       case "e2ee_create":
@@ -145,7 +148,7 @@ export class CallE2EE {
     }
   }
 
-  private onCreate(member: CallMember): void {
+  private async onCreate(member: CallMember): Promise<void> {
     // A new group replaces any old one (the old group ended).
     if (member.inGroup) member.leaveGroup();
     try {
@@ -153,7 +156,7 @@ export class CallE2EE {
     } catch (err) {
       return this.reset(member, "could not create the group", err);
     }
-    this.enterEpoch(member, 0, false);
+    await this.enterEpoch(member, 0, false);
   }
 
   private onProposals(member: CallMember, event: Extract<E2EEServerEvent, { type: "e2ee_proposals" }>): void {
@@ -184,7 +187,7 @@ export class CallE2EE {
     });
   }
 
-  private onCommit(member: CallMember, event: Extract<E2EEServerEvent, { type: "e2ee_commit" }>): void {
+  private async onCommit(member: CallMember, event: Extract<E2EEServerEvent, { type: "e2ee_commit" }>): Promise<void> {
     const epoch = member.epoch();
     // Waiting for a welcome: commits to the old group are not ours. Or already applied.
     if (epoch === undefined || event.epoch <= epoch) return;
@@ -197,10 +200,10 @@ export class CallE2EE {
     }
     // Commits go to the members who stay, so this one was not meant for us; ask back in.
     if (applied.removed) return this.reset(member, "a commit removed this client");
-    this.enterEpoch(member, applied.epoch, true);
+    await this.enterEpoch(member, applied.epoch, true);
   }
 
-  private onWelcome(member: CallMember, event: Extract<E2EEServerEvent, { type: "e2ee_welcome" }>): void {
+  private async onWelcome(member: CallMember, event: Extract<E2EEServerEvent, { type: "e2ee_welcome" }>): Promise<void> {
     if (member.inGroup) return this.log(`ignored a welcome for epoch ${event.epoch}: already in the group`);
     let epoch;
     try {
@@ -208,7 +211,7 @@ export class CallE2EE {
     } catch (err) {
       return this.reset(member, `could not join from the welcome for epoch ${event.epoch}`, err);
     }
-    this.enterEpoch(member, epoch, true);
+    await this.enterEpoch(member, epoch, true);
   }
 
   private onExecute(epoch: number): void {
@@ -220,17 +223,21 @@ export class CallE2EE {
   }
 
   /** Installs the keys for a new epoch. `holdOwn`: keep the own key until e2ee_execute. */
-  private enterEpoch(member: CallMember, epoch: number, holdOwn: boolean): void {
+  private async enterEpoch(member: CallMember, epoch: number, holdOwn: boolean): Promise<void> {
     const self = this.opts.selfUserId;
     const index = keyIndex(epoch);
     const roster = member.members().map(({ userId, fingerprint }: E2eeMember) => ({ userId, fingerprint }));
+    const installing: (void | Promise<void>)[] = [];
     for (const { userId } of roster) {
       if (userId === self) continue;
-      for (const purpose of PURPOSES) this.opts.keys.setRemoteKey(purpose, userId, index, member.frameSecret(userId, purpose));
+      for (const purpose of PURPOSES) installing.push(this.opts.keys.setRemoteKey(purpose, userId, index, member.frameSecret(userId, purpose)));
     }
     const own = new Map(PURPOSES.map((purpose) => [purpose, member.frameSecret(self, purpose)] as const));
     this.resetsInARow = 0;
     const next = { epoch, callCode: member.callCode(), roster };
+    // A failed install shows up as frames that don't decrypt; it must not hold up the group.
+    await Promise.all(installing.map((p) => Promise.resolve(p).catch((err: unknown) => this.log(`installing a key for epoch ${epoch} failed`, err))));
+    if (this.disposed) return;
     if (holdOwn) {
       this.heldOwnKeys = { epoch, keys: own };
       // Until the first execute this client can hear but not be heard.

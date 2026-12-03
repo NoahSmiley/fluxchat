@@ -72,7 +72,8 @@ export type WSClientEvent =
   | { type: "typing_stop"; channelId: string }
   | { type: "join_channel"; channelId: string }
   | { type: "leave_channel"; channelId: string }
-  | { type: "voice_state_update"; channelId: string; action: "join" | "leave" }
+  /** `e2ee: 1` on a join says this client speaks docs/E2EE.md; the server refuses joins without it. */
+  | { type: "voice_state_update"; channelId: string; action: "join" | "leave"; e2ee?: 1 }
   | { type: "add_reaction"; messageId: string; emoji: string }
   | { type: "remove_reaction"; messageId: string; emoji: string }
   | { type: "edit_message"; messageId: string; content: string }
@@ -81,8 +82,6 @@ export type WSClientEvent =
   | { type: "join_dm"; dmChannelId: string }
   | { type: "leave_dm"; dmChannelId: string }
   | { type: "update_activity"; activity: ActivityInfo | null }
-  | { type: "share_server_key"; serverId: string; userId: string; encryptedKey: string }
-  | { type: "request_server_key"; serverId: string }
   | { type: "spotify_playback_control"; sessionId: string; action: string; trackUri?: string; positionMs?: number; source?: string }
   | { type: "update_status"; status: string }
   | { type: "play_sound"; channelId: string; soundId: string }
@@ -108,8 +107,6 @@ export type WSServerEvent =
   | { type: "message_delete"; messageId: string; channelId: string }
   | { type: "dm_message"; message: DMMessage }
   | { type: "activity_update"; userId: string; activity: ActivityInfo | null }
-  | { type: "server_key_shared"; serverId: string; encryptedKey: string; senderId: string }
-  | { type: "server_key_requested"; serverId: string; userId: string }
   | { type: "spotify_queue_update"; sessionId: string; voiceChannelId: string; queueItem: QueueItem }
   | { type: "spotify_queue_remove"; sessionId: string; voiceChannelId: string; itemId: string }
   | { type: "spotify_playback_sync"; sessionId: string; voiceChannelId: string; action: string; trackUri?: string; positionMs?: number; source?: string; trackName?: string; trackArtist?: string; trackImageUrl?: string; trackDurationMs?: number }

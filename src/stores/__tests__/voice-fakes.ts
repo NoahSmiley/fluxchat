@@ -287,7 +287,7 @@ export class FakeRemoteParticipant {
   metadata: string | undefined = undefined;
   permissions: { canPublish: boolean } | undefined = undefined;
   name: string | undefined;
-  readonly videoTrackPublications = new Map<string, { source: string }>();
+  readonly videoTrackPublications = new Map<string, { source: string; isEncrypted?: boolean }>();
   constructor(public identity: string, name?: string) {
     this.name = name ?? identity;
   }
@@ -302,6 +302,7 @@ export class FakeRoom extends Emitter {
   connect = vi.fn(async (_url: string, _token: string) => {});
   disconnect = vi.fn(async () => {});
   switchActiveDevice = vi.fn(async (_kind: string, _deviceId: string) => true);
+  setE2EEEnabled = vi.fn(async (_enabled: boolean) => {});
 
   constructor(public readonly options: Record<string, unknown> = {}) {
     super();
@@ -318,7 +319,7 @@ export class FakeRoom extends Emitter {
 
   subscribe(participant: FakeRemoteParticipant, trackSid: string, kind: "audio" | "video" = "audio") {
     const track = new FakeRemoteTrack(kind);
-    this.emit("trackSubscribed", track, { trackSid, source: kind === "audio" ? "microphone" : "screen_share" }, participant);
+    this.emit("trackSubscribed", track, { trackSid, source: kind === "audio" ? "microphone" : "screen_share", isEncrypted: true }, participant);
     return track;
   }
 }
@@ -327,8 +328,9 @@ export class FakeRoom extends Emitter {
 export function fakeLiveKitModule() {
   return {
     Room: FakeRoom,
-    ExternalE2EEKeyProvider: class {
-      setKey = vi.fn(async (_key: string) => {});
+    isE2EESupported: () => true,
+    BaseKeyProvider: class {
+      protected onSetEncryptionKey() {}
     },
     RoomEvent: {
       ParticipantConnected: "participantConnected",
@@ -355,6 +357,34 @@ export function fakeLiveKitModule() {
     },
   };
 }
+
+/** Stands in for a call's encryption (src/lib/e2ee/call.ts) in the voice store tests. */
+export class FakeCallE2EE {
+  static created: FakeCallE2EE[] = [];
+  readonly handled: unknown[] = [];
+  disposed = false;
+  readonly status = { state: "securing", epoch: null, callCode: null, roster: [] };
+  constructor(readonly options: { channelId: string; selfUserId: string }) {
+    FakeCallE2EE.created.push(this);
+  }
+  subscribe() {
+    return () => {};
+  }
+  handle(event: unknown) {
+    this.handled.push(event);
+  }
+  dispose() {
+    this.disposed = true;
+  }
+}
+
+/** The modules a voice session's encryption imports, faked (vi.mock factories). */
+export const fakeE2EEModules = {
+  call: () => ({ CallE2EE: FakeCallE2EE }),
+  identity: () => ({ loadOrCreateIdentity: async () => ({ bytes: new Uint8Array(32), fingerprint: "f".repeat(32) }) }),
+  knownKeys: () => ({ KnownKeys: class { observe = async () => []; } }),
+  livekitKeys: () => ({ FluxKeyProvider: class { setKey = vi.fn(async () => {}); } }),
+};
 
 /** Counts intervals so a test can assert that everything a session started was stopped. */
 export function trackIntervals() {

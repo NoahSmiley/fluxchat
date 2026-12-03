@@ -16,7 +16,8 @@ function isDeafened(metadata: string | undefined): boolean {
 
 function hasScreenShare(participant: Participant): boolean {
   for (const publication of participant.videoTrackPublications.values()) {
-    if (publication.source === Track.Source.ScreenShare) return true;
+    // Calls are end-to-end encrypted: a stream the server says is unencrypted isn't shown.
+    if (publication.source === Track.Source.ScreenShare && (participant.isLocal || publication.isEncrypted)) return true;
   }
   return false;
 }

@@ -1,9 +1,9 @@
-import type { WSServerEvent } from "@/types/shared.js";
+import type { E2EEServerEvent, WSServerEvent } from "@/types/shared.js";
 import { gateway } from "@/lib/ws.js";
 import { broadcastState, onCommand, isPopout } from "@/lib/broadcast.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { updateLobbyMusic } from "./lobby.js";
-import { initNativeVoice, reannounceVoiceState } from "./session.js";
+import { activeSession, initNativeVoice, reannounceVoiceState } from "./session.js";
 import type { VoiceState, VoiceStore } from "./types.js";
 
 type VoiceStateEvent = Extract<WSServerEvent, { type: "voice_state" }>;
@@ -40,10 +40,19 @@ function broadcastVoiceState({ connectedChannelId, screenSharers, pinnedScreenSh
   });
 }
 
+const E2EE_EVENTS: ReadonlySet<string> = new Set<E2EEServerEvent["type"]>([
+  "e2ee_create", "e2ee_proposals", "e2ee_commit", "e2ee_welcome", "e2ee_execute",
+]);
+
+function isE2EEEvent(event: WSServerEvent): event is E2EEServerEvent {
+  return E2EE_EVENTS.has(event.type);
+}
+
 /** Gateway voice presence, plus voice state for popout windows (from the main window only). */
 export function initVoiceEvents(store: VoiceStore) {
   gateway.on((event) => {
     if (event.type === "voice_state") handleVoiceState(store, event);
+    else if (isE2EEEvent(event)) activeSession()?.encryption?.handle(event);
   });
   gateway.onConnect(reannounceVoiceState);
 
@@ -59,6 +68,8 @@ export function initVoiceEvents(store: VoiceStore) {
     }
   });
   onCommand((command) => {
-    if (command.type === "request-state") broadcastVoiceState(store.getState());
+    if (command.type !== "request-state") return;
+    broadcastVoiceState(store.getState());
+    activeSession()?.encryption?.keys.broadcastScreenKeys();
   });
 }

@@ -24,8 +24,6 @@ import {
   handleServerDeleted,
   handleMemberRoleUpdated,
   handleProfileUpdate,
-  handleServerKeyShared,
-  handleServerKeyRequested,
 } from "./events-members.js";
 import { handleChannelUpdate, handleRoomCreated, handleRoomCreatorChanged, handleRoomDeleted, handleRoomLockToggled } from "./events-channels.js";
 import {
@@ -107,8 +105,6 @@ gateway.on((event) => {
     case "profile_update": return handleProfileUpdate(event);
     case "server_updated": return handleServerUpdated(event);
     case "server_deleted": return handleServerDeleted(event);
-    case "server_key_shared": return handleServerKeyShared(event);
-    case "server_key_requested": return handleServerKeyRequested(event);
 
     case "channel_update": return handleChannelUpdate(event);
     case "room_created": return handleRoomCreated(event);

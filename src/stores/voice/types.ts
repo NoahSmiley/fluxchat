@@ -1,6 +1,8 @@
 import type { Room } from "livekit-client";
 import type { StoreApi } from "zustand";
 import type { VoiceParticipant } from "@/types/shared.js";
+import type { E2EEStatus } from "@/lib/e2ee/call.js";
+import type { NewDeviceKey } from "@/lib/e2ee/known-keys.js";
 
 export interface AudioSettings {
   /** In the desktop app a native device id, in a browser a media device id; "" is the default. */
@@ -115,6 +117,13 @@ export interface VoiceState {
   lobbyMusicPlaying: boolean;
   lobbyMusicVolume: number;
 
+  /** The call's end-to-end encryption (docs/E2EE.md); null when not in a call. */
+  e2ee: E2EEStatus | null;
+  /** People in the call whose device key this client hasn't seen for them before. */
+  e2eeNewKeys: NewDeviceKey[];
+  /** Participants (LiveKit identities) whose frames this client can't decrypt right now. */
+  e2eeUnreadable: Set<string>;
+
   joinVoiceChannel: (channelId: string) => Promise<void>;
   leaveVoiceChannel: () => void;
   toggleMute: () => void;
@@ -136,6 +145,9 @@ export interface VoiceState {
   setFloatingCorner: (corner: FloatingCorner) => void;
   dismissFloating: () => void;
   setFloatingSize: (size: { width: number; height: number }) => void;
+
+  /** Clears the new-key notices once they have been seen. */
+  dismissE2EENewKeys: () => void;
 
   setLobbyMusicVolume: (volume: number) => void;
   stopLobbyMusicAction: () => void;

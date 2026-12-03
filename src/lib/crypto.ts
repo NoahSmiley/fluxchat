@@ -1,8 +1,7 @@
-// End-to-end encryption on Web Crypto. Identity keys are ECDH P-256. A DM's key, and
-// the key that wraps a server's group key, come from the ECDH secret of two identities
-// via HKDF-SHA256. Messages and wrapped keys are AES-256-GCM with the 12-byte IV
-// prepended, base64-encoded. Every parameter here is part of the stored and wire
-// format: changing one makes existing messages and shared keys unreadable.
+// DM end-to-end encryption on Web Crypto. Identity keys are ECDH P-256. A DM's key comes
+// from the ECDH secret of the two identities via HKDF-SHA256. Messages are AES-256-GCM
+// with the 12-byte IV prepended, base64-encoded. Every parameter here is part of the stored
+// and wire format: changing one makes existing messages unreadable.
 
 const ECDH = { name: "ECDH", namedCurve: "P-256" };
 const AES_256_GCM = { name: "AES-GCM", length: 256 };
@@ -93,19 +92,6 @@ export function deriveDMKey(myPrivate: CryptoKey, theirPublic: CryptoKey, dmChan
   });
 }
 
-function deriveWrappingKey(myPrivate: CryptoKey, theirPublic: CryptoKey): Promise<CryptoKey> {
-  return deriveAesKey(myPrivate, theirPublic, {
-    salt: "flux-server-key-wrap",
-    info: "flux-wrap",
-    extractable: false,
-    usages: ["wrapKey", "unwrapKey"],
-  });
-}
-
-export function generateGroupKey(): Promise<CryptoKey> {
-  return crypto.subtle.generateKey(AES_256_GCM, true, ["encrypt", "decrypt"]);
-}
-
 function bufToBase64(buf: Uint8Array): string {
   let binary = "";
   for (let i = 0; i < buf.length; i++) binary += String.fromCharCode(buf[i]);
@@ -130,19 +116,6 @@ function seal(iv: Uint8Array, ciphertext: ArrayBuffer): string {
 function unseal(sealed: string) {
   const data = base64ToBuf(sealed);
   return { iv: data.slice(0, IV_BYTES), ciphertext: data.slice(IV_BYTES) };
-}
-
-/** Encrypts the group key for one recipient, with a key only the two of you can derive. */
-export async function wrapGroupKey(groupKey: CryptoKey, recipientPublic: CryptoKey, myPrivate: CryptoKey): Promise<string> {
-  const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
-  const wrappingKey = await deriveWrappingKey(myPrivate, recipientPublic);
-  return seal(iv, await crypto.subtle.wrapKey("raw", groupKey, wrappingKey, { name: "AES-GCM", iv }));
-}
-
-export async function unwrapGroupKey(wrapped: string, senderPublic: CryptoKey, myPrivate: CryptoKey): Promise<CryptoKey> {
-  const { iv, ciphertext } = unseal(wrapped);
-  const wrappingKey = await deriveWrappingKey(myPrivate, senderPublic);
-  return crypto.subtle.unwrapKey("raw", ciphertext, wrappingKey, { name: "AES-GCM", iv }, AES_256_GCM, true, ["encrypt", "decrypt"]);
 }
 
 export async function encrypt(plaintext: string, key: CryptoKey): Promise<string> {
