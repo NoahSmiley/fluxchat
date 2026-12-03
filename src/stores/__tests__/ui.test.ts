@@ -3,10 +3,10 @@ import { useUIStore } from "@/stores/ui.js";
 
 describe("useUIStore", () => {
   beforeEach(() => {
+    localStorage.clear();
     useUIStore.setState({
       settingsOpen: false,
       sidebarPosition: "left",
-      appBorderStyle: "none",
     });
   });
 
@@ -14,7 +14,6 @@ describe("useUIStore", () => {
     const state = useUIStore.getState();
     expect(state.settingsOpen).toBe(false);
     expect(state.sidebarPosition).toBe("left");
-    expect(state.appBorderStyle).toBe("none");
   });
 
   it("openSettings sets settingsOpen to true", () => {
@@ -39,12 +38,23 @@ describe("useUIStore", () => {
     expect(useUIStore.getState().sidebarPosition).toBe("bottom");
   });
 
-  it("setAppBorderStyle changes style", () => {
-    useUIStore.getState().setAppBorderStyle("chroma");
-    expect(useUIStore.getState().appBorderStyle).toBe("chroma");
+  it("loads settings saved before the app border was removed, dropping only that key", async () => {
+    localStorage.setItem("flux-ui", JSON.stringify({
+      version: 0,
+      state: { sidebarPosition: "right", appBorderStyle: "neon", highlightOwnMessages: false },
+    }));
 
-    useUIStore.getState().setAppBorderStyle("neon");
-    expect(useUIStore.getState().appBorderStyle).toBe("neon");
+    await useUIStore.persist.rehydrate();
+
+    const state = useUIStore.getState() as unknown as Record<string, unknown>;
+    expect(state.sidebarPosition).toBe("right");
+    expect(state.highlightOwnMessages).toBe(false);
+    expect(state).not.toHaveProperty("appBorderStyle");
   });
 
+  it("survives a saved state that is not an object", async () => {
+    localStorage.setItem("flux-ui", JSON.stringify({ version: 0, state: null }));
+    await useUIStore.persist.rehydrate();
+    expect(useUIStore.getState().sidebarPosition).toBe("left");
+  });
 });

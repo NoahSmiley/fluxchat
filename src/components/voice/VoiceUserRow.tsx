@@ -8,7 +8,8 @@ import { useDMStore } from "@/stores/dm/index.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { UserCard } from "@/components/sidebar/MemberList.js";
 import { Mic, MicOff, HeadphoneOff, Radio } from "lucide-react";
-import { avatarColor } from "@/lib/avatarColor.js";
+import { Avatar } from "@/components/ui/index.js";
+import { speakingLevelOf } from "./speakingLevel.js";
 
 /** Subscribes to its own speaking flag so a speaking change re-renders only this icon. */
 function SpeakingMic({ userId, isMuted, isDeafened }: { userId: string; isMuted?: boolean; isDeafened?: boolean }) {
@@ -24,15 +25,13 @@ function SpeakingMic({ userId, isMuted, isDeafened }: { userId: string; isMuted?
 
 /** A sidebar voice user; hovering opens their user card. */
 export const VoiceUserRow = memo(function VoiceUserRow({
-  userId, username, image, member, ringStyle, ringClassName,
+  userId, username, image, member,
   isMuted, isDeafened, isStreaming, onContextMenu,
 }: {
   userId: string;
   username: string;
   image?: string | null;
   member?: MemberWithUser;
-  ringStyle: React.CSSProperties;
-  ringClassName: string;
   isMuted?: boolean;
   isDeafened?: boolean;
   isStreaming?: boolean;
@@ -110,18 +109,7 @@ export const VoiceUserRow = memo(function VoiceUserRow({
           onContextMenu(e);
         } : undefined}
       >
-        <span
-          className={`voice-avatar-ring ${ringClassName}`}
-          style={ringStyle}
-        >
-          <span className="voice-user-avatar" style={{ background: image ? 'transparent' : avatarColor(username) }}>
-            {image ? (
-              <img src={image} alt={username} />
-            ) : (
-              username.charAt(0).toUpperCase()
-            )}
-          </span>
-        </span>
+        <Avatar name={username} src={image} size={20} level={speakingLevelOf(userId)} decorative />
         <span className="voice-user-name">{username}</span>
         {isStreaming && <Radio size={12} className="voice-user-streaming-icon" />}
         <SpeakingMic userId={userId} isMuted={isMuted} isDeafened={isDeafened} />

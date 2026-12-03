@@ -1,7 +1,8 @@
 import { useState, memo } from "react";
 import { MessageSquare, ChevronDown, Crown, Shield } from "lucide-react";
 import type { MemberWithUser, ActivityInfo, PresenceStatus } from "@/types/shared.js";
-import { avatarColor, ringClass, ringGradientStyle, bannerBackground } from "@/lib/avatarColor.js";
+import { avatarColor, bannerBackground } from "@/lib/avatarColor.js";
+import { Avatar } from "@/components/ui/index.js";
 import { useChatStore } from "@/stores/chat/index.js";
 
 const SELECTABLE_STATUSES: { value: PresenceStatus; label: string }[] = [
@@ -68,6 +69,8 @@ export const UserCard = memo(function UserCard({ member, activity, isOnline, sta
 }) {
   const color = avatarColor(member.username);
   const effectiveStatus = status ?? (isOnline ? "online" : "offline");
+  // Nobody sees an offline dot here, and only you see that you're invisible.
+  const dot = effectiveStatus === "offline" || (effectiveStatus === "invisible" && !isSelf) ? null : effectiveStatus;
 
   return (
     <div className="user-card" style={position} onClick={(e) => e.stopPropagation()}>
@@ -77,26 +80,7 @@ export const UserCard = memo(function UserCard({ member, activity, isOnline, sta
       />
 
       <div className="user-card-avatar-wrapper">
-        <div
-          className={`user-card-avatar-ring ${ringClass(member.ringStyle, member.ringSpin, member.role, false, member.ringPatternSeed)} ${isOnline ? "online" : ""}`}
-          style={{ "--ring-color": color, ...ringGradientStyle(member.ringPatternSeed, member.ringStyle) }}
-        >
-          <div className="user-card-avatar" style={{ background: member.image ? "transparent" : color }}>
-            {member.image ? (
-              <img
-                src={member.image}
-                alt={member.username}
-                className="user-card-avatar-img"
-                onError={(e) => { e.currentTarget.style.display = "none"; }}
-              />
-            ) : (
-              member.username.charAt(0).toUpperCase()
-            )}
-          </div>
-          {effectiveStatus !== "offline" && (effectiveStatus !== "invisible" || isSelf) && (
-            <span className={`avatar-status-indicator ${effectiveStatus}`} />
-          )}
-        </div>
+        <Avatar name={member.username} src={member.image} size={52} status={dot} decorative />
       </div>
 
       <div className="user-card-body">

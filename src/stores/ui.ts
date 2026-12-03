@@ -3,14 +3,25 @@ import { persist } from "zustand/middleware";
 import type { ActiveTheme, CustomTheme } from "@/lib/themes.js";
 
 export type SidebarPosition = "left" | "top" | "right" | "bottom";
-export type AppBorderStyle = "none" | "chroma" | "pulse" | "wave" | "ember" | "frost" | "neon" | "galaxy";
 
 const DEFAULT_THEME: ActiveTheme = { type: "preset", id: "liminal" };
+
+/**
+ * Version 1 dropped the animated app border. Settings saved before it (version 0) still carry an
+ * `appBorderStyle` key; drop it so it never reaches the state.
+ */
+const PERSIST_VERSION = 1;
+const REMOVED_KEYS = ["appBorderStyle"];
+
+function migratePersistedUI(persisted: unknown): Partial<UIState> {
+  if (!persisted || typeof persisted !== "object") return {};
+  const kept = Object.entries(persisted).filter(([key]) => !REMOVED_KEYS.includes(key));
+  return Object.fromEntries(kept) as Partial<UIState>;
+}
 
 interface UIState {
   settingsOpen: boolean;
   sidebarPosition: SidebarPosition;
-  appBorderStyle: AppBorderStyle;
   highlightOwnMessages: boolean;
   spellcheck: boolean;
   showSendButton: boolean;
@@ -21,7 +32,6 @@ interface UIState {
   openSettings: () => void;
   closeSettings: () => void;
   setSidebarPosition: (pos: SidebarPosition) => void;
-  setAppBorderStyle: (style: AppBorderStyle) => void;
   setHighlightOwnMessages: (val: boolean) => void;
   setSpellcheck: (val: boolean) => void;
   setShowSendButton: (val: boolean) => void;
@@ -37,7 +47,6 @@ export const useUIStore = create<UIState>()(
     (set) => ({
       settingsOpen: false,
       sidebarPosition: "left",
-      appBorderStyle: "none",
       highlightOwnMessages: true,
       spellcheck: true,
       showSendButton: true,
@@ -48,7 +57,6 @@ export const useUIStore = create<UIState>()(
       openSettings: () => set({ settingsOpen: true }),
       closeSettings: () => set({ settingsOpen: false }),
       setSidebarPosition: (sidebarPosition) => set({ sidebarPosition }),
-      setAppBorderStyle: (appBorderStyle) => set({ appBorderStyle }),
       setHighlightOwnMessages: (highlightOwnMessages) => set({ highlightOwnMessages }),
       setSpellcheck: (spellcheck) => set({ spellcheck }),
       setShowSendButton: (showSendButton) => set({ showSendButton }),
@@ -65,9 +73,10 @@ export const useUIStore = create<UIState>()(
     }),
     {
       name: "flux-ui",
+      version: PERSIST_VERSION,
+      migrate: migratePersistedUI,
       partialize: (s) => ({
         sidebarPosition: s.sidebarPosition,
-        appBorderStyle: s.appBorderStyle,
         highlightOwnMessages: s.highlightOwnMessages,
         spellcheck: s.spellcheck,
         showSendButton: s.showSendButton,

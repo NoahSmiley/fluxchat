@@ -1,10 +1,11 @@
 import { useState, useRef, useEffect, useMemo, type FormEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
-import type { DMMessage, MemberWithUser, SessionUser } from "@/types/shared.js";
+import type { DMMessage, SessionUser } from "@/types/shared.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useDMStore } from "@/stores/dm/index.js";
 import { useAuthStore } from "@/stores/auth.js";
-import { avatarColor, ringClass, ringGradientStyle, bannerBackground } from "@/lib/avatarColor.js";
+import { bannerBackground } from "@/lib/avatarColor.js";
+import { Avatar } from "@/components/ui/index.js";
 import { Linkified } from "./Linkified.js";
 
 /**
@@ -19,34 +20,19 @@ function undecryptedText(ciphertext: string): string {
   }
 }
 
-function DMMessageRow({ msg, isOwn, self, other, member, text }: {
+function DMMessageRow({ msg, isOwn, self, other, text }: {
   msg: DMMessage;
   isOwn: boolean;
   self: SessionUser | null;
   other: { username: string; image: string | null } | undefined;
-  member: MemberWithUser | undefined;
   text: string;
 }) {
   const name = isOwn ? (self?.username ?? "You") : (other?.username ?? msg.senderId.slice(0, 8));
   const image = isOwn ? self?.image : other?.image;
-  const ringStyle = isOwn ? self?.ringStyle : member?.ringStyle;
-  const ringPatternSeed = (isOwn ? self?.ringPatternSeed : member?.ringPatternSeed) ?? null;
-  const color = avatarColor(name);
 
   return (
     <div className={`message ${isOwn ? "own" : ""}`}>
-      <div
-        className={`message-avatar-ring ${ringClass(ringStyle, isOwn ? self?.ringSpin : member?.ringSpin, member?.role, false, ringPatternSeed)}`}
-        style={{ "--ring-color": color, ...ringGradientStyle(ringPatternSeed, ringStyle) }}
-      >
-        <div className="message-avatar">
-          {image ? (
-            <img src={image} alt={name} className="avatar-img" />
-          ) : (
-            <div className="avatar-fallback" style={{ background: color }}>{name.charAt(0).toUpperCase()}</div>
-          )}
-        </div>
-      </div>
+      <Avatar name={name} src={image} size={40} decorative className="message-avatar" />
       <div className="message-content">
         <div className="message-header">
           <span className="message-sender">{name}</span>
@@ -145,7 +131,6 @@ export function DMChatView() {
             isOwn={msg.senderId === self?.id}
             self={self}
             other={dm?.otherUser}
-            member={membersById.get(msg.senderId)}
             text={decrypted[msg.id] ?? undecryptedText(msg.ciphertext)}
           />
         ))}

@@ -248,44 +248,4 @@
 .voice-room-avatars > *:nth-child(4) { animation: voice-participant-fade-in 0.25s cubic-bezier(0.16,1,0.3,1) 0.08s both; }
 .voice-room-avatars > *:nth-child(n+5) { animation: voice-participant-fade-in 0.25s cubic-bezier(0.16,1,0.3,1) 0.1s both; }
 
-.voice-room-avatar-ring {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  padding: 2px;
-  flex-shrink: 0;
-}
-.voice-room-avatar {
-  position: relative;
-  z-index: 1;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 11px;
-  font-weight: 600;
-  color: #fff;
-  overflow: hidden;
-  flex-shrink: 0;
-}
-.voice-room-avatar img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-/* Suppress spinning ring animations on collapsed avatars — keep static gradient only */
-.voice-room-avatar-ring.ring-spin-active::before,
-.voice-room-avatar-ring.chroma::before {
-  animation: none !important;
-}
-.voice-room-avatar-ring.ring-spin-active {
-  animation: none !important;
-}
 

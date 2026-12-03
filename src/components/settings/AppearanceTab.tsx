@@ -1,24 +1,15 @@
 import { useShallow } from "zustand/react/shallow";
-import { useUIStore, type SidebarPosition, type AppBorderStyle } from "@/stores/ui.js";
+import { PanelBottom, PanelLeft, PanelRight, PanelTop } from "lucide-react";
+import { useUIStore, type SidebarPosition } from "@/stores/ui.js";
 import { PRESET_THEMES, LIMINAL_THEME, THEME_COLOR_LABELS, THEME_KEYS, type ActiveTheme, type ThemeColors } from "@/lib/themes.js";
+import { SegmentedControl, type SegmentOption } from "@/components/ui/index.js";
 import { SettingsCard, SettingsRow, ToggleSwitch } from "./SettingsCard.js";
 
-const SIDEBAR_POSITIONS: { value: SidebarPosition; label: string }[] = [
-  { value: "left", label: "Left" },
-  { value: "top", label: "Top" },
-  { value: "right", label: "Right" },
-  { value: "bottom", label: "Bottom" },
-];
-
-const APP_BORDER_STYLES: { value: AppBorderStyle; label: string }[] = [
-  { value: "none", label: "None" },
-  { value: "chroma", label: "Chroma" },
-  { value: "pulse", label: "Pulse" },
-  { value: "wave", label: "Wave" },
-  { value: "ember", label: "Ember" },
-  { value: "frost", label: "Frost" },
-  { value: "neon", label: "Neon" },
-  { value: "galaxy", label: "Galaxy" },
+const SIDEBAR_POSITIONS: SegmentOption<SidebarPosition>[] = [
+  { value: "left", label: "Left", icon: <PanelLeft /> },
+  { value: "top", label: "Top", icon: <PanelTop /> },
+  { value: "right", label: "Right", icon: <PanelRight /> },
+  { value: "bottom", label: "Bottom", icon: <PanelBottom /> },
 ];
 
 const RADIUS_KEYS: (keyof ThemeColors)[] = ["--radius", "--radius-lg"];
@@ -26,11 +17,11 @@ const COLOR_KEYS = THEME_KEYS.filter((k) => !RADIUS_KEYS.includes(k));
 
 function ThemeOption({ name, colors, active, onClick }: { name: string; colors: ThemeColors; active: boolean; onClick: () => void }) {
   return (
-    <button className={`ring-style-option ${active ? "active" : ""}`} onClick={onClick}>
+    <button className={`choice-tile ${active ? "active" : ""}`} onClick={onClick}>
       <div className="theme-swatch" style={{ background: colors["--bg-primary"] }}>
         <div className="theme-swatch-accent" style={{ background: colors["--accent"] }} />
       </div>
-      <span className="ring-style-label">{name}</span>
+      <span className="choice-tile-label">{name}</span>
     </button>
   );
 }
@@ -49,16 +40,16 @@ function ThemePicker() {
 
   return (
     <SettingsCard title="Theme" description="Choose a visual theme or create your own.">
-      <div className="ring-style-picker">
+      <div className="choice-tiles">
         {PRESET_THEMES.map((t) => (
           <ThemeOption key={t.id} name={t.name} colors={t.colors} active={isActive(t)} onClick={() => setActiveTheme({ type: "preset", id: t.id })} />
         ))}
         {customThemes.map((t) => (
           <ThemeOption key={t.id} name={t.name} colors={t.colors} active={isActive(t)} onClick={() => setActiveTheme({ type: "custom", id: t.id })} />
         ))}
-        <button className="ring-style-option" onClick={createTheme}>
+        <button className="choice-tile" onClick={createTheme}>
           <div className="theme-swatch theme-swatch-add">+</div>
-          <span className="ring-style-label">Create</span>
+          <span className="choice-tile-label">Create</span>
         </button>
       </div>
       {activeTheme.type === "custom" && <CustomThemeEditor themeId={activeTheme.id} />}
@@ -116,9 +107,8 @@ function CustomThemeEditor({ themeId }: { themeId: string }) {
 }
 
 export function AppearanceTab() {
-  const { sidebarPosition, setSidebarPosition, appBorderStyle, setAppBorderStyle, highlightOwnMessages, setHighlightOwnMessages } = useUIStore(useShallow((s) => ({
+  const { sidebarPosition, setSidebarPosition, highlightOwnMessages, setHighlightOwnMessages } = useUIStore(useShallow((s) => ({
     sidebarPosition: s.sidebarPosition, setSidebarPosition: s.setSidebarPosition,
-    appBorderStyle: s.appBorderStyle, setAppBorderStyle: s.setAppBorderStyle,
     highlightOwnMessages: s.highlightOwnMessages, setHighlightOwnMessages: s.setHighlightOwnMessages,
   })));
 
@@ -127,41 +117,18 @@ export function AppearanceTab() {
       <ThemePicker />
 
       <SettingsCard title="Sidebar Position" description="Move the avatar sidebar to any edge of the window.">
-        <div className="ring-style-picker">
-          {SIDEBAR_POSITIONS.map((sp) => (
-            <button
-              key={sp.value}
-              className={`ring-style-option ${sidebarPosition === sp.value ? "active" : ""}`}
-              onClick={() => setSidebarPosition(sp.value)}
-            >
-              <div className={`sidebar-pos-swatch sidebar-pos-${sp.value}`}>
-                <div className="sidebar-pos-bar" />
-              </div>
-              <span className="ring-style-label">{sp.label}</span>
-            </button>
-          ))}
-        </div>
+        <SegmentedControl
+          aria-label="Sidebar position"
+          value={sidebarPosition}
+          onChange={setSidebarPosition}
+          options={SIDEBAR_POSITIONS}
+        />
       </SettingsCard>
 
       <SettingsCard title="Messages">
         <SettingsRow label="Highlight your messages" description="Show a subtle background on messages you sent.">
           <ToggleSwitch checked={highlightOwnMessages} onChange={setHighlightOwnMessages} />
         </SettingsRow>
-      </SettingsCard>
-
-      <SettingsCard title="App Border" description="Add an animated ring border around the app window.">
-        <div className="ring-style-picker">
-          {APP_BORDER_STYLES.map((bs) => (
-            <button
-              key={bs.value}
-              className={`ring-style-option ${appBorderStyle === bs.value ? "active" : ""}`}
-              onClick={() => setAppBorderStyle(bs.value)}
-            >
-              <div className={`app-border-swatch ${bs.value !== "none" ? `app-border-swatch-${bs.value}` : ""}`} />
-              <span className="ring-style-label">{bs.label}</span>
-            </button>
-          ))}
-        </div>
       </SettingsCard>
     </>
   );

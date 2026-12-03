@@ -1,5 +1,4 @@
-import type { CSSProperties } from "react";
-import { seedToPattern, RING_GRADIENTS, type DopplerType } from "./dopplerPattern.js";
+import { seedToPattern, RING_GRADIENTS } from "./dopplerPattern.js";
 
 const AVATAR_COLORS = [
   "#e06c75",
@@ -22,46 +21,6 @@ export function avatarColor(name: string | null | undefined): string {
     hash = name.charCodeAt(i) + ((hash << 5) - hash);
   }
   return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
-}
-
-const dopplerType = (style: string | null | undefined): DopplerType =>
-  style === "gamma_doppler" ? "gamma_doppler" : "doppler";
-
-/**
- * Class names for an avatar ring. With the "default" style the ring follows the
- * member: chroma for the server owner, "active" while they have an activity.
- */
-export function ringClass(
-  ringStyle: string | undefined,
-  ringSpin: boolean | undefined,
-  role?: string,
-  hasActivity?: boolean,
-  ringPatternSeed?: number | null,
-): string {
-  const style = ringStyle ?? "default";
-  const classes: string[] = [];
-
-  if (ringPatternSeed != null) {
-    classes.push("ring-style-doppler");
-    if (seedToPattern(ringPatternSeed, dopplerType(style)).isRare) classes.push("ring-rare-glow");
-  } else if (style === "default") {
-    if (role === "owner") classes.push("chroma");
-    else if (hasActivity) classes.push("active");
-  } else {
-    classes.push(`ring-style-${style}`);
-  }
-  if (ringSpin) classes.push("ring-spin-active");
-
-  return classes.join(" ");
-}
-
-/** The CSS variables for a Doppler ring's gradient, and its glow when the pattern is rare. */
-export function ringGradientStyle(ringPatternSeed: number | null | undefined, ringStyle?: string): CSSProperties | undefined {
-  if (ringPatternSeed == null) return undefined;
-  const pattern = seedToPattern(ringPatternSeed, dopplerType(ringStyle));
-  return pattern.glowColor
-    ? { "--ring-doppler-bg": pattern.background, "--ring-glow": pattern.glowColor }
-    : { "--ring-doppler-bg": pattern.background };
 }
 
 const BANNER_GRADIENTS: Record<string, string> = {

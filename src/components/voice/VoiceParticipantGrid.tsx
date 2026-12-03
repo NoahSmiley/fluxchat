@@ -3,32 +3,24 @@ import { Volume1, VolumeX, MicOff, HeadphoneOff, Radio } from "lucide-react";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useSpotifyStore } from "@/stores/spotify/index.js";
 import { useNowPlaying } from "@/components/music/useNowPlaying.js";
-import { avatarColor, ringClass, ringGradientStyle, bannerBackground } from "@/lib/avatarColor.js";
+import { bannerBackground } from "@/lib/avatarColor.js";
+import { Avatar } from "@/components/ui/index.js";
+import { speakingLevelOf } from "./speakingLevel.js";
 import type { MemberWithUser } from "@/types/shared.js";
 import type { VoiceUser } from "@/stores/voice/types.js";
 import { ParticipantTile } from "./ParticipantTile.js";
 import { LobbyMusicBar } from "./LobbyMusicBar.js";
 
-/** Subscribes to its own speaking flag so only this avatar re-renders when it changes. */
+/** The participant's avatar; its ring follows their speaking level without re-rendering. */
 function SpeakingAvatar({ userId, username, member, isStreaming }: {
   userId: string;
   username: string;
   member: MemberWithUser | undefined;
   isStreaming: boolean;
 }) {
-  const speaking = useVoiceStore((s) => s.speakingUserIds.has(userId));
-  const ring = ringClass(member?.ringStyle, member?.ringSpin, member?.role, false, member?.ringPatternSeed);
-
   return (
     <div className="voice-avatar-wrapper large">
-      <div
-        className={`voice-participant-ring ${ring}`}
-        style={{ "--ring-color": avatarColor(username), ...ringGradientStyle(member?.ringPatternSeed, member?.ringStyle) } as React.CSSProperties}
-      >
-        <div className={`voice-participant-avatar ${speaking ? "speaking" : ""} large`}>
-          {member?.image ? <img src={member.image} alt={username} className="avatar-img" /> : username.charAt(0).toUpperCase()}
-        </div>
-      </div>
+      <Avatar name={username} src={member?.image} size={72} level={speakingLevelOf(userId)} decorative />
       {isStreaming && (
         <div className="voice-avatar-streaming-badge" title="Streaming">
           <Radio size={10} />

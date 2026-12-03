@@ -73,37 +73,6 @@
   padding: 2px 0;
 }
 
-/* Rare glow on sidebar avatars — uses pseudo to avoid overflow clipping */
-.sidebar-member-avatar.has-rare-glow {
-  position: relative;
-}
-
-.sidebar-member-avatar.has-rare-glow::before {
-  content: '';
-  position: absolute;
-  inset: -4px;
-  border-radius: 50%;
-  background: radial-gradient(circle, var(--ring-glow, transparent) 30%, transparent 70%);
-  animation: sidebar-glow-pulse 3s ease-in-out infinite;
-  pointer-events: none;
-  z-index: 0;
-}
-
-.sidebar-member-avatar.has-rare-glow .member-avatar-ring {
-  position: relative;
-  z-index: 1;
-}
-
-@keyframes sidebar-glow-pulse {
-  0%, 100% { opacity: 0.35; }
-  50% { opacity: 0.65; }
-}
-
-.sidebar-member-avatar .member-avatar-ring {
-  width: 36px;
-  height: 36px;
-}
-
 .sidebar-member-avatar:hover {
   transform: scale(1.1);
 }
@@ -161,10 +130,6 @@
   min-height: unset;
   align-items: center;
 }
-.app-layout.sidebar-top .sidebar-member-avatar .member-avatar-ring {
-  width: 36px;
-  height: 36px;
-}
 .app-layout.sidebar-top .server-sidebar-logo {
   padding: 0;
 }
@@ -196,10 +161,6 @@
   width: auto;
   min-height: unset;
   align-items: center;
-}
-.app-layout.sidebar-bottom .sidebar-member-avatar .member-avatar-ring {
-  width: 36px;
-  height: 36px;
 }
 .app-layout.sidebar-bottom .server-sidebar-logo {
   padding: 0;

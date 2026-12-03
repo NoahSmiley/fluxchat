@@ -1,22 +1,10 @@
 import { useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import type { ProfileUpdate, RingStyle } from "@/types/shared.js";
+import type { ProfileUpdate } from "@/types/shared.js";
 import { useAuthStore } from "@/stores/auth.js";
-import { avatarColor } from "@/lib/avatarColor.js";
+import { Avatar } from "@/components/ui/index.js";
 import { ImageCropModal, AVATAR_CROP, BANNER_CROP } from "@/components/modals/ImageCropModal.js";
-import { SettingsCard, SettingsRow, ToggleSwitch } from "./SettingsCard.js";
-
-const RING_STYLES: { value: RingStyle; label: string }[] = [
-  { value: "default", label: "Default" },
-  { value: "chroma", label: "Chroma" },
-  { value: "pulse", label: "Pulse" },
-  { value: "wave", label: "Wave" },
-  { value: "ember", label: "Ember" },
-  { value: "frost", label: "Frost" },
-  { value: "neon", label: "Neon" },
-  { value: "galaxy", label: "Galaxy" },
-  { value: "none", label: "None" },
-];
+import { SettingsCard, SettingsRow } from "./SettingsCard.js";
 
 function readAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -49,13 +37,9 @@ export function ProfileTab() {
   const { user, updateProfile, logout } = useAuthStore(useShallow((s) => ({
     user: s.user, updateProfile: s.updateProfile, logout: s.logout,
   })));
-  const color = avatarColor(user?.username);
-  const initial = user?.username.charAt(0).toUpperCase();
-
   const [usernameDraft, setUsernameDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
-  const [savingRing, setSavingRing] = useState(false);
   const [savingBanner, setSavingBanner] = useState(false);
   const [avatarToCrop, setAvatarToCrop] = useState<string | null>(null);
   const [bannerToCrop, setBannerToCrop] = useState<string | null>(null);
@@ -92,13 +76,7 @@ export function ProfileTab() {
     <>
       <SettingsCard title="Avatar">
         <div className="profile-avatar-section">
-          <div className="profile-avatar-large" style={user?.image ? undefined : { background: color, borderColor: color }}>
-            {user?.image ? (
-              <img src={user.image} alt={user.username} className="profile-avatar-img" />
-            ) : (
-              <div className="profile-avatar-fallback">{initial}</div>
-            )}
-          </div>
+          <Avatar name={user?.username ?? ""} src={user?.image} size={72} />
           <div className="profile-avatar-actions">
             <button className="btn-small btn-primary" onClick={avatarPicker.open} disabled={savingProfile}>
               Upload Photo
@@ -154,38 +132,6 @@ export function ProfileTab() {
 
       <SettingsCard title="Email">
         <SettingsRow label={user?.email} />
-      </SettingsCard>
-
-      <SettingsCard title="Avatar Ring" description="Choose how your avatar ring appears to everyone.">
-        <div className="ring-preview-container">
-          <div
-            className={`ring-preview-avatar-ring ring-style-${user?.ringStyle ?? "default"} ${user?.ringSpin ? "ring-spin-active" : ""}`}
-            style={{ "--ring-color": color }}
-          >
-            <div className="ring-preview-avatar" style={{ background: user?.image ? "var(--bg-primary)" : color }}>
-              {user?.image ? <img src={user.image} alt={user.username} className="ring-preview-img" /> : initial}
-            </div>
-          </div>
-        </div>
-        <div className="ring-style-picker">
-          {RING_STYLES.map((rs) => (
-            <button
-              key={rs.value}
-              className={`ring-style-option ${(user?.ringStyle ?? "default") === rs.value ? "active" : ""}`}
-              disabled={savingRing}
-              onClick={() => save({ ringStyle: rs.value }, setSavingRing, "Failed to update ring")}
-            >
-              <div className={`ring-style-swatch ring-style-${rs.value}`} style={{ "--ring-color": color }} />
-              <span className="ring-style-label">{rs.label}</span>
-            </button>
-          ))}
-        </div>
-      </SettingsCard>
-
-      <SettingsCard title="Animation">
-        <SettingsRow label="Spin" description="Continuously rotate your avatar ring">
-          <ToggleSwitch checked={user?.ringSpin ?? false} onChange={(v) => save({ ringSpin: v }, setSavingRing, "Failed to update ring")} />
-        </SettingsRow>
       </SettingsCard>
 
       {error && <div className="profile-error">{error}</div>}

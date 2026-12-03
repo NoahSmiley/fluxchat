@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect, type CSSProperties } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { Settings } from "lucide-react";
 import type { MemberWithUser } from "@/types/shared.js";
-import { avatarColor, ringClass, ringGradientStyle } from "@/lib/avatarColor.js";
+import { Avatar } from "@/components/ui/index.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useDMStore } from "@/stores/dm/index.js";
@@ -100,20 +100,18 @@ export function ServerSidebar() {
             const isSelf = m.userId === selfId;
             const isOnline = isSelf || onlineUsers.has(m.userId);
             const status = userStatuses[m.userId] ?? "offline";
-            const rc = ringClass(m.ringStyle, m.ringSpin, m.role, !!userActivities[m.userId], m.ringPatternSeed);
-            const color = avatarColor(m.username);
+            // Offline members are dimmed instead; only you see that you're invisible.
+            const dot = status === "offline" || (status === "invisible" && !isSelf) ? null : status;
             const avatarClass = [
               "sidebar-member-avatar",
               isSelf && "sticky-self",
               !isOnline && "offline",
               card?.userId === m.userId && "selected",
-              rc.includes("ring-rare-glow") && "has-rare-glow",
             ].filter(Boolean).join(" ");
             return (
               <div
                 key={m.userId}
                 className={avatarClass}
-                style={ringGradientStyle(m.ringPatternSeed, m.ringStyle)}
                 onMouseEnter={(e) => setTooltip({ username: m.username, style: tooltipPosition(e.currentTarget.getBoundingClientRect(), rail) })}
                 onMouseLeave={() => setTooltip(null)}
                 onClick={(e) => {
@@ -123,16 +121,7 @@ export function ServerSidebar() {
                 }}
                 onContextMenu={(e) => toggleCard(e, m.userId)}
               >
-                <div className={`member-avatar-ring ${rc}`} style={{ "--ring-color": color, ...ringGradientStyle(m.ringPatternSeed, m.ringStyle) }}>
-                  <div className="member-avatar" style={{ background: m.image ? "transparent" : color }}>
-                    {m.image ? (
-                      <img src={m.image} alt={m.username} className="avatar-img-sm" onError={(e) => { e.currentTarget.style.display = "none"; }} />
-                    ) : (
-                      m.username.charAt(0).toUpperCase()
-                    )}
-                  </div>
-                </div>
-                {status !== "offline" && (status !== "invisible" || isSelf) && <span className={`avatar-status-indicator ${status}`} />}
+                <Avatar name={m.username} src={m.image} size={36} status={dot} decorative />
               </div>
             );
           })}

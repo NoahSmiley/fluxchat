@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { avatarColor, bannerBackground, ringClass } from "@/lib/avatarColor.js";
+import { avatarColor, bannerBackground } from "@/lib/avatarColor.js";
 
 const PALETTE = [
   "#e06c75", "#e5c07b", "#98c379", "#56b6c2", "#61afef",
@@ -16,19 +16,6 @@ describe("avatarColor", () => {
   it("returns the first color for a missing name", () => {
     expect(avatarColor(null)).toBe(PALETTE[0]);
     expect(avatarColor(undefined)).toBe(PALETTE[0]);
-  });
-});
-
-describe("ringClass", () => {
-  it("follows the member with the default style", () => {
-    expect(ringClass(undefined, false, "owner")).toBe("chroma");
-    expect(ringClass("default", false, "member", true)).toBe("active");
-    expect(ringClass("default", true, "member", false)).toBe("ring-spin-active");
-  });
-
-  it("uses the chosen style, or the Doppler classes when a pattern seed is set", () => {
-    expect(ringClass("sakura", false, "owner")).toBe("ring-style-sakura");
-    expect(ringClass("doppler", false, "owner", false, 5)).toMatch(/^ring-style-doppler( ring-rare-glow)?$/);
   });
 });
 

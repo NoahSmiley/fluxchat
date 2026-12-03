@@ -1,8 +1,8 @@
-import { lazy, Suspense, useState, type RefObject } from "react";
+import { lazy, Suspense, type RefObject } from "react";
 import { Pencil, Trash2 } from "lucide-react";
 import type { CustomEmoji, MemberWithUser, Message } from "@/types/shared.js";
 import type { ReactionGroup } from "@/stores/chat/types.js";
-import { avatarColor, ringClass, ringGradientStyle } from "@/lib/avatarColor.js";
+import { Avatar } from "@/components/ui/index.js";
 import { renderEmoji } from "@/lib/emoji.js";
 import { relativeTime } from "@/lib/relativeTime.js";
 import { API_BASE } from "@/lib/serverUrl.js";
@@ -45,25 +45,6 @@ interface MessageItemProps {
   onToggleReaction: (emoji: string, hasReacted: boolean) => void;
   onReactionHover: (e: React.MouseEvent, group: ReactionGroup) => void;
   onReactionLeave: () => void;
-}
-
-function Avatar({ name, sender }: { name: string; sender: MemberWithUser | undefined }) {
-  const [imageFailed, setImageFailed] = useState(false);
-  const color = avatarColor(name);
-  return (
-    <div
-      className={`message-avatar-ring ${ringClass(sender?.ringStyle, sender?.ringSpin, sender?.role ?? "member", false, sender?.ringPatternSeed)}`}
-      style={{ "--ring-color": color, ...ringGradientStyle(sender?.ringPatternSeed, sender?.ringStyle) }}
-    >
-      <div className="message-avatar">
-        {sender?.image && !imageFailed ? (
-          <img src={sender.image} alt={name} className="avatar-img" onError={() => setImageFailed(true)} />
-        ) : (
-          <div className="avatar-fallback" style={{ background: color }}>{name.charAt(0).toUpperCase()}</div>
-        )}
-      </div>
-    </div>
-  );
 }
 
 function EditForm({ editDivRef, onSubmit, onCancel }: {
@@ -109,7 +90,7 @@ export function MessageItem({
 
   return (
     <div className={`message ${isOwn ? "own" : ""} ${rendered.mentionsMe ? "mentioned" : ""}`} onContextMenu={onContextMenu}>
-      <Avatar name={senderName} sender={sender} />
+      <Avatar name={senderName} src={sender?.image} size={40} decorative className="message-avatar" />
       <div className="message-content">
         <div className="message-header">
           <span className="message-sender">{senderName}</span>

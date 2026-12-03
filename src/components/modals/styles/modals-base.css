@@ -14,9 +14,6 @@
 
 /* ── Profile Modal ── */
 .profile-avatar-section { display: flex; align-items: center; gap: 16px; }
-.profile-avatar-large { width: 72px; height: 72px; border-radius: 50%; background: var(--bg-primary); flex-shrink: 0; overflow: hidden; border: none; transform: translateZ(0); }
-.profile-avatar-img { width: 100%; height: 100%; object-fit: cover; }
-.profile-avatar-fallback { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 28px; font-weight: 600; color: #fff; }
 .profile-avatar-actions { display: flex; flex-direction: column; gap: 6px; }
 
 .profile-field-edit { display: flex; align-items: center; gap: 6px; }

@@ -5,7 +5,8 @@ import type { VoiceUser } from "@/stores/voice/types.js";
 import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
 import { playLockSound, playUnlockSound } from "@/lib/sounds.js";
-import { avatarColor, ringClass, ringGradientStyle } from "@/lib/avatarColor.js";
+import { Avatar } from "@/components/ui/index.js";
+import { speakingLevelOf } from "@/components/voice/speakingLevel.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { AnimatedList } from "@/components/AnimatedList.js";
 import { VoiceUserRow } from "@/components/voice/VoiceUserRow.js";
@@ -41,16 +42,7 @@ export function CollapsedAvatars({ participants, members }: { participants: Voic
       {participants.map((p) => {
         const member = members.find((m) => m.userId === p.userId);
         return (
-          <span
-            key={p.userId}
-            className={`voice-room-avatar-ring ${ringClass(member?.ringStyle, member?.ringSpin, member?.role, false, member?.ringPatternSeed)}`}
-            style={ringGradientStyle(member?.ringPatternSeed, member?.ringStyle)}
-            title={p.username}
-          >
-            <span className="voice-room-avatar" style={{ background: member?.image ? "transparent" : avatarColor(p.username) }}>
-              {member?.image ? <img src={member.image} alt={p.username} /> : p.username.charAt(0).toUpperCase()}
-            </span>
-          </span>
+          <Avatar key={p.userId} name={p.username} src={member?.image} size={24} level={speakingLevelOf(p.userId)} title={p.username} />
         );
       })}
     </div>
@@ -126,8 +118,6 @@ export const AnimatedUserRows = memo(function AnimatedUserRows({
               username={p.username}
               image={member?.image}
               member={member}
-              ringStyle={{ ...ringGradientStyle(member?.ringPatternSeed, member?.ringStyle) }}
-              ringClassName={ringClass(member?.ringStyle, member?.ringSpin, member?.role, false, member?.ringPatternSeed)}
               isMuted={voiceUser?.isMuted}
               isDeafened={voiceUser?.isDeafened}
               isStreaming={screenSharerIds.has(p.userId)}
