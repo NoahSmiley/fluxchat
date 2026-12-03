@@ -64,5 +64,5 @@ input:focus { border-color: var(--accent); }
 .sidebar-resizable { position: relative; display: flex; overflow: hidden; height: 100%; }
 .sidebar-resizable > :first-child { flex: 1; min-width: 0; width: 100%; }
 
-.resize-handle { position: absolute; top: 0; right: 0; width: 4px; height: 100%; cursor: col-resize; z-index: 1100; background: transparent; transition: background 0.15s; }
+.resize-handle { position: absolute; top: 0; right: 0; width: 4px; height: 100%; cursor: col-resize; z-index: var(--z-rail); background: transparent; transition: background 0.15s; }
 .resize-handle:hover { background: var(--accent); }

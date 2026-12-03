@@ -99,7 +99,7 @@
   padding: 2px;
   opacity: 0;
   transition: opacity 0.12s;
-  z-index: 5;
+  z-index: var(--z-sticky);
 }
 
 .message:hover .message-actions {

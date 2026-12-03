@@ -1,5 +1,5 @@
 /* ── Modal ── */
-.modal-overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; z-index: 9000; }
+.modal-overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; z-index: var(--z-modal); }
 .modal-actions .btn-primary.modal-submit { width: auto; padding: 8px 24px; }
 
 .modal { background: rgba(14, 14, 14, 0.9); backdrop-filter: blur(24px); padding: 24px; border-radius: var(--radius-lg); border: 1px solid var(--border); width: 400px; max-width: 90vw; }

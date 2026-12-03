@@ -5,7 +5,6 @@
 .modal-actions .btn-danger:hover { opacity: 0.9; }
 
 /* ── Delete Confirm Modal ── */
-.delete-confirm-overlay { z-index: 9100; }
 .delete-confirm-modal { width: 440px; text-align: center; }
 .delete-confirm-icon { display: flex; align-items: center; justify-content: center; width: 56px; height: 56px; margin: 0 auto 16px; border-radius: 50%; background: rgba(240, 71, 71, 0.12); color: var(--danger); }
 .delete-confirm-modal h3 { margin-bottom: 8px; }

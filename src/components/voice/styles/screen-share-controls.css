@@ -45,7 +45,7 @@
 }
 
 /* ── Stream Tile Bottom Bar ── */
-.stream-tile-bottom-bar { position: absolute; bottom: 0; left: 0; right: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; background: linear-gradient(to top, rgba(0, 0, 0, 0.75) 0%, transparent 100%); }
+.stream-tile-bottom-bar { position: absolute; bottom: 0; left: 0; right: 0; z-index: var(--z-sticky); display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; background: linear-gradient(to top, rgba(0, 0, 0, 0.75) 0%, transparent 100%); }
 .stream-tile-bottom-bar .stream-tile-actions { opacity: 0; transition: opacity 0.15s; }
 .stream-tile:hover .stream-tile-bottom-bar .stream-tile-actions { opacity: 1; }
 

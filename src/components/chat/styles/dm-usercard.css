@@ -1,7 +1,7 @@
 /* ── User Card Popup ── */
 .user-card {
   position: absolute;
-  z-index: 200;
+  z-index: var(--z-popover);
   width: 260px;
   border-radius: 12px;
   background: var(--bg-secondary);
@@ -112,7 +112,7 @@
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 6px;
   padding: 4px;
-  z-index: 20;
+  z-index: var(--z-dropdown);
   min-width: 160px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
 }

@@ -68,7 +68,7 @@
 .sidebar-member-avatar.sticky-self {
   position: sticky;
   top: 0;
-  z-index: 2;
+  z-index: var(--z-sticky);
   background: var(--bg-primary);
   padding: 2px 0;
 }
@@ -94,7 +94,7 @@
   position: fixed;
   left: 72px;
   right: auto;
-  z-index: 1200;
+  z-index: var(--z-popover);
 }
 
 /* ── Sidebar Position Variants ── */

@@ -52,7 +52,7 @@
 /* Hover-to-inspect card overlay */
 .voice-user-card-overlay {
   position: fixed;
-  z-index: 9999;
+  z-index: var(--z-popover);
   padding: 8px;
   margin: -8px;
 }

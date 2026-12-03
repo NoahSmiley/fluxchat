@@ -65,7 +65,7 @@ img.custom-emoji { height: 1.2em; width: 1.2em; vertical-align: -0.2em; display:
   border-radius: var(--radius);
   max-height: 200px;
   overflow-y: auto;
-  z-index: 50;
+  z-index: var(--z-dropdown);
   margin-bottom: 4px;
 }
 .mention-option {
@@ -197,7 +197,7 @@ img.custom-emoji { height: 1.2em; width: 1.2em; vertical-align: -0.2em; display:
   color: var(--accent);
   border: 2px dashed var(--text-muted);
   border-radius: 8px;
-  z-index: 10;
+  z-index: var(--z-sticky);
   pointer-events: none;
 }
 

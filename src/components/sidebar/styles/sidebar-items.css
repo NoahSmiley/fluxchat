@@ -281,6 +281,6 @@
   font-weight: 600;
   color: var(--text-primary);
   pointer-events: none;
-  z-index: 9999;
+  z-index: var(--z-tooltip);
   white-space: nowrap;
 }

@@ -7,7 +7,7 @@
   overflow: hidden;
   height: 100%;
   position: relative;
-  z-index: 1001;
+  z-index: var(--z-rail);
 }
 
 .channel-add-floating-btn {

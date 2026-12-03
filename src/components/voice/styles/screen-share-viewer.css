@@ -39,9 +39,10 @@
 .streams-secondary .stream-tile .stream-tile-label { font-size: 10px; }
 
 /* ── Floating PiP Stream Player ── */
+/* Floats over the app chrome (it renders after the sidebars), under menus, popovers and dialogs. */
 .floating-stream-pip {
   position: fixed;
-  z-index: 9999;
+  z-index: var(--z-rail);
   border-radius: 10px;
   overflow: visible;
   background: #000;
@@ -111,7 +112,7 @@
   position: absolute;
   width: 16px;
   height: 16px;
-  z-index: 10;
+  z-index: var(--z-sticky);
   opacity: 0;
   transition: opacity 0.15s;
 }
@@ -143,6 +144,6 @@
 .popout-messages { flex: 1; min-height: 0; }
 .popout-screenshare { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .popout-screenshare-video { flex: 1; width: 100%; background: #000; object-fit: contain; min-height: 0; }
-.chat-header { height: 48px; display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid var(--border); flex-shrink: 0; position: relative; z-index: 1001; }
+.chat-header { height: 48px; display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid var(--border); flex-shrink: 0; position: relative; z-index: var(--z-sticky); }
 .chat-header-channel { font-size: 14px; font-weight: 600; white-space: nowrap; }
 .chat-header-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }

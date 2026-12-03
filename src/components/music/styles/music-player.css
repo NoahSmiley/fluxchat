@@ -133,7 +133,6 @@
   overflow: hidden;
   filter: blur(60px) saturate(1.6) brightness(0.25);
   opacity: 0.65;
-  z-index: -1;
   pointer-events: none;
 }
 .music-backdrop img {
@@ -154,8 +153,13 @@
     rgba(0, 0, 0, 0.4) 60%,
     rgba(0, 0, 0, 0.55) 100%
   );
-  z-index: -1;
   pointer-events: none;
+}
+
+/* The backdrop and its scrim come first in the panel; positioned content after them paints over
+   them, so neither needs a negative z-index. Zero specificity: the vibe-mode overlays stay absolute. */
+:where(.music-panel > :not(.music-backdrop, .music-visualizer)) {
+  position: relative;
 }
 
 .music-panel-empty {
@@ -251,7 +255,6 @@
   justify-content: center;
   color: rgba(255, 255, 255, 0.2);
   box-shadow: 0 0 0 3px #111, inset 0 1px 2px rgba(0, 0, 0, 0.4);
-  z-index: 4;
 }
 
 .music-empty-text {

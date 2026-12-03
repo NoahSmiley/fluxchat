@@ -5,7 +5,7 @@
   border-radius: 10px; padding: 10px 14px;
   display: flex; flex-direction: column; align-items: center; gap: 4px;
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4); pointer-events: none;
-  z-index: 9999; white-space: nowrap;
+  z-index: var(--z-tooltip); white-space: nowrap;
 }
 .emoji-msg-tooltip-img { width: 36px; height: 36px; object-fit: contain; }
 .emoji-msg-tooltip-label { font-weight: 600; font-size: 13px; color: var(--text-primary); }
@@ -17,7 +17,7 @@
   background: var(--bg-secondary); border: 1px solid var(--border);
   border-radius: 8px; padding: 8px 12px;
   display: flex; align-items: center; gap: 10px;
-  pointer-events: none; z-index: 9999; white-space: nowrap;
+  pointer-events: none; z-index: var(--z-tooltip); white-space: nowrap;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
 }
 .reaction-tooltip-emoji { display: flex; align-items: center; }
@@ -32,7 +32,7 @@
   display: flex; flex-direction: column;
   background: rgba(14, 14, 14, 0.95); backdrop-filter: blur(16px);
   border: 1px solid var(--border); border-radius: var(--radius);
-  z-index: 100; overflow: hidden;
+  z-index: var(--z-dropdown); overflow: hidden;
 }
 .emoji-picker-search { padding: 8px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
 .emoji-picker-search-input { width: 100%; padding: 6px 10px; background: var(--bg-secondary); border: 1px solid var(--border); border-radius: 6px; color: var(--text-primary); font-size: 13px; }

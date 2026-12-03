@@ -111,9 +111,9 @@
   pointer-events: none;
 }
 
+/* Positioned, and after the banner in the DOM, so they paint over it. */
 .voice-participant-tile.has-banner > *:not(.voice-tile-banner) {
   position: relative;
-  z-index: 1;
 }
 
 .voice-tile-name {
@@ -202,7 +202,6 @@
   align-items: center;
   justify-content: center;
   color: #fff;
-  z-index: 2;
 }
 
 .voice-avatar-wrapper.large .voice-avatar-streaming-badge {
