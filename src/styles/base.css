@@ -1,4 +1,4 @@
-/* ── Reset & Base ── */
+/* ── Reset ── */
 *,
 *::before,
 *::after {
@@ -11,37 +11,186 @@
 
 .hidden { display: none !important; }
 
+/* ── Tokens ──
+   docs/DESIGN.md is the spec. The first block is the theme API (the 14 variables in
+   src/lib/themes.ts, which presets and custom themes set on <html>); everything after it derives
+   from those, so a custom theme re-skins the whole app. Component CSS uses these tokens only. */
 :root {
-  --bg-primary: #050507;
-  --bg-secondary: #0a0a0d;
-  --bg-tertiary: #0c0c10;
-  --bg-hover: #141418;
-  --bg-input: #0e0e12;
-  --text-primary: #e4e4e7;
-  --text-secondary: #71717a;
-  --text-muted: #52525b;
+  /* Theme API: Liminal values */
+  --bg-primary: #0f1012;
+  --bg-secondary: #141518;
+  --bg-tertiary: #1a1b1f;
+  --bg-hover: #212227;
+  --bg-input: #17181c;
+  --border: #26282d;
+  --text-primary: #ededef;
+  --text-secondary: #a3a6ad;
+  --text-muted: #6e717a;
   --accent: #22d3ee;
-  --accent-hover: #06b6d4;
-  --danger: #ff4444;
-  --border: #1a1a1f;
-  --radius: 12px;
-  --radius-lg: 18px;
-  --titlebar-height: 24px;
+  --accent-hover: #67e8f9;
+  --danger: #f2555a;
+  --radius: 10px;
+  --radius-lg: 14px;
 
-  --bg-modifier-hover: rgba(255, 255, 255, 0.04);
-  --bg-modifier-active: rgba(255, 255, 255, 0.07);
+  /* Derived color */
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --accent-line: color-mix(in srgb, var(--accent) 45%, transparent);
+  --on-accent: #031419;
+  --danger-soft: color-mix(in srgb, var(--danger) 14%, transparent);
+  --danger-line: color-mix(in srgb, var(--danger) 45%, transparent);
+  --on-danger: #ffffff;
+  --mention: #f5b544;
+  --mention-soft: color-mix(in srgb, var(--mention) 10%, transparent);
+  --on-mention: #1d1404;
+  --status-online: #3ecf8e;
+  --status-idle: #f5b544;
+  --status-dnd: #f2555a;
+  --status-offline: var(--text-muted);
+  --speaking: var(--accent);
+  --scrim: rgba(5, 6, 8, 0.62);
+  --selection: color-mix(in srgb, var(--accent) 28%, transparent);
+
+  /* Neutral state tints for rows and controls on any surface. They mix the text color, so they
+     lighten dark themes and darken light ones. On raised surfaces (menus) use --bg-hover. */
+  --bg-modifier-hover: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  --bg-modifier-active: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  --bg-modifier-selected: var(--accent-soft);
+  --scrollbar-thumb: color-mix(in srgb, var(--text-primary) 14%, transparent);
+  --scrollbar-thumb-hover: color-mix(in srgb, var(--text-primary) 26%, transparent);
+
+  /* Type. Each step is a size token plus a matching --leading-*; weights 400/500/600 only. */
+  --font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --font-2xs: 11px;  --leading-2xs: 16px;  --tracking-2xs: 0.06em;
+  --font-xs: 12px;   --leading-xs: 16px;
+  --font-sm: 13px;   --leading-sm: 18px;
+  --font-md: 14px;   --leading-md: 20px;
+  --font-lg: 15px;   --leading-lg: 22px;
+  --font-xl: 18px;   --leading-xl: 24px;
+  --font-2xl: 22px;  --leading-2xl: 28px;  --tracking-2xl: -0.01em;
+  --font-3xl: 30px;  --leading-3xl: 36px;  --tracking-3xl: -0.02em;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+
+  /* Space: a 4px grid. --space-0-5 and --space-1-5 only inside dense controls. */
+  --space-0-5: 2px;
+  --space-1: 4px;
+  --space-1-5: 6px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  /* Radius: derived from the theme, so Minimal stays square */
+  --radius-xs: calc(var(--radius) * 0.4);  /* badges, kbd */
+  --radius-sm: calc(var(--radius) * 0.6);  /* menu items, small buttons */
+  --radius-md: calc(var(--radius) * 0.8);  /* buttons, inputs, rows */
+  --radius-pill: 999px;                    /* avatars, pills */
+
+  /* Elevation: floating layers only. No blur, no glow. */
+  --shadow-popover: 0 0 0 1px var(--border), 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-modal: 0 0 0 1px var(--border), 0 24px 64px rgba(0, 0, 0, 0.6);
+
+  /* Layers: no other z-index values */
+  --z-sticky: 10;
+  --z-rail: 20;
+  --z-dropdown: 100;
+  --z-popover: 200;
+  --z-modal: 300;
+  --z-toast: 400;
+  --z-tooltip: 500;
+
+  /* Motion. --motion is 1, or 0 under prefers-reduced-motion; multiply travel by it. */
+  --motion: 1;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);       /* arriving */
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);           /* leaving */
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);   /* moving */
+  --dur-1: 90ms;   /* hover, press */
+  --dur-2: 150ms;  /* menus, popovers, toggles */
+  --dur-3: 220ms;  /* modals, panels */
+  --dur-4: 320ms;  /* layout changes */
+  --dur-1-exit: calc(var(--dur-1) * 0.7);
+  --dur-2-exit: calc(var(--dur-2) * 0.7);
+  --dur-3-exit: calc(var(--dur-3) * 0.7);
+  --dur-4-exit: calc(var(--dur-4) * 0.7);
+  --travel-sm: calc(4px * var(--motion));   /* menus, popovers: from their anchor */
+  --travel-md: calc(6px * var(--motion));   /* new messages rise */
+  --travel-lg: calc(8px * var(--motion));   /* modal sheets drop in */
+  --sheet-scale: calc(1 - 0.02 * var(--motion));
+
+  /* Icons: lucide, stroke 1.75 (set globally below) */
+  --icon-dense: 16px;
+  --icon-toolbar: 18px;
+  --icon-call: 20px;
+
+  /* Chrome */
+  --titlebar-height: 24px;
 }
 
+/* ── Motion primitives ──
+   Shared enter/exit keyframes. An element sets --ui-x / --ui-y / --ui-scale to say where it comes
+   from, then uses `animation: ui-in var(--dur-2) var(--ease-out)` or `ui-out ... forwards`. */
+@keyframes ui-in {
+  from { opacity: 0; transform: translate3d(var(--ui-x, 0px), var(--ui-y, 0px), 0) scale(var(--ui-scale, 1)); }
+}
+@keyframes ui-out {
+  to { opacity: 0; transform: translate3d(var(--ui-x, 0px), var(--ui-y, 0px), 0) scale(var(--ui-scale, 1)); }
+}
+@keyframes ui-fade-in { from { opacity: 0; } }
+@keyframes ui-fade-out { to { opacity: 0; } }
+@keyframes ui-spin { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion: 0;
+    --dur-2: 90ms;
+    --dur-3: 90ms;
+    --dur-4: 90ms;
+  }
+  /* Older, untokenized CSS: finish its animations at once. Elements marked .ui-motion run their
+     own (token-driven) reduced motion, which keeps short fades. */
+  :not(.ui-motion),
+  ::before,
+  ::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ── Document ── */
 html, body, #root {
   height: 100%;
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: var(--font-sans);
+  font-size: var(--font-md);
+  line-height: calc(20 / 14);
+  font-weight: var(--weight-regular);
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
   background: var(--bg-primary);
   color: var(--text-primary);
   overflow: hidden;
   -webkit-app-region: no-drag;
+}
+
+/* Form controls take the document's type instead of the platform's. */
+button, input, textarea, select {
+  font-family: inherit;
+  font-feature-settings: inherit;
+  font-optical-sizing: inherit;
+  letter-spacing: inherit;
+  color: inherit;
 }
 
 input, textarea, [contenteditable] {
@@ -49,32 +198,92 @@ input, textarea, [contenteditable] {
   -webkit-user-select: text;
 }
 
-/* ── Scrollbar ── */
-::-webkit-scrollbar {
-  width: 6px;
+svg.lucide { stroke-width: 1.75; }
+
+::selection {
+  background: var(--selection);
+  color: var(--text-primary);
 }
 
-::-webkit-scrollbar-track {
+:where(a) {
+  color: var(--accent);
+  text-decoration: none;
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 1px;
+}
+:where(a):hover { text-decoration: underline; }
+
+:where(kbd) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 var(--space-1);
+  font-family: var(--font-sans);
+  font-size: var(--font-xs);
+  line-height: 1;
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+}
+
+/* Focus: a ring for keyboard focus only. Text fields show focus on their border instead. */
+:where(:focus-visible) {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+:where(:focus:not(:focus-visible)) { outline: none; }
+:where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, [contenteditable="true"]):focus-visible {
+  outline: none;
+}
+
+/* ── Type utilities ── */
+.type-2xs { font-size: var(--font-2xs); line-height: var(--leading-2xs); font-weight: var(--weight-semibold); letter-spacing: var(--tracking-2xs); text-transform: uppercase; }
+.type-xs { font-size: var(--font-xs); line-height: var(--leading-xs); }
+.type-sm { font-size: var(--font-sm); line-height: var(--leading-sm); }
+.type-md { font-size: var(--font-md); line-height: var(--leading-md); }
+.type-lg { font-size: var(--font-lg); line-height: var(--leading-lg); }
+.type-xl { font-size: var(--font-xl); line-height: var(--leading-xl); font-weight: var(--weight-semibold); }
+.type-2xl { font-size: var(--font-2xl); line-height: var(--leading-2xl); font-weight: var(--weight-semibold); letter-spacing: var(--tracking-2xl); }
+.type-3xl { font-size: var(--font-3xl); line-height: var(--leading-3xl); font-weight: var(--weight-semibold); letter-spacing: var(--tracking-3xl); }
+.tabular-nums { font-variant-numeric: tabular-nums; }
+
+/* ── Scrollbars: hairline thumbs that appear while the container is hovered ── */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
   background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: transparent;
-  border-radius: 3px;
-  transition: background 0.2s;
+  background-color: transparent;
+  background-clip: padding-box;
+  border: 2px solid transparent;
+  border-radius: var(--radius-pill);
 }
 
-*:hover > ::-webkit-scrollbar-thumb,
 *:hover::-webkit-scrollbar-thumb {
-  background: var(--border);
+  background-color: var(--scrollbar-thumb);
 }
 
-*:hover > ::-webkit-scrollbar-thumb:hover,
 *:hover::-webkit-scrollbar-thumb:hover {
-  background: var(--text-muted);
+  background-color: var(--scrollbar-thumb-hover);
 }
 
-/* ── Minimal Theme Overrides ── */
+/* ── Minimal theme ── */
+
+[data-theme="minimal"] {
+  --shadow-popover: 0 0 0 1px var(--border);
+  --shadow-modal: 0 0 0 1px var(--border);
+}
 
 /* Kill ALL animations and transitions */
 [data-theme="minimal"] *,
@@ -86,8 +295,8 @@ input, textarea, [contenteditable] {
   transition-duration: 0s !important;
 }
 
-/* Kill all shadows and glows */
-[data-theme="minimal"] * {
+/* Kill shadows, except the hairline that outlines floating layers (see the tokens above) */
+[data-theme="minimal"] *:not([data-ui-layer] *, [data-ui-layer]) {
   box-shadow: none !important;
   text-shadow: none !important;
 }
@@ -100,22 +309,12 @@ input, textarea, [contenteditable] {
   -webkit-backdrop-filter: none !important;
 }
 
-/* Kill app border decorations */
-[data-theme="minimal"] [class*="app-border-"]::before {
-  display: none !important;
-}
-
-/* Kill avatar ring animations and glow effects */
-[data-theme="minimal"] [class*="ring-style-"]::before {
-  display: none !important;
-}
-
 /* Flatten modal backgrounds — solid, no transparency */
 [data-theme="minimal"] .modal {
-  background: #050505 !important;
+  background: var(--bg-tertiary) !important;
 }
 [data-theme="minimal"] .modal-overlay {
-  background: rgba(0, 0, 0, 0.7) !important;
+  background: var(--scrim) !important;
 }
 
 /* Compact spacing — settings */
@@ -160,18 +359,7 @@ input, textarea, [contenteditable] {
   padding: 6px 10px !important;
 }
 
-/* Kill hover scale transforms */
-[data-theme="minimal"] .sidebar-member-avatar:hover {
-  transform: none !important;
-}
-
 /* Performance rendering */
 [data-theme="minimal"] body {
   text-rendering: optimizeSpeed;
-  -webkit-font-smoothing: antialiased;
-}
-
-/* Kill decorative scrollbar transitions */
-[data-theme="minimal"] ::-webkit-scrollbar-thumb {
-  background: #1a1a1a !important;
 }

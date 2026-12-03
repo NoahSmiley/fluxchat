@@ -1,25 +1,18 @@
 import { useUIStore } from "@/stores/ui.js";
 import { resolveThemeColors, THEME_KEYS, type ActiveTheme, type CustomTheme } from "@/lib/themes.js";
 
-const MODIFIER_ALPHAS = { "--bg-modifier-hover": 0.06, "--bg-modifier-active": 0.1 };
-
-function hexToRgba(hex: string, alpha: number): string {
-  const h = hex.replace("#", "");
-  const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.substring(i, i + 2), 16));
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-}
-
-function applyTheme({ activeTheme, customThemes }: { activeTheme: ActiveTheme; customThemes: CustomTheme[] }) {
+/**
+ * Sets the theme's 14 variables on <html>, or clears them to fall back to the stylesheet (Liminal).
+ * Every other token (soft and line tints, hover modifiers, radii) derives from these in
+ * src/styles/base.css, so nothing else needs setting here.
+ */
+export function applyTheme({ activeTheme, customThemes }: { activeTheme: ActiveTheme; customThemes: CustomTheme[] }) {
   const root = document.documentElement;
   root.dataset.theme = activeTheme.type === "preset" ? activeTheme.id : "custom";
 
   const colors = resolveThemeColors(activeTheme, customThemes);
   for (const key of THEME_KEYS) {
     if (colors) root.style.setProperty(key, colors[key]);
-    else root.style.removeProperty(key);
-  }
-  for (const [key, alpha] of Object.entries(MODIFIER_ALPHAS)) {
-    if (colors) root.style.setProperty(key, hexToRgba(colors["--accent"], alpha));
     else root.style.removeProperty(key);
   }
 }

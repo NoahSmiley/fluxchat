@@ -33,26 +33,26 @@ export interface CustomTheme {
 
 export type ActiveTheme = { type: "preset"; id: PresetId } | { type: "custom"; id: string };
 
-/** The default theme. Its colors are the stylesheet's :root values. */
+/** The default theme. Its colors are the stylesheet's :root values (src/styles/base.css); keep them equal. */
 export const LIMINAL_THEME: PresetTheme = {
   type: "preset",
   id: "liminal",
   name: "Liminal",
   colors: {
-    "--bg-primary": "#050507",
-    "--bg-secondary": "#0a0a0d",
-    "--bg-tertiary": "#0c0c10",
-    "--bg-hover": "#141418",
-    "--bg-input": "#0e0e12",
-    "--text-primary": "#e4e4e7",
-    "--text-secondary": "#71717a",
-    "--text-muted": "#52525b",
+    "--bg-primary": "#0f1012",
+    "--bg-secondary": "#141518",
+    "--bg-tertiary": "#1a1b1f",
+    "--bg-hover": "#212227",
+    "--bg-input": "#17181c",
+    "--text-primary": "#ededef",
+    "--text-secondary": "#a3a6ad",
+    "--text-muted": "#6e717a",
     "--accent": "#22d3ee",
-    "--accent-hover": "#06b6d4",
-    "--danger": "#ff4444",
-    "--border": "#1a1a1f",
-    "--radius": "12px",
-    "--radius-lg": "18px",
+    "--accent-hover": "#67e8f9",
+    "--danger": "#f2555a",
+    "--border": "#26282d",
+    "--radius": "10px",
+    "--radius-lg": "14px",
   },
 };
 

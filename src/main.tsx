@@ -5,6 +5,8 @@ import { App } from "./App.js";
 import { PopoutApp } from "./PopoutApp.js";
 import { isPopout } from "./lib/broadcast.js";
 import { initThemeApplicator } from "./lib/applyTheme.js";
+// Inter, bundled (never fetched): weight and optical-size axes, so display sizes get the tighter cut.
+import "@fontsource-variable/inter/opsz.css";
 // Global styles
 import "./styles/base.css";
 import "./styles/layout-main.css";
