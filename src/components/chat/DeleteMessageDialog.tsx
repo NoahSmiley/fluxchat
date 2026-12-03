@@ -26,7 +26,6 @@ export function DeleteMessageDialog({ target, onCancel, onConfirm }: {
       size="sm"
       title="Delete message"
       description="It will be removed for everyone. This can't be undone."
-      className="confirm-delete-modal"
       footer={(
         <>
           <Button variant="secondary" onClick={onCancel}>Cancel</Button>
