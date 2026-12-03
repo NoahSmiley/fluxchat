@@ -197,7 +197,8 @@ them to the channel's subscribers. Loading history, search and everything else g
 
 ## End-to-end encryption
 
-All cryptography runs in the client through Web Crypto (`src/lib/crypto.ts`, `src/stores/crypto.ts`).
+All cryptography runs in the clients. DMs use Web Crypto (`src/lib/crypto.ts`, `src/stores/crypto.ts`);
+calls use MLS (`crates/flux-e2ee`, `src/lib/e2ee/`).
 
 **Identity keys.** On first run each install generates an ECDH P-256 key pair and keeps it in
 IndexedDB; the private key never leaves the device. The public key is uploaded as base64 JWK
@@ -210,23 +211,12 @@ sends `mls_epoch = 1`; the field is a leftover name, there is no MLS, and nothin
 depends on both users' current key pairs, so a new install, cleared site data or a switch between the
 browser and the desktop app makes the DM history unreadable for both participants.
 
-**Group key for voice (not active).** The design gives each community an AES-256-GCM key, wrapped for
-each member with ECDH and HKDF (`flux-server-key-wrap` / `flux-wrap`), stored through
-`/api/servers/{id}/keys` and handed to members who ask over the gateway (`request_server_key`,
-`share_server_key`). On joining, the web client passes the key to LiveKit's `ExternalE2EEKeyProvider`
-for the screen room (and, in a browser, the voice room). Three gaps keep this from taking effect today:
-
-- No code path creates the key any more. It used to be generated when a user created a server, and
-  server creation moved to the backend's first sign-in.
-- Even with a key, the client never calls `room.setE2EEEnabled(true)`, and LiveKit publishes unencrypted
-  tracks until that call.
-- The desktop app's native voice engine does not take the key yet. The seam is `room_options()` in
-  `crates/flux-voice/src/client.rs`: set `encryption` to LiveKit's GCM frame encryption with
-  `KeyProvider::with_shared_key` and the same key bytes the web client gives `setKey` (the UTF-8 of
-  the base64 key) and iOS gives its shared-key provider, then pass the key through `voice_join`. Frame
-  encryption sits after all of flux-audio's processing, so nothing else in the audio path changes.
-
-Voice and screen share are therefore protected only by the DTLS-SRTP hop between each client and the SFU.
+**Calls.** Voice and screen share are end-to-end encrypted with an MLS group per call
+(`crates/flux-e2ee`, built to WASM for the webview) and LiveKit frame encryption with a key per sender,
+rotated whenever someone joins or leaves. The server only orders and relays the group's messages
+(`crates/server/src/e2ee.rs`); it never holds a key. The protocol, the call code and what people see
+are in `docs/E2EE.md`. A voice join without `e2ee: 1` is refused, so a client that can't encrypt
+can't join a call.
 
 ## Voice rooms and screen sharing
 
@@ -298,7 +288,8 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
 
 - Release builds point at a plain `http://` server, so session tokens, channel messages and the gateway
   cross the network unencrypted. DM contents stay protected by their end-to-end encryption.
-- Voice and screen share are not end-to-end encrypted (see above).
+- Voice and screen share are end-to-end encrypted (see above and `docs/E2EE.md`). Who is in a call,
+  and when, is not.
 - Text channel messages are stored in plaintext on the server, by design.
 - Account creation is open to anyone Athion authenticates.
 - Attachment URLs grant access to whoever holds them.

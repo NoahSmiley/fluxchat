@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { Headphones, HeadphoneOff, Mic, MicOff, PhoneOff } from "lucide-react";
+import { Headphones, HeadphoneOff, Lock, Mic, MicOff, PhoneOff } from "lucide-react";
+import type { E2EEState } from "@/lib/e2ee/call.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useKeybindsStore, type KeybindAction } from "@/stores/keybinds.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
@@ -29,9 +30,11 @@ function QualityBars({ quality }: { quality: ConnectionReading["quality"] }) {
  * The voice panel at the foot of the sidebar: the room you're in, how the connection is doing
  * (latency where it's measured), and mute, deafen and disconnect.
  */
-export function VoiceStatusPanel({ roomName, reading, muted, deafened, muteShortcut, deafenShortcut, onOpenRoom, onMute, onDeafen, onDisconnect }: {
+export function VoiceStatusPanel({ roomName, reading, encryption = null, muted, deafened, muteShortcut, deafenShortcut, onOpenRoom, onMute, onDeafen, onDisconnect }: {
   roomName: string;
   reading: ConnectionReading;
+  /** The call's end-to-end encryption; a lock shows once it's in place. */
+  encryption?: E2EEState | null;
   muted: boolean;
   deafened: boolean;
   muteShortcut?: string;
@@ -44,10 +47,13 @@ export function VoiceStatusPanel({ roomName, reading, muted, deafened, muteShort
   return (
     <section className="voice-panel" aria-label="Voice connection">
       <div className="voice-panel-info">
-        <Tooltip content={reading.detail} side="top" align="start">
-          <span className="voice-panel-status" data-quality={reading.quality} tabIndex={0}>
+        <Tooltip content={encryption === "encrypted" ? `${reading.detail}. End-to-end encrypted` : reading.detail} side="top" align="start">
+          <span className="voice-panel-status" data-quality={reading.quality} data-encryption={encryption ?? undefined} tabIndex={0}>
             <QualityBars quality={reading.quality} />
-            <span className="voice-panel-state">{reading.reconnecting ? "Reconnecting" : "Connected"}</span>
+            <span className="voice-panel-state">
+              {reading.reconnecting ? "Reconnecting" : encryption === "failed" ? "Not encrypted" : encryption === "securing" ? "Securing" : "Connected"}
+            </span>
+            {encryption === "encrypted" && <Lock className="voice-panel-lock" aria-label="End-to-end encrypted" />}
             {reading.latencyMs !== null && (
               <span className="voice-panel-latency tabular-nums">{Math.round(reading.latencyMs)} ms</span>
             )}
@@ -88,9 +94,9 @@ function useKeybindLabel(action: KeybindAction) {
 }
 
 function LiveVoicePanel() {
-  const { connectedChannelId, isMuted, isDeafened, leaveVoiceChannel, toggleMute, toggleDeafen } =
+  const { connectedChannelId, isMuted, isDeafened, encryption, leaveVoiceChannel, toggleMute, toggleDeafen } =
     useVoiceStore(useShallow((s) => ({
-      connectedChannelId: s.connectedChannelId, isMuted: s.isMuted, isDeafened: s.isDeafened,
+      connectedChannelId: s.connectedChannelId, isMuted: s.isMuted, isDeafened: s.isDeafened, encryption: s.e2ee?.state ?? null,
       leaveVoiceChannel: s.leaveVoiceChannel, toggleMute: s.toggleMute, toggleDeafen: s.toggleDeafen,
     })));
   const room = useChatStore((s) => s.channels.find((c) => c.id === connectedChannelId));
@@ -115,6 +121,7 @@ function LiveVoicePanel() {
     <VoiceStatusPanel
       roomName={known?.name ?? "Room"}
       reading={reading}
+      encryption={encryption}
       muted={isMuted}
       deafened={isDeafened}
       muteShortcut={muteShortcut}

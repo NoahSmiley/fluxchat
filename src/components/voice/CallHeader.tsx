@@ -1,5 +1,6 @@
 import { Volume2 } from "lucide-react";
 import { Badge, SegmentedControl } from "@/components/ui/index.js";
+import { CallSecurity } from "./CallSecurity.js";
 import { ConnectionReadout } from "./ConnectionReadout.js";
 
 export type CallTab = "voice" | "streams" | "music" | "sounds";
@@ -12,7 +13,7 @@ interface CallHeaderProps {
   onTab: (tab: CallTab) => void;
 }
 
-/** The room, how many are in it, the call's views, and the connection. */
+/** The room, how many are in it, the call's views, its encryption, and the connection. */
 export function CallHeader({ channelName, people, streams, tab, onTab }: CallHeaderProps) {
   return (
     <header className="call-header">
@@ -38,6 +39,7 @@ export function CallHeader({ channelName, people, streams, tab, onTab }: CallHea
         ]}
       />
       <div className="call-header-end">
+        <CallSecurity />
         <ConnectionReadout />
       </div>
     </header>

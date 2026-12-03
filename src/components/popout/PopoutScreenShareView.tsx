@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { Room, RoomEvent, Track, type RemoteTrack, type RemoteTrackPublication } from "livekit-client";
 import { Maximize, Minimize } from "lucide-react";
 import { onStateUpdate, sendCommand } from "@/lib/broadcast.js";
+import { FluxKeyProvider } from "@/lib/e2ee/livekit-keys.js";
+import { encryptedRoom, fromBase64 } from "@/stores/voice/e2ee.js";
 import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
 import { isTauri } from "@/lib/tauri.js";
@@ -119,6 +121,9 @@ export function PopoutScreenShareView() {
 
   useEffect(() => {
     let room: Room | null = null;
+    // Screen share is end-to-end encrypted; the main window passes the senders' keys along.
+    const keys = new FluxKeyProvider();
+    const workers: Worker[] = [];
     let watching: { channelId: string; sharerId: string } | null = null;
     let connecting = false;
     let hasWatched = false;
@@ -143,7 +148,7 @@ export function PopoutScreenShareView() {
       setPhase("connecting");
       try {
         const { token, url, screenToken, screenUrl } = await api.getVoiceToken(channelId, { viewer: true });
-        const next = new Room({ adaptiveStream: false });
+        const next = new Room({ adaptiveStream: false, e2ee: encryptedRoom(keys, workers) });
         room = next;
         next
           .on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
@@ -155,6 +160,7 @@ export function PopoutScreenShareView() {
             setPhase("ended");
           })
           .on(RoomEvent.Disconnected, () => setPhase("disconnected"));
+        await next.setE2EEEnabled(true);
         // Hybrid deployments carry screen share on the self-hosted room.
         await next.connect(screenUrl ?? url, screenToken ?? token);
         hasWatched = true;
@@ -169,6 +175,10 @@ export function PopoutScreenShareView() {
     }
 
     const stopListening = onStateUpdate((message) => {
+      if (message.type === "screen-keys") {
+        for (const { identity, index, key } of message.keys) void keys.setKey(identity, index, fromBase64(key));
+        return;
+      }
       if (message.type !== "voice-state") return;
       const { connectedChannelId: channelId, screenSharerParticipantId: sharerId, screenSharerUsername } = message;
 
@@ -195,6 +205,7 @@ export function PopoutScreenShareView() {
       stopListening();
       if (closeTimer) clearTimeout(closeTimer);
       disconnect();
+      for (const worker of workers) worker.terminate();
     };
   }, []);
 

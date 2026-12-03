@@ -107,6 +107,13 @@
 .voice-panel-status[data-quality="poor"] { --quality: var(--status-idle); }
 .voice-panel-status[data-quality="lost"] { --quality: var(--danger); }
 .voice-panel-status[data-quality="lost"] .voice-panel-state { color: var(--danger); }
+.voice-panel-status[data-encryption="failed"] .voice-panel-state { color: var(--danger); }
+.voice-panel-lock {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  color: var(--text-muted);
+}
 
 .voice-panel-bars {
   flex-shrink: 0;
