@@ -2,7 +2,8 @@ use std::time::Duration;
 
 use super::Connection;
 use crate::auth::AuthUser;
-use crate::models::{SOUND_URL_COLUMNS, SOUND_URL_JOINS};
+use crate::membership;
+use crate::models::{Channel, SOUND_URL_COLUMNS, SOUND_URL_JOINS};
 use crate::ws::events::ServerEvent;
 use crate::ws::gateway::LeftVoice;
 use crate::AppState;
@@ -15,7 +16,7 @@ pub(super) async fn voice_state(
     action: &str,
 ) -> sqlx::Result<()> {
     match action {
-        "join" => join(state, conn, channel_id).await,
+        "join" => join(state, conn, channel_id).await?,
         "leave" => {
             if let Some(left) = state.gateway.voice_leave(conn.id).await {
                 if state
@@ -34,7 +35,29 @@ pub(super) async fn voice_state(
     Ok(())
 }
 
-async fn join(state: &AppState, conn: &Connection, channel_id: &str) {
+/// Puts the connection in a voice channel of a server its user belongs to,
+/// if the room rules let them in.
+async fn join(state: &AppState, conn: &Connection, channel_id: &str) -> sqlx::Result<()> {
+    let channel: Option<Channel> = sqlx::query_as("SELECT * FROM channels WHERE id = ?")
+        .bind(channel_id)
+        .fetch_optional(&state.db)
+        .await?;
+    let Some(channel) = channel.filter(|c| c.channel_type == "voice") else {
+        return Ok(());
+    };
+    if membership::role(&state.db, &conn.user.id, &channel.server_id)
+        .await?
+        .is_none()
+    {
+        return Ok(());
+    }
+    if !crate::rooms::may_enter(state, &channel, &conn.user.id).await? {
+        let refused = ServerEvent::Error {
+            message: "This room is locked. Knock to get in.".to_string(),
+        };
+        state.gateway.send_to(conn.id, &refused).await;
+        return Ok(());
+    }
     state.gateway.cancel_room_cleanup(channel_id).await;
 
     let (intro_sound_url, exit_sound_url) = sound_urls(state, &conn.user.id).await;
@@ -57,6 +80,7 @@ async fn join(state: &AppState, conn: &Connection, channel_id: &str) {
         sound_url: intro_sound_url,
     };
     state.gateway.broadcast_all(&joined, None).await;
+    Ok(())
 }
 
 /// The user's join and leave sound URLs. Voice works without them, so a
@@ -98,6 +122,11 @@ pub(super) async fn announce_leave(state: &AppState, user: &AuthUser, left: Left
         .gateway
         .voice_channel_participants(&left.channel_id)
         .await;
+    if !participants.is_empty() {
+        if let Err(e) = crate::rooms::hand_over(state, &left.channel_id, &user.id).await {
+            tracing::error!("Handing over room {}: {e}", left.channel_id);
+        }
+    }
     if participants.is_empty() {
         let is_room: sqlx::Result<Option<bool>> =
             sqlx::query_scalar("SELECT is_room = 1 FROM channels WHERE id = ?")

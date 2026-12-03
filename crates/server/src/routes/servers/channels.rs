@@ -113,6 +113,10 @@ pub async fn create_channel(
         return Err(AppError::bad_request("Invalid channel type"));
     }
 
+    if body.is_room {
+        crate::rooms::check_can_open(&state, &server_id, &user.id).await?;
+    }
+
     let name = body.name.trim();
     if body.is_room {
         if name.is_empty() || name.len() > MAX_ROOM_NAME_LENGTH {
@@ -193,6 +197,14 @@ pub async fn create_channel(
             None,
         )
         .await;
+    if body.is_room {
+        // Its opener joins right away, which cancels this; a room nobody ever joins closes.
+        let delay = std::time::Duration::from_secs(state.config.room_cleanup_delay_secs);
+        state
+            .gateway
+            .schedule_room_cleanup(channel.id.clone(), delay, state.db.clone())
+            .await;
+    }
     Ok((StatusCode::CREATED, Json(channel)))
 }
 
@@ -271,6 +283,9 @@ pub async fn update_channel(
         .await;
 
     if updated.is_locked != channel.is_locked {
+        if updated.is_locked == 1 {
+            crate::rooms::pass_everyone_inside(&state, &updated.id).await;
+        }
         state
             .gateway
             .broadcast_all(

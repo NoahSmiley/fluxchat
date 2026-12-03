@@ -3,6 +3,7 @@
 //!
 //! Lock order: `channel_subs`, `dm_subs`, `clients`, `voice_participants`.
 //! Anything holding more than one of these takes them in that order.
+//! `room_passes` and `cleanup_timers` are only ever held alone.
 
 mod broadcast;
 mod voice;
@@ -35,6 +36,9 @@ pub struct ConnectedClient {
 
 struct Participant {
     username: String,
+    /// When they joined, as a gateway-wide sequence number: rooms list people
+    /// in join order and pass to whoever has been in longest.
+    joined: u64,
     drink_count: i32,
     exit_sound_url: Option<String>,
 }
@@ -50,6 +54,11 @@ pub struct GatewayState {
     voice_participants: RwLock<HashMap<String, HashMap<String, Participant>>>,
     /// Pending deletions of empty rooms, by channel id.
     cleanup_timers: RwLock<HashMap<String, JoinHandle<()>>>,
+    /// Locked room id to the users let in without being its runner or an
+    /// admin (knock accepted, invited from inside, moved by an admin). Kept
+    /// until the room closes, so a reconnect doesn't need a second knock.
+    room_passes: RwLock<HashMap<String, HashSet<String>>>,
+    next_join: AtomicU64,
 }
 
 impl Default for GatewayState {
@@ -77,7 +86,26 @@ impl GatewayState {
             dm_subs: RwLock::default(),
             voice_participants: RwLock::default(),
             cleanup_timers: RwLock::default(),
+            room_passes: RwLock::default(),
+            next_join: AtomicU64::new(1),
         }
+    }
+
+    pub async fn grant_room_pass(&self, channel_id: &str, user_id: &str) {
+        self.room_passes
+            .write()
+            .await
+            .entry(channel_id.to_string())
+            .or_default()
+            .insert(user_id.to_string());
+    }
+
+    pub async fn has_room_pass(&self, channel_id: &str, user_id: &str) -> bool {
+        self.room_passes
+            .read()
+            .await
+            .get(channel_id)
+            .is_some_and(|users| users.contains(user_id))
     }
 
     pub fn next_client_id(&self) -> ClientId {
@@ -268,6 +296,7 @@ impl GatewayState {
         };
 
         tracing::info!("Cleaning up empty temporary room {channel_id}");
+        self.room_passes.write().await.remove(channel_id);
         sqlx::query("DELETE FROM channels WHERE id = ?")
             .bind(channel_id)
             .execute(db)

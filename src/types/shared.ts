@@ -98,6 +98,7 @@ export type WSServerEvent =
   | { type: "room_created"; channel: Channel }
   | { type: "room_deleted"; channelId: string; serverId: string }
   | { type: "room_lock_toggled"; channelId: string; serverId: string; isLocked: boolean }
+  | { type: "room_creator_changed"; channelId: string; serverId: string; creatorId: string; creatorUsername: string }
   | { type: "room_knock"; channelId: string; userId: string; username: string }
   | { type: "room_knock_accepted"; channelId: string }
   | { type: "room_invite"; channelId: string; channelName: string; inviterUsername: string; serverId: string }

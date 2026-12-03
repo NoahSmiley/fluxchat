@@ -5,6 +5,7 @@ pub mod db;
 pub mod error;
 pub mod membership;
 pub mod models;
+pub mod rooms;
 pub mod routes;
 pub mod ws;
 

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::membership;
+use crate::models::Channel;
 use crate::AppState;
 
 #[derive(Deserialize)]
@@ -72,16 +73,18 @@ pub async fn get_token(
     user: AuthUser,
     Json(body): Json<VoiceTokenRequest>,
 ) -> AppResult<Json<VoiceTokenResponse>> {
-    let (server_id, channel_type) =
-        sqlx::query_as::<_, (String, String)>("SELECT server_id, type FROM channels WHERE id = ?")
-            .bind(&body.channel_id)
-            .fetch_optional(&state.db)
-            .await?
-            .ok_or_else(|| AppError::not_found("Channel not found"))?;
-    if channel_type != "voice" {
+    let channel: Channel = sqlx::query_as("SELECT * FROM channels WHERE id = ?")
+        .bind(&body.channel_id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::not_found("Channel not found"))?;
+    if channel.channel_type != "voice" {
         return Err(AppError::bad_request("Not a voice channel"));
     }
-    membership::require_member(&state.db, &user.id, &server_id).await?;
+    membership::require_member(&state.db, &user.id, &channel.server_id).await?;
+    if !crate::rooms::may_enter(&state, &channel, &user.id).await? {
+        return Err(AppError::forbidden("This room is locked. Knock to get in."));
+    }
 
     let config = &state.config;
     if config.livekit_api_key.is_empty() || config.livekit_api_secret.is_empty() {

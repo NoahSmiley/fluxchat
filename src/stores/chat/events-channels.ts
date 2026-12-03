@@ -36,6 +36,13 @@ export function handleRoomDeleted({ channelId, serverId }: WSServerEventOf<"room
   });
 }
 
+/** The room's runner left; it now belongs to whoever has been in it longest. */
+export function handleRoomCreatorChanged({ channelId, creatorId }: WSServerEventOf<"room_creator_changed">) {
+  useChatStore.setState((s) => ({
+    channels: s.channels.map((c) => (c.id === channelId ? { ...c, creatorId } : c)),
+  }));
+}
+
 export function handleRoomLockToggled({ channelId, isLocked }: WSServerEventOf<"room_lock_toggled">) {
   useChatStore.setState((s) => ({
     channels: s.channels.map((c) => (c.id === channelId ? { ...c, isLocked } : c)),

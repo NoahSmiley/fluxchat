@@ -135,6 +135,13 @@ pub enum ServerEvent {
         channel_id: String,
         server_id: String,
     },
+    /// A room's runner left and it passed to whoever has been in it longest.
+    RoomCreatorChanged {
+        channel_id: String,
+        server_id: String,
+        creator_id: String,
+        creator_username: String,
+    },
     RoomLockToggled {
         channel_id: String,
         server_id: String,

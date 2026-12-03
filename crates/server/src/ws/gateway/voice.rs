@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 
 use super::{ClientId, GatewayState, Participant};
 use crate::models::VoiceParticipant;
@@ -10,9 +11,12 @@ pub struct LeftVoice {
     pub exit_sound_url: Option<String>,
 }
 
+/// The participants in join order.
 fn to_participants(participants: &HashMap<String, Participant>) -> Vec<VoiceParticipant> {
-    participants
-        .iter()
+    let mut ordered: Vec<_> = participants.iter().collect();
+    ordered.sort_by_key(|(_, p)| p.joined);
+    ordered
+        .into_iter()
         .map(|(user_id, p)| VoiceParticipant {
             user_id: user_id.clone(),
             username: p.username.clone(),
@@ -54,9 +58,14 @@ impl GatewayState {
             return;
         };
 
+        // Joining the channel you're already in keeps your place in line.
+        let mut kept = None;
         if let Some(previous) = client.voice_channel_id.take() {
             if let Some(participants) = voice.get_mut(&previous) {
-                participants.remove(&client.user_id);
+                let removed = participants.remove(&client.user_id);
+                if previous == channel_id {
+                    kept = removed.map(|p| p.joined);
+                }
                 if participants.is_empty() {
                     voice.remove(&previous);
                 }
@@ -64,10 +73,12 @@ impl GatewayState {
         }
 
         client.voice_channel_id = Some(channel_id.to_string());
+        let joined = kept.unwrap_or_else(|| self.next_join.fetch_add(1, Ordering::Relaxed));
         voice.entry(channel_id.to_string()).or_default().insert(
             client.user_id.clone(),
             Participant {
                 username: client.username.clone(),
+                joined,
                 drink_count: 0,
                 exit_sound_url,
             },

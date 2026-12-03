@@ -27,7 +27,7 @@ import {
   handleServerKeyShared,
   handleServerKeyRequested,
 } from "./events-members.js";
-import { handleChannelUpdate, handleRoomCreated, handleRoomDeleted, handleRoomLockToggled } from "./events-channels.js";
+import { handleChannelUpdate, handleRoomCreated, handleRoomCreatorChanged, handleRoomDeleted, handleRoomLockToggled } from "./events-channels.js";
 import {
   handleRoomKnock,
   handleRoomKnockAccepted,
@@ -114,6 +114,7 @@ gateway.on((event) => {
     case "room_created": return handleRoomCreated(event);
     case "room_deleted": return handleRoomDeleted(event);
     case "room_lock_toggled": return handleRoomLockToggled(event);
+    case "room_creator_changed": return handleRoomCreatorChanged(event);
 
     case "room_knock": return handleRoomKnock(event);
     case "room_knock_accepted": return handleRoomKnockAccepted(event);

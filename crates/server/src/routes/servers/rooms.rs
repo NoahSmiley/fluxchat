@@ -43,6 +43,10 @@ pub async fn accept_knock(
 
     state
         .gateway
+        .grant_room_pass(&channel_id, &body.user_id)
+        .await;
+    state
+        .gateway
         .send_to_user(
             &body.user_id,
             &ServerEvent::RoomKnockAccepted { channel_id },
@@ -52,6 +56,9 @@ pub async fn accept_knock(
 }
 
 /// POST /api/servers/{serverId}/rooms/{channelId}/invite
+///
+/// Anyone may invite to an unlocked room. A locked room takes invites only
+/// from people who may already enter it, and the invite lets its guest in.
 pub async fn invite_to_room(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
@@ -65,14 +72,19 @@ pub async fn invite_to_room(
         return Err(AppError::forbidden("Not a member"));
     }
 
-    let room_name: String = sqlx::query_scalar(
-        "SELECT name FROM channels WHERE id = ? AND server_id = ? AND is_room = 1",
-    )
-    .bind(&channel_id)
-    .bind(&server_id)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::not_found("Room not found"))?;
+    let room = find_channel(&state.db, &server_id, &channel_id)
+        .await?
+        .filter(|c| c.is_room == 1)
+        .ok_or_else(|| AppError::not_found("Room not found"))?;
+    if room.is_locked == 1 {
+        if !crate::rooms::may_enter(&state, &room, &user.id).await? {
+            return Err(AppError::forbidden(
+                "This room is locked. Only people who can get in may invite.",
+            ));
+        }
+        state.gateway.grant_room_pass(&room.id, &body.user_id).await;
+    }
+    let room_name = room.name;
 
     if membership::role(&state.db, &body.user_id, &server_id)
         .await?
@@ -128,6 +140,10 @@ pub async fn move_user(
     if !in_channel {
         return Err(AppError::bad_request("User is not in the source channel"));
     }
+    state
+        .gateway
+        .grant_room_pass(&target.id, &body.user_id)
+        .await;
 
     state
         .gateway
