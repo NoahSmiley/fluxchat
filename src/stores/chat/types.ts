@@ -73,6 +73,8 @@ export interface ChatState {
   sendMessage: (content: string) => void;
   editMessage: (messageId: string, newContent: string) => void;
   deleteMessage: (messageId: string) => void;
+  /** Removes a message's link embeds for everyone (its author only). */
+  suppressEmbeds: (messageId: string) => void;
   uploadFile: (file: File) => Promise<void>;
   removePendingAttachment: (id: string) => void;
   updateServer: (serverId: string, name: string) => Promise<void>;

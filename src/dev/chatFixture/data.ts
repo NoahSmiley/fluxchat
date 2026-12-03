@@ -1,4 +1,5 @@
-import type { Attachment, Channel, DMMessage, LinkPreview, MemberWithUser, Message, SessionUser } from "@/types/shared.js";
+import type { Attachment, Channel, DMMessage, Embed, MemberWithUser, Message, SessionUser } from "@/types/shared.js";
+import { LINKS_CHANNEL_ID } from "./embeds.js";
 import type { ReactionsByMessage } from "@/stores/chat/types.js";
 
 /**
@@ -35,6 +36,7 @@ export const STATUSES = { "fx-noah": "online", "fx-tim": "online", "fx-maya": "i
 export const CHANNELS: Channel[] = [
   { id: CHANNEL_ID, serverId: SERVER_ID, name: "general", type: "text", bitrate: null, parentId: null, position: 0, isRoom: false, creatorId: null, isLocked: false, createdAt: "2025-06-01T12:00:00Z" },
   { id: OTHER_CHANNEL_ID, serverId: SERVER_ID, name: "design", type: "text", bitrate: null, parentId: null, position: 1, isRoom: false, creatorId: null, isLocked: false, createdAt: "2025-06-01T12:00:00Z" },
+  { id: LINKS_CHANNEL_ID, serverId: SERVER_ID, name: "links", type: "text", bitrate: null, parentId: null, position: 2, isRoom: false, creatorId: null, isLocked: false, createdAt: "2025-06-01T12:00:00Z" },
 ];
 
 /** A local time `daysAgo` days back, at "HH:MM". */
@@ -82,15 +84,18 @@ export const FILE_URLS: Record<string, string> = {
   "fx-att-pending-image": PHOTO,
 };
 
-export const LINK_PREVIEWS: Record<string, LinkPreview> = {
+/** Embeds asked for per link (this history predates server-side embeds), with their media. */
+export const LINK_EMBEDS: Record<string, Embed> = {
   "https://livekit.io/blog/noise-cancellation": {
     url: "https://livekit.io/blog/noise-cancellation",
-    domain: "livekit.io",
+    kind: "article",
+    provider: { name: "livekit.io" },
     title: "Noise cancellation that runs on the device",
     description: "How a small recurrent model removes keyboards, fans and dogs from a voice track in under ten milliseconds, and what it costs on a laptop CPU.",
-    image: PREVIEW_IMAGE,
+    thumbnail: { id: "fx-em-livekit", url: "https://livekit.io/blog/og.png", width: 160, height: 160 },
   },
 };
+export const LINK_EMBED_MEDIA: Record<string, string> = { "fx-em-livekit": PREVIEW_IMAGE };
 
 const photo: Attachment = { id: "fx-att-photo", filename: "ridge-at-dusk.jpg", contentType: "image/jpeg", size: 1_843_200 };
 const diagram: Attachment = { id: "fx-att-diagram", filename: "voice-pipeline.svg", contentType: "image/svg+xml", size: 4_210 };

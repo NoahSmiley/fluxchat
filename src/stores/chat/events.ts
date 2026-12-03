@@ -11,6 +11,7 @@ import {
   handleMessage,
   handleTyping,
   handleMessageEdit,
+  handleMessageEmbeds,
   handleMessageDelete,
   handleReactionAdd,
   handleReactionRemove,
@@ -93,6 +94,7 @@ gateway.on((event) => {
     case "message": return handleMessage(event);
     case "typing": return handleTyping(event);
     case "message_edit": return handleMessageEdit(event);
+    case "message_embeds": return handleMessageEmbeds(event);
     case "message_delete": return handleMessageDelete(event);
     case "reaction_add": return handleReactionAdd(event);
     case "reaction_remove": return handleReactionRemove(event);

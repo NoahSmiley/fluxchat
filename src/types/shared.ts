@@ -1,4 +1,4 @@
-import type { Attachment, DMMessage, Message } from "./message.js";
+import type { Attachment, DMMessage, Embed, Message } from "./message.js";
 import type { Channel, VoiceParticipant } from "./channel.js";
 import type { MemberRole, RingStyle } from "./server.js";
 import type { ActivityInfo, PresenceStatus, QueueItem } from "./user.js";
@@ -26,7 +26,10 @@ export type {
 
 export type {
   Attachment,
-  LinkPreview,
+  Embed,
+  EmbedField,
+  EmbedMedia,
+  EmbedPlayer,
   Message,
   Reaction,
   DMChannel,
@@ -78,6 +81,8 @@ export type WSClientEvent =
   | { type: "remove_reaction"; messageId: string; emoji: string }
   | { type: "edit_message"; messageId: string; content: string }
   | { type: "delete_message"; messageId: string }
+  /** The author removes a message's embeds, for everyone. */
+  | { type: "suppress_embeds"; messageId: string }
   | { type: "send_dm"; dmChannelId: string; ciphertext: string; mlsEpoch: number }
   | { type: "join_dm"; dmChannelId: string }
   | { type: "leave_dm"; dmChannelId: string }
@@ -105,6 +110,8 @@ export type WSServerEvent =
   | { type: "reaction_remove"; messageId: string; userId: string; emoji: string }
   | { type: "message_edit"; messageId: string; content: string; editedAt: string }
   | { type: "message_delete"; messageId: string; channelId: string }
+  /** A message's embeds are ready, replaced after an edit, or removed by its author. */
+  | { type: "message_embeds"; messageId: string; channelId: string; embeds: Embed[]; suppressEmbeds?: boolean }
   | { type: "dm_message"; message: DMMessage }
   | { type: "activity_update"; userId: string; activity: ActivityInfo | null }
   | { type: "spotify_queue_update"; sessionId: string; voiceChannelId: string; queueItem: QueueItem }

@@ -3,6 +3,7 @@ pub mod config;
 pub mod cors;
 pub mod db;
 pub mod e2ee;
+pub mod embeds;
 pub mod error;
 pub mod membership;
 pub mod models;
@@ -23,8 +24,10 @@ pub struct AppState {
     pub db: sqlx::SqlitePool,
     pub config: Config,
     pub gateway: Arc<GatewayState>,
-    /// Outbound HTTP: Athion SSO, Spotify, YouTube audio and link previews.
+    /// Outbound HTTP: Athion SSO, Spotify and YouTube audio.
     pub http: reqwest::Client,
+    /// Link embeds and their media proxy.
+    pub embeds: Arc<embeds::Unfurler>,
     /// Spotify OAuth flows awaiting their callback: OAuth `state` nonce to
     /// `(user_id, code_verifier)`.
     pub spotify_auth_pending: RwLock<HashMap<String, (String, String)>>,
@@ -41,9 +44,16 @@ impl AppState {
             ready_deadline: Duration::from_millis(config.e2ee_ready_deadline_ms),
             repropose_after: Duration::from_millis(config.e2ee_repropose_ms),
         };
+        let embeds = Arc::new(embeds::Unfurler::new(
+            db.clone(),
+            std::path::Path::new(&config.upload_dir).join("embed-media"),
+            config.link_preview_allow.clone(),
+            config.link_preview_endpoints.clone(),
+        ));
         Ok(Self {
             db,
             config,
+            embeds,
             gateway: Arc::new(GatewayState::with_e2ee_timing(e2ee_timing)),
             http,
             spotify_auth_pending: RwLock::default(),

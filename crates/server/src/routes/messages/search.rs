@@ -106,7 +106,7 @@ pub async fn search_server_messages(
     }
 
     let mut sql = QueryBuilder::<Sqlite>::new(
-        "SELECT m.id, m.channel_id, m.sender_id, m.content, m.created_at, m.edited_at
+        "SELECT m.id, m.channel_id, m.sender_id, m.content, m.created_at, m.edited_at, m.embeds, m.suppress_embeds
          FROM messages m
          JOIN channels c ON c.id = m.channel_id
          WHERE c.server_id = ",

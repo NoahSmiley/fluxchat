@@ -191,6 +191,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
     gateway.send({ type: "delete_message", messageId });
   },
 
+  suppressEmbeds: (messageId) => {
+    gateway.send({ type: "suppress_embeds", messageId });
+  },
+
   uploadFile: async (file) => {
     const name = file.name;
     const setProgress = (pct: number) => set((s) => ({ uploadProgress: { ...s.uploadProgress, [name]: pct } }));

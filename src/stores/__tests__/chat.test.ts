@@ -150,11 +150,13 @@ describe("actions", () => {
     useChatStore.getState().editMessage("msg1", "Updated content");
     useChatStore.getState().deleteMessage("msg1");
     useChatStore.getState().addReaction("msg1", "👍");
+    useChatStore.getState().suppressEmbeds("msg1");
 
     expect(mockedGateway.send.mock.calls.map(([event]) => event)).toEqual([
       { type: "edit_message", messageId: "msg1", content: "Updated content" },
       { type: "delete_message", messageId: "msg1" },
       { type: "add_reaction", messageId: "msg1", emoji: "👍" },
+      { type: "suppress_embeds", messageId: "msg1" },
     ]);
   });
 
@@ -346,6 +348,27 @@ describe("message events", () => {
     expect(useChatStore.getState().messages[0]).toMatchObject({ content: "new", editedAt: "later" });
     expect(useChatStore.getState().searchResults?.[0]).toMatchObject({ content: "new" });
     expect(channelSnapshots.get("ch2")?.messages[0]).toMatchObject({ content: "snap", editedAt: "later" });
+  });
+
+  it("puts embeds on their message when they arrive, and drops them when it's edited", () => {
+    const embed = { url: "https://a.example", kind: "link" as const, title: "A" };
+    channelSnapshots.set("ch2", { messages: [message({ id: "m9", channelId: "ch2" })], reactions: {}, hasMore: false, cursor: null });
+    useChatStore.setState({ messages: [message({ id: "m1" })], searchResults: [message({ id: "m1" })] });
+
+    dispatch({ type: "message_embeds", messageId: "m1", channelId: "ch1", embeds: [embed] });
+    dispatch({ type: "message_embeds", messageId: "m9", channelId: "ch2", embeds: [embed] });
+    expect(useChatStore.getState().messages[0].embeds).toEqual([embed]);
+    expect(useChatStore.getState().searchResults?.[0].embeds).toEqual([embed]);
+    expect(channelSnapshots.get("ch2")?.messages[0].embeds).toEqual([embed]);
+
+    dispatch({ type: "message_edit", messageId: "m1", content: "new", editedAt: "later" });
+    expect(useChatStore.getState().messages[0].embeds).toBeUndefined();
+
+    dispatch({ type: "message_embeds", messageId: "m1", channelId: "ch1", embeds: [], suppressEmbeds: true });
+    expect(useChatStore.getState().messages[0]).toMatchObject({ embeds: [], suppressEmbeds: true });
+    // Removed stays removed, whatever arrives later.
+    dispatch({ type: "message_embeds", messageId: "m1", channelId: "ch1", embeds: [embed] });
+    expect(useChatStore.getState().messages[0].suppressEmbeds).toBe(true);
   });
 
   it("removes deleted messages everywhere", () => {

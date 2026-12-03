@@ -11,7 +11,9 @@ import { MessageRow } from "./MessageRow.js";
 import { MessageToolbar } from "./MessageToolbar.js";
 import { MessageEditor } from "./MessageEditor.js";
 import { MessageAttachments } from "./MessageAttachments.js";
-import { LinkEmbed } from "./LinkEmbed.js";
+import { MessageEmbeds } from "./embeds/MessageEmbeds.js";
+import { RemoveEmbedsDialog } from "./RemoveEmbedsDialog.js";
+import { ImageViewer } from "./ImageViewer.js";
 import { Reactions } from "./Reactions.js";
 import { DayDivider, JumpToPresent, TextChannelStart, UnreadDivider } from "./ListMarkers.js";
 import { DeleteMessageDialog, type DeleteTarget } from "./DeleteMessageDialog.js";
@@ -25,7 +27,6 @@ import { formatClock } from "./time.js";
 
 const EmojiPicker = lazy(() => import("@/components/EmojiPicker.js"));
 
-const MAX_EMBEDS = 3;
 /** Start loading older messages this close to the top. */
 const LOAD_MORE_PX = 400;
 const FLASH_MS = 1_600;
@@ -59,13 +60,13 @@ function rowElement(scroller: HTMLElement | null, id: string): HTMLElement | nul
 export function MessageList() {
   const {
     messages, searchResults, members, channels, reactions, customEmojis, activeChannelId, hasMoreMessages, loadingMessages,
-    loadMoreMessages, addReaction, removeReaction, editMessage, deleteMessage, uploadFile, selectChannel,
+    loadMoreMessages, addReaction, removeReaction, editMessage, deleteMessage, suppressEmbeds, uploadFile, selectChannel,
   } = useChatStore(useShallow((s) => ({
     messages: s.messages, searchResults: s.searchResults, members: s.members, channels: s.channels,
     reactions: s.reactions, customEmojis: s.customEmojis, activeChannelId: s.activeChannelId,
     hasMoreMessages: s.hasMoreMessages, loadingMessages: s.loadingMessages, loadMoreMessages: s.loadMoreMessages,
     addReaction: s.addReaction, removeReaction: s.removeReaction, editMessage: s.editMessage,
-    deleteMessage: s.deleteMessage, uploadFile: s.uploadFile, selectChannel: s.selectChannel,
+    deleteMessage: s.deleteMessage, suppressEmbeds: s.suppressEmbeds, uploadFile: s.uploadFile, selectChannel: s.selectChannel,
   })));
   const self = useAuthStore((s) => s.user);
   const highlightOwnMessages = useUIStore((s) => s.highlightOwnMessages);
@@ -187,6 +188,11 @@ export function MessageList() {
   const [keyboardId, setKeyboardId] = useState<string | null>(null);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [deleting, setDeleting] = useState<DeleteTarget | null>(null);
+  const [removingEmbeds, setRemovingEmbeds] = useState<string | null>(null);
+  const removeEmbeds = useCallback((id: string, skipConfirm: boolean) => {
+    if (skipConfirm) suppressEmbeds(id);
+    else setRemovingEmbeds(id);
+  }, [suppressEmbeds]);
   const [flashId, setFlashId] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -390,6 +396,7 @@ export function MessageList() {
                 editedAt={msg.editedAt}
                 html={hasBody ? body.html : ""}
                 emojiOnly={body.emojiOnly}
+                linkOnly={body.linkOnly}
                 reply={body.reply}
                 replyAuthorImage={body.reply ? membersByName.get(body.reply.author)?.image : null}
                 mentionsMe={body.mentionsMe}
@@ -412,10 +419,13 @@ export function MessageList() {
                 extras={(
                   <>
                     {msg.attachments && msg.attachments.length > 0 && <MessageAttachments attachments={msg.attachments} />}
-                    {body.urls.length > 0 && (
-                      <div className="msg-embeds">
-                        {body.urls.slice(0, MAX_EMBEDS).map((url) => <LinkEmbed key={url} url={url} />)}
-                      </div>
+                    {(body.urls.length > 0 || !!msg.embeds?.length) && (
+                      <MessageEmbeds
+                        links={body.urls}
+                        embeds={msg.embeds}
+                        suppressed={msg.suppressEmbeds}
+                        onRemove={own && !searching ? (skip) => removeEmbeds(msg.id, skip) : undefined}
+                      />
                     )}
                     {groupReactions.length > 0 && (
                       <Reactions
@@ -533,6 +543,17 @@ export function MessageList() {
           />
         </Suspense>
       )}
+
+      <RemoveEmbedsDialog
+        open={removingEmbeds !== null}
+        onCancel={() => setRemovingEmbeds(null)}
+        onConfirm={() => {
+          if (removingEmbeds) suppressEmbeds(removingEmbeds);
+          setRemovingEmbeds(null);
+        }}
+      />
+
+      <ImageViewer />
 
       <DeleteMessageDialog
         target={deleting}

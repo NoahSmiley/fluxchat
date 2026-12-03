@@ -1,6 +1,7 @@
 import twemoji from "twemoji";
 import data, { type EmojiMartData } from "@emoji-mart/data";
 import type { CustomEmoji } from "@/types/shared.js";
+import { findLinks } from "./links.js";
 import { API_BASE } from "./serverUrl.js";
 
 /** The package types its JSON but doesn't declare it as the default export. */
@@ -51,14 +52,9 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
-const URL_REGEX = /https?:\/\/[^\s<]+/g;
 const MENTION_REGEX = /@([a-zA-Z0-9_-]+)/g;
 const CUSTOM_EMOJI_REGEX = /:([a-zA-Z0-9_]+):/g;
 const EMOJI_SEQUENCE_REGEX = /\p{Extended_Pictographic}(‍\p{Extended_Pictographic}|️|⃣|[\u{1F3FB}-\u{1F3FF}])*/gu;
-
-export function extractUrls(text: string): string[] {
-  return text.match(URL_REGEX) ?? [];
-}
 
 /** True if `text` is only whitespace and 1..maxCount emoji (standard or known custom). */
 export function isEmojiOnly(text: string, customEmojis: CustomEmoji[], maxCount = 10): boolean {
@@ -104,9 +100,11 @@ export function renderMessageContent(
   if (!text) return "";
 
   const segments: { start: number; end: number; html: string }[] = [];
-  for (const m of text.matchAll(URL_REGEX)) {
-    const url = escapeHtml(m[0]);
-    segments.push({ start: m.index, end: m.index + m[0].length, html: `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>` });
+  for (const link of findLinks(text)) {
+    const url = escapeHtml(link.url);
+    // `<url>` is a link without an embed; the brackets aren't shown.
+    const [start, end] = link.suppressed ? [link.start - 1, link.end + 1] : [link.start, link.end];
+    segments.push({ start, end, html: `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>` });
   }
   if (memberUsernames) {
     for (const m of text.matchAll(MENTION_REGEX)) {

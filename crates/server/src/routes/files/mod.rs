@@ -1,6 +1,6 @@
 mod preview;
 
-pub use preview::link_preview;
+pub use preview::{embed_media, link_preview};
 
 use axum::{
     body::Body,

@@ -9,10 +9,13 @@ import { ChatView } from "@/components/chat/ChatView.js";
 import { DMChatView } from "@/components/chat/DMChatView.js";
 import { PopoutChatView } from "@/components/popout/PopoutChatView.js";
 import { fixtureFileUrls } from "@/components/chat/MessageAttachments.js";
-import { primeLinkPreview } from "@/components/chat/LinkEmbed.js";
+import { primeEmbed } from "@/components/chat/embeds/useLinkEmbed.js";
+import { fixtureMediaUrls } from "@/components/chat/embeds/layout.js";
+import { handleMessageEmbeds } from "@/stores/chat/events-messages.js";
 import { lastSeen, useChatUi } from "@/components/chat/chatUiStore.js";
 import { SegmentedControl } from "@/components/ui/index.js";
 import * as fx from "./chatFixture/data.js";
+import * as fxEmbeds from "./chatFixture/embeds.js";
 import "./chatFixture/fixture.css";
 
 type View = "channel" | "dm" | "popout";
@@ -21,7 +24,8 @@ type View = "channel" | "dm" | "popout";
  * The real chat components on fixture data (dev builds only, at /__chat). Nothing here talks to
  * the server: the store actions that would send, react, edit, delete or upload are replaced with
  * local ones. URL options: ?view=channel|dm|popout, ?search=1, ?reply=1, ?uploads=1, ?edit=1,
- * ?start=1 (a short history that shows the channel start), ?theme=minimal.
+ * ?start=1 (a short history that shows the channel start), ?embeds=1 (#links, every kind of link
+ * embed), ?theme=minimal.
  */
 export default function ChatFixture() {
   const params = new URLSearchParams(window.location.search);
@@ -86,10 +90,14 @@ const nextId = () => `fx-local-${++localId}`;
 
 function seed(params: URLSearchParams) {
   for (const [id, url] of Object.entries(fx.FILE_URLS)) fixtureFileUrls.set(id, url);
-  for (const [url, preview] of Object.entries(fx.LINK_PREVIEWS)) primeLinkPreview(url, preview);
+  for (const [url, embed] of Object.entries({ ...fx.LINK_EMBEDS, ...fxEmbeds.LINK_EMBEDS })) primeEmbed(url, embed);
+  for (const [id, src] of Object.entries({ ...fx.LINK_EMBED_MEDIA, ...fxEmbeds.EMBED_MEDIA })) fixtureMediaUrls.set(id, src);
 
   const start = params.get("start") === "1";
-  const messages = start ? fx.MESSAGES.slice(-6) : fx.MESSAGES;
+  const showEmbeds = params.get("embeds") === "1";
+  const channelId = showEmbeds ? fxEmbeds.LINKS_CHANNEL_ID : fx.CHANNEL_ID;
+  const messagesOf = (id: string) => (id === fx.CHANNEL_ID ? (start ? fx.MESSAGES.slice(-6) : fx.MESSAGES) : id === fxEmbeds.LINKS_CHANNEL_ID ? fxEmbeds.LINK_MESSAGES : []);
+  const messages = messagesOf(channelId);
   if (!start) lastSeen.set(fx.CHANNEL_ID, fx.LAST_SEEN_ID);
 
   useAuthStore.setState({ user: fx.SELF, loading: false });
@@ -98,19 +106,30 @@ function seed(params: URLSearchParams) {
   const get = useChatStore.getState;
   const statuses = { ...fx.STATUSES };
 
-  // For scripts: a message "arrives" from someone else, as it would over the gateway.
+  // For scripts: a message "arrives" from someone else, as it would over the gateway, and later
+  // its embeds do (`unfurl` takes embeds from the #links fixture by link).
   Object.assign(window, {
     __chatFixture: {
-      receive: (content: string, senderId = "fx-tim") => set((s) => ({
-        messages: [...s.messages, { id: nextId(), channelId: fx.CHANNEL_ID, senderId, content, createdAt: new Date().toISOString() }],
-      })),
+      receive: (content: string, senderId = "fx-tim") => {
+        const id = nextId();
+        set((s) => ({
+          messages: [...s.messages, { id, channelId: get().activeChannelId ?? fx.CHANNEL_ID, senderId, content, createdAt: new Date().toISOString() }],
+        }));
+        return id;
+      },
+      unfurl: (messageId: string, links: string[]) => handleMessageEmbeds({
+        type: "message_embeds",
+        messageId,
+        channelId: get().activeChannelId ?? fx.CHANNEL_ID,
+        embeds: links.flatMap((url) => fxEmbeds.LINK_MESSAGES.flatMap((m) => m.embeds ?? []).filter((e) => e.url === url).slice(0, 1)),
+      }),
     },
   });
   set({
     servers: [{ id: fx.SERVER_ID, name: "Flux", ownerId: fx.SELF.id, inviteCode: "fixture", createdAt: "2025-06-01T12:00:00Z", role: "owner" }],
     activeServerId: fx.SERVER_ID,
     channels: fx.CHANNELS,
-    activeChannelId: fx.CHANNEL_ID,
+    activeChannelId: channelId,
     members: fx.MEMBERS,
     userStatuses: statuses,
     onlineUsers: new Set(Object.entries(statuses).filter(([, s]) => s !== "offline").map(([id]) => id)),
@@ -140,6 +159,9 @@ function seed(params: URLSearchParams) {
       messages: s.messages.map((m) => (m.id === id ? { ...m, content, editedAt: new Date().toISOString() } : m)),
     })),
     deleteMessage: (id) => set((s) => ({ messages: s.messages.filter((m) => m.id !== id) })),
+    suppressEmbeds: (id) => set((s) => ({
+      messages: s.messages.map((m) => (m.id === id ? { ...m, embeds: [], suppressEmbeds: true } : m)),
+    })),
     addReaction: (id, emoji) => set((s) => {
       const groups = [...(s.reactions[id] ?? [])];
       const at = groups.findIndex((g) => g.emoji === emoji);
@@ -162,7 +184,7 @@ function seed(params: URLSearchParams) {
     },
     removePendingAttachment: (id) => set((s) => ({ pendingAttachments: s.pendingAttachments.filter((a) => a.id !== id) })),
     loadMoreMessages: async () => {},
-    selectChannel: async (channelId) => set({ activeChannelId: channelId, messages: channelId === fx.CHANNEL_ID ? messages : [], searchResults: null, searchQuery: "", searchFilters: {} }),
+    selectChannel: async (id) => set({ activeChannelId: id, messages: messagesOf(id), searchResults: null, searchQuery: "", searchFilters: {} }),
     searchMessages: async (query, filters = {}) => {
       const q = query.toLowerCase();
       const results = fx.MESSAGES

@@ -1,0 +1,400 @@
+/*
+ * Link embeds. A card is a raised surface with a hairline and an edge in the site's own color
+ * (--embed-color, set from the embed); everything else is tokens. Every image, video and player
+ * has its final size before it loads (aspect-ratio boxes), so nothing moves when media arrive.
+ */
+
+.msg-embeds:empty {
+  display: none;
+}
+
+/* A message that is only a link to an image, GIF or video shows the media instead of the link. */
+.msg:has(.msg-embeds > .embed-slot[data-bare]:only-child) .msg-body[data-link-only] {
+  display: none;
+}
+
+.embed-slot {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* The author's control to remove the embeds: just outside the top right, on hover. */
+.embed-remove {
+  position: absolute;
+  top: 0;
+  left: 100%;
+  margin-left: var(--space-1);
+  opacity: 0;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.embed-slot:hover .embed-remove,
+.embed-remove:focus-visible {
+  opacity: 1;
+}
+
+/* ── Card ── */
+
+.embed {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--space-4);
+  box-sizing: border-box;
+  width: fit-content;
+  min-width: 0;
+  /* A plain length: a percentage here would be ignored when the slot sizes itself to the card. */
+  max-width: 432px;
+  padding: var(--space-2) var(--space-4) var(--space-4) var(--space-3);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--embed-color, var(--border));
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+}
+
+.embed-text {
+  grid-column: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.embed-text > * {
+  margin-top: var(--space-2);
+}
+
+.embed-provider {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--space-1-5);
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+}
+.embed-provider .embed-icon {
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-xs);
+}
+a.embed-provider:hover {
+  color: var(--text-secondary);
+  text-decoration: underline;
+}
+
+.embed-author {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+.embed-author-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+a.embed-author-name:hover {
+  text-decoration: underline;
+}
+
+.embed-icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  object-fit: cover;
+  background: var(--bg-input);
+}
+
+.embed-title {
+  align-self: flex-start;
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+a.embed-title {
+  color: var(--accent);
+}
+a.embed-title:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+
+.embed-description {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--embed-lines, 4);
+  line-clamp: var(--embed-lines, 4);
+  overflow: hidden;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.embed-description a {
+  color: var(--accent);
+  font-variant-ligatures: no-contextual;
+}
+.embed-description a:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+
+.embed-fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.embed-field-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  column-gap: var(--space-4);
+}
+.embed-field-name {
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+.embed-field-value {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+/* A small image beside the text, from the top. */
+.embed-thumbnail {
+  position: relative;
+  grid-column: 2;
+  grid-row: 1;
+  align-self: start;
+  margin-top: var(--space-2);
+}
+.embed-thumbnail .embed-media {
+  border-radius: var(--radius-xs);
+}
+.embed-thumbnail-play {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.embed-thumbnail-play .embed-overlay-button {
+  width: 36px;
+  height: 36px;
+}
+
+/* Large media, players and videos, under the text across the card. */
+.embed-media-area {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+  margin-top: var(--space-3);
+}
+
+.embed-footer {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+}
+.embed-footer .embed-icon {
+  width: 16px;
+  height: 16px;
+}
+.embed-footer-dot {
+  margin: 0 var(--space-1);
+}
+
+/* ── Media ── */
+
+.embed-media {
+  position: relative;
+  display: block;
+  flex-shrink: 0;
+  max-width: 100%;
+  height: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: inherit;
+}
+.embed-media img,
+.embed-media video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 1;
+  transition: opacity var(--dur-2) var(--ease-out);
+}
+.embed-media[data-state="loading"] img {
+  opacity: 0;
+}
+button.embed-media {
+  cursor: zoom-in;
+}
+button.embed-media:focus-visible,
+.embed-gallery-cell:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+
+/* Media that couldn't load shrink to a quiet note rather than hold an empty box. */
+.embed-media[data-state="failed"] {
+  width: auto;
+  background: var(--bg-tertiary);
+}
+.embed-media-failed {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+}
+.embed-media-failed svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* Media standing alone, like an image attachment. */
+.embed-bare {
+  border-radius: var(--radius-md);
+  outline: 1px solid var(--border);
+  outline-offset: -1px;
+}
+
+.embed-gifv-mark {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  font-size: var(--font-2xs);
+  line-height: var(--leading-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-2xs);
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--bg-primary) 78%, transparent);
+  opacity: 0;
+  transition: opacity var(--dur-1) var(--ease-out);
+  pointer-events: none;
+}
+.embed-gifv:hover .embed-gifv-mark {
+  opacity: 1;
+}
+
+.embed-file-video video {
+  object-fit: contain;
+  background: var(--bg-input);
+}
+
+.embed-gallery {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  gap: var(--space-1);
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+}
+.embed-gallery-cell {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: var(--bg-input);
+  cursor: zoom-in;
+}
+.embed-gallery-cell img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* ── Players ── */
+
+.embed-poster {
+  position: relative;
+  max-width: 100%;
+  height: auto;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  cursor: pointer;
+}
+.embed-poster img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.embed-poster-controls {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+}
+
+.embed-overlay-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--bg-primary) 80%, transparent);
+  cursor: pointer;
+  transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+.embed-overlay-button:hover {
+  color: var(--accent);
+  background: var(--bg-primary);
+}
+.embed-overlay-button:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+.embed-overlay-button svg {
+  width: 20px;
+  height: 20px;
+}
+
+.embed-player-frame {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+}

@@ -2,6 +2,7 @@ import { Download, FileArchive, FileAudio, FileCode, FileText, FileVideo, type L
 import type { Attachment } from "@/types/shared.js";
 import { getFileUrl } from "@/lib/api/index.js";
 import { IconButton } from "@/components/ui/index.js";
+import { openImage } from "./ImageViewer.js";
 
 /** Stand-in files for the dev fixture (/__chat); real attachments resolve on the server. */
 export const fixtureFileUrls = new Map<string, string>();
@@ -72,7 +73,19 @@ export function MessageAttachments({ attachments }: { attachments: Attachment[] 
 
         if (att.contentType.startsWith("image/")) {
           return (
-            <a key={att.id} className="msg-image" href={url} target="_blank" rel="noopener noreferrer">
+            <a
+              key={att.id}
+              className="msg-image"
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+                e.preventDefault();
+                const img = e.currentTarget.querySelector("img");
+                openImage({ src: url, original: url, width: img?.naturalWidth, height: img?.naturalHeight, alt: att.filename });
+              }}
+            >
               <img src={url} alt={att.filename} loading="lazy" draggable={false} />
             </a>
           );

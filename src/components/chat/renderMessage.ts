@@ -1,5 +1,6 @@
 import type { CustomEmoji } from "@/types/shared.js";
-import { extractUrls, isEmojiOnly, renderMessageContent } from "@/lib/emoji.js";
+import { isEmojiOnly, renderMessageContent } from "@/lib/emoji.js";
+import { embedLinks, findLinks } from "@/lib/links.js";
 import { isUserMentioned } from "@/lib/mention.js";
 
 /**
@@ -32,8 +33,10 @@ export interface RenderedMessage {
   reply: ReplyQuote | null;
   html: string;
   emojiOnly: boolean;
-  /** Links outside code, for previews. */
+  /** Links outside code that get embeds (see lib/links.ts). */
   urls: string[];
+  /** The text is a single link and nothing else: a media embed can stand in for it. */
+  linkOnly: boolean;
   mentionsMe: boolean;
 }
 
@@ -135,7 +138,13 @@ export function renderBody(body: string, ctx: RenderContext): string {
 
 /** Links outside code. */
 function urlsOf(body: string): string[] {
-  return extractUrls(body.replace(FENCE, " ").replace(INLINE_CODE, " "));
+  return embedLinks(body.replace(FENCE, " ").replace(INLINE_CODE, " "));
+}
+
+function isLinkOnly(body: string): boolean {
+  const text = body.trim();
+  const links = findLinks(text);
+  return links.length === 1 && !links[0].suppressed && links[0].url === text;
 }
 
 export function renderMessage(content: string, ctx: RenderContext): RenderedMessage {
@@ -145,6 +154,7 @@ export function renderMessage(content: string, ctx: RenderContext): RenderedMess
     html: renderBody(body, ctx),
     emojiOnly: isEmojiOnly(body, ctx.customEmojis),
     urls: urlsOf(body),
+    linkOnly: isLinkOnly(body),
     // The quote's text doesn't count; a reply that pings you does.
     mentionsMe: !!ctx.selfUsername && (isUserMentioned(body, ctx.selfUsername)
       || (!!reply?.ping && reply.author.toLowerCase() === ctx.selfUsername.toLowerCase())),

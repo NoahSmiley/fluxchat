@@ -78,7 +78,11 @@ CREATE TABLE IF NOT EXISTS "messages" (
     sender_id TEXT NOT NULL REFERENCES "user"(id),
     content TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    edited_at TEXT
+    edited_at TEXT,
+    -- JSON array of the link embeds, once unfurled (NULL until then).
+    embeds TEXT,
+    -- The author removed the embeds.
+    suppress_embeds INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_messages_channel_time ON messages(channel_id, created_at);
 
@@ -137,12 +141,27 @@ CREATE TABLE IF NOT EXISTS "attachments" (
 );
 CREATE INDEX IF NOT EXISTS idx_attachments_message ON attachments(message_id);
 
+-- Unfurled links. data is the embed as JSON (the literal null when the link
+-- shows nothing), title, description and domain are kept for reading the table.
 CREATE TABLE IF NOT EXISTS "link_previews" (
     url TEXT PRIMARY KEY,
     title TEXT,
     description TEXT,
     image TEXT,
     domain TEXT,
+    fetched_at TEXT NOT NULL,
+    data TEXT
+);
+
+-- Images and videos in embeds, served by the media proxy as /api/embed-media/id.
+-- Images are kept on disk under the upload directory, videos stream through.
+CREATE TABLE IF NOT EXISTS "embed_media" (
+    id TEXT PRIMARY KEY,
+    url TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL,
+    content_type TEXT,
+    width INTEGER,
+    height INTEGER,
     fetched_at TEXT NOT NULL
 );
 

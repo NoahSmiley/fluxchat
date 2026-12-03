@@ -73,14 +73,3 @@ pub struct QueueItem {
     pub created_at: String,
     pub source: String,
 }
-
-/// A cached link preview.
-#[derive(sqlx::FromRow)]
-pub struct LinkPreview {
-    pub url: String,
-    pub title: Option<String>,
-    pub description: Option<String>,
-    pub image: Option<String>,
-    pub domain: Option<String>,
-    pub fetched_at: String,
-}

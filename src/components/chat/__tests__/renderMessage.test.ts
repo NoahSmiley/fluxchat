@@ -35,6 +35,15 @@ describe("renderMessage", () => {
 
   it("collects links outside code only", () => {
     expect(renderMessage("https://a.dev `https://b.dev`", ctx).urls).toEqual(["https://a.dev"]);
+    expect(renderMessage("<https://a.dev> https://b.dev.", ctx).urls).toEqual(["https://b.dev"]);
+  });
+
+  it("knows when the text is just a link", () => {
+    expect(renderMessage("https://tenor.com/view/x", ctx).linkOnly).toBe(true);
+    expect(renderMessage("  https://tenor.com/view/x \n", ctx).linkOnly).toBe(true);
+    expect(renderMessage("look https://tenor.com/view/x", ctx).linkOnly).toBe(false);
+    expect(renderMessage("<https://tenor.com/view/x>", ctx).linkOnly).toBe(false);
+    expect(renderMessage("https://tenor.com/view/x.", ctx).linkOnly).toBe(false);
   });
 });
 
