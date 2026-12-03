@@ -1,5 +1,8 @@
 import { useState } from "react";
+import { CircleAlert } from "lucide-react";
 import { useAuthStore } from "@/stores/auth.js";
+import { Button, Input, Spinner } from "@/components/ui/index.js";
+import { FluxLogo } from "@/components/FluxLogo.js";
 
 /** Dev builds only: sign in without Athion against a server started with a `test-` secret. */
 function LocalSignIn() {
@@ -14,8 +17,18 @@ function LocalSignIn() {
         if (name) void localSignIn(name);
       }}
     >
-      <input type="text" placeholder="Username" value={username} onChange={(e) => setUsername(e.target.value)} />
-      <button type="submit" className="auth-btn-cancel" disabled={!name}>Sign in locally (dev)</button>
+      <div className="auth-local-label type-2xs">Development</div>
+      <div className="auth-local-row">
+        <Input
+          className="auth-local-input"
+          aria-label="Username"
+          placeholder="Username"
+          autoComplete="username"
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+        />
+        <Button type="submit" variant="ghost" disabled={!name}>Sign in locally (dev)</Button>
+      </div>
     </form>
   );
 }
@@ -25,26 +38,32 @@ export function LoginPage() {
 
   return (
     <div className="auth-page">
-      <div className="auth-card">
-        <div className="auth-logo">
-          <img src="/flux-icon.svg" alt="" width={56} height={56} />
-        </div>
-        <h1>Welcome to Flux</h1>
-        <p className="auth-subtitle">Sign in to continue</p>
+      <main className="auth-panel" aria-labelledby="auth-title">
+        <FluxLogo size={44} className="auth-mark" />
+        <h1 id="auth-title" className="auth-title type-3xl">Sign in to Flux</h1>
+        <p className="auth-subtitle">Use your Athion account to continue.</p>
 
-        {error && <div className="auth-error">{error}</div>}
+        {error && (
+          <p className="auth-alert" role="alert">
+            <CircleAlert aria-hidden="true" />
+            <span>{error}</span>
+          </p>
+        )}
 
         {ssoPolling ? (
-          <div className="auth-polling">
-            <div className="loading-spinner" />
-            <p className="auth-polling-text">Complete sign-in in your browser, then return here.</p>
-            <button className="auth-btn-cancel" onClick={cancelSSO}>Cancel</button>
+          <div className="auth-waiting" aria-live="polite">
+            <div className="auth-waiting-line">
+              <Spinner size={16} label="Waiting for sign-in" />
+              <span>Finish signing in in your browser, then come back here.</span>
+            </div>
+            <Button variant="secondary" size="lg" fullWidth onClick={cancelSSO}>Cancel</Button>
           </div>
         ) : (
-          <button className="auth-btn-sign-in" onClick={startSSO}>Sign in with Athion</button>
+          <Button variant="primary" size="lg" fullWidth onClick={startSSO}>Sign in with Athion</Button>
         )}
+
         {import.meta.env.DEV && !ssoPolling && <LocalSignIn />}
-      </div>
+      </main>
     </div>
   );
 }

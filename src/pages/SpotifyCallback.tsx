@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { API_BASE } from "@/lib/serverUrl.js";
+import { Spinner } from "@/components/ui/index.js";
 
 /**
  * Spotify redirects here (http://127.0.0.1:1420/spotify-callback); hand the code and
@@ -11,8 +12,9 @@ export function SpotifyCallback() {
   }, []);
 
   return (
-    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100vh", background: "#1a1a2e", color: "#fff", fontFamily: "system-ui" }}>
-      <p>Linking Spotify...</p>
+    <div className="layout-empty" aria-live="polite">
+      <Spinner size={20} label="Linking Spotify" />
+      <p className="layout-empty-text">Linking Spotify</p>
     </div>
   );
 }

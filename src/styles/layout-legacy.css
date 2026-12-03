@@ -1,0 +1,61 @@
+/* ── Legacy global controls ──
+   Older screens still use these instead of the primitives in src/components/ui (Button, Input).
+   Kept as they were (colors moved to tokens) so those screens don't shift before they move to
+   the primitives. Delete each rule once nothing in src uses its class. Users on 2026-12-03:
+     .btn-primary, .btn-small: settings (Emoji, Debug, Spotify, ServerOverview, Profile, IntroExitSounds,
+       ServerMembers, Updates, NativeVoiceSettings), music (Soundboard*), chat (MessageItem, MessageList,
+       DMChatView), modals (ChannelSettings, CreateChannel, ImageCrop), voice (VoiceJoinPrompt)
+     .auth-error: music (Soundboard*), settings (EmojiTab, ServerOverviewTab), modals (ChannelSettings, CreateChannel)
+     .field: modals (ChannelSettings, CreateChannel)
+     input[type=text|email|password]: every bare <input> outside the Input primitive */
+
+.auth-error {
+  margin: 20px 0 0;
+  padding: 10px 14px;
+  font-size: var(--font-sm);
+  color: var(--danger);
+  text-align: left;
+  background: var(--danger-soft);
+  border-radius: var(--radius);
+}
+
+.field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
+.field span { font-size: 12px; font-weight: var(--weight-semibold); text-transform: uppercase; color: var(--text-secondary); }
+
+input[type="text"], input[type="email"], input[type="password"] {
+  padding: 10px 16px;
+  font-size: var(--font-md);
+  color: var(--text-primary);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  outline: none;
+  transition: border-color 0.2s;
+}
+input:focus { border-color: var(--accent); }
+
+.btn-primary {
+  width: 100%;
+  padding: 12px;
+  font-size: var(--font-md);
+  font-weight: var(--weight-semibold);
+  color: var(--on-accent);
+  background: var(--accent);
+  border: none;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: background 0.2s;
+}
+.btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+.btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
+
+.btn-small {
+  padding: 6px 14px;
+  font-size: var(--font-xs);
+  color: var(--text-primary);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+}
+.btn-small:hover { background: var(--bg-tertiary); }

@@ -11,6 +11,9 @@ import "@fontsource-variable/inter/opsz.css";
 import "./styles/base.css";
 import "./styles/layout-main.css";
 import "./styles/layout-grid.css";
+import "./styles/layout-auth.css";
+import "./styles/layout-toasts.css";
+import "./styles/layout-legacy.css";
 // Component styles — co-located with their components
 import "./components/sidebar/styles/sidebar-server.css";
 import "./components/sidebar/styles/sidebar-channels.css";

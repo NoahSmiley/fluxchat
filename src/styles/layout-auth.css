@@ -1,0 +1,101 @@
+/* ── Sign in ── */
+.auth-page {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: var(--space-8) var(--space-4);
+  overflow-y: auto;
+  background: var(--bg-primary);
+}
+
+.auth-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 360px;
+  /* Sit a little above center, where the eye lands. */
+  margin-bottom: 8vh;
+}
+
+.auth-mark {
+  flex-shrink: 0;
+  margin-bottom: var(--space-8);
+  color: var(--text-primary);
+}
+
+.auth-title {
+  color: var(--text-primary);
+}
+
+.auth-subtitle {
+  margin-top: var(--space-2);
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  color: var(--text-secondary);
+}
+
+.auth-panel > .ui-btn,
+.auth-waiting {
+  margin-top: var(--space-8);
+}
+
+.auth-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-top: var(--space-6);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-primary);
+  background: var(--danger-soft);
+  border-radius: var(--radius-md);
+}
+.auth-alert svg {
+  flex-shrink: 0;
+  width: var(--icon-dense);
+  height: var(--icon-dense);
+  margin-top: 1px;
+  color: var(--danger);
+}
+.auth-alert + .ui-btn {
+  margin-top: var(--space-4);
+}
+
+.auth-waiting {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.auth-waiting-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+}
+.auth-waiting-line .ui-spinner {
+  color: var(--accent);
+}
+
+/* Dev builds: a quiet second way in, set apart below a hairline. */
+.auth-local {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-10);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+.auth-local-label {
+  color: var(--text-muted);
+}
+.auth-local-row {
+  display: flex;
+  gap: var(--space-2);
+}
+.auth-local-input {
+  flex: 1;
+}

@@ -1,28 +1,185 @@
-/* ── App Shell ── */
-.app-shell { display: flex; flex-direction: column; height: 100%; position: relative; border-radius: 10px; overflow: hidden; }
+/* ── App shell ── */
+.app-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-primary);
+  /* The desktop window is transparent and frameless; this is its corner, not a theme radius. */
+  border-radius: 10px;
+}
 
-.app-body { flex: 1; min-height: 0; position: relative; }
+.app-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
 
-/* ── Titlebar (drag region) ── */
-.titlebar { height: var(--titlebar-height); background: var(--bg-primary); border-bottom: 1px solid var(--border); -webkit-app-region: drag; display: flex; justify-content: flex-end; flex-shrink: 0; position: relative; }
-.titlebar-mac { justify-content: flex-start; }
+/* ── Empty and loading states ── */
+.layout-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  height: 100%;
+  padding: var(--space-8);
+  color: var(--text-muted);
+  text-align: center;
+}
 
-/* ── macOS traffic light controls ── */
-.mac-window-controls { display: flex; align-items: center; gap: 6px; padding-left: 10px; -webkit-app-region: no-drag; }
-.mac-dot { width: 12px; height: 12px; border-radius: 50%; border: none; cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; transition: filter 0.1s; }
-.mac-close { background: #ff5f57; }
-.mac-minimize { background: #febc2e; }
-.mac-maximize { background: #28c840; }
-.mac-dot:active { filter: brightness(0.8); }
-.titlebar:not(:hover) .mac-dot svg { display: none; }
+.layout-empty-title {
+  font-size: var(--font-xl);
+  line-height: var(--leading-xl);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
 
-/* ── Windows controls ── */
-.window-controls { display: flex; -webkit-app-region: no-drag; height: 100%; }
-.window-control-btn { display: flex; align-items: center; justify-content: center; width: 32px; height: 100%; border: none; background: transparent; color: var(--text-secondary); cursor: pointer; transition: background 0.1s, color 0.1s; }
-.window-control-btn:hover { background: rgba(255, 255, 255, 0.08); color: var(--text-primary); }
-.window-control-close:hover { background: #e81123; color: white; }
+.layout-empty-text {
+  max-width: 360px;
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  color: var(--text-secondary);
+}
 
-.zoom-controls { display: flex; align-items: center; height: 100%; margin-right: 32px; opacity: 0.5; transition: opacity 0.15s; -webkit-app-region: no-drag; }
-.titlebar-mac .zoom-controls { margin-left: auto; margin-right: 10px; }
-.zoom-controls:hover { opacity: 1; }
-.zoom-btn { width: 24px; }
+/* ── Titlebar: the window's drag region and its controls ── */
+.titlebar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: var(--titlebar-height);
+  padding: 0 var(--space-1);
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border);
+  -webkit-app-region: drag;
+}
+
+.titlebar-drag {
+  flex: 1;
+  align-self: stretch;
+}
+
+.titlebar :is(button, .zoom-controls, .mac-window-controls, .window-controls) {
+  -webkit-app-region: no-drag;
+}
+
+.titlebar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 var(--space-1);
+  font-size: var(--font-xs);
+  line-height: 1;
+  font-weight: var(--weight-medium);
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+.titlebar-btn svg {
+  width: 12px;
+  height: 12px;
+}
+.titlebar-btn:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--bg-modifier-hover);
+}
+.titlebar-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Zoom: out, the level (resets), in. Out of the way until the titlebar is hovered or zoom is off 100%. */
+.zoom-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-0-5);
+  opacity: 0;
+  transition: opacity var(--dur-2) var(--ease-out);
+}
+.titlebar:hover .zoom-controls,
+.zoom-controls:focus-within,
+.zoom-controls[data-zoomed] {
+  opacity: 1;
+}
+.zoom-level {
+  min-width: 36px;
+}
+.titlebar[data-platform="mac"] .zoom-controls {
+  margin-right: var(--space-1);
+}
+.titlebar[data-platform="other"] .zoom-controls {
+  margin-right: var(--space-3);
+}
+
+/* macOS window buttons: graphite at rest, the system's meanings in color while pointed at. */
+.mac-window-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-2);
+}
+
+.mac-dot {
+  --dot: color-mix(in srgb, var(--text-primary) 18%, var(--bg-secondary));
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  background: var(--dot);
+  border: none;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+.mac-dot svg {
+  opacity: 0;
+  fill: none;
+  stroke: color-mix(in srgb, var(--bg-primary) 72%, transparent);
+  stroke-width: 1.2;
+}
+.mac-dot svg [data-fill] {
+  fill: color-mix(in srgb, var(--bg-primary) 72%, transparent);
+  stroke: none;
+}
+.mac-window-controls:hover .mac-dot svg,
+.mac-dot:focus-visible svg {
+  opacity: 1;
+}
+.mac-window-controls:hover .mac-dot[data-action="close"] { --dot: var(--danger); }
+.mac-window-controls:hover .mac-dot[data-action="minimize"] { --dot: var(--status-idle); }
+.mac-window-controls:hover .mac-dot[data-action="fullscreen"] { --dot: var(--status-online); }
+.mac-dot:active {
+  --dot: color-mix(in srgb, var(--text-primary) 30%, var(--bg-secondary));
+}
+
+/* Windows and Linux: full-height buttons at the right edge. */
+.window-controls {
+  display: flex;
+  align-self: stretch;
+  margin-right: calc(-1 * var(--space-1));
+}
+
+.titlebar-btn.window-control {
+  width: 40px;
+  height: 100%;
+  border-radius: 0;
+  color: var(--text-secondary);
+}
+.titlebar-btn.window-control svg {
+  width: 14px;
+  height: 14px;
+}
+.titlebar-btn.window-control-close:hover {
+  color: var(--on-danger);
+  background: var(--danger);
+}

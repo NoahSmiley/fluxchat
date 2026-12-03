@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useChatStore, teardownChatEvents } from "@/stores/chat/index.js";
 import { useDMStore } from "@/stores/dm/index.js";
@@ -8,83 +8,127 @@ import { gateway } from "@/lib/ws.js";
 import { requestNotificationPermission } from "@/lib/notifications.js";
 import { useKeybindListener } from "@/hooks/useKeybindListener.js";
 import { useIdleDetection } from "@/hooks/useIdleDetection.js";
+import { Spinner } from "@/components/ui/index.js";
 import { ServerSidebar } from "@/components/sidebar/ServerSidebar.js";
 import { ChannelSidebar } from "@/components/sidebar/ChannelSidebar.js";
+import { DMSidebar } from "@/components/sidebar/DMSidebar.js";
 import { ChatView } from "@/components/chat/ChatView.js";
 import { DMChatView } from "@/components/chat/DMChatView.js";
 import { VoiceChannelView } from "@/components/voice/VoiceChannelView.js";
+import { VoiceStatusBar } from "@/components/voice/VoiceStatusBar.js";
 import { RoomToasts } from "@/components/voice/RoomToasts.js";
 import { PinnedStreamFloating } from "@/components/voice/PinnedStreamFloating.js";
 
 const SettingsModal = lazy(() => import("@/components/SettingsModal.js").then((m) => ({ default: m.SettingsModal })));
 
-const SERVER_RAIL_PX = 64;
-const SERVER_BAR_PX = 48;
-const CHANNEL_SIDEBAR_DEFAULT_PX = 240;
-const CHANNEL_SIDEBAR_MIN_PX = 200;
-const CHANNEL_SIDEBAR_MAX_PX = 480;
+const SIDEBAR_WIDTH_KEY = "flux-sidebar-width";
+const SIDEBAR_DEFAULT_PX = 248;
+const SIDEBAR_MIN_PX = 216;
+const SIDEBAR_MAX_PX = 400;
 
-interface GridLayout {
-  grid: CSSProperties;
-  server: CSSProperties;
-  channels: CSSProperties;
-  main: CSSProperties;
+const clampWidth = (px: number) => Math.round(Math.max(SIDEBAR_MIN_PX, Math.min(SIDEBAR_MAX_PX, px)));
+
+function loadSidebarWidth(): number {
+  try {
+    const saved = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
+    return saved ? clampWidth(saved) : SIDEBAR_DEFAULT_PX;
+  } catch {
+    return SIDEBAR_DEFAULT_PX;
+  }
 }
 
-/** Places the server rail (or bar, when on top/bottom), the channel sidebar and the main view. */
-function gridLayout(position: SidebarPosition, withChannels: boolean, channelsWidth: number): GridLayout {
-  const channelsCol = withChannels ? `${channelsWidth}px ` : "";
-  if (position === "top" || position === "bottom") {
-    const [serverRow, contentRow] = position === "top" ? [1, 2] : [2, 1];
-    return {
-      grid: {
-        gridTemplateColumns: withChannels ? `${channelsWidth}px 1fr` : "1fr",
-        gridTemplateRows: position === "top" ? `${SERVER_BAR_PX}px 1fr` : `1fr ${SERVER_BAR_PX}px`,
-      },
-      server: { gridRow: serverRow, gridColumn: "1 / -1" },
-      channels: withChannels ? { gridRow: contentRow, order: 1 } : {},
-      main: withChannels ? { gridRow: contentRow, order: 2 } : { gridRow: contentRow, gridColumn: "1 / -1" },
-    };
-  }
-  if (position === "right") {
-    return {
-      grid: { gridTemplateColumns: `${channelsCol}1fr ${SERVER_RAIL_PX}px`, gridTemplateRows: "1fr" },
-      server: { order: withChannels ? 3 : 2 },
-      channels: { order: 1 },
-      main: { order: withChannels ? 2 : 1 },
-    };
-  }
-  return {
-    grid: { gridTemplateColumns: `${SERVER_RAIL_PX}px ${channelsCol}1fr`, gridTemplateRows: "1fr" },
-    server: { order: 1 },
-    channels: { order: 2 },
-    main: { order: withChannels ? 3 : 2 },
-  };
+/** The sidebar's width, dragged from its edge and remembered. */
+function useSidebarWidth() {
+  const [width, setWidth] = useState(loadSidebarWidth);
+  const resize = (delta: number) => setWidth((w) => clampWidth(w + delta));
+  const commit = () => setWidth((w) => {
+    try {
+      localStorage.setItem(SIDEBAR_WIDTH_KEY, String(w));
+    } catch {
+      // Not saved; the width still applies for this session.
+    }
+    return w;
+  });
+  return { width, resize, commit };
 }
 
-function ResizeHandle({ onResize }: { onResize: (delta: number) => void }) {
+function ResizeHandle({ onResize, onCommit }: { onResize: (delta: number) => void; onCommit: () => void }) {
   const lastX = useRef(0);
 
-  function startDrag(e: React.MouseEvent) {
+  function startDrag(e: React.PointerEvent<HTMLDivElement>) {
     e.preventDefault();
     lastX.current = e.clientX;
-    const onMove = (move: MouseEvent) => {
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+    handle.dataset.dragging = "";
+    const onMove = (move: PointerEvent) => {
       onResize(move.clientX - lastX.current);
       lastX.current = move.clientX;
     };
     const onUp = () => {
-      document.removeEventListener("mousemove", onMove);
-      document.removeEventListener("mouseup", onUp);
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
+      handle.removeEventListener("pointermove", onMove);
+      handle.removeEventListener("pointerup", onUp);
+      handle.removeEventListener("pointercancel", onUp);
+      delete handle.dataset.dragging;
+      onCommit();
     };
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-    document.addEventListener("mousemove", onMove);
-    document.addEventListener("mouseup", onUp);
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("pointerup", onUp);
+    handle.addEventListener("pointercancel", onUp);
   }
 
-  return <div className="resize-handle" onMouseDown={startDrag} />;
+  return <div className="sidebar-resize" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" onPointerDown={startDrag} />;
+}
+
+/**
+ * The window's grid: the rail (down the left or right edge, or a bar along the top or bottom),
+ * the sidebar column (channels or conversations, with the voice panel at its foot) and the main
+ * view. The rail's position is a user setting; the sidebar sits beside the main view in all four.
+ */
+export function AppLayout({ position, rail, sidebar, voicePanel, main, sidebarWidth, onResizeSidebar, onCommitSidebar, children }: {
+  position: SidebarPosition;
+  rail: ReactNode;
+  /** Null hides the sidebar column. */
+  sidebar: ReactNode | null;
+  voicePanel?: ReactNode;
+  main: ReactNode;
+  sidebarWidth: number;
+  onResizeSidebar?: (delta: number) => void;
+  onCommitSidebar?: () => void;
+  children?: ReactNode;
+}) {
+  const style = { "--sidebar-width": sidebar ? `${sidebarWidth}px` : "0px" } as CSSProperties;
+
+  // Toasts sit in the corner clear of the rail.
+  useEffect(() => {
+    document.documentElement.dataset.rail = position;
+    return () => { delete document.documentElement.dataset.rail; };
+  }, [position]);
+
+  return (
+    <div className="app-layout" data-rail={position} data-sidebar={sidebar ? "" : undefined} style={style}>
+      <div className="app-rail">{rail}</div>
+      {sidebar && (
+        <aside className="app-sidebar">
+          <div className="app-sidebar-content">{sidebar}</div>
+          {voicePanel}
+          {onResizeSidebar && <ResizeHandle onResize={onResizeSidebar} onCommit={onCommitSidebar ?? (() => {})} />}
+        </aside>
+      )}
+      <main className="app-main main-content">{main}</main>
+      {children}
+    </div>
+  );
+}
+
+/** An empty main view: a title and a line of guidance, centered. */
+export function EmptyState({ title, children }: { title?: string; children?: ReactNode }) {
+  return (
+    <div className="layout-empty">
+      {title && <h2 className="layout-empty-title">{title}</h2>}
+      {children && <p className="layout-empty-text">{children}</p>}
+    </div>
+  );
 }
 
 /** While in voice but looking elsewhere, keep the pinned (or first) screen share visible. */
@@ -107,23 +151,28 @@ function FloatingStream({ viewingVoice }: { viewingVoice: boolean }) {
 
 function MainView({ showingDMs }: { showingDMs: boolean }) {
   const activeDMChannelId = useDMStore((s) => s.activeDMChannelId);
-  const { activeServerId, activeChannelId, activeChannelType } = useChatStore(useShallow((s) => ({
+  const { activeServerId, activeChannelId, activeChannelType, hasTextChannels } = useChatStore(useShallow((s) => ({
     activeServerId: s.activeServerId,
     activeChannelId: s.activeChannelId,
     activeChannelType: s.channels.find((c) => c.id === s.activeChannelId)?.type,
+    hasTextChannels: s.channels.some((c) => c.type === "text"),
   })));
 
   if (showingDMs) {
     if (activeDMChannelId) return <DMChatView />;
     return (
-      <div className="empty-state">
-        <h2>Direct Messages</h2>
-        <p>Select a conversation or start a new one</p>
-      </div>
+      <EmptyState title="Direct messages">
+        Pick a conversation, or click someone on the rail to start one. Messages are end-to-end encrypted.
+      </EmptyState>
     );
   }
   if (activeChannelId) return activeChannelType === "voice" ? <VoiceChannelView /> : <ChatView />;
-  return <div className="empty-state">{!activeServerId && <p>Loading...</p>}</div>;
+  if (!activeServerId) return <div className="layout-empty"><Spinner size={20} label="Loading Flux" /></div>;
+  return (
+    <EmptyState title={hasTextChannels ? "Pick a channel" : "No channels yet"}>
+      {hasTextChannels ? "Choose a channel on the left, or join a room to talk." : "Join a room to talk, or create a channel to write."}
+    </EmptyState>
+  );
 }
 
 export function MainLayout() {
@@ -137,8 +186,8 @@ export function MainLayout() {
     viewingVoice: s.channels.find((c) => c.id === s.activeChannelId)?.type === "voice",
   })));
   const showingDMs = useDMStore((s) => s.showingDMs);
-  const sidebarPosition = useUIStore((s) => s.sidebarPosition);
-  const [sidebarWidth, setSidebarWidth] = useState(CHANNEL_SIDEBAR_DEFAULT_PX);
+  const position = useUIStore((s) => s.sidebarPosition);
+  const sidebar = useSidebarWidth();
 
   useEffect(() => {
     gateway.connect();
@@ -155,31 +204,22 @@ export function MainLayout() {
     if (servers.length === 1 && !activeServerId && !showingDMs) selectServer(servers[0].id);
   }, [servers, activeServerId, showingDMs, selectServer]);
 
-  const showChannelSidebar = !showingDMs && !!activeServerId;
-  const layout = gridLayout(sidebarPosition, showChannelSidebar, sidebarWidth);
+  const sidebarContent = showingDMs ? <DMSidebar /> : activeServerId ? <ChannelSidebar /> : null;
 
   return (
-    <div className={`app-layout sidebar-${sidebarPosition}`} style={layout.grid}>
-      <div className="server-sidebar-cell" style={layout.server}>
-        <ServerSidebar />
-      </div>
-
-      {showChannelSidebar && (
-        <div className="sidebar-resizable" style={layout.channels}>
-          <ChannelSidebar />
-          <ResizeHandle
-            onResize={(delta) => setSidebarWidth((w) => Math.max(CHANNEL_SIDEBAR_MIN_PX, Math.min(CHANNEL_SIDEBAR_MAX_PX, w + delta)))}
-          />
-        </div>
-      )}
-
-      <main className="main-content" style={layout.main}>
-        <MainView showingDMs={showingDMs} />
-      </main>
-
+    <AppLayout
+      position={position}
+      rail={<ServerSidebar />}
+      sidebar={sidebarContent}
+      voicePanel={<VoiceStatusBar />}
+      main={<MainView showingDMs={showingDMs} />}
+      sidebarWidth={sidebar.width}
+      onResizeSidebar={sidebar.resize}
+      onCommitSidebar={sidebar.commit}
+    >
       <Suspense fallback={null}><SettingsModal /></Suspense>
       <RoomToasts />
       <FloatingStream viewingVoice={!showingDMs && viewingVoice} />
-    </div>
+    </AppLayout>
   );
 }
