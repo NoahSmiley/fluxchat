@@ -120,7 +120,13 @@ pub fn create_encoder_with(
                 let relay = input::SinkRelay::new(out);
                 match nvenc::NvencEncoder::new(&gpu, config, options, relay.sink()) {
                     Ok(e) => return Ok(Box::new(e)),
-                    Err(_) => {
+                    Err(e) => {
+                        log::info!(
+                            "NVENC {:?} at {}x{}: {e}; trying Media Foundation",
+                            config.codec,
+                            config.width,
+                            config.height
+                        );
                         return Ok(Box::new(mf::MfEncoder::new(
                             &gpu,
                             config,
