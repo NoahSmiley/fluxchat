@@ -1,8 +1,10 @@
-import { RoomEvent, Track, type Room } from "livekit-client";
+import { RoomEvent, Track, type Participant, type RemoteTrackPublication, type Room, type TrackPublication } from "livekit-client";
 import { playStreamStartSound } from "@/lib/sounds.js";
 import { updateLobbyMusic } from "./lobby.js";
 import { syncParticipants, syncScreenSharers } from "./participants.js";
+import { playScreenShareAtOnce } from "./playout.js";
 import type { RemoteAudio } from "./remote-audio.js";
+import { streamIdentity } from "./stream-identity.js";
 import type { VoiceStore } from "./types.js";
 
 interface RoomBindings {
@@ -75,6 +77,18 @@ function setUnreadable(store: VoiceStore, identity: string, unreadable: boolean,
   store.setState({ e2eeUnreadable: next });
 }
 
+/**
+ * The webview never watches or plays our own native stream (`<userId>-stream`): it would take
+ * the stream's whole bitrate to show us our own screen, and play our own app audio back to us.
+ * The call shows a local preview instead. True when the publication is ours (now unsubscribed).
+ */
+function declineOwnStream(room: Room, publication: TrackPublication, participant: Participant): boolean {
+  if (participant.identity !== streamIdentity(room.localParticipant.identity)) return false;
+  const remote = publication as RemoteTrackPublication;
+  if (remote.isDesired || remote.isSubscribed) remote.setSubscribed(false);
+  return true;
+}
+
 function bindRemoteAudio(room: Room, { store, remoteAudio }: RoomBindings) {
   room
     .on(RoomEvent.EncryptionError, (_error, participant) => {
@@ -85,12 +99,13 @@ function bindRemoteAudio(room: Room, { store, remoteAudio }: RoomBindings) {
     })
     .on(RoomEvent.ParticipantDisconnected, (participant) => setUnreadable(store, participant.identity, false))
     .on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
-      if (track.kind !== Track.Kind.Audio) return;
+      if (track.kind !== Track.Kind.Audio || declineOwnStream(room, publication, participant)) return;
       // livekit-client plays a track the server marks unencrypted as it comes; calls fail closed.
       if (!publication.isEncrypted) {
         setUnreadable(store, participant.identity, true, { expires: false });
         return;
       }
+      if (publication.source === Track.Source.ScreenShareAudio) playScreenShareAtOnce(track);
       const volume = store.getState().participantVolumes[participant.identity] ?? 1;
       remoteAudio.add(publication.trackSid, track, participant.identity, volume);
     })
@@ -102,16 +117,20 @@ function bindRemoteAudio(room: Room, { store, remoteAudio }: RoomBindings) {
 function bindScreenShare(room: Room, store: VoiceStore) {
   const sharersChanged = () => syncScreenSharers(store);
   room
-    .on(RoomEvent.TrackSubscribed, (track) => {
-      if (track.kind === Track.Kind.Video) sharersChanged();
+    .on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
+      if (track.kind !== Track.Kind.Video || declineOwnStream(room, publication, participant)) return;
+      if (publication.source === Track.Source.ScreenShare) playScreenShareAtOnce(track);
+      sharersChanged();
     })
     .on(RoomEvent.TrackUnsubscribed, (track) => {
       if (track.kind !== Track.Kind.Video) return;
       track.detach();
       sharersChanged();
     })
-    .on(RoomEvent.TrackPublished, (publication) => {
-      if (publication.source === Track.Source.ScreenShare) playStreamStartSound();
+    .on(RoomEvent.TrackPublished, (publication, participant) => {
+      // Our own native stream is listed (with its local preview) but never subscribed to.
+      const own = declineOwnStream(room, publication, participant);
+      if (!own && publication.source === Track.Source.ScreenShare) playStreamStartSound();
       sharersChanged();
     })
     .on(RoomEvent.TrackUnpublished, sharersChanged)

@@ -12,7 +12,10 @@ export interface ChatStateMessage {
 export interface VoiceStateMessage {
   type: "voice-state";
   connectedChannelId: string | null;
+  /** The member sharing. */
   screenSharerParticipantId: string | null;
+  /** Who publishes it in the screen room: the member, or `<userId>-stream` (docs/STREAMING.md). */
+  screenSharerIdentity: string | null;
   screenSharerUsername: string | null;
 }
 

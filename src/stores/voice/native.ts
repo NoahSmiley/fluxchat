@@ -8,8 +8,8 @@ import { isPopout } from "@/lib/broadcast.js";
  * The desktop app's native voice engine (crates/flux-voice through src-tauri/src/voice.rs). In
  * the desktop app, voice never touches the webview: the engine captures, processes (echo
  * cancellation, the noise model, gain control), publishes, receives, mixes and plays, and the
- * webview only drives it and shows its state. Screen share is still published from the webview;
- * `nativeStream` below is the native replacement (hardware capture and encoding), not yet wired.
+ * webview only drives it and shows its state. Screen share is published natively too (`nativeStream`
+ * below: hardware capture and encoding); the webview only watches.
  */
 
 /** Native voice runs in the desktop app's main window; pop-outs and browsers use the web path. */
@@ -283,14 +283,28 @@ export type NativeStreamEvent =
   | { type: "streamStats"; stats: NativeStreamStats }
   | { type: "streamEncryption"; identity: string; state: NativeEncryptionState };
 
+/** A still picture of a target, for the Go Live picker. */
+export interface NativeStreamThumbnail {
+  id: string;
+  width: number;
+  height: number;
+  /** `data:image/jpeg;base64,...` */
+  dataUrl: string;
+}
+
 /**
  * The desktop app's native stream: screen share captured and encoded in hardware and published
- * as `<userId>-stream` in the screen room (crates/flux-voice/src/stream.rs). Not wired into the
- * UI or the session yet.
+ * as `<userId>-stream` in the screen room (crates/flux-voice/src/stream.rs). The call drives it
+ * through `native-stream.ts`; the Go Live picker chooses what it captures.
  */
 export const nativeStream = {
   /** Displays, windows and applications (asks for Screen Recording permission on first use). */
   listTargets: () => invoke<NativeStreamTarget[]>("stream_list_targets"),
+  /**
+   * Pictures of targets, each inside `maxSize` pixels square (macOS 14+; none on Windows yet,
+   * nor for a target that can't be captured). Rejects only when screen capture isn't allowed.
+   */
+  thumbnails: (ids: string[], maxSize: number) => invoke<NativeStreamThumbnail[]>("stream_thumbnails", { ids, maxSize }),
   /** The hardware encoders, measured (about a second the first time). */
   caps: () => invoke<NativeStreamCaps[]>("stream_caps"),
   /** Set the stream's key and send index first: until then nothing it sends can be decrypted. */
@@ -312,6 +326,8 @@ export const nativeStream = {
    */
   setCodec: (codec: NativeStreamCodec) => invoke<NativeStreamCodec>("stream_set_codec", { codec }),
   stats: () => invoke<NativeStreamStats>("stream_stats"),
+  /** Opens System Settings at Screen Recording (macOS), where Flux is allowed to capture. */
+  openPermissionSettings: () => invoke<void>("stream_open_permission_settings"),
   /** Subscribes to the stream's notifications alone; resolves to the unsubscribe function. */
   onEvent: (handler: (event: NativeStreamEvent) => void): Promise<() => void> =>
     listen<NativeVoiceEvent>("voice-event", (e) => {

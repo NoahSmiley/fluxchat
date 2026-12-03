@@ -163,6 +163,8 @@ export class FakeMediaElement {
 
 export class FakeRemoteTrack {
   readonly element = new FakeMediaElement();
+  /** The WebRTC receiver, as Chromium has it (WebKit has no jitterBufferTarget). */
+  readonly receiver = { jitterBufferTarget: null as number | null };
   constructor(public kind: "audio" | "video" = "audio") {}
   attach = vi.fn(() => this.element);
   detach = vi.fn();
@@ -278,13 +280,26 @@ export class FakeLocalParticipant extends Emitter {
   }
 
   setMetadata = vi.fn(async (_metadata: string) => {});
+  setAttributes = vi.fn(async (_attributes: Record<string, string>) => {});
   setScreenShareEnabled = vi.fn(async () => undefined);
+}
+
+/** A remote track publication, with the subscription switch the webview uses on our own stream. */
+export class FakeRemotePublication {
+  isSubscribed = true;
+  isDesired = true;
+  setSubscribed = vi.fn((subscribed: boolean) => {
+    this.isSubscribed = subscribed;
+    this.isDesired = subscribed;
+  });
+  constructor(public source: string, public trackSid: string, public isEncrypted = true) {}
 }
 
 export class FakeRemoteParticipant {
   audioLevel = 0;
   isMicrophoneEnabled = true;
   metadata: string | undefined = undefined;
+  attributes: Record<string, string> = {};
   permissions: { canPublish: boolean } | undefined = undefined;
   name: string | undefined;
   readonly videoTrackPublications = new Map<string, { source: string; isEncrypted?: boolean }>();
@@ -336,6 +351,7 @@ export function fakeLiveKitModule() {
       ParticipantConnected: "participantConnected",
       ParticipantDisconnected: "participantDisconnected",
       ParticipantMetadataChanged: "participantMetadataChanged",
+      ParticipantAttributesChanged: "participantAttributesChanged",
       TrackMuted: "trackMuted",
       TrackUnmuted: "trackUnmuted",
       TrackSubscribed: "trackSubscribed",

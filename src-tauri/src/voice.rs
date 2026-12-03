@@ -252,6 +252,22 @@ pub async fn stream_thumbnails(
     }
 }
 
+/// Opens the system's Screen Recording privacy settings, where Flux is allowed to capture the
+/// screen (macOS). Elsewhere there is no such setting and nothing happens.
+#[tauri::command]
+pub fn stream_open_permission_settings() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("/usr/bin/open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    Ok(())
+}
+
 /// Stops the native stream as the app quits, so viewers see it end at once instead of when the
 /// server notices the connection gone. Waits up to two seconds.
 pub fn stop_stream_on_exit(app: &AppHandle) {

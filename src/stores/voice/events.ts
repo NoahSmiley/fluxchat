@@ -36,6 +36,7 @@ function broadcastVoiceState({ connectedChannelId, screenSharers, pinnedScreenSh
     type: "voice-state",
     connectedChannelId,
     screenSharerParticipantId: sharer?.participantId ?? null,
+    screenSharerIdentity: sharer?.identity ?? null,
     screenSharerUsername: sharer?.username ?? null,
   });
 }
