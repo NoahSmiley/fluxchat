@@ -19,9 +19,22 @@ function Link({ href, className, children }: { href?: string; className?: string
   return <a className={className} href={safe} target="_blank" rel="noopener noreferrer">{children}</a>;
 }
 
+/** A small round icon (author, site, footer); gone if it can't load. */
 function Icon({ media }: { media?: EmbedMedia }) {
-  if (!media) return null;
-  return <img className="embed-icon" src={mediaSrc(media)} alt="" width={20} height={20} loading="lazy" draggable={false} />;
+  const [failed, setFailed] = useState(false);
+  if (!media || failed) return null;
+  return (
+    <img
+      className="embed-icon"
+      src={mediaSrc(media)}
+      alt=""
+      width={20}
+      height={20}
+      loading="lazy"
+      draggable={false}
+      onError={() => setFailed(true)}
+    />
+  );
 }
 
 function Description({ text, lines }: { text: string; lines: number }) {
@@ -94,7 +107,7 @@ export function EmbedCard({ layout }: { layout: CardLayout }) {
             {embed.provider.name}
           </Link>
         )}
-        {embed.author && (
+        {embed.author && embed.author.name !== embed.provider?.name && (
           <div className="embed-author">
             <Icon media={embed.author.icon} />
             <Link className="embed-author-name" href={embed.author.url}>{embed.author.name}</Link>

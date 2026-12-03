@@ -54,7 +54,6 @@ const BRAND_COLORS: &[(&str, &str)] = &[
     ("reddit.com", "#ff4500"),
     ("spotify.com", "#1db954"),
     ("soundcloud.com", "#ff5500"),
-    ("vimeo.com", "#17d5ff"),
 ];
 
 /// True when `host` is `domain` or a subdomain of it.

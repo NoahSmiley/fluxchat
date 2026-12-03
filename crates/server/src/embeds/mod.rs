@@ -230,7 +230,11 @@ impl Unfurler {
         if let Some(id) = players::vimeo(url) {
             let oembed: OEmbed = self
                 .fetcher
-                .json(&with_query(&ep.vimeo_oembed, &[("url", link)])?)
+                // At 1280 wide, the thumbnail is the full-size still.
+                .json(&with_query(
+                    &ep.vimeo_oembed,
+                    &[("url", link), ("width", "1280")],
+                )?)
                 .await?;
             return Some(players::vimeo_embed(link, &id, &oembed));
         }

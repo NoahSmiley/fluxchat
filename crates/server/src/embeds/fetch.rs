@@ -46,7 +46,8 @@ impl Request<'_> {
 
     pub fn media() -> Self {
         Self {
-            accept: "image/avif,image/webp,image/png,image/jpeg,image/gif,*/*;q=0.5",
+            // No AVIF: older WebKit (macOS before 13) cannot show it.
+            accept: "image/webp,image/png,image/jpeg,image/gif,*/*;q=0.5",
             timeout: Duration::from_secs(10),
             ..Self::page()
         }

@@ -102,7 +102,6 @@ pub fn vimeo_embed(url: &str, id: &str, oembed: &OEmbed) -> Embed {
             .description
             .as_deref()
             .and_then(|d| text::clean(d, DESCRIPTION_MAX, false)),
-        color: Some("#17d5ff".into()),
         images: oembed_thumbnail(oembed).into_iter().collect(),
         player: Some(Player {
             kind: PlayerKind::Vimeo,
