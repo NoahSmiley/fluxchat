@@ -1,7 +1,7 @@
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, searchForWorkspaceRoot, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { resolve } from "path";
-import { readFileSync } from "fs";
+import { existsSync, readFileSync, realpathSync } from "fs";
 
 const { version } = JSON.parse(readFileSync(resolve(__dirname, "package.json"), "utf8")) as { version: string };
 
@@ -28,6 +28,11 @@ function servePublicMjs(): Plugin {
   };
 }
 
+// A git worktree may symlink node_modules to the main checkout's; let the dev server read files
+// (the bundled Inter font, for one) through that link.
+const nodeModules = resolve(__dirname, "node_modules");
+const fsAllow = [searchForWorkspaceRoot(process.cwd()), ...(existsSync(nodeModules) ? [realpathSync(nodeModules)] : [])];
+
 const apiTarget = `http://localhost:${process.env.API_PORT || "3001"}`;
 
 export default defineConfig({
@@ -47,6 +52,7 @@ export default defineConfig({
     host: "127.0.0.1",
     port: parseInt(process.env.VITE_PORT || "1420"),
     strictPort: true,
+    fs: { allow: fsAllow },
     // No Cross-Origin-Embedder-Policy: it breaks the Spotify SDK.
     headers: {
       "Cross-Origin-Opener-Policy": "same-origin",
