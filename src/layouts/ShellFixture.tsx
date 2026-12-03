@@ -205,6 +205,20 @@ function useFixtureStores(params: URLSearchParams) {
     };
   }, [inVoice, live]);
 
+  // For scripts: people joining and leaving rooms, to see the rows fold in and out.
+  useEffect(() => {
+    const setRoom = (roomId: string, update: (ids: string[]) => string[]) => useVoiceStore.setState((s) => {
+      const ids = update((s.channelParticipants[roomId] ?? []).map((x) => x.userId));
+      return { channelParticipants: { ...s.channelParticipants, [roomId]: ids.map(p) } };
+    });
+    const api = {
+      join: (roomId: string, userId: string) => setRoom(roomId, (ids) => [...ids.filter((id) => id !== userId), userId]),
+      leave: (roomId: string, userId: string) => setRoom(roomId, (ids) => ids.filter((id) => id !== userId)),
+    };
+    Object.assign(window, { __shellFixture: api });
+    return () => { delete (window as { __shellFixture?: unknown }).__shellFixture; };
+  }, []);
+
   return { ready, rail, view, inVoice };
 }
 
