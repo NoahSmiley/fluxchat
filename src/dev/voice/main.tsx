@@ -2,7 +2,7 @@
 import "./fetchGuard.js";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { initThemeApplicator } from "@/lib/applyTheme.js";
+import { applyTheme } from "@/lib/applyTheme.js";
 // The app's stylesheets, in the app's order (src/main.tsx), so the fixture cascades like the app.
 import "@fontsource-variable/inter/opsz.css";
 import "@/styles/base.css";
@@ -52,9 +52,10 @@ import { VoiceFixture } from "./VoiceFixture.js";
 
 const scene = readScene();
 applyScene(scene);
-initThemeApplicator();
 
 const q = new URLSearchParams(location.search);
+// ?theme=minimal previews a preset without saving it (the user's theme store is never written).
+applyTheme({ activeTheme: { type: "preset", id: q.get("theme") === "minimal" ? "minimal" : "liminal" }, customThemes: [] });
 const levels = q.get("levels");
 if (levels === "animate") {
   animateLevels(["noah", "ada", "priya"]);
