@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { useAuthStore } from "./stores/auth.js";
 import { prefetchEmojiFavorites } from "./lib/emojiCache.js";
@@ -8,6 +8,9 @@ import { SpotifyCallback } from "./pages/SpotifyCallback.js";
 import { MainLayout } from "./layouts/MainLayout.js";
 import { Titlebar } from "./components/Titlebar.js";
 import { UpdateToast } from "./components/UpdateToast.js";
+
+/** Every UI primitive in every state, for checking visuals. Dev builds only; tree-shaken from production. */
+const UIShowcase = import.meta.env.DEV ? lazy(() => import("./dev/UIShowcase.js")) : null;
 
 export function App() {
   const signedIn = useAuthStore((s) => !!s.user);
@@ -40,6 +43,7 @@ export function App() {
         <Routes>
           <Route path="/login" element={signedIn ? <Navigate to="/" /> : <LoginPage />} />
           <Route path="/spotify-callback" element={<SpotifyCallback />} />
+          {UIShowcase && <Route path="/__ui" element={<Suspense><UIShowcase /></Suspense>} />}
           <Route path="/*" element={signedIn ? <MainLayout /> : <Navigate to="/login" />} />
         </Routes>
         {isTauri && <UpdateToast />}
