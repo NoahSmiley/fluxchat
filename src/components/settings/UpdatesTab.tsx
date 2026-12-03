@@ -1,44 +1,71 @@
 import { useShallow } from "zustand/react/shallow";
 import { useUIStore } from "@/stores/ui.js";
 import { useUpdater, type UpdateStatus } from "@/hooks/useUpdater.js";
-import { SettingsCard, SettingsRow, ToggleSwitch } from "./SettingsCard.js";
+import { Badge, Button } from "@/components/ui/index.js";
+import { SettingsError, SettingsRow, SettingsSection, ToggleRow } from "./SettingsSection.js";
 
 const STATUS_LABELS: Record<UpdateStatus, string> = {
-  idle: "Check for updates",
-  checking: "Checking for updates...",
+  idle: "Not checked yet",
+  checking: "Checking for updates",
   available: "Update available",
-  downloading: "Downloading...",
-  ready: "Update ready — restart to apply",
+  downloading: "Downloading",
+  ready: "Update ready. Restart to apply it.",
   "up-to-date": "You're up to date",
-  error: "Update check failed",
+  error: "The update check failed",
 };
 
+/** What the updater exposes, so a fixture can show any state. */
+export type UpdaterView = Pick<ReturnType<typeof useUpdater>, "status" | "version" | "progress" | "error" | "checkForUpdate" | "downloadAndInstall" | "relaunch">;
+
 export function UpdatesTab() {
+  const betaUpdates = useUIStore((s) => s.betaUpdates);
+  return <UpdatesPage updater={useUpdater(betaUpdates)} />;
+}
+
+export function UpdatesPage({ updater }: { updater: UpdaterView }) {
   const { betaUpdates, setBetaUpdates } = useUIStore(useShallow((s) => ({
     betaUpdates: s.betaUpdates, setBetaUpdates: s.setBetaUpdates,
   })));
-  const updater = useUpdater(betaUpdates);
-
-  const label = updater.status === "available" ? `Update available: v${updater.version}`
-    : updater.status === "downloading" ? `Downloading... ${updater.progress}%`
-    : STATUS_LABELS[updater.status];
+  const { status } = updater;
+  const statusText = status === "available" && updater.version ? `Version ${updater.version} is available` : STATUS_LABELS[status];
 
   return (
-    <SettingsCard title="App Version" description={`v${__APP_VERSION__}${betaUpdates ? " (Beta Channel)" : ""}`}>
-      <SettingsRow label="Beta Updates" description="Receive early access builds (may be less stable)">
-        <ToggleSwitch checked={betaUpdates} onChange={setBetaUpdates} />
+    <SettingsSection label="Version">
+      <SettingsRow
+        label={
+          <>
+            Flux <span className="settings-version">{__APP_VERSION__}</span>
+            {betaUpdates && <Badge>Beta channel</Badge>}
+          </>
+        }
+        description={statusText}
+        below={(status === "downloading" || updater.error) && (
+          <>
+            {status === "downloading" && (
+              <div className="progress" role="progressbar" aria-label="Downloading the update" aria-valuemin={0} aria-valuemax={100} aria-valuenow={updater.progress}>
+                <div className="progress-track">
+                  <div className="progress-fill" style={{ width: `${updater.progress}%` }} />
+                </div>
+                <span className="progress-value">{updater.progress}%</span>
+              </div>
+            )}
+            {updater.error && <SettingsError>{updater.error}</SettingsError>}
+          </>
+        )}
+      >
+        {(status === "idle" || status === "up-to-date" || status === "error") && (
+          <Button onClick={updater.checkForUpdate}>{status === "idle" ? "Check for updates" : "Check again"}</Button>
+        )}
+        {status === "checking" && <Button loading>Checking</Button>}
+        {status === "available" && <Button variant="primary" onClick={updater.downloadAndInstall}>Update</Button>}
+        {status === "ready" && <Button variant="primary" onClick={updater.relaunch}>Restart</Button>}
       </SettingsRow>
-      <SettingsRow label={label} description={updater.error && <span className="settings-row-error-text">{updater.error}</span>}>
-        {updater.status === "idle" && <button className="btn-small" onClick={updater.checkForUpdate}>Check</button>}
-        {updater.status === "up-to-date" && <button className="btn-small" onClick={updater.checkForUpdate}>Check Again</button>}
-        {updater.status === "available" && <button className="btn-small" onClick={updater.downloadAndInstall}>Update</button>}
-        {updater.status === "ready" && <button className="btn-small" onClick={updater.relaunch}>Restart</button>}
-      </SettingsRow>
-      {updater.status === "downloading" && (
-        <div className="update-progress-bar">
-          <div className="update-progress-fill" style={{ width: `${updater.progress}%` }} />
-        </div>
-      )}
-    </SettingsCard>
+      <ToggleRow
+        label="Beta updates"
+        description="Early builds, before everyone else. They may be less stable."
+        checked={betaUpdates}
+        onChange={setBetaUpdates}
+      />
+    </SettingsSection>
   );
 }

@@ -1,10 +1,10 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { ProfileUpdate } from "@/types/shared.js";
 import { useAuthStore } from "@/stores/auth.js";
-import { Avatar } from "@/components/ui/index.js";
+import { Avatar, Button, Input } from "@/components/ui/index.js";
 import { ImageCropModal, AVATAR_CROP, BANNER_CROP } from "@/components/modals/ImageCropModal.js";
-import { SettingsCard, SettingsRow } from "./SettingsCard.js";
+import { SettingsError, SettingsRow, SettingsSection, useEscapeToCancel } from "./SettingsSection.js";
 
 function readAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -33,11 +33,53 @@ function useImagePicker(onPicked: (dataUrl: string, file: File) => void, onError
   return { inputRef, handleChange, open: () => inputRef.current?.click() };
 }
 
+/** The username, with an inline editor: Enter saves, Escape cancels. */
+function UsernameRow({ username, saving, onSave }: {
+  username: string;
+  saving: boolean;
+  onSave: (name: string) => Promise<boolean>;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const editRef = useRef<HTMLDivElement>(null);
+  const id = useId();
+  useEscapeToCancel(draft !== null, editRef, () => setDraft(null));
+
+  async function submit() {
+    if (await onSave(draft ?? "")) setDraft(null);
+  }
+
+  if (draft === null) {
+    return (
+      <SettingsRow label="Username" description={username}>
+        <Button onClick={() => setDraft(username)}>Edit</Button>
+      </SettingsRow>
+    );
+  }
+  return (
+    <SettingsRow label="Username" htmlFor={id} description="2 to 32 characters">
+      <div ref={editRef} className="settings-actions profile-field-edit">
+        <Input
+          id={id}
+          className="settings-field"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") submit();
+          }}
+          autoFocus
+          disabled={saving}
+        />
+        <Button variant="ghost" onClick={() => setDraft(null)}>Cancel</Button>
+        <Button variant="primary" onClick={submit} loading={saving}>Save</Button>
+      </div>
+    </SettingsRow>
+  );
+}
+
 export function ProfileTab() {
   const { user, updateProfile, logout } = useAuthStore(useShallow((s) => ({
     user: s.user, updateProfile: s.updateProfile, logout: s.logout,
   })));
-  const [usernameDraft, setUsernameDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingBanner, setSavingBanner] = useState(false);
@@ -65,82 +107,68 @@ export function ProfileTab() {
   }, setError);
   const bannerPicker = useImagePicker((dataUrl) => setBannerToCrop(dataUrl), setError);
 
-  async function submitUsername() {
-    const trimmed = usernameDraft?.trim();
-    if (!trimmed || trimmed === user?.username) return setUsernameDraft(null);
-    if (trimmed.length < 2 || trimmed.length > 32) return setError("Username must be 2-32 characters");
-    if (await save({ username: trimmed }, setSavingProfile, "Failed to update username")) setUsernameDraft(null);
+  async function saveUsername(draft: string) {
+    const trimmed = draft.trim();
+    if (!trimmed || trimmed === user?.username) return true;
+    if (trimmed.length < 2 || trimmed.length > 32) {
+      setError("Username must be 2-32 characters");
+      return false;
+    }
+    return save({ username: trimmed }, setSavingProfile, "Failed to update username");
   }
 
+  const username = user?.username ?? "";
   return (
     <>
-      <SettingsCard title="Avatar">
-        <div className="profile-avatar-section">
-          <Avatar name={user?.username ?? ""} src={user?.image} size={72} />
-          <div className="profile-avatar-actions">
-            <button className="btn-small btn-primary" onClick={avatarPicker.open} disabled={savingProfile}>
-              Upload Photo
-            </button>
+      {/* How others see you: the header, with your avatar over its lower edge. */}
+      <div className="profile-preview">
+        <div
+          className="profile-preview-banner"
+          style={user?.bannerCss ? { backgroundImage: `url(${user.bannerCss})` } : undefined}
+          data-empty={!user?.bannerCss || undefined}
+        />
+        <div className="profile-preview-identity">
+          <span className="profile-preview-avatar">
+            <Avatar name={username} src={user?.image} size={72} decorative />
+          </span>
+          <span className="profile-preview-name">{username}</span>
+        </div>
+      </div>
+
+      {error && <SettingsError>{error}</SettingsError>}
+
+      <SettingsSection label="Pictures">
+        <SettingsRow label="Avatar" description="A square image. GIFs keep their animation.">
+          <div className="settings-actions">
             {user?.image && (
-              <button className="btn-small" onClick={() => save({ image: null }, setSavingProfile, "Failed to remove image")} disabled={savingProfile}>
+              <Button variant="ghost" onClick={() => save({ image: null }, setSavingProfile, "Failed to remove image")} disabled={savingProfile}>
                 Remove
-              </button>
+              </Button>
             )}
+            <Button onClick={avatarPicker.open} loading={savingProfile}>Upload avatar</Button>
             <input ref={avatarPicker.inputRef} type="file" accept="image/*,image/gif" hidden onChange={avatarPicker.handleChange} />
           </div>
-        </div>
-      </SettingsCard>
-
-      <SettingsCard title="Profile Header">
-        {user?.bannerCss && <div className="banner-preview" style={{ backgroundImage: `url(${user.bannerCss})` }} />}
-        <div className="profile-avatar-actions">
-          <button className="btn-small btn-primary" onClick={bannerPicker.open} disabled={savingBanner}>
-            Upload Header
-          </button>
-          {user?.bannerCss && (
-            <button className="btn-small" disabled={savingBanner} onClick={() => save({ bannerCss: null }, setSavingBanner, "Failed to remove header")}>
-              Remove
-            </button>
-          )}
-          <input ref={bannerPicker.inputRef} type="file" accept="image/*" hidden onChange={bannerPicker.handleChange} />
-        </div>
-      </SettingsCard>
-
-      <SettingsCard title="Username">
-        {usernameDraft !== null ? (
-          <div className="profile-field-edit">
-            <input
-              type="text"
-              value={usernameDraft}
-              onChange={(e) => setUsernameDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") submitUsername();
-                if (e.key === "Escape") setUsernameDraft(null);
-              }}
-              autoFocus
-              disabled={savingProfile}
-            />
-            <button className="btn-small btn-primary" onClick={submitUsername} disabled={savingProfile}>Save</button>
-            <button className="btn-small" onClick={() => setUsernameDraft(null)}>Cancel</button>
-          </div>
-        ) : (
-          <SettingsRow label={user?.username}>
-            <button className="btn-small" onClick={() => setUsernameDraft(user?.username ?? "")}>Edit</button>
-          </SettingsRow>
-        )}
-      </SettingsCard>
-
-      <SettingsCard title="Email">
-        <SettingsRow label={user?.email} />
-      </SettingsCard>
-
-      {error && <div className="profile-error">{error}</div>}
-
-      <SettingsCard>
-        <SettingsRow label="Sign Out" description="Sign out of your account">
-          <button className="btn-small btn-danger" onClick={logout}>Sign Out</button>
         </SettingsRow>
-      </SettingsCard>
+        <SettingsRow label="Header" description="A wide image across the top of your profile, cropped to 3:1.">
+          <div className="settings-actions">
+            {user?.bannerCss && (
+              <Button variant="ghost" onClick={() => save({ bannerCss: null }, setSavingBanner, "Failed to remove header")} disabled={savingBanner}>
+                Remove
+              </Button>
+            )}
+            <Button onClick={bannerPicker.open} loading={savingBanner}>Upload header</Button>
+            <input ref={bannerPicker.inputRef} type="file" accept="image/*" hidden onChange={bannerPicker.handleChange} />
+          </div>
+        </SettingsRow>
+      </SettingsSection>
+
+      <SettingsSection label="Account">
+        <UsernameRow username={username} saving={savingProfile} onSave={saveUsername} />
+        <SettingsRow label="Email" description={user?.email} />
+        <SettingsRow label="Sign out" description="Sign out of Flux on this device.">
+          <Button onClick={logout}>Sign out</Button>
+        </SettingsRow>
+      </SettingsSection>
 
       {avatarToCrop && (
         <ImageCropModal

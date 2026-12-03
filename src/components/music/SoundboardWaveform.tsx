@@ -96,6 +96,11 @@ export function WaveformCanvas({
 
     const W = canvas.width;
     const H = canvas.height;
+    // Theme colors, read from the tokens (a custom theme re-skins the waveform too).
+    const style = getComputedStyle(canvas);
+    const token = (name: string) => style.getPropertyValue(name).trim();
+    const wave = token("--text-muted");
+    const accent = token("--accent");
     const data = audioBuffer.getChannelData(0);
     const samplesPerPx = Math.floor(data.length / W);
 
@@ -110,18 +115,20 @@ export function WaveformCanvas({
         if (v > max) max = v;
       }
       const barH = Math.max(2, max * H);
-      ctx.fillStyle = "rgba(255,255,255,0.35)";
+      ctx.fillStyle = wave;
       ctx.fillRect(x, (H - barH) / 2, 1, barH);
     }
 
     // Draw selection region
     const selX1 = Math.round((startSec / duration) * W);
     const selX2 = Math.round((endSec / duration) * W);
-    ctx.fillStyle = "rgba(88, 166, 255, 0.25)";
+    ctx.fillStyle = accent;
+    ctx.globalAlpha = 0.14;
     ctx.fillRect(selX1, 0, selX2 - selX1, H);
+    ctx.globalAlpha = 1;
 
     // Draw handles
-    ctx.fillStyle = "#58a6ff";
+    ctx.fillStyle = accent;
     ctx.fillRect(selX1, 0, 3, H);
     ctx.fillRect(selX2 - 3, 0, 3, H);
   }, [audioBuffer, startSec, endSec, duration]);
@@ -162,7 +169,6 @@ export function WaveformCanvas({
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
-      style={{ cursor: "ew-resize" }}
     >
       <canvas ref={canvasRef} className="trim-waveform-canvas" width={600} height={64} />
     </div>

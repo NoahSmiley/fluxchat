@@ -1,17 +1,24 @@
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { ServerWithRole } from "@/types/shared.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useUIStore } from "@/stores/ui.js";
-import { SettingsCard, SettingsRow } from "./SettingsCard.js";
+import { Button, Input } from "@/components/ui/index.js";
+import { SettingsError, SettingsRow, SettingsSection, useEscapeToCancel } from "./SettingsSection.js";
+
+const formatDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
 
 export function ServerOverviewTab({ server }: { server: ServerWithRole }) {
   const username = useAuthStore((s) => s.user?.username);
+  const owner = useChatStore((s) => s.members.find((m) => m.serverId === server.id && m.userId === server.ownerId)?.username);
   const isOwner = server.role === "owner";
   const [nameDraft, setNameDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState("");
+  const editRef = useRef<HTMLDivElement>(null);
+  const nameId = useId();
+  useEscapeToCancel(nameDraft !== null, editRef, () => setNameDraft(null));
 
   async function saveName() {
     const name = nameDraft?.trim();
@@ -40,42 +47,41 @@ export function ServerOverviewTab({ server }: { server: ServerWithRole }) {
 
   return (
     <>
-      {error && <div className="auth-error">{error}</div>}
+      {error && <SettingsError>{error}</SettingsError>}
 
-      <SettingsCard title="Server Management">
-        <SettingsRow label="Server Name" description={server.name}>
-          {isOwner && nameDraft === null && (
-            <button className="btn-small" onClick={() => setNameDraft(server.name)}>Rename</button>
-          )}
-        </SettingsRow>
-        {nameDraft !== null && (
-          <div className="settings-row settings-row-form">
-            <input
-              type="text"
-              value={nameDraft}
-              onChange={(e) => setNameDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") saveName();
-                if (e.key === "Escape") setNameDraft(null);
-              }}
-              autoFocus
-            />
-            <button className="btn-small btn-primary" disabled={saving} onClick={saveName}>Save</button>
-            <button className="btn-small" onClick={() => setNameDraft(null)}>Cancel</button>
-          </div>
+      <SettingsSection label="Server">
+        {nameDraft === null ? (
+          <SettingsRow label="Name" description={server.name}>
+            {isOwner && <Button onClick={() => setNameDraft(server.name)}>Rename</Button>}
+          </SettingsRow>
+        ) : (
+          <SettingsRow label="Name" htmlFor={nameId}>
+            <div ref={editRef} className="settings-actions">
+              <Input
+                id={nameId}
+                className="settings-field"
+                value={nameDraft}
+                onChange={(e) => setNameDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") saveName();
+                }}
+                autoFocus
+              />
+              <Button variant="ghost" onClick={() => setNameDraft(null)}>Cancel</Button>
+              <Button variant="primary" onClick={saveName} loading={saving}>Save</Button>
+            </div>
+          </SettingsRow>
         )}
-        <SettingsRow label="Owner" description={isOwner ? `${username} (you)` : server.ownerId.slice(0, 8)} />
-        <SettingsRow label="Created" description={new Date(server.createdAt).toLocaleDateString()} />
-      </SettingsCard>
+        <SettingsRow label="Owner" description={isOwner ? `${username} (you)` : (owner ?? server.ownerId.slice(0, 8))} />
+        <SettingsRow label="Created" description={formatDate(server.createdAt)} />
+      </SettingsSection>
 
       {!isOwner && (
-        <SettingsCard title="Danger Zone">
-          <SettingsRow label="Leave Server" description="You can rejoin with an invite code.">
-            <button className="btn-small btn-danger" onClick={leave} disabled={leaving}>
-              {leaving ? "Leaving..." : "Leave"}
-            </button>
+        <SettingsSection label="Membership">
+          <SettingsRow label="Leave server" description="You can rejoin with an invite code.">
+            <Button variant="danger" onClick={leave} loading={leaving}>Leave server</Button>
           </SettingsRow>
-        </SettingsCard>
+        </SettingsSection>
       )}
     </>
   );

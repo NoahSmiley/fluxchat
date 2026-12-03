@@ -1,12 +1,19 @@
 import { useShallow } from "zustand/react/shallow";
 import { useNotifStore, type GlobalNotifSetting } from "@/stores/notifications.js";
-import { SettingsCard } from "./SettingsCard.js";
+import { SegmentedControl, type SegmentOption } from "@/components/ui/index.js";
+import { SettingsRow, SettingsSection } from "./SettingsSection.js";
 
-const OPTIONS: { value: GlobalNotifSetting; label: string; description: string }[] = [
-  { value: "all", label: "All Messages", description: "Get notified for every message in server channels" },
-  { value: "only_mentions", label: "Only @Mentions", description: "Only notify for @everyone, @here, or your @username" },
-  { value: "none", label: "Nothing", description: "Never notify for server channel messages" },
+const OPTIONS: SegmentOption<GlobalNotifSetting>[] = [
+  { value: "all", label: "All messages" },
+  { value: "only_mentions", label: "Mentions" },
+  { value: "none", label: "Nothing" },
 ];
+
+const DESCRIPTIONS: Record<GlobalNotifSetting, string> = {
+  all: "Every message in server channels notifies you.",
+  only_mentions: "Only @everyone, @here and your @username notify you.",
+  none: "Server channel messages never notify you.",
+};
 
 export function NotificationsTab() {
   const { defaultChannelSetting, setDefaultChannelSetting } = useNotifStore(useShallow((s) => ({
@@ -14,31 +21,24 @@ export function NotificationsTab() {
   })));
 
   return (
-    <>
-      <SettingsCard
-        title="Direct Messages"
-        description="You'll always be notified for every direct message. Mute individual users to suppress their notifications."
-      />
-      <SettingsCard
-        title="Server Messages"
-        description="Default notification behavior for server text channels. Individual channels and categories can override this."
+    <SettingsSection label="Notify me about">
+      <SettingsRow
+        label="Server messages"
+        description={`${DESCRIPTIONS[defaultChannelSetting]} Channels and categories can override this.`}
       >
-        {OPTIONS.map((opt) => (
-          <label key={opt.value} className="settings-radio-row">
-            <input
-              type="radio"
-              name="channel-notif"
-              checked={defaultChannelSetting === opt.value}
-              onChange={() => setDefaultChannelSetting(opt.value)}
-              className="settings-radio"
-            />
-            <div className="settings-row-info">
-              <span className="settings-row-label">{opt.label}</span>
-              <span className="settings-row-desc">{opt.description}</span>
-            </div>
-          </label>
-        ))}
-      </SettingsCard>
-    </>
+        <SegmentedControl
+          aria-label="Server messages"
+          value={defaultChannelSetting}
+          onChange={setDefaultChannelSetting}
+          options={OPTIONS}
+        />
+      </SettingsRow>
+      <SettingsRow
+        label="Direct messages"
+        description="Every direct message notifies you. Mute a person to silence theirs."
+      >
+        <span className="settings-value">Always</span>
+      </SettingsRow>
+    </SettingsSection>
   );
 }

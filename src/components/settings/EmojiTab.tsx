@@ -1,15 +1,16 @@
 import { useState, useEffect, useRef } from "react";
-import { Trash2, Upload } from "lucide-react";
+import { ImagePlus, Trash2 } from "lucide-react";
 import type { CustomEmoji, ServerWithRole } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
 import { customEmojiUrl } from "@/lib/emoji.js";
 import { useChatStore } from "@/stores/chat/index.js";
-import { SettingsCard } from "./SettingsCard.js";
+import { Avatar, Button, IconButton, Input, Spinner, Tooltip } from "@/components/ui/index.js";
+import { SettingsError, SettingsRow, SettingsSection } from "./SettingsSection.js";
 
 const MAX_EMOJI_BYTES = 256 * 1024;
 const NAME_REGEX = /^[a-zA-Z0-9_]{1,32}$/;
 
-function UploadForm({ serverId, onUploaded }: { serverId: string; onUploaded: (emoji: CustomEmoji) => void }) {
+function UploadRow({ serverId, onUploaded }: { serverId: string; onUploaded: (emoji: CustomEmoji) => void }) {
   const [name, setName] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
@@ -53,42 +54,53 @@ function UploadForm({ serverId, onUploaded }: { serverId: string; onUploaded: (e
     }
   }
 
+  const uploadingNow = progress > 0 && progress < 100;
   return (
-    <SettingsCard title="Upload Emoji" description="PNG, GIF, or WebP — max 256 KB. Name: letters, numbers, underscores, 1–32 chars.">
-      <div className="emoji-upload-form">
-        <div className="emoji-upload-drop" onClick={() => fileInputRef.current?.click()}>
-          {preview ? (
-            <img src={preview} alt="preview" className="emoji-upload-preview" />
-          ) : (
-            <>
-              <Upload size={20} />
-              <span>Choose image</span>
-            </>
-          )}
-        </div>
-        <input ref={fileInputRef} type="file" accept="image/*" hidden onChange={pickFile} />
-
-        <div className="emoji-upload-fields">
-          <input
-            type="text"
-            placeholder="emoji_name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") upload(); }}
-            disabled={uploading}
-          />
-          {progress > 0 && progress < 100 && (
-            <div className="emoji-upload-progress">
-              <div className="emoji-upload-progress-bar" style={{ width: `${progress}%` }} />
+    <SettingsRow
+      label="Add emoji"
+      description="PNG, GIF or WebP, up to 256 KB. Names are 1 to 32 letters, numbers and underscores."
+      alignTop
+      below={(uploadingNow || error) && (
+        <>
+          {uploadingNow && (
+            <div className="progress" role="progressbar" aria-label="Uploading" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}>
+              <div className="progress-track">
+                <div className="progress-fill" style={{ width: `${progress}%` }} />
+              </div>
+              <span className="progress-value">{progress}%</span>
             </div>
           )}
-          {error && <div className="emoji-upload-error">{error}</div>}
-          <button className="btn-small btn-primary" onClick={upload} disabled={!file || !name.trim() || uploading}>
-            {uploading ? "Uploading..." : "Upload"}
+          {error && <SettingsError>{error}</SettingsError>}
+        </>
+      )}
+    >
+      <div className="settings-actions">
+        <Tooltip content={preview ? "Change image" : "Choose image"} describe={false}>
+          <button
+            type="button"
+            className="emoji-upload-drop"
+            onClick={() => fileInputRef.current?.click()}
+            aria-label={preview ? "Change image" : "Choose image"}
+          >
+            {preview ? <img src={preview} alt="" className="emoji-upload-preview" /> : <ImagePlus />}
           </button>
-        </div>
+        </Tooltip>
+        <input ref={fileInputRef} type="file" accept="image/*" hidden onChange={pickFile} />
+        <Input
+          className="emoji-upload-name"
+          placeholder="emoji_name"
+          aria-label="Emoji name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") upload(); }}
+          disabled={uploading}
+          spellCheck={false}
+        />
+        <Button variant="primary" onClick={upload} disabled={!file || !name.trim()} loading={uploading}>
+          Upload
+        </Button>
       </div>
-    </SettingsCard>
+    </SettingsRow>
   );
 }
 
@@ -118,47 +130,43 @@ export function EmojiTab({ server }: { server: ServerWithRole }) {
     }
   }
 
-  if (!emojis && !error) return <div className="settings-loading">Loading...</div>;
+  if (!emojis && !error) return <div className="settings-loading"><Spinner label="Loading emojis" /></div>;
 
   return (
     <>
-      {error && <div className="auth-error">{error}</div>}
+      {error && <SettingsError>{error}</SettingsError>}
 
       {isAdmin && (
-        <UploadForm
-          serverId={server.id}
-          onUploaded={(emoji) => {
-            setEmojis((prev) => [...(prev ?? []), emoji]);
-            refreshPicker();
-          }}
-        />
+        <SettingsSection label="Upload">
+          <UploadRow
+            serverId={server.id}
+            onUploaded={(emoji) => {
+              setEmojis((prev) => [...(prev ?? []), emoji]);
+              refreshPicker();
+            }}
+          />
+        </SettingsSection>
       )}
 
-      <SettingsCard title={`Server Emojis (${emojis?.length ?? 0})`}>
+      <SettingsSection label={`${emojis?.length ?? 0} ${emojis?.length === 1 ? "emoji" : "emojis"}`}>
         {!emojis?.length ? (
-          <p className="settings-card-desc settings-card-empty">No custom emojis yet.</p>
+          <p className="settings-footnote">No custom emojis yet.</p>
         ) : (
-          <div className="emoji-tab-list">
-            {emojis.map((emoji) => (
-              <div key={emoji.id} className="emoji-tab-row">
-                <img src={customEmojiUrl(emoji)} alt={`:${emoji.name}:`} className="emoji-tab-img" />
-                <div className="emoji-tab-info">
-                  <span className="emoji-tab-name">:{emoji.name}:</span>
-                  <span className="emoji-tab-uploader">
-                    {emoji.uploaderImage && <img src={emoji.uploaderImage} alt={emoji.uploaderUsername} className="emoji-tab-uploader-avatar" />}
-                    {emoji.uploaderUsername}
-                  </span>
-                </div>
-                {isAdmin && (
-                  <button className="btn-small btn-danger" onClick={() => remove(emoji.id)} title="Delete">
-                    <Trash2 size={12} />
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
+          emojis.map((emoji) => (
+            <div key={emoji.id} className="settings-row emoji-row">
+              <img src={customEmojiUrl(emoji)} alt={`:${emoji.name}:`} className="emoji-row-img" />
+              <span className="emoji-row-name">:{emoji.name}:</span>
+              <span className="emoji-row-uploader">
+                <Avatar name={emoji.uploaderUsername} src={emoji.uploaderImage} size={16} decorative />
+                {emoji.uploaderUsername}
+              </span>
+              {isAdmin && (
+                <IconButton size="sm" label={`Delete :${emoji.name}:`} icon={<Trash2 />} onClick={() => remove(emoji.id)} />
+              )}
+            </div>
+          ))
         )}
-      </SettingsCard>
+      </SettingsSection>
     </>
   );
 }
