@@ -8,9 +8,12 @@ import { SpotifyCallback } from "./pages/SpotifyCallback.js";
 import { MainLayout } from "./layouts/MainLayout.js";
 import { Titlebar } from "./components/Titlebar.js";
 import { UpdateToast } from "./components/UpdateToast.js";
+import { Spinner } from "./components/ui/index.js";
 
 /** Every UI primitive in every state, for checking visuals. Dev builds only; tree-shaken from production. */
 const UIShowcase = import.meta.env.DEV ? lazy(() => import("./dev/UIShowcase.js")) : null;
+/** The shell (rail, sidebar, rooms, voice panel, toasts) from fixture data. Dev builds only. */
+const ShellFixture = import.meta.env.DEV ? lazy(() => import("./layouts/ShellFixture.js")) : null;
 
 export function App() {
   const signedIn = useAuthStore((s) => !!s.user);
@@ -30,8 +33,8 @@ export function App() {
 
   if (loading) {
     return (
-      <div className="loading-screen">
-        <div className="loading-spinner" />
+      <div className="app-shell">
+        <div className="layout-empty"><Spinner size={20} label="Loading Flux" /></div>
       </div>
     );
   }
@@ -44,6 +47,7 @@ export function App() {
           <Route path="/login" element={signedIn ? <Navigate to="/" /> : <LoginPage />} />
           <Route path="/spotify-callback" element={<SpotifyCallback />} />
           {UIShowcase && <Route path="/__ui" element={<Suspense><UIShowcase /></Suspense>} />}
+          {ShellFixture && <Route path="/__shell" element={<Suspense><ShellFixture /></Suspense>} />}
           <Route path="/*" element={signedIn ? <MainLayout /> : <Navigate to="/login" />} />
         </Routes>
         {isTauri && <UpdateToast />}
