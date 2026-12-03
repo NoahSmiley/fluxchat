@@ -7,7 +7,7 @@ import { DropdownMenu, IconButton, type MenuEntry } from "@/components/ui/index.
 import { ChannelSidebarMenus, type SidebarOverlay } from "./ChannelSidebarMenus.js";
 import { ChannelTree } from "./ChannelTree.js";
 import { createRoom, useOpenRoomBlock } from "./JoinVoiceHelpers.js";
-import { JoinVoiceSection } from "./JoinVoiceSection.js";
+import { CreateRoomRow, JoinVoiceSection } from "./JoinVoiceSection.js";
 import { SectionHeader } from "./SectionHeader.js";
 import { useToggleSet } from "./useToggleSet.js";
 
@@ -95,6 +95,9 @@ export function ChannelSidebar() {
           onRenameDone={() => setRenamingRoomId(null)}
           onOverlay={setOverlay}
         />
+      </div>
+      <div className="sidebar-foot">
+        <CreateRoomRow serverId={serverId} />
       </div>
       <ChannelSidebarMenus
         overlay={overlay}

@@ -6,30 +6,34 @@
   flex-direction: column;
 }
 
-/* "Create room" at the foot of the list: a quiet row in the rooms' rhythm, its plus in the room
-   icons' column. It folds away while the room rules say no (src/lib/rooms.ts). */
+/* "Create room" pinned to the foot of the sidebar, above the voice panel: centered, in the accent
+   since it's the sidebar's one call to action. It folds away while the room rules say no
+   (src/lib/rooms.ts). */
+.sidebar-foot {
+  flex: none;
+}
 .room-create {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  justify-content: center;
+  gap: var(--space-1-5);
   width: calc(100% - 2 * var(--space-2));
-  height: 28px;
-  margin: 0 var(--space-2) var(--space-0-5);
+  height: 32px;
+  margin: var(--space-1) var(--space-2) var(--space-2);
   padding: 0 var(--space-2);
   font: inherit;
   font-size: var(--font-sm);
   line-height: var(--leading-sm);
-  color: var(--text-muted);
-  text-align: left;
+  font-weight: var(--weight-medium);
+  color: var(--accent);
   background: none;
   border: none;
   border-radius: var(--radius-md);
   cursor: pointer;
-  transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+  transition: background-color var(--dur-1) var(--ease-out);
 }
 .room-create:hover {
-  color: var(--text-primary);
-  background: var(--bg-modifier-hover);
+  background: var(--accent-soft);
 }
 .room-create:focus-visible {
   outline-offset: -2px;
@@ -38,10 +42,6 @@
   flex-shrink: 0;
   width: var(--icon-dense);
   height: var(--icon-dense);
-  transition: color var(--dur-1) var(--ease-out);
-}
-.room-create:hover .room-create-icon {
-  color: var(--accent);
 }
 
 .room {

@@ -128,7 +128,8 @@ function RoomItem(props: RoomItemProps) {
  * "Create room" at the foot of the list. It folds away while the room rules say no (someone is
  * alone in a room: you, or someone you could join) and folds back when a room may be opened.
  */
-function CreateRoomRow({ serverId }: { serverId: string }) {
+/** "Create room", pinned to the foot of the sidebar; it folds away while the room rules say no. */
+export function CreateRoomRow({ serverId }: { serverId: string }) {
   const blocked = useOpenRoomBlock() !== null;
   return (
     <AnimatedList
@@ -151,7 +152,7 @@ function CreateRoomRow({ serverId }: { serverId: string }) {
 /**
  * The Rooms section: every room someone is in (and the one you're in), with the people in each,
  * who is talking, and their mute and deafen state. Click a room to join it; locked rooms are
- * knocked on. Rooms and people fold in and out as they come and go. "Create room" sits at the foot.
+ * knocked on. Rooms and people fold in and out as they come and go.
  */
 export function JoinVoiceSection({ serverId, isOwnerOrAdmin, renamingRoomId, collapsedRooms, onRenameDone, onOverlay }: {
   serverId: string;
@@ -239,7 +240,6 @@ export function JoinVoiceSection({ serverId, isOwnerOrAdmin, renamingRoomId, col
             />
           )}
         />
-        <CreateRoomRow serverId={serverId} />
       </div>
     </section>
   );
