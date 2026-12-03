@@ -21,7 +21,7 @@ test.describe("Server and Channel Management", () => {
     // Navigate to server Overview tab
     await page.locator('.settings-nav-item:has-text("Overview")').click();
     await page.waitForTimeout(300);
-    await expect(page.locator('.settings-row-label:has-text("Server Name")').first()).toBeVisible({ timeout: 5000 });
+    await expect(page.locator('.settings-row-label:has-text("Name")').first()).toBeVisible({ timeout: 5000 });
   });
 
   test("create a text channel via the UI", async ({ page }) => {

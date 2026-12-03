@@ -8,10 +8,10 @@ test.describe("Settings UI", () => {
 
   test("settings modal can be opened and closed", async ({ page }) => {
     await openSettings(page);
-    await expect(page.locator(".settings-page").first()).toBeVisible({ timeout: 5000 });
+    await expect(page.locator(".settings-layout").first()).toBeVisible({ timeout: 5000 });
 
     await closeSettings(page);
-    await expect(page.locator(".settings-page")).not.toBeVisible({ timeout: 3000 });
+    await expect(page.locator(".settings-layout")).not.toBeVisible({ timeout: 3000 });
   });
 
   test("navigate through all settings tabs", async ({ page }) => {

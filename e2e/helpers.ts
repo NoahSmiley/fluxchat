@@ -132,10 +132,10 @@ export async function createChannel(page: Page, channelName: string, type: "text
   await page.locator(".channel-add-floating-btn").click();
   await page.waitForTimeout(500);
   if (type === "category") {
-    await page.locator('button.channel-type-option:has-text("Category")').click();
+    await page.locator('[role="dialog"] [role="radio"]:has-text("Category")').click();
   }
-  await page.locator('.modal input[type="text"]').fill(channelName);
-  await page.locator('.modal button[type="submit"]').click();
+  await page.locator('[role="dialog"] input').fill(channelName);
+  await page.locator('[role="dialog"] button[type="submit"]').click();
   await page.waitForTimeout(1000);
 }
 
@@ -190,7 +190,7 @@ export async function openSettings(page: Page) {
 }
 
 export async function closeSettings(page: Page) {
-  await page.locator(".settings-nav-close").click();
+  await page.locator('.settings-header button[aria-label="Close"]').click();
   await page.waitForTimeout(300);
 }
 

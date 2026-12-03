@@ -267,7 +267,7 @@ test.describe("Flux Screenshots", () => {
     // Crop to the settings content area (excluding the settings nav sidebar on the left)
     const settingsContent = await page.evaluate(() => {
       // Look for the settings content area (right side of settings modal)
-      const content = document.querySelector(".settings-content, .settings-panel, .settings-main");
+      const content = document.querySelector(".settings-main");
       if (content) {
         const rect = content.getBoundingClientRect();
         return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
