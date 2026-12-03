@@ -78,6 +78,20 @@ best codec that it can encode in hardware and every current viewer can decode: A
 then H.264. If a viewer joins who can't decode the current codec, the stream switches (a new
 keyframe in the new codec), never leaving a viewer with a black tile.
 
+How it is reported (`src/stores/voice/decode-caps.ts`, `codec-choice.ts`): every screen room member
+(the webview and the pop-out) sets the participant attribute `flux.decode` (`"hevc,h264"`). A
+codec counts when `RTCRtpReceiver.getCapabilities("video")` offers it and, for AV1 and HEVC,
+`navigator.mediaCapabilities.decodingInfo` (type `webrtc`) says it decodes it power-efficiently.
+H.264 counts whenever offered; a member without the attribute counts as H.264 only. The streamer
+follows joins, leaves and attribute changes and calls `stream_set_codec` after they settle (800 ms).
+
+Measured on macOS 26.4 (M4 Pro) in a WKWebView like the desktop app's: HEVC is offered and decoded
+in hardware (a WebRTC loopback and the engine's own HEVC stream through LiveKit, end-to-end
+encrypted, both decode at full rate); AV1 is offered but decoded in software, so a Mac reports
+`hevc,h264`. Headless Chromium has no HEVC and gets no frames from an HEVC stream at all, which is
+why a viewer that hasn't reported is sent H.264. WebKit has no `jitterBufferTarget`; it held about
+16 to 32 ms of jitter buffer where Chromium, with the target at 0, held about 18.
+
 ## Latency
 
 Target: under 100 ms glass to glass on a home network. Budget: capture under one frame, encode
@@ -96,6 +110,26 @@ source. Changes to the pipeline are judged by these numbers.
 The native publisher joins the screen room as `<userId>-stream` (the webview stays in it as
 `<userId>` to watch). Viewers map `<userId>-stream` back to its member for names, and frame keys
 for it are that member's `screen` keys (docs/E2EE.md).
+
+## In the desktop app
+
+`src/stores/voice/native-stream.ts` drives the stream for a call; the Go Live picker
+(`src/components/voice/GoLiveDialog.tsx`) chooses the target (with pictures from
+`stream_thumbnails`: ScreenCaptureKit screenshots on macOS 14+, none on Windows yet), the preset
+(resolution and frame rate, up to the display's refresh and what `stream_caps` measured), Motion
+or Detail, and audio, and remembers them.
+
+- Going live: `POST /api/voice/token` with `stream: true`, our own `screen` key installed for
+  `<userId>-stream` and its send index set (`CallKeys.syncNativeStreamKey`, again on every
+  `e2ee_execute`), then `stream_start` at the codec the viewers call for.
+- The webview never subscribes to our own `<userId>-stream` (nor plays its audio); our tile shows a
+  picture of the target, retaken every 2 seconds.
+- Screen share video and its audio are received with `jitterBufferTarget = 0` where supported.
+- Stopping: the stop button, leaving the call, switching rooms, a webview reload (and any stream
+  left over from one) and quitting the app (`RunEvent::Exit`) all stop the stream.
+- A stream with several layers gets a viewer quality menu (Auto, Source, 1080p, 720p, remembered
+  per sharer). Every choice is a ceiling and the server picks the layer by bandwidth; Auto follows
+  the size the stream is shown at.
 
 ## Windows
 

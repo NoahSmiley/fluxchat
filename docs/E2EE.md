@@ -173,3 +173,11 @@ normal join.
 
 The pop-out window watches the screen room as `<userId>-viewer` and is not a group member. The
 main window passes it the current `screen` keys for the senders over the app's window channel.
+
+## Native stream
+
+The desktop app's screen share is published natively as `<userId>-stream` (docs/STREAMING.md). Its
+frames use the member's own `screen` key: viewers install every member's `screen` key for both
+`<userId>` and `<userId>-stream` (and pass both to pop-outs), and the sender installs its own for
+`<userId>-stream` in the stream engine, switching to each new key on `e2ee_execute` as native voice
+does. Stopping a stream drops its keys, so starting one installs the latest key first.
