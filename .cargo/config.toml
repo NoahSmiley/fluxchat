@@ -1,0 +1,9 @@
+# Windows: the static C runtime (/MT), as LiveKit's prebuilt libwebrtc is built with it. Without
+# this, Rust and the C++ compiled by build scripts (webrtc-sys's glue, flux-audio's APM shim)
+# use the dynamic runtime (/MD) and the app fails to link against libwebrtc (LNK2038
+# RuntimeLibrary mismatch, LNK1169). Other targets are unaffected.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
