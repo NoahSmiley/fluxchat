@@ -1,33 +1,123 @@
-/* ── Channel Settings Modal ── */
-.channel-settings-modal .modal { width: 480px; }
+/* ── Dialog content: forms, fields and rows inside the Dialog primitive ── */
 
-.modal-actions .btn-danger { background: var(--danger); color: white; border: none; border-radius: var(--radius); padding: 8px 16px; font-size: 13px; cursor: pointer; margin-right: auto; }
-.modal-actions .btn-danger:hover { opacity: 0.9; }
-
-/* ── Delete Confirm Modal ── */
-.delete-confirm-modal { width: 440px; text-align: center; }
-.delete-confirm-icon { display: flex; align-items: center; justify-content: center; width: 56px; height: 56px; margin: 0 auto 16px; border-radius: 50%; background: rgba(240, 71, 71, 0.12); color: var(--danger); }
-.delete-confirm-modal h3 { margin-bottom: 8px; }
-.delete-confirm-text { color: var(--text-secondary); font-size: 14px; line-height: 1.5; margin-bottom: 20px; }
-.delete-confirm-text strong { color: var(--text-primary); }
-
-.delete-confirm-input { text-align: left; margin-bottom: 20px; }
-.delete-confirm-input label { display: block; font-size: 12px; font-weight: 600; text-transform: uppercase; color: var(--text-secondary); margin-bottom: 8px; }
-.delete-confirm-input label strong { color: var(--text-primary); user-select: text; -webkit-user-select: text; }
-.delete-confirm-input input { width: 100%; margin-bottom: 0; }
-
-.delete-confirm-actions { display: flex; gap: 12px; justify-content: flex-end; }
-.delete-confirm-actions .btn-danger { padding: 10px 20px; border-radius: var(--radius); font-size: 14px; font-weight: 600; cursor: pointer; transition: opacity 0.15s; }
-.delete-confirm-actions .btn-danger:disabled { opacity: 0.4; cursor: not-allowed; }
-.delete-confirm-actions .btn-small { padding: 10px 20px; font-size: 14px; }
-
-/* ── Create Channel Modal ── */
-.channel-type-select { display: flex; gap: 8px; margin-bottom: 16px; }
-.channel-type-option {
-  flex: 1; padding: 12px; border: 2px solid var(--border); border-radius: var(--radius);
-  background: var(--bg-tertiary); color: var(--text-primary); cursor: pointer;
-  text-align: center; font-size: 14px; transition: border-color 0.15s;
+.dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
 }
-.channel-type-option:hover { border-color: var(--text-muted); }
-.channel-type-option.selected { border-color: var(--accent); }
-.channel-type-option svg { display: inline; vertical-align: middle; }
+
+.dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+
+.dialog-field-label {
+  font-size: var(--font-2xs);
+  line-height: var(--leading-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-2xs);
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.dialog-field-hint {
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+}
+
+.dialog-text {
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  color: var(--text-secondary);
+}
+
+/* A name the user must recognize or type: the channel being deleted. */
+.dialog-name {
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  text-transform: none;
+  letter-spacing: normal;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.dialog-error {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--danger);
+}
+
+/* A secondary action under the form, behind a hairline (delete, in channel settings). */
+.dialog-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.dialog-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.dialog-row-label {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.dialog-row-desc {
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+}
+
+/* ── Image crop ── */
+.crop-stage {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-5);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.crop-canvas {
+  display: block;
+  cursor: grab;
+  outline: 1px solid var(--border);
+}
+.crop-canvas[data-dragging] {
+  cursor: grabbing;
+}
+/* Drawn at its own pixel size, so a drag moves the image exactly with the pointer. */
+.crop-canvas[data-shape="avatar"] {
+  border-radius: var(--radius-pill);
+}
+.crop-canvas[data-shape="banner"] {
+  border-radius: var(--radius-sm);
+}
+
+.crop-zoom {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+  color: var(--text-muted);
+}
+.crop-zoom > svg {
+  flex-shrink: 0;
+  width: var(--icon-dense);
+  height: var(--icon-dense);
+}
+.crop-zoom-slider {
+  flex: 1;
+}

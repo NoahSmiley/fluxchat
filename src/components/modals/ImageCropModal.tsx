@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import { ZoomIn, ZoomOut } from "lucide-react";
+import { Button, Dialog, Slider } from "@/components/ui/index.js";
 
 interface CropShape {
   title: string;
-  /** Modifier class on the modal: "avatar" or "banner". */
+  /** Modifier for the frame: "avatar" or "banner". */
   variant: string;
   canvas: { width: number; height: number };
   output: { width: number; height: number };
@@ -15,7 +17,7 @@ interface CropShape {
 }
 
 export const AVATAR_CROP: CropShape = {
-  title: "Crop Avatar",
+  title: "Crop avatar",
   variant: "avatar",
   canvas: { width: 300, height: 300 },
   output: { width: 256, height: 256 },
@@ -25,7 +27,7 @@ export const AVATAR_CROP: CropShape = {
 };
 
 export const BANNER_CROP: CropShape = {
-  title: "Crop Header",
+  title: "Crop header",
   variant: "banner",
   canvas: { width: 400, height: 133 },
   output: { width: 900, height: 300 },
@@ -35,7 +37,6 @@ export const BANNER_CROP: CropShape = {
   quality: 0.85,
 };
 
-const BACKDROP = "#1a1a2e";
 const WHEEL_STEP = 0.05;
 const MIN_WHEEL_ZOOM = 0.01;
 /** The slider spans from the minimum zoom to this many times it. */
@@ -73,10 +74,12 @@ export function ImageCropModal({ shape, imageUrl, onConfirm, onCancel }: {
   }, [imageUrl, width, height]);
 
   useEffect(() => {
-    const ctx = canvasRef.current?.getContext("2d");
-    if (!image || !ctx) return;
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext("2d");
+    if (!image || !canvas || !ctx) return;
     ctx.clearRect(0, 0, width, height);
-    ctx.fillStyle = BACKDROP;
+    // The frame's ground, where a zoomed-out image leaves space: the theme's field color.
+    ctx.fillStyle = getComputedStyle(canvas).getPropertyValue("--bg-input").trim() || "transparent";
     ctx.fillRect(0, 0, width, height);
     ctx.drawImage(image, offset.x, offset.y, image.width * zoom, image.height * zoom);
     if (!shape.round) return;
@@ -85,10 +88,6 @@ export function ImageCropModal({ shape, imageUrl, onConfirm, onCancel }: {
     circle(ctx, width);
     ctx.fill();
     ctx.restore();
-    ctx.strokeStyle = "rgba(255,255,255,0.3)";
-    ctx.lineWidth = 2;
-    circle(ctx, width, 1);
-    ctx.stroke();
   }, [image, offset, zoom, width, height, shape.round]);
 
   // React's wheel listeners are passive, so preventDefault (keeping the page behind
@@ -128,42 +127,50 @@ export function ImageCropModal({ shape, imageUrl, onConfirm, onCancel }: {
   const endDrag = () => setDrag(null);
 
   return (
-    <div className="modal-overlay" onClick={onCancel}>
-      <div className={`modal crop-modal ${shape.variant}`} onClick={(e) => e.stopPropagation()}>
-        <h3>{shape.title}</h3>
-        <div className="crop-canvas-container">
-          <canvas
-            ref={canvasRef}
-            width={width}
-            height={height}
-            onMouseDown={(e) => setDrag({ x: e.clientX, y: e.clientY, ox: offset.x, oy: offset.y })}
-            onMouseMove={(e) => {
-              if (drag) setOffset({ x: drag.ox + e.clientX - drag.x, y: drag.oy + e.clientY - drag.y });
-            }}
-            onMouseUp={endDrag}
-            onMouseLeave={endDrag}
-            style={{ cursor: drag ? "grabbing" : "grab" }}
-          />
-        </div>
-        <div className="crop-zoom-row">
-          <span>Zoom</span>
-          <input
-            type="range"
-            min="0"
-            max="100"
-            step="1"
-            value={sliderValue}
-            onChange={(e) => {
-              if (image) setZoom(minZoom + (maxZoom - minZoom) * (parseFloat(e.target.value) / 100));
-            }}
-            className="settings-slider"
-          />
-        </div>
-        <div className="modal-actions">
-          <button className="btn-small" onClick={onCancel}>Cancel</button>
-          <button className="btn-primary btn-small" onClick={confirm}>Save</button>
-        </div>
+    <Dialog
+      open
+      onClose={onCancel}
+      size={shape.round ? "sm" : "md"}
+      title={shape.title}
+      description="Drag to move the image. Scroll or use the slider to zoom."
+      footer={
+        <>
+          <Button variant="ghost" onClick={onCancel}>Cancel</Button>
+          <Button variant="primary" onClick={confirm} disabled={!image}>Save</Button>
+        </>
+      }
+    >
+      <div className="crop-stage">
+        <canvas
+          ref={canvasRef}
+          className="crop-canvas"
+          data-shape={shape.variant}
+          width={width}
+          height={height}
+          data-dragging={drag ? true : undefined}
+          onMouseDown={(e) => setDrag({ x: e.clientX, y: e.clientY, ox: offset.x, oy: offset.y })}
+          onMouseMove={(e) => {
+            if (drag) setOffset({ x: drag.ox + e.clientX - drag.x, y: drag.oy + e.clientY - drag.y });
+          }}
+          onMouseUp={endDrag}
+          onMouseLeave={endDrag}
+        />
       </div>
-    </div>
+      <div className="crop-zoom">
+        <ZoomOut aria-hidden="true" />
+        <Slider
+          className="crop-zoom-slider"
+          aria-label="Zoom"
+          min={0}
+          max={100}
+          value={sliderValue}
+          onChange={(v) => {
+            if (image) setZoom(minZoom + (maxZoom - minZoom) * (v / 100));
+          }}
+          formatValue={(v) => `${Math.round(v)}%`}
+        />
+        <ZoomIn aria-hidden="true" />
+      </div>
+    </Dialog>
   );
 }
