@@ -97,6 +97,15 @@ function seed(params: URLSearchParams) {
   const set = useChatStore.setState;
   const get = useChatStore.getState;
   const statuses = { ...fx.STATUSES };
+
+  // For scripts: a message "arrives" from someone else, as it would over the gateway.
+  Object.assign(window, {
+    __chatFixture: {
+      receive: (content: string, senderId = "fx-tim") => set((s) => ({
+        messages: [...s.messages, { id: nextId(), channelId: fx.CHANNEL_ID, senderId, content, createdAt: new Date().toISOString() }],
+      })),
+    },
+  });
   set({
     servers: [{ id: fx.SERVER_ID, name: "Flux", ownerId: fx.SELF.id, inviteCode: "fixture", createdAt: "2025-06-01T12:00:00Z", role: "owner" }],
     activeServerId: fx.SERVER_ID,
@@ -200,5 +209,6 @@ function seed(params: URLSearchParams) {
     const target = fx.MESSAGES[14];
     useChatUi.getState().startReply({ channelId: fx.CHANNEL_ID, messageId: target.id, author: "maya", content: target.content });
   }
-  if (params.get("edit") === "1") useChatUi.getState().startEditing(fx.MESSAGES[11].id);
+  // After the list has settled, as when you pick Edit on a message.
+  if (params.get("edit") === "1") setTimeout(() => useChatUi.getState().startEditing(fx.MESSAGES[11].id), 300);
 }

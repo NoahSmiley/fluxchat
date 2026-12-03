@@ -14,7 +14,12 @@ export function MessageEditor({ initialText, onSave, onCancel }: {
     if (!div) return;
     setEditableText(div, initialText, initialText.length);
     div.focus({ preventScroll: true });
-    div.closest(".msg")?.scrollIntoView({ block: "nearest" });
+    // The field is taller than the text was; a list pinned to the bottom grows upward and can
+    // push this message out of view. Once that has settled, bring the whole message into view.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => div.closest(".msg")?.scrollIntoView({ block: "nearest" }));
+    });
+    return () => cancelAnimationFrame(frame);
     // Only when editing starts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

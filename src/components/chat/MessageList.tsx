@@ -128,16 +128,23 @@ export function MessageList() {
   }, [searching, searchResults]);
 
   const last = messages[messages.length - 1];
-  // A message from someone else while you're scrolled up or in another window marks where unread starts;
-  // sending one yourself clears the divider.
+  const previousLastId = useRef<string | undefined>(undefined);
+  // Messages from others arriving while you're scrolled up or in another window mark where unread
+  // starts (several can land in one render); sending one yourself clears the divider.
   useEffect(() => {
-    if (!last || searching) return;
-    const arrived = new Date(last.createdAt).getTime() > view.shownAt;
-    if (!arrived) return;
+    const before = previousLastId.current;
+    previousLastId.current = last?.id;
+    if (!last || searching || before === last.id) return;
+    const from = before ? messages.findIndex((m) => m.id === before) + 1 : messages.length - 1;
+    const arrivals = messages.slice(Math.max(0, from)).filter((m) => new Date(m.createdAt).getTime() > view.shownAt);
+    if (arrivals.length === 0) return;
     if (last.senderId === selfId) {
       if (!view.cleared) setView((v) => ({ ...v, cleared: true, liveUnreadId: null }));
-    } else if (!view.liveUnreadId && (!atBottom || !document.hasFocus())) {
-      setView((v) => ({ ...v, liveUnreadId: last.id, cleared: false }));
+      return;
+    }
+    const firstFromOthers = arrivals.find((m) => m.senderId !== selfId);
+    if (firstFromOthers && !view.liveUnreadId && (!atBottom || !document.hasFocus())) {
+      setView((v) => ({ ...v, liveUnreadId: firstFromOthers.id, cleared: false }));
     }
     // Only when a new message arrives.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -298,7 +305,8 @@ export function MessageList() {
     // The quote holds the author and the first line; find the latest such message before this one.
     const index = messages.findIndex((m) => m.id === id);
     const author = membersByName.get(reply.author)?.userId;
-    const snippet = reply.text.replace(/…$/, "");
+    // Quotes defuse mentions with a word joiner; the original has none.
+    const snippet = reply.text.replace(/\u2060/g, "").replace(/…$/, "");
     for (let i = index - 1; i >= 0; i--) {
       const candidate = messages[i];
       if (author && candidate.senderId !== author) continue;

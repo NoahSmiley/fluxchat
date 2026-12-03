@@ -112,6 +112,14 @@ export function Composer({
     else field.replaceChildren();
     sync(draft);
     setTrigger(null);
+    // Opening a conversation puts the caret here, unless you're typing somewhere else.
+    const focused = document.activeElement;
+    const busy = focused instanceof HTMLElement && focused !== field
+      && (focused.matches("input, textarea, select, [contenteditable='true']") || !!focused.closest("[role='dialog']"));
+    if (!busy) {
+      field.focus({ preventScroll: true });
+      setCursorAtOffset(field, draft.length);
+    }
   }, [draftKey, sync]);
 
   useEffect(() => {

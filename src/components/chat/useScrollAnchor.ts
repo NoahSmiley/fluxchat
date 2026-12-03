@@ -65,28 +65,36 @@ export function useScrollAnchor({ scrollRef, contentRef, resetKey, firstId, last
     report();
   }, [scrollRef, resetKey, firstId, lastId, stick, report]);
 
-  // Images loading, reactions, edits, a resized window: stay pinned if pinned.
+  /** Moved up since we last looked (the reader, or a scrollIntoView): unpin. Back at the bottom: pin. */
+  const notice = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (el.scrollTop < lastTop.current - 1) pinned.current = distance <= PIN_SLOP;
+    else if (distance <= PIN_SLOP) pinned.current = true;
+  }, [scrollRef]);
+
+  // Images loading, reactions, edits, a resized window: stay pinned if pinned. A scroll made
+  // in the same frame (bringing an edited message into view) may not have reported yet, so
+  // look at the position first.
   useEffect(() => {
     const el = scrollRef.current;
     const content = contentRef.current;
     if (!el || !content || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
+      notice();
       stick();
       report();
     });
     observer.observe(content);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [scrollRef, contentRef, stick, report]);
+  }, [scrollRef, contentRef, notice, stick, report]);
 
   const onScroll = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (el.scrollTop < lastTop.current - 1) pinned.current = distance <= PIN_SLOP;
-    else if (distance <= PIN_SLOP) pinned.current = true;
+    notice();
     report();
-  }, [scrollRef, report]);
+  }, [notice, report]);
 
   const scrollToBottom = useCallback((smooth = false) => {
     const el = scrollRef.current;

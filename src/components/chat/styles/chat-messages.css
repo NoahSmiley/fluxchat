@@ -35,6 +35,12 @@
   background: var(--bg-primary);
 }
 
+/* In its own window, under that window's titlebar. */
+.popout-chat-view {
+  flex: 1;
+  height: auto;
+}
+
 /* ── Header: 48px ── */
 .conv-header {
   display: flex;
