@@ -24,8 +24,9 @@ let container: HTMLDivElement;
 let root: Root;
 
 const text = () => container.textContent ?? "";
+/** A button by its accessible name (icon buttons) or its text. */
 const button = (label: string) =>
-  [...container.querySelectorAll("button")].find((b) => b.textContent?.includes(label) || b.title === label)!;
+  [...container.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === label || b.textContent === label)!;
 
 function connect() {
   useVoiceStore.setState({
@@ -58,9 +59,19 @@ describe("VoiceChannelView", () => {
     await act(async () => root.render(<VoiceChannelView />));
 
     expect(text()).toContain("Lounge");
-    expect(container.querySelector(".voice-channel-tabs")).toBeNull();
-    act(() => button("Join Voice").click());
+    expect(text()).toContain("No one is here yet");
+    expect(container.querySelector(".call-header")).toBeNull();
+    act(() => button("Join").click());
     expect(joinVoiceChannel).toHaveBeenCalledWith("vc");
+  });
+
+  it("lists who is in the room on the join card", async () => {
+    useVoiceStore.setState({ channelParticipants: { vc: [{ userId: "bob", username: "Bob" }, { userId: "carol", username: "Carol" }] } });
+    await act(async () => root.render(<VoiceChannelView />));
+
+    expect(text()).toContain("2 people are here");
+    const names = [...container.querySelectorAll(".call-join-person-name")].map((el) => el.textContent);
+    expect(names).toEqual(["Bob", "Carol"]);
   });
 
   it("shows the connection error and progress", async () => {
@@ -68,17 +79,21 @@ describe("VoiceChannelView", () => {
     await act(async () => root.render(<VoiceChannelView />));
 
     expect(text()).toContain("Permission denied");
-    expect(text()).toContain("Connecting...");
+    expect(text()).toContain("Joining");
   });
 
   it("lists LiveKit participants and users still connecting", async () => {
     connect();
     await act(async () => root.render(<VoiceChannelView />));
 
-    const names = [...container.querySelectorAll(".voice-tile-name")].map((el) => el.textContent);
+    const names = [...container.querySelectorAll(".call-tile-name")].map((el) => el.textContent);
     expect(names).toEqual(["Me", "Bob", "Carol"]);
-    // Everyone but us gets a volume slider.
-    expect(container.querySelectorAll(".voice-tile-volume")).toHaveLength(2);
+    expect(text()).toContain("3 people");
+    // Bob is muted; Carol is still connecting.
+    expect(container.querySelectorAll('.call-tile-state[aria-label="Muted"]')).toHaveLength(1);
+    expect(container.querySelectorAll(".call-tile[data-connecting]")).toHaveLength(1);
+    // Everyone else in the room gets a volume control; people still connecting don't yet.
+    expect(container.querySelectorAll(".call-tile-volume")).toHaveLength(1);
   });
 
   it("switches between the voice, streams, music and sounds tabs", async () => {
@@ -86,7 +101,7 @@ describe("VoiceChannelView", () => {
     await act(async () => root.render(<VoiceChannelView />));
 
     await act(async () => button("Streams").click());
-    expect(text()).toContain("No Active Streams");
+    expect(text()).toContain("No one is sharing");
     await act(async () => button("Music").click());
     expect(container.querySelector(".music-panel")).not.toBeNull();
     await act(async () => button("Sounds").click());
@@ -104,5 +119,28 @@ describe("VoiceChannelView", () => {
     act(() => button("Disconnect").click());
     expect(toggleMute).toHaveBeenCalled();
     expect(leaveVoiceChannel).toHaveBeenCalled();
+  });
+
+  it("shows muted and deafened in danger, not as active", async () => {
+    connect();
+    useVoiceStore.setState({ isMuted: true, isDeafened: true });
+    await act(async () => root.render(<VoiceChannelView />));
+
+    for (const label of ["Unmute", "Undeafen"]) {
+      expect(button(label).getAttribute("aria-pressed")).toBe("true");
+      expect(button(label).dataset.pressedTone).toBe("danger");
+    }
+  });
+
+  it("opens a sharer's stream from the Live badge on their tile", async () => {
+    connect();
+    useVoiceStore.setState({ screenSharers: [{ participantId: "bob", username: "Bob" }, { participantId: "me", username: "Me" }] });
+    await act(async () => root.render(<VoiceChannelView />));
+    // The first share switched to the streams tab; go back to the grid.
+    await act(async () => button("Voice").click());
+
+    await act(async () => button("Watch Bob's screen").click());
+    expect(useVoiceStore.getState().pinnedScreenShare).toBe("bob");
+    expect(container.querySelector(".stream-tile.pinned")).not.toBeNull();
   });
 });

@@ -15,7 +15,7 @@ import {
 
 export type SceneName =
   | "call" | "join" | "joining" | "join-error" | "music" | "music-start" | "music-unlinked" | "sounds"
-  | "soundboard-settings" | "popout";
+  | "soundboard-settings" | "popout" | "popout-waiting";
 
 export interface Scene {
   name: SceneName;
@@ -50,7 +50,7 @@ export function applyScene(scene: Scene) {
   const { users, connecting } = people(scene.n);
   const connected = !["join", "joining", "join-error"].includes(scene.name);
   const sharers: ScreenShareInfo[] = scene.sharers.map((id) => ({ participantId: id, username: displayName(id) }));
-  const room = fakeRoom(scene.sharers);
+  const room = fakeRoom(scene.sharers, scene.quality);
 
   useAuthStore.setState({ user: { id: LOCAL_ID, username: LOCAL_ID } as never });
   useChatStore.setState({

@@ -1,135 +1,68 @@
+import { useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { Volume1, VolumeX, MicOff, HeadphoneOff, Radio } from "lucide-react";
 import { useVoiceStore } from "@/stores/voice/index.js";
-import { useSpotifyStore } from "@/stores/spotify/index.js";
-import { useNowPlaying } from "@/components/music/useNowPlaying.js";
-import { bannerBackground } from "@/lib/avatarColor.js";
-import { Avatar } from "@/components/ui/index.js";
-import { speakingLevelOf } from "./speakingLevel.js";
 import type { MemberWithUser } from "@/types/shared.js";
 import type { VoiceUser } from "@/stores/voice/types.js";
 import { ParticipantTile } from "./ParticipantTile.js";
-import { LobbyMusicBar } from "./LobbyMusicBar.js";
+import { avatarSizeFor, TILE_GAP, useTileLayout } from "./tileLayout.js";
 
-/** The participant's avatar; its ring follows their speaking level without re-rendering. */
-function SpeakingAvatar({ userId, username, member, isStreaming }: {
-  userId: string;
-  username: string;
-  member: MemberWithUser | undefined;
-  isStreaming: boolean;
-}) {
-  return (
-    <div className="voice-avatar-wrapper large">
-      <Avatar name={username} src={member?.image} size={72} level={speakingLevelOf(userId)} decorative />
-      {isStreaming && (
-        <div className="voice-avatar-streaming-badge" title="Streaming">
-          <Radio size={10} />
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** The jam session's current track (Spotify or YouTube), with a music volume control. */
-function NowPlayingBar() {
-  const { hasSession, nextTrack, volume, setVolume } = useSpotifyStore(useShallow((s) => ({
-    hasSession: !!s.session,
-    nextTrack: s.queue[0],
-    volume: s.volume,
-    setVolume: s.setVolume,
-  })));
-  const track = useNowPlaying();
-  if (!hasSession || !track?.name) return null;
-
-  return (
-    <div className="voice-now-playing">
-      {track.albumArtUrl && <img src={track.albumArtUrl} alt="" className="voice-np-art" crossOrigin="anonymous" />}
-      <div className="voice-np-info">
-        <span className="voice-np-name">{track.name}</span>
-        <span className="voice-np-artist">{track.artist}</span>
-      </div>
-      <div className="voice-np-volume">
-        <button
-          className="voice-np-mute-btn"
-          onClick={() => setVolume(volume > 0 ? 0 : 0.5)}
-          title={volume === 0 ? "Unmute Music" : "Mute Music"}
-        >
-          {volume === 0 ? <VolumeX size={16} /> : <Volume1 size={16} />}
-        </button>
-        <input
-          type="range"
-          min="0"
-          max="100"
-          value={Math.round(volume * 100)}
-          onChange={(e) => setVolume(parseInt(e.target.value) / 100)}
-          className="volume-slider voice-np-slider"
-        />
-      </div>
-      {nextTrack && (
-        <span className="voice-np-next" title={`Next: ${nextTrack.trackName}`}>
-          Next: {nextTrack.trackName}
-        </span>
-      )}
-    </div>
-  );
+export interface CallParticipant extends VoiceUser {
+  /** Announced by the gateway, not yet in the room. */
+  connecting?: boolean;
 }
 
 interface VoiceParticipantGridProps {
-  participants: VoiceUser[];
+  participants: CallParticipant[];
   members: MemberWithUser[];
   screenSharerIds: Set<string>;
+  /** Opens a sharer's stream (their tile's Live badge). */
+  onWatch: (participantId: string) => void;
 }
 
-export function VoiceParticipantGrid({ participants, members, screenSharerIds }: VoiceParticipantGridProps) {
+/** Everyone in the call as equal tiles, sized to fill the view: one large tile alone, up to a dozen at once. */
+export function VoiceParticipantGrid({ participants, members, screenSharerIds, onWatch }: VoiceParticipantGridProps) {
   const { localIdentity, participantVolumes, setParticipantVolume } = useVoiceStore(useShallow((s) => ({
     localIdentity: s.localIdentity,
     participantVolumes: s.participantVolumes,
     setParticipantVolume: s.setParticipantVolume,
   })));
+  const gridRef = useRef<HTMLDivElement>(null);
+  const { columns, tileWidth, tileHeight } = useTileLayout(gridRef, participants.length);
+  const avatarSize = avatarSizeFor(tileWidth);
 
   return (
-    <>
-      <div className="voice-participants-grid">
+    <div ref={gridRef} className="call-grid">
+      <ul
+        className="call-grid-tiles"
+        aria-label="People in the call"
+        style={{
+          "--tile-width": `${tileWidth}px`,
+          "--tile-height": `${tileHeight}px`,
+          "--tile-gap": `${TILE_GAP}px`,
+          maxWidth: columns * tileWidth + (columns - 1) * TILE_GAP,
+        }}
+      >
         {participants.map((user) => {
-          const member = members.find((m) => m.userId === user.userId);
-          const volume = participantVolumes[user.userId] ?? 1;
+          const isLocal = user.userId === localIdentity;
           return (
-            <ParticipantTile
-              key={user.userId}
-              userId={user.userId}
-              username={user.username}
-              banner={bannerBackground(member?.bannerCss, member?.bannerPatternSeed)}
-            >
-              <SpeakingAvatar userId={user.userId} username={user.username} member={member} isStreaming={screenSharerIds.has(user.userId)} />
-              <span className="voice-tile-name">
-                {user.username}
-                {(user.isMuted || user.isDeafened) && (
-                  <span className="voice-tile-status-icons">
-                    {user.isMuted && <MicOff size={14} className="voice-tile-status-icon" />}
-                    {user.isDeafened && <HeadphoneOff size={14} className="voice-tile-status-icon" />}
-                  </span>
-                )}
-              </span>
-              {user.userId !== localIdentity && (
-                <div className="voice-tile-volume">
-                  <input
-                    type="range"
-                    min="0"
-                    max="200"
-                    value={Math.round(volume * 100)}
-                    onChange={(e) => setParticipantVolume(user.userId, parseInt(e.target.value) / 100)}
-                    className="volume-slider"
-                    title={`Volume: ${Math.round(volume * 100)}%`}
-                  />
-                </div>
-              )}
-            </ParticipantTile>
+            <li key={user.userId} className="call-grid-cell">
+              <ParticipantTile
+                userId={user.userId}
+                username={user.username}
+                image={members.find((m) => m.userId === user.userId)?.image}
+                isMuted={user.isMuted}
+                isDeafened={user.isDeafened}
+                connecting={!!user.connecting}
+                streaming={screenSharerIds.has(user.userId)}
+                onWatch={() => onWatch(user.userId)}
+                volume={isLocal || user.connecting ? undefined : (participantVolumes[user.userId] ?? 1)}
+                onVolumeChange={(volume) => setParticipantVolume(user.userId, volume)}
+                avatarSize={avatarSize}
+              />
+            </li>
           );
         })}
-      </div>
-
-      <LobbyMusicBar />
-      <NowPlayingBar />
-    </>
+      </ul>
+    </div>
   );
 }

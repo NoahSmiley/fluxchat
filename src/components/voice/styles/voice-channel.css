@@ -1,218 +1,458 @@
-/* ── Voice Channel View ── */
+/* ── Call view: header, connection readout, participant grid, join card ──
+   Tiles sit on --bg-tertiary; the speaking ring (Avatar, driven by the measured level) is the only
+   thing that moves. Cyan marks what is actionable, active and speaking; danger marks muted,
+   deafened, live and failures. */
+
 .voice-channel-view {
   display: flex;
   flex-direction: column;
   height: 100%;
+  min-height: 0;
   overflow: hidden;
+  background: var(--bg-primary);
 }
 
-.voice-error {
-  background: rgba(231, 76, 60, 0.15);
-  color: var(--danger);
-  padding: 10px 14px;
-  border-radius: var(--radius);
-  font-size: 14px;
-  margin: 16px 16px 0;
-}
-
-.voice-join-prompt {
+.call-body {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
   flex: 1;
-  color: var(--text-secondary);
-}
-
-.voice-join-icon {
-  color: var(--text-muted);
-  opacity: 0.5;
-  margin-bottom: 4px;
-}
-
-.voice-join-prompt h2 {
-  font-size: 22px;
-  color: var(--text-primary);
-  margin: 0;
-}
-
-.voice-join-prompt p {
-  font-size: 14px;
-  color: var(--text-muted);
-  margin: 0;
-}
-
-.voice-join-btn {
-  width: auto;
-  padding: 10px 28px;
-  margin-top: 8px;
-  font-size: 14px;
-}
-
-.voice-connecting {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  flex: 1;
-  color: var(--text-secondary);
-}
-
-/* ── Voice Participants Grid ── */
-.voice-participants-grid {
-  flex: 1;
-  display: flex;
-  flex-wrap: wrap;
-  align-content: center;
-  justify-content: center;
-  gap: 20px;
-  padding: 24px;
-  overflow-y: auto;
   min-height: 0;
 }
 
-.voice-participant-tile {
+/* ── Header ── */
+.call-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-4);
+  height: 48px;
+  padding: 0 var(--space-3) 0 var(--space-4);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.call-header-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.call-header-icon {
+  width: var(--icon-dense);
+  height: var(--icon-dense);
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.call-header-name {
+  overflow: hidden;
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.call-header-count {
+  flex-shrink: 0;
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.call-header-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.call-header-end {
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+/* ── Connection readout ── */
+.call-quality {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 28px;
+  padding: 0 var(--space-2);
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+.call-quality:hover {
+  color: var(--text-primary);
+  background: var(--bg-modifier-hover);
+}
+.call-quality[aria-expanded="true"] {
+  color: var(--text-primary);
+  background: var(--bg-modifier-active);
+}
+.call-quality[data-grade="poor"] {
+  color: var(--danger);
+}
+
+.call-quality-figure + .call-quality-figure {
+  color: var(--text-muted);
+}
+.call-quality[data-grade="poor"] .call-quality-figure {
+  color: var(--danger);
+}
+
+/* Three bars filled to the grade; unfilled bars stay as faint marks so the scale reads. */
+.call-signal {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+}
+.call-signal > span {
+  width: 3px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--text-primary) 16%, transparent);
+}
+.call-signal > span:nth-child(1) { height: 5px; }
+.call-signal > span:nth-child(2) { height: 8px; }
+.call-signal > span:nth-child(3) { height: 12px; }
+.call-signal[data-grade="good"] > span,
+.call-signal[data-grade="fair"] > span:nth-child(-n + 2) {
+  background: var(--text-secondary);
+}
+.call-signal[data-grade="poor"] > span:nth-child(1) {
+  background: var(--danger);
+}
+
+.call-quality-details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 272px;
+}
+
+.call-quality-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.call-quality-heading {
+  color: var(--text-muted);
+}
+
+.call-quality-grade {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+.call-quality-grade[data-grade="poor"] {
+  color: var(--danger);
+}
+
+.call-quality-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-1-5) 0;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+}
+.call-quality-row + .call-quality-row {
+  border-top: 1px solid var(--border);
+}
+.call-quality-row dt {
+  color: var(--text-secondary);
+}
+.call-quality-row dd {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.call-quality-note {
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+}
+
+/* ── Errors and empty states ── */
+.call-error {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-3) var(--space-4) 0;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-radius: var(--radius-md);
+  flex-shrink: 0;
+}
+.call-error svg {
+  width: var(--icon-dense);
+  height: var(--icon-dense);
+  flex-shrink: 0;
+}
+
+.call-empty {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  padding: 16px 12px 12px;
-  border-radius: 12px;
-  background: var(--bg-secondary);
-  width: 140px;
-  position: relative;
-  transition: background 0.15s, box-shadow 0.2s ease;
-  contain: layout style paint;
-}
-
-.voice-participant-tile.speaking {
-  background: color-mix(in srgb, var(--ring-color, #888) 10%, transparent);
-  box-shadow: 0 0 0 2px var(--accent), 0 0 12px rgba(34, 211, 238, 0.4);
-}
-
-/* Banner background in voice tiles */
-.voice-participant-tile.has-banner {
-  overflow: hidden;
-}
-
-.voice-participant-tile.has-banner.speaking {
-  box-shadow: 0 0 0 2px var(--accent), 0 0 16px rgba(34, 211, 238, 0.5);
-}
-
-.voice-tile-banner {
-  position: absolute;
-  inset: 0;
-  background: var(--tile-banner);
-  background-size: cover;
-  background-position: center;
-  border-radius: inherit;
-  pointer-events: none;
-}
-
-/* Positioned, and after the banner in the DOM, so they paint over it. */
-.voice-participant-tile.has-banner > *:not(.voice-tile-banner) {
-  position: relative;
-}
-
-.voice-tile-name {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-primary);
+  justify-content: center;
+  flex: 1;
+  gap: var(--space-2);
+  padding: var(--space-12) var(--space-8);
   text-align: center;
+}
+
+.call-empty-title {
+  font-size: var(--font-xl);
+  line-height: var(--leading-xl);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.call-empty-text {
+  max-width: 320px;
+  margin-bottom: var(--space-2);
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  color: var(--text-secondary);
+}
+
+/* ── Participant grid ── */
+.call-grid {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-6);
+  overflow-y: auto;
+}
+
+/* margin: auto centers the tiles while they fit and lets them scroll from the top when they don't. */
+.call-grid-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-content: center;
+  gap: var(--tile-gap);
+  width: 100%;
+  margin: auto;
+  padding: 0;
+  list-style: none;
+}
+
+.call-grid-cell {
+  flex: none;
+  width: var(--tile-width);
+  height: var(--tile-height);
+}
+
+.call-tile {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding-bottom: var(--space-6);
+  background: var(--bg-tertiary);
+  border-radius: var(--radius);
+  --avatar-cutout: var(--bg-tertiary);
+}
+
+.call-tile-avatar {
+  display: flex;
+  transition: opacity var(--dur-2) var(--ease-out);
+}
+.call-tile[data-connecting] .call-tile-avatar {
+  opacity: 0.4;
+}
+
+.call-tile-footer {
+  position: absolute;
+  left: var(--space-3);
+  right: var(--space-3);
+  bottom: var(--space-2);
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+  height: 24px;
+}
+
+.call-tile-name {
   overflow: hidden;
-  text-overflow: ellipsis;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
   white-space: nowrap;
-  max-width: 100%;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  text-overflow: ellipsis;
 }
 
-.voice-tile-status-icons {
+.call-tile-state {
   display: inline-flex;
-  align-items: center;
-  gap: 2px;
   flex-shrink: 0;
+  color: var(--danger);
+}
+.call-tile-state svg {
+  width: var(--icon-dense);
+  height: var(--icon-dense);
 }
 
-.voice-tile-status-icon {
+.call-tile-note {
+  flex-shrink: 0;
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
   color: var(--text-muted);
-  opacity: 0.8;
 }
 
-.voice-tile-volume {
-  width: 100%;
-  padding: 0 4px;
-  opacity: 0;
-  max-height: 0;
-  overflow: hidden;
-  transition: opacity 0.15s ease, max-height 0.15s ease;
-}
-
-.voice-participant-tile:hover .voice-tile-volume {
-  opacity: 1;
-  max-height: 20px;
-}
-
-.voice-tile-volume .volume-slider {
-  width: 100%;
-  height: 4px;
-  background: rgba(255, 255, 255, 0.15);
-}
-
-.voice-tile-volume .volume-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: #fff;
+.call-tile-live {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+  display: inline-flex;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: var(--radius-xs);
   cursor: pointer;
 }
 
-/* ── Speaking Avatar ── */
-.voice-avatar-wrapper {
-  position: relative;
-  width: 42px;
-  height: 42px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.voice-avatar-wrapper.large {
-  width: 78px;
-  height: 78px;
-}
-
-/* Streaming badge on voice participant avatar */
-.voice-avatar-streaming-badge {
+.call-tile-volume {
   position: absolute;
-  bottom: -2px;
-  right: -2px;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: #ef4444;
-  border: 2px solid var(--bg-primary);
+  top: var(--space-1);
+  right: var(--space-1);
+  display: flex;
+  align-items: center;
+  gap: var(--space-0-5);
+  opacity: 0;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.call-tile:hover .call-tile-volume,
+.call-tile-volume:focus-within,
+.call-tile-volume[data-adjusted],
+.call-tile-volume:has([aria-expanded="true"]) {
+  opacity: 1;
+}
+
+.call-tile-volume-value {
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.call-volume-popover {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 224px;
+}
+
+.call-volume-label {
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-secondary);
+}
+
+/* ── Join card ── */
+.call-join {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #fff;
+  flex: 1;
+  padding: var(--space-6);
 }
 
-.voice-avatar-wrapper.large .voice-avatar-streaming-badge {
-  width: 24px;
-  height: 24px;
-  bottom: 0;
-  right: 0;
-  border-width: 3px;
+.call-join-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  width: 100%;
+  max-width: 360px;
+  padding: var(--space-6);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
 }
 
-.voice-avatar-streaming-badge svg {
-  animation: pulse-dot 1.5s ease-in-out infinite;
+.call-join-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
 }
 
+.call-join-name {
+  overflow: hidden;
+  font-size: var(--font-2xl);
+  line-height: var(--leading-2xl);
+  letter-spacing: var(--tracking-2xl);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.call-join-meta {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.call-join-people {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) 0 0;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+
+.call-join-person {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.call-join-person-name {
+  overflow: hidden;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-primary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.call-join-more {
+  padding-left: var(--space-8);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+}
+
+.call-join-error {
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-radius: var(--radius-md);
+}

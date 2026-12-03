@@ -195,11 +195,12 @@ const fakeScreenPublication = {
   setVideoQuality() {},
 };
 
-/** Microphone stats like a healthy connection: 24 ms round trip, 0.4% loss. */
-function micStats(): Map<string, unknown> {
+/** Microphone stats: a healthy connection (24 ms, 0.4% loss) or a poor one (342 ms, 7.8%). */
+function micStats(quality: "good" | "poor"): Map<string, unknown> {
+  const poor = quality === "poor";
   return new Map<string, unknown>([
-    ["cp", { type: "candidate-pair", nominated: true, state: "succeeded", currentRoundTripTime: 0.024 }],
-    ["rin", { type: "remote-inbound-rtp", kind: "audio", fractionLost: 0.004, roundTripTime: 0.025, jitter: 0.0031 }],
+    ["cp", { type: "candidate-pair", nominated: true, state: "succeeded", currentRoundTripTime: poor ? 0.342 : 0.024 }],
+    ["rin", { type: "remote-inbound-rtp", kind: "audio", fractionLost: poor ? 0.078 : 0.004, roundTripTime: poor ? 0.35 : 0.025, jitter: poor ? 0.041 : 0.0031 }],
   ]);
 }
 
@@ -207,13 +208,13 @@ function micStats(): Map<string, unknown> {
  * Enough of a LiveKit Room for the call view: identities, every sharer's screen share track, and
  * microphone stats for the connection readout.
  */
-export function fakeRoom(sharers: string[]): Room {
+export function fakeRoom(sharers: string[], quality: "good" | "poor" = "good"): Room {
   const participant = (identity: string) => ({
     identity,
     getTrackPublication: (source: string) => {
       if (source === "screen_share" && sharers.includes(identity)) return fakeScreenPublication;
       if (source === "microphone" && identity === LOCAL_ID) {
-        return { track: { sender: { getStats: async () => micStats() } } };
+        return { track: { sender: { getStats: async () => micStats(quality) } } };
       }
       return undefined;
     },
