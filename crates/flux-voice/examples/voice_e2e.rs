@@ -20,7 +20,10 @@
 //! A runs the app's default noise model (DPDFNet-2, whose weights come from
 //! `$FLUX_AUDIO_MODELS_DIR`) unless `--model` says otherwise. B's microphone
 //! is silent, so its capture chain runs without a noise model (`--b-model`)
-//! to keep the shared machine's load realistic.
+//! to keep the shared machine's load realistic. `--gating` turns on A's
+//! voice gating and measures what the gate kept of the speech, and the
+//! report always shows what A's Opus stream negotiated (mono, FEC, DTX,
+//! RED) and how many packets it sent in two seconds of silence.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -31,8 +34,8 @@ use flux_audio::dsp::resample::{resample_f32, ResampyFilter};
 use flux_audio::wav;
 use flux_voice::sim::{SimBackend, SimConfig};
 use flux_voice::{
-    ClientConfig, JoinRequest, PlayoutConfig, ReceiveStats, VoiceClient, VoiceEvent, VoiceSettings,
-    VoiceStats,
+    ClientConfig, JoinRequest, PlayoutConfig, ReceiveJitter, ReceiveStats, SendStats, VoiceClient,
+    VoiceEvent, VoiceSettings, VoiceStats,
 };
 use livekit_api::access_token::{AccessToken, VideoGrants};
 use parking_lot::Mutex;
@@ -51,6 +54,7 @@ struct Args {
     bitrate: u32,
     out: Option<PathBuf>,
     scenario: Option<String>,
+    gating: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -66,6 +70,7 @@ fn parse_args() -> Result<Args, String> {
         bitrate: 256_000,
         out: None,
         scenario: None,
+        gating: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -82,6 +87,7 @@ fn parse_args() -> Result<Args, String> {
             "--bitrate" => a.bitrate = val()?.parse().map_err(|e| format!("{e}"))?,
             "--out" => a.out = Some(val()?.into()),
             "--scenario" => a.scenario = Some(val()?),
+            "--gating" => a.gating = true,
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -141,6 +147,8 @@ struct Scenario {
     name: &'static str,
     a: SimConfig,
     b: SimConfig,
+    /// Late remote blocks on B (a busy scheduler), to exercise concealment.
+    jitter: Option<ReceiveJitter>,
 }
 
 fn scenarios() -> Vec<Scenario> {
@@ -159,6 +167,49 @@ fn scenarios() -> Vec<Scenario> {
                 block_ms: 10.0,
                 ..SimConfig::default()
             },
+            jitter: None,
+        },
+        // A speaker that takes 20 ms per callback (USB and Bluetooth
+        // devices, Windows shared mode): each pull is two remote blocks.
+        Scenario {
+            name: "48k-20ms",
+            a: SimConfig {
+                input_rate: 48_000,
+                input_channels: 1,
+                block_ms: 10.0,
+                ..SimConfig::default()
+            },
+            b: SimConfig {
+                output_rate: 48_000,
+                output_channels: 2,
+                block_ms: 20.0,
+                ..SimConfig::default()
+            },
+            jitter: None,
+        },
+        // Remote audio arriving late: 3 % of the 10 ms blocks held back
+        // 5-30 ms (later ones queue behind), as a loaded scheduler does to
+        // libwebrtc's playout pump and the receive tasks.
+        Scenario {
+            name: "48k-jitter",
+            a: SimConfig {
+                input_rate: 48_000,
+                input_channels: 1,
+                block_ms: 10.0,
+                ..SimConfig::default()
+            },
+            b: SimConfig {
+                output_rate: 48_000,
+                output_channels: 2,
+                block_ms: 10.0,
+                ..SimConfig::default()
+            },
+            jitter: Some(ReceiveJitter {
+                probability: 0.03,
+                min_ms: 5,
+                max_ms: 30,
+                seed: 0x5eed,
+            }),
         },
         // Odd device formats and clocks: 44.1 kHz stereo mic running slow,
         // 44.1 kHz speaker running fast with CoreAudio-sized buffers. Both
@@ -179,6 +230,7 @@ fn scenarios() -> Vec<Scenario> {
                 output_skew_ppm: 180.0,
                 ..SimConfig::default()
             },
+            jitter: None,
         },
     ]
 }
@@ -229,6 +281,13 @@ struct Run {
     signal: Vec<f32>,
     offsets: Vec<(usize, usize)>,
     sent: Vec<f32>,
+    /// A's processed microphone before the gate, and the gate's verdict on
+    /// each 10 ms frame (1 sent, 2 sent as pre-roll, 0 silenced).
+    ungated: Vec<f32>,
+    verdicts: Vec<f32>,
+    send_a: SendStats,
+    /// Packets A sent during 2 s of silence after the clips.
+    silence_packets: u64,
     received: Vec<f32>,
     rec_offset: i64,
     stats_a: VoiceStats,
@@ -267,15 +326,16 @@ fn run_scenario(
     let sim_a = SimBackend::new(sc.a);
     let sim_b = SimBackend::new(sc.b);
     let b_events: Arc<Mutex<Vec<VoiceEvent>>> = Arc::default();
-    let settings = |model: &str| VoiceSettings {
+    let settings = |model: &str, gating: bool| VoiceSettings {
         noise_model: model.into(),
         noise_model_manual: true,
+        voice_gating: gating,
         ..VoiceSettings::default()
     };
     let ns_options = flux_audio::ns::NsOptions::default();
     let mut a = VoiceClient::new(ClientConfig {
         backend: Arc::new(sim_a.clone()),
-        settings: settings(&args.model),
+        settings: settings(&args.model, args.gating),
         ns_options: ns_options.clone(),
         playout: PlayoutConfig::default(),
         events: Arc::new(|_| {}),
@@ -283,9 +343,12 @@ fn run_scenario(
     .map_err(|e| e.to_string())?;
     let mut b = VoiceClient::new(ClientConfig {
         backend: Arc::new(sim_b.clone()),
-        settings: settings(&args.b_model),
+        settings: settings(&args.b_model, false),
         ns_options,
-        playout: PlayoutConfig::default(),
+        playout: PlayoutConfig {
+            receive_jitter: sc.jitter,
+            ..PlayoutConfig::default()
+        },
         events: {
             let ev = b_events.clone();
             Arc::new(move |e| ev.lock().push(e))
@@ -327,6 +390,10 @@ fn run_scenario(
     let (tap_tx, mut tap_rx) = rtrb::RingBuffer::new(signal.len() + RATE * 10);
     rt.block_on(a.set_send_tap(Some(tap_tx)))
         .map_err(|e| e.to_string())?;
+    let (ungated_tx, mut ungated_rx) = rtrb::RingBuffer::new(signal.len() + RATE * 10);
+    let (verdict_tx, mut verdict_rx) = rtrb::RingBuffer::new(signal.len() / 480 + 2000);
+    rt.block_on(a.set_ungated_tap(ungated_tx, verdict_tx))
+        .map_err(|e| e.to_string())?;
     // Let NetEq, AEC3 and the playout settle.
     std::thread::sleep(Duration::from_millis(1500));
     sim_b.start_recording();
@@ -345,12 +412,17 @@ fn run_scenario(
                 next_sample += Duration::from_secs(2);
                 let s = b.stats();
                 timeline.push(format!(
-                    "{:>4.0}s buf {:>5.1} ms drift {:>5} ppm underruns {} trimmed {:.0} ms",
+                    "{:>4.0}s buf {:>5.1} ms (target {:>4.1}) drift {:>5} ppm shortfalls {} concealed {:.0} ms stretched -{:.0}/+{:.0} ms lead {:.1} ms device-short {}",
                     t0.elapsed().as_secs_f64(),
                     s.playout_buffer_ms,
+                    s.playout_target_ms,
                     s.drift_ppm,
                     s.playout_underruns,
-                    s.playout_trimmed_ms
+                    s.playout_concealed_ms,
+                    s.playout_trimmed_ms,
+                    s.playout_inserted_ms,
+                    s.playout_lead_ms,
+                    s.device_underruns
                 ));
             }
             sim_a.mic_finished()
@@ -358,6 +430,12 @@ fn run_scenario(
     )?;
     std::thread::sleep(Duration::from_millis(1500));
     let recording = sim_b.take_recording();
+    // Silence on A's microphone: with gating (and so DTX) the stream
+    // should all but stop.
+    let before = rt.block_on(a.send_stats()).packets_sent;
+    std::thread::sleep(Duration::from_secs(2));
+    let send_a = rt.block_on(a.send_stats());
+    let silence_packets = send_a.packets_sent.saturating_sub(before);
     let mic_started = sim_a.mic_started().ok_or("mic never started")?;
     let receive_b = rt.block_on(b.receive_stats());
     let stats_a = a.stats();
@@ -367,16 +445,22 @@ fn run_scenario(
     a.shutdown();
     b.shutdown();
 
-    let mut sent = Vec::new();
-    while let Ok(chunk) = tap_rx.read_chunk(tap_rx.slots()) {
-        if chunk.is_empty() {
-            break;
+    let drain = |rx: &mut rtrb::Consumer<f32>| {
+        let mut v = Vec::new();
+        while let Ok(chunk) = rx.read_chunk(rx.slots()) {
+            if chunk.is_empty() {
+                break;
+            }
+            let (x, y) = chunk.as_slices();
+            v.extend_from_slice(x);
+            v.extend_from_slice(y);
+            chunk.commit_all();
         }
-        let (x, y) = chunk.as_slices();
-        sent.extend_from_slice(x);
-        sent.extend_from_slice(y);
-        chunk.commit_all();
-    }
+        v
+    };
+    let sent = drain(&mut tap_rx);
+    let ungated = drain(&mut ungated_rx);
+    let verdicts = drain(&mut verdict_rx);
     let received = if recording.rate as usize == RATE {
         recording.samples
     } else {
@@ -416,6 +500,10 @@ fn run_scenario(
         signal,
         offsets,
         sent,
+        ungated,
+        verdicts,
+        send_a,
+        silence_packets,
         received,
         rec_offset,
         stats_a,
@@ -425,6 +513,71 @@ fn run_scenario(
         a_speaking_spans,
         timeline,
     })
+}
+
+struct GateReport {
+    speech: usize,
+    cut: usize,
+    saved: usize,
+    energy_sent: f64,
+    full_preroll: usize,
+}
+
+/// What the gate did with speech: frames within 20 dB of the 95th
+/// percentile frame level count as speech; the verdicts say whether each
+/// went out live (1), as pre-roll (2) or not at all (0).
+fn gate_report(ungated: &[f32], verdicts: &[f32]) -> GateReport {
+    let level: Vec<f64> = ungated
+        .chunks_exact(480)
+        .map(|f| f.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / 480.0)
+        .collect();
+    let n = level.len().min(verdicts.len());
+    let db: Vec<f64> = level[..n]
+        .iter()
+        .map(|e| 10.0 * (e + 1e-12).log10())
+        .collect();
+    let threshold = percentile(&db, 95.0) - 20.0;
+    let mut r = GateReport {
+        speech: 0,
+        cut: 0,
+        saved: 0,
+        energy_sent: 0.0,
+        full_preroll: 0,
+    };
+    let (mut total, mut sent) = (0.0f64, 0.0f64);
+    for i in 0..n {
+        if db[i] < threshold {
+            continue;
+        }
+        r.speech += 1;
+        total += level[i];
+        match verdicts[i] as u32 {
+            0 => r.cut += 1,
+            2 => {
+                r.saved += 1;
+                sent += level[i];
+            }
+            _ => sent += level[i],
+        }
+    }
+    r.energy_sent = sent / total.max(1e-12);
+    // Openings: runs of pre-roll verdicts; a full one (8 frames) whose
+    // first frame is already speech suggests the pre-roll was too short.
+    let mut i = 0;
+    while i < n {
+        if verdicts[i] as u32 == 2 {
+            let start = i;
+            while i < n && verdicts[i] as u32 == 2 {
+                i += 1;
+            }
+            if i - start >= 8 && db[start] >= threshold {
+                r.full_preroll += 1;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    r
 }
 
 fn segment(x: &[f32], start: i64, len: usize) -> Vec<f32> {
@@ -474,8 +627,15 @@ fn real_main() -> Result<(), String> {
         let run = run_scenario(&args, &sc, &clips, &rt)?;
         let algorithmic_ms = run.stats_a.capture_latency_ms;
 
-        // A's chain: mic signal to the frames it sent.
-        let chain = estimate_delay(&run.signal, &run.sent, RATE * 4);
+        // A's chain: mic signal to the frames it processed (before the
+        // gate; with gating the sent stream gains pre-roll frames and is
+        // aligned clip by clip below).
+        let chain = if args.gating {
+            estimate_delay(&run.signal, &run.ungated, RATE * 4)
+        } else {
+            estimate_delay(&run.signal, &run.sent, RATE * 4)
+        };
+        let gate = gate_report(&run.ungated, &run.verdicts);
         // Mouth to ear, per clip (the drift loop warps time slightly).
         let mut lags = Vec::new();
         let mut sent_scores = Scores::default();
@@ -487,7 +647,17 @@ fn real_main() -> Result<(), String> {
             let clip = &run.signal[off..off + len];
             // sent[n] carries the processed signal[n - chain.lag]: aligned
             // with the clip, the capture chain's own latency taken out.
-            let sent = segment(&run.sent, off as i64 + chain.lag as i64, len);
+            let sent = if args.gating {
+                // Each opening of the gate moves the sent stream up to
+                // 80 ms (the pre-roll) ahead: find this clip in it.
+                let ungated = segment(&run.ungated, off as i64 + chain.lag as i64, len);
+                let from = off as i64 + chain.lag as i64;
+                let window = segment(&run.sent, from, len + RATE * 2);
+                let d = estimate_delay(&ungated, &window, RATE * 2);
+                segment(&run.sent, from + d.lag as i64, len)
+            } else {
+                segment(&run.sent, off as i64 + chain.lag as i64, len)
+            };
             // Map to real time with the simulated clocks' true rates: the mic
             // takes signal sample `off` at mic_started + off / (48k (1 + sa)),
             // and recording sample j was played at started + j / (48k (1 + sb)).
@@ -571,12 +741,33 @@ fn real_main() -> Result<(), String> {
                 chain.correlation
             ),
             format!(
-                "B playout: underruns {}, trimmed {:.1} ms, buffer {:.1} ms, drift {} ppm, echo-ref dropped {}",
+                "B playout: shortfalls {} (concealed {:.1} ms), stretched -{:.1}/+{:.1} ms, buffer {:.1} ms (target {:.1}), drift {} ppm, lead {:.1} ms, device-short {}, limiter blocks {}, echo-ref dropped {}",
                 sb.playout_underruns,
+                sb.playout_concealed_ms,
                 sb.playout_trimmed_ms,
+                sb.playout_inserted_ms,
                 sb.playout_buffer_ms,
+                sb.playout_target_ms,
                 sb.drift_ppm,
+                sb.playout_lead_ms,
+                sb.device_underruns,
+                sb.limiter_blocks,
                 sb.echo_reference_dropped
+            ),
+            format!(
+                "A send: {} '{}'{}, {} ch, {} packets, {:.0} kb/s target; {} packets in 2 s of silence (DTX {})",
+                run.send_a.mime_type,
+                run.send_a.sdp_fmtp_line,
+                if run.send_a.opus_fmtp_line.is_empty() || run.send_a.mime_type.eq_ignore_ascii_case("audio/opus") {
+                    String::new()
+                } else {
+                    format!(" wrapping opus '{}'", run.send_a.opus_fmtp_line)
+                },
+                run.send_a.channels,
+                run.send_a.packets_sent,
+                run.send_a.target_bitrate / 1000.0,
+                run.silence_packets,
+                if run.send_a.opus_fmtp_line.contains("usedtx=1") || run.send_a.sdp_fmtp_line.contains("usedtx=1") { "on" } else { "off" }
             ),
             format!(
                 "B NetEq: packets {} lost {}, concealment events {}, audible concealed {} samples ({:.2} ms), jitter buffer {:.1} ms, accel {} / decel {} samples, ring drops {}",
@@ -607,6 +798,22 @@ fn real_main() -> Result<(), String> {
                 "B saw A in its participant list: {}; A speaking spans seen by B: {}",
                 run.b_saw_a, run.a_speaking_spans
             ),
+            if args.gating {
+                format!(
+                    "A gate: opened {} times, {} pre-roll frames; of {} speech frames (within 20 dB of the 95th-percentile level) {} cut ({:.2} %), {} saved by the pre-roll ({:.2} %); speech energy sent {:.2} %; openings whose oldest pre-roll frame already held speech: {}",
+                    run.stats_a.gate_openings,
+                    run.stats_a.preroll_frames,
+                    gate.speech,
+                    gate.cut,
+                    gate.cut as f64 * 100.0 / gate.speech.max(1) as f64,
+                    gate.saved,
+                    gate.saved as f64 * 100.0 / gate.speech.max(1) as f64,
+                    gate.energy_sent * 100.0,
+                    gate.full_preroll
+                )
+            } else {
+                "A gate: off".to_string()
+            },
         ];
         for l in lines {
             let _ = writeln_report(&mut report, &l);
