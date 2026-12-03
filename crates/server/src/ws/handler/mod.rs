@@ -106,7 +106,7 @@ async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser) {
     lifecycle::disconnect(&state, &conn).await;
 }
 
-async fn dispatch(state: &AppState, conn: &Connection, event: ClientEvent) {
+async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) {
     let result = match event {
         ClientEvent::JoinChannel { channel_id } => {
             chat::join_channel(state, conn, channel_id).await
@@ -137,6 +137,9 @@ async fn dispatch(state: &AppState, conn: &Connection, event: ClientEvent) {
         } => chat::edit_message(state, conn, message_id, content).await,
         ClientEvent::DeleteMessage { message_id } => {
             chat::delete_message(state, conn, message_id).await
+        }
+        ClientEvent::SuppressEmbeds { message_id } => {
+            chat::suppress_embeds(state, conn, message_id).await
         }
         ClientEvent::TypingStart { channel_id } => {
             chat::typing(state, conn, channel_id, true).await;

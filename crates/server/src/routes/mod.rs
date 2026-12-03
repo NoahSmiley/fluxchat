@@ -106,6 +106,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/files/{id}/{filename}", get(files::serve_file))
         .route("/link-preview", get(files::link_preview))
+        .route("/embed-media/{id}", get(files::embed_media))
         .route("/spotify/auth-info", get(spotify::get_auth_info))
         .route("/spotify/init-auth", post(spotify::init_auth))
         .route("/spotify/callback", get(spotify::spotify_callback_get))

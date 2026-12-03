@@ -39,6 +39,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let addr = format!("{}:{}", config.host, config.port);
     let cors = flux_server::cors::layer(&config.cors_origins);
     let state = Arc::new(AppState::new(db, config)?);
+
+    // Embed images nobody has asked for in a month leave the disk; they are
+    // fetched again if they are.
+    let embeds = state.embeds.clone();
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(std::time::Duration::from_secs(6 * 3600));
+        loop {
+            every.tick().await;
+            let removed = embeds
+                .media
+                .sweep(std::time::Duration::from_secs(30 * 86_400))
+                .await;
+            if removed > 0 {
+                tracing::info!("Removed {removed} cached embed image(s)");
+            }
+        }
+    });
     let app = routes::build_router(state)
         .layer(cors)
         .layer(SetResponseHeaderLayer::overriding(

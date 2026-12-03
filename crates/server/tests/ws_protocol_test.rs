@@ -33,6 +33,8 @@ fn server_events() {
         content: s("hi"),
         created_at: s("t0"),
         edited_at: None,
+        embeds: None,
+        suppress_embeds: false,
     };
     let attachment = Attachment {
         id: s("a1"),
@@ -65,6 +67,15 @@ fn server_events() {
             edited_at: s("t1")
         }),
         json!({"type": "message_edit", "messageId": "m1", "content": "x", "editedAt": "t1"})
+    );
+    assert_eq!(
+        encode(ServerEvent::MessageEmbeds {
+            message_id: s("m1"),
+            channel_id: s("c1"),
+            embeds: vec![],
+            suppress_embeds: true
+        }),
+        json!({"type": "message_embeds", "messageId": "m1", "channelId": "c1", "embeds": [], "suppressEmbeds": true})
     );
     assert_eq!(
         encode(ServerEvent::Typing {
@@ -478,6 +489,9 @@ fn client_events() {
     ));
     assert!(
         matches!(decode(json!({"type": "delete_message", "messageId": "m1"})), ClientEvent::DeleteMessage { message_id } if message_id == "m1")
+    );
+    assert!(
+        matches!(decode(json!({"type": "suppress_embeds", "messageId": "m1"})), ClientEvent::SuppressEmbeds { message_id } if message_id == "m1")
     );
     assert!(
         matches!(decode(json!({"type": "join_dm", "dmChannelId": "d1"})), ClientEvent::JoinDm { dm_channel_id } if dm_channel_id == "d1")

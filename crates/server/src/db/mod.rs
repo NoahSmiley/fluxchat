@@ -24,6 +24,9 @@ const UPGRADES: &[&str] = &[
     r#"ALTER TABLE "channels" ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0"#,
     r#"ALTER TABLE "user" ADD COLUMN intro_sound_attachment_id TEXT"#,
     r#"ALTER TABLE "user" ADD COLUMN exit_sound_attachment_id TEXT"#,
+    r#"ALTER TABLE "messages" ADD COLUMN embeds TEXT"#,
+    r#"ALTER TABLE "messages" ADD COLUMN suppress_embeds INTEGER NOT NULL DEFAULT 0"#,
+    r#"ALTER TABLE "link_previews" ADD COLUMN data TEXT"#,
 ];
 
 /// Opens (creating if needed) the database at `path` and brings its schema up to date.

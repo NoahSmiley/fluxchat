@@ -25,6 +25,15 @@ pub enum ServerEvent {
         message_id: String,
         channel_id: String,
     },
+    /// A message's link embeds are ready, changed after an edit, or were
+    /// removed by the author (`suppress_embeds`).
+    MessageEmbeds {
+        message_id: String,
+        channel_id: String,
+        embeds: Vec<crate::embeds::Embed>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        suppress_embeds: bool,
+    },
     Typing {
         channel_id: String,
         user_id: String,

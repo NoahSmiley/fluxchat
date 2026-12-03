@@ -1,7 +1,9 @@
 use flux_shared::validation::validate_message_content;
 use sqlx::SqlitePool;
+use std::sync::Arc;
 
 use super::Connection;
+use crate::embeds::urls::message_links;
 use crate::membership;
 use crate::models::{Attachment, Message};
 use crate::ws::events::ServerEvent;
@@ -38,7 +40,7 @@ pub(super) async fn join_channel(
 }
 
 pub(super) async fn send_message(
-    state: &AppState,
+    state: &Arc<AppState>,
     conn: &Connection,
     channel_id: String,
     content: String,
@@ -67,6 +69,8 @@ pub(super) async fn send_message(
         content,
         created_at: chrono::Utc::now().to_rfc3339(),
         edited_at: None,
+        embeds: None,
+        suppress_embeds: false,
     };
     let attachments = match store_message(&state.db, &message, &attachment_ids).await {
         Ok(attachments) => attachments,
@@ -77,7 +81,11 @@ pub(super) async fn send_message(
         }
     };
 
-    let channel_id = message.channel_id.clone();
+    let (id, channel_id, content) = (
+        message.id.clone(),
+        message.channel_id.clone(),
+        message.content.clone(),
+    );
     state
         .gateway
         .broadcast_channel(
@@ -89,7 +97,66 @@ pub(super) async fn send_message(
             None,
         )
         .await;
+    unfurl_in_background(state, id, channel_id, content);
     Ok(())
+}
+
+/// Unfurls a message's links after it has gone out, then stores its embeds and
+/// sends them to the channel. Nothing is sent if the message was edited or its
+/// embeds removed in the meantime.
+fn unfurl_in_background(
+    state: &Arc<AppState>,
+    message_id: String,
+    channel_id: String,
+    content: String,
+) {
+    let links = message_links(&content);
+    if links.is_empty() {
+        return;
+    }
+    let state = Arc::clone(state);
+    tokio::spawn(async move {
+        let suppressed: Option<bool> =
+            sqlx::query_scalar("SELECT suppress_embeds FROM messages WHERE id = ?")
+                .bind(&message_id)
+                .fetch_optional(&state.db)
+                .await
+                .ok()
+                .flatten();
+        if suppressed != Some(false) {
+            return;
+        }
+        let embeds = state.embeds.unfurl_all(&links).await;
+        let Ok(json) = serde_json::to_string(&embeds) else {
+            return;
+        };
+        let stored = sqlx::query(
+            "UPDATE messages SET embeds = ? WHERE id = ? AND content = ? AND suppress_embeds = 0",
+        )
+        .bind(json)
+        .bind(&message_id)
+        .bind(&content)
+        .execute(&state.db)
+        .await;
+        match stored {
+            Ok(done) if done.rows_affected() == 1 => {}
+            Ok(_) => return,
+            Err(e) => {
+                tracing::warn!("Storing embeds for {message_id}: {e}");
+                return;
+            }
+        }
+        let event = ServerEvent::MessageEmbeds {
+            message_id,
+            channel_id: channel_id.clone(),
+            embeds,
+            suppress_embeds: false,
+        };
+        state
+            .gateway
+            .broadcast_channel(&channel_id, &event, None)
+            .await;
+    });
 }
 
 /// Saves the message, indexes it for search and claims the sender's pending
@@ -136,7 +203,7 @@ async fn store_message(
 }
 
 pub(super) async fn edit_message(
-    state: &AppState,
+    state: &Arc<AppState>,
     conn: &Connection,
     message_id: String,
     content: String,
@@ -155,7 +222,8 @@ pub(super) async fn edit_message(
 
     let edited_at = chrono::Utc::now().to_rfc3339();
     let mut tx = state.db.begin().await?;
-    sqlx::query("UPDATE messages SET content = ?, edited_at = ? WHERE id = ?")
+    // The old embeds were for the old text; new ones follow.
+    sqlx::query("UPDATE messages SET content = ?, edited_at = ?, embeds = NULL WHERE id = ?")
         .bind(&content)
         .bind(&edited_at)
         .bind(&message_id)
@@ -173,9 +241,41 @@ pub(super) async fn edit_message(
     tx.commit().await?;
 
     let event = ServerEvent::MessageEdit {
-        message_id,
-        content,
+        message_id: message_id.clone(),
+        content: content.clone(),
         edited_at,
+    };
+    state
+        .gateway
+        .broadcast_channel(&channel_id, &event, None)
+        .await;
+    unfurl_in_background(state, message_id, channel_id, content);
+    Ok(())
+}
+
+/// The author removes a message's embeds, for everyone. They stay removed
+/// through later edits.
+pub(super) async fn suppress_embeds(
+    state: &AppState,
+    conn: &Connection,
+    message_id: String,
+) -> sqlx::Result<()> {
+    let Some((sender_id, channel_id)) = message_origin(&state.db, &message_id).await? else {
+        return Ok(());
+    };
+    if sender_id != conn.user.id {
+        send_error(state, conn, "Not your message").await;
+        return Ok(());
+    }
+    sqlx::query("UPDATE messages SET suppress_embeds = 1, embeds = '[]' WHERE id = ?")
+        .bind(&message_id)
+        .execute(&state.db)
+        .await?;
+    let event = ServerEvent::MessageEmbeds {
+        message_id,
+        channel_id: channel_id.clone(),
+        embeds: Vec::new(),
+        suppress_embeds: true,
     };
     state
         .gateway

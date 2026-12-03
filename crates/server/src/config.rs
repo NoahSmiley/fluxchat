@@ -29,6 +29,11 @@ pub struct Config {
     /// the desktop app's webviews by default. Native clients send no Origin
     /// header and the Vite dev server proxies the API, so neither needs one.
     pub cors_origins: Vec<String>,
+    /// Exact addresses on private networks that link previews may reach
+    /// anyway. Tests only (a local site); never read from the environment.
+    pub link_preview_allow: Vec<std::net::SocketAddr>,
+    /// The services link previews call for YouTube, X, GitHub and the rest.
+    pub link_preview_endpoints: crate::embeds::Endpoints,
 }
 
 /// The desktop app's webview origins (macOS/Linux, then Windows) and the dev server.
@@ -59,6 +64,8 @@ impl Default for Config {
             spotify_client_id: None,
             spotify_redirect_uri: "http://127.0.0.1:3001/api/spotify/callback".into(),
             cors_origins: DEFAULT_CORS_ORIGINS.iter().map(|o| o.to_string()).collect(),
+            link_preview_allow: Vec::new(),
+            link_preview_endpoints: crate::embeds::Endpoints::default(),
         }
     }
 }
@@ -100,6 +107,8 @@ impl Config {
                     .collect(),
                 None => defaults.cors_origins,
             },
+            link_preview_allow: Vec::new(),
+            link_preview_endpoints: defaults.link_preview_endpoints,
         })
     }
 }

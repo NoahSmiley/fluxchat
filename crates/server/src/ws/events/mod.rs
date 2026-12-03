@@ -73,6 +73,10 @@ pub enum ClientEvent {
     DeleteMessage {
         message_id: String,
     },
+    /// The author removes a message's link embeds, for everyone.
+    SuppressEmbeds {
+        message_id: String,
+    },
     TypingStart {
         channel_id: String,
     },

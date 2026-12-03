@@ -43,16 +43,23 @@ async fn link_preview_returns_cached() {
 
     let (_user_id, token) = common::create_test_user(&pool, "alice").await;
 
-    // Insert a cached link preview directly
+    // Insert a cached embed directly
     let now = chrono::Utc::now().to_rfc3339();
-    sqlx::query(
-        "INSERT INTO link_previews (url, title, description, image, domain, fetched_at) VALUES (?, 'Cached Title', 'Cached desc', 'https://img.example.com/og.jpg', 'example.com', ?)",
-    )
-    .bind("https://example.com/page")
-    .bind(&now)
-    .execute(&pool)
-    .await
-    .unwrap();
+    let embed = serde_json::json!({
+        "url": "https://example.com/page",
+        "kind": "link",
+        "provider": {"name": "example.com"},
+        "title": "Cached Title",
+        "description": "Cached desc",
+        "thumbnail": {"id": "abc", "url": "https://img.example.com/og.jpg", "width": 80, "height": 80}
+    });
+    sqlx::query("INSERT INTO link_previews (url, fetched_at, data) VALUES (?, ?, ?)")
+        .bind("https://example.com/page")
+        .bind(&now)
+        .bind(embed.to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let res = server
         .get("/api/link-preview?url=https%3A%2F%2Fexample.com%2Fpage")
@@ -63,8 +70,8 @@ async fn link_preview_returns_cached() {
     let body: serde_json::Value = res.json();
     assert_eq!(body["title"], "Cached Title");
     assert_eq!(body["description"], "Cached desc");
-    assert_eq!(body["image"], "https://img.example.com/og.jpg");
-    assert_eq!(body["domain"], "example.com");
+    assert_eq!(body["thumbnail"]["url"], "https://img.example.com/og.jpg");
+    assert_eq!(body["provider"]["name"], "example.com");
 }
 
 #[tokio::test]

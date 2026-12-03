@@ -9,7 +9,11 @@ flux-shared = { path = "../shared" }
 axum = { version = "0.8", features = ["ws", "multipart"] }
 chrono = "0.4"
 dotenvy = "0.15"
+# Decodes link-preview pages that are not UTF-8.
+encoding_rs = "0.8"
 futures = "0.3"
+# Reads image dimensions for link previews from the first bytes of a file.
+imagesize = { version = "0.15", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "heif"] }
 livekit-api = "0.4"
 regex-lite = "0.1"
 reqwest = { version = "0.12", features = ["rustls-tls", "json", "stream"] }

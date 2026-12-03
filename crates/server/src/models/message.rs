@@ -9,6 +9,13 @@ pub struct Message {
     pub content: String,
     pub created_at: String,
     pub edited_at: Option<String>,
+    /// The link embeds, once unfurled; absent until then (clients then ask per link).
+    #[sqlx(json(nullable))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub embeds: Option<Vec<serde_json::Value>>,
+    /// The author removed the embeds.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub suppress_embeds: bool,
 }
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
