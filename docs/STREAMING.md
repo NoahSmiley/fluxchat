@@ -271,6 +271,11 @@ caps capture at 144. The NVENC HEVC column is preset P3, which falls behind at a
 a second (5120x1440 at 144, 3840x1080 at 240). HEVC for motion therefore uses P2 from 4
 megapixels at 144 fps: at 5120x1440 and 144 P2 held 144 fps at 6.4 ms with nothing dropped, and
 on game footage at that size it scored within 0.05 VMAF and 0.06 dB PSNR of P3 at 17 to 50 Mbps.
+With a game in a match on the same GPU (84 to 96% busy) NVENC itself slows down: at 5120x1440
+AV1 took 7.4 ms a frame in the encoder (about 135 fps, so the stream steps down a size) and HEVC
+on P2 fell behind the same way, while at 3840x1080 AV1 (4.3 ms) and HEVC (5.3 ms) held 144 fps
+with nothing dropped. Capture and conversion took under 0.1 ms a frame, and raising the D3D11
+device's GPU thread priority to 7 changed nothing.
 Every file decodes cleanly, its colours within 1/255 of the source, BT.709 limited range
 signalled. A window share's audio held only that app (another app playing at the same time was
 43 dB down, at the noise floor); a display share held both. Still unproven: AMD and Intel, and
