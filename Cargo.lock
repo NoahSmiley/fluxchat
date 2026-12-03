@@ -2116,6 +2116,13 @@ name = "flux-shared"
 version = "0.1.0"
 
 [[package]]
+name = "flux-stream"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "flux-tauri"
 version = "0.1.0"
 dependencies = [

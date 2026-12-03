@@ -1,0 +1,12 @@
+[package]
+name = "flux-stream"
+version = "0.1.0"
+edition = "2021"
+description = "Screen capture and hardware encoding for Flux streams (docs/STREAMING.md)"
+
+[dependencies]
+thiserror = "2"
+
+# Platform backends add their own dependencies under target-specific tables:
+# [target.'cfg(target_os = "macos")'.dependencies] for ScreenCaptureKit / VideoToolbox,
+# [target.'cfg(windows)'.dependencies] for Windows.Graphics.Capture / Media Foundation / NVENC.
