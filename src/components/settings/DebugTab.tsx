@@ -33,7 +33,7 @@ export function EngineStats({ stats }: { stats: NativeStats }) {
       <Stat label="Processing">{ms(stats.processMs)} ms per 10 ms</Stat>
       <Stat label="Processing peak">{ms(stats.processMaxMs)} ms</Stat>
       <Stat label="Model delay">{ms(stats.captureLatencyMs)} ms</Stat>
-      <Stat label="Clock drift">{stats.driftPpm.toFixed(0)} ppm</Stat>
+      <Stat label="Clock drift">{stats.driftPpm < 0 ? "−" : ""}{Math.abs(stats.driftPpm).toFixed(0)} ppm</Stat>
       <Stat label="Input">{input ? `${input.sampleRate / 1000} kHz, ${ms(stats.inputLatencyMs)} ms` : DASH}</Stat>
       <Stat label="Output">{output ? `${output.sampleRate / 1000} kHz, ${ms(stats.outputLatencyMs)} ms` : DASH}</Stat>
       <Stat label="Playout buffer">{ms(stats.playoutBufferMs)} ms of {ms(stats.playoutTargetMs)} ms</Stat>
