@@ -91,7 +91,7 @@ export function SettingsSheet({ open, onClose, tab, onSelect, serverName, childr
 
         <div className="settings-main">
           <header className="settings-header" data-scrolled={scrolled || undefined}>
-            <h1 className="settings-content-title">{TAB_LABELS[tab]}</h1>
+            <h1 className="settings-title">{TAB_LABELS[tab]}</h1>
             <IconButton label="Close" shortcut="Esc" icon={<X />} size="sm" tooltipSide="bottom" onClick={onClose} />
           </header>
           {/* Keyed by page, so each page opens at its top. */}

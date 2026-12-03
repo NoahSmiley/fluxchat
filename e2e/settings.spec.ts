@@ -24,7 +24,7 @@ test.describe("Settings UI", () => {
       await page.waitForTimeout(300);
 
       // Verify the content title matches the tab
-      await expect(page.locator(".settings-content-title").first()).toHaveText(tab, { timeout: 3000 });
+      await expect(page.locator(".settings-title").first()).toHaveText(tab, { timeout: 3000 });
     }
   });
 

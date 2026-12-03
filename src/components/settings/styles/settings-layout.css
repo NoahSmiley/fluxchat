@@ -90,7 +90,7 @@
   border-bottom-color: var(--border);
 }
 
-.settings-content-title {
+.settings-title {
   font-size: var(--font-2xl);
   line-height: var(--leading-2xl);
   font-weight: var(--weight-semibold);
