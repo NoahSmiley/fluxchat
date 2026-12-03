@@ -436,6 +436,15 @@ fn run_scenario(
         deafened: false,
         volumes: Default::default(),
     };
+    // Calls are end-to-end encrypted: both hold both frame keys (fixed
+    // ones; the app's come from the call's MLS group) and send at index 0.
+    for client in [&a, &b] {
+        for (identity, byte) in [("e2e-a", 0xa1u8), ("e2e-b", 0xb2)] {
+            rt.block_on(client.set_e2ee_key(identity.into(), 0, vec![byte; 32]))
+                .map_err(|e| e.to_string())?;
+        }
+        client.set_send_key_index(0).map_err(|e| e.to_string())?;
+    }
     let info_b = rt
         .block_on(b.join(join("e2e-b", "Bea")))
         .map_err(|e| format!("B join: {e}"))?;

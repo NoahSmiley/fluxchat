@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use flux_audio::ns::NsOptions;
 use flux_audio::NsModel;
 use futures_util::StreamExt;
+use livekit::e2ee::{E2eeOptions, EncryptionType};
 use livekit::options::{AudioEncoding, TrackPublishOptions};
 use livekit::prelude::*;
 use livekit::webrtc::audio_source::native::NativeAudioSource;
@@ -27,6 +28,7 @@ use tokio::task::JoinHandle;
 
 use crate::audio::{AudioRuntime, DeviceNotice, DeviceNotify};
 use crate::backend::{AudioBackend, DeviceList};
+use crate::e2ee::{self, EncryptionState, FrameKeys};
 use crate::events::{ConnectionState, EchoStats, EventSink, Participant, VoiceEvent, VoiceStats};
 use crate::models::{self, display_name, ModelEntry};
 use crate::playout::PlayoutConfig;
@@ -208,6 +210,8 @@ struct Call {
     closing: AtomicBool,
     state: Mutex<ConnectionState>,
     dropped_samples: Arc<AtomicU64>,
+    /// Frame encryption as last reported, by identity (ours included).
+    encryption: Mutex<HashMap<String, EncryptionState>>,
 }
 
 struct Inner {
@@ -229,6 +233,8 @@ struct Inner {
     /// Why the default model was replaced this session (it stays replaced
     /// until the app restarts or the user picks a model).
     fallback: Mutex<Option<String>>,
+    /// Frame keys and the send index for the next or current call.
+    e2ee: Mutex<FrameKeys>,
     rt: tokio::runtime::Handle,
 }
 
@@ -260,6 +266,7 @@ impl VoiceClient {
             deafened: AtomicBool::new(false),
             gains: Mutex::new(HashMap::new()),
             fallback: Mutex::new(None),
+            e2ee: Mutex::new(FrameKeys::default()),
             rt: runtime.handle().clone(),
         });
         runtime.spawn(ticker(Arc::downgrade(&inner)));
@@ -316,7 +323,10 @@ impl VoiceClient {
         self.run(async move { inner.join(req).await }).await
     }
 
+    /// Leaves the call and drops its frame keys and send index: keys set
+    /// from here on are for the next call.
     pub async fn leave(&self) {
+        self.inner.e2ee.lock().reset();
         let inner = self.inner.clone();
         self.run(async move { inner.leave().await }).await
     }
@@ -343,6 +353,43 @@ impl VoiceClient {
             .store(volume.clamp(0.0, 2.0).to_bits(), Ordering::Relaxed);
     }
 
+    /// Installs `key` (the 32-byte frame secret from docs/E2EE.md) for
+    /// participant `identity`, ourselves included, at ring index `index`
+    /// (epoch mod 16). Remote keys decrypt as soon as they are in; our own is
+    /// used for sending only once [`Self::set_send_key_index`] picks its
+    /// index, so a key can go in when the epoch changes and be used at
+    /// `e2ee_execute`. Works before a call too: the keys are for the next
+    /// call, until [`Self::leave`] drops them.
+    pub async fn set_e2ee_key(
+        &self,
+        identity: String,
+        index: u32,
+        key: Vec<u8>,
+    ) -> Result<(), VoiceError> {
+        e2ee::check_key(index, &key)?;
+        let inner = self.inner.clone();
+        // LiveKit derives the AES key here (PBKDF2, 100,000 rounds).
+        self.blocking(move || inner.set_e2ee_key(&identity, index, key))
+            .await;
+        Ok(())
+    }
+
+    /// Our sender switches to the key at `index` (set it on `e2ee_execute`).
+    /// Kept for every microphone published later in the call: republishing,
+    /// LiveKit's own reconnects. Until it is set, nothing is sent.
+    pub fn set_send_key_index(&self, index: u32) -> Result<(), VoiceError> {
+        e2ee::check_index(index)?;
+        let send = {
+            let mut keys = self.inner.e2ee.lock();
+            keys.set_send_index(index);
+            keys.send_index()
+        };
+        if let Some(call) = self.inner.call() {
+            apply_send_index(&call.room, send);
+        }
+        Ok(())
+    }
+
     /// The channel bitrate changed: republishes the microphone with the new
     /// Opus ceiling (LiveKit offers no way to change it in place).
     pub async fn set_bitrate(&self, bitrate: u32) -> Result<(), VoiceError> {
@@ -359,6 +406,22 @@ impl VoiceClient {
 
     pub fn stats(&self) -> VoiceStats {
         self.inner.stats()
+    }
+
+    /// Makes LiveKit act as if the connection broke (`SignalReconnect`: a
+    /// resume; `FullReconnect`: a new session that republishes the
+    /// microphone). For the interop harness.
+    #[doc(hidden)]
+    pub async fn simulate_scenario(
+        &self,
+        scenario: livekit::SimulateScenario,
+    ) -> Result<(), VoiceError> {
+        let Some(call) = self.inner.call() else {
+            return Err(VoiceError::LiveKit("not in a call".into()));
+        };
+        self.run(async move { call.room.simulate_scenario(scenario).await })
+            .await
+            .map_err(|e| VoiceError::LiveKit(e.to_string()))
     }
 
     /// Receive-side WebRTC statistics of the current call's remote audio.
@@ -441,18 +504,18 @@ impl Drop for VoiceClient {
 
 /// Voice room options.
 ///
-/// End-to-end encryption seam: voice is protected only by DTLS-SRTP to the
-/// SFU today. To encrypt it end to end, set
-/// `options.encryption = Some(E2eeOptions { encryption_type: EncryptionType::Gcm,
-/// key_provider: KeyProvider::with_shared_key(KeyProviderOptions::default(), key) })`
-/// here, where `key` is the per-server frame key as bytes: the same bytes
-/// the web client passes to `ExternalE2EEKeyProvider.setKey` for the screen
-/// room and iOS to its shared-key provider, so all three derive the same
-/// AES-GCM key (PBKDF2 with LiveKit's default salt). Nothing else in the
+/// End-to-end encryption: every frame is AES-GCM encrypted with a key per
+/// sender (`e2ee`, the per-participant key provider of [`FrameKeys`]), the
+/// keys the call's MLS group hands in through [`VoiceClient::set_e2ee_key`]:
+/// the same 32 bytes the web client gives its `FluxKeyProvider`
+/// (src/lib/e2ee/livekit-keys.ts) and iOS its key provider, so all derive the
+/// same AES key (PBKDF2 with LiveKit's default salt). Nothing else in the
 /// audio path changes: frame encryption sits between the Opus encoder and
-/// the packetizer, after all of flux-audio's processing.
-fn room_options() -> RoomOptions {
+/// the packetizer, after all of flux-audio's processing, and decryption
+/// between the depacketizer and NetEq.
+fn room_options(e2ee: E2eeOptions) -> RoomOptions {
     let mut options = RoomOptions::default();
+    options.encryption = Some(e2ee);
     // One peer connection per direction. In single-PC mode the SDK writes
     // `stereo=1` into every Opus line of its offer, including the
     // microphone's, and the server's answer can then hand it back: the
@@ -498,6 +561,57 @@ fn is_deafened(metadata: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Points every local frame cryptor at the send index.
+fn apply_send_index(room: &Room, index: i32) {
+    let local = room.local_participant().identity();
+    for ((identity, _), cryptor) in room.e2ee_manager().frame_cryptors() {
+        if identity == local {
+            cryptor.set_key_index(index);
+        }
+    }
+}
+
+/// Whether every local audio publication sends through an enabled frame
+/// cryptor (pointed at the send index on the way); `None` with nothing
+/// published. LiveKit attaches a cryptor only when the server's answer marks
+/// the track encrypted, so a server that dropped the mark would otherwise get
+/// the microphone in clear.
+fn local_audio_encrypted(room: &Room, send_index: i32) -> Option<bool> {
+    let local = room.local_participant();
+    let identity = local.identity();
+    let cryptors = room.e2ee_manager().frame_cryptors();
+    let mut published = false;
+    for (sid, publication) in local.track_publications() {
+        if publication.kind() != TrackKind::Audio {
+            continue;
+        }
+        published = true;
+        match cryptors.get(&(identity.clone(), sid)) {
+            Some(c) if publication.encryption_type() != EncryptionType::None && c.enabled() => {
+                c.set_key_index(send_index);
+            }
+            _ => return Some(false),
+        }
+    }
+    published.then_some(true)
+}
+
+/// Whether a remote track will be decrypted: marked encrypted, with a frame
+/// cryptor attached. Anything else is not played.
+fn remote_audio_encrypted(
+    room: &Room,
+    identity: &ParticipantIdentity,
+    sid: &TrackSid,
+    encryption: EncryptionType,
+) -> bool {
+    encryption != EncryptionType::None
+        && room
+            .e2ee_manager()
+            .frame_cryptors()
+            .get(&(identity.clone(), sid.clone()))
+            .is_some_and(|c| c.enabled())
+}
+
 impl Inner {
     fn emit(&self, e: VoiceEvent) {
         (self.events)(e);
@@ -517,6 +631,73 @@ impl Inner {
             .entry(identity.to_string())
             .or_insert_with(|| Arc::new(AtomicU32::new(1f32.to_bits())))
             .clone()
+    }
+
+    fn set_e2ee_key(&self, identity: &str, index: u32, key: Vec<u8>) {
+        let (provider, generation) = self.e2ee.lock().provider();
+        e2ee::install(&provider, identity, index, key.clone());
+        self.e2ee.lock().record(generation, identity, index, key);
+    }
+
+    /// Feeds the microphone to LiveKit only while every local audio
+    /// publication is encrypted; otherwise nothing is sent and the UI hears
+    /// why. Returns whether it is fed.
+    fn secure_mic(&self, call: &Call) -> bool {
+        let send_index = self.e2ee.lock().send_index();
+        let encrypted = local_audio_encrypted(&call.room, send_index);
+        let secure = encrypted == Some(true);
+        if let Some(a) = self.audio() {
+            a.set_publisher(secure.then(|| call.source.clone()));
+        }
+        if encrypted == Some(false) {
+            log::error!("the microphone is not encrypted end to end; not sending it");
+            self.set_encryption(call, &call.identity, true, EncryptionState::Unencrypted);
+        }
+        secure
+    }
+
+    /// Records a participant's frame encryption state and tells the UI when
+    /// it changed.
+    fn set_encryption(&self, call: &Call, identity: &str, is_local: bool, state: EncryptionState) {
+        {
+            let mut states = call.encryption.lock();
+            if states.get(identity) == Some(&state) {
+                return;
+            }
+            states.insert(identity.to_string(), state);
+        }
+        match state {
+            EncryptionState::Ok | EncryptionState::New => {
+                log::info!("frame encryption for {identity}: {state:?}")
+            }
+            _ => log::warn!("frame encryption for {identity}: {state:?}"),
+        }
+        self.emit(VoiceEvent::Encryption {
+            identity: identity.to_string(),
+            is_local,
+            state,
+        });
+    }
+
+    /// libwebrtc stops trying a participant's keys after repeated decryption
+    /// failures, until one of them is set again. Their latest key goes in
+    /// again (once a second while they fail), so when their sender moves to
+    /// a key that matches (a new epoch, a reset) they are heard again.
+    fn rearm_failed(&self, call: &Call) {
+        let failed: Vec<String> = call
+            .encryption
+            .lock()
+            .iter()
+            .filter(|(id, s)| **s == EncryptionState::DecryptionFailed && **id != call.identity)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for identity in failed {
+            let Some((provider, index, key)) = self.e2ee.lock().rearm(&identity) else {
+                continue;
+            };
+            self.rt
+                .spawn_blocking(move || e2ee::install(&provider, &identity, index, key));
+        }
     }
 
     /// The model to run: the settings' choice, or the light model when the
@@ -776,7 +957,8 @@ impl Inner {
         // The engine builds while the room connects.
         let me = self.clone();
         let audio_start = self.rt.spawn_blocking(move || me.ensure_audio());
-        let connected = Room::connect(&req.url, &req.token, room_options()).await;
+        let e2ee = self.e2ee.lock().options();
+        let connected = Room::connect(&req.url, &req.token, room_options(e2ee)).await;
         let audio = audio_start
             .await
             .map_err(|e| VoiceError::Audio(e.to_string()))
@@ -801,7 +983,9 @@ impl Inner {
         }
         audio.set_transmit(!req.muted);
         audio.set_deafened(req.deafened);
-        audio.set_publisher(Some(source.clone()));
+        // The microphone feeds the source only once its publication is known
+        // to be encrypted.
+        audio.set_publisher(None);
         let local = room.local_participant();
         let dtx = req.dtx || self.settings.lock().voice_gating;
         let publication = match local
@@ -813,11 +997,16 @@ impl Inner {
         {
             Ok(p) => p,
             Err(e) => {
-                audio.set_publisher(None);
                 let _ = room.close().await;
                 return Err(self.join_failed(VoiceError::LiveKit(e.to_string())).await);
             }
         };
+        if local_audio_encrypted(&room, self.e2ee.lock().send_index()) != Some(true) {
+            let _ = room.close().await;
+            let e = VoiceError::E2ee("the server did not take an encrypted microphone".into());
+            return Err(self.join_failed(e).await);
+        }
+        audio.set_publisher(Some(source.clone()));
         if req.deafened {
             let _ = local
                 .set_metadata(serde_json::json!({ "deafened": true }).to_string())
@@ -840,8 +1029,11 @@ impl Inner {
             closing: AtomicBool::new(false),
             state: Mutex::new(ConnectionState::Connected),
             dropped_samples: Arc::new(AtomicU64::new(0)),
+            encryption: Mutex::new(HashMap::new()),
         });
         *self.call.lock() = Some(call.clone());
+        // A send index set while the call was being stored.
+        apply_send_index(&call.room, self.e2ee.lock().send_index());
         let task = self
             .rt
             .spawn(run_events(Arc::downgrade(self), call.clone(), events));
@@ -943,13 +1135,31 @@ impl Inner {
         }
         call.bitrate.store(bitrate, Ordering::Relaxed);
         call.published_dtx.store(dtx, Ordering::Relaxed);
+        // Nothing reaches the source until the new publication is known to
+        // be encrypted; whatever happens, it is fed again only if what ends
+        // up published is.
+        if let Some(a) = self.audio() {
+            a.set_publisher(None);
+        }
+        let published = self.publish_again(&call, bitrate, dtx).await;
+        let secure = self.secure_mic(&call);
+        published?;
+        if !secure {
+            return Err(VoiceError::E2ee(
+                "the server did not take an encrypted microphone".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    async fn publish_again(&self, call: &Call, bitrate: u32, dtx: bool) -> Result<(), VoiceError> {
         let local = call.room.local_participant();
         let old = call.publication.lock().take();
         if let Some(old) = old {
-            local
-                .unpublish_track(&old.sid())
-                .await
-                .map_err(|e| VoiceError::LiveKit(e.to_string()))?;
+            if let Err(e) = local.unpublish_track(&old.sid()).await {
+                *call.publication.lock() = Some(old);
+                return Err(VoiceError::LiveKit(e.to_string()));
+            }
         }
         let mic = LocalAudioTrack::create_audio_track(
             "microphone",
@@ -1289,15 +1499,65 @@ async fn run_events(inner: Weak<Inner>, call: Arc<Call>, mut events: UnboundedRe
                 publication,
                 participant,
             } => {
-                inner.add_remote(&call, track, publication, participant);
+                let identity = participant.identity();
+                let encryption = publication.encryption_type();
+                if remote_audio_encrypted(&call.room, &identity, &publication.sid(), encryption) {
+                    inner.add_remote(&call, track, publication, participant);
+                } else {
+                    // Fail closed: an unencrypted microphone is not played.
+                    log::warn!(
+                        "{identity} published audio without encryption ({encryption:?}); not playing it"
+                    );
+                    inner.set_encryption(&call, &identity.0, false, EncryptionState::Unencrypted);
+                }
                 inner.emit_participants(&call);
             }
-            RoomEvent::TrackUnsubscribed { publication, .. } => {
+            RoomEvent::TrackUnsubscribed {
+                publication,
+                participant,
+                ..
+            } => {
                 inner.remove_remote(&call, &publication.sid());
+                call.encryption.lock().remove(&participant.identity().0);
                 inner.emit_participants(&call);
+            }
+            RoomEvent::ParticipantDisconnected(participant) => {
+                call.encryption.lock().remove(&participant.identity().0);
+                inner.emit_participants(&call);
+            }
+            RoomEvent::E2eeStateChanged { participant, state } => {
+                let (identity, is_local) = match &participant {
+                    livekit::prelude::Participant::Local(p) => (p.identity(), true),
+                    livekit::prelude::Participant::Remote(p) => (p.identity(), false),
+                };
+                inner.set_encryption(&call, &identity.0, is_local, state.into());
+            }
+            // After a full reconnect LiveKit republishes the microphone on its
+            // own: nothing reaches the source from the unpublish until the
+            // new publication is known to be encrypted. Every sender it
+            // creates starts at index 0, so the check also points it at ours.
+            RoomEvent::LocalTrackUnpublished { .. } => {
+                if let Some(a) = inner.audio() {
+                    a.set_publisher(None);
+                }
+            }
+            RoomEvent::LocalTrackPublished { .. } => {
+                inner.secure_mic(&call);
+            }
+            RoomEvent::LocalTrackRepublished {
+                previous_sid,
+                publication,
+                ..
+            } => {
+                {
+                    let mut current = call.publication.lock();
+                    if current.as_ref().is_some_and(|p| p.sid() == previous_sid) {
+                        *current = Some(publication);
+                    }
+                }
+                inner.secure_mic(&call);
             }
             RoomEvent::ParticipantConnected(_)
-            | RoomEvent::ParticipantDisconnected(_)
             | RoomEvent::TrackPublished { .. }
             | RoomEvent::TrackUnpublished { .. }
             | RoomEvent::TrackMuted { .. }
@@ -1313,6 +1573,7 @@ async fn run_events(inner: Weak<Inner>, call: Arc<Call>, mut events: UnboundedRe
                 });
             }
             RoomEvent::Reconnected => {
+                inner.secure_mic(&call);
                 *call.state.lock() = ConnectionState::Connected;
                 inner.emit(VoiceEvent::Connection {
                     state: ConnectionState::Connected,
@@ -1370,6 +1631,11 @@ async fn ticker(inner: Weak<Inner>) {
         let local = local.as_ref().map(|(id, s)| (id.as_str(), *s));
         if let Some(identities) = tracker.update(&levels, local, Instant::now()) {
             inner.emit(VoiceEvent::Speaking { identities });
+        }
+        if let Some(call) = &call {
+            if n.is_multiple_of(20) {
+                inner.rearm_failed(call);
+            }
         }
         if let Some(audio) = &audio {
             if audio.capture.too_slow.swap(false, Ordering::Relaxed) {

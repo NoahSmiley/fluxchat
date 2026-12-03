@@ -7,9 +7,10 @@
 //! mic ─► device callback ─► ring ─► capture thread: resample to 48 kHz ─► flux-audio
 //!        (HPF + AEC3, noise model, AGC2, limiter, Silero speech detector)
 //!        ─► gate with 80 ms pre-roll ─► NativeAudioSource (libwebrtc APM off)
-//!        ─► Opus (DTX while gated) ─► LiveKit SFU
+//!        ─► Opus (DTX while gated) ─► AES-GCM frame encryption (our key) ─► LiveKit SFU
 //!
-//! SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─► ring per source
+//! SFU ─► libwebrtc (frame decryption with the sender's key, NetEq, Opus)
+//!     ─► NativeAudioStream per remote track ─► ring per source
 //!     ─► playout thread: concealment and time-stretch per source, per-user gain,
 //!        mix, master volume / deafen, limiter
 //!        ├─► flux-audio render sink (the echo reference: exactly what is played)
@@ -25,6 +26,8 @@
 //!   running while a call or the mic test needs them.
 //! * [`backend`]: the device seam, implemented by [`cpal_backend`] for real
 //!   devices and [`sim`] for tests and the headless harness.
+//! * [`e2ee`]: end-to-end frame encryption with the keys the call's MLS
+//!   group hands in (docs/E2EE.md).
 //!
 //! Everything runs locally: no service other than the LiveKit server the
 //! client is told to join, no paid SDK.
@@ -34,6 +37,7 @@ pub mod backend;
 mod capture;
 pub mod client;
 pub mod cpal_backend;
+pub mod e2ee;
 pub mod events;
 mod limiter;
 pub mod models;
@@ -47,6 +51,7 @@ mod stretch;
 pub use backend::{AudioBackend, DeviceInfo, DeviceList, StreamFormat};
 pub use client::{ClientConfig, JoinInfo, JoinRequest, ReceiveStats, SendStats, VoiceClient};
 pub use cpal_backend::CpalBackend;
+pub use e2ee::EncryptionState;
 pub use events::{ConnectionState, EventSink, Participant, VoiceEvent, VoiceStats};
 pub use playout::{PlayoutConfig, ReceiveJitter};
 pub use settings::{SettingsPatch, VoiceSettings};
@@ -116,4 +121,6 @@ pub enum VoiceError {
     LiveKit(String),
     #[error("audio is not running")]
     NotRunning,
+    #[error("end-to-end encryption: {0}")]
+    E2ee(String),
 }

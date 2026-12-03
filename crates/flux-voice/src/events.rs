@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use crate::audio::DeviceStatus;
 use crate::backend::DeviceList;
+use crate::e2ee::EncryptionState;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -130,6 +131,17 @@ pub enum VoiceEvent {
         model: String,
         error: Option<String>,
         fallback: Option<String>,
+    },
+    /// Frame encryption changed state for a participant's audio: for
+    /// ourselves, what our sender does (`missingKey`: nothing goes out until
+    /// a key is at the send index); for the others, what decrypting their
+    /// microphone does (`missingKey`: no key at the index their frames carry;
+    /// `decryptionFailed`: our key for that index does not match theirs).
+    #[serde(rename_all = "camelCase")]
+    Encryption {
+        identity: String,
+        is_local: bool,
+        state: EncryptionState,
     },
 }
 
