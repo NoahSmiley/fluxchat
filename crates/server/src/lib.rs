@@ -2,6 +2,7 @@ pub mod auth;
 pub mod config;
 pub mod cors;
 pub mod db;
+pub mod e2ee;
 pub mod error;
 pub mod membership;
 pub mod models;
@@ -15,6 +16,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
 
 use config::Config;
+use e2ee::E2eeTiming;
 use ws::gateway::GatewayState;
 
 pub struct AppState {
@@ -35,10 +37,14 @@ impl AppState {
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .build()?;
+        let e2ee_timing = E2eeTiming {
+            ready_deadline: Duration::from_millis(config.e2ee_ready_deadline_ms),
+            repropose_after: Duration::from_millis(config.e2ee_repropose_ms),
+        };
         Ok(Self {
             db,
             config,
-            gateway: Arc::new(GatewayState::new()),
+            gateway: Arc::new(GatewayState::with_e2ee_timing(e2ee_timing)),
             http,
             spotify_auth_pending: RwLock::default(),
             youtube_url_cache: RwLock::default(),

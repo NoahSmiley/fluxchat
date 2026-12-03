@@ -322,9 +322,9 @@ pub async fn delete_channel(
         .execute(&state.db)
         .await?;
 
-    if channel.is_room == 1 {
-        // Occupied rooms can be deleted: drop their participants, including stale
-        // entries left behind by WebSocket reconnect races.
+    if channel.channel_type == "voice" {
+        // Occupied voice channels can be deleted: drop their participants and
+        // call, including stale entries left behind by WebSocket reconnect races.
         state.gateway.clear_voice_channel(&channel_id).await;
     }
 

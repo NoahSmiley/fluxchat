@@ -146,7 +146,7 @@ async fn force_move_sends_event_to_target() {
     // Target joins room 1 via WS
     send_json(
         &mut ws_target,
-        &json!({"type": "voice_state_update", "channelId": room1_id, "action": "join"}),
+        &json!({"type": "voice_state_update", "channelId": room1_id, "action": "join", "e2ee": 1}),
     )
     .await;
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;

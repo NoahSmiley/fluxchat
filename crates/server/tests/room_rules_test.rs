@@ -13,7 +13,7 @@ async fn settle() {
 async fn join(ws: &mut WsStream, room_id: &str) {
     send_json(
         ws,
-        &json!({"type": "voice_state_update", "channelId": room_id, "action": "join"}),
+        &json!({"type": "voice_state_update", "channelId": room_id, "action": "join", "e2ee": 1}),
     )
     .await;
     settle().await;

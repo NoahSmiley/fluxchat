@@ -111,8 +111,10 @@ pub async fn invite_to_room(
 
 /// POST /api/servers/{serverId}/rooms/{channelId}/move
 ///
-/// Tells a user in this voice channel to move to another one; their client
-/// performs the move.
+/// Takes a user out of this voice channel's call and tells their client to
+/// join another one. The removal doesn't wait for their client: a moved user
+/// stops hearing this call (its end-to-end encryption group drops them) even
+/// if their app never moves.
 pub async fn move_user(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
@@ -144,6 +146,9 @@ pub async fn move_user(
         .gateway
         .grant_room_pass(&target.id, &body.user_id)
         .await;
+    if target.id != channel_id {
+        crate::ws::handler::remove_from_voice(&state, &channel_id, &body.user_id).await;
+    }
 
     state
         .gateway

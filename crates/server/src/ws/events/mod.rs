@@ -44,6 +44,14 @@ pub struct PlaybackControl {
     pub track_duration_ms: Option<i64>,
 }
 
+/// Someone to add to a call's MLS group, with their KeyPackage (docs/E2EE.md).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct E2eeAdd {
+    pub user_id: String,
+    pub key_package: String,
+}
+
 /// Events sent by clients over the gateway.
 #[derive(Debug, Deserialize)]
 #[serde(
@@ -96,10 +104,13 @@ pub enum ClientEvent {
         ciphertext: String,
         mls_epoch: i64,
     },
-    /// `action` is `join` or `leave`.
+    /// `action` is `join` or `leave`. A join must carry `e2ee`, the call
+    /// protocol the client speaks (`crate::e2ee::PROTOCOL`).
     VoiceStateUpdate {
         channel_id: String,
         action: String,
+        #[serde(default)]
+        e2ee: u32,
     },
     VoiceDrinkUpdate {
         channel_id: String,
@@ -126,6 +137,27 @@ pub enum ClientEvent {
     },
     RequestServerKey {
         server_id: String,
+    },
+    /// The calls' MLS messages (docs/E2EE.md). Binary values are base64 and
+    /// opaque to the server.
+    E2eeKeyPackage {
+        channel_id: String,
+        key_package: String,
+    },
+    /// `epoch` is the epoch the commit was made in.
+    E2eeCommit {
+        channel_id: String,
+        epoch: u64,
+        commit: String,
+        welcome: Option<String>,
+    },
+    E2eeReady {
+        channel_id: String,
+        epoch: u64,
+    },
+    E2eeReset {
+        channel_id: String,
+        key_package: String,
     },
     Ping,
 }

@@ -10,8 +10,13 @@ pub type WsStream =
 /// Serves the test app on a free local port and returns its base URL. The
 /// listener is bound before this returns, so connections succeed immediately.
 pub async fn start_server() -> (String, sqlx::SqlitePool) {
+    start_server_with(super::test_config()).await
+}
+
+/// [`start_server`] with its own config.
+pub async fn start_server_with(config: flux_server::config::Config) -> (String, sqlx::SqlitePool) {
     let pool = super::setup_test_db().await;
-    let app = super::create_test_app(pool.clone());
+    let app = flux_server::routes::build_router(super::test_state(pool.clone(), config));
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());

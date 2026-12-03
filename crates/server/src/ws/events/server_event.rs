@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use super::{ActivityInfo, PlaybackControl};
+use super::{ActivityInfo, E2eeAdd, PlaybackControl};
 use crate::models::{Attachment, Channel, DmMessage, Message, QueueItem, VoiceParticipant};
 
 /// Events the server pushes to clients over the gateway.
@@ -193,6 +193,37 @@ pub enum ServerEvent {
     SpotifySessionEnded {
         session_id: String,
         voice_channel_id: String,
+    },
+    /// The calls' MLS messages (docs/E2EE.md), sent only to the voice
+    /// connection in `channel_id`. The first person in creates the group
+    /// (epoch 0) alone.
+    E2eeCreate {
+        channel_id: String,
+    },
+    /// To every member at `epoch`: the changes to commit.
+    E2eeProposals {
+        channel_id: String,
+        epoch: u64,
+        add: Vec<E2eeAdd>,
+        remove: Vec<String>,
+    },
+    /// The winning commit, to the members of the old epoch who stay; `epoch`
+    /// is the new epoch.
+    E2eeCommit {
+        channel_id: String,
+        epoch: u64,
+        commit: String,
+    },
+    /// To each member the commit added; `epoch` is the new epoch.
+    E2eeWelcome {
+        channel_id: String,
+        epoch: u64,
+        welcome: String,
+    },
+    /// To every member of `epoch`: start sending with its key.
+    E2eeExecute {
+        channel_id: String,
+        epoch: u64,
     },
     Error {
         message: String,
