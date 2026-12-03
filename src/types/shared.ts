@@ -47,7 +47,26 @@ export type {
   YouTubeTrack,
 } from "./user.js";
 
+// End-to-end encrypted calls (docs/E2EE.md). Binary values are standard base64; `epoch` is
+// the MLS epoch. Only a current voice participant of `channelId` may send these.
+
+/** Client to server. On `e2ee_commit`, `epoch` is the epoch the commit was made in. */
+export type E2EEClientEvent =
+  | { type: "e2ee_key_package"; channelId: string; keyPackage: string }
+  | { type: "e2ee_commit"; channelId: string; epoch: number; commit: string; welcome?: string }
+  | { type: "e2ee_ready"; channelId: string; epoch: number }
+  | { type: "e2ee_reset"; channelId: string; keyPackage: string };
+
+/** Server to client. On `e2ee_commit` and `e2ee_welcome`, `epoch` is the new epoch. */
+export type E2EEServerEvent =
+  | { type: "e2ee_create"; channelId: string }
+  | { type: "e2ee_proposals"; channelId: string; epoch: number; add: { userId: string; keyPackage: string }[]; remove: string[] }
+  | { type: "e2ee_commit"; channelId: string; epoch: number; commit: string }
+  | { type: "e2ee_welcome"; channelId: string; epoch: number; welcome: string }
+  | { type: "e2ee_execute"; channelId: string; epoch: number };
+
 export type WSClientEvent =
+  | E2EEClientEvent
   | { type: "send_message"; channelId: string; content: string; attachmentIds?: string[] }
   | { type: "typing_start"; channelId: string }
   | { type: "typing_stop"; channelId: string }
@@ -71,6 +90,7 @@ export type WSClientEvent =
   | { type: "ping" };
 
 export type WSServerEvent =
+  | E2EEServerEvent
   | { type: "message"; message: Message; attachments?: Attachment[] }
   | { type: "typing"; channelId: string; userId: string; active: boolean }
   | { type: "presence"; userId: string; status: PresenceStatus }
