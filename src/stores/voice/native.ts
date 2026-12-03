@@ -8,7 +8,8 @@ import { isPopout } from "@/lib/broadcast.js";
  * The desktop app's native voice engine (crates/flux-voice through src-tauri/src/voice.rs). In
  * the desktop app, voice never touches the webview: the engine captures, processes (echo
  * cancellation, the noise model, gain control), publishes, receives, mixes and plays, and the
- * webview only drives it and shows its state. Screen share stays in the webview.
+ * webview only drives it and shows its state. Screen share is still published from the webview;
+ * `nativeStream` below is the native replacement (hardware capture and encoding), not yet wired.
  */
 
 /** Native voice runs in the desktop app's main window; pop-outs and browsers use the web path. */
@@ -150,7 +151,168 @@ export type NativeVoiceEvent =
   | { type: "speaking"; identities: string[] }
   | { type: "stats"; stats: NativeStats }
   | { type: "devices"; devices: NativeDeviceList; status: NativeDeviceStatus }
-  | { type: "model"; model: string; error: string | null; fallback: string | null };
+  | { type: "model"; model: string; error: string | null; fallback: string | null }
+  | NativeStreamEvent;
+
+// ---- The native stream (docs/STREAMING.md) ----
+
+/** Something the native stream can capture. */
+export interface NativeStreamTarget {
+  /** Opaque: `display:<id>`, `window:<id>` or `app:<pid>`. */
+  id: string;
+  kind: "display" | "window" | "application";
+  /** Display name, window title or application name. */
+  name: string;
+  /** The owning application, for windows. */
+  appName: string | null;
+  /** Native size in pixels and the display's refresh rate. */
+  width: number;
+  height: number;
+  refreshHz: number;
+}
+
+export type NativeStreamCodec = "av1" | "hevc" | "h264";
+
+/** A hardware encoder this machine has, as measured: largest size and the frame rate there. */
+export interface NativeStreamCaps {
+  codec: NativeStreamCodec;
+  maxWidth: number;
+  maxHeight: number;
+  maxFps: number;
+  name: string;
+}
+
+/** docs/STREAMING.md, "Quality". Sizes are ceilings: the capture keeps its aspect ratio. */
+export type NativeStreamPreset = "source" | "1440p120" | "1440p60" | "1080p120" | "1080p60" | "720p60";
+
+/** Motion holds the frame rate (games, video); Detail holds the resolution (text, code). */
+export type NativeStreamMode = "motion" | "detail";
+
+export interface NativeStreamRequest {
+  /** LiveKit URL and the `streamToken` from `POST /api/voice/token` with `stream: true`. */
+  url: string;
+  token: string;
+  targetId: string;
+  preset: NativeStreamPreset;
+  mode: NativeStreamMode;
+  /** The best codec every viewer decodes; the engine falls back AV1 -> HEVC -> H.264. */
+  codec: NativeStreamCodec;
+  /** Capture the target's audio (never Flux's own). */
+  audio: boolean;
+  cursor?: boolean;
+}
+
+export interface NativeStreamInfo {
+  /** `<userId>-stream`. */
+  identity: string;
+  /** The codec published, after any fallback. */
+  codec: NativeStreamCodec;
+  width: number;
+  height: number;
+  fps: number;
+  bitrateKbps: number;
+  audio: boolean;
+}
+
+export type NativeStreamState = "starting" | "live" | "reconnecting" | "stopped";
+
+/** The stream pipeline once a second: what each stage did and where frames were lost. */
+export interface NativeStreamStats {
+  state: NativeStreamState;
+  codec: string;
+  /** What the server negotiated for the video (`video/H265`, `video/H264`). */
+  negotiatedCodec: string;
+  mode: string;
+  captureWidth: number;
+  captureHeight: number;
+  /** What the encoder runs at now (the resolution rung and frame rate). */
+  width: number;
+  height: number;
+  fps: number;
+  captureFps: number;
+  repeatFps: number;
+  encodedFps: number;
+  encodeMs: number;
+  encodeMaxMs: number;
+  /** Encoded over the last second; the network's target (and its first); the preset's ceiling. */
+  bitrateKbps: number;
+  targetKbps: number;
+  firstTargetKbps: number;
+  presetKbps: number;
+  encoderKbps: number;
+  framesCaptured: number;
+  framesRepeated: number;
+  framesEncoded: number;
+  framesSent: number;
+  /** Frames lost, by stage: capture outran the encoder; the encoder; LiveKit's source; WebRTC. */
+  droppedQueue: number;
+  droppedEncoder: number;
+  droppedSend: number;
+  droppedWebrtc: number;
+  /** Skipped on purpose: Detail mode's lower frame rate; not yet encrypted. */
+  skippedRate: number;
+  skippedInsecure: number;
+  keyframes: number;
+  keyframeRequests: number;
+  resolutionChanges: number;
+  encoderErrors: number;
+  audioFramesSent: number;
+  rtpFramesEncoded: number;
+  rtpFramesSent: number;
+  rtpKeyFrames: number;
+  packetsSent: number;
+  retransmittedPackets: number;
+  nackCount: number;
+  pliCount: number;
+  firCount: number;
+  packetSendDelayMs: number;
+  rttMs: number;
+  fractionLost: number;
+  availableOutgoingKbps: number;
+  qualityLimitation: string;
+}
+
+/**
+ * The native stream's notifications on the `voice-event` channel. `streamEncryption` is our own
+ * stream sender's frame encryption (`missingKey`: nothing goes out until its key is at the send
+ * index; `unencrypted`: the server would not take an encrypted track, so nothing is sent).
+ * `streamState` with an error while starting says what it fell back to (another codec).
+ */
+export type NativeStreamEvent =
+  | { type: "streamState"; state: NativeStreamState; error: string | null }
+  | { type: "streamStats"; stats: NativeStreamStats }
+  | { type: "streamEncryption"; identity: string; state: NativeEncryptionState };
+
+/**
+ * The desktop app's native stream: screen share captured and encoded in hardware and published
+ * as `<userId>-stream` in the screen room (crates/flux-voice/src/stream.rs). Not wired into the
+ * UI or the session yet.
+ */
+export const nativeStream = {
+  /** Displays, windows and applications (asks for Screen Recording permission on first use). */
+  listTargets: () => invoke<NativeStreamTarget[]>("stream_list_targets"),
+  /** The hardware encoders, measured (about a second the first time). */
+  caps: () => invoke<NativeStreamCaps[]>("stream_caps"),
+  /** Set the stream's key and send index first: until then nothing it sends can be decrypted. */
+  start: (request: NativeStreamRequest) => invoke<NativeStreamInfo>("stream_start", { request }),
+  /** Stops the stream and drops its keys (set them again before the next one). */
+  stop: () => invoke<void>("stream_stop"),
+  /**
+   * Installs a `screen` frame key (32 bytes, docs/E2EE.md) for `identity` in the screen room, for
+   * our own sender `<userId>-stream`, at ring index `index` (epoch mod 16).
+   */
+  setKey: (identity: string, index: number, key: Uint8Array) =>
+    invoke<void>("stream_set_key", { identity, index, key: Array.from(key) }),
+  /** The stream's sender switches to the key at `index` (on `e2ee_execute`). */
+  setSendKeyIndex: (index: number) => invoke<void>("stream_set_send_key_index", { index }),
+  stats: () => invoke<NativeStreamStats>("stream_stats"),
+  /** Subscribes to the stream's notifications alone; resolves to the unsubscribe function. */
+  onEvent: (handler: (event: NativeStreamEvent) => void): Promise<() => void> =>
+    listen<NativeVoiceEvent>("voice-event", (e) => {
+      const t = e.payload.type;
+      if (t === "streamState" || t === "streamStats" || t === "streamEncryption") handler(e.payload);
+    }),
+};
 
 /** Settings the engine takes (any subset). An empty device id means the system default. */
 export interface NativeSettings {

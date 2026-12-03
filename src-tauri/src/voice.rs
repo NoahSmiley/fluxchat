@@ -1,13 +1,17 @@
 //! Voice runs natively (crates/flux-voice); the web client drives it through these commands and
 //! hears back through `voice-event` events (participants, speaking, connection state, stats,
-//! devices, model switches, frame encryption per participant). The webview itself only carries
-//! screen share.
+//! devices, model switches, frame encryption per participant).
+//!
+//! The native stream (screen share captured and encoded in hardware, docs/STREAMING.md) is
+//! driven by the `stream_*` commands and reports on the same channel (`streamState`,
+//! `streamStats` once a second, `streamEncryption`). The webview still watches screen shares.
 
 use flux_voice::client::ReceiveStats;
 use flux_voice::models::ModelEntry;
 use flux_voice::{
     ClientConfig, CpalBackend, DeviceList, EncryptionState, JoinInfo, JoinRequest, PlayoutConfig,
-    SettingsPatch, VoiceClient, VoiceEvent, VoiceSettings, VoiceStats,
+    SettingsPatch, StreamCaps, StreamClient, StreamInfo, StreamRequest, StreamStats, StreamTarget,
+    VoiceClient, VoiceEvent, VoiceSettings, VoiceStats,
 };
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -16,6 +20,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 pub const EVENT: &str = "voice-event";
 
 pub struct Voice(VoiceClient);
+
+pub struct Stream(StreamClient);
 
 /// Where the DPDFNet-2 weights are looked up: the copy bundled as a resource, then a copy in
 /// the app data directory. Without either, FLUX_AUDIO_MODELS_DIR is consulted, and failing
@@ -52,10 +58,16 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
                     | EncryptionState::Unencrypted),
                 ..
             } => eprintln!("voice: frame encryption for {identity}: {state:?}"),
+            VoiceEvent::StreamState {
+                state,
+                error: Some(e),
+            } => eprintln!("stream: {state:?}: {e}"),
             _ => {}
         }
         let _ = handle.emit(EVENT, &event);
     });
+    let stream = StreamClient::new(events.clone()).map_err(|e| e.to_string())?;
+    app.manage(Stream(stream));
     let models_dir = models_dir(app);
     let client = VoiceClient::new(ClientConfig {
         backend: Arc::new(CpalBackend::new()),
@@ -182,4 +194,67 @@ pub fn voice_stats(voice: State<'_, Voice>) -> VoiceStats {
 #[tauri::command]
 pub async fn voice_receive_stats(voice: State<'_, Voice>) -> Result<ReceiveStats, String> {
     Ok(voice.0.receive_stats().await)
+}
+
+/// Displays, windows and applications the native stream can capture (asks for Screen Recording
+/// permission the first time on macOS).
+#[tauri::command]
+pub async fn stream_list_targets(stream: State<'_, Stream>) -> Result<Vec<StreamTarget>, String> {
+    stream.0.targets().await.map_err(|e| e.to_string())
+}
+
+/// The hardware encoders this machine has (measured once per run: about a second the first
+/// time).
+#[tauri::command]
+pub async fn stream_caps(stream: State<'_, Stream>) -> Result<Vec<StreamCaps>, String> {
+    Ok(stream.0.caps().await)
+}
+
+/// Starts the native stream with the `streamToken` from `POST /api/voice/token` (`stream:
+/// true`): `{ url, token, targetId, preset, mode, codec, audio }`. Its frame key and send index
+/// should be set first (`stream_set_key`, `stream_set_send_key_index`); until they are, nothing
+/// it sends can be decrypted.
+#[tauri::command]
+pub async fn stream_start(
+    stream: State<'_, Stream>,
+    request: StreamRequest,
+) -> Result<StreamInfo, String> {
+    stream.0.start(request).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn stream_stop(stream: State<'_, Stream>) -> Result<(), String> {
+    stream.0.stop().await;
+    Ok(())
+}
+
+/// Installs a screen frame key (32 bytes) for `identity` in the screen room (for our own
+/// sender, `<userId>-stream`) at ring index `index` (epoch mod 16).
+#[tauri::command]
+pub async fn stream_set_key(
+    stream: State<'_, Stream>,
+    identity: String,
+    index: u32,
+    key: Vec<u8>,
+) -> Result<(), String> {
+    stream
+        .0
+        .set_stream_key(identity, index, key)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The stream's sender switches to the key at `index` (on `e2ee_execute`).
+#[tauri::command]
+pub fn stream_set_send_key_index(stream: State<'_, Stream>, index: u32) -> Result<(), String> {
+    stream
+        .0
+        .set_stream_send_key_index(index)
+        .map_err(|e| e.to_string())
+}
+
+/// The stream pipeline's stats now (they also arrive once a second as `streamStats`).
+#[tauri::command]
+pub async fn stream_stats(stream: State<'_, Stream>) -> Result<StreamStats, String> {
+    Ok(stream.0.stats().await)
 }

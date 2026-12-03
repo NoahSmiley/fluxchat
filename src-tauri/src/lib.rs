@@ -47,6 +47,13 @@ pub fn run() -> tauri::Result<()> {
             voice::voice_set_participant_volume,
             voice::voice_set_send_key_index,
             voice::voice_stats,
+            voice::stream_caps,
+            voice::stream_list_targets,
+            voice::stream_set_key,
+            voice::stream_set_send_key_index,
+            voice::stream_start,
+            voice::stream_stats,
+            voice::stream_stop,
             #[cfg(windows)]
             global_keys::start_global_key_listen,
             #[cfg(windows)]
