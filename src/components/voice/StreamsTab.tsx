@@ -1,17 +1,18 @@
 import { useShallow } from "zustand/react/shallow";
-import { Monitor, MonitorOff, Eye, Radio } from "lucide-react";
+import { Eye, MonitorOff, MonitorUp } from "lucide-react";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import type { ScreenShareInfo, ScreenShareQuality } from "@/stores/voice/index.js";
+import { Badge, Button, Select, type SelectOption } from "@/components/ui/index.js";
 import { StreamTile } from "./StreamTile.js";
 
-const QUALITY_OPTIONS: [ScreenShareQuality, string][] = [
-  ["480p30", "480p 30fps"],
-  ["720p30", "720p 30fps"],
-  ["720p60", "720p 60fps"],
-  ["1080p30", "1080p 30fps"],
-  ["1080p60", "1080p 60fps"],
-  ["1080p144", "1080p 144fps"],
-  ["Lossless", "Lossless"],
+const QUALITY_OPTIONS: SelectOption<ScreenShareQuality>[] = [
+  { value: "480p30", label: "480p, 30 fps" },
+  { value: "720p30", label: "720p, 30 fps" },
+  { value: "720p60", label: "720p, 60 fps" },
+  { value: "1080p30", label: "1080p, 30 fps" },
+  { value: "1080p60", label: "1080p, 60 fps" },
+  { value: "1080p144", label: "1080p, 144 fps" },
+  { value: "Lossless", label: "Lossless", description: "1080p at up to 240 fps, 20 Mbps" },
 ];
 
 interface StreamsTabProps {
@@ -21,28 +22,56 @@ interface StreamsTabProps {
   audienceSize: number;
 }
 
-export function StreamsTab({ pinned, others, audienceSize }: StreamsTabProps) {
-  const { isScreenSharing, sharerCount, screenShareQuality, setScreenShareQuality, toggleScreenShare } = useVoiceStore(useShallow((s) => ({
-    isScreenSharing: s.isScreenSharing,
-    sharerCount: s.screenSharers.length,
+/** Your own stream's bar: that you are live, who can watch, the quality you send, and stop. */
+function OwnStreamBar({ viewers }: { viewers: number }) {
+  const { screenShareQuality, setScreenShareQuality, toggleScreenShare } = useVoiceStore(useShallow((s) => ({
     screenShareQuality: s.screenShareQuality,
     setScreenShareQuality: s.setScreenShareQuality,
+    toggleScreenShare: s.toggleScreenShare,
+  })));
+  return (
+    <section className="stream-own" aria-label="Your stream">
+      <div className="stream-own-status">
+        <Badge tone="danger" variant="solid">Live</Badge>
+        <span className="stream-own-title">You are sharing your screen</span>
+        <span className="stream-own-viewers" title={`${viewers} can watch`}>
+          <Eye aria-hidden="true" />
+          <span>{viewers}</span>
+        </span>
+      </div>
+      <div className="stream-own-actions">
+        <Select
+          aria-label="Stream quality"
+          size="sm"
+          width="auto"
+          value={screenShareQuality}
+          onChange={setScreenShareQuality}
+          options={QUALITY_OPTIONS}
+        />
+        <Button variant="secondary" size="sm" icon={<MonitorOff />} onClick={() => toggleScreenShare()}>
+          Stop sharing
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+export function StreamsTab({ pinned, others, audienceSize }: StreamsTabProps) {
+  const { isScreenSharing, sharerCount, toggleScreenShare } = useVoiceStore(useShallow((s) => ({
+    isScreenSharing: s.isScreenSharing,
+    sharerCount: s.screenSharers.length,
     toggleScreenShare: s.toggleScreenShare,
   })));
 
   if (sharerCount === 0) {
     return (
       <div className="streams-tab-view">
-        <div className="streams-empty">
-          <div className="streams-empty-icon">
-            <Monitor size={48} />
-          </div>
-          <h3>No Active Streams</h3>
-          <p>When someone shares their screen, it will appear here.</p>
-          <button className="streams-start-btn" onClick={() => toggleScreenShare()}>
-            <Monitor size={16} />
-            Start Streaming
-          </button>
+        <div className="call-empty">
+          <h2 className="call-empty-title">No one is sharing</h2>
+          <p className="call-empty-text">When someone shares their screen, it shows here.</p>
+          <Button variant="secondary" icon={<MonitorUp />} onClick={() => toggleScreenShare()}>
+            Share your screen
+          </Button>
         </div>
       </div>
     );
@@ -50,48 +79,17 @@ export function StreamsTab({ pinned, others, audienceSize }: StreamsTabProps) {
 
   return (
     <div className="streams-tab-view">
-      <div className="streams-layout">
-        <div className="streams-main">
-          <div className="streams-area">
-            {pinned && <StreamTile participantId={pinned.participantId} username={pinned.username} isPinned />}
-            {others.length > 0 && (
-              <div className="streams-secondary">
-                {others.map((sharer) => (
-                  <StreamTile key={sharer.participantId} participantId={sharer.participantId} username={sharer.username} isPinned={false} />
-                ))}
-              </div>
-            )}
+      <div className="streams-area">
+        {pinned && <StreamTile key={pinned.participantId} participantId={pinned.participantId} username={pinned.username} isPinned />}
+        {others.length > 0 && (
+          <div className="streams-secondary" aria-label="Other streams">
+            {others.map((sharer) => (
+              <StreamTile key={sharer.participantId} participantId={sharer.participantId} username={sharer.username} isPinned={false} />
+            ))}
           </div>
-
-          {isScreenSharing && (
-            <div className="stream-your-controls">
-              <div className="stream-your-status">
-                <Radio size={14} className="stream-pulse-icon" />
-                <span>You are streaming</span>
-                <div className="stream-viewer-pill">
-                  <Eye size={11} />
-                  <span>{audienceSize - sharerCount}</span>
-                </div>
-              </div>
-              <div className="stream-your-actions">
-                <div className="stream-quality-select-wrap">
-                  <select
-                    className="stream-quality-select"
-                    value={screenShareQuality}
-                    onChange={(e) => setScreenShareQuality(e.target.value as ScreenShareQuality)}
-                  >
-                    {QUALITY_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                  </select>
-                </div>
-                <button className="stream-stop-btn" onClick={() => toggleScreenShare()}>
-                  <MonitorOff size={14} />
-                  Stop Stream
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
+        )}
       </div>
+      {isScreenSharing && <OwnStreamBar viewers={Math.max(0, audienceSize - 1)} />}
     </div>
   );
 }
