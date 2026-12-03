@@ -6,6 +6,7 @@ members = [
     "crates/shared",
     "crates/flux-audio",
     "crates/flux-voice",
+    "crates/flux-e2ee",
 ]
 # Vendored and patched (see [patch.crates-io] below); not linted as ours.
 exclude = ["third_party/webrtc-sys"]
