@@ -89,9 +89,24 @@ export interface NativeStats {
   inputLatencyMs: number;
   outputLatencyMs: number;
   playoutBufferMs: number;
+  /** The buffer's adaptive target: it follows the jitter of the remote audio. */
+  playoutTargetMs: number;
   driftPpm: number;
+  /** Times a remote stream ran dry (concealed, not silent), and the audio concealed. */
   playoutUnderruns: number;
+  playoutConcealedMs: number;
+  /** Audio removed and inserted by time-stretching. */
   playoutTrimmedMs: number;
+  playoutInsertedMs: number;
+  /** How far ahead of each device callback the mix is rendered. */
+  playoutLeadMs: number;
+  /** Device callbacks that found nothing rendered. */
+  deviceUnderruns: number;
+  limiterBlocks: number;
+  /** Voice gating: the gate is open, times it opened, frames sent as pre-roll. */
+  gateOpen: boolean;
+  gateOpenings: number;
+  prerollFrames: number;
   inputOverflows: number;
   echoReferenceDropped: number;
   framesSent: number;

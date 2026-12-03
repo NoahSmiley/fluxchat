@@ -1,8 +1,9 @@
 //! Real devices through cpal (CoreAudio, WASAPI, PipeWire/PulseAudio/ALSA).
 //!
 //! Streams take the device's preferred format (cpal prefers 48 kHz) and a
-//! 5 ms buffer where the device allows it; the pipeline resamples whatever
-//! rate the device runs at. Device ids are cpal's stable `DeviceId` strings,
+//! 10 ms buffer where the device allows it (the output is rendered just
+//! ahead of each callback by the playout thread); the pipeline resamples
+//! whatever rate the device runs at. Device ids are cpal's stable `DeviceId` strings,
 //! which survive restarts, so the UI can persist them.
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -16,8 +17,8 @@ use crate::backend::{
     OpenStream, OutputHandler, StreamFault, StreamFormat,
 };
 
-/// Preferred device buffer: 5 ms at 48 kHz.
-const PREFERRED_BUFFER_FRAMES: u32 = 240;
+/// Preferred device buffer: 10 ms at 48 kHz.
+const PREFERRED_BUFFER_FRAMES: u32 = 480;
 
 #[derive(Default)]
 pub struct CpalBackend;

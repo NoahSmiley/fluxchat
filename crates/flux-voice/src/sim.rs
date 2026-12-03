@@ -175,7 +175,11 @@ fn spawn_clock(
     std::thread::Builder::new()
         .name(name.into())
         .spawn(move || {
-            crate::rt::promote_current_thread();
+            crate::rt::promote_current_thread(crate::rt::RtParams {
+                period,
+                computation: Duration::from_millis(1),
+                constraint: period,
+            });
             let mut next: Option<Instant> = None;
             while !stop.load(Ordering::Relaxed) {
                 if !play.load(Ordering::Relaxed) {

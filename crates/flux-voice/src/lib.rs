@@ -5,14 +5,19 @@
 //!
 //! ```text
 //! mic ─► device callback ─► ring ─► capture thread: resample to 48 kHz ─► flux-audio
-//!        (HPF + AEC3, noise model, AGC2, limiter, speech detector)
-//!        ─► NativeAudioSource (libwebrtc APM off) ─► Opus ─► LiveKit SFU
+//!        (HPF + AEC3, noise model, AGC2, limiter, Silero speech detector)
+//!        ─► gate with 80 ms pre-roll ─► NativeAudioSource (libwebrtc APM off)
+//!        ─► Opus (DTX while gated) ─► LiveKit SFU
 //!
 //! SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─► ring per source
-//!     ─► device callback: per-user gain, mix, master volume / deafen, limiter
+//!     ─► playout thread: concealment and time-stretch per source, per-user gain,
+//!        mix, master volume / deafen, limiter
 //!        ├─► flux-audio render sink (the echo reference: exactly what is played)
-//!        └─► resample 48 kHz to the device rate, with clock drift correction ─► speakers
+//!        └─► resample 48 kHz to the device rate, with clock drift correction
+//!            ─► device ring ─► device callback (copies) ─► speakers
 //! ```
+//!
+//! The capture and playout threads run at real-time priority ([`rt`]).
 //!
 //! * [`client::VoiceClient`]: the API the desktop shell drives (join, leave,
 //!   mute, deafen, volumes, devices, noise models, mic test, stats, events).
@@ -30,18 +35,20 @@ mod capture;
 pub mod client;
 pub mod cpal_backend;
 pub mod events;
+mod limiter;
 pub mod models;
 mod playout;
 mod rt;
 pub mod settings;
 pub mod sim;
 mod speaking;
+mod stretch;
 
 pub use backend::{AudioBackend, DeviceInfo, DeviceList, StreamFormat};
-pub use client::{ClientConfig, JoinInfo, JoinRequest, ReceiveStats, VoiceClient};
+pub use client::{ClientConfig, JoinInfo, JoinRequest, ReceiveStats, SendStats, VoiceClient};
 pub use cpal_backend::CpalBackend;
 pub use events::{ConnectionState, EventSink, Participant, VoiceEvent, VoiceStats};
-pub use playout::PlayoutConfig;
+pub use playout::{PlayoutConfig, ReceiveJitter};
 pub use settings::{SettingsPatch, VoiceSettings};
 
 /// The pipeline's sample rate (WebRTC's and Opus's native rate).

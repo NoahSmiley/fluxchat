@@ -6,18 +6,19 @@
 //!
 //! * [`InputHandler::push`] with captured samples: downmixes to mono and
 //!   writes them to a lock-free ring read by the capture thread.
-//! * [`OutputHandler::render`] for playback: asks the playout mixer for mono
-//!   samples at the device rate and spreads them over the device channels.
+//! * [`OutputHandler::render`] for playback: copies what the playout thread
+//!   rendered into the device ring, spread over the device channels, and
+//!   wakes that thread to render the next block.
 //!
-//! Neither handler locks (the playout uses a `try_lock` that only fails
-//! during a device switch, when no callback runs) or allocates.
+//! Both only copy samples and wake a worker: no locks, no allocation, no
+//! processing on the device's thread.
 
 use std::any::Any;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::thread::Thread;
 
-use rtrb::Producer;
+use rtrb::{Consumer, Producer};
 use serde::Serialize;
 
 use crate::capture::CaptureShared;
@@ -173,22 +174,33 @@ impl InputHandler {
     }
 }
 
-/// Largest block rendered at once; bigger device requests are split.
-const RENDER_BLOCK: usize = 4096;
+/// A short ring fades out over this many frames instead of stepping to
+/// silence, and the next audio fades back in over as many.
+const FADE: usize = 48;
 
-/// Playback callback state: the playout mixer into device buffers.
+/// Playback callback state: copies the playout's device ring (mono, at the
+/// device rate) into device buffers.
 pub struct OutputHandler {
+    rx: Consumer<f32>,
     playout: Arc<PlayoutShared>,
-    mono: Box<[f32]>,
+    worker: Option<Thread>,
     channels: usize,
+    /// Last sample played, for the fade when the ring runs short.
+    last: f32,
+    /// The previous callback ran short: fade the next audio in.
+    faded: bool,
 }
 
 impl OutputHandler {
-    pub(crate) fn new(playout: Arc<PlayoutShared>, channels: usize) -> Self {
+    pub(crate) fn new(playout: Arc<PlayoutShared>, rx: Consumer<f32>, channels: usize) -> Self {
+        let worker = playout.worker_thread();
         Self {
+            rx,
             playout,
-            mono: vec![0.0; RENDER_BLOCK].into_boxed_slice(),
+            worker,
             channels: channels.max(1),
+            last: 0.0,
+            faded: false,
         }
     }
 
@@ -201,22 +213,53 @@ impl OutputHandler {
         latency_us: Option<u32>,
     ) {
         let ch = self.channels;
+        let frames = out.len() / ch;
         if let Some(us) = latency_us {
             self.playout
                 .stats
                 .device_latency_us
                 .store(us, Ordering::Relaxed);
         }
-        for block in out.chunks_mut(RENDER_BLOCK * ch) {
-            let frames = block.len() / ch;
-            let mono = &mut self.mono[..frames];
-            self.playout.render(mono);
-            for (frame, &s) in block.chunks_exact_mut(ch).zip(mono.iter()) {
+        let got = frames.min(self.rx.slots());
+        let mut slots = out.chunks_exact_mut(ch);
+        if got > 0 {
+            if let Ok(chunk) = self.rx.read_chunk(got) {
+                let (a, b) = chunk.as_slices();
+                for (k, (&s, frame)) in a.iter().chain(b).zip(slots.by_ref()).enumerate() {
+                    let s = if self.faded && k < FADE {
+                        s * (k + 1) as f32 / (FADE + 1) as f32
+                    } else {
+                        s
+                    };
+                    let v = from_f32(s);
+                    for o in frame {
+                        *o = v;
+                    }
+                    self.last = s;
+                }
+                chunk.commit_all();
+                self.faded = false;
+            }
+        }
+        if got < frames {
+            // The playout thread was late: fade out, then silence.
+            for (k, frame) in slots.enumerate() {
+                let s = if k < FADE {
+                    self.last * (FADE - k) as f32 / (FADE + 1) as f32
+                } else {
+                    0.0
+                };
                 let v = from_f32(s);
                 for o in frame {
                     *o = v;
                 }
             }
+            self.last = 0.0;
+            self.faded = true;
+        }
+        self.playout.on_callback(frames, got);
+        if let Some(w) = &self.worker {
+            w.unpark();
         }
     }
 }

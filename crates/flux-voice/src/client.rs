@@ -106,6 +106,24 @@ pub struct ReceiveStats {
     pub playout_dropped_samples: u64,
 }
 
+/// What libwebrtc reports for the microphone's outgoing stream: the codec
+/// negotiated (its SDP format line shows Opus's mode: no `stereo=1` means
+/// mono, which libwebrtc encodes in VoIP mode; `useinbandfec=1` and
+/// `usedtx=1` show FEC and DTX) and the packets sent.
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendStats {
+    /// "audio/opus", or "audio/red" when redundancy is negotiated.
+    pub mime_type: String,
+    pub sdp_fmtp_line: String,
+    pub channels: u32,
+    /// The Opus codec's own format line when RED wraps it.
+    pub opus_fmtp_line: String,
+    pub packets_sent: u64,
+    pub bytes_sent: u64,
+    pub target_bitrate: f64,
+}
+
 struct Call {
     room: Room,
     identity: String,
@@ -114,7 +132,10 @@ struct Call {
     mic: Mutex<LocalAudioTrack>,
     publication: Mutex<Option<LocalTrackPublication>>,
     bitrate: AtomicU32,
+    /// DTX as the user set it; gating turns it on as well.
     dtx: bool,
+    /// DTX the current publication uses.
+    published_dtx: AtomicBool,
     remote: Mutex<HashMap<TrackSid, RemoteSource>>,
     last_participants: Mutex<Vec<Participant>>,
     events_task: Mutex<Option<JoinHandle<()>>>,
@@ -280,6 +301,30 @@ impl VoiceClient {
         self.run(async move { inner.receive_stats().await }).await
     }
 
+    /// The microphone's outgoing stream as libwebrtc reports it.
+    pub async fn send_stats(&self) -> SendStats {
+        let inner = self.inner.clone();
+        self.run(async move { inner.send_stats().await }).await
+    }
+
+    /// Copies every processed frame before the gate into `frames`, and the
+    /// gate's verdict on each into `verdicts` (1 sent live, 2 sent as
+    /// pre-roll, 0 replaced by silence).
+    pub async fn set_ungated_tap(
+        &self,
+        frames: Producer<f32>,
+        verdicts: Producer<f32>,
+    ) -> Result<(), VoiceError> {
+        let inner = self.inner.clone();
+        self.blocking(move || {
+            inner
+                .ensure_audio()?
+                .set_ungated_tap(Some(crate::capture::GateTap { frames, verdicts }));
+            Ok(())
+        })
+        .await
+    }
+
     /// Records every frame as it is sent (silence while muted) into `tx`.
     /// For measurements; starts the audio runtime if needed.
     pub async fn set_send_tap(&self, tx: Option<Producer<f32>>) -> Result<(), VoiceError> {
@@ -342,6 +387,12 @@ impl Drop for VoiceClient {
 /// the packetizer, after all of flux-audio's processing.
 fn room_options() -> RoomOptions {
     let mut options = RoomOptions::default();
+    // One peer connection per direction. In single-PC mode the SDK writes
+    // `stereo=1` into every Opus line of its offer, including the
+    // microphone's, and the server's answer can then hand it back: the
+    // encoder switches to stereo music mode. Separate publisher and
+    // subscriber connections keep the microphone mono and in VoIP mode.
+    options.single_peer_connection = false;
     options.auto_subscribe = true;
     options.adaptive_stream = false;
     options.dynacast = false;
@@ -426,6 +477,11 @@ impl Inner {
             }
         });
         let rt = AudioRuntime::start(self.backend.clone(), &config, notify)?;
+        log::info!(
+            "voice engine: {} noise model, {} speech detector",
+            rt.engine_stats().snapshot().model,
+            rt.vad_backend()
+        );
         rt.set_transmit(!self.muted.load(Ordering::Relaxed));
         rt.set_deafened(self.deafened.load(Ordering::Relaxed));
         // The engine falls back on its own when a model cannot be built
@@ -536,8 +592,18 @@ impl Inner {
         if after.auto_gain_control != before.auto_gain_control {
             audio.set_auto_gain(after.auto_gain_control)?;
         }
-        if after.vad().gate != before.vad().gate || after.sensitivity != before.sensitivity {
+        if after.sensitivity != before.sensitivity {
             audio.set_vad(after.vad())?;
+        }
+        if after.voice_gating != before.voice_gating {
+            audio.set_voice_gating(after.voice_gating);
+            // Gating relies on DTX to stop sending in pauses.
+            let me = self.clone();
+            self.rt.spawn(async move {
+                if let Err(e) = me.republish(None).await {
+                    log::warn!("republishing the microphone failed: {e}");
+                }
+            });
         }
         audio.set_mic_gain(after.mic_volume);
         audio.set_master_volume(after.speaker_volume);
@@ -667,10 +733,11 @@ impl Inner {
         audio.set_deafened(req.deafened);
         audio.set_publisher(Some(source.clone()));
         let local = room.local_participant();
+        let dtx = req.dtx || self.settings.lock().voice_gating;
         let publication = match local
             .publish_track(
                 LocalTrack::Audio(mic.clone()),
-                publish_options(req.bitrate, req.dtx),
+                publish_options(req.bitrate, dtx),
             )
             .await
         {
@@ -696,6 +763,7 @@ impl Inner {
             publication: Mutex::new(Some(publication)),
             bitrate: AtomicU32::new(req.bitrate),
             dtx: req.dtx,
+            published_dtx: AtomicBool::new(dtx),
             remote: Mutex::new(HashMap::new()),
             last_participants: Mutex::new(Vec::new()),
             events_task: Mutex::new(None),
@@ -784,13 +852,25 @@ impl Inner {
     }
 
     async fn set_bitrate(self: &Arc<Self>, bitrate: u32) -> Result<(), VoiceError> {
+        self.republish(Some(bitrate)).await
+    }
+
+    /// Publishes the microphone again when its bitrate or its DTX (on
+    /// with gating) has to change: both are fixed at publish time. The
+    /// source, and so the audio, carries on.
+    async fn republish(self: &Arc<Self>, bitrate: Option<u32>) -> Result<(), VoiceError> {
         let _op = self.op.lock().await;
         let Some(call) = self.call() else {
             return Ok(());
         };
-        if call.bitrate.swap(bitrate, Ordering::Relaxed) == bitrate {
+        let dtx = call.dtx || self.settings.lock().voice_gating;
+        let old_bitrate = call.bitrate.load(Ordering::Relaxed);
+        let bitrate = bitrate.unwrap_or(old_bitrate);
+        if bitrate == old_bitrate && dtx == call.published_dtx.load(Ordering::Relaxed) {
             return Ok(());
         }
+        call.bitrate.store(bitrate, Ordering::Relaxed);
+        call.published_dtx.store(dtx, Ordering::Relaxed);
         let local = call.room.local_participant();
         let old = call.publication.lock().take();
         if let Some(old) = old {
@@ -810,7 +890,7 @@ impl Inner {
         let publication = local
             .publish_track(
                 LocalTrack::Audio(mic.clone()),
-                publish_options(bitrate, call.dtx),
+                publish_options(bitrate, dtx),
             )
             .await
             .map_err(|e| VoiceError::LiveKit(e.to_string()))?;
@@ -887,6 +967,7 @@ impl Inner {
             tx,
             level.clone(),
             call.dropped_samples.clone(),
+            self.playout.receive_jitter,
         ));
         let old = call.remote.lock().insert(
             publication.sid(),
@@ -960,6 +1041,46 @@ impl Inner {
         out
     }
 
+    async fn send_stats(&self) -> SendStats {
+        let Some(call) = self.call() else {
+            return SendStats::default();
+        };
+        let mic = call.mic.lock().clone();
+        let Ok(stats) = mic.get_stats().await else {
+            return SendStats::default();
+        };
+        use livekit::webrtc::stats::RtcStats;
+        let mut out = SendStats::default();
+        let mut codecs = HashMap::new();
+        let mut codec_id = None;
+        for s in &stats {
+            match s {
+                RtcStats::Codec(c) => {
+                    codecs.insert(c.rtc.id.clone(), c.codec.clone());
+                }
+                RtcStats::OutboundRtp(o) if o.stream.kind == "audio" => {
+                    out.packets_sent += o.sent.packets_sent;
+                    out.bytes_sent += o.sent.bytes_sent;
+                    out.target_bitrate = o.outbound.target_bitrate;
+                    codec_id = Some(o.stream.codec_id.clone());
+                }
+                _ => {}
+            }
+        }
+        if let Some(c) = codec_id.and_then(|id| codecs.get(&id)) {
+            out.mime_type = c.mime_type.clone();
+            out.sdp_fmtp_line = c.sdp_fmtp_line.clone();
+            out.channels = c.channels;
+        }
+        if let Some(opus) = codecs
+            .values()
+            .find(|c| c.mime_type.eq_ignore_ascii_case("audio/opus"))
+        {
+            out.opus_fmtp_line = opus.sdp_fmtp_line.clone();
+        }
+        out
+    }
+
     fn stats(&self) -> VoiceStats {
         let audio = self.audio();
         let call = self.call();
@@ -1012,6 +1133,15 @@ impl Inner {
         s.drift_ppm = p.drift_ppm.load(Ordering::Relaxed);
         s.playout_underruns = p.underruns.load(Ordering::Relaxed);
         s.playout_trimmed_ms = p.trimmed_samples.load(Ordering::Relaxed) as f32 / 48.0;
+        s.playout_concealed_ms = p.concealed_samples.load(Ordering::Relaxed) as f32 / 48.0;
+        s.playout_inserted_ms = p.inserted_samples.load(Ordering::Relaxed) as f32 / 48.0;
+        s.playout_target_ms = p.target_us.load(Ordering::Relaxed) as f32 / 1000.0;
+        s.playout_lead_ms = p.lead_us.load(Ordering::Relaxed) as f32 / 1000.0;
+        s.device_underruns = p.device_underruns.load(Ordering::Relaxed);
+        s.limiter_blocks = p.limited_blocks.load(Ordering::Relaxed);
+        s.gate_open = c.gate_open.load(Ordering::Relaxed);
+        s.gate_openings = c.gate_openings.load(Ordering::Relaxed);
+        s.preroll_frames = c.preroll_frames.load(Ordering::Relaxed);
         s.playback_dbfs = f32::from_bits(p.output_dbfs.load(Ordering::Relaxed));
         s.devices = a.device_status();
         s.aec_delay_ms = s.devices.aec_delay_ms;
@@ -1025,10 +1155,23 @@ async fn receive(
     mut tx: Producer<f32>,
     level: Arc<AtomicU32>,
     dropped: Arc<AtomicU64>,
+    jitter: Option<crate::playout::ReceiveJitter>,
 ) {
     let mut stream = NativeAudioStream::new(track.rtc_track(), RATE as i32, 1);
     let mut peak_db = -150.0f32;
+    let mut rng = jitter.map(|j| j.seed | 1).unwrap_or(1);
     while let Some(frame) = stream.next().await {
+        if let Some(j) = jitter {
+            // xorshift64: a fixed sequence per seed.
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            if (rng % 1_000_000) as f32 / 1e6 < j.probability {
+                let span = (j.max_ms.max(j.min_ms) - j.min_ms + 1) as u64;
+                let ms = j.min_ms as u64 + (rng >> 32) % span;
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+            }
+        }
         let data: &[i16] = &frame.data;
         let n = data.len();
         let mut energy = 0.0f32;

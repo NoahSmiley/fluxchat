@@ -1,28 +1,53 @@
 //! Playout: mixes what the user hears and feeds the echo canceller.
 //!
 //! ```text
-//! remote track ─► ring ─┐ (per-user gain)
-//! remote track ─► ring ─┼─► far mix ─► master/deafen ─► limiter ─┬─► AEC render sink
-//! mic test ────► ring ──┘ (loopback, not an echo reference) ──────┴─► resample 48k → device ─► out
+//!                (per source: concealment, time-stretch)
+//! remote track ─► ring ─► stretcher ─┐ per-user gain
+//! remote track ─► ring ─► stretcher ─┼─► far mix ─► master/deafen ─► limiter ─┬─► AEC render sink
+//! mic test ────► ring ─► stretcher ──┘ (loopback, not an echo reference) ─────┴─► resample ─► device ring ─► device
 //! ```
 //!
-//! Remote audio arrives in 10 ms blocks on libwebrtc's playout clock (its
-//! synthetic audio device ticks every 10 ms of system time), while the
-//! output device consumes on its own crystal. The two drift apart by tens to
-//! hundreds of ppm, so the resampler that converts 48 kHz to the device rate
-//! also runs a slowly adjusted ratio that holds the source buffers at their
-//! target fill (a PI loop, at most +-0.5 %, inaudible). A source that runs
-//! dry is re-primed (counted as an underrun); one that holds far more than
-//! the target (it arrived during a stall) is trimmed back once.
+//! Threads. The playout thread (real-time priority, see [`crate::rt`]) does
+//! all the work; the device callback only copies the device ring into the
+//! device's buffer and wakes it. The thread renders just in time: it wakes
+//! a "lead" (3 ms) before the next callback is due and renders what that
+//! callback will take plus 1 ms. A callback that finds the ring short
+//! (the thread was late) raises the lead by 1 ms, up to the device period
+//! plus 30 ms of read-ahead; it relaxes by 0.5 ms per 10 s without one.
 //!
-//! The state sits behind a mutex the device callback only `try_lock`s:
-//! control threads never take it while a stream runs (they queue commands
-//! through a lock-free ring), the device thread takes it only to reconfigure
-//! for a new device while no callback runs.
+//! Clocks. Remote audio arrives in 10 ms blocks on libwebrtc's playout
+//! clock (its synthetic audio device ticks every 10 ms of system time, one
+//! NetEq pull per tick; the SDK offers no way to tick it from the device),
+//! while the device consumes on its own crystal. The resampler that
+//! converts 48 kHz to the device rate runs a slowly adjusted ratio (a PI
+//! loop, at most +-0.3 %, inaudible) that holds the remote buffers at their
+//! target fill.
+//!
+//! Targets. Each source's target fill adapts to how its arrivals actually
+//! dip: every 10 ms the dip below its mean fill (plus anything concealed)
+//! goes into a histogram that forgets with a 5 s time constant, and the
+//! target is its 99.9th percentile (in effect the deepest dip of the last
+//! few seconds) plus 3 ms, never below the configured floor. A shortfall
+//! also lifts the target at once by its depth, a lift that halves every
+//! second. So a lone hiccup costs one concealment, a jittery stretch raises
+//! the latency only while it lasts, and the target is back down within
+//! seconds after it.
+//!
+//! Corrections ([`crate::stretch`]). A source that runs dry is concealed
+//! (its last pitch period repeated, crossfaded back) instead of going
+//! silent; one more than 10 ms over its target gets time removed (WSOLA, in
+//! pauses or on pitch periods), one 6 ms under gets a period inserted.
+//!
+//! The mixer state sits behind a mutex that only the playout thread takes
+//! while a stream runs; control threads queue commands through a lock-free
+//! ring and get removed sources back through another, so the playout
+//! thread never frees memory.
 
 use std::any::Any;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::thread::Thread;
+use std::time::{Duration, Instant};
 
 use flux_audio::RenderSink;
 use parking_lot::Mutex;
@@ -31,27 +56,62 @@ use rubato::{
     Resampler, SincFixedOut, SincInterpolationParameters, SincInterpolationType, WindowFunction,
 };
 
+use crate::limiter::OutputLimiter;
+use crate::rt::{self, RtParams};
+use crate::stretch::{self, Plan, Stretcher};
 use crate::RATE;
 
 /// Most sources mixed at once (people in a room, plus the mic test).
 const MAX_SOURCES: usize = 48;
 /// Capacity of each source ring.
 const SOURCE_RING_MS: usize = 500;
-/// A source holding this much more than its target for
-/// [`TRIM_AFTER_CHUNKS`] is trimmed back to the target.
-const TRIM_EXCESS_MS: f32 = 50.0;
-const TRIM_AFTER_CHUNKS: u32 = 40;
 /// Limiter ceiling (about -0.2 dBFS) and release time.
 const LIMIT_CEILING: f32 = 0.977;
 const LIMIT_RELEASE_S: f32 = 0.25;
 /// Largest drift correction (0.3 %: real clocks differ by well under
 /// 0.03 %; the headroom only shortens recovery after a disturbance).
 const MAX_DRIFT: f64 = 0.003;
-/// The adaptive target grows this much after an underrun...
-const TARGET_STEP_MS: f32 = 10.0;
+/// Fill errors beyond this are left to the stretcher: the drift loop sees
+/// them clamped and does not integrate them.
+const DRIFT_ERR_MAX_S: f32 = 0.008;
+/// Resampler output per step, ms.
+const CHUNK_MS: f32 = 2.5;
+/// Adaptive target: nearly the deepest recent dip (the 99.9th percentile,
+/// which a dip leaves again about 3.5 s after it) plus a margin, between the
+/// configured floor and this ceiling.
+const TARGET_MARGIN_MS: f32 = 3.0;
 const TARGET_MAX_MS: f32 = 80.0;
-/// ...and shrinks by 1 ms after this many clean 5 ms chunks (10 s).
-const TARGET_RELAX_CHUNKS: u32 = 2000;
+/// Dip histogram: 1 ms bins; forgetting per 10 ms window (5 s constant).
+const DIP_BINS: usize = 120;
+const DIP_FORGET: f32 = 0.998;
+const DIP_QUANTILE: f32 = 0.999;
+/// The lift after a shortfall halves every second (per 10 ms window).
+const LIFT_DECAY: f32 = 0.993_09;
+/// Time constant of a source's mean fill: long enough that the dip of a
+/// late block and the burst after it leave it alone (the buffer is there
+/// to absorb those), short enough to follow a target change.
+const FILL_MEAN_S: f32 = 1.0;
+/// Stretching (on the mean fill): remove above target + 10 ms, insert below
+/// target - 6 ms, and flush outright beyond target + 150 ms (the device
+/// stalled).
+const EXCESS_MS: f32 = 10.0;
+const DEFICIT_MS: f32 = 6.0;
+const FLUSH_MS: f32 = 150.0;
+/// An excess older than this accepts weaker splice matches.
+const URGENT_AFTER_S: f32 = 1.0;
+/// Device ring: capacity, and what the thread keeps beyond one callback.
+const DEVICE_RING_MS: u32 = 100;
+const DEVICE_MARGIN_MS: u32 = 1;
+/// Lead: start, floor, and the most read-ahead beyond one device period.
+#[cfg(not(windows))]
+const LEAD_START_US: u32 = 3_000;
+// Windows timers tick in milliseconds or worse: render as soon as the
+// callback has taken its buffer, with a 10 ms device period that is a
+// full period ahead.
+#[cfg(windows)]
+const LEAD_START_US: u32 = 12_000;
+const LEAD_MIN_US: u32 = 2_000;
+const READ_AHEAD_MAX_US: u32 = 30_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SourceKind {
@@ -64,16 +124,30 @@ pub enum SourceKind {
 
 #[derive(Clone, Copy, Debug)]
 pub struct PlayoutConfig {
-    /// Fill each source buffer is held at, which absorbs the jitter of the
-    /// 10 ms remote blocks; most of the playout latency. It is a floor: an
-    /// underrun raises the target by 10 ms (up to 80), and it relaxes back
-    /// by 1 ms per 10 s without one.
+    /// Lowest target fill of each source buffer, ms. The target adapts
+    /// above it to the jitter each source shows (see the module docs).
     pub target_ms: f32,
+    /// Fault injection for the headless harness: holds back decoded remote
+    /// blocks the way a busy scheduler would. `None` in the app.
+    pub receive_jitter: Option<ReceiveJitter>,
+}
+
+/// Each decoded 10 ms block is, with `probability`, held back for a
+/// uniformly drawn `min_ms..=max_ms` (later blocks queue behind it).
+#[derive(Clone, Copy, Debug)]
+pub struct ReceiveJitter {
+    pub probability: f32,
+    pub min_ms: u32,
+    pub max_ms: u32,
+    pub seed: u64,
 }
 
 impl Default for PlayoutConfig {
     fn default() -> Self {
-        Self { target_ms: 20.0 }
+        Self {
+            target_ms: 10.0,
+            receive_jitter: None,
+        }
     }
 }
 
@@ -81,16 +155,21 @@ impl Default for PlayoutConfig {
 #[derive(Default)]
 pub struct PlayoutStats {
     pub callbacks: AtomicU64,
-    /// Times a source ran dry and was re-primed (audible glitches).
+    /// Times a source ran dry (each concealed, not silent).
     pub underruns: AtomicU64,
-    /// Samples dropped to bring an over-full source back to its target.
+    /// Samples (48 kHz) synthesized while sources were dry.
+    pub concealed_samples: AtomicU64,
+    /// Samples removed by time-stretching (and flushes).
     pub trimmed_samples: AtomicU64,
-    /// Callbacks that found the state locked (only during device switches).
-    pub contended: AtomicU64,
+    /// Samples inserted by time-stretching.
+    pub inserted_samples: AtomicU64,
+    /// Callbacks that found the device ring short (the playout thread was
+    /// late): the only glitches that are not concealed.
+    pub device_underruns: AtomicU64,
     pub device_latency_us: AtomicU32,
     /// Average fill of the remote source buffers, in microseconds.
     pub buffer_us: AtomicU32,
-    /// Current (adaptive) fill target, in microseconds.
+    /// Average (adaptive) target of the remote sources, in microseconds.
     pub target_us: AtomicU32,
     pub drift_ppm: AtomicI32,
     pub active_sources: AtomicU32,
@@ -98,6 +177,10 @@ pub struct PlayoutStats {
     pub output_dbfs: AtomicU32,
     /// Total samples (48 kHz) that went to the echo reference.
     pub reference_samples: AtomicU64,
+    /// How far ahead of each callback the thread renders, microseconds.
+    pub lead_us: AtomicU32,
+    /// Blocks in which the limiter reduced the gain.
+    pub limited_blocks: AtomicU64,
 }
 
 /// Values the control side changes without commands.
@@ -123,12 +206,101 @@ impl PlayoutParams {
     }
 }
 
+/// What the device callback reports to the playout thread.
+#[derive(Default)]
+pub(crate) struct DeviceTiming {
+    /// A device ring is attached (a stream is open).
+    attached: AtomicBool,
+    rate: AtomicU32,
+    /// Frames per callback the backend announced (before the first one).
+    announced_frames: AtomicU32,
+    /// Time of the last callback (ns since the playout's epoch; 0: none
+    /// yet) and how many frames it took.
+    last_ns: AtomicU64,
+    last_frames: AtomicU32,
+    /// Frames the callbacks have read from the ring since it was attached.
+    consumed: AtomicU64,
+}
+
 type Garbage = Box<dyn Any + Send>;
 
 enum Cmd {
     Add(Box<Slot>),
     Remove(u64),
     RenderSink(Option<RenderSink>),
+}
+
+/// The dip statistics behind a source's adaptive target.
+struct Targeter {
+    bins: [f32; DIP_BINS],
+    lift: f32,
+    window_min: usize,
+    window_pulled: usize,
+    window_concealed: u64,
+    window_short: bool,
+    target: usize,
+}
+
+impl Targeter {
+    fn new(floor: usize) -> Self {
+        Self {
+            bins: [0.0; DIP_BINS],
+            lift: 0.0,
+            window_min: usize::MAX,
+            window_pulled: 0,
+            window_concealed: 0,
+            window_short: false,
+            target: floor,
+        }
+    }
+
+    /// One pull: `fill` after it, the mean fill, samples pulled and the
+    /// stretcher's running concealment count. Returns the target.
+    fn update(
+        &mut self,
+        fill: usize,
+        fill_mean: f32,
+        pulled: usize,
+        concealed: u64,
+        short: bool,
+        floor: usize,
+    ) -> usize {
+        self.window_min = self.window_min.min(fill);
+        self.window_pulled += pulled;
+        self.window_short |= short;
+        if self.window_pulled < RATE as usize / 100 {
+            return self.target;
+        }
+        let ms = RATE as f32 / 1000.0;
+        let concealed_now = concealed.saturating_sub(self.window_concealed);
+        let dip = (fill_mean - self.window_min as f32).max(0.0) + concealed_now as f32;
+        for b in self.bins.iter_mut() {
+            *b *= DIP_FORGET;
+        }
+        let bin = ((dip / ms) as usize).min(DIP_BINS - 1);
+        self.bins[bin] += 1.0 - DIP_FORGET;
+        let total: f32 = self.bins.iter().sum();
+        let mut above = 0.0;
+        let mut q_bins = 0;
+        for (k, &b) in self.bins.iter().enumerate().rev() {
+            above += b;
+            if above > (1.0 - DIP_QUANTILE) * total {
+                q_bins = k + 1;
+                break;
+            }
+        }
+        self.lift *= LIFT_DECAY;
+        if self.window_short {
+            self.lift = self.lift.max(dip + TARGET_MARGIN_MS * ms);
+        }
+        let want = (q_bins as f32 * ms + TARGET_MARGIN_MS * ms).max(self.lift);
+        self.target = (want as usize).clamp(floor, (TARGET_MAX_MS * ms) as usize);
+        self.window_min = usize::MAX;
+        self.window_pulled = 0;
+        self.window_concealed = concealed;
+        self.window_short = false;
+        self.target
+    }
 }
 
 struct Slot {
@@ -139,7 +311,12 @@ struct Slot {
     /// Gain currently applied (ramped toward the target).
     g: f32,
     primed: bool,
-    excess_chunks: u32,
+    stretch: Stretcher,
+    plan: Plan,
+    /// Mean fill (samples), see [`FILL_MEAN_S`].
+    fill_mean: f32,
+    excess_age: f32,
+    targeter: Targeter,
 }
 
 struct Control {
@@ -151,8 +328,13 @@ pub struct PlayoutShared {
     state: Mutex<Playout>,
     ctl: Mutex<Control>,
     next_id: AtomicU64,
+    floor: usize,
     pub params: PlayoutParams,
     pub stats: PlayoutStats,
+    pub(crate) timing: DeviceTiming,
+    epoch: Instant,
+    stop: AtomicBool,
+    worker: Mutex<Option<Thread>>,
 }
 
 impl PlayoutShared {
@@ -160,27 +342,97 @@ impl PlayoutShared {
         let (tx, rx) = RingBuffer::new(256);
         let (garbage_tx, garbage) = RingBuffer::new(256);
         Arc::new(Self {
-            state: Mutex::new(Playout::new(config, device_rate, rx, garbage_tx)),
+            state: Mutex::new(Playout::new(device_rate, rx, garbage_tx)),
             ctl: Mutex::new(Control { tx, garbage }),
             next_id: AtomicU64::new(1),
+            floor: ms_to_samples(config.target_ms),
             params: PlayoutParams {
                 master_volume: AtomicU32::new(1f32.to_bits()),
                 deafened: AtomicBool::new(false),
             },
             stats: PlayoutStats::default(),
+            timing: DeviceTiming::default(),
+            epoch: Instant::now(),
+            stop: AtomicBool::new(false),
+            worker: Mutex::new(None),
         })
     }
 
-    /// Real-time: renders mono samples at the device rate.
-    pub fn render(&self, out: &mut [f32]) {
-        self.stats.callbacks.fetch_add(1, Ordering::Relaxed);
-        match self.state.try_lock() {
-            Some(mut st) => st.render(out, &self.params, &self.stats),
-            None => {
-                out.fill(0.0);
-                self.stats.contended.fetch_add(1, Ordering::Relaxed);
-            }
+    pub(crate) fn now_ns(&self) -> u64 {
+        self.epoch.elapsed().as_nanos() as u64
+    }
+
+    /// A device ring for an output stream at `device_rate`.
+    pub fn device_ring(device_rate: u32) -> (Producer<f32>, Consumer<f32>) {
+        RingBuffer::new((device_rate * DEVICE_RING_MS / 1000) as usize)
+    }
+
+    /// Starts the playout thread.
+    pub fn spawn_worker(self: &Arc<Self>) -> std::io::Result<std::thread::JoinHandle<()>> {
+        let me = self.clone();
+        let handle = std::thread::Builder::new()
+            .name("flux-voice-playout".into())
+            .spawn(move || me.run_worker())?;
+        *self.worker.lock() = Some(handle.thread().clone());
+        Ok(handle)
+    }
+
+    /// Asks the playout thread to exit.
+    pub fn stop_worker(&self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(t) = self.worker.lock().as_ref() {
+            t.unpark();
         }
+    }
+
+    pub(crate) fn worker_thread(&self) -> Option<Thread> {
+        self.worker.lock().clone()
+    }
+
+    /// Called by the device callback after it took `frames` frames
+    /// (`got` of them from the ring).
+    pub(crate) fn on_callback(&self, frames: usize, got: usize) {
+        let t = &self.timing;
+        t.last_frames.store(frames as u32, Ordering::Relaxed);
+        t.consumed.fetch_add(got as u64, Ordering::AcqRel);
+        t.last_ns.store(self.now_ns().max(1), Ordering::Release);
+        self.stats.callbacks.fetch_add(1, Ordering::Relaxed);
+        if got < frames {
+            self.stats.device_underruns.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Hands the playout a new output stream's ring. Call after the old
+    /// stream is dropped and before the new one starts.
+    pub fn attach(&self, device_rate: u32, ring: Producer<f32>, buffer_frames: Option<u32>) {
+        let frames = buffer_frames.unwrap_or(device_rate / 100).max(1);
+        {
+            let mut st = self.state.lock();
+            st.reconfigure(device_rate);
+            st.out = Some(ring);
+            st.written = 0;
+            st.drain_commands();
+            // The first callback finds its buffer ready.
+            let first = (frames + device_rate * DEVICE_MARGIN_MS / 1000) as usize;
+            st.render(first, self.floor, &self.params, &self.stats);
+        }
+        let t = &self.timing;
+        t.rate.store(device_rate, Ordering::Relaxed);
+        t.announced_frames.store(frames, Ordering::Relaxed);
+        t.last_ns.store(0, Ordering::Relaxed);
+        t.last_frames.store(0, Ordering::Relaxed);
+        t.consumed.store(0, Ordering::Relaxed);
+        t.attached.store(true, Ordering::Release);
+        self.collect_garbage();
+        if let Some(w) = self.worker.lock().as_ref() {
+            w.unpark();
+        }
+    }
+
+    /// The output stream is gone.
+    pub fn detach(&self) {
+        self.timing.attached.store(false, Ordering::Release);
+        self.state.lock().out = None;
     }
 
     /// Adds a source; the returned producer takes 48 kHz mono samples.
@@ -196,7 +448,11 @@ impl PlayoutShared {
             gain,
             g,
             primed: false,
-            excess_chunks: 0,
+            stretch: Stretcher::new(),
+            plan: Plan::default(),
+            fill_mean: 0.0,
+            excess_age: 0.0,
+            targeter: Targeter::new(self.floor),
         })));
         (id, tx)
     }
@@ -210,20 +466,16 @@ impl PlayoutShared {
         self.send(Cmd::RenderSink(sink));
     }
 
-    /// Rebuilds the resampler for a new output device. Call only while no
-    /// stream renders (between dropping the old stream and starting the new).
-    pub fn reconfigure(&self, device_rate: u32) {
+    /// Renders at least `frames` device frames into the attached ring now
+    /// (tests; the playout thread does this on its own).
+    #[cfg(test)]
+    pub fn render_frames(&self, frames: usize) -> usize {
         let mut st = self.state.lock();
-        st.reconfigure(device_rate);
         st.drain_commands();
+        let n = st.render(frames, self.floor, &self.params, &self.stats);
         drop(st);
         self.collect_garbage();
-    }
-
-    /// Applies queued commands while no output stream is running.
-    pub fn apply_pending(&self) {
-        self.state.lock().drain_commands();
-        self.collect_garbage();
+        n
     }
 
     fn send(&self, cmd: Cmd) {
@@ -232,8 +484,8 @@ impl PlayoutShared {
             drop(g);
         }
         if let Err(rtrb::PushError::Full(cmd)) = ctl.tx.push(cmd) {
-            // Nothing has drained the queue for a long time, so no callback
-            // is running: apply directly.
+            // Nothing has drained the queue for a long time, so the playout
+            // thread is not running: apply directly.
             drop(ctl);
             let mut st = self.state.lock();
             st.drain_commands();
@@ -245,6 +497,108 @@ impl PlayoutShared {
         let mut ctl = self.ctl.lock();
         while let Ok(g) = ctl.garbage.pop() {
             drop(g);
+        }
+    }
+
+    /// No device: apply commands and let sources start afresh later
+    /// instead of piling up audio nobody hears.
+    fn idle(&self) {
+        let mut st = self.state.lock();
+        st.drain_commands();
+        for s in st.slots.iter_mut() {
+            let n = s.rx.slots();
+            if n > 0 {
+                if let Ok(chunk) = s.rx.read_chunk(n) {
+                    chunk.commit_all();
+                }
+            }
+            s.primed = false;
+            s.stretch.reset();
+        }
+        drop(st);
+        self.collect_garbage();
+    }
+
+    /// The playout thread: renders just in time for each device callback.
+    fn run_worker(self: Arc<Self>) {
+        let got = rt::promote_current_thread(RtParams {
+            period: Duration::from_millis(10),
+            computation: Duration::from_millis(2),
+            constraint: Duration::from_millis(5),
+        });
+        log::info!("playout thread: {got}");
+        let mut lead_us = LEAD_START_US;
+        let mut seen_short = self.stats.device_underruns.load(Ordering::Relaxed);
+        let mut clean_since = Instant::now();
+        let mut frames_max = 0u32;
+        let mut was_attached = false;
+        while !self.stop.load(Ordering::Acquire) {
+            let t = &self.timing;
+            if !t.attached.load(Ordering::Acquire) {
+                was_attached = false;
+                self.idle();
+                std::thread::park_timeout(Duration::from_millis(20));
+                continue;
+            }
+            if !was_attached {
+                was_attached = true;
+                frames_max = 0;
+            }
+            let rate = t.rate.load(Ordering::Relaxed).max(1);
+            frames_max = frames_max.max(t.last_frames.load(Ordering::Relaxed));
+            let frames = if frames_max > 0 {
+                frames_max
+            } else {
+                t.announced_frames.load(Ordering::Relaxed)
+            } as u64;
+            let period_us = frames * 1_000_000 / rate as u64;
+
+            // A short ring means this thread was late: render further ahead.
+            let short = self.stats.device_underruns.load(Ordering::Relaxed);
+            if short != seen_short {
+                seen_short = short;
+                lead_us = (lead_us + 1_000).min(period_us as u32 + READ_AHEAD_MAX_US);
+                clean_since = Instant::now();
+            } else if clean_since.elapsed() > Duration::from_secs(10) && lead_us > LEAD_MIN_US {
+                lead_us = (lead_us - 500).max(LEAD_MIN_US);
+                clean_since = Instant::now();
+            }
+            self.stats.lead_us.store(lead_us, Ordering::Relaxed);
+
+            // Frames the ring should hold when the next callback comes: one
+            // callback, the margin, and any read-ahead beyond a period.
+            let extra_us = (lead_us as u64).saturating_sub(period_us);
+            let need = frames
+                + (rate * DEVICE_MARGIN_MS / 1000) as u64
+                + extra_us * rate as u64 / 1_000_000;
+            let last_ns = t.last_ns.load(Ordering::Acquire);
+            let now = self.now_ns();
+            let due = if last_ns == 0 {
+                0
+            } else {
+                (last_ns + period_us * 1_000).saturating_sub(lead_us as u64 * 1_000)
+            };
+            if now >= due {
+                let mut st = self.state.lock();
+                st.drain_commands();
+                let fill = st
+                    .written
+                    .saturating_sub(t.consumed.load(Ordering::Acquire));
+                if fill < need {
+                    st.render(
+                        (need - fill) as usize,
+                        self.floor,
+                        &self.params,
+                        &self.stats,
+                    );
+                }
+                drop(st);
+                self.collect_garbage();
+                // Until the next callback wakes this thread.
+                std::thread::park_timeout(Duration::from_micros(period_us.max(1_000)));
+            } else {
+                std::thread::park_timeout(Duration::from_nanos(due - now));
+            }
         }
     }
 }
@@ -265,24 +619,30 @@ impl Drift {
         }
     }
 
-    /// Feeds the fill error of one chunk (seconds; `None` without sources)
+    /// Feeds the fill error of one block (seconds; `None` without sources)
     /// and returns the relative resampling ratio. Above 1 the output is
     /// stretched (sources drain slower), below 1 sources drain faster.
     fn update(&mut self, err_s: Option<f32>, dt: f32) -> f64 {
         // The buffer error obeys e'' + KP e' + KI e = 0: KI = KP^2 / 4 makes
         // it critically damped (no slow oscillation of latency and pitch),
         // settling in about 25 s. The smoothing (250 ms) hides the 10 ms
-        // sawtooth of block arrivals and is fast against that.
-        const ALPHA: f32 = 0.02;
+        // sawtooth of block arrivals. Errors past 8 ms (a concealment, a
+        // target change) belong to the stretcher: they are clamped and not
+        // integrated, so they do not wind the loop up.
         const KP: f32 = 0.3;
         const KI: f32 = KP * KP / 4.0;
         const INTEGRAL_MAX: f32 = 0.002 / KI;
+        let alpha = (dt / 0.25).min(1.0);
         match err_s {
             Some(e) => {
-                self.err += ALPHA * (e - self.err);
-                self.integral = (self.integral + self.err * dt).clamp(-INTEGRAL_MAX, INTEGRAL_MAX);
+                let clamped = e.clamp(-DRIFT_ERR_MAX_S, DRIFT_ERR_MAX_S);
+                self.err += alpha * (clamped - self.err);
+                if e.abs() < DRIFT_ERR_MAX_S {
+                    self.integral =
+                        (self.integral + self.err * dt).clamp(-INTEGRAL_MAX, INTEGRAL_MAX);
+                }
             }
-            None => self.err *= 1.0 - ALPHA,
+            None => self.err *= 1.0 - alpha,
         }
         let adj = (KP * self.err + KI * self.integral) as f64;
         self.rel = (1.0 - adj).clamp(1.0 - MAX_DRIFT, 1.0 + MAX_DRIFT);
@@ -292,9 +652,9 @@ impl Drift {
 
 struct Playout {
     device_rate: u32,
-    target_min: usize,
-    target: usize,
-    clean_chunks: u32,
+    /// The attached device ring and the frames written to it.
+    out: Option<Producer<f32>>,
+    written: u64,
     /// Boxed so a removed slot goes back to the control side as garbage
     /// (`Box<dyn Any>`) without an allocation on the audio thread.
     #[allow(clippy::vec_box)]
@@ -303,15 +663,17 @@ struct Playout {
     garbage_tx: Producer<Garbage>,
     sink: Option<RenderSink>,
     resampler: SincFixedOut<f32>,
-    /// 48 kHz scratch: everything audible, and the far end alone.
+    /// 48 kHz samples the current render pulls from each source: a new
+    /// source starts once it holds its target plus this.
+    render_pull: usize,
+    /// 48 kHz scratch: everything audible, the far end alone, one source.
     mix: Vec<f32>,
     far: Vec<f32>,
-    /// Device-rate output not yet handed to the device.
+    src: Vec<f32>,
+    /// Device-rate output of one step.
     chunk: Vec<f32>,
-    chunk_pos: usize,
-    chunk_len: usize,
     master: f32,
-    limiter: f32,
+    limiter: OutputLimiter,
     level_db: f32,
     drift: Drift,
 }
@@ -335,8 +697,7 @@ fn ms_to_samples(ms: f32) -> usize {
 }
 
 fn make_resampler(device_rate: u32) -> SincFixedOut<f32> {
-    // 5 ms output chunks.
-    let chunk = (device_rate as usize / 200).max(32);
+    let chunk = ((device_rate as f32 * CHUNK_MS / 1000.0) as usize).max(16);
     SincFixedOut::new(
         device_rate as f64 / RATE as f64,
         MAX_RATIO_RELATIVE,
@@ -354,36 +715,30 @@ fn make_resampler(device_rate: u32) -> SincFixedOut<f32> {
 fn max_input(resampler: &SincFixedOut<f32>, device_rate: u32) -> usize {
     let min_ratio = device_rate as f64 / RATE as f64 / MAX_RATIO_RELATIVE;
     let chunk = resampler.output_frames_max() as f64;
-    (chunk / min_ratio).ceil() as usize + sinc_params().sinc_len + 8
+    ((chunk / min_ratio).ceil() as usize + sinc_params().sinc_len + 8).min(stretch::MAX_BLOCK)
 }
 
 impl Playout {
-    fn new(
-        config: PlayoutConfig,
-        device_rate: u32,
-        cmd_rx: Consumer<Cmd>,
-        garbage_tx: Producer<Garbage>,
-    ) -> Self {
+    fn new(device_rate: u32, cmd_rx: Consumer<Cmd>, garbage_tx: Producer<Garbage>) -> Self {
         let resampler = make_resampler(device_rate);
         let max_in = max_input(&resampler, device_rate);
         let max_out = resampler.output_frames_max();
         Self {
             device_rate,
-            target_min: ms_to_samples(config.target_ms),
-            target: ms_to_samples(config.target_ms),
-            clean_chunks: 0,
+            out: None,
+            written: 0,
             slots: Vec::with_capacity(MAX_SOURCES),
             cmd_rx,
             garbage_tx,
             sink: None,
             resampler,
+            render_pull: 0,
             mix: vec![0.0; max_in],
             far: vec![0.0; max_in],
+            src: vec![0.0; max_in],
             chunk: vec![0.0; max_out],
-            chunk_pos: 0,
-            chunk_len: 0,
             master: 1.0,
-            limiter: 1.0,
+            limiter: OutputLimiter::new(LIMIT_CEILING, LIMIT_RELEASE_S, RATE, max_in),
             level_db: -150.0,
             drift: Drift::new(),
         }
@@ -392,19 +747,17 @@ impl Playout {
     fn reconfigure(&mut self, device_rate: u32) {
         if device_rate != self.device_rate {
             self.resampler = make_resampler(device_rate);
-            self.mix = vec![0.0; max_input(&self.resampler, device_rate)];
-            self.far = vec![0.0; self.mix.len()];
+            let max_in = max_input(&self.resampler, device_rate);
+            self.mix = vec![0.0; max_in];
+            self.far = vec![0.0; max_in];
+            self.src = vec![0.0; max_in];
             self.chunk = vec![0.0; self.resampler.output_frames_max()];
+            self.limiter = OutputLimiter::new(LIMIT_CEILING, LIMIT_RELEASE_S, RATE, max_in);
             self.device_rate = device_rate;
         } else {
             self.resampler.reset();
         }
-        self.chunk_pos = 0;
-        self.chunk_len = 0;
         self.drift = Drift::new();
-        for s in &mut self.slots {
-            s.primed = false;
-        }
     }
 
     fn dispose(&mut self, g: Garbage) {
@@ -442,71 +795,69 @@ impl Playout {
         }
     }
 
-    fn render(&mut self, out: &mut [f32], params: &PlayoutParams, stats: &PlayoutStats) {
-        self.drain_commands();
-        let mut written = 0;
-        while written < out.len() {
-            if self.chunk_pos >= self.chunk_len {
-                self.produce_chunk(params, stats);
-                if self.chunk_len == 0 {
-                    out[written..].fill(0.0);
-                    return;
+    /// Renders at least `frames` device frames into the device ring (fewer
+    /// if it fills up). Returns how many were written.
+    fn render(
+        &mut self,
+        frames: usize,
+        floor: usize,
+        params: &PlayoutParams,
+        stats: &PlayoutStats,
+    ) -> usize {
+        let mut produced = 0;
+        self.render_pull = frames * RATE as usize / self.device_rate.max(1) as usize;
+        while produced < frames {
+            let room = self.out.as_ref().map_or(0, |o| o.slots());
+            if room < self.chunk.len() {
+                break;
+            }
+            let n = self.produce_chunk(floor, params, stats);
+            if let Some(out) = self.out.as_mut() {
+                if let Ok(w) = out.write_chunk_uninit(n) {
+                    w.fill_from_iter(self.chunk[..n].iter().copied());
                 }
             }
-            let take = (out.len() - written).min(self.chunk_len - self.chunk_pos);
-            out[written..written + take]
-                .copy_from_slice(&self.chunk[self.chunk_pos..self.chunk_pos + take]);
-            self.chunk_pos += take;
-            written += take;
+            self.written += n as u64;
+            produced += n;
         }
+        produced
     }
 
-    /// Mixes one chunk at 48 kHz and resamples it to the device rate.
-    fn produce_chunk(&mut self, params: &PlayoutParams, stats: &PlayoutStats) {
+    /// Mixes one block at 48 kHz and resamples it to the device rate;
+    /// returns how many device frames it left in `self.chunk`.
+    fn produce_chunk(
+        &mut self,
+        floor: usize,
+        params: &PlayoutParams,
+        stats: &PlayoutStats,
+    ) -> usize {
         let need = self.resampler.input_frames_next().min(self.mix.len());
-        let fill_err = self.mix_sources(need, stats);
+        let fill_err = self.mix_sources(need, floor, stats);
 
-        // Master volume (0 while deafened), ramped across the chunk.
+        // Master volume (0 while deafened), ramped across the block.
         let target = params.master();
         let start = self.master;
-        let step = (target - start) / need.max(1) as f32;
-        let mut peak = 0.0f32;
-        for i in 0..need {
-            let g = start + step * (i + 1) as f32;
-            self.mix[i] *= g;
-            self.far[i] *= g;
-            peak = peak.max(self.mix[i].abs());
+        if target != 1.0 || start != 1.0 {
+            let step = (target - start) / need.max(1) as f32;
+            for i in 0..need {
+                let g = start + step * (i + 1) as f32;
+                self.mix[i] *= g;
+                self.far[i] *= g;
+            }
+            self.master = target;
         }
-        self.master = target;
 
-        // Gain limiter on the total, applied to the far mix too so the echo
+        // The limiter on the total, applied to the far mix too so the echo
         // reference stays exactly what is played.
-        // Instant attack (the whole chunk at the needed gain), smooth release;
-        // the gain never exceeds what keeps this chunk's peak under the ceiling.
-        let dt = need as f32 / RATE as f32;
-        let want = if peak > LIMIT_CEILING {
-            LIMIT_CEILING / peak
-        } else {
-            1.0
-        };
-        let (g_start, g_end) = if want <= self.limiter {
-            (want, want)
-        } else {
-            let released =
-                self.limiter + (1.0 - (-dt / LIMIT_RELEASE_S).exp()) * (want - self.limiter);
-            (self.limiter, released)
-        };
-        let g_step = (g_end - g_start) / need.max(1) as f32;
-        let mut energy = 0.0f32;
-        for i in 0..need {
-            let g = g_start + g_step * (i + 1) as f32;
-            self.mix[i] = (self.mix[i] * g).clamp(-1.0, 1.0);
-            self.far[i] = (self.far[i] * g).clamp(-1.0, 1.0);
-            energy += self.mix[i] * self.mix[i];
+        if self
+            .limiter
+            .process(&mut self.mix[..need], &mut self.far[..need])
+        {
+            stats.limited_blocks.fetch_add(1, Ordering::Relaxed);
         }
-        self.limiter = g_end;
+        let energy: f32 = self.mix[..need].iter().map(|v| v * v).sum();
         let db = 10.0 * (energy / need.max(1) as f32 + 1e-15).log10();
-        self.level_db += 0.3 * (db - self.level_db);
+        self.level_db += 0.15 * (db - self.level_db);
         stats
             .output_dbfs
             .store(self.level_db.to_bits(), Ordering::Relaxed);
@@ -518,129 +869,144 @@ impl Playout {
                 .fetch_add(need as u64, Ordering::Relaxed);
         }
 
+        let dt = need as f32 / RATE as f32;
         let Self {
             resampler,
             mix,
             chunk,
             ..
         } = self;
-        match resampler.process_into_buffer(&[&mix[..need]], &mut [&mut chunk[..]], None) {
-            Ok((_, n)) => self.chunk_len = n,
+        let n = match resampler.process_into_buffer(&[&mix[..need]], &mut [&mut chunk[..]], None) {
+            Ok((_, n)) => n,
             Err(_) => {
                 // Cannot happen with the buffers sized by `max_input`; play
                 // silence rather than stale samples if it ever does.
-                self.chunk[..].fill(0.0);
-                self.chunk_len = self.chunk.len();
+                chunk.fill(0.0);
+                chunk.len()
             }
-        }
-        self.chunk_pos = 0;
-
+        };
         let rel = self.drift.update(fill_err, dt);
         let _ = self.resampler.set_resample_ratio_relative(rel, true);
         stats
             .drift_ppm
             .store(((rel - 1.0) * 1e6) as i32, Ordering::Relaxed);
+        n
     }
 
-    /// Mixes `need` samples of every primed source into `mix` (and remote
-    /// ones into `far`). Returns the average fill error of the sources that
-    /// pace the drift loop, in seconds.
-    fn mix_sources(&mut self, need: usize, stats: &PlayoutStats) -> Option<f32> {
+    /// Pulls `need` samples from every primed source through its stretcher
+    /// into `mix` (and remote ones into `far`), updates each source's
+    /// target and plan, and returns the remote sources' mean fill error
+    /// (seconds) for the drift loop.
+    fn mix_sources(&mut self, need: usize, floor: usize, stats: &PlayoutStats) -> Option<f32> {
         self.mix[..need].fill(0.0);
         self.far[..need].fill(0.0);
-        let target = self.target;
-        let trim_level = target + (TRIM_EXCESS_MS * RATE as f32 / 1000.0) as usize;
+        let ms = RATE as f32 / 1000.0;
+        let dt = need as f32 / RATE as f32;
         let mut remote_err = 0.0f64;
         let mut remote_n = 0u32;
         let mut loop_err = None;
         let mut active = 0;
-        let mut underrun = false;
-        for slot in &mut self.slots {
-            let avail = slot.rx.slots();
+        let (mut fill_sum, mut target_sum) = (0.0f64, 0.0f64);
+        for slot in self.slots.iter_mut() {
             if !slot.primed {
-                if avail < target.max(need) {
+                if slot.rx.slots() < slot.targeter.target + self.render_pull.max(need) {
                     continue;
                 }
                 slot.primed = true;
+                slot.fill_mean = slot.rx.slots() as f32;
+                // Until its dips are known, a new source's target covers a
+                // whole render (a device that takes 20 ms at once dips that
+                // far); the lift fades like any other.
+                slot.targeter.lift = slot
+                    .targeter
+                    .lift
+                    .max((self.render_pull + ms_to_samples(TARGET_MARGIN_MS)) as f32);
             }
             active += 1;
-            let n = need.min(avail);
-            if n < need {
-                slot.primed = false;
-                underrun = true;
+            let before = slot.stretch.stats;
+            slot.plan.resume_fill = slot.targeter.target;
+            slot.stretch
+                .pull(&mut slot.rx, &mut self.src[..need], &mut slot.plan);
+            let after = slot.stretch.stats;
+            let short = after.events > before.events;
+            if short {
                 stats.underruns.fetch_add(1, Ordering::Relaxed);
             }
+            let concealed = after.concealed - before.concealed;
+            let removed = after.removed - before.removed;
+            let inserted = after.inserted - before.inserted;
+            stats
+                .concealed_samples
+                .fetch_add(concealed, Ordering::Relaxed);
+            stats.trimmed_samples.fetch_add(removed, Ordering::Relaxed);
+            stats
+                .inserted_samples
+                .fetch_add(inserted, Ordering::Relaxed);
+
             let g_target = f32::from_bits(slot.gain.load(Ordering::Relaxed)).clamp(0.0, 4.0);
             let g_step = (g_target - slot.g) / need.max(1) as f32;
-            if let Ok(chunk) = slot.rx.read_chunk(n) {
-                let (a, b) = chunk.as_slices();
-                let remote = slot.kind == SourceKind::Remote;
-                for (i, &s) in a.iter().chain(b.iter()).enumerate() {
-                    let v = s * (slot.g + g_step * (i + 1) as f32);
-                    self.mix[i] += v;
-                    if remote {
-                        self.far[i] += v;
-                    }
+            let remote = slot.kind == SourceKind::Remote;
+            for (i, &s) in self.src[..need].iter().enumerate() {
+                let v = s * (slot.g + g_step * (i + 1) as f32);
+                self.mix[i] += v;
+                if remote {
+                    self.far[i] += v;
                 }
-                chunk.commit_all();
             }
             slot.g = g_target;
 
-            let left = slot.rx.slots();
-            if left > trim_level {
-                slot.excess_chunks += 1;
-                if slot.excess_chunks >= TRIM_AFTER_CHUNKS {
-                    let drop_n = left - target;
-                    if let Ok(chunk) = slot.rx.read_chunk(drop_n) {
-                        chunk.commit_all();
-                    }
-                    stats
-                        .trimmed_samples
-                        .fetch_add(drop_n as u64, Ordering::Relaxed);
-                    slot.excess_chunks = 0;
-                }
+            // Fill bookkeeping: a removal or insertion moves the level at
+            // once, so the mean follows it instead of lagging behind.
+            let fill = slot.rx.slots();
+            slot.fill_mean += inserted as f32 - removed as f32;
+            slot.fill_mean += (dt / FILL_MEAN_S).min(1.0) * (fill as f32 - slot.fill_mean);
+            let target =
+                slot.targeter
+                    .update(fill, slot.fill_mean, need, after.concealed, short, floor);
+            let excess = slot.fill_mean - target as f32;
+            slot.plan.flush = if excess > FLUSH_MS * ms {
+                (excess - EXCESS_MS * ms) as usize
             } else {
-                slot.excess_chunks = 0;
+                0
+            };
+            if excess > EXCESS_MS * ms {
+                slot.plan.remove = (excess - 2.0 * ms) as usize;
+                slot.excess_age += dt;
+            } else if excess < 2.0 * ms {
+                slot.plan.remove = 0;
+                slot.excess_age = 0.0;
             }
-            if slot.primed {
-                let err = left as f64 - target as f64;
+            slot.plan.urgent = slot.excess_age > URGENT_AFTER_S;
+            slot.plan.insert = if -excess > DEFICIT_MS * ms && !slot.stretch.concealing() {
+                (-excess - 2.0 * ms) as usize
+            } else {
+                0
+            };
+
+            if !slot.stretch.concealing() {
+                let err = slot.fill_mean as f64 - target as f64;
                 match slot.kind {
                     SourceKind::Remote => {
                         remote_err += err;
                         remote_n += 1;
+                        fill_sum += slot.fill_mean as f64;
+                        target_sum += target as f64;
                     }
                     SourceKind::Loopback => loop_err = Some(err),
                 }
             }
         }
         stats.active_sources.store(active, Ordering::Relaxed);
-        if underrun {
-            self.target =
-                (self.target + ms_to_samples(TARGET_STEP_MS)).min(ms_to_samples(TARGET_MAX_MS));
-            self.clean_chunks = 0;
-        } else if active > 0 {
-            self.clean_chunks += 1;
-            if self.clean_chunks >= TARGET_RELAX_CHUNKS {
-                self.clean_chunks = 0;
-                self.target = self
-                    .target
-                    .saturating_sub(ms_to_samples(1.0))
-                    .max(self.target_min);
-            }
+        if remote_n > 0 {
+            let to_us = |v: f64| (v / remote_n as f64 * 1e6 / RATE as f64) as u32;
+            stats.buffer_us.store(to_us(fill_sum), Ordering::Relaxed);
+            stats.target_us.store(to_us(target_sum), Ordering::Relaxed);
         }
-        stats.target_us.store(
-            (self.target as u64 * 1_000_000 / RATE as u64) as u32,
-            Ordering::Relaxed,
-        );
         let err = if remote_n > 0 {
             Some(remote_err / remote_n as f64)
         } else {
             loop_err
         };
-        let fill = err.map(|e| (e + target as f64).max(0.0)).unwrap_or(0.0);
-        stats
-            .buffer_us
-            .store((fill * 1e6 / RATE as f64) as u32, Ordering::Relaxed);
         err.map(|e| (e / RATE as f64) as f32)
     }
 }
@@ -658,41 +1024,89 @@ mod tests {
         chunk.fill_from_iter(s.iter().copied());
     }
 
+    /// A playout with a device ring attached, as the device thread does.
+    fn setup(target_ms: f32, rate: u32) -> (Arc<PlayoutShared>, Consumer<f32>) {
+        let p = PlayoutShared::new(
+            PlayoutConfig {
+                target_ms,
+                receive_jitter: None,
+            },
+            rate,
+        );
+        let (tx, rx) = PlayoutShared::device_ring(rate);
+        p.attach(rate, tx, Some(rate / 100));
+        (p, rx)
+    }
+
+    /// One device callback: render what it takes, then take it.
+    fn play(p: &PlayoutShared, rx: &mut Consumer<f32>, out: &mut [f32]) {
+        let have = rx.slots();
+        if have < out.len() {
+            p.render_frames(out.len() - have);
+        }
+        let chunk = rx.read_chunk(out.len()).unwrap();
+        let (a, b) = chunk.as_slices();
+        out[..a.len()].copy_from_slice(a);
+        out[a.len()..].copy_from_slice(b);
+        chunk.commit_all();
+    }
+
+    /// Streams `signal` into `tx` in 10 ms blocks while a device at `rate`
+    /// takes 10 ms per callback; returns what it played.
+    fn stream(
+        p: &PlayoutShared,
+        rx: &mut Consumer<f32>,
+        tx: &mut Producer<f32>,
+        signal: &[f32],
+        rate: u32,
+    ) -> Vec<f32> {
+        let mut heard = Vec::new();
+        let mut out = vec![0.0; rate as usize / 100];
+        for block in signal.chunks(480) {
+            push_all(tx, block);
+            play(p, rx, &mut out);
+            heard.extend_from_slice(&out);
+        }
+        heard
+    }
+
     #[test]
     fn mixes_sources_with_their_gains_at_48k() {
-        let p = PlayoutShared::new(PlayoutConfig { target_ms: 10.0 }, RATE);
+        let (p, mut rx) = setup(10.0, RATE);
         let (_, mut a) = p.add_source(SourceKind::Remote, gain(1.0));
         let (_, mut b) = p.add_source(SourceKind::Remote, gain(0.5));
-        push_all(&mut a, &[0.2; 9600]);
-        push_all(&mut b, &[0.2; 9600]);
-        let mut out = vec![0.0; 4800];
-        p.render(&mut out);
-        // After the resampler's delay the mix is 0.2 + 0.1.
-        let tail = &out[2400..];
+        let mut out = vec![0.0; 480];
+        for _ in 0..30 {
+            push_all(&mut a, &[0.2; 480]);
+            push_all(&mut b, &[0.2; 480]);
+            play(&p, &mut rx, &mut out);
+        }
+        // 0.2 + 0.1 once both play.
         assert!(
-            tail.iter().all(|&v| (v - 0.3).abs() < 1e-3),
+            out.iter().all(|&v| (v - 0.3).abs() < 1e-3),
             "{:?}",
-            &tail[..8]
+            &out[..8]
         );
         assert_eq!(p.stats.underruns.load(Ordering::Relaxed), 0);
+        assert_eq!(p.stats.limited_blocks.load(Ordering::Relaxed), 0);
     }
 
     #[test]
     fn deafen_silences_and_ramps() {
-        let p = PlayoutShared::new(PlayoutConfig { target_ms: 10.0 }, RATE);
+        let (p, mut rx) = setup(10.0, RATE);
         let (_, mut a) = p.add_source(SourceKind::Remote, gain(1.0));
         push_all(&mut a, &[0.3; 12000]);
         let mut out = vec![0.0; 2400];
-        p.render(&mut out);
+        play(&p, &mut rx, &mut out);
         p.params.set_deafened(true);
-        p.render(&mut out);
-        p.render(&mut out);
+        play(&p, &mut rx, &mut out);
+        play(&p, &mut rx, &mut out);
         assert!(out[1200..].iter().all(|&v| v.abs() < 1e-6));
     }
 
     #[test]
     fn loopback_is_heard_but_not_an_echo_reference() {
-        let p = PlayoutShared::new(PlayoutConfig { target_ms: 10.0 }, RATE);
+        let (p, mut rx) = setup(10.0, RATE);
         let mut engine = flux_audio::VoiceEngine::new(flux_audio::EngineConfig {
             echo_cancellation: false,
             noise_model: flux_audio::NsModel::Off,
@@ -705,39 +1119,41 @@ mod tests {
         push_all(&mut lb, &[0.25; 4800]);
         push_all(&mut far, &[0.0; 4800]);
         let mut out = vec![0.0; 2400];
-        p.render(&mut out);
+        play(&p, &mut rx, &mut out);
         assert!(out[1200..].iter().all(|&v| (v - 0.25).abs() < 1e-3));
-        assert!(p.stats.reference_samples.load(Ordering::Relaxed) >= 2400);
+        // Everything rendered after the sink was set (attach rendered the
+        // first callback's 11 ms before it) went to the reference, all
+        // of it the far end's silence.
+        assert!(p.stats.reference_samples.load(Ordering::Relaxed) >= 1800);
     }
 
     #[test]
     fn resamples_to_44k1() {
-        let p = PlayoutShared::new(PlayoutConfig { target_ms: 10.0 }, 44_100);
+        let (p, mut rx) = setup(10.0, 44_100);
         let (_, mut a) = p.add_source(SourceKind::Remote, gain(1.0));
         // 1 kHz tone at 48 kHz.
         let tone: Vec<f32> = (0..48_000)
             .map(|i| 0.5 * (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 48_000.0).sin())
             .collect();
-        push_all(&mut a, &tone[..20_000]);
-        let mut out = vec![0.0; 8820];
-        p.render(&mut out);
-        // Count zero crossings over the last 100 ms: 1 kHz -> ~200.
-        let tail = &out[4410..];
+        let heard = stream(&p, &mut rx, &mut a, &tone, 44_100);
+        // Count zero crossings over the last 500 ms: 1 kHz -> ~500.
+        let tail = &heard[heard.len() - 22_050..];
         let crossings = tail
             .windows(2)
             .filter(|w| w[0] <= 0.0 && w[1] > 0.0)
             .count();
         assert!(
-            (95..=105).contains(&crossings),
+            (495..=505).contains(&crossings),
             "{crossings} rising crossings"
         );
+        assert_eq!(p.stats.underruns.load(Ordering::Relaxed), 0);
     }
 
     #[test]
     fn drift_loop_holds_the_target() {
         // Producer slightly faster than the device (+300 ppm): without
         // correction the buffer would grow by ~0.3 ms per second.
-        let p = PlayoutShared::new(PlayoutConfig { target_ms: 30.0 }, RATE);
+        let (p, mut rx) = setup(10.0, RATE);
         let (_, mut a) = p.add_source(SourceKind::Remote, gain(1.0));
         let mut produced = 0.0f64;
         let mut out = vec![0.0; 480];
@@ -748,48 +1164,70 @@ mod tests {
             produced -= n as f64;
             let fits = n.min(a.slots());
             push_all(&mut a, &vec![0.1; fits]);
-            p.render(&mut out);
+            play(&p, &mut rx, &mut out);
         }
         let fill_ms = p.stats.buffer_us.load(Ordering::Relaxed) as f32 / 1000.0;
+        let target_ms = p.stats.target_us.load(Ordering::Relaxed) as f32 / 1000.0;
         let ppm = p.stats.drift_ppm.load(Ordering::Relaxed);
-        assert!((25.0..=40.0).contains(&fill_ms), "fill {fill_ms} ms");
-        assert!((-400..=-200).contains(&ppm), "drift {ppm} ppm");
+        assert!(
+            (fill_ms - target_ms).abs() < 3.0,
+            "fill {fill_ms} target {target_ms}"
+        );
+        assert!((-450..=-150).contains(&ppm), "drift {ppm} ppm");
         assert_eq!(p.stats.underruns.load(Ordering::Relaxed), 0);
-        assert_eq!(p.stats.trimmed_samples.load(Ordering::Relaxed), 0);
     }
 
     #[test]
-    fn underruns_raise_the_target_and_it_relaxes_back() {
-        let p = PlayoutShared::new(PlayoutConfig { target_ms: 20.0 }, RATE);
+    fn a_shortfall_is_concealed_lifts_the_target_and_it_relaxes() {
+        let (p, mut rx) = setup(10.0, RATE);
         let (_, mut a) = p.add_source(SourceKind::Remote, gain(1.0));
+        let tone: Vec<f32> = (0..480 * 2100)
+            .map(|i| 0.3 * (2.0 * std::f32::consts::PI * 200.0 * i as f32 / 48_000.0).sin())
+            .collect();
         let mut out = vec![0.0; 480];
-        push_all(&mut a, &[0.1; 1440]);
-        for _ in 0..4 {
-            p.render(&mut out); // runs dry: one underrun
+        let mut pos = 0;
+        push_all(&mut a, &tone[..960]);
+        pos += 960;
+        let mut heard = Vec::new();
+        for k in 0..1500 {
+            // Blocks 300-302 arrive 30 ms late, all at once.
+            if !(300..303).contains(&k) {
+                let n = if k == 303 { 4 * 480 } else { 480 };
+                push_all(&mut a, &tone[pos..pos + n]);
+                pos += n;
+            }
+            play(&p, &mut rx, &mut out);
+            heard.extend_from_slice(&out);
         }
-        assert_eq!(p.stats.underruns.load(Ordering::Relaxed), 1);
-        assert_eq!(p.stats.target_us.load(Ordering::Relaxed), 30_000);
-        // Steady supply: the target relaxes 1 ms per 10 s (2000 chunks of
-        // 5 ms; each 10 ms render is two).
-        for _ in 0..1_050 {
-            push_all(&mut a, &[0.1; 480]);
-            p.render(&mut out);
-        }
-        assert_eq!(p.stats.target_us.load(Ordering::Relaxed), 29_000);
+        let events = p.stats.underruns.load(Ordering::Relaxed);
+        assert!((1..=2).contains(&events), "{events} shortfalls");
+        assert!(p.stats.concealed_samples.load(Ordering::Relaxed) > 0);
+        // Never silent while the source played: no 5 ms hole after the start.
+        let hole = heard[4800..]
+            .windows(240)
+            .any(|w| w.iter().all(|v| v.abs() < 1e-4));
+        assert!(!hole, "a silent gap");
+        // 12 s later the target is back near its floor.
+        let target_ms = p.stats.target_us.load(Ordering::Relaxed) as f32 / 1000.0;
+        assert!(target_ms < 16.0, "target {target_ms} ms");
     }
 
     #[test]
-    fn over_full_source_is_trimmed_once() {
-        let p = PlayoutShared::new(PlayoutConfig { target_ms: 20.0 }, RATE);
+    fn excess_is_removed_by_stretching_not_cut() {
+        let (p, mut rx) = setup(10.0, RATE);
         let (_, mut a) = p.add_source(SourceKind::Remote, gain(1.0));
-        push_all(&mut a, &[0.1; 14_400]); // 300 ms backlog
+        // 300 ms backlog of quiet-then-tone audio, then steady blocks.
+        let mut backlog = vec![0.0f32; 4800];
+        backlog.extend((0..9600).map(|i| 0.3 * (i as f32 * 0.05).sin()));
+        push_all(&mut a, &backlog);
         let mut out = vec![0.0; 480];
-        for _ in 0..40 {
-            push_all(&mut a, &[0.1; 480]);
-            p.render(&mut out);
+        for _ in 0..400 {
+            push_all(&mut a, &[0.0; 480]);
+            play(&p, &mut rx, &mut out);
         }
-        assert!(p.stats.trimmed_samples.load(Ordering::Relaxed) > 10_000);
+        assert!(p.stats.trimmed_samples.load(Ordering::Relaxed) > 9_000);
         let fill_ms = p.stats.buffer_us.load(Ordering::Relaxed) as f32 / 1000.0;
-        assert!(fill_ms < 40.0, "fill {fill_ms} ms");
+        assert!(fill_ms < 25.0, "fill {fill_ms} ms");
+        assert_eq!(p.stats.underruns.load(Ordering::Relaxed), 0);
     }
 }

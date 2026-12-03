@@ -69,9 +69,26 @@ pub struct VoiceStats {
     /// Remote audio buffered before playback, and the clock drift the
     /// playout corrects.
     pub playout_buffer_ms: f32,
+    /// The buffer's adaptive target (it follows the jitter seen).
+    pub playout_target_ms: f32,
     pub drift_ppm: i32,
+    /// Times a remote source ran dry, and the audio concealed meanwhile.
     pub playout_underruns: u64,
+    pub playout_concealed_ms: f32,
+    /// Audio removed and inserted by time-stretching.
     pub playout_trimmed_ms: f32,
+    pub playout_inserted_ms: f32,
+    /// How far ahead of each device callback the mix is rendered.
+    pub playout_lead_ms: f32,
+    /// Callbacks that found nothing rendered (not concealed).
+    pub device_underruns: u64,
+    /// Blocks the output limiter reduced.
+    pub limiter_blocks: u64,
+    /// Voice gating: the gate is open; times it opened; frames sent as
+    /// pre-roll.
+    pub gate_open: bool,
+    pub gate_openings: u64,
+    pub preroll_frames: u64,
     pub input_overflows: u64,
     pub echo_reference_dropped: u64,
     pub frames_sent: u64,

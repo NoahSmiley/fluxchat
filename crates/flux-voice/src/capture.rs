@@ -14,6 +14,20 @@
 //!
 //! While muted the source receives silence, so nothing of the microphone can
 //! leave the machine even if the mute signal were lost.
+//!
+//! Voice gating (transmit only while speaking). The engine's detector
+//! (Silero VAD on the processed signal, 250 ms hangover) opens the gate.
+//! While it is closed the source gets digital silence, which Opus DTX
+//! (published with gating on) turns into one packet every 400 ms after
+//! 200 ms: the track keeps flowing and does not look muted. The last 80 ms
+//! of processed audio wait in a pre-roll buffer; when the gate opens, the
+//! part of it that holds sound (from where the level comes within 40 dB of
+//! the frame that opened the gate) goes out first, back to back, so the
+//! first syllable is not cut by the detector's own delay. Those frames put
+//! the RTP timeline ahead of the wall clock by as much, which the
+//! receivers' NetEq takes back by speeding up slightly (its accelerate).
+//! The gate fades the pre-roll in over 2.5 ms and the last frame out over
+//! 10 ms.
 
 use std::borrow::Cow;
 use std::future::Future;
@@ -39,6 +53,13 @@ use crate::RATE;
 pub struct CaptureShared {
     /// Unmuted: frames carry the microphone. Muted: frames carry silence.
     pub transmit: AtomicBool,
+    /// Voice gating: transmit only while speaking.
+    pub gating: AtomicBool,
+    /// The gate is open (gating on and speech detected, or gating off).
+    pub gate_open: AtomicBool,
+    /// Times the gate opened and frames sent as pre-roll.
+    pub gate_openings: AtomicU64,
+    pub preroll_frames: AtomicU64,
     /// Linear gain after processing (the "microphone volume"), f32 bits.
     pub mic_gain: AtomicU32,
     /// The engine's speech decision for the last frame.
@@ -75,6 +96,10 @@ impl Default for CaptureShared {
     fn default() -> Self {
         Self {
             transmit: AtomicBool::new(true),
+            gating: AtomicBool::new(false),
+            gate_open: AtomicBool::new(true),
+            gate_openings: AtomicU64::new(0),
+            preroll_frames: AtomicU64::new(0),
             mic_gain: AtomicU32::new(1f32.to_bits()),
             voice_active: AtomicBool::new(false),
             input_overflows: AtomicU64::new(0),
@@ -132,6 +157,65 @@ pub enum CaptureCmd {
     Loopback(Option<Producer<f32>>),
     /// Receives a copy of every frame as sent (silence while muted).
     Tap(Option<Producer<f32>>),
+    /// Receives every processed frame before the gate, and one value per
+    /// frame for what the gate did with it (measurement): see [`GateTap`].
+    TapUngated(Option<GateTap>),
+}
+
+/// The ungated frames and, in the same order, the gate's verdict on each:
+/// 1 sent live, 2 sent as pre-roll, 0 replaced by silence.
+pub struct GateTap {
+    pub frames: Producer<f32>,
+    pub verdicts: Producer<f32>,
+}
+
+/// Pre-roll kept while the gate is closed: 80 ms.
+const PREROLL: usize = 8;
+/// Held frames quieter than this (-62 dBFS, mean power) are not sound.
+const PREROLL_FLOOR: f32 = 6.3e-7;
+
+fn power(frame: &Frame) -> f32 {
+    frame.iter().map(|s| s * s).sum::<f32>() / FRAME_SIZE as f32
+}
+/// Fade-in of the pre-roll's first frame (2.5 ms).
+const GATE_FADE_IN: usize = 120;
+
+/// The transmit gate with its pre-roll.
+struct Gate {
+    open: bool,
+    pre: [Frame; PREROLL],
+    /// Frames held, oldest at `head`.
+    len: usize,
+    head: usize,
+}
+
+impl Gate {
+    fn new() -> Self {
+        Self {
+            open: false,
+            pre: [[0.0; FRAME_SIZE]; PREROLL],
+            len: 0,
+            head: 0,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.len = 0;
+        self.head = 0;
+    }
+
+    /// Holds a frame; returns true when that pushed the oldest one out.
+    fn hold(&mut self, frame: &Frame) -> bool {
+        let slot = (self.head + self.len) % PREROLL;
+        self.pre[slot] = *frame;
+        if self.len < PREROLL {
+            self.len += 1;
+            false
+        } else {
+            self.head = (self.head + 1) % PREROLL;
+            true
+        }
+    }
 }
 
 struct Processor {
@@ -140,6 +224,10 @@ struct Processor {
     publisher: Option<NativeAudioSource>,
     loopback: Option<Producer<f32>>,
     tap: Option<Producer<f32>>,
+    tap_ungated: Option<GateTap>,
+    /// Held frames that entered the pre-roll before the tap was set.
+    verdicts_skip: usize,
+    gate: Gate,
     pcm: [i16; FRAME_SIZE],
     silence: [f32; FRAME_SIZE],
     gain: f32,
@@ -167,7 +255,7 @@ impl Processor {
             self.max_us = us;
             self.max_age = 0;
         }
-        let shared = &self.shared;
+        let shared = Arc::clone(&self.shared);
         shared
             .process_us
             .store(self.mean_us as u32, Ordering::Relaxed);
@@ -188,10 +276,107 @@ impl Processor {
             self.gain = target;
         }
 
+        if let Some(tap) = &mut self.tap_ungated {
+            push_frame(&mut tap.frames, frame);
+        }
+        let transmit = shared.transmit.load(Ordering::Relaxed);
+        if !shared.gating.load(Ordering::Relaxed) {
+            for _ in 0..self.gate.len {
+                self.verdict(0.0);
+            }
+            self.gate.clear();
+            self.gate.open = true;
+            shared.gate_open.store(true, Ordering::Relaxed);
+            self.verdict(1.0);
+            self.emit(frame, transmit);
+            return;
+        }
+        if self.gate.open {
+            self.verdict(1.0);
+            if st.voice_active {
+                self.emit(frame, transmit);
+            } else {
+                // Hangover over: fade this frame out, then silence.
+                let n = FRAME_SIZE as f32;
+                for (i, s) in frame.iter_mut().enumerate() {
+                    *s *= 1.0 - (i + 1) as f32 / n;
+                }
+                self.emit(frame, transmit);
+                self.gate.open = false;
+                self.gate.clear();
+                shared.gate_open.store(false, Ordering::Relaxed);
+            }
+        } else if st.voice_active {
+            // Open: the pre-roll first, then this frame. Held frames before
+            // the sound began (more than 40 dB under this frame, or under
+            // -62 dBFS) stay unsent: every frame sent ahead of time is time
+            // the listeners' jitter buffers must catch up on.
+            self.gate.open = true;
+            shared.gate_open.store(true, Ordering::Relaxed);
+            shared.gate_openings.fetch_add(1, Ordering::Relaxed);
+            let floor = (power(frame) * 1e-4).max(PREROLL_FLOOR);
+            let mut skip = 0;
+            while skip < self.gate.len
+                && power(&self.gate.pre[(self.gate.head + skip) % PREROLL]) < floor
+            {
+                skip += 1;
+            }
+            for _ in 0..skip {
+                self.verdict(0.0);
+            }
+            let held = self.gate.len - skip;
+            let first = (self.gate.head + skip) % PREROLL;
+            // Whatever goes first fades in over 2.5 ms.
+            let lead: &mut [f32] = if held > 0 {
+                &mut self.gate.pre[first][..GATE_FADE_IN]
+            } else {
+                &mut frame[..GATE_FADE_IN]
+            };
+            for (i, s) in lead.iter_mut().enumerate() {
+                *s *= (i + 1) as f32 / (GATE_FADE_IN + 1) as f32;
+            }
+            for k in 0..held {
+                self.verdict(2.0);
+                let f = self.gate.pre[(first + k) % PREROLL];
+                // While muted the timeline stays one frame per frame.
+                if transmit {
+                    self.emit(&f, true);
+                } else if let Some(lb) = &mut self.loopback {
+                    push_frame(lb, &f);
+                }
+            }
+            shared
+                .preroll_frames
+                .fetch_add(held as u64, Ordering::Relaxed);
+            self.gate.clear();
+            self.verdict(1.0);
+            self.emit(frame, transmit);
+        } else {
+            if self.gate.hold(frame) {
+                // The oldest held frame left the pre-roll unsent.
+                self.verdict(0.0);
+            }
+            self.emit(&self.silence.clone(), transmit);
+        }
+    }
+
+    /// Records what the gate did with the oldest frame not yet judged.
+    fn verdict(&mut self, v: f32) {
+        if self.verdicts_skip > 0 {
+            self.verdicts_skip -= 1;
+            return;
+        }
+        if let Some(tap) = &mut self.tap_ungated {
+            let _ = tap.verdicts.push(v);
+        }
+    }
+
+    /// Sends one frame: to the loopback as is, to the tap and the source as
+    /// is or, when muted, as silence.
+    fn emit(&mut self, frame: &Frame, transmit: bool) {
         if let Some(lb) = &mut self.loopback {
             push_frame(lb, frame);
         }
-        let transmit = shared.transmit.load(Ordering::Relaxed);
         let sent: &Frame = if transmit { frame } else { &self.silence };
         if let Some(tap) = &mut self.tap {
             push_frame(tap, sent);
@@ -201,9 +386,9 @@ impl Processor {
                 *d = f32_to_i16(s);
             }
             if send(source, &self.pcm) {
-                shared.sent_frames.fetch_add(1, Ordering::Relaxed);
+                self.shared.sent_frames.fetch_add(1, Ordering::Relaxed);
             } else {
-                shared.send_failures.fetch_add(1, Ordering::Relaxed);
+                self.shared.send_failures.fetch_add(1, Ordering::Relaxed);
             }
         }
     }
@@ -283,7 +468,14 @@ fn send(source: &NativeAudioSource, pcm: &[i16; FRAME_SIZE]) -> bool {
 
 /// Runs the capture thread until the command channel closes.
 pub fn run(engine: VoiceEngine, shared: Arc<CaptureShared>, commands: Receiver<CaptureCmd>) {
-    crate::rt::promote_current_thread();
+    // 10 ms frames; DPDFNet-2 takes about 4 ms of each, a model switch
+    // (two models crossfading) about twice that.
+    let got = crate::rt::promote_current_thread(crate::rt::RtParams {
+        period: Duration::from_millis(10),
+        computation: Duration::from_millis(8),
+        constraint: Duration::from_millis(10),
+    });
+    log::info!("capture thread: {got}");
     let mut input: Option<InputLink> = None;
     let mut assembler = FrameAssembler::new();
     let mut p = Processor {
@@ -292,6 +484,9 @@ pub fn run(engine: VoiceEngine, shared: Arc<CaptureShared>, commands: Receiver<C
         publisher: None,
         loopback: None,
         tap: None,
+        tap_ungated: None,
+        verdicts_skip: 0,
+        gate: Gate::new(),
         pcm: [0; FRAME_SIZE],
         silence: [0.0; FRAME_SIZE],
         gain: 1.0,
@@ -318,6 +513,11 @@ pub fn run(engine: VoiceEngine, shared: Arc<CaptureShared>, commands: Receiver<C
                 Ok(CaptureCmd::Publisher(source)) => p.publisher = source,
                 Ok(CaptureCmd::Loopback(tx)) => p.loopback = tx,
                 Ok(CaptureCmd::Tap(tx)) => p.tap = tx,
+                Ok(CaptureCmd::TapUngated(tap)) => {
+                    // Frames already held were not tapped: no verdicts.
+                    p.verdicts_skip = p.gate.len;
+                    p.tap_ungated = tap;
+                }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return,
             }

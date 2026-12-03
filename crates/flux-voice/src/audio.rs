@@ -7,7 +7,10 @@
 //!   system default device, falls back when a chosen device disappears, and
 //!   keeps the echo canceller's delay hint current;
 //! * the capture thread owns the [`VoiceEngine`] (see [`crate::capture`]);
-//! * the OS audio threads run the device callbacks ([`crate::backend`]).
+//! * the playout thread mixes and renders ahead of each output callback
+//!   (see [`crate::playout`]);
+//! * the OS audio threads run the device callbacks ([`crate::backend`]),
+//!   which only copy samples.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -40,6 +43,8 @@ pub struct AudioConfig {
     pub echo_cancellation: bool,
     pub auto_gain: bool,
     pub vad: VadConfig,
+    /// Transmit only while speaking (with pre-roll; see [`crate::capture`]).
+    pub voice_gating: bool,
     pub mic_gain: f32,
     pub master_volume: f32,
     pub playout: PlayoutConfig,
@@ -55,6 +60,7 @@ impl Default for AudioConfig {
             echo_cancellation: true,
             auto_gain: true,
             vad: VadConfig::default(),
+            voice_gating: false,
             mic_gain: 1.0,
             master_volume: 1.0,
             playout: PlayoutConfig::default(),
@@ -104,10 +110,12 @@ pub struct AudioRuntime {
     controller: Mutex<EngineController>,
     ns_options: Mutex<NsOptions>,
     engine_stats: EngineStats,
+    vad_backend: &'static str,
     pub(crate) capture: Arc<CaptureShared>,
     capture_tx: Mutex<Option<Sender<CaptureCmd>>>,
     capture_thread: Mutex<Option<JoinHandle<()>>>,
     pub(crate) playout: Arc<PlayoutShared>,
+    playout_thread: Mutex<Option<JoinHandle<()>>>,
     device_tx: Sender<DeviceCmd>,
     device_thread: Mutex<Option<JoinHandle<()>>>,
     status: Arc<Mutex<DeviceStatus>>,
@@ -127,21 +135,31 @@ impl AudioRuntime {
             auto_gain: config.auto_gain,
             noise_model: config.noise_model,
             ns_options: config.ns_options.clone(),
-            vad: config.vad,
+            // The capture thread gates (with pre-roll); the engine only
+            // detects speech.
+            vad: VadConfig {
+                gate: false,
+                ..config.vad
+            },
             ..Default::default()
         })?;
         let controller = engine.controller().expect("fresh engine");
         let render_sink = engine.render_sink().expect("fresh engine");
         let engine_stats = engine.stats();
+        let vad_backend = engine.vad_backend();
 
         let playout = PlayoutShared::new(config.playout, crate::RATE);
         playout.set_render_sink(Some(render_sink));
         playout.params.set_master_volume(config.master_volume);
+        let playout_thread = playout
+            .spawn_worker()
+            .map_err(|e| VoiceError::Audio(format!("cannot start the playout thread: {e}")))?;
 
         let capture = Arc::new(CaptureShared::default());
         capture
             .mic_gain
             .store(config.mic_gain.to_bits(), Ordering::Relaxed);
+        capture.gating.store(config.voice_gating, Ordering::Relaxed);
         let (capture_tx, capture_rx) = mpsc::channel();
         let capture_thread = std::thread::Builder::new()
             .name("flux-voice-capture".into())
@@ -158,10 +176,12 @@ impl AudioRuntime {
             controller: Mutex::new(controller),
             ns_options: Mutex::new(config.ns_options.clone()),
             engine_stats,
+            vad_backend,
             capture: capture.clone(),
             capture_tx: Mutex::new(Some(capture_tx.clone())),
             capture_thread: Mutex::new(Some(capture_thread)),
             playout: playout.clone(),
+            playout_thread: Mutex::new(Some(playout_thread)),
             device_tx: device_tx.clone(),
             device_thread: Mutex::new(None),
             status: status.clone(),
@@ -250,7 +270,15 @@ impl AudioRuntime {
     }
 
     pub fn set_vad(&self, vad: VadConfig) -> Result<(), VoiceError> {
-        Ok(self.controller.lock().set_vad(vad)?)
+        Ok(self
+            .controller
+            .lock()
+            .set_vad(VadConfig { gate: false, ..vad })?)
+    }
+
+    /// Transmit only while speaking.
+    pub fn set_voice_gating(&self, on: bool) {
+        self.capture.gating.store(on, Ordering::Relaxed);
     }
 
     pub fn set_mic_gain(&self, gain: f32) {
@@ -304,6 +332,16 @@ impl AudioRuntime {
         self.capture_cmd(CaptureCmd::Tap(tx));
     }
 
+    /// Copies every processed frame before the gate into `tx`.
+    pub(crate) fn set_ungated_tap(&self, tap: Option<crate::capture::GateTap>) {
+        self.capture_cmd(CaptureCmd::TapUngated(tap));
+    }
+
+    /// The engine's speech detector ("silero", "rnnoise" or "energy").
+    pub fn vad_backend(&self) -> &'static str {
+        self.vad_backend
+    }
+
     /// A playout source for one remote track; returns its id and the
     /// producer the track's decoded audio goes into.
     pub fn add_remote_source(&self, gain: Arc<AtomicU32>) -> (u64, Producer<f32>) {
@@ -332,6 +370,10 @@ impl AudioRuntime {
         self.capture_tx.lock().take();
         if let Some(t) = self.capture_thread.lock().take() {
             t.thread().unpark();
+            let _ = t.join();
+        }
+        self.playout.stop_worker();
+        if let Some(t) = self.playout_thread.lock().take() {
             let _ = t.join();
         }
     }
@@ -395,9 +437,6 @@ impl DeviceLoop {
                     next_tick = Instant::now() + TICK;
                     ticks += 1;
                     self.update_aec_delay();
-                    if self.output.is_none() {
-                        self.playout.apply_pending();
-                    }
                     if ticks.is_multiple_of(POLL_DEVICES_EVERY) {
                         self.poll_devices();
                     }
@@ -406,6 +445,7 @@ impl DeviceLoop {
         }
         // Stop the callbacks before the playout and capture state go away.
         self.output = None;
+        self.playout.detach();
         self.input = None;
         let _ = self.capture_tx.send(CaptureCmd::Input(None));
     }
@@ -503,9 +543,12 @@ impl DeviceLoop {
         }
         let mut st = self.status.lock();
         match opened {
-            Ok(stream) => {
+            Ok((stream, ring)) => {
+                // Old stream off, the new one's ring to the playout, start.
                 self.output = None;
-                self.playout.reconfigure(stream.format.sample_rate);
+                self.playout.detach();
+                self.playout
+                    .attach(stream.format.sample_rate, ring, stream.format.buffer_frames);
                 if let Err(e) = stream.stream.play() {
                     st.output = None;
                     st.output_error = Some(e.to_string());
@@ -537,15 +580,21 @@ impl DeviceLoop {
         &self,
         device: Option<String>,
         generation: u64,
-    ) -> Result<OpenStream, AudioError> {
+    ) -> Result<(OpenStream, rtrb::Producer<f32>), AudioError> {
         let playout = self.playout.clone();
-        let mut make =
-            |fmt: &StreamFormat| OutputHandler::new(playout.clone(), fmt.channels as usize);
-        self.backend.open_output(
+        let mut ring = None;
+        let mut make = |fmt: &StreamFormat| {
+            let (tx, rx) = PlayoutShared::device_ring(fmt.sample_rate);
+            ring = Some(tx);
+            OutputHandler::new(playout.clone(), rx, fmt.channels as usize)
+        };
+        let stream = self.backend.open_output(
             device.as_deref(),
             &mut make,
             self.fault_callback(true, generation),
-        )
+        )?;
+        let ring = ring.ok_or_else(|| AudioError::Backend("stream without format".into()))?;
+        Ok((stream, ring))
     }
 
     fn on_fault(&mut self, output: bool, generation: u64, fault: StreamFault) {
@@ -562,6 +611,7 @@ impl DeviceLoop {
                 );
                 if output {
                     self.output = None;
+                    self.playout.detach();
                     self.open_output();
                 } else {
                     self.input = None;
@@ -627,17 +677,18 @@ impl DeviceLoop {
     }
 
     /// AEC3's delay hint: from a sample entering the echo reference to its
-    /// echo reaching the engine. Playout latency (resampler chunk, device
-    /// buffer and output latency) plus capture latency (input latency plus
-    /// the wait for a full 10 ms frame). AEC3 refines it; the hint only
-    /// speeds up convergence.
+    /// echo reaching the engine. Playout latency (the render lead and
+    /// margin, the resampler, the device's output latency) plus capture
+    /// latency (input latency plus the wait for a full 10 ms frame). AEC3
+    /// refines it; the hint only speeds up convergence.
     fn update_aec_delay(&mut self) {
         let Some(rt) = self.runtime.upgrade() else {
             return;
         };
         let out_us = self.playout.stats.device_latency_us.load(Ordering::Relaxed) as i64;
+        let lead_us = self.playout.stats.lead_us.load(Ordering::Relaxed) as i64;
         let in_us = self.capture.input_latency_us.load(Ordering::Relaxed) as i64;
-        let buffers_us = 5_000 + 5_000;
+        let buffers_us = lead_us + 1_000 + 700 + 5_000;
         let delay_ms = ((out_us + in_us + buffers_us) / 1000) as i32;
         let mut st = self.status.lock();
         if (delay_ms - st.aec_delay_ms).abs() >= 5 {

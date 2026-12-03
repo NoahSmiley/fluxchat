@@ -115,11 +115,13 @@ impl VoiceSettings {
             .unwrap_or_else(flux_audio::engine::default_model)
     }
 
-    /// The speech gate. Sensitivity maps onto the detector's threshold the
-    /// way the browser path maps it onto Silero's: 0.35 (whispers) to 0.85.
+    /// The speech detector (Silero VAD, as in the browser path).
+    /// Sensitivity maps onto its threshold the way the browser maps it:
+    /// 0.35 (whispers) to 0.85. The gate that uses it runs on the capture
+    /// thread, with pre-roll ([`AudioConfig::voice_gating`]).
     pub fn vad(&self) -> VadConfig {
         VadConfig {
-            gate: self.voice_gating,
+            gate: false,
             threshold: 0.35 + 0.5 * self.sensitivity.clamp(0.0, 1.0),
             ..VadConfig::default()
         }
@@ -133,6 +135,7 @@ impl VoiceSettings {
             echo_cancellation: self.echo_cancellation,
             auto_gain: self.auto_gain_control,
             vad: self.vad(),
+            voice_gating: self.voice_gating,
             mic_gain: self.mic_volume,
             master_volume: self.speaker_volume,
             playout,
