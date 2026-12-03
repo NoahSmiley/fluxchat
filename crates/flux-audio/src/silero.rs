@@ -13,7 +13,9 @@
 //! the graph to tract.
 //!
 //! The weights (`assets/silero_vad_v5.onnx`, 2.3 MB, the file the web
-//! client's `@ricky0123/vad-web` ships) are embedded in the binary.
+//! client's `@ricky0123/vad-web` ships, which the app's history also held)
+//! are embedded in the binary; their MIT license is in
+//! `assets/LICENSE-silero-vad`.
 
 use std::collections::HashMap;
 
