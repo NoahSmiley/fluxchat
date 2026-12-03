@@ -20,6 +20,10 @@ room:
   departure_timeout: 20
   enabled_codecs:
     - mime: audio/opus
+    # Redundant audio (RFC 2198): each voice packet also carries the previous frame, so a single lost
+    # packet costs nothing. Clients ask for it when they publish (red: true); without this line the
+    # server answers plain Opus.
+    - mime: audio/red
     - mime: video/vp9
     - mime: video/vp8
     - mime: video/av1
