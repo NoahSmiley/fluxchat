@@ -121,3 +121,88 @@ Badge, Kbd. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call
 The animated app border and avatar ring styles (client side; the server still stores the old ring
 fields), and every decorative keyframe: glows, neon, border flow, ring spin and wave, vinyl spin,
 sidebar glow pulse.
+
+## Using the primitives
+
+Import from `@/components/ui/index.js`. Each primitive brings its own CSS; screens never restyle a
+primitive's internals, they place it. Run the client and open `/__ui` (dev builds only) to see every
+primitive in every state, on Liminal or Minimal.
+
+- **Tokens.** Everything is in `src/styles/base.css`. A type step is a size token plus its line height:
+  `font-size: var(--font-sm); line-height: var(--leading-sm)` (11px labels and 22/30px titles also take
+  `--tracking-2xs/2xl/3xl`). Or use the `.type-2xs` ... `.type-3xl` classes, and `.tabular-nums`.
+  Rows on base surfaces hover with `--bg-modifier-hover`, rows on raised surfaces (menus) with
+  `--bg-hover`. Motion uses `--dur-*` with `--ease-out` in and `--dur-*-exit` with `--ease-in` out;
+  travel distances are `--travel-sm/md/lg`, already zero under reduced motion.
+- **Button** `variant` primary | secondary | ghost | danger, `size` sm | md | lg (28/32/40), `icon`,
+  `iconEnd`, `loading`, `fullWidth`. **IconButton** needs `label` (accessible name and tooltip) and
+  `icon`; `pressed` for toggles (mute, deafen), `shortcut="Mod+Shift+M"` adds the hint to the
+  tooltip. Sizes set the icon size (16/18/20), so pass lucide icons without `size`.
+- **Tooltip** wraps one element that takes a ref. **Kbd** `shortcut="Mod+K"` (Mod is ⌘ on macOS,
+  Ctrl elsewhere); `formatShortcut()` gives the same as a string.
+- **Toggle**, **Slider** (`showValue`, `formatValue`, `onCommit`), **Input** (`icon`, `invalid`),
+  **Select** (`options` with `label`, `description`, `icon`, `disabled`), **SegmentedControl**
+  (needs `aria-label`). All are controlled: `value` plus `onChange`.
+- **Menus.** `ContextMenu` takes `x`, `y`, `items`, `onClose` and is rendered conditionally.
+  `DropdownMenu` takes a `trigger` element and `items`. Items are `{ label, icon, shortcut, checked,
+  danger, disabled, onClick, submenu, keepOpen }`, plus `{ type: "separator" }` and
+  `{ type: "label", label }` for group headings. Running an item closes the menu unless `keepOpen`.
+  Put danger items last, after a separator.
+- **Dialog** stays mounted and takes `open`, so its exit can play: `<Dialog open={!!target}
+  onClose={...} title="Delete channel" footer={<>...</>}>`. Content is frozen while it exits, so it
+  may read data you clear on close. `size` sm | md | lg | sheet (settings, up to 1000x760); `bare`
+  drops the header, body and footer for custom layouts. It handles Esc, the scrim, the focus trap and
+  handing focus back.
+- **Popover** takes a `trigger` (it manages itself) or `open`, `onOpenChange` and an `anchor`
+  (an element or a rect). `flush` removes the padding.
+- **Avatar** takes `name`, `src`, `size`, `status`, and `level` for the speaking ring. For live voice,
+  pass `level={speakingLevelOf(userId)}` (`src/components/voice/speakingLevel.ts`): it is polled each
+  frame, so speech never re-renders React. Set `--avatar-cutout` to the surface behind the avatar so
+  the status dot reads as cut out. Leave up to 8px around a speaking avatar for the ring. Use
+  `decorative` when the name is printed beside it.
+- **Badge** (a label, a `count`, or a `dot`; `tone` neutral | accent | danger | mention),
+  **Spinner**.
+
+Rules for screens:
+
+- **Floating UI goes through the primitives.** Each one renders into its own layer container at its
+  `--z-*` layer, and anything opened inside a layer (a Select in a Dialog, a submenu) renders inside
+  that layer's container, so it always stacks above its parent. Escape and outside presses go to the
+  topmost layer only. Hand-rolled `position: fixed` panels get none of this.
+- **z-index takes only the seven layer tokens.** `src/styles/__tests__/stylesheets.test.ts` fails on
+  any other value. For stacking inside a component, use DOM order and `isolation: isolate`.
+- **Minimal theme** turns off animation and transition, and box-shadows except on floating layers
+  (whose shadows become hairlines). Exits then finish at once, and focus rings and the speaking ring
+  still show, because they are outlines.
+
+## Decisions made while building the foundation
+
+- **Type tokens.** Each step in the type table is `--font-*` for the size plus `--leading-*` for the
+  line height. A `font` shorthand would reset `font-variant-numeric` and `font-feature-settings`.
+- **Inter** is the fontsource `opsz` build (weight and optical-size axes), so 22 and 30px titles get
+  the display cut. That subset has no stylistic sets (`cv*`, `ss*`, `zero`), so the defaults stand;
+  `tnum` works.
+- **Modifiers are neutral.** `--bg-modifier-hover/active` mix `--text-primary` (5% and 8%), not the
+  accent, so hovers are grey on dark themes and still visible on a light custom theme. `applyTheme`
+  no longer sets them.
+- **Initials avatars are graphite**, not a color per person: cyan is the only color, and identity is
+  not one of its jobs. `avatarColor()` remains only for banner fallbacks.
+- **Speaking levels are real.** The web voice path publishes each speaker's smoothed level
+  (`src/stores/voice/levels.ts`, on a -40 to -6 dBFS scale, never below 0.15 while speaking). The
+  native engine reports who is speaking but not how loud, so those rings sit at a steady 0.5 until
+  it sends levels. Under reduced motion the ring is simply on or off.
+- **Tokens added beyond the table:** `--danger-soft`, `--danger-line`, `--on-danger`,
+  `--on-mention`, `--selection`, `--bg-modifier-hover/active/selected`, `--scrollbar-thumb(-hover)`,
+  `--space-0-5` and `--space-1-5` (the 2 and 6px steps), `--dur-*-exit`, `--travel-*`,
+  `--sheet-scale`, `--motion`, `--icon-dense/toolbar/call`, `--font-sans`, `--font-mono`, and the
+  weights.
+- **Input and Spinner** were added as primitives: every screen needs a text field and the spec
+  allows a loading spinner.
+- **Modals leave the titlebar uncovered**, so the window can still be dragged and closed while a
+  dialog is open.
+- **The floating screen-share player** sits on `--z-rail`, above the sidebars and under menus,
+  popovers and dialogs. **The emoji picker** sits on `--z-dropdown`, so the menu it opens on
+  right-click stays above it.
+- **Reduced motion** sets `--motion: 0` and clamps durations to 90ms. Animations not built on the
+  tokens finish at once (primitives opt out with `.ui-motion`).
+- **lucide icons** are drawn at stroke 1.75 everywhere by one rule in base.css (`svg.lucide`).
