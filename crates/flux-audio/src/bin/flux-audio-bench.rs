@@ -32,7 +32,7 @@ flux-audio-bench: evaluate flux-audio noise suppression models offline
 
 USAGE:
   flux-audio-bench run     -i <wav|dir>... [-m <model|all>]... [-o <dir>] [--dnsmos <dir>]
-                           [--models-dir <dir>] [--chain ns|engine] [--atten-lim <dB>]
+                           [--models-dir <dir>] [--chain ns|engine] [--agc-first] [--atten-lim <dB>]
                            [--group-field <n>] [--personalized] [--no-compensate]
                            [--json <file>] [--threads <n>]
   flux-audio-bench models  [--models-dir <dir>]
@@ -51,7 +51,10 @@ run:
   group is the n-th underscore-separated field of the file name
   (--group-field 3 gives the noise type for DNS Challenge clips).
   --chain engine runs the whole capture chain (HPF, model, AGC2, limiter)
-  instead of the model alone.
+  instead of the model alone; --agc-first puts AGC2 before the model.
+  Each output also gets its noise floor and speech level: the 10th and
+  90th percentile of its 10 ms frame levels (dBFS). The floor is the noise
+  left between words.
 
 Models: off webrtc rnnoise deepfilternet3 dpdfnet2 dpdfnet8 fastenhancer
 DPDFNet weights are looked up in <models-dir>/dpdfnet (or $FLUX_AUDIO_MODELS_DIR).
@@ -66,6 +69,7 @@ struct Args {
     dnsmos: Option<PathBuf>,
     models_dir: Option<PathBuf>,
     chain_engine: bool,
+    agc_first: bool,
     atten_lim: Option<f32>,
     group_field: Option<usize>,
     personalized: bool,
@@ -103,6 +107,7 @@ fn parse_args() -> Result<Args, String> {
             "--dnsmos" => a.dnsmos = Some(value(&mut it, &arg)?.into()),
             "--models-dir" => a.models_dir = Some(value(&mut it, &arg)?.into()),
             "--chain" => a.chain_engine = value(&mut it, &arg)? == "engine",
+            "--agc-first" => a.agc_first = true,
             "--atten-lim" => {
                 a.atten_lim = Some(value(&mut it, &arg)?.parse().map_err(|e| format!("{e}"))?)
             }
@@ -210,10 +215,16 @@ enum Unit {
 }
 
 impl Unit {
-    fn build(model: NsModel, opts: &NsOptions, engine: bool) -> Result<Self, String> {
+    fn build(
+        model: NsModel,
+        opts: &NsOptions,
+        engine: bool,
+        agc_first: bool,
+    ) -> Result<Self, String> {
         if engine {
             let cfg = EngineConfig {
                 echo_cancellation: false,
+                agc_before_ns: agc_first,
                 noise_model: model,
                 ns_options: opts.clone(),
                 ..Default::default()
@@ -293,8 +304,13 @@ impl LatencyProbe {
 }
 
 /// Measures latency with a synthetic speech probe (+ light pink noise).
-fn measure_latency(model: NsModel, opts: &NsOptions, engine: bool) -> Result<LatencyProbe, String> {
-    let mut unit = Unit::build(model, opts, engine)?;
+fn measure_latency(
+    model: NsModel,
+    opts: &NsOptions,
+    engine: bool,
+    agc_first: bool,
+) -> Result<LatencyProbe, String> {
+    let mut unit = Unit::build(model, opts, engine, agc_first)?;
     let reported = unit.latency();
     let n = SAMPLE_RATE as usize * 8;
     let speech = synth::speech_like(n, 7);
@@ -316,6 +332,23 @@ struct FileResult {
     file: PathBuf,
     group: String,
     score: Option<DnsmosScore>,
+    /// 10th and 90th percentile of the 10 ms frame levels, dBFS.
+    floor_db: f64,
+    speech_db: f64,
+}
+
+/// The noise floor (10th percentile of 10 ms frame levels) and speech
+/// level (90th percentile), in dBFS.
+fn levels(x: &[f64], rate: u32) -> (f64, f64) {
+    let n = (rate as usize / 100).max(1);
+    let db: Vec<f64> = x
+        .chunks_exact(n)
+        .map(|c| 10.0 * (c.iter().map(|v| v * v).sum::<f64>() / n as f64 + 1e-12).log10())
+        .collect();
+    if db.is_empty() {
+        return (f64::NAN, f64::NAN);
+    }
+    (percentile(&db, 10.0), percentile(&db, 90.0))
 }
 
 #[derive(Default)]
@@ -456,17 +489,25 @@ fn cmd_run(args: &Args) -> Result<(), String> {
             files: files
                 .iter()
                 .zip(scores)
-                .map(|(f, score)| FileResult {
-                    file: f.clone(),
-                    group: group_of(f, args.group_field),
-                    score,
+                .zip(&originals)
+                .map(|((f, score), (_, x, sr))| {
+                    let (floor_db, speech_db) = levels(x, *sr);
+                    FileResult {
+                        file: f.clone(),
+                        group: group_of(f, args.group_field),
+                        score,
+                        floor_db,
+                        speech_db,
+                    }
                 })
                 .collect(),
         });
     }
 
     for &model in &models {
-        let label = if args.chain_engine {
+        let label = if args.chain_engine && args.agc_first {
+            format!("engine-agc-first+{}", model.id())
+        } else if args.chain_engine {
             format!("engine+{}", model.id())
         } else {
             model.id().to_string()
@@ -475,7 +516,7 @@ fn cmd_run(args: &Args) -> Result<(), String> {
             "Running {label} on {} file(s) ({total_audio_s:.0} s of audio)...",
             files.len()
         );
-        let probe = match measure_latency(model, &opts, args.chain_engine) {
+        let probe = match measure_latency(model, &opts, args.chain_engine, args.agc_first) {
             Ok(v) => v,
             Err(e) => {
                 eprintln!("  skipped: {e}");
@@ -486,7 +527,7 @@ fn cmd_run(args: &Args) -> Result<(), String> {
         let mut times = Vec::new();
         let mut outputs: Vec<(PathBuf, Vec<f64>, u32)> = Vec::new();
         for (f, input) in files.iter().zip(&inputs) {
-            let mut unit = Unit::build(model, &opts, args.chain_engine)?;
+            let mut unit = Unit::build(model, &opts, args.chain_engine, args.agc_first)?;
             let (out, t) = run_unit(&mut unit, input, args.compensate);
             times.extend(t);
             if let Some(dir) = &args.out {
@@ -512,10 +553,16 @@ fn cmd_run(args: &Args) -> Result<(), String> {
             files: files
                 .iter()
                 .zip(scores)
-                .map(|(f, score)| FileResult {
-                    file: f.clone(),
-                    group: group_of(f, args.group_field),
-                    score,
+                .zip(&outputs)
+                .map(|((f, score), (_, x, sr))| {
+                    let (floor_db, speech_db) = levels(x, *sr);
+                    FileResult {
+                        file: f.clone(),
+                        group: group_of(f, args.group_field),
+                        score,
+                        floor_db,
+                        speech_db,
+                    }
                 })
                 .collect(),
         });
@@ -540,7 +587,7 @@ fn print_report(results: &[ModelResult], with_dnsmos: bool, grouped: bool) {
     let mut s = String::new();
     let _ = writeln!(
         s,
-        "\n{:<24} {:>9} {:>9} {:>8} {:>8} {:>8} {:>7} {:>7}{}",
+        "\n{:<24} {:>9} {:>9} {:>8} {:>8} {:>8} {:>7} {:>7} {:>7} {:>7}{}",
         "model",
         "lat ms",
         "meas ms",
@@ -549,6 +596,8 @@ fn print_report(results: &[ModelResult], with_dnsmos: bool, grouped: bool) {
         "max ms",
         "RTF",
         "RTFp99",
+        "floor",
+        "speech",
         if with_dnsmos {
             "    SIG    BAK   OVRL   P808"
         } else {
@@ -591,9 +640,15 @@ fn print_report(results: &[ModelResult], with_dnsmos: bool, grouped: bool) {
                 format!("{:.3}", percentile(&r.times, 99.0) / 10.0),
             )
         };
+        let mean_of = |f: fn(&FileResult) -> f64| {
+            let v: Vec<f64> = r.files.iter().map(f).filter(|v| v.is_finite()).collect();
+            v.iter().sum::<f64>() / v.len().max(1) as f64
+        };
+        let floor = mean_of(|f| f.floor_db);
+        let speech = mean_of(|f| f.speech_db);
         let _ = write!(
             s,
-            "{:<24} {lat:>9} {meas:>9} {mean:>8} {p99:>8} {max:>8} {rtf:>7} {rtf99:>7}",
+            "{:<24} {lat:>9} {meas:>9} {mean:>8} {p99:>8} {max:>8} {rtf:>7} {rtf99:>7} {floor:>7.1} {speech:>7.1}",
             r.label
         );
         if with_dnsmos {
@@ -708,9 +763,11 @@ fn to_json(results: &[ModelResult]) -> String {
             }
             let _ = write!(
                 s,
-                "{{\"file\":{},\"group\":{}",
+                "{{\"file\":{},\"group\":{},\"floor_db\":{},\"speech_db\":{}",
                 json_str(&f.file.display().to_string()),
-                json_str(&f.group)
+                json_str(&f.group),
+                json_num(f.floor_db),
+                json_num(f.speech_db)
             );
             if let Some(sc) = &f.score {
                 let _ = write!(
@@ -790,7 +847,7 @@ fn cmd_latency(args: &Args) -> Result<(), String> {
         "model", "reported", "measured", "xcorr peak", "xcorr r", "phase slope", "coherence"
     );
     for m in models {
-        match measure_latency(m, &opts, args.chain_engine) {
+        match measure_latency(m, &opts, args.chain_engine, args.agc_first) {
             Ok(p) => {
                 let (gd, coh) = p.group_delay.unwrap_or((f64::NAN, f64::NAN));
                 let best = p
