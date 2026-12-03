@@ -157,18 +157,27 @@ impl TexturePool {
             CPUAccessFlags: 0,
             MiscFlags: D3D11_RESOURCE_MISC_FLAG(0).0 as u32,
         };
-        let pool = Arc::new(Self {
+        let mut pool = Self {
             gpu: gpu.clone(),
             desc,
             format,
             free: Mutex::new(Vec::new()),
             created: AtomicUsize::new(0),
             max,
-        });
-        // Allocate one up front so a bad size or format fails here, not on the first frame.
-        let first = pool.allocate()?;
+        };
+        // Allocate one up front so a bad size or format fails here, not on the first frame. A
+        // driver that reports shader sampling of NV12 but refuses the bind gets the plain
+        // render-target texture the video processor needs.
+        let first = match pool.allocate() {
+            Ok(t) => t,
+            Err(_) if bind & D3D11_BIND_SHADER_RESOURCE.0 as u32 != 0 => {
+                pool.desc.BindFlags = D3D11_BIND_RENDER_TARGET.0 as u32;
+                pool.allocate()?
+            }
+            Err(e) => return Err(e),
+        };
         pool.give_back(first);
-        Ok(pool)
+        Ok(Arc::new(pool))
     }
 
     /// A texture no clone of any surface is using, or `None` when all `max` are still held

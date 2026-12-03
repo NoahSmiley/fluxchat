@@ -28,10 +28,11 @@ use windows::Win32::Media::MediaFoundation::{
     CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncMPVDefaultBPictureCount,
     CODECAPI_AVEncMPVGOPSize, CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode,
     ICodecAPI, IMF2DBuffer, IMFActivate, IMFAsyncCallback, IMFAsyncCallback_Impl, IMFAsyncResult,
-    IMFAttributes, IMFDXGIDeviceManager, IMFMediaEventGenerator, IMFMediaType, IMFSample,
-    IMFShutdown, IMFTransform, MEError, METransformHaveOutput, METransformNeedInput,
-    MFCreateAttributes, MFCreateDXGIDeviceManager, MFCreateDXGISurfaceBuffer, MFCreateMediaType,
-    MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video, MFNominalRange_16_235,
+    IMFAttributes, IMFDXGIBuffer, IMFDXGIDeviceManager, IMFMediaEventGenerator, IMFMediaType,
+    IMFSample, IMFShutdown, IMFTransform, IMFVideoSampleAllocatorEx, MEError,
+    METransformHaveOutput, METransformNeedInput, MFCreateAttributes, MFCreateDXGIDeviceManager,
+    MFCreateDXGISurfaceBuffer, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample,
+    MFCreateVideoSampleAllocatorEx, MFMediaType_Video, MFNominalRange_16_235,
     MFSampleExtension_CleanPoint, MFShutdown, MFStartup, MFTEnum2, MFTEnumEx,
     MFT_ENUM_HARDWARE_VENDOR_ID_Attribute, MFT_FRIENDLY_NAME_Attribute, MFVideoFormat_AV1,
     MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_NV12, MFVideoInterlace_Progressive,
@@ -40,7 +41,7 @@ use windows::Win32::Media::MediaFoundation::{
     MFT_ENUM_FLAG_SORTANDFILTER, MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
     MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
     MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
-    MFT_REGISTER_TYPE_INFO, MF_E_SHUTDOWN, MF_E_TRANSFORM_NEED_MORE_INPUT,
+    MFT_REGISTER_TYPE_INFO, MF_E_NOTACCEPTING, MF_E_SHUTDOWN, MF_E_TRANSFORM_NEED_MORE_INPUT,
     MF_E_TRANSFORM_STREAM_CHANGE, MF_LOW_LATENCY, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE,
     MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_MPEG2_PROFILE,
     MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_MT_TRANSFER_FUNCTION,
@@ -256,7 +257,10 @@ struct Session {
     codec_api: ICodecAPI,
     generator: IMFMediaEventGenerator,
     pump: IMFAsyncCallback,
-    _manager: IMFDXGIDeviceManager,
+    manager: IMFDXGIDeviceManager,
+    input_type: IMFMediaType,
+    /// Set once the MFT has refused our own textures: frames are copied into its samples.
+    copy_input: Option<CopyInput>,
     gpu: Arc<Gpu>,
     provides_samples: bool,
     output_buffer_size: u32,
@@ -590,7 +594,9 @@ impl Session {
                 codec_api,
                 generator,
                 pump,
-                _manager: manager,
+                manager,
+                input_type: input,
+                copy_input: None,
                 gpu: gpu.clone(),
                 provides_samples,
                 output_buffer_size: info.cbSize,
@@ -727,35 +733,42 @@ impl Session {
         let sample_time =
             (p.timestamp_us.saturating_mul(10)).max(last_sample_time.saturating_add(1));
         *last_sample_time = sample_time;
-        // SAFETY: wraps our texture in an MF buffer and sample (each holds a reference) and hands
-        // it to the MFT, which asked for input.
-        unsafe {
-            let buffer =
-                MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, input.texture(), 0, false)
-                    .ctx("MFCreateDXGISurfaceBuffer")?;
-            if let Ok(b2) = buffer.cast::<IMF2DBuffer>() {
-                if let Ok(len) = b2.GetContiguousLength() {
-                    let _ = buffer.SetCurrentLength(len);
-                }
+        let duration = 10_000_000 / i64::from(self.config.fps.max(1));
+
+        // The first frame is a keyframe anyway; after that, on request or when the safety
+        // interval has passed.
+        let interval = self.config.keyframe_interval;
+        let safety_due = self
+            .last_keyframe
+            .is_some_and(|t| !interval.is_zero() && t.elapsed() >= interval);
+        if (p.keyframe || safety_due) && self.last_keyframe.is_some() {
+            let _ = set_u32(&self.codec_api, &CODECAPI_AVEncVideoForceKeyFrame, 1);
+            // Counted from the request, so a slow keyframe isn't asked for twice.
+            self.last_keyframe = Some(Instant::now());
+        }
+
+        let sample = match &self.copy_input {
+            Some(copy) => copy.fill(&self.gpu, input.texture())?,
+            None => wrap_texture(input.texture())?,
+        };
+        stamp(&sample, sample_time, duration)?;
+        // SAFETY: hands the sample (which holds its own references) to the MFT, which asked for
+        // input.
+        match unsafe { self.transform.ProcessInput(0, &sample, 0) } {
+            Ok(()) => {}
+            Err(e) if self.copy_input.is_none() && e.code() != MF_E_NOTACCEPTING => {
+                // The encoder won't read our texture as it is (bind flags, format details):
+                // from now on, copy each frame (GPU to GPU) into samples from its own allocator.
+                let copy = CopyInput::new(&self.manager, &self.input_type)
+                    .map_err(|c| StreamError::Platform(format!("ProcessInput: {e}; {c}")))?;
+                let sample = copy.fill(&self.gpu, input.texture())?;
+                stamp(&sample, sample_time, duration)?;
+                // SAFETY: as above.
+                unsafe { self.transform.ProcessInput(0, &sample, 0) }
+                    .ctx("ProcessInput (copied input)")?;
+                self.copy_input = Some(copy);
             }
-            let sample = MFCreateSample().ctx("MFCreateSample")?;
-            sample.AddBuffer(&buffer).ctx("AddBuffer")?;
-            sample.SetSampleTime(sample_time).ctx("SetSampleTime")?;
-            let _ = sample.SetSampleDuration(10_000_000 / i64::from(self.config.fps.max(1)));
-            // The first frame is a keyframe anyway; after that, on request or when the safety
-            // interval has passed.
-            let interval = self.config.keyframe_interval;
-            let safety_due = self
-                .last_keyframe
-                .is_some_and(|t| !interval.is_zero() && t.elapsed() >= interval);
-            if (p.keyframe || safety_due) && self.last_keyframe.is_some() {
-                let _ = set_u32(&self.codec_api, &CODECAPI_AVEncVideoForceKeyFrame, 1);
-                // Counted from the request, so a slow keyframe isn't asked for twice.
-                self.last_keyframe = Some(Instant::now());
-            }
-            self.transform
-                .ProcessInput(0, &sample, 0)
-                .ctx("ProcessInput")?;
+            Err(e) => return Err(StreamError::Platform(format!("ProcessInput: {e}"))),
         }
         Ok(InFlight {
             sample_time,
@@ -899,6 +912,81 @@ impl Drop for Session {
                 let _ = shutdown.Shutdown();
             }
             let _ = self.activate.ShutdownObject();
+        }
+    }
+}
+
+/// An MF sample around our own texture: no copy.
+fn wrap_texture(texture: &ID3D11Texture2D) -> Result<IMFSample> {
+    // SAFETY: the buffer and sample each hold a reference to the texture; nothing is borrowed.
+    unsafe {
+        let buffer = MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, texture, 0, false)
+            .ctx("MFCreateDXGISurfaceBuffer")?;
+        if let Ok(b2) = buffer.cast::<IMF2DBuffer>() {
+            if let Ok(len) = b2.GetContiguousLength() {
+                let _ = buffer.SetCurrentLength(len);
+            }
+        }
+        let sample = MFCreateSample().ctx("MFCreateSample")?;
+        sample.AddBuffer(&buffer).ctx("AddBuffer")?;
+        Ok(sample)
+    }
+}
+
+fn stamp(sample: &IMFSample, time: i64, duration: i64) -> Result<()> {
+    // SAFETY: plain setters on a sample we own.
+    unsafe {
+        sample.SetSampleTime(time).ctx("SetSampleTime")?;
+        let _ = sample.SetSampleDuration(duration);
+    }
+    Ok(())
+}
+
+/// The fallback input path: samples from the MFT's own allocator (textures made the way it
+/// wants them, on the shared device), filled with a GPU copy of each frame.
+struct CopyInput {
+    allocator: IMFVideoSampleAllocatorEx,
+}
+
+impl CopyInput {
+    fn new(manager: &IMFDXGIDeviceManager, input_type: &IMFMediaType) -> Result<Self> {
+        // SAFETY: standard allocator creation; the raw pointer is adopted by the smart pointer
+        // exactly once.
+        unsafe {
+            let mut raw = std::ptr::null_mut();
+            MFCreateVideoSampleAllocatorEx(&IMFVideoSampleAllocatorEx::IID, &mut raw)
+                .ctx("MFCreateVideoSampleAllocatorEx")?;
+            let allocator = IMFVideoSampleAllocatorEx::from_raw(raw);
+            allocator
+                .SetDirectXManager(manager)
+                .ctx("IMFVideoSampleAllocatorEx::SetDirectXManager")?;
+            allocator
+                .InitializeSampleAllocatorEx(2, 8, None::<&IMFAttributes>, input_type)
+                .ctx("InitializeSampleAllocatorEx")?;
+            Ok(Self { allocator })
+        }
+    }
+
+    fn fill(&self, gpu: &Gpu, src: &ID3D11Texture2D) -> Result<IMFSample> {
+        // SAFETY: the allocator's sample holds a DXGI buffer on the shared device; its texture
+        // is adopted once from GetResource and written only by the copy, before the sample goes
+        // to the MFT. Source and destination are both NV12 at the session size.
+        unsafe {
+            let sample = self
+                .allocator
+                .AllocateSample()
+                .ctx("AllocateSample (all samples in use)")?;
+            let buffer = sample.GetBufferByIndex(0).ctx("GetBufferByIndex")?;
+            let dxgi: IMFDXGIBuffer = buffer.cast().ctx("IMFDXGIBuffer")?;
+            let mut raw = std::ptr::null_mut();
+            dxgi.GetResource(&ID3D11Texture2D::IID, &mut raw)
+                .ctx("IMFDXGIBuffer::GetResource")?;
+            let dst = ID3D11Texture2D::from_raw(raw);
+            let subresource = dxgi.GetSubresourceIndex().ctx("GetSubresourceIndex")?;
+            gpu.context
+                .CopySubresourceRegion(&dst, subresource, 0, 0, 0, src, 0, None);
+            gpu.context.Flush();
+            Ok(sample)
         }
     }
 }
