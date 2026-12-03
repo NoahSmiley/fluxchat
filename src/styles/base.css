@@ -302,9 +302,7 @@ svg.lucide { stroke-width: 1.75; }
 }
 
 /* Kill all blur effects */
-[data-theme="minimal"] .modal,
-[data-theme="minimal"] .modal-overlay,
-[data-theme="minimal"] .auth-card {
+[data-theme="minimal"] .modal {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
@@ -313,24 +311,8 @@ svg.lucide { stroke-width: 1.75; }
 [data-theme="minimal"] .modal {
   background: var(--bg-tertiary) !important;
 }
-[data-theme="minimal"] .modal-overlay {
-  background: var(--scrim) !important;
-}
 
 /* Compact spacing — settings */
-[data-theme="minimal"] .settings-content {
-  padding: 16px 24px 24px !important;
-}
-[data-theme="minimal"] .settings-card {
-  padding: 14px !important;
-  margin-bottom: 10px !important;
-}
-[data-theme="minimal"] .settings-card-title {
-  margin-bottom: 10px !important;
-}
-[data-theme="minimal"] .settings-content-title {
-  margin-bottom: 16px !important;
-}
 [data-theme="minimal"] .settings-row {
   padding: 6px 0 !important;
 }
@@ -344,9 +326,6 @@ svg.lucide { stroke-width: 1.75; }
 }
 
 /* Compact spacing — messages */
-[data-theme="minimal"] .messages-container {
-  padding: 10px !important;
-}
 [data-theme="minimal"] .message {
   padding: 4px 40px 4px 12px !important;
 }

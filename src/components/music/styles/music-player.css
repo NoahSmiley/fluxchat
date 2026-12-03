@@ -121,23 +121,3 @@
 
 /* Not used by the music panel any more (it uses Button): the Spotify settings tab still does.
    It reads as a primary button until that tab moves to the primitives. */
-.btn-spotify {
-  height: 32px;
-  padding: 0 var(--space-3);
-  font-size: var(--font-sm);
-  line-height: var(--leading-sm);
-  font-weight: var(--weight-medium);
-  color: var(--on-accent);
-  background: var(--accent);
-  border: none;
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  transition: background-color var(--dur-1) var(--ease-out);
-}
-.btn-spotify:hover:not(:disabled) {
-  background: var(--accent-hover);
-}
-.btn-spotify:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}

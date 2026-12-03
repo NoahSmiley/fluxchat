@@ -151,39 +151,3 @@
 
 /* ── Mention suggestions (the chat composer's list) ──
    Used by chat (MessageInput); kept here until that list moves to the Avatar primitive. */
-.mention-avatar { width: 22px; height: 22px; border-radius: var(--radius-pill); flex-shrink: 0; object-fit: cover; }
-
-.mention-avatar-fallback {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: var(--font-2xs);
-  font-weight: var(--weight-semibold);
-  color: var(--text-primary);
-}
-
-.mention-special-icon {
-  font-size: var(--font-sm);
-  font-weight: var(--weight-semibold);
-  color: var(--text-secondary);
-  background: var(--bg-hover) !important;
-}
-
-.mention-avatar-wrapper { position: relative; flex-shrink: 0; }
-
-.mention-status-dot {
-  position: absolute;
-  bottom: -1px;
-  right: -1px;
-  width: 12px;
-  height: 12px;
-  border-radius: var(--radius-pill);
-  border: 2px solid var(--bg-secondary);
-}
-.mention-status-dot.online { background: var(--status-online); }
-.mention-status-dot.idle { background: var(--status-idle); }
-.mention-status-dot.dnd { background: var(--status-dnd); }
-.mention-status-dot.offline { background: var(--status-offline); }
-
-.mention-username { flex: 1; min-width: 0; }
-.mention-offline-label { font-size: var(--font-2xs); color: var(--text-muted); margin-left: auto; }

@@ -185,14 +185,6 @@ label.settings-row-label {
 }
 
 /* A form's actions under its sections (soundboard add and edit). */
-.settings-form-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  margin-top: var(--space-6);
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--border);
-}
 
 /* Fields and sliders in a row take a steady width so the controls line up. */
 .settings-field {

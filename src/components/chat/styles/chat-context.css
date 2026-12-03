@@ -1,17 +1,4 @@
 /* ── Presence dots (also used by the member list and the user card) ── */
-.status-dot {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border-radius: var(--radius-pill);
-  flex-shrink: 0;
-  background: var(--status-offline);
-}
-.status-dot.online { background: var(--status-online); }
-.status-dot.idle { background: var(--status-idle); }
-.status-dot.dnd { background: var(--status-dnd); }
-.status-dot.offline,
-.status-dot.invisible { background: var(--status-offline); }
 
 /* ── Message body ── */
 .msg-body {
