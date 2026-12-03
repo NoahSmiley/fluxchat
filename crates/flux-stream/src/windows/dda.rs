@@ -11,8 +11,8 @@ use std::time::Duration;
 use windows::core::Interface;
 use windows::Win32::Foundation::{E_ACCESSDENIED, RECT};
 use windows::Win32::Graphics::Direct3D11::{
-    ID3D11Texture2D, D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_RESOURCE_MISC_FLAG,
-    D3D11_RESOURCE_MISC_GDI_COMPATIBLE,
+    ID3D11Texture2D, D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE,
+    D3D11_RESOURCE_MISC_FLAG, D3D11_RESOURCE_MISC_GDI_COMPATIBLE,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_MODE_ROTATION, DXGI_MODE_ROTATION_ROTATE180,
@@ -52,7 +52,12 @@ pub(crate) struct DdaSource {
 impl DdaSource {
     /// Duplicates the output named `device` (`\\.\DISPLAY1`). It must be driven by the shared
     /// device's adapter: Desktop Duplication can't cross GPUs.
-    pub(crate) fn open(gpu: &Arc<Gpu>, device: &str, cursor: bool, notes: &mut Vec<String>) -> Result<Self> {
+    pub(crate) fn open(
+        gpu: &Arc<Gpu>,
+        device: &str,
+        cursor: bool,
+        notes: &mut Vec<String>,
+    ) -> Result<Self> {
         let mut index = 0;
         let output = loop {
             // SAFETY: enumeration on the live adapter; ends with DXGI_ERROR_NOT_FOUND.
@@ -83,7 +88,9 @@ impl DdaSource {
             pointer: (0, 0),
         };
         source.duplicate()?;
-        notes.push("capture: DXGI Desktop Duplication (Windows.Graphics.Capture unavailable)".into());
+        notes.push(
+            "capture: DXGI Desktop Duplication (Windows.Graphics.Capture unavailable)".into(),
+        );
         Ok(source)
     }
 
@@ -93,7 +100,9 @@ impl DdaSource {
         let desc = unsafe { dup.GetDesc() };
         let (w, h) = (desc.ModeDesc.Width, desc.ModeDesc.Height);
         // ModeDesc is the scan-out mode; the desktop is turned for 90/270.
-        if self.rotation == DXGI_MODE_ROTATION_ROTATE90 || self.rotation == DXGI_MODE_ROTATION_ROTATE270 {
+        if self.rotation == DXGI_MODE_ROTATION_ROTATE90
+            || self.rotation == DXGI_MODE_ROTATION_ROTATE270
+        {
             (h.max(2), w.max(2))
         } else {
             (w.max(2), h.max(2))
@@ -159,20 +168,29 @@ impl DdaSource {
         }
         // SAFETY: same size and format on the shared device; the desktop image stays valid until
         // ReleaseFrame, which the caller does after this returns.
-        unsafe { self.gpu.context.CopyResource(self.clean.as_ref().expect("made above"), &texture) };
+        unsafe {
+            self.gpu
+                .context
+                .CopyResource(self.clean.as_ref().expect("made above"), &texture)
+        };
         Ok(())
     }
 
     /// `composed` = `clean` + the cursor, drawn by GDI into the GDI-compatible texture.
     fn compose(&self) -> Result<()> {
-        let (Some(clean), Some(composed)) = (&self.clean, &self.composed) else { return Ok(()) };
+        let (Some(clean), Some(composed)) = (&self.clean, &self.composed) else {
+            return Ok(());
+        };
         let _lock = self.gpu.lock();
         // SAFETY: same size, both on the shared device.
         unsafe { self.gpu.context.CopyResource(composed, clean) };
         if !(self.cursor && self.pointer_visible) {
             return Ok(());
         }
-        let mut info = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
+        let mut info = CURSORINFO {
+            cbSize: std::mem::size_of::<CURSORINFO>() as u32,
+            ..Default::default()
+        };
         // SAFETY: cbSize is set; the struct is a valid out-pointer.
         if unsafe { GetCursorInfo(&mut info) }.is_err() || info.flags.0 & CURSOR_SHOWING.0 == 0 {
             return Ok(());
@@ -207,7 +225,11 @@ impl DdaSource {
 }
 
 impl Source for DdaSource {
-    fn next(&mut self, timeout: Duration, deliver: &mut dyn FnMut(SourceFrame<'_>)) -> Result<Next> {
+    fn next(
+        &mut self,
+        timeout: Duration,
+        deliver: &mut dyn FnMut(SourceFrame<'_>),
+    ) -> Result<Next> {
         let Some(dup) = self.dup.clone() else {
             // Lost (mode change, secure desktop): try again, without spinning.
             std::thread::sleep(timeout.min(Duration::from_millis(100)));
@@ -235,7 +257,10 @@ impl Source for DdaSource {
         };
         if pointer_moved {
             self.pointer_visible = info.PointerPosition.Visible.as_bool();
-            self.pointer = (info.PointerPosition.Position.x, info.PointerPosition.Position.y);
+            self.pointer = (
+                info.PointerPosition.Position.x,
+                info.PointerPosition.Position.y,
+            );
         }
         drop(resource);
         // SAFETY: pairs with the successful AcquireNextFrame above.
@@ -248,10 +273,19 @@ impl Source for DdaSource {
         self.compose()?;
         let composed = self.composed.clone().expect("made with clean");
         let desc = texture_desc(&composed);
-        let when = if new_image { info.LastPresentTime } else { info.LastMouseUpdateTime };
+        let when = if new_image {
+            info.LastPresentTime
+        } else {
+            info.LastMouseUpdateTime
+        };
         deliver(SourceFrame {
             texture: &composed,
-            content: RECT { left: 0, top: 0, right: desc.Width as i32, bottom: desc.Height as i32 },
+            content: RECT {
+                left: 0,
+                top: 0,
+                right: desc.Width as i32,
+                bottom: desc.Height as i32,
+            },
             rotation: self.rotation(),
             timestamp_us: clock::qpc_ticks_to_us(when),
         });

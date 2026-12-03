@@ -69,7 +69,8 @@ pub(crate) enum Next {
 
 pub(crate) trait Source {
     /// Waits up to `timeout` for a new frame and passes it to `deliver` while it's still held.
-    fn next(&mut self, timeout: Duration, deliver: &mut dyn FnMut(SourceFrame<'_>)) -> Result<Next>;
+    fn next(&mut self, timeout: Duration, deliver: &mut dyn FnMut(SourceFrame<'_>))
+        -> Result<Next>;
 }
 
 struct Shared {
@@ -97,7 +98,11 @@ impl Capturer for WinCapturer {
     }
 
     fn stats(&self) -> CaptureStats {
-        self.shared.stats.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        self.shared
+            .stats
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -148,15 +153,21 @@ pub(crate) fn start(
             }
         })
         .map_err(|e| StreamError::Platform(format!("capture thread: {e}")))?;
-    let opened = ready_rx
-        .recv()
-        .unwrap_or_else(|_| Err(StreamError::Platform("capture thread exited during setup".into())));
+    let opened = ready_rx.recv().unwrap_or_else(|_| {
+        Err(StreamError::Platform(
+            "capture thread exited during setup".into(),
+        ))
+    });
     if let Err(e) = opened {
         let _ = thread.join();
         return Err(e);
     }
 
-    let mut capturer = WinCapturer { shared: shared.clone(), thread: Some(thread), audio: None };
+    let mut capturer = WinCapturer {
+        shared: shared.clone(),
+        thread: Some(thread),
+        audio: None,
+    };
     if let (true, Some(sink)) = (want_audio, audio_sink) {
         match audio::start(audio_pid, sink, shared.stats.clone()) {
             Ok(a) => capturer.audio = Some(a),
@@ -204,12 +215,21 @@ impl Session {
         let use_dda = matches!(target, Resolved::Monitor { .. })
             && (options.force_desktop_duplication || !wgc::supported());
         let (source, native): (Box<dyn Source>, (u32, u32)) = if use_dda {
-            let Resolved::Monitor { device, .. } = target else { unreachable!() };
+            let Resolved::Monitor { device, .. } = target else {
+                unreachable!()
+            };
             let s = DdaSource::open(gpu, device, config.cursor, &mut notes)?;
             let size = s.native_size();
             (Box::new(s), size)
         } else {
-            match WgcSource::open(gpu, target, config.cursor, min_interval, shared.signal.clone(), &mut notes) {
+            match WgcSource::open(
+                gpu,
+                target,
+                config.cursor,
+                min_interval,
+                shared.signal.clone(),
+                &mut notes,
+            ) {
                 Ok(s) => {
                     let size = s.native_size();
                     (Box::new(s), size)
@@ -259,7 +279,9 @@ impl Session {
 
         while !shared.stop.load(Ordering::SeqCst) {
             let wait = if last.is_some() {
-                self.repeat_interval.saturating_sub(last_sent.elapsed()).max(Duration::from_millis(1))
+                self.repeat_interval
+                    .saturating_sub(last_sent.elapsed())
+                    .max(Duration::from_millis(1))
             } else {
                 Duration::from_millis(100)
             };
@@ -270,7 +292,8 @@ impl Session {
                 let gpu = &self.gpu;
                 let pool = &self.pool;
                 let converter = &mut self.converter;
-                let (format, out_size, fps, thin) = (self.format, self.out_size, self.fps, self.thin);
+                let (format, out_size, fps, thin) =
+                    (self.format, self.out_size, self.fps, self.thin);
                 let mut deliver = |frame: SourceFrame<'_>| {
                     if thin {
                         let due = next_due_us.unwrap_or(frame.timestamp_us);
@@ -280,12 +303,18 @@ impl Session {
                             skipped = true;
                             return;
                         }
-                        let base = if due < frame.timestamp_us - interval_us { frame.timestamp_us } else { due };
+                        let base = if due < frame.timestamp_us - interval_us {
+                            frame.timestamp_us
+                        } else {
+                            due
+                        };
                         next_due_us = Some(base + interval_us);
                     }
                     match convert(gpu, pool, converter, &frame, format, out_size, fps) {
                         Ok(Some(surface)) => produced = Some((surface, frame.timestamp_us)),
-                        Ok(None) => failure = Some(StreamError::Platform("frame pool exhausted".into())),
+                        Ok(None) => {
+                            failure = Some(StreamError::Platform("frame pool exhausted".into()))
+                        }
                         Err(e) => failure = Some(e),
                     }
                 };
@@ -311,16 +340,31 @@ impl Session {
                         last = Some(surface.clone());
                         last_sent = Instant::now();
                         let (width, height) = self.out_size;
-                        sink(Frame { width, height, timestamp_us: ts, repeated: false, surface });
+                        sink(Frame {
+                            width,
+                            height,
+                            timestamp_us: ts,
+                            repeated: false,
+                            surface,
+                        });
                     }
                 }
                 Ok(Next::Timeout) => {
-                    if let Some(surface) = last.as_ref().filter(|_| last_sent.elapsed() >= self.repeat_interval) {
+                    if let Some(surface) = last
+                        .as_ref()
+                        .filter(|_| last_sent.elapsed() >= self.repeat_interval)
+                    {
                         s.frames_repeated += 1;
                         drop(s);
                         last_sent = Instant::now();
                         let (width, height) = self.out_size;
-                        sink(Frame { width, height, timestamp_us: now_us(), repeated: true, surface: surface.clone() });
+                        sink(Frame {
+                            width,
+                            height,
+                            timestamp_us: now_us(),
+                            repeated: true,
+                            surface: surface.clone(),
+                        });
                     }
                 }
                 Ok(Next::Closed) => {
@@ -334,7 +378,10 @@ impl Session {
                         s.notes.push(note);
                     }
                     if !self.gpu.alive() {
-                        s.notes.push("capture: the GPU device was lost (driver reset); restart the capture".into());
+                        s.notes.push(
+                            "capture: the GPU device was lost (driver reset); restart the capture"
+                                .into(),
+                        );
                         break;
                     }
                     drop(s);
@@ -357,14 +404,28 @@ fn convert(
     out_size: (u32, u32),
     fps: u32,
 ) -> Result<Option<Surface>> {
-    let Some(surface) = pool.take()? else { return Ok(None) };
+    let Some(surface) = pool.take()? else {
+        return Ok(None);
+    };
     let desc = texture_desc(frame.texture);
     let input = (desc.Width, desc.Height);
     if converter.as_ref().is_none_or(|c| c.input_size() != input) {
-        *converter = Some(Converter::new(gpu, input, SurfaceFormat::Bgra, out_size, format, fps)?);
+        *converter = Some(Converter::new(
+            gpu,
+            input,
+            SurfaceFormat::Bgra,
+            out_size,
+            format,
+            fps,
+        )?);
     }
     let converter = converter.as_mut().expect("set above");
-    converter.run(frame.texture, frame.content, frame.rotation, surface.texture())?;
+    converter.run(
+        frame.texture,
+        frame.content,
+        frame.rotation,
+        surface.texture(),
+    )?;
     // Submit now so the encoder (same device, same queue) sees finished pixels and the source
     // buffer can be reused right away.
     // SAFETY: Flush on the multithread-protected immediate context.

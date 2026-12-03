@@ -56,7 +56,10 @@ pub(crate) struct AccessUnit {
 
 impl Normalizer {
     pub(crate) fn new(codec: Codec) -> Self {
-        Self { codec, params: Vec::new() }
+        Self {
+            codec,
+            params: Vec::new(),
+        }
     }
 
     /// Whether parameter sets are known (from `seed` or an earlier keyframe).
@@ -70,8 +73,12 @@ impl Normalizer {
     /// avcC / hvcC configuration record, an av1C record, or raw OBUs. Unknown shapes are ignored.
     pub(crate) fn seed(&mut self, header: &[u8]) {
         let found = match self.codec {
-            Codec::H264 => parse_avcc_record(header).or_else(|| annex_b_param_sets(Codec::H264, header)),
-            Codec::Hevc => parse_hvcc_record(header).or_else(|| annex_b_param_sets(Codec::Hevc, header)),
+            Codec::H264 => {
+                parse_avcc_record(header).or_else(|| annex_b_param_sets(Codec::H264, header))
+            }
+            Codec::Hevc => {
+                parse_hvcc_record(header).or_else(|| annex_b_param_sets(Codec::Hevc, header))
+            }
             Codec::Av1 => av1_sequence_header(header).map(|obu| vec![obu]),
         };
         if let Some(sets) = found.filter(|s| !s.is_empty()) {
@@ -95,7 +102,10 @@ impl Normalizer {
             nals
         } else {
             // Not a shape we understand: pass it through untouched rather than guess.
-            return AccessUnit { data: data.to_vec(), keyframe: flagged_key };
+            return AccessUnit {
+                data: data.to_vec(),
+                keyframe: flagged_key,
+            };
         };
 
         let mut keyframe = flagged_key;
@@ -137,12 +147,18 @@ impl Normalizer {
             out.extend_from_slice(&START_CODE);
             out.extend_from_slice(nal);
         }
-        AccessUnit { data: out, keyframe }
+        AccessUnit {
+            data: out,
+            keyframe,
+        }
     }
 
     fn process_av1(&mut self, data: &[u8], flagged_key: bool) -> AccessUnit {
         let Some(obus) = parse_obus(data) else {
-            return AccessUnit { data: data.to_vec(), keyframe: flagged_key };
+            return AccessUnit {
+                data: data.to_vec(),
+                keyframe: flagged_key,
+            };
         };
         let mut keyframe = flagged_key;
         let mut has_seq = false;
@@ -173,7 +189,10 @@ impl Normalizer {
         if !inserted {
             out.extend_from_slice(&self.params[0]);
         }
-        AccessUnit { data: out, keyframe }
+        AccessUnit {
+            data: out,
+            keyframe,
+        }
     }
 }
 
@@ -214,7 +233,9 @@ pub(crate) fn split_length_prefixed(data: &[u8], len_size: usize) -> Option<Vec<
         if i + len_size > data.len() {
             return None;
         }
-        let len = data[i..i + len_size].iter().fold(0usize, |acc, &b| (acc << 8) | b as usize);
+        let len = data[i..i + len_size]
+            .iter()
+            .fold(0usize, |acc, &b| (acc << 8) | b as usize);
         i += len_size;
         if len == 0 || i + len > data.len() {
             return None;
@@ -329,7 +350,11 @@ fn parse_hvcc_record(rec: &[u8]) -> Option<Vec<Vec<u8>>> {
 /// The sequence header OBU (re-encoded with its size field) from an av1C record or raw OBUs.
 fn av1_sequence_header(blob: &[u8]) -> Option<Vec<u8>> {
     // av1C: marker(1) version(7) = 0x81, three more bytes, then configOBUs.
-    let obus = if blob.len() > 4 && blob[0] == 0x81 { &blob[4..] } else { blob };
+    let obus = if blob.len() > 4 && blob[0] == 0x81 {
+        &blob[4..]
+    } else {
+        blob
+    };
     parse_obus(obus)?
         .into_iter()
         .find(|o| o.obu_type == OBU_SEQUENCE_HEADER)
@@ -386,7 +411,11 @@ pub(crate) fn parse_obus(data: &[u8]) -> Option<Vec<Obu<'_>>> {
         if i + size > data.len() {
             return None;
         }
-        obus.push(Obu { obu_type, header, payload: &data[i..i + size] });
+        obus.push(Obu {
+            obu_type,
+            header,
+            payload: &data[i..i + size],
+        });
         i += size;
     }
     (!obus.is_empty()).then_some(obus)
@@ -396,7 +425,9 @@ pub(crate) fn parse_obus(data: &[u8]) -> Option<Vec<Obu<'_>>> {
 /// `show_existing_frame` = 0 and `frame_type` = KEY_FRAME (0). Assumes the stream doesn't use
 /// `reduced_still_picture_header`, which no real-time encoder emits.
 fn av1_is_key_frame(payload: &[u8]) -> bool {
-    payload.first().is_some_and(|b| b & 0x80 == 0 && (b >> 5) & 0x03 == 0)
+    payload
+        .first()
+        .is_some_and(|b| b & 0x80 == 0 && (b >> 5) & 0x03 == 0)
 }
 
 pub(crate) fn read_leb128(data: &[u8]) -> Option<(u64, usize)> {
@@ -515,11 +546,17 @@ mod tests {
         let mut n = Normalizer::new(Codec::H264);
         n.seed(&rec);
         assert!(n.has_params());
-        assert_eq!(n.process(&annex_b(&[IDR], true), true).data, annex_b(&[SPS, PPS, IDR], true));
+        assert_eq!(
+            n.process(&annex_b(&[IDR], true), true).data,
+            annex_b(&[SPS, PPS, IDR], true)
+        );
 
         let mut m = Normalizer::new(Codec::H264);
         m.seed(&annex_b(&[SPS, PPS], false));
-        assert_eq!(m.process(&annex_b(&[IDR], true), true).data, annex_b(&[SPS, PPS, IDR], true));
+        assert_eq!(
+            m.process(&annex_b(&[IDR], true), true).data,
+            annex_b(&[SPS, PPS, IDR], true)
+        );
 
         let mut junk = Normalizer::new(Codec::H264);
         junk.seed(&[1, 2, 3]);
@@ -608,9 +645,11 @@ mod tests {
 
         let unsized_key = obu(OBU_FRAME, &[0x10, 0x01, 0x02], false);
         let au = n.process(&unsized_key, true);
-        let expected =
-            [obu(OBU_SEQUENCE_HEADER, &seq_payload, true), obu(OBU_FRAME, &[0x10, 0x01, 0x02], true)]
-                .concat();
+        let expected = [
+            obu(OBU_SEQUENCE_HEADER, &seq_payload, true),
+            obu(OBU_FRAME, &[0x10, 0x01, 0x02], true),
+        ]
+        .concat();
         assert_eq!(au.data, expected);
     }
 

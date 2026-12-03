@@ -28,8 +28,8 @@ pub use capture::CaptureOptions;
 pub use texture::{Surface, SurfaceFormat};
 
 use crate::{
-    AudioSink, CaptureConfig, CaptureTarget, Capturer, EncodedSink, Encoder, EncoderCaps, EncoderConfig,
-    FrameSink, Result, StreamError,
+    AudioSink, CaptureConfig, CaptureTarget, Capturer, EncodedSink, Encoder, EncoderCaps,
+    EncoderConfig, FrameSink, Result, StreamError,
 };
 
 /// Monitors, then visible top-level windows (not Flux's own).
@@ -38,7 +38,11 @@ pub fn list_targets() -> Result<Vec<CaptureTarget>> {
 }
 
 /// Starts capturing with the default [`CaptureOptions`] (NV12 frames, 5 Hz zero-hertz repeat).
-pub fn start_capture(config: &CaptureConfig, frames: FrameSink, audio: Option<AudioSink>) -> Result<Box<dyn Capturer>> {
+pub fn start_capture(
+    config: &CaptureConfig,
+    frames: FrameSink,
+    audio: Option<AudioSink>,
+) -> Result<Box<dyn Capturer>> {
     capture::start(config, &CaptureOptions::default(), frames, audio)
 }
 
@@ -75,7 +79,10 @@ pub struct EncoderOptions {
 
 impl Default for EncoderOptions {
     fn default() -> Self {
-        Self { backend: EncoderBackend::Auto, intra_refresh: false }
+        Self {
+            backend: EncoderBackend::Auto,
+            intra_refresh: false,
+        }
     }
 }
 
@@ -96,11 +103,15 @@ pub fn create_encoder_with(
     out: EncodedSink,
 ) -> Result<Box<dyn Encoder>> {
     if config.width < 2 || config.height < 2 || config.fps == 0 || config.bitrate_bps == 0 {
-        return Err(StreamError::Platform(format!("invalid encoder config {config:?}")));
+        return Err(StreamError::Platform(format!(
+            "invalid encoder config {config:?}"
+        )));
     }
     let gpu = device::gpu()?;
     match options.backend {
-        EncoderBackend::Nvenc => Ok(Box::new(nvenc::NvencEncoder::new(&gpu, config, options, out)?)),
+        EncoderBackend::Nvenc => Ok(Box::new(nvenc::NvencEncoder::new(
+            &gpu, config, options, out,
+        )?)),
         EncoderBackend::MediaFoundation => Ok(Box::new(mf::MfEncoder::new(&gpu, config, out)?)),
         EncoderBackend::Auto => {
             if gpu.vendor_id == device::VENDOR_NVIDIA && nvenc::available(&gpu, config.codec) {
@@ -109,7 +120,13 @@ pub fn create_encoder_with(
                 let relay = input::SinkRelay::new(out);
                 match nvenc::NvencEncoder::new(&gpu, config, options, relay.sink()) {
                     Ok(e) => return Ok(Box::new(e)),
-                    Err(_) => return Ok(Box::new(mf::MfEncoder::new(&gpu, config, relay.into_sink())?)),
+                    Err(_) => {
+                        return Ok(Box::new(mf::MfEncoder::new(
+                            &gpu,
+                            config,
+                            relay.into_sink(),
+                        )?))
+                    }
                 }
             }
             Ok(Box::new(mf::MfEncoder::new(&gpu, config, out)?))

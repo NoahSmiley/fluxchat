@@ -63,7 +63,10 @@ mod tests {
     #[test]
     fn rebases_by_age() {
         // 10 MHz clock: an event 5 ms (50_000 ticks) old.
-        assert_eq!(rebase_us(1_000_000, 2_000_000, 1_950_000, 10_000_000), 995_000);
+        assert_eq!(
+            rebase_us(1_000_000, 2_000_000, 1_950_000, 10_000_000),
+            995_000
+        );
         // A 3 MHz QPC (common on older hardware): 3_000 ticks = 1 ms.
         assert_eq!(rebase_us(50_000, 9_000, 6_000, 3_000_000), 49_000);
         // Future ticks land after now; a broken rate leaves now.

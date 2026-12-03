@@ -34,8 +34,10 @@ pub(crate) fn encoder_caps() -> Vec<EncoderCaps> {
             return caps.clone();
         }
     }
-    let caps: Vec<EncoderCaps> =
-        [Codec::H264, Codec::Hevc, Codec::Av1].into_iter().filter_map(probe).collect();
+    let caps: Vec<EncoderCaps> = [Codec::H264, Codec::Hevc, Codec::Av1]
+        .into_iter()
+        .filter_map(probe)
+        .collect();
     *cache = Some((key, caps.clone()));
     caps
 }
@@ -43,7 +45,13 @@ pub(crate) fn encoder_caps() -> Vec<EncoderCaps> {
 fn probe(codec: Codec) -> Option<EncoderCaps> {
     SIZES.iter().find_map(|&(w, h)| {
         let (fps, name) = timed(codec, w, h)?;
-        Some(EncoderCaps { codec, max_width: w, max_height: h, max_fps: fps, name })
+        Some(EncoderCaps {
+            codec,
+            max_width: w,
+            max_height: h,
+            max_fps: fps,
+            name,
+        })
     })
 }
 
@@ -62,9 +70,12 @@ fn timed(codec: Codec, w: u32, h: u32) -> Option<(u32, String)> {
         keyframe_interval: Duration::from_secs(10),
     };
     let (tx, rx) = mpsc::channel::<()>();
-    let mut encoder = super::create_encoder(&config, Box::new(move |_| {
-        let _ = tx.send(());
-    }))
+    let mut encoder = super::create_encoder(
+        &config,
+        Box::new(move |_| {
+            let _ = tx.send(());
+        }),
+    )
     .ok()?;
     let name = encoder.name();
     let pool = TexturePool::new(&gpu, (w, h), SurfaceFormat::Nv12, 1).ok()?;

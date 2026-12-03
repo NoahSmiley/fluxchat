@@ -15,12 +15,16 @@ use windows::Win32::Devices::Display::{
     DISPLAYCONFIG_SOURCE_DEVICE_NAME, DISPLAYCONFIG_TARGET_DEVICE_NAME, QDC_ONLY_ACTIVE_PATHS,
 };
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
-use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
+use windows::Win32::Graphics::Dwm::{
+    DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+};
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, EnumDisplaySettingsW, GetMonitorInfoW, MonitorFromWindow, DEVMODEW,
     ENUM_CURRENT_SETTINGS, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
 };
-use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
+use windows::Win32::Storage::FileSystem::{
+    GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+};
 use windows::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION,
@@ -38,8 +42,16 @@ const WINDOW_PREFIX: &str = "window:";
 
 /// A target id resolved to live handles.
 pub(crate) enum Resolved {
-    Monitor { monitor: HMONITOR, device: String, info: CaptureTarget },
-    Window { hwnd: HWND, pid: u32, info: CaptureTarget },
+    Monitor {
+        monitor: HMONITOR,
+        device: String,
+        info: CaptureTarget,
+    },
+    Window {
+        hwnd: HWND,
+        pid: u32,
+        info: CaptureTarget,
+    },
 }
 
 impl Resolved {
@@ -72,11 +84,16 @@ pub(crate) fn resolve(id: &str) -> Result<Resolved> {
         return monitors
             .into_iter()
             .find(|m| m.device == device)
-            .map(|m| Resolved::Monitor { monitor: m.handle, device: m.device, info: m.target })
+            .map(|m| Resolved::Monitor {
+                monitor: m.handle,
+                device: m.device,
+                info: m.target,
+            })
             .ok_or_else(|| StreamError::TargetNotFound(id.to_owned()));
     }
     if let Some(hex) = id.strip_prefix(WINDOW_PREFIX) {
-        let raw = usize::from_str_radix(hex, 16).map_err(|_| StreamError::TargetNotFound(id.to_owned()))?;
+        let raw = usize::from_str_radix(hex, 16)
+            .map_err(|_| StreamError::TargetNotFound(id.to_owned()))?;
         let hwnd = HWND(raw as *mut _);
         // SAFETY: IsWindow accepts any value and only reports whether it names a live window.
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
@@ -85,7 +102,11 @@ pub(crate) fn resolve(id: &str) -> Result<Resolved> {
         let mut names = AppNames::default();
         let info = window_target(hwnd, &monitors, &mut names)
             .ok_or_else(|| StreamError::TargetNotFound(id.to_owned()))?;
-        return Ok(Resolved::Window { hwnd, pid: names.last_pid, info });
+        return Ok(Resolved::Window {
+            hwnd,
+            pid: names.last_pid,
+            info,
+        });
     }
     Err(StreamError::TargetNotFound(id.to_owned()))
 }
@@ -98,7 +119,14 @@ fn monitors() -> Vec<Monitor> {
         true.into()
     }
     // SAFETY: the callback only runs during this call, while `handles` is borrowed.
-    let _ = unsafe { EnumDisplayMonitors(None, None, Some(collect), LPARAM(&mut handles as *mut _ as isize)) };
+    let _ = unsafe {
+        EnumDisplayMonitors(
+            None,
+            None,
+            Some(collect),
+            LPARAM(&mut handles as *mut _ as isize),
+        )
+    };
 
     let config = display_config();
     let mut out = Vec::new();
@@ -110,18 +138,29 @@ fn monitors() -> Vec<Monitor> {
             continue;
         }
         let device = from_wide(&info.szDevice);
-        let mut mode = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
+        let mut mode = DEVMODEW {
+            dmSize: size_of::<DEVMODEW>() as u16,
+            ..Default::default()
+        };
         // SAFETY: valid device name and a DEVMODEW whose dmSize is set.
-        let have_mode =
-            unsafe { EnumDisplaySettingsW(&windows::core::HSTRING::from(&device), ENUM_CURRENT_SETTINGS, &mut mode) }
-                .as_bool();
+        let have_mode = unsafe {
+            EnumDisplaySettingsW(
+                &windows::core::HSTRING::from(&device),
+                ENUM_CURRENT_SETTINGS,
+                &mut mode,
+            )
+        }
+        .as_bool();
         let rect = info.monitorInfo.rcMonitor;
         // The mode is in physical pixels whatever this process's DPI awareness is; the monitor
         // rectangle is the fallback (and is physical in a per-monitor-aware app like Flux).
         let (width, height) = if have_mode {
             (mode.dmPelsWidth, mode.dmPelsHeight)
         } else {
-            ((rect.right - rect.left) as u32, (rect.bottom - rect.top) as u32)
+            (
+                (rect.right - rect.left) as u32,
+                (rect.bottom - rect.top) as u32,
+            )
         };
         let (friendly, refresh) = config.get(&device).cloned().unwrap_or_default();
         let refresh_hz = if refresh > 0.0 {
@@ -131,7 +170,11 @@ fn monitors() -> Vec<Monitor> {
         } else {
             60
         };
-        let name = if friendly.is_empty() { format!("Display {}", index + 1) } else { friendly };
+        let name = if friendly.is_empty() {
+            format!("Display {}", index + 1)
+        } else {
+            friendly
+        };
         out.push(Monitor {
             handle,
             device: device.clone(),
@@ -154,7 +197,9 @@ fn display_config() -> HashMap<String, (String, f64)> {
     let mut map = HashMap::new();
     let (mut paths_len, mut modes_len) = (0u32, 0u32);
     // SAFETY: out-pointers are valid locals.
-    if unsafe { GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths_len, &mut modes_len) }.is_err() {
+    if unsafe { GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths_len, &mut modes_len) }
+        .is_err()
+    {
         return map;
     }
     let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); paths_len as usize];
@@ -194,14 +239,25 @@ fn display_config() -> HashMap<String, (String, f64)> {
         };
         // SAFETY: each packet starts with its header, whose size matches the struct passed.
         let (s, t) = unsafe {
-            (DisplayConfigGetDeviceInfo(&mut source.header), DisplayConfigGetDeviceInfo(&mut target.header))
+            (
+                DisplayConfigGetDeviceInfo(&mut source.header),
+                DisplayConfigGetDeviceInfo(&mut target.header),
+            )
         };
         if s != 0 {
             continue;
         }
-        let friendly = if t == 0 { from_wide(&target.monitorFriendlyDeviceName) } else { String::new() };
+        let friendly = if t == 0 {
+            from_wide(&target.monitorFriendlyDeviceName)
+        } else {
+            String::new()
+        };
         let r = path.targetInfo.refreshRate;
-        let hz = if r.Denominator != 0 { f64::from(r.Numerator) / f64::from(r.Denominator) } else { 0.0 };
+        let hz = if r.Denominator != 0 {
+            f64::from(r.Numerator) / f64::from(r.Denominator)
+        } else {
+            0.0
+        };
         map.insert(from_wide(&source.viewGdiDeviceName), (friendly, hz));
     }
     map
@@ -246,8 +302,13 @@ fn window_target(hwnd: HWND, monitors: &[Monitor], names: &mut AppNames) -> Opti
             return None;
         }
         let mut cloaked = 0u32;
-        if DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, size_of::<u32>() as u32)
-            .is_ok()
+        if DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            &mut cloaked as *mut _ as *mut _,
+            size_of::<u32>() as u32,
+        )
+        .is_ok()
             && cloaked != 0
         {
             return None;
@@ -285,12 +346,18 @@ fn window_target(hwnd: HWND, monitors: &[Monitor], names: &mut AppNames) -> Opti
             size_of::<RECT>() as u32,
         )
         .ok()?;
-        let (width, height) = ((bounds.right - bounds.left).max(0) as u32, (bounds.bottom - bounds.top).max(0) as u32);
+        let (width, height) = (
+            (bounds.right - bounds.left).max(0) as u32,
+            (bounds.bottom - bounds.top).max(0) as u32,
+        );
         if width < 2 || height < 2 {
             return None;
         }
         let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-        let refresh_hz = monitors.iter().find(|m| m.handle == monitor).map_or(60, |m| m.target.refresh_hz);
+        let refresh_hz = monitors
+            .iter()
+            .find(|m| m.handle == monitor)
+            .map_or(60, |m| m.target.refresh_hz);
         let (app_pid, app_name) = names.for_window(hwnd, pid);
         names.last_pid = app_pid;
         Some(CaptureTarget {
@@ -322,8 +389,16 @@ impl AppNames {
             .as_deref()
             .and_then(|p| p.rsplit(['\\', '/']).next())
             .is_some_and(|f| f.eq_ignore_ascii_case("ApplicationFrameHost.exe"));
-        let pid = if is_frame_host { uwp_child_pid(hwnd, pid).unwrap_or(pid) } else { pid };
-        let name = self.by_pid.entry(pid).or_insert_with(|| app_name(pid)).clone();
+        let pid = if is_frame_host {
+            uwp_child_pid(hwnd, pid).unwrap_or(pid)
+        } else {
+            pid
+        };
+        let name = self
+            .by_pid
+            .entry(pid)
+            .or_insert_with(|| app_name(pid))
+            .clone();
         (pid, name)
     }
 }
@@ -345,9 +420,18 @@ fn uwp_child_pid(hwnd: HWND, host_pid: u32) -> Option<u32> {
         }
         true.into()
     }
-    let mut search = Search { host: host_pid, found: None };
+    let mut search = Search {
+        host: host_pid,
+        found: None,
+    };
     // SAFETY: the callback only runs during this call, while `search` is borrowed.
-    let _ = unsafe { EnumChildWindows(Some(hwnd), Some(visit), LPARAM(&mut search as *mut _ as isize)) };
+    let _ = unsafe {
+        EnumChildWindows(
+            Some(hwnd),
+            Some(visit),
+            LPARAM(&mut search as *mut _ as isize),
+        )
+    };
     search.found
 }
 
@@ -357,7 +441,12 @@ fn exe_path(pid: u32) -> Option<String> {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buf = [0u16; 1024];
         let mut len = buf.len() as u32;
-        let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len);
+        let ok = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        );
         let _ = CloseHandle(process);
         ok.ok()?;
         Some(String::from_utf16_lossy(&buf[..len as usize]))
@@ -371,7 +460,12 @@ fn app_name(pid: u32) -> Option<String> {
         return Some(desc.trim().to_owned());
     }
     let file = path.rsplit(['\\', '/']).next().unwrap_or(&path);
-    Some(file.strip_suffix(".exe").or_else(|| file.strip_suffix(".EXE")).unwrap_or(file).to_owned())
+    Some(
+        file.strip_suffix(".exe")
+            .or_else(|| file.strip_suffix(".EXE"))
+            .unwrap_or(file)
+            .to_owned(),
+    )
 }
 
 fn file_description(path: &str) -> Option<String> {
@@ -390,14 +484,26 @@ fn file_description(path: &str) -> Option<String> {
         let mut len = 0u32;
         let translation = windows::core::w!("\\VarFileInfo\\Translation");
         let (lang, codepage) =
-            if VerQueryValueW(block.as_ptr().cast(), translation, &mut ptr, &mut len).as_bool() && len >= 4 {
+            if VerQueryValueW(block.as_ptr().cast(), translation, &mut ptr, &mut len).as_bool()
+                && len >= 4
+            {
                 let pair = ptr as *const u16;
                 (*pair, *pair.add(1))
             } else {
                 (0x0409, 0x04b0) // US English, Unicode
             };
-        let key = windows::core::HSTRING::from(format!("\\StringFileInfo\\{lang:04x}{codepage:04x}\\FileDescription"));
-        if !VerQueryValueW(block.as_ptr().cast(), PCWSTR(key.as_ptr()), &mut ptr, &mut len).as_bool() || len == 0 {
+        let key = windows::core::HSTRING::from(format!(
+            "\\StringFileInfo\\{lang:04x}{codepage:04x}\\FileDescription"
+        ));
+        if !VerQueryValueW(
+            block.as_ptr().cast(),
+            PCWSTR(key.as_ptr()),
+            &mut ptr,
+            &mut len,
+        )
+        .as_bool()
+            || len == 0
+        {
             return None;
         }
         let chars = std::slice::from_raw_parts(ptr as *const u16, len as usize);

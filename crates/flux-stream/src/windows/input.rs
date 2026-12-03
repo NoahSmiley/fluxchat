@@ -24,7 +24,13 @@ pub(crate) struct InputStage {
 
 impl InputStage {
     pub(crate) fn new(gpu: &Arc<Gpu>, size: (u32, u32), fps: u32) -> Self {
-        Self { gpu: gpu.clone(), size, fps, pool: None, converter: None }
+        Self {
+            gpu: gpu.clone(),
+            size,
+            fps,
+            pool: None,
+            converter: None,
+        }
     }
 
     /// The frame as NV12 at the session's size: the frame's own surface when it already is
@@ -34,7 +40,12 @@ impl InputStage {
             return Ok(surface.clone());
         }
         if self.pool.is_none() {
-            self.pool = Some(TexturePool::new(&self.gpu, self.size, SurfaceFormat::Nv12, POOL_SIZE)?);
+            self.pool = Some(TexturePool::new(
+                &self.gpu,
+                self.size,
+                SurfaceFormat::Nv12,
+                POOL_SIZE,
+            )?);
         }
         let out = self
             .pool
@@ -43,12 +54,28 @@ impl InputStage {
             .take()?
             .ok_or_else(|| StreamError::Platform("encoder input pool exhausted".into()))?;
         let (in_size, in_format) = (surface.size(), surface.format());
-        if self.converter.as_ref().is_none_or(|(_, s, f)| *s != in_size || *f != in_format) {
-            let c = Converter::new(&self.gpu, in_size, in_format, self.size, SurfaceFormat::Nv12, self.fps)?;
+        if self
+            .converter
+            .as_ref()
+            .is_none_or(|(_, s, f)| *s != in_size || *f != in_format)
+        {
+            let c = Converter::new(
+                &self.gpu,
+                in_size,
+                in_format,
+                self.size,
+                SurfaceFormat::Nv12,
+                self.fps,
+            )?;
             self.converter = Some((c, in_size, in_format));
         }
         let (converter, _, _) = self.converter.as_mut().expect("set above");
-        let whole = RECT { left: 0, top: 0, right: in_size.0 as i32, bottom: in_size.1 as i32 };
+        let whole = RECT {
+            left: 0,
+            top: 0,
+            right: in_size.0 as i32,
+            bottom: in_size.1 as i32,
+        };
         converter.run(surface.texture(), whole, Rotation::Identity, out.texture())?;
         // SAFETY: Flush on the multithread-protected immediate context.
         unsafe { self.gpu.context.Flush() };
@@ -68,7 +95,11 @@ impl SinkRelay {
     pub(crate) fn sink(&self) -> EncodedSink {
         let inner = self.0.clone();
         Box::new(move |frame: EncodedFrame| {
-            if let Some(sink) = inner.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+            if let Some(sink) = inner
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_mut()
+            {
                 sink(frame);
             }
         })

@@ -8,8 +8,8 @@ use std::time::Duration;
 use windows::core::{IInspectable, Interface, Ref};
 use windows::Foundation::{TimeSpan, TypedEventHandler};
 use windows::Graphics::Capture::{
-    Direct3D11CaptureFramePool, GraphicsCaptureAccess, GraphicsCaptureAccessKind, GraphicsCaptureItem,
-    GraphicsCaptureSession,
+    Direct3D11CaptureFramePool, GraphicsCaptureAccess, GraphicsCaptureAccessKind,
+    GraphicsCaptureItem, GraphicsCaptureSession,
 };
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
@@ -18,7 +18,9 @@ use windows::Security::Authorization::AppCapabilityAccess::AppCapabilityAccessSt
 use windows::Win32::Foundation::{E_ACCESSDENIED, RECT};
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
-use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess};
+use windows::Win32::System::WinRT::Direct3D11::{
+    CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
+};
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 
 use super::capture::{Next, Source, SourceFrame};
@@ -97,55 +99,84 @@ impl WgcSource {
 
         let wake = signal.clone();
         let frame_token = pool
-            .FrameArrived(&TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(
-                move |_: Ref<Direct3D11CaptureFramePool>, _: Ref<IInspectable>| {
-                    wake.raise(WAKE_FRAME);
-                    Ok(())
-                },
-            ))
+            .FrameArrived(
+                &TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(
+                    move |_: Ref<Direct3D11CaptureFramePool>, _: Ref<IInspectable>| {
+                        wake.raise(WAKE_FRAME);
+                        Ok(())
+                    },
+                ),
+            )
             .ctx("FrameArrived")?;
         let wake = signal.clone();
         let closed_token = item
-            .Closed(&TypedEventHandler::<GraphicsCaptureItem, IInspectable>::new(
-                move |_: Ref<GraphicsCaptureItem>, _: Ref<IInspectable>| {
-                    wake.raise(WAKE_CLOSED);
-                    Ok(())
-                },
-            ))
+            .Closed(
+                &TypedEventHandler::<GraphicsCaptureItem, IInspectable>::new(
+                    move |_: Ref<GraphicsCaptureItem>, _: Ref<IInspectable>| {
+                        wake.raise(WAKE_CLOSED);
+                        Ok(())
+                    },
+                ),
+            )
             .ctx("GraphicsCaptureItem::Closed")?;
 
-        let session = pool.CreateCaptureSession(&item).ctx("CreateCaptureSession")?;
+        let session = pool
+            .CreateCaptureSession(&item)
+            .ctx("CreateCaptureSession")?;
         if session.SetIsCursorCaptureEnabled(cursor).is_err() && !cursor {
             notes.push("capture: the cursor can't be hidden before Windows 10 2004".into());
         }
         // No yellow border. Unpackaged apps are granted this without a prompt; the call is absent
         // before Windows 11, where the border can't be turned off.
-        let borderless = GraphicsCaptureAccess::RequestAccessAsync(GraphicsCaptureAccessKind::Borderless)
-            .and_then(|op| op.join())
-            .is_ok_and(|status| status == AppCapabilityAccessStatus::Allowed);
+        let borderless =
+            GraphicsCaptureAccess::RequestAccessAsync(GraphicsCaptureAccessKind::Borderless)
+                .and_then(|op| op.join())
+                .is_ok_and(|status| status == AppCapabilityAccessStatus::Allowed);
         if session.SetIsBorderRequired(false).is_err() || !borderless {
-            notes.push("capture: Windows draws a border around the captured area (Windows 10)".into());
+            notes.push(
+                "capture: Windows draws a border around the captured area (Windows 10)".into(),
+            );
         }
         if let Some(interval) = min_interval {
-            let _ = session.SetMinUpdateInterval(TimeSpan { Duration: (interval.as_nanos() / 100) as i64 });
+            let _ = session.SetMinUpdateInterval(TimeSpan {
+                Duration: (interval.as_nanos() / 100) as i64,
+            });
         }
         if matches!(target, Resolved::Window { .. }) {
             // Menus and dialogs the window opens (Windows 11 24H2+).
             let _ = session.SetIncludeSecondaryWindows(true);
         }
-        session.StartCapture().ctx("GraphicsCaptureSession::StartCapture")?;
+        session
+            .StartCapture()
+            .ctx("GraphicsCaptureSession::StartCapture")?;
         notes.push("capture: Windows.Graphics.Capture".into());
 
-        Ok(Self { device, item, pool, session, pool_size: size, signal, frame_token, closed_token })
+        Ok(Self {
+            device,
+            item,
+            pool,
+            session,
+            pool_size: size,
+            signal,
+            frame_token,
+            closed_token,
+        })
     }
 
     pub(crate) fn native_size(&self) -> (u32, u32) {
-        (self.pool_size.Width.max(2) as u32, self.pool_size.Height.max(2) as u32)
+        (
+            self.pool_size.Width.max(2) as u32,
+            self.pool_size.Height.max(2) as u32,
+        )
     }
 }
 
 impl Source for WgcSource {
-    fn next(&mut self, timeout: Duration, deliver: &mut dyn FnMut(SourceFrame<'_>)) -> Result<Next> {
+    fn next(
+        &mut self,
+        timeout: Duration,
+        deliver: &mut dyn FnMut(SourceFrame<'_>),
+    ) -> Result<Next> {
         let deadline = std::time::Instant::now() + timeout;
         loop {
             if let Ok(frame) = self.pool.TryGetNextFrame() {
@@ -155,10 +186,12 @@ impl Source for WgcSource {
                         return Ok(false); // minimised window
                     }
                     let surface = frame.Surface().ctx("Direct3D11CaptureFrame::Surface")?;
-                    let access: IDirect3DDxgiInterfaceAccess = surface.cast().ctx("IDirect3DDxgiInterfaceAccess")?;
+                    let access: IDirect3DDxgiInterfaceAccess =
+                        surface.cast().ctx("IDirect3DDxgiInterfaceAccess")?;
                     // SAFETY: asks the WinRT surface for the D3D11 texture behind it (adds a
                     // reference); the frame stays open until after `deliver` returns.
-                    let texture: ID3D11Texture2D = unsafe { access.GetInterface() }.ctx("GetInterface")?;
+                    let texture: ID3D11Texture2D =
+                        unsafe { access.GetInterface() }.ctx("GetInterface")?;
                     let desc = texture_desc(&texture);
                     let content = RECT {
                         left: 0,
@@ -180,7 +213,12 @@ impl Source for WgcSource {
                 if size != self.pool_size && size.Width > 0 && size.Height > 0 {
                     // The window was resized: later frames come in buffers of the new size.
                     self.pool
-                        .Recreate(&self.device, DirectXPixelFormat::B8G8R8A8UIntNormalized, BUFFERS, size)
+                        .Recreate(
+                            &self.device,
+                            DirectXPixelFormat::B8G8R8A8UIntNormalized,
+                            BUFFERS,
+                            size,
+                        )
                         .ctx("Direct3D11CaptureFramePool::Recreate")?;
                     self.pool_size = size;
                 }

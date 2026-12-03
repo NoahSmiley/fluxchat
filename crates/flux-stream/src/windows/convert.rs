@@ -12,15 +12,16 @@ use windows::Win32::Graphics::Direct3D11::{
     ID3D11Texture2D, ID3D11VideoContext1, ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator,
     ID3D11VideoProcessorInputView, ID3D11VideoProcessorOutputView, D3D11_BIND_RENDER_TARGET,
     D3D11_BIND_SHADER_RESOURCE, D3D11_RESOURCE_MISC_FLAG, D3D11_TEX2D_VPIV, D3D11_TEX2D_VPOV,
-    D3D11_VIDEO_COLOR, D3D11_VIDEO_COLOR_0, D3D11_VIDEO_COLOR_RGBA, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
-    D3D11_VIDEO_PROCESSOR_COLOR_SPACE, D3D11_VIDEO_PROCESSOR_CONTENT_DESC,
-    D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT, D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT,
-    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0,
-    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0,
-    D3D11_VIDEO_PROCESSOR_ROTATION, D3D11_VIDEO_PROCESSOR_ROTATION_180,
-    D3D11_VIDEO_PROCESSOR_ROTATION_270, D3D11_VIDEO_PROCESSOR_ROTATION_90,
-    D3D11_VIDEO_PROCESSOR_ROTATION_IDENTITY, D3D11_VIDEO_PROCESSOR_STREAM,
-    D3D11_VIDEO_USAGE_OPTIMAL_SPEED, D3D11_VPIV_DIMENSION_TEXTURE2D, D3D11_VPOV_DIMENSION_TEXTURE2D,
+    D3D11_VIDEO_COLOR, D3D11_VIDEO_COLOR_0, D3D11_VIDEO_COLOR_RGBA,
+    D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE, D3D11_VIDEO_PROCESSOR_COLOR_SPACE,
+    D3D11_VIDEO_PROCESSOR_CONTENT_DESC, D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT,
+    D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT, D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC,
+    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC,
+    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_ROTATION,
+    D3D11_VIDEO_PROCESSOR_ROTATION_180, D3D11_VIDEO_PROCESSOR_ROTATION_270,
+    D3D11_VIDEO_PROCESSOR_ROTATION_90, D3D11_VIDEO_PROCESSOR_ROTATION_IDENTITY,
+    D3D11_VIDEO_PROCESSOR_STREAM, D3D11_VIDEO_USAGE_OPTIMAL_SPEED, D3D11_VPIV_DIMENSION_TEXTURE2D,
+    D3D11_VPOV_DIMENSION_TEXTURE2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709,
@@ -83,7 +84,10 @@ impl Converter {
         out_format: SurfaceFormat,
         fps: u32,
     ) -> Result<Self> {
-        let rate = DXGI_RATIONAL { Numerator: fps.max(1), Denominator: 1 };
+        let rate = DXGI_RATIONAL {
+            Numerator: fps.max(1),
+            Denominator: 1,
+        };
         let desc = D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
             InputFrameFormat: D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
             InputFrameRate: rate,
@@ -100,10 +104,14 @@ impl Converter {
                 .video_device
                 .CreateVideoProcessorEnumerator(&desc)
                 .ctx("CreateVideoProcessorEnumerator")?;
-            let input_ok = enumerator.CheckVideoProcessorFormat(in_format.dxgi()).unwrap_or(0)
+            let input_ok = enumerator
+                .CheckVideoProcessorFormat(in_format.dxgi())
+                .unwrap_or(0)
                 & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT.0 as u32
                 != 0;
-            let output_ok = enumerator.CheckVideoProcessorFormat(out_format.dxgi()).unwrap_or(0)
+            let output_ok = enumerator
+                .CheckVideoProcessorFormat(out_format.dxgi())
+                .unwrap_or(0)
                 & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT.0 as u32
                 != 0;
             if !input_ok || !output_ok {
@@ -111,18 +119,32 @@ impl Converter {
                     "the GPU's video processor can't convert {in_format:?} to {out_format:?}"
                 )));
             }
-            let processor = gpu.video_device.CreateVideoProcessor(&enumerator, 0).ctx("CreateVideoProcessor")?;
+            let processor = gpu
+                .video_device
+                .CreateVideoProcessor(&enumerator, 0)
+                .ctx("CreateVideoProcessor")?;
             (enumerator, processor)
         };
 
         let vctx = &gpu.video_context;
         // SAFETY: state setters on the processor we just created; arguments are valid locals.
         unsafe {
-            vctx.VideoProcessorSetStreamFrameFormat(&processor, 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
+            vctx.VideoProcessorSetStreamFrameFormat(
+                &processor,
+                0,
+                D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
+            );
             // No driver "enhancements" (denoise, edge enhancement): pixels as captured.
             vctx.VideoProcessorSetStreamAutoProcessingMode(&processor, 0, false);
             let black = D3D11_VIDEO_COLOR {
-                Anonymous: D3D11_VIDEO_COLOR_0 { RGBA: D3D11_VIDEO_COLOR_RGBA { R: 0.0, G: 0.0, B: 0.0, A: 1.0 } },
+                Anonymous: D3D11_VIDEO_COLOR_0 {
+                    RGBA: D3D11_VIDEO_COLOR_RGBA {
+                        R: 0.0,
+                        G: 0.0,
+                        B: 0.0,
+                        A: 1.0,
+                    },
+                },
             };
             vctx.VideoProcessorSetOutputBackgroundColor(&processor, false, &black);
             let space = |f: SurfaceFormat| {
@@ -139,7 +161,11 @@ impl Converter {
                 // Pre-Windows 10 runtime: the legacy bitfield. Bits: Usage(0) RGB_Range(1, 0 =
                 // full) YCbCr_Matrix(2, 1 = BT.709) YCbCr_xvYCC(3) Nominal_Range(4-5, 1 = 16-235).
                 let legacy = |f: SurfaceFormat| D3D11_VIDEO_PROCESSOR_COLOR_SPACE {
-                    _bitfield: if f == SurfaceFormat::Nv12 { 0b01_0100 } else { 0b00_0100 },
+                    _bitfield: if f == SurfaceFormat::Nv12 {
+                        0b01_0100
+                    } else {
+                        0b00_0100
+                    },
                 };
                 let input = legacy(in_format);
                 let output = legacy(out_format);
@@ -175,11 +201,28 @@ impl Converter {
     ) -> Result<()> {
         let input = self.input_view(src)?;
         let output = self.output_view(dst)?;
-        let (cw, ch) = ((content.right - content.left).max(1) as u32, (content.bottom - content.top).max(1) as u32);
-        let upright = if rotation.swaps_axes() { (ch, cw) } else { (cw, ch) };
+        let (cw, ch) = (
+            (content.right - content.left).max(1) as u32,
+            (content.bottom - content.top).max(1) as u32,
+        );
+        let upright = if rotation.swaps_axes() {
+            (ch, cw)
+        } else {
+            (cw, ch)
+        };
         let (l, t, r, b) = fit(upright, self.output_size);
-        let dest = RECT { left: l as i32, top: t as i32, right: r as i32, bottom: b as i32 };
-        let full = RECT { left: 0, top: 0, right: self.output_size.0 as i32, bottom: self.output_size.1 as i32 };
+        let dest = RECT {
+            left: l as i32,
+            top: t as i32,
+            right: r as i32,
+            bottom: b as i32,
+        };
+        let full = RECT {
+            left: 0,
+            top: 0,
+            right: self.output_size.0 as i32,
+            bottom: self.output_size.1 as i32,
+        };
 
         let vctx = &self.gpu.video_context;
         let _lock = self.gpu.lock();
@@ -200,7 +243,8 @@ impl Converter {
                 pInputSurface: ManuallyDrop::new(Some(input)),
                 ..Default::default()
             };
-            let result = vctx.VideoProcessorBlt(&self.processor, &output, 0, std::slice::from_ref(&stream));
+            let result =
+                vctx.VideoProcessorBlt(&self.processor, &output, 0, std::slice::from_ref(&stream));
             drop(ManuallyDrop::into_inner(stream.pInputSurface));
             result.ctx("VideoProcessorBlt")
         }
@@ -214,13 +258,21 @@ impl Converter {
             FourCC: 0,
             ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D,
             Anonymous: D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0 {
-                Texture2D: D3D11_TEX2D_VPIV { MipSlice: 0, ArraySlice: 0 },
+                Texture2D: D3D11_TEX2D_VPIV {
+                    MipSlice: 0,
+                    ArraySlice: 0,
+                },
             },
         };
         let mut view = None;
         // SAFETY: valid texture, enumerator, descriptor and out-pointer.
         let made = unsafe {
-            self.gpu.video_device.CreateVideoProcessorInputView(src, &self.enumerator, &desc, Some(&mut view))
+            self.gpu.video_device.CreateVideoProcessorInputView(
+                src,
+                &self.enumerator,
+                &desc,
+                Some(&mut view),
+            )
         };
         match (made, view) {
             (Ok(()), Some(view)) => {
@@ -254,7 +306,10 @@ impl Converter {
                 FourCC: 0,
                 ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D,
                 Anonymous: D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0 {
-                    Texture2D: D3D11_TEX2D_VPIV { MipSlice: 0, ArraySlice: 0 },
+                    Texture2D: D3D11_TEX2D_VPIV {
+                        MipSlice: 0,
+                        ArraySlice: 0,
+                    },
                 },
             };
             let mut view = None;
@@ -268,7 +323,8 @@ impl Converter {
                 )
             }
             .ctx("CreateVideoProcessorInputView")?;
-            let view = view.ok_or_else(|| StreamError::Platform("no video processor input view".into()))?;
+            let view =
+                view.ok_or_else(|| StreamError::Platform("no video processor input view".into()))?;
             self.staging = Some((texture, view));
         }
         let (texture, view) = self.staging.as_ref().expect("staging set above");
@@ -278,20 +334,32 @@ impl Converter {
     }
 
     fn output_view(&mut self, dst: &ID3D11Texture2D) -> Result<ID3D11VideoProcessorOutputView> {
-        if let Some((_, view)) = self.outputs.iter().find(|(t, _)| t.as_raw() == dst.as_raw()) {
+        if let Some((_, view)) = self
+            .outputs
+            .iter()
+            .find(|(t, _)| t.as_raw() == dst.as_raw())
+        {
             return Ok(view.clone());
         }
         let desc = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
             ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
-            Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 { Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 } },
+            Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 {
+                Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 },
+            },
         };
         let mut view = None;
         // SAFETY: valid texture (render-target bound), enumerator, descriptor and out-pointer.
         unsafe {
-            self.gpu.video_device.CreateVideoProcessorOutputView(dst, &self.enumerator, &desc, Some(&mut view))
+            self.gpu.video_device.CreateVideoProcessorOutputView(
+                dst,
+                &self.enumerator,
+                &desc,
+                Some(&mut view),
+            )
         }
         .ctx("CreateVideoProcessorOutputView")?;
-        let view = view.ok_or_else(|| StreamError::Platform("no video processor output view".into()))?;
+        let view =
+            view.ok_or_else(|| StreamError::Platform("no video processor output view".into()))?;
         if self.outputs.len() >= VIEW_CACHE {
             self.outputs.remove(0);
         }

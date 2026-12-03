@@ -13,14 +13,16 @@ use std::time::Duration;
 use windows::core::{implement, Interface, Ref, HRESULT};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Media::Audio::{
-    ActivateAudioInterfaceAsync, IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
-    IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator,
-    MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
-    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
-    AUDIOCLIENT_ACTIVATION_PARAMS, AUDIOCLIENT_ACTIVATION_PARAMS_0, AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
+    eConsole, eRender, ActivateAudioInterfaceAsync, IActivateAudioInterfaceAsyncOperation,
+    IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
+    IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator, MMDeviceEnumerator,
+    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK,
+    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, AUDIOCLIENT_ACTIVATION_PARAMS,
+    AUDIOCLIENT_ACTIVATION_PARAMS_0, AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
     AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS, PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
-    PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, WAVEFORMATEX,
-    WAVEFORMATEXTENSIBLE, WAVEFORMATEXTENSIBLE_0, eConsole, eRender,
+    PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+    WAVEFORMATEX, WAVEFORMATEXTENSIBLE, WAVEFORMATEXTENSIBLE_0,
 };
 use windows::Win32::Media::KernelStreaming::{
     KSDATAFORMAT_SUBTYPE_PCM, SPEAKER_FRONT_LEFT, SPEAKER_FRONT_RIGHT, WAVE_FORMAT_EXTENSIBLE,
@@ -63,7 +65,11 @@ impl Drop for AudioCapture {
 
 /// Starts the audio thread. `window_pid`: capture only that process tree (a window share);
 /// `None`: everything except Flux (a display share).
-pub(crate) fn start(window_pid: Option<u32>, sink: AudioSink, stats: Arc<Mutex<CaptureStats>>) -> Result<AudioCapture> {
+pub(crate) fn start(
+    window_pid: Option<u32>,
+    sink: AudioSink,
+    stats: Arc<Mutex<CaptureStats>>,
+) -> Result<AudioCapture> {
     let stop = Arc::new(AtomicBool::new(false));
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<()>>();
     let thread_stop = stop.clone();
@@ -85,12 +91,17 @@ pub(crate) fn start(window_pid: Option<u32>, sink: AudioSink, stats: Arc<Mutex<C
         })
         .map_err(|e| StreamError::Platform(format!("audio thread: {e}")))?;
     match ready_rx.recv() {
-        Ok(Ok(())) => Ok(AudioCapture { stop, thread: Some(thread) }),
+        Ok(Ok(())) => Ok(AudioCapture {
+            stop,
+            thread: Some(thread),
+        }),
         Ok(Err(e)) => {
             let _ = thread.join();
             Err(e)
         }
-        Err(_) => Err(StreamError::Platform("audio thread exited during setup".into())),
+        Err(_) => Err(StreamError::Platform(
+            "audio thread exited during setup".into(),
+        )),
     }
 }
 
@@ -130,7 +141,10 @@ impl Stream {
         attempts.push((own, false));
         let mut errors = Vec::new();
         for (pid, include) in attempts {
-            match Self::with_client(|| activate_process_loopback(pid, include), Duration::from_millis(100)) {
+            match Self::with_client(
+                || activate_process_loopback(pid, include),
+                Duration::from_millis(100),
+            ) {
                 Ok(mut s) => {
                     s.note = if include {
                         "audio: the shared window's app only (process loopback)".into()
@@ -164,10 +178,20 @@ impl Stream {
             let client = make()?;
             let wave = wave_format(format);
             // SAFETY: the format struct outlives the call; the client is fresh.
-            match unsafe { client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, BUFFER_HNS, 0, &wave.Format, None) } {
+            match unsafe {
+                client.Initialize(
+                    AUDCLNT_SHAREMODE_SHARED,
+                    flags,
+                    BUFFER_HNS,
+                    0,
+                    &wave.Format,
+                    None,
+                )
+            } {
                 Ok(()) => {
                     // SAFETY: an auto-reset event owned by the stream and closed in Drop.
-                    let event = unsafe { CreateEventW(None, false, false, None) }.ctx("CreateEventW")?;
+                    let event =
+                        unsafe { CreateEventW(None, false, false, None) }.ctx("CreateEventW")?;
                     // SAFETY: plain calls on the initialised client; on failure the event is
                     // closed before returning.
                     let capture = unsafe {
@@ -179,7 +203,14 @@ impl Stream {
                             })
                     }
                     .ctx("IAudioCaptureClient")?;
-                    return Ok(Self { client, capture, event, format, poll, note: String::new() });
+                    return Ok(Self {
+                        client,
+                        capture,
+                        event,
+                        format,
+                        poll,
+                        note: String::new(),
+                    });
                 }
                 Err(e) => last = Some(e),
             }
@@ -190,7 +221,13 @@ impl Stream {
         )))
     }
 
-    fn run(self, mut sink: AudioSink, stop: &AtomicBool, stats: &Mutex<CaptureStats>, window_pid: Option<u32>) {
+    fn run(
+        self,
+        mut sink: AudioSink,
+        stop: &AtomicBool,
+        stats: &Mutex<CaptureStats>,
+        window_pid: Option<u32>,
+    ) {
         let mut stream = self;
         // SAFETY: starts the initialised client.
         if let Err(e) = unsafe { stream.client.Start() } {
@@ -221,7 +258,11 @@ impl Stream {
         }
     }
 
-    fn drain(&self, sink: &mut AudioSink, stats: &Mutex<CaptureStats>) -> windows::core::Result<()> {
+    fn drain(
+        &self,
+        sink: &mut AudioSink,
+        stats: &Mutex<CaptureStats>,
+    ) -> windows::core::Result<()> {
         loop {
             // SAFETY: plain query on the started capture client.
             let packet = unsafe { self.capture.GetNextPacketSize()? };
@@ -233,7 +274,10 @@ impl Stream {
             let mut flags = 0u32;
             let mut qpc = 0u64;
             // SAFETY: valid out-pointers; the buffer is read before ReleaseBuffer.
-            unsafe { self.capture.GetBuffer(&mut data, &mut frames, &mut flags, None, Some(&mut qpc))? };
+            unsafe {
+                self.capture
+                    .GetBuffer(&mut data, &mut frames, &mut flags, None, Some(&mut qpc))?
+            };
             let n = frames as usize * CHANNELS as usize;
             let samples = if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
                 vec![0.0f32; n]
@@ -241,11 +285,15 @@ impl Stream {
                 match self.format {
                     // SAFETY: WASAPI hands `frames` frames of the negotiated format at `data`,
                     // suitably aligned, valid until ReleaseBuffer.
-                    SampleFormat::F32 => unsafe { std::slice::from_raw_parts(data as *const f32, n) }.to_vec(),
-                    SampleFormat::I16 => unsafe { std::slice::from_raw_parts(data as *const i16, n) }
-                        .iter()
-                        .map(|&s| f32::from(s) / 32_768.0)
-                        .collect(),
+                    SampleFormat::F32 => {
+                        unsafe { std::slice::from_raw_parts(data as *const f32, n) }.to_vec()
+                    }
+                    SampleFormat::I16 => {
+                        unsafe { std::slice::from_raw_parts(data as *const i16, n) }
+                            .iter()
+                            .map(|&s| f32::from(s) / 32_768.0)
+                            .collect()
+                    }
                 }
             };
             // SAFETY: releases exactly what GetBuffer returned.
@@ -255,8 +303,14 @@ impl Stream {
             } else {
                 now_us() - i64::from(frames) * 1_000_000 / i64::from(RATE)
             };
-            stats.lock().unwrap_or_else(PoisonError::into_inner).audio_chunks += 1;
-            sink(AudioChunk { timestamp_us, samples });
+            stats
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .audio_chunks += 1;
+            sink(AudioChunk {
+                timestamp_us,
+                samples,
+            });
         }
     }
 }
@@ -285,9 +339,15 @@ fn wave_format(format: SampleFormat) -> WAVEFORMATEXTENSIBLE {
             wBitsPerSample: bits,
             cbSize: (size_of::<WAVEFORMATEXTENSIBLE>() - size_of::<WAVEFORMATEX>()) as u16,
         },
-        Samples: WAVEFORMATEXTENSIBLE_0 { wValidBitsPerSample: bits },
+        Samples: WAVEFORMATEXTENSIBLE_0 {
+            wValidBitsPerSample: bits,
+        },
         dwChannelMask: SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT,
-        SubFormat: if format == SampleFormat::F32 { KSDATAFORMAT_SUBTYPE_IEEE_FLOAT } else { KSDATAFORMAT_SUBTYPE_PCM },
+        SubFormat: if format == SampleFormat::F32 {
+            KSDATAFORMAT_SUBTYPE_IEEE_FLOAT
+        } else {
+            KSDATAFORMAT_SUBTYPE_PCM
+        },
     }
 }
 
@@ -297,7 +357,10 @@ fn wave_format(format: SampleFormat) -> WAVEFORMATEXTENSIBLE {
 struct Activated(Arc<(Mutex<bool>, Condvar)>);
 
 impl IActivateAudioInterfaceCompletionHandler_Impl for Activated_Impl {
-    fn ActivateCompleted(&self, _op: Ref<IActivateAudioInterfaceAsyncOperation>) -> windows::core::Result<()> {
+    fn ActivateCompleted(
+        &self,
+        _op: Ref<IActivateAudioInterfaceAsyncOperation>,
+    ) -> windows::core::Result<()> {
         let (done, cv) = &*self.0;
         *done.lock().unwrap_or_else(PoisonError::into_inner) = true;
         cv.notify_all();
@@ -335,7 +398,12 @@ fn activate_process_loopback(pid: u32, include: bool) -> Result<IAudioClient> {
     let handler: IActivateAudioInterfaceCompletionHandler = Activated(state.clone()).into();
     // SAFETY: valid device path, IID, activation params and handler.
     let op = unsafe {
-        ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, &IAudioClient::IID, Some(&prop), &handler)
+        ActivateAudioInterfaceAsync(
+            VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+            &IAudioClient::IID,
+            Some(&prop),
+            &handler,
+        )
     }
     .ctx("ActivateAudioInterfaceAsync (process loopback)")?;
     {
@@ -345,7 +413,9 @@ fn activate_process_loopback(pid: u32, include: bool) -> Result<IAudioClient> {
             .wait_timeout_while(guard, Duration::from_secs(5), |d| !*d)
             .unwrap_or_else(PoisonError::into_inner);
         if timeout.timed_out() && !*guard {
-            return Err(StreamError::Platform("process loopback activation timed out".into()));
+            return Err(StreamError::Platform(
+                "process loopback activation timed out".into(),
+            ));
         }
     }
     let mut hr = HRESULT(0);
@@ -364,7 +434,11 @@ fn system_loopback() -> Result<IAudioClient> {
     unsafe {
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ctx("MMDeviceEnumerator")?;
-        let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ctx("default render device")?;
-        device.Activate::<IAudioClient>(CLSCTX_ALL, None).ctx("IMMDevice::Activate")
+        let device = enumerator
+            .GetDefaultAudioEndpoint(eRender, eConsole)
+            .ctx("default render device")?;
+        device
+            .Activate::<IAudioClient>(CLSCTX_ALL, None)
+            .ctx("IMMDevice::Activate")
     }
 }

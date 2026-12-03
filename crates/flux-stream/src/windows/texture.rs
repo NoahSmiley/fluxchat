@@ -91,7 +91,13 @@ impl Surface {
         let format = SurfaceFormat::from_dxgi(desc.Format).ok_or_else(|| {
             StreamError::Platform(format!("unsupported surface format {:?}", desc.Format))
         })?;
-        Ok(Self(Arc::new(Inner { texture, format, width: desc.Width, height: desc.Height, home: None })))
+        Ok(Self(Arc::new(Inner {
+            texture,
+            format,
+            width: desc.Width,
+            height: desc.Height,
+            home: None,
+        })))
     }
 }
 
@@ -131,7 +137,9 @@ impl TexturePool {
         // NVENC and some MFTs read NV12 through shader views; add the flag where it's legal.
         // SAFETY: plain capability query on the live device.
         let support = unsafe { gpu.device.CheckFormatSupport(format.dxgi()) }.unwrap_or(0);
-        if support & D3D11_FORMAT_SUPPORT_SHADER_SAMPLE.0 as u32 != 0 || format == SurfaceFormat::Bgra {
+        if support & D3D11_FORMAT_SUPPORT_SHADER_SAMPLE.0 as u32 != 0
+            || format == SurfaceFormat::Bgra
+        {
             bind |= D3D11_BIND_SHADER_RESOURCE.0 as u32;
         }
         let desc = D3D11_TEXTURE2D_DESC {
@@ -140,7 +148,10 @@ impl TexturePool {
             MipLevels: 1,
             ArraySize: 1,
             Format: format.dxgi(),
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Usage: D3D11_USAGE_DEFAULT,
             BindFlags: bind,
             CPUAccessFlags: 0,
@@ -163,7 +174,11 @@ impl TexturePool {
     /// A texture no clone of any surface is using, or `None` when all `max` are still held
     /// downstream (the caller counts that frame as dropped rather than overwrite one).
     pub(crate) fn take(self: &Arc<Self>) -> Result<Option<Surface>> {
-        let reused = self.free.lock().unwrap_or_else(PoisonError::into_inner).pop();
+        let reused = self
+            .free
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop();
         let texture = match reused {
             Some(t) => t,
             None if self.created.load(Ordering::Relaxed) < self.max => self.allocate()?,
@@ -181,14 +196,21 @@ impl TexturePool {
     fn allocate(&self) -> Result<ID3D11Texture2D> {
         let mut texture = None;
         // SAFETY: valid descriptor and out-pointer; no initial data.
-        unsafe { self.gpu.device.CreateTexture2D(&self.desc, None, Some(&mut texture)) }
-            .ctx("CreateTexture2D (frame pool)")?;
+        unsafe {
+            self.gpu
+                .device
+                .CreateTexture2D(&self.desc, None, Some(&mut texture))
+        }
+        .ctx("CreateTexture2D (frame pool)")?;
         self.created.fetch_add(1, Ordering::Relaxed);
         texture.ok_or_else(|| StreamError::Platform("CreateTexture2D returned nothing".into()))
     }
 
     fn give_back(&self, texture: ID3D11Texture2D) {
-        self.free.lock().unwrap_or_else(PoisonError::into_inner).push(texture);
+        self.free
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(texture);
     }
 }
 
@@ -206,7 +228,10 @@ pub(crate) fn create_texture(
         MipLevels: 1,
         ArraySize: 1,
         Format: format,
-        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
         Usage: D3D11_USAGE_DEFAULT,
         BindFlags: bind.0 as u32,
         CPUAccessFlags: 0,
@@ -214,7 +239,8 @@ pub(crate) fn create_texture(
     };
     let mut texture = None;
     // SAFETY: valid descriptor and out-pointer; no initial data.
-    unsafe { gpu.device.CreateTexture2D(&desc, None, Some(&mut texture)) }.ctx("CreateTexture2D")?;
+    unsafe { gpu.device.CreateTexture2D(&desc, None, Some(&mut texture)) }
+        .ctx("CreateTexture2D")?;
     texture.ok_or_else(|| StreamError::Platform("CreateTexture2D returned nothing".into()))
 }
 

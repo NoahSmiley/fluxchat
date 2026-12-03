@@ -24,8 +24,15 @@ pub(crate) fn output_size(native: (u32, u32), max: Option<(u32, u32)>) -> (u32, 
 pub(crate) fn fit(src: (u32, u32), dst: (u32, u32)) -> (u32, u32, u32, u32) {
     let (sw, sh) = (u64::from(src.0.max(1)), u64::from(src.1.max(1)));
     let (dw, dh) = (u64::from(dst.0), u64::from(dst.1));
-    let (w, h) = if sw * dh >= sh * dw { (dw, sh * dw / sw) } else { (sw * dh / sh, dh) };
-    let (w, h) = (even_size(w as u32).min(dst.0), even_size(h as u32).min(dst.1));
+    let (w, h) = if sw * dh >= sh * dw {
+        (dw, sh * dw / sw)
+    } else {
+        (sw * dh / sh, dh)
+    };
+    let (w, h) = (
+        even_size(w as u32).min(dst.0),
+        even_size(h as u32).min(dst.1),
+    );
     let left = ((dst.0 - w) / 2) & !1;
     let top = ((dst.1 - h) / 2) & !1;
     (left, top, left + w, top + h)

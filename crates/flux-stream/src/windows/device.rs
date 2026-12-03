@@ -93,7 +93,11 @@ impl Gpu {
             D3D_FEATURE_LEVEL_10_1,
             D3D_FEATURE_LEVEL_10_0,
         ];
-        let driver = if adapter.is_some() { D3D_DRIVER_TYPE_UNKNOWN } else { D3D_DRIVER_TYPE_HARDWARE };
+        let driver = if adapter.is_some() {
+            D3D_DRIVER_TYPE_UNKNOWN
+        } else {
+            D3D_DRIVER_TYPE_HARDWARE
+        };
         let mut device = None;
         let mut context = None;
         let mut level = D3D_FEATURE_LEVEL::default();
@@ -112,7 +116,8 @@ impl Gpu {
             )
         }
         .ctx("D3D11CreateDevice (hardware, video support)")?;
-        let device: ID3D11Device = device.ok_or_else(|| platform("D3D11CreateDevice returned no device"))?;
+        let device: ID3D11Device =
+            device.ok_or_else(|| platform("D3D11CreateDevice returned no device"))?;
         let context = context.ok_or_else(|| platform("D3D11CreateDevice returned no context"))?;
 
         let multithread: ID3D10Multithread = device.cast().ctx("ID3D10Multithread")?;
@@ -130,7 +135,11 @@ impl Gpu {
             let desc = adapter.GetDesc().ctx("IDXGIAdapter::GetDesc")?;
             (adapter, desc)
         };
-        let name_len = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
+        let name_len = desc
+            .Description
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(desc.Description.len());
         Ok(Self {
             device,
             context,
@@ -148,7 +157,9 @@ impl Gpu {
 /// `FLUX_STREAM_ADAPTER=<index>` picks a DXGI adapter by index (for testing on machines with
 /// more than one GPU); otherwise the system default (the one driving the primary display).
 fn chosen_adapter() -> Result<Option<IDXGIAdapter>> {
-    let Some(index) = std::env::var("FLUX_STREAM_ADAPTER").ok().and_then(|v| v.trim().parse::<u32>().ok())
+    let Some(index) = std::env::var("FLUX_STREAM_ADAPTER")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
     else {
         return Ok(None);
     };

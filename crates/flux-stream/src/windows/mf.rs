@@ -24,22 +24,25 @@ use windows::Win32::Foundation::{E_NOTIMPL, VARIANT_BOOL};
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Media::MediaFoundation::{
     eAVEncAV1VProfile_Main_420_8, eAVEncCommonRateControlMode_CBR, eAVEncH264VProfile_High,
-    eAVEncH265VProfile_Main_420_8, ICodecAPI, IMF2DBuffer, IMFActivate, IMFAsyncCallback, IMFAsyncCallback_Impl,
-    IMFAsyncResult, IMFAttributes, IMFDXGIDeviceManager, IMFMediaEventGenerator, IMFMediaType, IMFSample,
-    IMFShutdown, IMFTransform, MFCreateAttributes, MFCreateDXGIDeviceManager, MFCreateDXGISurfaceBuffer,
-    MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFShutdown, MFStartup, MFTEnum2, MFTEnumEx,
-    CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncMPVDefaultBPictureCount,
-    CODECAPI_AVEncMPVGOPSize, CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode, MEError,
-    METransformHaveOutput, METransformNeedInput, MFMediaType_Video, MFNominalRange_16_235,
-    MFSTARTUP_LITE, MFSampleExtension_CleanPoint, MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_ADAPTER_LUID,
-    MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_HARDWARE_VENDOR_ID_Attribute,
-    MFT_FRIENDLY_NAME_Attribute, MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
+    eAVEncH265VProfile_Main_420_8, CODECAPI_AVEncCommonMeanBitRate,
+    CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncMPVDefaultBPictureCount,
+    CODECAPI_AVEncMPVGOPSize, CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode,
+    ICodecAPI, IMF2DBuffer, IMFActivate, IMFAsyncCallback, IMFAsyncCallback_Impl, IMFAsyncResult,
+    IMFAttributes, IMFDXGIDeviceManager, IMFMediaEventGenerator, IMFMediaType, IMFSample,
+    IMFShutdown, IMFTransform, MEError, METransformHaveOutput, METransformNeedInput,
+    MFCreateAttributes, MFCreateDXGIDeviceManager, MFCreateDXGISurfaceBuffer, MFCreateMediaType,
+    MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video, MFNominalRange_16_235,
+    MFSampleExtension_CleanPoint, MFShutdown, MFStartup, MFTEnum2, MFTEnumEx,
+    MFT_ENUM_HARDWARE_VENDOR_ID_Attribute, MFT_FRIENDLY_NAME_Attribute, MFVideoFormat_AV1,
+    MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_NV12, MFVideoInterlace_Progressive,
+    MFVideoPrimaries_BT709, MFVideoTransFunc_709, MFVideoTransferMatrix_BT709, MFSTARTUP_LITE,
+    MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_ADAPTER_LUID, MFT_ENUM_FLAG_HARDWARE,
+    MFT_ENUM_FLAG_SORTANDFILTER, MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
     MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
-    MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFT_REGISTER_TYPE_INFO,
-    MFVideoFormat_AV1, MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_NV12, MFVideoInterlace_Progressive,
-    MFVideoPrimaries_BT709, MFVideoTransFunc_709, MFVideoTransferMatrix_BT709, MF_E_SHUTDOWN,
-    MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_LOW_LATENCY, MF_MT_AVG_BITRATE,
-    MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_MPEG2_PROFILE,
+    MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
+    MFT_REGISTER_TYPE_INFO, MF_E_SHUTDOWN, MF_E_TRANSFORM_NEED_MORE_INPUT,
+    MF_E_TRANSFORM_STREAM_CHANGE, MF_LOW_LATENCY, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE,
+    MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_MPEG2_PROFILE,
     MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_MT_TRANSFER_FUNCTION,
     MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES, MF_MT_YUV_MATRIX, MF_TRANSFORM_ASYNC,
     MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION,
@@ -54,7 +57,8 @@ use super::stats::StatsWindow;
 use super::texture::Surface;
 use super::thread::{Com, Mmcss};
 use crate::{
-    Codec, EncodedFrame, EncodedSink, Encoder, EncoderConfig, EncoderStats, Frame, Result, StreamError,
+    Codec, EncodedFrame, EncodedSink, Encoder, EncoderConfig, EncoderStats, Frame, Result,
+    StreamError,
 };
 
 /// Frames waiting for the encoder to ask for input. Beyond this the oldest is dropped (and
@@ -75,10 +79,21 @@ struct Shared {
 }
 
 enum Msg {
-    Frame { surface: Surface, timestamp_us: i64, keyframe: bool, submitted: Instant },
-    Event { kind: i32, status: HRESULT },
+    Frame {
+        surface: Surface,
+        timestamp_us: i64,
+        keyframe: bool,
+        submitted: Instant,
+    },
+    Event {
+        kind: i32,
+        status: HRESULT,
+    },
     PumpFailed(HRESULT),
-    Rate { bitrate: u64, fps: u32 },
+    Rate {
+        bitrate: u64,
+        fps: u32,
+    },
     Stop,
 }
 
@@ -87,7 +102,8 @@ impl MfEncoder {
         let (tx, rx) = mpsc::channel::<Msg>();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<String>>();
         let shared = Arc::new(Shared::default());
-        let (gpu, config, pump_tx, thread_shared) = (gpu.clone(), config.clone(), tx.clone(), shared.clone());
+        let (gpu, config, pump_tx, thread_shared) =
+            (gpu.clone(), config.clone(), tx.clone(), shared.clone());
         let thread = std::thread::Builder::new()
             .name("flux-encode-mf".into())
             .spawn(move || {
@@ -106,14 +122,21 @@ impl MfEncoder {
             })
             .map_err(|e| StreamError::Platform(format!("encoder thread: {e}")))?;
         match ready_rx.recv() {
-            Ok(Ok(name)) => Ok(Self { tx, thread: Some(thread), shared, name }),
+            Ok(Ok(name)) => Ok(Self {
+                tx,
+                thread: Some(thread),
+                shared,
+                name,
+            }),
             Ok(Err(e)) => {
                 let _ = thread.join();
                 Err(e)
             }
             Err(_) => {
                 let _ = thread.join();
-                Err(StreamError::Platform("encoder thread exited during setup".into()))
+                Err(StreamError::Platform(
+                    "encoder thread exited during setup".into(),
+                ))
             }
         }
     }
@@ -121,10 +144,20 @@ impl MfEncoder {
 
 impl Encoder for MfEncoder {
     fn encode(&mut self, frame: &Frame, force_keyframe: bool) -> Result<()> {
-        if let Some(e) = self.shared.failed.lock().unwrap_or_else(PoisonError::into_inner).clone() {
+        if let Some(e) = self
+            .shared
+            .failed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        {
             return Err(StreamError::Platform(e));
         }
-        self.shared.stats.lock().unwrap_or_else(PoisonError::into_inner).frame_in();
+        self.shared
+            .stats
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .frame_in();
         self.tx
             .send(Msg::Frame {
                 surface: frame.surface.clone(),
@@ -137,12 +170,19 @@ impl Encoder for MfEncoder {
 
     fn set_rate(&mut self, bitrate_bps: u64, fps: u32) -> Result<()> {
         self.tx
-            .send(Msg::Rate { bitrate: bitrate_bps, fps: fps.max(1) })
+            .send(Msg::Rate {
+                bitrate: bitrate_bps,
+                fps: fps.max(1),
+            })
             .map_err(|_| StreamError::Platform("encoder stopped".into()))
     }
 
     fn stats(&self) -> EncoderStats {
-        self.shared.stats.lock().unwrap_or_else(PoisonError::into_inner).snapshot(Instant::now())
+        self.shared
+            .stats
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .snapshot(Instant::now())
     }
 
     fn name(&self) -> String {
@@ -267,8 +307,14 @@ fn pack(hi: u32, lo: u32) -> u64 {
 
 /// Hardware encoder MFTs for `codec` on the shared device's GPU, best first.
 pub(crate) fn enumerate(gpu: &Gpu, codec: Codec) -> Vec<IMFActivate> {
-    let input = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: MFVideoFormat_NV12 };
-    let output = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: subtype(codec) };
+    let input = MFT_REGISTER_TYPE_INFO {
+        guidMajorType: MFMediaType_Video,
+        guidSubtype: MFVideoFormat_NV12,
+    };
+    let output = MFT_REGISTER_TYPE_INFO {
+        guidMajorType: MFMediaType_Video,
+        guidSubtype: subtype(codec),
+    };
     let flags = MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER;
     let mut list: *mut Option<IMFActivate> = std::ptr::null_mut();
     let mut count = 0u32;
@@ -287,12 +333,29 @@ pub(crate) fn enumerate(gpu: &Gpu, codec: Codec) -> Vec<IMFActivate> {
                 );
                 a.SetBlob(&MFT_ENUM_ADAPTER_LUID, bytes).is_ok()
             })
-            && MFTEnum2(MFT_CATEGORY_VIDEO_ENCODER, flags, Some(&input), Some(&output), attrs.as_ref(), &mut list, &mut count)
-                .is_ok();
+            && MFTEnum2(
+                MFT_CATEGORY_VIDEO_ENCODER,
+                flags,
+                Some(&input),
+                Some(&output),
+                attrs.as_ref(),
+                &mut list,
+                &mut count,
+            )
+            .is_ok();
         if !by_luid {
             list = std::ptr::null_mut();
             count = 0;
-            if MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER, flags, Some(&input), Some(&output), &mut list, &mut count).is_err() {
+            if MFTEnumEx(
+                MFT_CATEGORY_VIDEO_ENCODER,
+                flags,
+                Some(&input),
+                Some(&output),
+                &mut list,
+                &mut count,
+            )
+            .is_err()
+            {
                 return Vec::new();
             }
         }
@@ -315,7 +378,8 @@ fn vendor_matches(activate: &IMFActivate, vendor: u32) -> bool {
     let Some(id) = attr_string(activate, &MFT_ENUM_HARDWARE_VENDOR_ID_Attribute) else {
         return true; // unknown: let opening it decide
     };
-    id.to_ascii_uppercase().contains(&format!("VEN_{vendor:04X}"))
+    id.to_ascii_uppercase()
+        .contains(&format!("VEN_{vendor:04X}"))
 }
 
 fn attr_string(attrs: &IMFAttributes, key: &GUID) -> Option<String> {
@@ -373,11 +437,17 @@ impl Session {
     fn open(gpu: &Arc<Gpu>, config: &EncoderConfig, pump_tx: Sender<Msg>) -> Result<Self> {
         let candidates = enumerate(gpu, config.codec);
         if candidates.is_empty() {
-            return Err(StreamError::NoHardwareEncoder(config.codec, config.width, config.height, config.fps));
+            return Err(StreamError::NoHardwareEncoder(
+                config.codec,
+                config.width,
+                config.height,
+                config.fps,
+            ));
         }
         let mut errors = Vec::new();
         for activate in candidates {
-            let name = attr_string(&activate, &MFT_FRIENDLY_NAME_Attribute).unwrap_or_else(|| "hardware MFT".into());
+            let name = attr_string(&activate, &MFT_FRIENDLY_NAME_Attribute)
+                .unwrap_or_else(|| "hardware MFT".into());
             match Self::open_one(gpu, config, &activate, name.clone(), pump_tx.clone()) {
                 Ok(session) => return Ok(session),
                 Err(e) => {
@@ -412,7 +482,9 @@ impl Session {
             if attrs.GetUINT32(&MF_TRANSFORM_ASYNC).unwrap_or(0) == 0 {
                 return Err(StreamError::Platform("not an asynchronous MFT".into()));
             }
-            attrs.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1).ctx("MF_TRANSFORM_ASYNC_UNLOCK")?;
+            attrs
+                .SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1)
+                .ctx("MF_TRANSFORM_ASYNC_UNLOCK")?;
             let _ = attrs.SetUINT32(&MF_LOW_LATENCY, 1);
 
             let mut token = 0u32;
@@ -420,7 +492,9 @@ impl Session {
             MFCreateDXGIDeviceManager(&mut token, &mut manager).ctx("MFCreateDXGIDeviceManager")?;
             let manager: IMFDXGIDeviceManager =
                 manager.ok_or_else(|| StreamError::Platform("no DXGI device manager".into()))?;
-            manager.ResetDevice(&gpu.device, token).ctx("IMFDXGIDeviceManager::ResetDevice")?;
+            manager
+                .ResetDevice(&gpu.device, token)
+                .ctx("IMFDXGIDeviceManager::ResetDevice")?;
             transform
                 .ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize)
                 .ctx("MFT_MESSAGE_SET_D3D_MANAGER")?;
@@ -428,23 +502,44 @@ impl Session {
             let codec_api: ICodecAPI = transform.cast().ctx("ICodecAPI")?;
             // Some encoders take the rate control mode only before the types are set, others
             // only after: set it on both sides.
-            let _ = set_u32(&codec_api, &CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_CBR.0 as u32);
+            let _ = set_u32(
+                &codec_api,
+                &CODECAPI_AVEncCommonRateControlMode,
+                eAVEncCommonRateControlMode_CBR.0 as u32,
+            );
             let _ = set_bool(&codec_api, &CODECAPI_AVLowLatencyMode, true);
 
             let output = MFCreateMediaType().ctx("MFCreateMediaType")?;
-            output.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).ctx("output major type")?;
-            output.SetGUID(&MF_MT_SUBTYPE, &subtype(config.codec)).ctx("output subtype")?;
             output
-                .SetUINT32(&MF_MT_AVG_BITRATE, config.bitrate_bps.min(u64::from(u32::MAX)) as u32)
+                .SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)
+                .ctx("output major type")?;
+            output
+                .SetGUID(&MF_MT_SUBTYPE, &subtype(config.codec))
+                .ctx("output subtype")?;
+            output
+                .SetUINT32(
+                    &MF_MT_AVG_BITRATE,
+                    config.bitrate_bps.min(u64::from(u32::MAX)) as u32,
+                )
                 .ctx("MF_MT_AVG_BITRATE")?;
             set_video_attrs(&output, config)?;
-            output.SetUINT32(&MF_MT_MPEG2_PROFILE, profile(config.codec)).ctx("profile")?;
-            transform.SetOutputType(0, &output, 0).ctx("SetOutputType")?;
+            output
+                .SetUINT32(&MF_MT_MPEG2_PROFILE, profile(config.codec))
+                .ctx("profile")?;
+            transform
+                .SetOutputType(0, &output, 0)
+                .ctx("SetOutputType")?;
 
             let input = Self::input_type(&transform, config)?;
-            transform.SetInputType(0, &input, 0).ctx("SetInputType (NV12)")?;
+            transform
+                .SetInputType(0, &input, 0)
+                .ctx("SetInputType (NV12)")?;
 
-            let _ = set_u32(&codec_api, &CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_CBR.0 as u32);
+            let _ = set_u32(
+                &codec_api,
+                &CODECAPI_AVEncCommonRateControlMode,
+                eAVEncCommonRateControlMode_CBR.0 as u32,
+            );
             let _ = set_bool(&codec_api, &CODECAPI_AVLowLatencyMode, true);
             let _ = set_u32(&codec_api, &CODECAPI_AVEncMPVDefaultBPictureCount, 0);
             let _ = set_u32(&codec_api, &CODECAPI_AVEncMPVGOPSize, gop_frames(config));
@@ -455,9 +550,12 @@ impl Session {
             )
             .ctx("CODECAPI_AVEncCommonMeanBitRate")?;
 
-            let info = transform.GetOutputStreamInfo(0).ctx("GetOutputStreamInfo")?;
+            let info = transform
+                .GetOutputStreamInfo(0)
+                .ctx("GetOutputStreamInfo")?;
             let provides_samples = info.dwFlags
-                & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0) as u32
+                & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0)
+                    as u32
                 != 0;
 
             let mut normalizer = Normalizer::new(config.codec);
@@ -467,7 +565,9 @@ impl Session {
                 }
             }
 
-            transform.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0).ctx("MFT_MESSAGE_COMMAND_FLUSH")?;
+            transform
+                .ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0)
+                .ctx("MFT_MESSAGE_COMMAND_FLUSH")?;
             transform
                 .ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)
                 .ctx("MFT_MESSAGE_NOTIFY_BEGIN_STREAMING")?;
@@ -475,8 +575,13 @@ impl Session {
                 .ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)
                 .ctx("MFT_MESSAGE_NOTIFY_START_OF_STREAM")?;
 
-            let generator: IMFMediaEventGenerator = transform.cast().ctx("IMFMediaEventGenerator")?;
-            let pump: IMFAsyncCallback = EventPump { generator: generator.clone(), tx: pump_tx }.into();
+            let generator: IMFMediaEventGenerator =
+                transform.cast().ctx("IMFMediaEventGenerator")?;
+            let pump: IMFAsyncCallback = EventPump {
+                generator: generator.clone(),
+                tx: pump_tx,
+            }
+            .into();
             generator.BeginGetEvent(&pump, None).ctx("BeginGetEvent")?;
 
             Ok(Self {
@@ -512,8 +617,10 @@ impl Session {
                 index += 1;
             }
             let t = MFCreateMediaType().ctx("MFCreateMediaType")?;
-            t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).ctx("input major type")?;
-            t.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12).ctx("input subtype")?;
+            t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)
+                .ctx("input major type")?;
+            t.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)
+                .ctx("input subtype")?;
             set_video_attrs(&t, config)?;
             Ok(t)
         }
@@ -530,8 +637,18 @@ impl Session {
 
         while let Ok(msg) = rx.recv() {
             match msg {
-                Msg::Frame { surface, timestamp_us, keyframe, submitted } => {
-                    queue.push_back(Pending { surface, timestamp_us, keyframe, submitted });
+                Msg::Frame {
+                    surface,
+                    timestamp_us,
+                    keyframe,
+                    submitted,
+                } => {
+                    queue.push_back(Pending {
+                        surface,
+                        timestamp_us,
+                        keyframe,
+                        submitted,
+                    });
                     while queue.len() > QUEUE_MAX {
                         let dropped = queue.pop_front().expect("non-empty");
                         // A keyframe request must survive its frame being dropped.
@@ -540,7 +657,11 @@ impl Session {
                                 next.keyframe = true;
                             }
                         }
-                        shared.stats.lock().unwrap_or_else(PoisonError::into_inner).dropped(1);
+                        shared
+                            .stats
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .dropped(1);
                     }
                 }
                 Msg::Event { kind, status } => {
@@ -576,14 +697,20 @@ impl Session {
             }
             // Feed whatever the encoder has asked for.
             while need_input > 0 {
-                let Some(pending) = queue.pop_front() else { break };
+                let Some(pending) = queue.pop_front() else {
+                    break;
+                };
                 match self.submit(pending, &mut last_sample_time) {
                     Ok(f) => {
                         need_input -= 1;
                         in_flight.push_back(f);
                     }
                     Err(e) => {
-                        shared.stats.lock().unwrap_or_else(PoisonError::into_inner).dropped(1);
+                        shared
+                            .stats
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .dropped(1);
                         if !self.gpu.alive() {
                             fail(format!("{}: {e}", self.name));
                             return;
@@ -597,13 +724,15 @@ impl Session {
     fn submit(&mut self, p: Pending, last_sample_time: &mut i64) -> Result<InFlight> {
         let input = self.input.prepare(&p.surface)?;
         // Sample times must increase; capture times do, but a caller may re-encode a frame.
-        let sample_time = (p.timestamp_us.saturating_mul(10)).max(last_sample_time.saturating_add(1));
+        let sample_time =
+            (p.timestamp_us.saturating_mul(10)).max(last_sample_time.saturating_add(1));
         *last_sample_time = sample_time;
         // SAFETY: wraps our texture in an MF buffer and sample (each holds a reference) and hands
         // it to the MFT, which asked for input.
         unsafe {
-            let buffer = MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, input.texture(), 0, false)
-                .ctx("MFCreateDXGISurfaceBuffer")?;
+            let buffer =
+                MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, input.texture(), 0, false)
+                    .ctx("MFCreateDXGISurfaceBuffer")?;
             if let Ok(b2) = buffer.cast::<IMF2DBuffer>() {
                 if let Ok(len) = b2.GetContiguousLength() {
                     let _ = buffer.SetCurrentLength(len);
@@ -616,22 +745,40 @@ impl Session {
             // The first frame is a keyframe anyway; after that, on request or when the safety
             // interval has passed.
             let interval = self.config.keyframe_interval;
-            let safety_due = self.last_keyframe.is_some_and(|t| !interval.is_zero() && t.elapsed() >= interval);
+            let safety_due = self
+                .last_keyframe
+                .is_some_and(|t| !interval.is_zero() && t.elapsed() >= interval);
             if (p.keyframe || safety_due) && self.last_keyframe.is_some() {
                 let _ = set_u32(&self.codec_api, &CODECAPI_AVEncVideoForceKeyFrame, 1);
                 // Counted from the request, so a slow keyframe isn't asked for twice.
                 self.last_keyframe = Some(Instant::now());
             }
-            self.transform.ProcessInput(0, &sample, 0).ctx("ProcessInput")?;
+            self.transform
+                .ProcessInput(0, &sample, 0)
+                .ctx("ProcessInput")?;
         }
-        Ok(InFlight { sample_time, timestamp_us: p.timestamp_us, submitted: p.submitted, _surface: input })
+        Ok(InFlight {
+            sample_time,
+            timestamp_us: p.timestamp_us,
+            submitted: p.submitted,
+            _surface: input,
+        })
     }
 
-    fn take_output(&mut self, in_flight: &mut VecDeque<InFlight>, sink: &mut EncodedSink, shared: &Shared) -> Result<()> {
+    fn take_output(
+        &mut self,
+        in_flight: &mut VecDeque<InFlight>,
+        sink: &mut EncodedSink,
+        shared: &Shared,
+    ) -> Result<()> {
         // SAFETY: ProcessOutput with one output buffer; the sample and event collection it may
         // return are taken out of the ManuallyDrop fields exactly once so they're released.
         let (result, sample) = unsafe {
-            let provided = if self.provides_samples { None } else { Some(self.allocate_sample()?) };
+            let provided = if self.provides_samples {
+                None
+            } else {
+                Some(self.allocate_sample()?)
+            };
             let mut buffer = MFT_OUTPUT_DATA_BUFFER {
                 dwStreamID: 0,
                 pSample: ManuallyDrop::new(provided),
@@ -639,7 +786,9 @@ impl Session {
                 pEvents: ManuallyDrop::new(None),
             };
             let mut status = 0u32;
-            let result = self.transform.ProcessOutput(0, std::slice::from_mut(&mut buffer), &mut status);
+            let result =
+                self.transform
+                    .ProcessOutput(0, std::slice::from_mut(&mut buffer), &mut status);
             drop(ManuallyDrop::into_inner(buffer.pEvents));
             (result, ManuallyDrop::into_inner(buffer.pSample))
         };
@@ -650,8 +799,13 @@ impl Session {
                 // The encoder changed its output type (e.g. filled in the sequence header).
                 // SAFETY: type renegotiation on the live transform.
                 unsafe {
-                    let t = self.transform.GetOutputAvailableType(0, 0).ctx("GetOutputAvailableType")?;
-                    self.transform.SetOutputType(0, &t, 0).ctx("SetOutputType")?;
+                    let t = self
+                        .transform
+                        .GetOutputAvailableType(0, 0)
+                        .ctx("GetOutputAvailableType")?;
+                    self.transform
+                        .SetOutputType(0, &t, 0)
+                        .ctx("SetOutputType")?;
                     if let Some(header) = blob(&t, &MF_MT_MPEG_SEQUENCE_HEADER) {
                         self.normalizer.seed(&header);
                     }
@@ -670,7 +824,11 @@ impl Session {
             Some(skipped) => {
                 in_flight.drain(..skipped);
                 if skipped > 0 {
-                    shared.stats.lock().unwrap_or_else(PoisonError::into_inner).dropped(skipped as u64);
+                    shared
+                        .stats
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .dropped(skipped as u64);
                 }
                 in_flight.pop_front()
             }
@@ -678,14 +836,23 @@ impl Session {
         };
         let now = Instant::now();
         let (timestamp_us, encode_us) = match &matched {
-            Some(f) => (f.timestamp_us, now.duration_since(f.submitted).as_micros().min(u128::from(u32::MAX)) as u32),
+            Some(f) => (
+                f.timestamp_us,
+                now.duration_since(f.submitted)
+                    .as_micros()
+                    .min(u128::from(u32::MAX)) as u32,
+            ),
             None => (time / 10, 0),
         };
         let au = self.normalizer.process(&data, clean);
         if au.keyframe {
             self.last_keyframe = Some(now);
         }
-        shared.stats.lock().unwrap_or_else(PoisonError::into_inner).frame_out(now, encode_us, au.keyframe);
+        shared
+            .stats
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .frame_out(now, encode_us, au.keyframe);
         sink(EncodedFrame {
             codec: self.config.codec,
             data: au.data,
@@ -700,7 +867,9 @@ impl Session {
 
     /// For MFTs that want the caller to supply output samples (hardware ones normally don't).
     fn allocate_sample(&self) -> Result<IMFSample> {
-        let size = self.output_buffer_size.max(self.config.width * self.config.height * 3 / 2);
+        let size = self
+            .output_buffer_size
+            .max(self.config.width * self.config.height * 3 / 2);
         // SAFETY: plain MF allocations.
         unsafe {
             let buffer = MFCreateMemoryBuffer(size).ctx("MFCreateMemoryBuffer")?;
@@ -737,10 +906,14 @@ impl Drop for Session {
 fn set_video_attrs(t: &IMFMediaType, config: &EncoderConfig) -> Result<()> {
     // SAFETY: plain attribute setters on a media type we own.
     unsafe {
-        t.SetUINT64(&MF_MT_FRAME_SIZE, pack(config.width, config.height)).ctx("MF_MT_FRAME_SIZE")?;
-        t.SetUINT64(&MF_MT_FRAME_RATE, pack(config.fps, 1)).ctx("MF_MT_FRAME_RATE")?;
-        t.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack(1, 1)).ctx("MF_MT_PIXEL_ASPECT_RATIO")?;
-        t.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32).ctx("MF_MT_INTERLACE_MODE")?;
+        t.SetUINT64(&MF_MT_FRAME_SIZE, pack(config.width, config.height))
+            .ctx("MF_MT_FRAME_SIZE")?;
+        t.SetUINT64(&MF_MT_FRAME_RATE, pack(config.fps, 1))
+            .ctx("MF_MT_FRAME_RATE")?;
+        t.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack(1, 1))
+            .ctx("MF_MT_PIXEL_ASPECT_RATIO")?;
+        t.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)
+            .ctx("MF_MT_INTERLACE_MODE")?;
         // What the video processor produced: BT.709, limited range. Signalled in the VUI.
         let _ = t.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32);
         let _ = t.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32);
@@ -766,13 +939,16 @@ fn read_sample(sample: &IMFSample) -> Result<(i64, bool, Vec<u8>)> {
     unsafe {
         let time = sample.GetSampleTime().unwrap_or(0);
         let clean = sample.GetUINT32(&MFSampleExtension_CleanPoint).unwrap_or(0) != 0;
-        let buffer = sample.ConvertToContiguousBuffer().ctx("ConvertToContiguousBuffer")?;
+        let buffer = sample
+            .ConvertToContiguousBuffer()
+            .ctx("ConvertToContiguousBuffer")?;
         let mut ptr = std::ptr::null_mut();
         let mut len = 0u32;
-        buffer.Lock(&mut ptr, None, Some(&mut len)).ctx("IMFMediaBuffer::Lock")?;
+        buffer
+            .Lock(&mut ptr, None, Some(&mut len))
+            .ctx("IMFMediaBuffer::Lock")?;
         let data = std::slice::from_raw_parts(ptr, len as usize).to_vec();
         let _ = buffer.Unlock();
         Ok((time, clean, data))
     }
 }
-

@@ -46,7 +46,8 @@ impl Mmcss {
     pub(crate) fn join(task: &str) -> Self {
         let mut index = 0u32;
         // SAFETY: valid task name and out-pointer; the handle is released in Drop.
-        let handle = unsafe { AvSetMmThreadCharacteristicsW(&HSTRING::from(task), &mut index) }.ok();
+        let handle =
+            unsafe { AvSetMmThreadCharacteristicsW(&HSTRING::from(task), &mut index) }.ok();
         if let Some(h) = handle {
             // SAFETY: `h` is the live MMCSS handle just returned for this thread.
             let _ = unsafe { AvSetMmThreadPriority(h, AVRT_PRIORITY_HIGH) };

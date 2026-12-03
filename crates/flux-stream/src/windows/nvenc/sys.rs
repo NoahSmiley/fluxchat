@@ -9517,8 +9517,9 @@ pub type PNVENCUNMAPINPUTRESOURCE = ::core::option::Option<
         mappedInputBuffer: NV_ENC_INPUT_PTR,
     ) -> NVENCSTATUS,
 >;
-pub type PNVENCDESTROYENCODER =
-    ::core::option::Option<unsafe extern "system" fn(encoder: *mut ::core::ffi::c_void) -> NVENCSTATUS>;
+pub type PNVENCDESTROYENCODER = ::core::option::Option<
+    unsafe extern "system" fn(encoder: *mut ::core::ffi::c_void) -> NVENCSTATUS,
+>;
 pub type PNVENCINVALIDATEREFFRAMES = ::core::option::Option<
     unsafe extern "system" fn(
         encoder: *mut ::core::ffi::c_void,
