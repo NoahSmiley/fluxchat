@@ -500,7 +500,8 @@ async fn providers_youtube_x_and_github() {
     )
     .await;
     assert_eq!(embed["kind"], "rich");
-    assert_eq!(embed["provider"]["name"], "X");
+    assert!(embed.get("provider").is_none(), "the footer names X");
+    assert_eq!(embed["footer"]["text"], "X");
     assert!(embed["author"]["name"]
         .as_str()
         .unwrap()

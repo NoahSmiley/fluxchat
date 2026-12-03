@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 use super::compact_number;
 use crate::embeds::build::host_is;
-use crate::embeds::model::{Author, Embed, EmbedKind, Field, Footer, Media, Provider};
+use crate::embeds::model::{Author, Embed, EmbedKind, Field, Footer, Media};
 use crate::embeds::text::{self, NAME_MAX};
 
 const TEXT_MAX: usize = 1000;
@@ -136,11 +136,8 @@ pub fn embed(url: &str, post: &Post) -> Embed {
     Embed {
         url: url.to_string(),
         kind: EmbedKind::Rich,
-        provider: Some(Provider {
-            name: "X".into(),
-            url: Some("https://x.com".into()),
-            icon: None,
-        }),
+        // The footer names X; the card opens with the author.
+        provider: None,
         author: text::clean(
             &format!("{} (@{})", author.name, author.screen_name),
             NAME_MAX,
