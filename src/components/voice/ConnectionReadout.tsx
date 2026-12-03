@@ -40,7 +40,7 @@ function Details({ quality }: { quality: CallQuality }) {
           {reconnecting ? "Reconnecting" : GRADE_LABELS[quality.grade]}
         </span>
       </div>
-      <dl className="call-quality-table">
+      <dl>
         <Row label="Round trip" value={rttMs === null ? null : ms(rttMs)} />
         <Row label="Packet loss" value={lossPercent === null ? null : percent(lossPercent)} />
         <Row label="Jitter" value={jitterMs === null ? null : ms(jitterMs)} />

@@ -120,7 +120,7 @@ export function MusicSearch() {
       {results.length > 0 && (
         <>
           <h3 className="music-section-label type-2xs music-search-label">Results</h3>
-          <ul className="music-list music-search-results" aria-label="Results">{results}</ul>
+          <ul className="music-list" aria-label="Results">{results}</ul>
         </>
       )}
     </section>

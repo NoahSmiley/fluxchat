@@ -38,7 +38,7 @@ export function MusicPanel({ voiceChannelId }: { voiceChannelId: string }) {
         <div className="call-empty">
           <h2 className="call-empty-title">Listen together</h2>
           <p className="call-empty-text">Start a jam session to play music for everyone in this room.</p>
-          <Button variant="primary" className="music-start" onClick={() => startSession(voiceChannelId)}>
+          <Button variant="primary" onClick={() => startSession(voiceChannelId)}>
             Start jam session
           </Button>
         </div>

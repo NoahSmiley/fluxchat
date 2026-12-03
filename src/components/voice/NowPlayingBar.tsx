@@ -17,7 +17,7 @@ export function NowPlayingBar({ onOpen }: { onOpen: () => void }) {
   const muted = volume === 0;
 
   return (
-    <section className="call-strip voice-now-playing" aria-label="Now playing">
+    <section className="call-strip" aria-label="Now playing">
       <button type="button" className="call-strip-open" onClick={onOpen} aria-label={`Now playing: ${track.name} by ${track.artist}. Open music`}>
         {track.albumArtUrl
           ? <img src={track.albumArtUrl} alt="" className="call-strip-art" crossOrigin="anonymous" />

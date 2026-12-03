@@ -15,7 +15,7 @@ export function LobbyMusicBar() {
   const muted = lobbyMusicVolume === 0;
 
   return (
-    <section className="call-strip lobby-music-bar" aria-label="Waiting room music">
+    <section className="call-strip" aria-label="Waiting room music">
       <span className="call-strip-glyph" aria-hidden="true"><Music /></span>
       <div className="call-strip-text">
         <span className="call-strip-title">Waiting room music</span>
