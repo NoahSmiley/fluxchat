@@ -11,11 +11,27 @@
 //   cargo run -p flux-voice --example voice_publish -- --listen --room interop --seconds 15 --out <dir>
 //   node crates/flux-voice/interop/browser-receive.mjs --room interop --seconds 20 --publish clip.wav
 //
-// Options: --url, --key, --secret, --room, --seconds, --out, --publish <wav>,
-// --chromium <executable>.
-// Uses the repository's node_modules (Playwright's Chromium and livekit-client's UMD build).
+// End-to-end encryption (docs/E2EE.md): --e2ee-key <identity>:<index>:<hex> (repeatable) gives
+// the browser a participant's frame key, 32 bytes as 64 hex digits, installed through the app's
+// own FluxKeyProvider (src/lib/e2ee/livekit-keys.ts, bundled here with esbuild against the UMD
+// build) with livekit-client's E2EE worker, exactly as the app does. --e2ee turns encryption on
+// with no keys at all. For --publish, the key under the browser's own identity (--identity) is
+// the one it sends with. For example, the native publisher and the browser holding its key:
+//
+//   voice_publish -- --room e2ee-x --e2ee-key <hex> --key-index 0 ...
+//   browser-receive.mjs --room e2ee-x --e2ee-key native-publisher:0:<hex>
+//
+// The result line is JSON: who was heard, the publication's encryption (0 none, 1 GCM), the level
+// overall and per --window ms (wall-clock aligned: `startedAt` is the first sample's time in ms),
+// and livekit-client's encryption errors and status changes.
+//
+// Options: --url, --key, --secret, --room, --seconds, --out, --publish <wav>, --identity,
+// --e2ee, --e2ee-key (repeatable), --window <ms>, --chromium <executable>.
+// Uses the repository's node_modules (Playwright's Chromium, livekit-client's UMD build and its
+// E2EE worker, esbuild).
 
 import { chromium } from "@playwright/test";
+import { build } from "esbuild";
 import { createHmac } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -24,9 +40,17 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "../../..");
-const args = Object.fromEntries(
-  process.argv.slice(2).reduce((pairs, arg, i, all) => (arg.startsWith("--") ? [...pairs, [arg.slice(2), all[i + 1]]] : pairs), []),
-);
+const repeatable = new Set(["e2ee-key"]);
+const flags = new Set(["e2ee"]);
+const args = { "e2ee-key": [] };
+for (let i = 2; i < process.argv.length; i++) {
+  const arg = process.argv[i];
+  if (!arg.startsWith("--")) continue;
+  const name = arg.slice(2);
+  if (flags.has(name)) args[name] = true;
+  else if (repeatable.has(name)) args[name].push(process.argv[++i]);
+  else args[name] = process.argv[++i];
+}
 const url = args.url ?? "ws://127.0.0.1:7890";
 const key = args.key ?? "fluxdevkey";
 const secret = args.secret ?? "fluxdevsecret_that_is_at_least_32chars_long";
@@ -34,6 +58,16 @@ const room = args.room ?? "interop";
 const seconds = Number(args.seconds ?? 15);
 const out = args.out ?? "received.wav";
 const publish = args.publish;
+const identity = args.identity ?? `browser-${Date.now()}`;
+const windowMs = Number(args.window ?? 500);
+
+/** `<identity>:<index>:<hex>`; the identity may contain colons. */
+function parseKey(spec) {
+  const m = /^(.*):(\d+):([0-9a-fA-F]{64})$/.exec(spec ?? "");
+  if (!m) throw new Error(`--e2ee-key ${spec}: expected <identity>:<index>:<64 hex digits>`);
+  return { identity: m[1], index: Number(m[2]), hex: m[3] };
+}
+const keys = args.e2ee || args["e2ee-key"].length ? args["e2ee-key"].map(parseKey) : undefined;
 
 /** A LiveKit access token (HS256 JWT), subscribe-only unless `canPublish`. */
 function token(identity, canPublish = false) {
@@ -65,14 +99,42 @@ function wav16(samples, rate) {
   return Buffer.concat([header, data]);
 }
 
+const dbfs = (samples) => {
+  let e = 0;
+  for (const v of samples) e += v * v;
+  return Math.round(10 * Math.log10(e / Math.max(1, samples.length) + 1e-12) * 10) / 10;
+};
+
+// The app's key provider, unchanged: `livekit-client` resolves to the UMD build's global, so the
+// class extends the same BaseKeyProvider the page's Room uses.
+const keysBundle = await build({
+  entryPoints: [join(root, "src/lib/e2ee/livekit-keys.ts")],
+  bundle: true,
+  write: false,
+  format: "iife",
+  globalName: "FluxKeys",
+  target: "es2020",
+  logLevel: "warning",
+  plugins: [{
+    name: "livekit-client-global",
+    setup(b) {
+      b.onResolve({ filter: /^livekit-client$/ }, () => ({ path: "livekit-client", namespace: "umd-global" }));
+      b.onLoad({ filter: /.*/, namespace: "umd-global" }, () => ({ contents: "module.exports = window.LivekitClient;", loader: "js" }));
+    },
+  }],
+});
+
+const lk = join(root, "node_modules/livekit-client/dist");
 const files = {
-  "/receiver.html": [join(here, "receiver.html"), "text/html"],
-  "/livekit-client.umd.js": [join(root, "node_modules/livekit-client/dist/livekit-client.umd.js"), "text/javascript"],
+  "/receiver.html": [() => readFileSync(join(here, "receiver.html")), "text/html"],
+  "/livekit-client.umd.js": [() => readFileSync(join(lk, "livekit-client.umd.js")), "text/javascript"],
+  "/livekit-client.e2ee.worker.js": [() => readFileSync(join(lk, "livekit-client.e2ee.worker.js")), "text/javascript"],
+  "/flux-keys.js": [() => keysBundle.outputFiles[0].text, "text/javascript"],
 };
 const server = createServer((req, res) => {
   const file = files[req.url];
   if (!file) return res.writeHead(404).end();
-  res.writeHead(200, { "content-type": file[1] }).end(readFileSync(file[0]));
+  res.writeHead(200, { "content-type": file[1] }).end(file[0]());
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const page_url = `http://127.0.0.1:${server.address().port}/receiver.html`;
@@ -92,18 +154,31 @@ try {
   page.on("console", (m) => process.stderr.write(`[page] ${m.text()}\n`));
   await page.goto(page_url);
   if (publish) {
-    const sent = await page.evaluate(([u, t, s]) => window.publish(u, t, s), [url, token(`browser-${Date.now()}`, true), seconds]);
-    console.log(JSON.stringify(sent));
+    const sent = await page.evaluate(([u, t, s, k]) => window.publish(u, t, s, k), [url, token(identity, true), seconds, keys]);
+    console.log(JSON.stringify({ identity, ...sent }));
     process.exit(0);
   }
   const result = await page.evaluate(
-    ([u, t, s]) => window.receive(u, t, s),
-    [url, token(`browser-${Date.now()}`), seconds],
+    ([u, t, s, k]) => window.receive(u, t, s, k),
+    [url, token(identity), seconds, keys],
   );
   const samples = new Float32Array(Buffer.from(result.data, "base64").buffer.slice(0));
   writeFileSync(out, wav16(samples, result.sampleRate));
-  const rms = Math.sqrt(samples.reduce((a, v) => a + v * v, 0) / samples.length);
-  console.log(JSON.stringify({ from: result.from, sampleRate: result.sampleRate, seconds: samples.length / result.sampleRate, rmsDbfs: 20 * Math.log10(rms + 1e-12), out }));
+  const step = Math.round((result.sampleRate * windowMs) / 1000);
+  const windows = [];
+  for (let i = 0; i + step <= samples.length; i += step) windows.push(dbfs(samples.subarray(i, i + step)));
+  console.log(JSON.stringify({
+    from: result.from,
+    encryption: result.encryption,
+    sampleRate: result.sampleRate,
+    seconds: samples.length / result.sampleRate,
+    rmsDbfs: dbfs(samples),
+    startedAt: result.startedAt,
+    windowMs,
+    windows,
+    encryptionLog: result.encryptionLog,
+    out,
+  }));
 } finally {
   await browser.close();
   server.close();

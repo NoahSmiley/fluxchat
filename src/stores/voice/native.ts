@@ -118,7 +118,33 @@ export interface NativeStats {
   devices: NativeDeviceStatus;
 }
 
+/**
+ * Frame encryption for one participant's audio, as the engine's LiveKit frame cryptor reports it.
+ * For ourselves (`isLocal`) it is our sender: `missingKey` means nothing goes out (no key at the
+ * send index yet), `unencrypted` that the server would not take an encrypted microphone, so none
+ * is sent. For the others it is their microphone: `missingKey` means no key for the index their
+ * frames carry, `decryptionFailed` that our key for it does not match theirs, `unencrypted` that
+ * they published without encryption, so they are not played. `ok` once frames go through.
+ */
+export type NativeEncryptionState =
+  | "new"
+  | "ok"
+  | "encryptionFailed"
+  | "decryptionFailed"
+  | "missingKey"
+  | "keyRatcheted"
+  | "internalError"
+  | "unencrypted";
+
+export interface NativeEncryptionEvent {
+  type: "encryption";
+  identity: string;
+  isLocal: boolean;
+  state: NativeEncryptionState;
+}
+
 export type NativeVoiceEvent =
+  | NativeEncryptionEvent
   | { type: "connection"; state: NativeConnectionState; error: string | null }
   | { type: "participants"; participants: NativeParticipant[] }
   | { type: "speaking"; identities: string[] }
@@ -163,9 +189,24 @@ export const nativeVoice = {
   models: () => invoke<NativeModel[]>("voice_models"),
   micTest: (enabled: boolean) => invoke<void>("voice_mic_test", { enabled }),
   stats: () => invoke<NativeStats>("voice_stats"),
+  /**
+   * Installs participant `identity`'s frame key (the 32-byte secret, docs/E2EE.md) at ring index
+   * `index` (epoch mod 16), ourselves included, for the current call or the next one; `leave`
+   * drops them. Remote keys work at once; our own is sent with only after `setSendKeyIndex`, so
+   * install it when the epoch changes and switch on `e2ee_execute`.
+   */
+  setE2EEKey: (identity: string, index: number, key: Uint8Array) =>
+    invoke<void>("voice_set_e2ee_key", { identity, index, key: Array.from(key) }),
+  /** Our sender switches to the key at `index`. Until the first call, nothing is sent. */
+  setSendKeyIndex: (index: number) => invoke<void>("voice_set_send_key_index", { index }),
   /** Subscribes to the engine's notifications; resolves to the unsubscribe function. */
   onEvent: (handler: (event: NativeVoiceEvent) => void): Promise<() => void> =>
     listen<NativeVoiceEvent>("voice-event", (e) => handler(e.payload)),
+  /** Subscribes to frame encryption changes alone; resolves to the unsubscribe function. */
+  onEncryption: (handler: (event: NativeEncryptionEvent) => void): Promise<() => void> =>
+    listen<NativeVoiceEvent>("voice-event", (e) => {
+      if (e.payload.type === "encryption") handler(e.payload);
+    }),
 };
 
 interface NativeVoiceState {

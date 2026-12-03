@@ -1,12 +1,13 @@
 //! Voice runs natively (crates/flux-voice); the web client drives it through these commands and
 //! hears back through `voice-event` events (participants, speaking, connection state, stats,
-//! devices, model switches). The webview itself only carries screen share.
+//! devices, model switches, frame encryption per participant). The webview itself only carries
+//! screen share.
 
 use flux_voice::client::ReceiveStats;
 use flux_voice::models::ModelEntry;
 use flux_voice::{
-    ClientConfig, CpalBackend, DeviceList, JoinInfo, JoinRequest, PlayoutConfig, SettingsPatch,
-    VoiceClient, VoiceEvent, VoiceSettings, VoiceStats,
+    ClientConfig, CpalBackend, DeviceList, EncryptionState, JoinInfo, JoinRequest, PlayoutConfig,
+    SettingsPatch, VoiceClient, VoiceEvent, VoiceSettings, VoiceStats,
 };
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -42,6 +43,15 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
                 error: Some(e),
                 ..
             } => eprintln!("voice: switching to {model} failed: {e}"),
+            VoiceEvent::Encryption {
+                identity,
+                state:
+                    state @ (EncryptionState::DecryptionFailed
+                    | EncryptionState::EncryptionFailed
+                    | EncryptionState::InternalError
+                    | EncryptionState::Unencrypted),
+                ..
+            } => eprintln!("voice: frame encryption for {identity}: {state:?}"),
             _ => {}
         }
         let _ = handle.emit(EVENT, &event);
@@ -119,6 +129,30 @@ pub fn voice_set_deafened(voice: State<'_, Voice>, deafened: bool) {
 #[tauri::command]
 pub fn voice_set_participant_volume(voice: State<'_, Voice>, identity: String, volume: f32) {
     voice.0.set_participant_volume(&identity, volume);
+}
+
+/// Installs a participant's frame key (32 bytes, ourselves included) at ring index `index`
+/// (epoch mod 16), for the current call or the next one. Our own key is used for sending only
+/// once `voice_set_send_key_index` picks its index.
+#[tauri::command]
+pub async fn voice_set_e2ee_key(
+    voice: State<'_, Voice>,
+    identity: String,
+    index: u32,
+    key: Vec<u8>,
+) -> Result<(), String> {
+    voice
+        .0
+        .set_e2ee_key(identity, index, key)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Our sender switches to the key at `index` (on `e2ee_execute`). Until it is set, nothing is
+/// sent.
+#[tauri::command]
+pub fn voice_set_send_key_index(voice: State<'_, Voice>, index: u32) -> Result<(), String> {
+    voice.0.set_send_key_index(index).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
