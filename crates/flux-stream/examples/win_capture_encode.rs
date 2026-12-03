@@ -15,6 +15,13 @@
 //! cargo run --release -p flux-stream --example win_capture_encode -- --backend mf --codec hevc
 //! ```
 //!
+//! Or build it on a Mac with cargo-xwin and copy the .exe over (no Rust needed on the PC):
+//!
+//! ```text
+//! cargo xwin build --release --target x86_64-pc-windows-msvc -p flux-stream --example win_capture_encode
+//! # -> target/x86_64-pc-windows-msvc/release/examples/win_capture_encode.exe
+//! ```
+//!
 //! While it runs, keep the screen moving (play a video, drag a window) so there are new frames;
 //! a still screen only produces the 5 Hz zero-hertz repeats.
 //!
