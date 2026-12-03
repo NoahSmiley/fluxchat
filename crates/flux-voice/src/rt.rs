@@ -13,8 +13,10 @@
 use std::time::Duration;
 
 /// A worker's timing: it wakes every `period` and needs `computation` of
-/// CPU, finished within `constraint` of waking.
+/// CPU, finished within `constraint` of waking. Only macOS's time-constraint
+/// policy takes the timing; elsewhere the class alone is set.
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub struct RtParams {
     pub period: Duration,
     pub computation: Duration,

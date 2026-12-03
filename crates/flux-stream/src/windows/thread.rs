@@ -2,12 +2,14 @@
 //! capture, WASAPI and Media Foundation all accept from any thread) and MMCSS scheduling, plus
 //! a small wake-up signal.
 
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Condvar, Mutex, Once, PoisonError};
 use std::time::Duration;
 
 use windows::core::HSTRING;
 use windows::Win32::Foundation::HANDLE;
-use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{
+    CoIncrementMTAUsage, CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED,
+};
 use windows::Win32::System::Threading::{
     AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, AvSetMmThreadPriority,
     AVRT_PRIORITY_HIGH,
@@ -20,6 +22,17 @@ pub(crate) struct Com {
 
 impl Com {
     pub(crate) fn init() -> Self {
+        // Keep the process's multithreaded apartment alive from the first use on. Without this,
+        // the last backend thread's CoUninitialize tears the MTA down and COM unloads the WinRT
+        // capture DLLs, while the windows crate keeps their activation factories cached for the
+        // whole process: the next capture then calls into an unloaded DLL (an access violation
+        // in `GraphicsCaptureSession::IsSupported` on the second Go Live).
+        static PIN_MTA: Once = Once::new();
+        PIN_MTA.call_once(|| {
+            // SAFETY: takes a process-lifetime reference on the MTA; the cookie is deliberately
+            // never passed to CoDecrementMTAUsage.
+            let _ = unsafe { CoIncrementMTAUsage() };
+        });
         // SAFETY: called once at the top of a thread the backend owns; balanced in Drop.
         let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         // S_OK and S_FALSE (already initialised as MTA) both need a matching CoUninitialize;

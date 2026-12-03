@@ -125,11 +125,11 @@ const MAX_CONSECUTIVE_FAILURES: u32 = 30;
 /// Registered input textures (capture pools reuse a handful); the cache resets past this.
 const MAX_REGISTERED: usize = 16;
 
-/// The driver's function table.
-struct Api(NV_ENCODE_API_FUNCTION_LIST);
+/// The driver's function table, and the entry point that made it.
+struct Api(NV_ENCODE_API_FUNCTION_LIST, CreateInstanceFn);
 
-// SAFETY: a table of function pointers into the driver DLL, filled once and never mutated; the
-// DLL is never unloaded. The raw pointers in it are reserved fields that are never read.
+// SAFETY: a table of function pointers into the driver DLL, filled once and never mutated, and
+// the DLL's own entry point; the DLL is never unloaded. The raw pointers in it are reserved fields that are never read.
 unsafe impl Send for Api {}
 // SAFETY: as above.
 unsafe impl Sync for Api {}
@@ -179,7 +179,7 @@ fn load() -> std::result::Result<Api, String> {
         if status != NV_ENC_SUCCESS {
             return Err(format!("NvEncodeAPICreateInstance failed ({status})"));
         }
-        Ok(Api(list))
+        Ok(Api(list, create))
     }
 }
 
@@ -232,6 +232,22 @@ macro_rules! call {
 impl RawSession {
     fn open(gpu: &Gpu) -> Result<Self> {
         let api = api()?;
+        // Declare our API version to the driver again before every session. Once one of
+        // NVIDIA's Media Foundation encoder MFTs has been opened in this process (the H.264 MFT
+        // tried as the fallback, for instance), nvEncOpenEncodeSessionEx fails with
+        // NV_ENC_ERR_INVALID_VERSION until NvEncodeAPICreateInstance is called again.
+        let mut fresh = NV_ENCODE_API_FUNCTION_LIST {
+            version: FUNCTION_LIST_VER,
+            ..Default::default()
+        };
+        // SAFETY: a versioned, zeroed function list for the driver to fill; the table we call
+        // through stays the one filled at load (the same driver entry points).
+        let status = unsafe { (api.1)(&mut fresh) };
+        if status != NV_ENC_SUCCESS {
+            return Err(StreamError::Platform(format!(
+                "NvEncodeAPICreateInstance failed ({status})"
+            )));
+        }
         let mut params = NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS {
             version: OPEN_SESSION_VER,
             deviceType: NV_ENC_DEVICE_TYPE_DIRECTX,

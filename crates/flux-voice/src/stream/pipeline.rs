@@ -283,7 +283,7 @@ impl Pipeline {
                 encode_thread: Some(encode_thread),
             });
         }
-        let ladder = Ladder::new(
+        let mut ladder = Ladder::new(
             config.mode,
             config.codec,
             config.size,
@@ -291,7 +291,7 @@ impl Pipeline {
             config.cap_bps,
             config.start_rung,
         );
-        let encoder = new_encoder(&shared, &ladder, config.mode)?;
+        let encoder = open_encoder(&shared, &mut ladder, config.mode)?;
         let s2 = shared.clone();
         let c2 = capturer.clone();
         let mode = config.mode;
@@ -346,6 +346,28 @@ fn new_encoder(
     let s2 = shared.clone();
     flux_stream::platform::create_encoder(&config, Box::new(move |f| on_encoded(&s2, f)))
         .map_err(|e| e.to_string())
+}
+
+/// A session at the ladder's size or, where none opens there, at the largest smaller rung that
+/// does; the sizes that failed are given up for the rest of the stream.
+fn open_encoder(
+    shared: &Arc<Shared>,
+    ladder: &mut Ladder,
+    mode: ContentMode,
+) -> Result<Box<dyn Encoder>, String> {
+    loop {
+        match new_encoder(shared, ladder, mode) {
+            Ok(e) => return Ok(e),
+            Err(e) => {
+                let (w, h) = ladder.size();
+                if !ladder.give_up_size() {
+                    return Err(e);
+                }
+                let (nw, nh) = ladder.size();
+                log::warn!("stream: no encoder at {w}x{h} ({e}); {nw}x{nh} from now on");
+            }
+        }
+    }
 }
 
 fn new_layer_encoder(
@@ -860,7 +882,7 @@ fn encode_loop(
                     ladder.bps() / 1000
                 );
                 let dropped = encoder.stats().frames_dropped;
-                match new_encoder(&shared, &ladder, mode) {
+                match open_encoder(&shared, &mut ladder, mode) {
                     // The old session (nothing in flight) is flushed and closed here.
                     Ok(e) => encoder = e,
                     Err(e) => {
