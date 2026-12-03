@@ -26,8 +26,10 @@ pub fn wall_us() -> u64 {
 /// (32 bits, most significant first), the capture time (microseconds since the Unix epoch
 /// modulo 2^40, most significant first), CRC-8 (polynomial 0x07) over the 72 data bits packed
 /// into 9 bytes, `0 1` (sync). A one is white (luma 235), a zero black (luma 16); chroma is
-/// neutral. A cell is `width / 42` wide and `height / 27` tall (integer division), so the
-/// layout follows the frame at any size; a reader averages the middle half of each cell.
+/// neutral. Cell `col` spans columns `col * width / 42` to `(col + 1) * width / 42` and row
+/// `row` lines `row * height / 27` to `(row + 1) * height / 27` (integer division of the
+/// products), so the layout scales with the frame to any size; a reader averages the middle
+/// half of each cell.
 pub mod stamp {
     pub const COLS: u32 = 42;
     pub const ROWS: u32 = 2;
@@ -36,13 +38,21 @@ pub mod stamp {
     pub const WHITE: u8 = 235;
     pub const BLACK: u8 = 16;
 
-    pub fn cell_size(width: u32, height: u32) -> (u32, u32) {
-        ((width / COLS).max(1), (height / 27).max(1))
+    /// Columns `[x0, x1)` of cell `col` in a frame `width` wide.
+    pub fn cell_x(width: u32, col: u32) -> (usize, usize) {
+        let x = |c: u32| (c as u64 * width as u64 / COLS as u64) as usize;
+        (x(col), x(col + 1))
     }
 
-    /// The band the stamp covers (from the top): its height in rows.
-    pub fn band_height(width: u32, height: u32) -> u32 {
-        cell_size(width, height).1 * ROWS
+    /// Lines `[y0, y1)` of stamp row `row` in a frame `height` tall.
+    pub fn cell_y(height: u32, row: u32) -> (usize, usize) {
+        let y = |r: u32| (r as u64 * height as u64 / 27) as usize;
+        (y(row), y(row + 1))
+    }
+
+    /// The band the stamp covers (from the top): its height in lines.
+    pub fn band_height(_width: u32, height: u32) -> u32 {
+        cell_y(height, ROWS - 1).1 as u32
     }
 
     pub fn crc8(bytes: &[u8]) -> u8 {
@@ -109,25 +119,25 @@ pub mod stamp {
         frame: u32,
         time_us: u64,
     ) {
-        let (cw, ch) = cell_size(width, height);
         let b = bits(frame, time_us);
         for row in 0..ROWS {
-            for r in 0..ch {
-                let line = (row * ch + r) as usize * y_stride;
+            let (y0, y1) = cell_y(height, row);
+            for line in y0..y1 {
+                let line = line * y_stride;
                 for col in 0..COLS {
                     let v = if b[(row * COLS + col) as usize] {
                         WHITE
                     } else {
                         BLACK
                     };
-                    let x0 = (col * cw) as usize;
-                    y[line + x0..line + x0 + cw as usize].fill(v);
+                    let (x0, x1) = cell_x(width, col);
+                    y[line + x0..line + x1].fill(v);
                 }
             }
         }
         if let Some((uv, uv_stride)) = uv {
-            let rows = (ROWS * ch).div_ceil(2) as usize;
-            let w = ((COLS * cw) as usize).div_ceil(2) * 2;
+            let rows = (band_height(width, height) as usize).div_ceil(2);
+            let w = (width as usize).div_ceil(2) * 2;
             for r in 0..rows {
                 uv[r * uv_stride..r * uv_stride + w].fill(128);
             }
@@ -136,23 +146,22 @@ pub mod stamp {
 
     /// Reads a stamp back from a luma plane (any size the frame was scaled to).
     pub fn read(y: &[u8], y_stride: usize, width: u32, height: u32) -> Option<(u32, u64)> {
-        let (cw, ch) = cell_size(width, height);
         let mut cells = [false; CELLS];
-        let (x0, y0) = (cw / 4, ch / 4);
-        let (sw, sh) = ((cw / 2).max(1), (ch / 2).max(1));
         for row in 0..ROWS {
+            let (y0, y1) = cell_y(height, row);
+            let (sy0, sy1) = (y0 + (y1 - y0) / 4, y1 - (y1 - y0) / 4);
             for col in 0..COLS {
-                let mut sum = 0u32;
-                for r in 0..sh {
-                    let line = (row * ch + y0 + r) as usize * y_stride;
-                    let start = line + (col * cw + x0) as usize;
-                    sum += y
-                        .get(start..start + sw as usize)?
-                        .iter()
-                        .map(|v| *v as u32)
-                        .sum::<u32>();
+                let (x0, x1) = cell_x(width, col);
+                let (sx0, sx1) = (x0 + (x1 - x0) / 4, x1 - (x1 - x0) / 4);
+                let (mut sum, mut n) = (0u32, 0u32);
+                for line in sy0..sy1.max(sy0 + 1) {
+                    let start = line * y_stride + sx0;
+                    let end = line * y_stride + sx1.max(sx0 + 1);
+                    let px = y.get(start..end)?;
+                    sum += px.iter().map(|v| *v as u32).sum::<u32>();
+                    n += px.len() as u32;
                 }
-                cells[(row * COLS + col) as usize] = sum / (sw * sh) > 125;
+                cells[(row * COLS + col) as usize] = sum / n.max(1) > 125;
             }
         }
         decode(&cells)
@@ -598,6 +607,29 @@ mod tests {
             let (f, s) = stamp::read(&y, w as usize, w, h).expect("stamp");
             assert_eq!(f, 123_456);
             assert_eq!(stamp::unwrap_time(s, t + 5_000), t);
+        }
+    }
+
+    #[test]
+    fn stamps_survive_scaling_to_any_rung() {
+        let (w, h) = (3456u32, 2234u32);
+        let mut y = vec![128u8; (w * h) as usize];
+        stamp::write(&mut y, w as usize, None, w, h, 4242, 99_000);
+        for (sw, sh) in [(2228u32, 1440u32), (1670, 1080), (1114, 720), (556, 360)] {
+            // Box-ish downscale (nearest of each output pixel's centre).
+            let mut out = vec![0u8; (sw * sh) as usize];
+            for r in 0..sh {
+                for c in 0..sw {
+                    let sr = ((r as f64 + 0.5) * h as f64 / sh as f64) as u32;
+                    let sc = ((c as f64 + 0.5) * w as f64 / sw as f64) as u32;
+                    out[(r * sw + c) as usize] = y[(sr * w + sc) as usize];
+                }
+            }
+            assert_eq!(
+                stamp::read(&out, sw as usize, sw, sh),
+                Some((4242, 99_000)),
+                "{sw}x{sh}"
+            );
         }
     }
 

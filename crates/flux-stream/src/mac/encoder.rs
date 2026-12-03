@@ -253,23 +253,17 @@ impl VtEncoder {
     }
 }
 
-/// Whether a session for `config` runs VideoToolbox's low-latency rate control.
+/// Whether a session runs VideoToolbox's low-latency rate control: always, unless
+/// `FLUX_STREAM_VT=fast` asks for the normal mode with speed priority (for measurements).
 ///
-/// Low-latency mode keeps every frame's size on target (what the network wants), but on the
-/// Apple engines measured (M4 Pro) it encodes HEVC at about half the speed of the normal mode
-/// with speed priority: 8.3 against 4.8 ms per 2560x1440 frame, 19 against 9 ms at 3456x2234.
-/// H.264 takes the same time either way (7.6 ms at 2560x1440). So HEVC leaves low-latency mode
-/// once its pixel rate would no longer fit with headroom (about 270 Mpx/s, past 1080p120),
-/// keeping one frame in, one access unit out, no reordering and a capped data rate.
-/// `FLUX_STREAM_VT=ll` or `=fast` forces either mode, for measurements.
-pub(crate) fn use_low_latency_mode(config: &EncoderConfig) -> bool {
-    match std::env::var("FLUX_STREAM_VT").as_deref() {
-        Ok("ll") => return true,
-        Ok("fast") => return false,
-        _ => {}
-    }
-    let pixel_rate = config.width as u64 * config.height as u64 * config.fps.max(1) as u64;
-    config.codec != Codec::Hevc || pixel_rate <= 270_000_000
+/// Measured on an M4 Pro, the normal mode encodes HEVC about twice as fast (4.8 against
+/// 8.3 ms per 2560x1440 frame, 9 against 19 ms at 3456x2234; H.264 takes the same time
+/// either way), but its rate control follows a falling target only slowly: when the estimate
+/// dropped at the start of a 1440p120 stream it kept sending 12 Mbps into a 2 Mbps estimate
+/// and frames waited up to a second in the pacer. Low-latency mode holds every frame to the
+/// target; where it is too slow for the frame rate the stream takes a smaller rung instead.
+pub(crate) fn use_low_latency_mode(_config: &EncoderConfig) -> bool {
+    !matches!(std::env::var("FLUX_STREAM_VT").as_deref(), Ok("fast"))
 }
 
 /// Creates a hardware compression session, in low-latency mode when `low_latency`.
@@ -378,9 +372,10 @@ impl Encoder for VtEncoder {
         self.config.bitrate_bps = bitrate_bps;
         let s = self.session;
         let avg = cf::number_i64(bitrate_bps.min(i64::MAX as u64) as i64);
-        // At most 1.5x the average over any second: room for a keyframe, no long overshoot.
-        // (A shorter window makes the low-latency encoder drop the frames after a keyframe.)
-        let bytes = cf::number_i64((bitrate_bps as f64 * 1.5 / 8.0) as i64);
+        // At most 2x the average over any second: room for a keyframe and the frames after
+        // it. (A tighter limit makes the low-latency encoder drop the frames after a keyframe
+        // to pay for it; overshooting a little is the network's estimate to absorb.)
+        let bytes = cf::number_i64((bitrate_bps as f64 * 2.0 / 8.0) as i64);
         let one = cf::number_f64(1.0);
         let limits = cf::array(&[bytes.as_ptr(), one.as_ptr()]);
         // SAFETY: a live session and CF objects owned for the call.
