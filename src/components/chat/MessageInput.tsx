@@ -68,7 +68,7 @@ export function MessageInput() {
   return (
     <Composer
       draftKey={activeChannelId}
-      placeholder={channelName ? `Message #${channelName}` : "Message"}
+      placeholder={channelName ? `Message ${channelName}` : "Message"}
       onSend={(text) => {
         const content = replying && self ? composeReply(replying.author, replying.content, text, replyPing, memberNames) : text;
         sendMessage(content);

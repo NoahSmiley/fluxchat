@@ -94,7 +94,7 @@ export const MessageRow = memo(function MessageRow({
           <Avatar name={authorName} src={authorImage} size={40} decorative className="msg-avatar" />
           <div className="msg-header">
             <span className="msg-author">{authorName}</span>
-            {searchResult && <span className="msg-channel">#{channelLabel}</span>}
+            {searchResult && <span className="msg-channel">in {channelLabel}</span>}
             <Time createdAt={createdAt} full={searchResult} className="msg-time" />
           </div>
         </>

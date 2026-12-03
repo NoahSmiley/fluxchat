@@ -73,7 +73,6 @@ export function Avatar({ name, src, size = 32, status, level, decorative = false
       aria-hidden={decorative || undefined}
       title={title}
     >
-      {hasRing && <span ref={ringRef} className="ui-avatar-ring ui-motion" aria-hidden="true" />}
       <span className="ui-avatar-face">
         {showPhoto ? (
           <img src={src} alt="" draggable={false} onError={() => setFailedSrc(src)} />
@@ -81,6 +80,7 @@ export function Avatar({ name, src, size = 32, status, level, decorative = false
           <span className="ui-avatar-initials" data-count={text.length} aria-hidden="true">{text}</span>
         )}
       </span>
+      {hasRing && <span ref={ringRef} className="ui-avatar-ring ui-motion" aria-hidden="true" />}
       {dot && <span className="ui-avatar-status" data-status={dot} aria-hidden="true" />}
     </span>
   );

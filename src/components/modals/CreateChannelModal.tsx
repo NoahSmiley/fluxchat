@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type FormEvent } from "react";
-import { Folder, Hash } from "lucide-react";
+import { Folder, MessageSquareText } from "lucide-react";
 import type { Channel } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
 import { useChatStore } from "@/stores/chat/index.js";
@@ -72,7 +72,7 @@ export function CreateChannelModal({ serverId, parentId, onClose }: {
             value={type}
             onChange={setType}
             options={[
-              { value: "text", label: "Text channel", icon: <Hash /> },
+              { value: "text", label: "Text channel", icon: <MessageSquareText /> },
               { value: "category", label: "Category", icon: <Folder /> },
             ]}
           />
@@ -83,7 +83,7 @@ export function CreateChannelModal({ serverId, parentId, onClose }: {
             value={name}
             onChange={(e) => setName(toChannelName(e.target.value))}
             placeholder={type === "category" ? "category-name" : "new-channel"}
-            icon={type === "category" ? <Folder /> : <Hash />}
+            icon={type === "category" ? <Folder /> : <MessageSquareText />}
             spellCheck={false}
           />
         </DialogField>

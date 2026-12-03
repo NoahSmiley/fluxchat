@@ -471,7 +471,7 @@ export function MessageList() {
       {dragging && (
         <div className="msg-drop" aria-hidden="true">
           <Paperclip />
-          <span>Drop to attach to #{channelName}</span>
+          <span>Drop to attach to {channelName}</span>
         </div>
       )}
 

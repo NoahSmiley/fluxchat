@@ -1,7 +1,7 @@
 import type { CSSProperties, MouseEvent, ReactNode } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { BellOff, ChevronRight, Folder, Hash, Settings, Volume2 } from "lucide-react";
+import { BellOff, ChevronRight, Folder, Settings, Volume2 } from "lucide-react";
 import type { Channel, ChannelType } from "@/types/shared.js";
 import type { TreeNode } from "@/lib/channel-tree.js";
 import { Badge, IconButton } from "@/components/ui/index.js";
@@ -11,8 +11,10 @@ const INDENT_PX = 12;
 /** Long-press to drag, so plain clicks and small pointer jitter still select channels. */
 export const DRAG_ACTIVATION = { delay: 500, tolerance: 5 };
 
+/** Text channels go by their names alone; only voice channels and categories get an icon. */
 export function ChannelIcon({ type }: { type: ChannelType }) {
-  const Icon = type === "text" ? Hash : type === "voice" ? Volume2 : Folder;
+  if (type === "text") return null;
+  const Icon = type === "voice" ? Volume2 : Folder;
   return <Icon className="channel-row-icon" aria-hidden="true" />;
 }
 

@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type FormEvent } from "react";
-import { Folder, Hash } from "lucide-react";
+import { Folder, MessageSquareText } from "lucide-react";
 import type { Channel } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
 import { useChatStore } from "@/stores/chat/index.js";
@@ -65,7 +65,7 @@ export function DeleteChannelDialog({ channel, serverId, onCancel, onDeleted }: 
     >
       <form id={formId} className="dialog-form" onSubmit={remove}>
         <p className="dialog-text">
-          <strong className="dialog-name">#{channel.name}</strong>{" "}
+          <strong className="dialog-name">{channel.name}</strong>{" "}
           {isCategory
             ? "will be deleted, with every channel inside it and all of their messages."
             : "will be deleted, with all of its messages."}{" "}
@@ -140,7 +140,7 @@ export function ChannelSettingsModal({ channel, serverId, onClose }: {
               ref={nameRef}
               value={name}
               onChange={(e) => setName(toChannelName(e.target.value))}
-              icon={isCategory ? <Folder /> : <Hash />}
+              icon={isCategory ? <Folder /> : <MessageSquareText />}
               spellCheck={false}
             />
           </DialogField>

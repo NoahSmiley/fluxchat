@@ -61,7 +61,7 @@ function stats(t: number, overrides: Partial<NativeStats> = {}): NativeStats {
     echo: { erlDb: 18.2, erleDb: 24.6, delayMs: 12, residualEchoLikelihood: 0.02 },
     aecDelayMs: 12, inputLatencyMs: 10.7, outputLatencyMs: 14.2,
     playoutBufferMs: 42, playoutTargetMs: 40, driftPpm: -12, playoutUnderruns: 3, playoutConcealedMs: 60,
-    playoutTrimmedMs: 120, playoutInsertedMs: 80, playoutLeadMs: 10, deviceUnderruns: 0, limiterBlocks: 0,
+    playoutTrimmedMs: 120, playoutInsertedMs: 80, playoutLeadMs: 10, deviceUnderruns: 0, playoutPulls: 48210, pulledSources: 2, limiterBlocks: 0,
     gateOpen: speech > 0.6, gateOpenings: 214, prerollFrames: 642, inputOverflows: 0, echoReferenceDropped: 0,
     framesSent: 184_220, sendFailures: 0, remoteTracks: 3, devices: DEVICE_STATUS,
     ...overrides,

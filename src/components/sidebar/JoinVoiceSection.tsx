@@ -11,7 +11,7 @@ import { useVoiceStore } from "@/stores/voice/index.js";
 import { IconButton } from "@/components/ui/index.js";
 import { AnimatedList, type ItemState } from "@/components/AnimatedList.js";
 import type { SidebarOverlay } from "./ChannelSidebarMenus.js";
-import { AnimatedUserRows, CollapsedAvatars, createRoom, RoomRenameInput, ROW_MOTION_MS, toggleRoomLock } from "./JoinVoiceHelpers.js";
+import { AnimatedUserRows, CollapsedAvatars, createRoom, RoomRenameInput, ROW_MOTION_MS, toggleRoomLock, useOpenRoomBlock } from "./JoinVoiceHelpers.js";
 import { SectionHeader } from "./SectionHeader.js";
 import { MEMBER_DRAG_TYPE } from "./voicePresence.js";
 
@@ -125,9 +125,33 @@ function RoomItem(props: RoomItemProps) {
 }
 
 /**
+ * "Create room" at the foot of the list. It folds away while the room rules say no (someone is
+ * alone in a room: you, or someone you could join) and folds back when a room may be opened.
+ */
+function CreateRoomRow({ serverId }: { serverId: string }) {
+  const blocked = useOpenRoomBlock() !== null;
+  return (
+    <AnimatedList
+      items={blocked ? [] : [{ key: "create-room" }]}
+      duration={ROW_MOTION_MS}
+      renderItem={(_, state) => (
+        <div key="create-room" className="fold-slot" data-state={state}>
+          <div className="fold-slot-clip">
+            <button type="button" className="room-create" onClick={() => createRoom(serverId)} disabled={state === "exiting"}>
+              <Plus className="room-create-icon" aria-hidden="true" />
+              <span>Create room</span>
+            </button>
+          </div>
+        </div>
+      )}
+    />
+  );
+}
+
+/**
  * The Rooms section: every room someone is in (and the one you're in), with the people in each,
  * who is talking, and their mute and deafen state. Click a room to join it; locked rooms are
- * knocked on. Rooms and people fold in and out as they come and go.
+ * knocked on. Rooms and people fold in and out as they come and go. "Create room" sits at the foot.
  */
 export function JoinVoiceSection({ serverId, isOwnerOrAdmin, renamingRoomId, collapsedRooms, onRenameDone, onOverlay }: {
   serverId: string;
@@ -184,11 +208,7 @@ export function JoinVoiceSection({ serverId, isOwnerOrAdmin, renamingRoomId, col
 
   return (
     <section className="sidebar-section" aria-label="Rooms">
-      <SectionHeader
-        title="Rooms"
-        action={<IconButton size="sm" label="Create room" icon={<Plus />} onClick={() => createRoom(serverId)} />}
-      />
-      {rooms.length === 0 && <p className="sidebar-empty">Nobody is in a room.</p>}
+      <SectionHeader title="Rooms" />
       <div className="room-list">
         <AnimatedList
           items={rooms}
@@ -219,6 +239,7 @@ export function JoinVoiceSection({ serverId, isOwnerOrAdmin, renamingRoomId, col
             />
           )}
         />
+        <CreateRoomRow serverId={serverId} />
       </div>
     </section>
   );

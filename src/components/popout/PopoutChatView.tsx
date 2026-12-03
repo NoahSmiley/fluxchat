@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Hash } from "lucide-react";
 import type { CustomEmoji, MemberWithUser, Message, SessionUser } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
 import { onStateUpdate, sendCommand } from "@/lib/broadcast.js";
@@ -82,9 +81,9 @@ export function PopoutChatView({ initial }: { initial?: { messages: Message[]; c
 
   return (
     <div className="popout-chat-view chat-view">
-      <ConversationHeader icon={<Hash />} title={channelName ?? "Chat"} />
+      <ConversationHeader title={channelName ?? "Chat"} />
       <div className="msg-pane">
-        <div ref={scrollRef} className="msg-scroll" role="list" aria-label={`Messages in #${channelName ?? ""}`} onScroll={anchor.onScroll}>
+        <div ref={scrollRef} className="msg-scroll" role="list" aria-label={`Messages in ${channelName ?? "this channel"}`} onScroll={anchor.onScroll}>
           <div ref={contentRef} className="msg-content">
             {items.map((item) => {
               if (item.kind === "day") return <DayDivider key={item.key} label={item.label} />;
@@ -115,7 +114,7 @@ export function PopoutChatView({ initial }: { initial?: { messages: Message[]; c
       </div>
       <Composer
         draftKey={channelName}
-        placeholder={channelName ? `Message #${channelName}` : "Message"}
+        placeholder={channelName ? `Message ${channelName}` : "Message"}
         onSend={(content) => sendCommand({ type: "send-message", content })}
         customEmojis={customEmojis}
         mentionables={members.filter((m) => m.userId !== self?.id).map((m) => ({ userId: m.userId, username: m.username, image: m.image }))}

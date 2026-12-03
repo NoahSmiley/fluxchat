@@ -6,7 +6,7 @@ import { useChatStore } from "@/stores/chat/index.js";
 import { DropdownMenu, IconButton, type MenuEntry } from "@/components/ui/index.js";
 import { ChannelSidebarMenus, type SidebarOverlay } from "./ChannelSidebarMenus.js";
 import { ChannelTree } from "./ChannelTree.js";
-import { createRoom } from "./JoinVoiceHelpers.js";
+import { createRoom, useOpenRoomBlock } from "./JoinVoiceHelpers.js";
 import { JoinVoiceSection } from "./JoinVoiceSection.js";
 import { SectionHeader } from "./SectionHeader.js";
 import { useToggleSet } from "./useToggleSet.js";
@@ -21,10 +21,11 @@ function ServerHeader({ serverId, isOwnerOrAdmin, onOverlay }: {
     name: s.servers.find((sv) => sv.id === serverId)?.name ?? "",
     hasUnread: s.unreadChannels.size > 0 || Object.keys(s.mentionCounts).length > 0,
   })));
+  const canOpenRoom = useOpenRoomBlock() === null;
 
   const items: MenuEntry[] = [
     ...(isOwnerOrAdmin ? [{ label: "Create channel", icon: <Plus />, onClick: () => onOverlay({ kind: "create" }) }] : []),
-    { label: "Create room", icon: <AudioLines />, onClick: () => createRoom(serverId) },
+    ...(canOpenRoom ? [{ label: "Create room", icon: <AudioLines />, onClick: () => createRoom(serverId) }] : []),
     { type: "separator" },
     {
       label: "Mark all as read",

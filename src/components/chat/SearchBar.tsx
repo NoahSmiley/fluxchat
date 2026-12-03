@@ -23,7 +23,7 @@ function tagValue(key: FilterKey, filters: AppliedFilters): string | null {
   switch (key) {
     case "from": return filters.from?.username ?? null;
     case "mentions": return filters.mentions?.username ?? null;
-    case "in": return filters.in ? `#${filters.in.name}` : null;
+    case "in": return filters.in?.name ?? null;
     default: return filters[key];
   }
 }

@@ -1,10 +1,13 @@
-import { memo } from "react";
+import { memo, useMemo } from "react";
+import { useShallow } from "zustand/react/shallow";
 import type { Channel, MemberWithUser, VoiceParticipant } from "@/types/shared.js";
 import type { VoiceUser } from "@/stores/voice/types.js";
 import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
+import { nextRoomName, openRoomBlock, type OpenRoomBlock, type RoomOccupancy } from "@/lib/rooms.js";
 import { playLockSound, playUnlockSound } from "@/lib/sounds.js";
 import { Avatar } from "@/components/ui/index.js";
+import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { AnimatedList } from "@/components/AnimatedList.js";
@@ -38,23 +41,63 @@ export function toggleRoomLock(roomId: string, serverId: string) {
   });
 }
 
-/** Opens a new room named "Room n" (the first free n) and joins it. */
+/** The server's voice rooms with who is in them; you count as in the room you're connected to. */
+function roomOccupancy(
+  channels: Channel[],
+  channelParticipants: Record<string, VoiceParticipant[]>,
+  connectedChannelId: string | null,
+  selfId: string,
+): RoomOccupancy[] {
+  return channels
+    .filter((c) => c.type === "voice")
+    .map((c) => {
+      const userIds = (channelParticipants[c.id] ?? []).map((p) => p.userId);
+      if (c.id === connectedChannelId && !userIds.includes(selfId)) userIds.push(selfId);
+      return { id: c.id, name: c.name, isLocked: !!c.isLocked, userIds };
+    });
+}
+
+function currentOpenRoomBlock(): OpenRoomBlock | null {
+  const selfId = useAuthStore.getState().user?.id;
+  if (!selfId) return null;
+  const { channelParticipants, connectedChannelId } = useVoiceStore.getState();
+  return openRoomBlock(roomOccupancy(useChatStore.getState().channels, channelParticipants, connectedChannelId, selfId), selfId);
+}
+
+/** Why you can't open a room right now (see src/lib/rooms.ts), or null when you can. */
+export function useOpenRoomBlock(): OpenRoomBlock | null {
+  const selfId = useAuthStore((s) => s.user?.id);
+  const channels = useChatStore((s) => s.channels);
+  const { channelParticipants, connectedChannelId } = useVoiceStore(useShallow((s) => ({
+    channelParticipants: s.channelParticipants, connectedChannelId: s.connectedChannelId,
+  })));
+  return useMemo(
+    () => (selfId ? openRoomBlock(roomOccupancy(channels, channelParticipants, connectedChannelId, selfId), selfId) : null),
+    [channels, channelParticipants, connectedChannelId, selfId],
+  );
+}
+
+let opening = false;
+
+/** Opens a new room named "Room n" (the first free n) and joins it, if the room rules allow one. */
 export async function createRoom(serverId: string) {
+  if (opening || currentOpenRoomBlock()) return;
   const { channels, selectChannel } = useChatStore.getState();
   const { channelParticipants, connectedChannelId } = useVoiceStore.getState();
-  const takenNames = new Set(channels
+  const name = nextRoomName(channels
     .filter((c) => c.isRoom && ((channelParticipants[c.id]?.length ?? 0) > 0 || c.id === connectedChannelId))
     .map((c) => c.name));
-  let n = 1;
-  while (takenNames.has(`Room ${n}`)) n++;
+  opening = true;
   try {
-    const room = await api.createRoom(serverId, `Room ${n}`);
+    const room = await api.createRoom(serverId, name);
     // Show it now rather than waiting for the room_created event.
     useChatStore.setState((s) => (s.channels.some((c) => c.id === room.id) ? s : { channels: [...s.channels, room] }));
     selectChannel(room.id);
-    useVoiceStore.getState().joinVoiceChannel(room.id);
+    await useVoiceStore.getState().joinVoiceChannel(room.id);
   } catch (err) {
     dbg("ui", "Failed to create room:", err);
+  } finally {
+    opening = false;
   }
 }
 

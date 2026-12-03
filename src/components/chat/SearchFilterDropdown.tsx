@@ -1,5 +1,5 @@
 import { useMemo, useRef, useImperativeHandle, type Ref } from "react";
-import { AtSign, CalendarDays, FileText, Hash, Image, Link, Paperclip, User, Video, Volume2, type LucideIcon } from "lucide-react";
+import { AtSign, CalendarDays, FileText, Image, Link, MessageSquareText, Paperclip, User, Video, Volume2, type LucideIcon } from "lucide-react";
 import type { Channel, MemberWithUser, PresenceStatus } from "@/types/shared.js";
 import { Avatar } from "@/components/ui/index.js";
 import { SearchDatePicker, type SearchDatePickerHandle } from "./SearchDatePicker.js";
@@ -28,7 +28,7 @@ const MAX_SUGGESTIONS = 8;
 const FILTER_OPTIONS: { key: FilterKey; label: string; Icon: LucideIcon }[] = [
   { key: "from", label: "From a person", Icon: User },
   { key: "mentions", label: "Mentions a person", Icon: AtSign },
-  { key: "in", label: "In a channel", Icon: Hash },
+  { key: "in", label: "In a channel", Icon: MessageSquareText },
   { key: "has", label: "Has a link, image or file", Icon: Paperclip },
   { key: "before", label: "Before a date", Icon: CalendarDays },
   { key: "on", label: "On a date", Icon: CalendarDays },
@@ -101,7 +101,7 @@ export function SearchFilterDropdown({ ref, id, mode, selectedIndex, onActive, q
     if (mode === "in") {
       return {
         label: MODE_LABELS.in,
-        items: matchingChannels.map((c) => ({ key: c.id, leading: icon(Hash), label: c.name })),
+        items: matchingChannels.map((c) => ({ key: c.id, leading: icon(MessageSquareText), label: c.name })),
         pick: (i) => { const c = matchingChannels[i]; if (c) onApply("in", c); },
       };
     }

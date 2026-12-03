@@ -2,7 +2,7 @@
    out of the photo. Set it on a container when the avatar sits on anything but --bg-primary. */
 .ui-avatar {
   --status-size: clamp(10px, calc(var(--avatar-size) * 0.3), 18px);
-  --ring-gap: clamp(2px, calc(var(--avatar-size) * 0.06), 3px);
+  --ring-gap: clamp(1px, calc(var(--avatar-size) * 0.04), 3px);
 
   position: relative;
   display: inline-flex;
@@ -52,13 +52,17 @@
   font-size: calc(var(--avatar-size) * 0.36);
 }
 
-/* Speaking: an outline that follows the level (avatarLevel.ts sets its width and opacity). */
+/* Speaking: a ring drawn inside the avatar's own circle, over the edge of the face, with a thin
+   cut between ring and face. Nothing grows, so a speaking face keeps its size and place and a
+   column of faces stays evenly spaced. It paints over the face by coming after it (Avatar.tsx), not
+   by z-index. avatarLevel.ts sets --ring-w and drives the opacity. */
 .ui-avatar-ring {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  outline: 0 solid var(--speaking);
-  outline-offset: var(--ring-gap);
+  box-shadow:
+    inset 0 0 0 var(--ring-w, 2px) var(--speaking),
+    inset 0 0 0 calc(var(--ring-w, 2px) + var(--ring-gap)) var(--avatar-cutout, var(--bg-primary));
   opacity: 0;
   pointer-events: none;
 }

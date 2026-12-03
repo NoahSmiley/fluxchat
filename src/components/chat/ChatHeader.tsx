@@ -1,6 +1,5 @@
 import { lazy, Suspense, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { Hash } from "lucide-react";
 import { useChatStore } from "@/stores/chat/index.js";
 import type { SearchFilters } from "@/stores/chat/types.js";
 import { Button } from "@/components/ui/index.js";
@@ -11,7 +10,7 @@ function describeSearch(query: string, filters: SearchFilters): string[] {
   const parts: string[] = [];
   if (query) parts.push(`"${query}"`);
   if (filters.fromUsername) parts.push(`from ${filters.fromUsername}`);
-  if (filters.inChannelName) parts.push(`in #${filters.inChannelName}`);
+  if (filters.inChannelName) parts.push(`in ${filters.inChannelName}`);
   if (filters.has) parts.push(`with a ${filters.has}`);
   if (filters.mentionsUsername) parts.push(`mentioning @${filters.mentionsUsername}`);
   if (filters.before) parts.push(`before ${filters.before}`);
@@ -22,14 +21,15 @@ function describeSearch(query: string, filters: SearchFilters): string[] {
 
 /** The 48px bar over a conversation: what it is, and actions on the right. */
 export function ConversationHeader({ icon, title, topic, actions }: {
-  icon: ReactNode;
+  /** Leading mark (a DM's avatar); channels go by name alone. */
+  icon?: ReactNode;
   title: ReactNode;
   topic?: ReactNode;
   actions?: ReactNode;
 }) {
   return (
     <div className="conv-header">
-      <span className="conv-header-icon" aria-hidden="true">{icon}</span>
+      {icon && <span className="conv-header-icon" aria-hidden="true">{icon}</span>}
       <h1 className="conv-header-title">{title}</h1>
       {topic && <span className="conv-header-topic">{topic}</span>}
       {actions && <div className="conv-header-actions">{actions}</div>}
@@ -62,7 +62,6 @@ export function ChatHeader() {
   return (
     <>
       <ConversationHeader
-        icon={<Hash />}
         title={channelName}
         actions={<Suspense fallback={<div className="search-bar" />}><SearchBar /></Suspense>}
       />

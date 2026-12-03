@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ArrowDown, Hash } from "lucide-react";
+import { ArrowDown, MessageSquareText } from "lucide-react";
 import { Button } from "@/components/ui/index.js";
 
 /** A hairline across the list with the day: "Today", "Yesterday", "Monday, November 30". */
@@ -34,9 +34,9 @@ export function ChannelStart({ icon, title, description }: { icon: ReactNode; ti
 export function TextChannelStart({ name }: { name: string }) {
   return (
     <ChannelStart
-      icon={<Hash />}
-      title={<>Welcome to #{name}</>}
-      description={<>This is the start of the #{name} channel.</>}
+      icon={<MessageSquareText />}
+      title={<>Welcome to {name}</>}
+      description={<>This is the start of the {name} channel.</>}
     />
   );
 }
