@@ -21,11 +21,17 @@
 //!
 //! `--no-e2ee` publishes without frame encryption (to measure what it costs), `--uplink-loss
 //! 0.02` loses that share of the publisher's outgoing RTP (webrtc-sys's network simulator),
+//! `--uplink-burst 0.004,0.2` loses it in bursts instead (Gilbert-Elliott: good to bad, bad to
+//! good; here 2% in bursts of 5 packets on average), `--downlink-loss` / `--downlink-burst` the
+//! same for what the native viewer receives, `--uplink-kbps` / `--downlink-kbps` (with
+//! `--queue-ms`, 200 by default) put a bottleneck link in either direction,
 //! `--target display:<id>` streams a real display instead (no stamps: delivery only),
 //! `--browser-publish` runs the old path instead: Chromium publishing a stamped canvas with
 //! the webview's screen share settings (H.264 through libwebrtc's own encoder).
 //!
 //! The last line is one JSON object with everything measured.
+
+#![recursion_limit = "256"]
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -65,9 +71,17 @@ struct Args {
     browser_publish: bool,
     chromium: Option<String>,
     uplink_loss: f32,
+    uplink_burst: Option<(f32, f32)>,
+    downlink_loss: f32,
+    downlink_burst: Option<(f32, f32)>,
+    uplink_kbps: u32,
+    downlink_kbps: u32,
+    queue_ms: u32,
     bitrate_kbps: Option<u64>,
     quality_every: u32,
     audio: bool,
+    rtx: bool,
+    layers: u32,
     label: String,
     dump: PathBuf,
 }
@@ -90,9 +104,17 @@ fn parse_args() -> Result<Args, String> {
         browser_publish: false,
         chromium: None,
         uplink_loss: 0.0,
+        uplink_burst: None,
+        downlink_loss: 0.0,
+        downlink_burst: None,
+        uplink_kbps: 0,
+        downlink_kbps: 0,
+        queue_ms: 200,
         bitrate_kbps: None,
         quality_every: 30,
         audio: true,
+        rtx: true,
+        layers: 1,
         label: String::new(),
         dump: std::env::temp_dir().join("flux-stream-e2e"),
     };
@@ -132,15 +154,43 @@ fn parse_args() -> Result<Args, String> {
             "--browser-publish" => a.browser_publish = true,
             "--chromium" => a.chromium = Some(val()?),
             "--uplink-loss" => a.uplink_loss = val()?.parse().map_err(|e| format!("{e}"))?,
+            "--uplink-burst" => a.uplink_burst = Some(pair(&val()?)?),
+            "--downlink-loss" => a.downlink_loss = val()?.parse().map_err(|e| format!("{e}"))?,
+            "--downlink-burst" => a.downlink_burst = Some(pair(&val()?)?),
+            "--uplink-kbps" => a.uplink_kbps = val()?.parse().map_err(|e| format!("{e}"))?,
+            "--downlink-kbps" => a.downlink_kbps = val()?.parse().map_err(|e| format!("{e}"))?,
+            "--queue-ms" => a.queue_ms = val()?.parse().map_err(|e| format!("{e}"))?,
             "--bitrate" => a.bitrate_kbps = Some(val()?.parse().map_err(|e| format!("{e}"))?),
             "--quality-every" => a.quality_every = val()?.parse().map_err(|e| format!("{e}"))?,
             "--no-audio" => a.audio = false,
+            "--no-rtx" => a.rtx = false,
+            "--layers" => a.layers = val()?.parse().map_err(|e| format!("{e}"))?,
             "--label" => a.label = val()?,
             "--dump" => a.dump = val()?.into(),
             other => return Err(format!("unknown argument {other}")),
         }
     }
     Ok(a)
+}
+
+/// `p,r`.
+fn pair(v: &str) -> Result<(f32, f32), String> {
+    let (p, r) = v.split_once(',').ok_or("expected p,r")?;
+    Ok((
+        p.parse().map_err(|e| format!("{e}"))?,
+        r.parse().map_err(|e| format!("{e}"))?,
+    ))
+}
+
+impl Args {
+    fn simulates(&self) -> bool {
+        self.uplink_loss > 0.0
+            || self.uplink_burst.is_some()
+            || self.downlink_loss > 0.0
+            || self.downlink_burst.is_some()
+            || self.uplink_kbps > 0
+            || self.downlink_kbps > 0
+    }
 }
 
 fn token(a: &Args, identity: &str, sources: &[&str]) -> Result<String, String> {
@@ -176,6 +226,8 @@ fn hex(b: &[u8]) -> String {
 #[derive(Default)]
 struct Seen {
     frames: Vec<(u32, i64, u32, u32)>,
+    /// Wall clock (microseconds) when each stamped frame arrived, in arrival order.
+    arrivals: Vec<u64>,
     /// Sampled luma for quality: frame number, size, pixels.
     samples: Vec<(u32, u32, u32, Vec<u8>)>,
     unstamped: u64,
@@ -255,7 +307,26 @@ fn summarize(
         *sizes.entry(format!("{}x{}", f.2, f.3)).or_default() += 1;
     }
     let repeats = seen.frames.len() as u64 - numbers.len() as u64;
+    // Freezes: gaps of 100 ms and more between frames; stalled time: everything over one frame
+    // interval in gaps longer than two.
+    let interval_us = 1_000_000 / fps_hint.max(1) as u64;
+    let (mut freezes, mut frozen_us, mut stalled_us, mut max_gap_us) = (0u64, 0u64, 0u64, 0u64);
+    for w in seen.arrivals.windows(2) {
+        let gap = w[1].saturating_sub(w[0]);
+        max_gap_us = max_gap_us.max(gap);
+        if gap >= 100_000 {
+            freezes += 1;
+            frozen_us += gap;
+        }
+        if gap > 2 * interval_us {
+            stalled_us += gap - interval_us;
+        }
+    }
     json!({
+        "freezes": freezes,
+        "frozenMs": frozen_us / 1000,
+        "stalledMs": stalled_us / 1000,
+        "maxGapMs": max_gap_us / 1000,
         "codec": seen.codec,
         "framesDecoded": seen.frames.len(),
         "uniqueFrames": numbers.len(),
@@ -305,11 +376,21 @@ fn env_logger_init() {
                     Err(_) => false,
                 };
             }
+            // FLUX_HARNESS_DEBUG=1 adds the stream's debug lines (every rate change).
+            if m.target().starts_with("flux_voice::stream")
+                && m.level() == log::Level::Debug
+                && std::env::var_os("FLUX_HARNESS_DEBUG").is_some()
+            {
+                return true;
+            }
             m.level() <= log::Level::Info && m.target().starts_with("flux")
         }
         fn log(&self, r: &log::Record) {
             if self.enabled(r.metadata()) {
-                eprintln!("[{}] {}", r.level(), r.args());
+                // Seconds since the process started, to line events up.
+                static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+                let t = START.get_or_init(Instant::now).elapsed().as_secs_f64();
+                eprintln!("[{t:8.3} {}] {}", r.level(), r.args());
             }
         }
         fn flush(&self) {}
@@ -321,7 +402,10 @@ fn env_logger_init() {
 
 fn run() -> Result<(), String> {
     let a = parse_args()?;
-    if a.uplink_loss > 0.0 {
+    if !a.rtx {
+        webrtc_sys::flux::set_video_rtx(false);
+    }
+    if a.simulates() {
         // Before any peer connection factory exists.
         std::env::set_var("FLUX_NET_SIM", "1");
     }
@@ -380,6 +464,12 @@ fn run() -> Result<(), String> {
                 "rttMs": stats.rtt_ms,
                 "sendDelayMs": stats.packet_send_delay_ms,
                 "lost": stats.fraction_lost,
+                "layers": stats.layers.iter().map(|l| json!([
+                    format!("{}x{}", l.width, l.height),
+                    l.target_kbps.round(),
+                    l.bitrate_kbps.round(),
+                    (l.encode_ms * 100.0).round() / 100.0,
+                ])).collect::<Vec<_>>(),
             }));
             eprintln!(
                 "[stats] {}x{}@{} cap {:.0} enc {:.0} fps, {:.2}/{:.2} ms, {:.0} kbps (target {:.0}, avail {:.0}), drops q{} e{} s{} w{}, kf {}/{} req, nack {} pli {}",
@@ -407,9 +497,19 @@ fn run() -> Result<(), String> {
     } else {
         client.measure_without_encryption(true);
     }
-    if a.uplink_loss > 0.0 {
-        webrtc_sys::flux::net_sim_uplink_loss(a.uplink_loss);
+    use webrtc_sys::flux::LossModel;
+    if let Some((p, r)) = a.uplink_burst {
+        webrtc_sys::flux::net_sim_uplink(LossModel::GilbertElliott { p, r });
+    } else if a.uplink_loss > 0.0 {
+        webrtc_sys::flux::net_sim_uplink(LossModel::Random(a.uplink_loss));
     }
+    let down = match a.downlink_burst {
+        Some((p, r)) => LossModel::GilbertElliott { p, r },
+        None if a.downlink_loss > 0.0 => LossModel::Random(a.downlink_loss),
+        None => LossModel::None,
+    };
+    webrtc_sys::flux::net_sim_configure(down, 0.0, (0, 0), 0x5eed);
+    webrtc_sys::flux::net_sim_rate(a.uplink_kbps, a.downlink_kbps, a.queue_ms);
     let target = a
         .target
         .clone()
@@ -425,6 +525,7 @@ fn run() -> Result<(), String> {
             audio: a.audio,
             cursor: true,
             bitrate_kbps: a.bitrate_kbps,
+            layers: a.layers,
         }))
         .map_err(|e| e.to_string())?;
     eprintln!(
@@ -438,11 +539,7 @@ fn run() -> Result<(), String> {
     rt.block_on(client.stop());
     let net = webrtc_sys::flux::net_stats();
 
-    let native_seen = native.map(|n| {
-        n.stop.store(true, Ordering::Relaxed);
-        std::thread::sleep(Duration::from_millis(200));
-        std::mem::take(&mut *n.seen.lock())
-    });
+    let native_seen = native.map(|n| finish_native(&rt, n));
     let browser_seen = match browser {
         Some(b) => Some(finish_browser(b)?),
         None => None,
@@ -468,7 +565,13 @@ fn run() -> Result<(), String> {
         "negotiated": stats.negotiated_codec,
         "e2ee": a.e2ee,
         "mode": format!("{:?}", a.mode).to_lowercase(),
+        "rtx": a.rtx,
         "uplinkLoss": a.uplink_loss,
+        "uplinkBurst": a.uplink_burst.map(|(p, r)| json!([p, r])),
+        "downlinkLoss": a.downlink_loss,
+        "downlinkBurst": a.downlink_burst.map(|(p, r)| json!([p, r])),
+        "uplinkKbps": a.uplink_kbps,
+        "downlinkKbps": a.downlink_kbps,
         "capture": format!("{}x{}@{}", capture.0, capture.1, a.size.2),
         "seconds": (secs * 10.0).round() / 10.0,
         "publisher": {
@@ -498,15 +601,27 @@ fn run() -> Result<(), String> {
             "keyframes": stats.keyframes,
             "keyframeRequests": stats.keyframe_requests,
             "resolutionChanges": stats.resolution_changes,
+            "layers": serde_json::to_value(&stats.layers).unwrap_or_default(),
             "finalSize": format!("{}x{}@{}", stats.width, stats.height, stats.fps),
             "nack": stats.nack_count,
             "pli": stats.pli_count,
             "retransmitted": stats.retransmitted_packets,
             "rttMs": stats.rtt_ms,
             "audioFramesSent": stats.audio_frames_sent,
-            "netSim": { "rtpOut": net.rtp_out, "rtpOutDropped": net.rtp_out_dropped },
+            "netSim": {
+                "rtpOut": net.rtp_out,
+                "rtpOutDropped": net.rtp_out_dropped,
+                "rtpIn": net.rtp_in,
+                "rtpInDropped": net.rtp_dropped,
+                "upQueueDropped": net.up_queue_dropped,
+                "downQueueDropped": net.down_queue_dropped,
+            },
         },
-        "native": native_seen.as_ref().map(|s| summarize(s, 0, last_sent, capture, secs, a.size.2)),
+        "native": native_seen.as_ref().map(|(s, extra)| {
+            let mut v = summarize(s, 0, last_sent, capture, secs, a.size.2);
+            v["webrtc"] = extra.clone();
+            v
+        }),
         "browser": browser_seen.as_ref().map(|(s, extra)| {
             let mut v = summarize(s, 0, last_sent, capture, secs, a.size.2);
             v["webrtc"] = extra.clone();
@@ -522,6 +637,49 @@ fn run() -> Result<(), String> {
 struct NativeViewer {
     stop: Arc<AtomicBool>,
     seen: Arc<Mutex<Seen>>,
+    track: Arc<Mutex<Option<RemoteVideoTrack>>>,
+}
+
+/// Stops the native viewer: what it saw, and its receiver's view (libwebrtc's inbound stats).
+fn finish_native(rt: &tokio::runtime::Runtime, n: NativeViewer) -> (Seen, serde_json::Value) {
+    use livekit::webrtc::stats::RtcStats;
+    let track = n.track.lock().clone();
+    let mut webrtc = json!({});
+    if let Some(track) = track {
+        if let Ok(stats) = rt.block_on(track.get_stats()) {
+            for st in stats {
+                if let RtcStats::InboundRtp(i) = st {
+                    if i.stream.kind != "video" {
+                        continue;
+                    }
+                    let n = i.inbound.jitter_buffer_emitted_count.max(1) as f64;
+                    let d = i.inbound.frames_decoded.max(1) as f64;
+                    webrtc = json!({
+                        "framesReceived": i.inbound.frames_received,
+                        "framesDecoded": i.inbound.frames_decoded,
+                        "framesDropped": i.inbound.frames_dropped,
+                        "keyFramesDecoded": i.inbound.key_frames_decoded,
+                        "packetsReceived": i.received.packets_received,
+                        "packetsLost": i.received.packets_lost,
+                        "retransmittedPacketsReceived": i.inbound.retransmitted_packets_received,
+                        "nackCount": i.inbound.nack_count,
+                        "pliCount": i.inbound.pli_count,
+                        "firCount": i.inbound.fir_count,
+                        "freezeCount": i.inbound.freeze_count,
+                        "totalFreezesDuration": i.inbound.total_freeze_duration,
+                        "jitterBufferMs": i.inbound.jitter_buffer_delay / n * 1000.0,
+                        "jitterBufferTargetMs": i.inbound.jitter_buffer_target_delay / n * 1000.0,
+                        "decodeMs": i.inbound.total_decode_time / d * 1000.0,
+                        "processingMs": i.inbound.total_processing_delay / d * 1000.0,
+                        "fecPacketsReceived": i.inbound.fec_packets_received,
+                    });
+                }
+            }
+        }
+    }
+    n.stop.store(true, Ordering::Relaxed);
+    std::thread::sleep(Duration::from_millis(200));
+    (std::mem::take(&mut *n.seen.lock()), webrtc)
 }
 
 /// A LiveKit Rust subscriber that decodes the stream (VideoToolbox) and reads every stamp.
@@ -555,7 +713,8 @@ fn start_native_viewer(
         .map_err(|e| e.to_string())?;
     let stop = Arc::new(AtomicBool::new(false));
     let seen = Arc::new(Mutex::new(Seen::default()));
-    let (s2, seen2) = (stop.clone(), seen.clone());
+    let subscribed: Arc<Mutex<Option<RemoteVideoTrack>>> = Arc::new(Mutex::new(None));
+    let (s2, seen2, sub2) = (stop.clone(), seen.clone(), subscribed.clone());
     let every = a.quality_every.max(1);
     let handle = rt.handle().clone();
     rt.spawn(async move {
@@ -568,6 +727,7 @@ fn start_native_viewer(
             } = ev
             {
                 seen2.lock().codec = publication.mime_type();
+                *sub2.lock() = Some(track.clone());
                 let (s3, seen3) = (s2.clone(), seen2.clone());
                 let h2 = handle.clone();
                 std::thread::Builder::new()
@@ -615,6 +775,7 @@ fn start_native_viewer(
                                 Some((n, t, w, h, sample)) => {
                                     let t = stamp::unwrap_time(t, arrived);
                                     seen.frames.push((n, arrived as i64 - t as i64, w, h));
+                                    seen.arrivals.push(arrived);
                                     if let Some(luma) = sample {
                                         seen.samples.push((n, w, h, luma));
                                     }
@@ -627,7 +788,11 @@ fn start_native_viewer(
             }
         }
     });
-    Ok(NativeViewer { stop, seen })
+    Ok(NativeViewer {
+        stop,
+        seen,
+        track: subscribed,
+    })
 }
 
 /// Runs `f` on a decoded frame's luma plane: straight from the decoder's NV12 pixel buffer
@@ -721,6 +886,9 @@ fn finish_browser(b: BrowserViewer) -> Result<(Seen, serde_json::Value), String>
         let g = |i: usize| f.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0);
         seen.frames
             .push((g(0) as u32, g(1) as i64, g(2) as u32, g(3) as u32));
+        if f.len() > 4 {
+            seen.arrivals.push(g(4) as u64);
+        }
     }
     for entry in std::fs::read_dir(&b.dump)
         .map_err(|e| e.to_string())?
@@ -790,11 +958,7 @@ fn run_browser_publish(a: &Args, rt: &tokio::runtime::Runtime, key: &[u8]) -> Re
         .find(|l| l.starts_with('{'))
         .and_then(|l| serde_json::from_str(l).ok())
         .unwrap_or_default();
-    let native_seen = native.map(|n| {
-        n.stop.store(true, Ordering::Relaxed);
-        std::thread::sleep(Duration::from_millis(200));
-        std::mem::take(&mut *n.seen.lock())
-    });
+    let native_seen = native.map(|n| finish_native(rt, n).0);
     let browser_seen = match browser {
         Some(b) => Some(finish_browser(b)?),
         None => None,
