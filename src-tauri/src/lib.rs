@@ -42,8 +42,10 @@ pub fn run() -> tauri::Result<()> {
             voice::voice_receive_stats,
             voice::voice_set_bitrate,
             voice::voice_set_deafened,
+            voice::voice_set_e2ee_key,
             voice::voice_set_muted,
             voice::voice_set_participant_volume,
+            voice::voice_set_send_key_index,
             voice::voice_stats,
             #[cfg(windows)]
             global_keys::start_global_key_listen,
