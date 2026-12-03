@@ -120,6 +120,9 @@ pub struct AudioRuntime {
     device_thread: Mutex<Option<JoinHandle<()>>>,
     status: Arc<Mutex<DeviceStatus>>,
     loopback: Mutex<Option<u64>>,
+    /// This runtime's playout pulls libwebrtc's remote audio on the
+    /// device clock (only one runtime in the process can).
+    pulls_remote: bool,
 }
 
 impl AudioRuntime {
@@ -170,6 +173,15 @@ impl AudioRuntime {
             .map_err(|e| VoiceError::Audio(format!("cannot start the capture thread: {e}")))?;
         let worker = capture_thread.thread().clone();
 
+        // Remote audio on the output device's clock: this playout pulls
+        // every NetEq just before it mixes. Another runtime in the process
+        // may already hold the clock (the headless harness runs two). Claimed
+        // after everything that can fail, so `shutdown` always releases it.
+        let pulls_remote = crate::device_clock_pull() && webrtc_sys::flux::claim_playout_clock();
+        if pulls_remote {
+            playout.set_puller(Some(Box::new(webrtc_sys::flux::pull_playout)));
+        }
+
         let status = Arc::new(Mutex::new(DeviceStatus::default()));
         let (device_tx, device_rx) = mpsc::channel();
         let rt = Arc::new(Self {
@@ -186,6 +198,7 @@ impl AudioRuntime {
             device_thread: Mutex::new(None),
             status: status.clone(),
             loopback: Mutex::new(None),
+            pulls_remote,
         });
 
         // Streams are created, run and dropped on the device thread. The
@@ -348,6 +361,21 @@ impl AudioRuntime {
         self.playout.add_source(SourceKind::Remote, gain)
     }
 
+    /// Whether remote tracks should be handed to the playout as pulled
+    /// sources ([`AudioRuntime::add_pulled_source`]).
+    pub fn pulls_remote(&self) -> bool {
+        self.pulls_remote
+    }
+
+    /// A remote track the playout pulls on the device clock.
+    pub(crate) fn add_pulled_source(
+        &self,
+        gain: Arc<AtomicU32>,
+        source: Box<dyn crate::playout::PulledSource>,
+    ) -> u64 {
+        self.playout.add_pulled_source(gain, source)
+    }
+
     pub fn remove_source(&self, id: u64) {
         self.playout.remove_source(id);
     }
@@ -375,6 +403,10 @@ impl AudioRuntime {
         self.playout.stop_worker();
         if let Some(t) = self.playout_thread.lock().take() {
             let _ = t.join();
+            if self.pulls_remote {
+                // libwebrtc's own timer takes remote audio back.
+                webrtc_sys::flux::release_playout_clock();
+            }
         }
     }
 }

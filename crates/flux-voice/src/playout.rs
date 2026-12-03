@@ -15,28 +15,33 @@
 //! (the thread was late) raises the lead by 1 ms, up to the device period
 //! plus 30 ms of read-ahead; it relaxes by 0.5 ms per 10 s without one.
 //!
-//! Clocks. Remote audio arrives in 10 ms blocks on libwebrtc's playout
-//! clock (its synthetic audio device ticks every 10 ms of system time, one
-//! NetEq pull per tick; the SDK offers no way to tick it from the device),
-//! while the device consumes on its own crystal. The resampler that
-//! converts 48 kHz to the device rate runs a slowly adjusted ratio (a PI
-//! loop, at most +-0.3 %, inaudible) that holds the remote buffers at their
-//! target fill.
+//! Clocks. Remote audio is pulled on the output device's clock: when this
+//! playout owns libwebrtc's playout clock (see [`PulledSource`]), it pulls
+//! every remote stream's NetEq 10 ms at a time, just before it mixes, and
+//! the frames arrive in its per-source buffers synchronously. NetEq then
+//! conceals losses and absorbs the sender's clock itself, and a remote
+//! source holds at most one pull of leftovers. Sources fed from elsewhere
+//! (the mic test's loopback, or remote audio when another client in the
+//! process owns the clock and libwebrtc's own 10 ms timer drives it) arrive
+//! on another clock; for them the resampler that converts 48 kHz to the
+//! device rate runs a slowly adjusted ratio (a PI loop, at most +-0.3 %,
+//! inaudible) that holds their buffers at their target fill.
 //!
-//! Targets. Each source's target fill adapts to how its arrivals actually
-//! dip: every 10 ms the dip below its mean fill (plus anything concealed)
-//! goes into a histogram that forgets with a 5 s time constant, and the
-//! target is its 99.9th percentile (in effect the deepest dip of the last
-//! few seconds) plus 3 ms, never below the configured floor. A shortfall
-//! also lifts the target at once by its depth, a lift that halves every
-//! second. So a lone hiccup costs one concealment, a jittery stretch raises
-//! the latency only while it lasts, and the target is back down within
-//! seconds after it.
+//! Targets (sources on another clock). Each source's target fill adapts to
+//! how its arrivals actually dip: every 10 ms the dip below its mean fill
+//! (plus anything concealed) goes into a histogram that forgets with a 5 s
+//! time constant, and the target is its 99.9th percentile (in effect the
+//! deepest dip of the last few seconds) plus 3 ms, never below the
+//! configured floor. A shortfall also lifts the target at once by its
+//! depth, a lift that halves every second. So a lone hiccup costs one
+//! concealment, a jittery stretch raises the latency only while it lasts,
+//! and the target is back down within seconds after it.
 //!
-//! Corrections ([`crate::stretch`]). A source that runs dry is concealed
-//! (its last pitch period repeated, crossfaded back) instead of going
-//! silent; one more than 10 ms over its target gets time removed (WSOLA, in
-//! pauses or on pitch periods), one 6 ms under gets a period inserted.
+//! Corrections ([`crate::stretch`]; sources on another clock, a pulled
+//! source needs none). A source that runs dry is concealed (its last pitch
+//! period repeated, crossfaded back) instead of going silent; one more than
+//! 10 ms over its target gets time removed (WSOLA, in pauses or on pitch
+//! periods), one 6 ms under gets a period inserted.
 //!
 //! The mixer state sits behind a mutex that only the playout thread takes
 //! while a stream runs; control threads queue commands through a lock-free
@@ -181,7 +186,14 @@ pub struct PlayoutStats {
     pub lead_us: AtomicU32,
     /// Blocks in which the limiter reduced the gain.
     pub limited_blocks: AtomicU64,
+    /// Pulls of libwebrtc's remote audio clock, and the remote sources fed
+    /// that way.
+    pub pulls: AtomicU64,
+    pub pulled_sources: AtomicU32,
 }
+
+/// Lets a puller travel through the `Any + Send` garbage queue.
+struct SendPuller(#[allow(dead_code)] Puller);
 
 /// Values the control side changes without commands.
 pub struct PlayoutParams {
@@ -224,10 +236,29 @@ pub(crate) struct DeviceTiming {
 
 type Garbage = Box<dyn Any + Send>;
 
+/// Remote audio this playout pulls itself: after each pull of libwebrtc's
+/// playout clock ([`PlayoutShared::set_puller`]), the 10 ms each stream
+/// decoded is waiting in it.
+pub trait PulledSource: Send {
+    /// Moves what the last pull delivered into `out` (48 kHz mono);
+    /// returns how many samples.
+    fn drain(&mut self, out: &mut Producer<f32>) -> usize;
+}
+
+/// Pulls 10 ms from every remote stream; false when none is playing.
+pub type Puller = Box<dyn FnMut() -> bool + Send>;
+
+/// Most pulls one mix step may make (normally one per 10 ms).
+const MAX_PULLS_PER_STEP: u32 = 3;
+
+/// What one pull delivers per source: 10 ms at 48 kHz.
+const PULL_SAMPLES: usize = RATE as usize / 100;
+
 enum Cmd {
     Add(Box<Slot>),
     Remove(u64),
     RenderSink(Option<RenderSink>),
+    Puller(Option<Puller>),
 }
 
 /// The dip statistics behind a source's adaptive target.
@@ -307,6 +338,10 @@ struct Slot {
     id: u64,
     kind: SourceKind,
     rx: Consumer<f32>,
+    /// A pulled source and the producer end of its own ring.
+    pulled: Option<(Box<dyn PulledSource>, Producer<f32>)>,
+    /// The pulled source delivered on the last pull.
+    live: bool,
     gain: Arc<AtomicU32>,
     /// Gain currently applied (ramped toward the target).
     g: f32,
@@ -445,6 +480,8 @@ impl PlayoutShared {
             id,
             kind,
             rx,
+            pulled: None,
+            live: false,
             gain,
             g,
             primed: false,
@@ -455,6 +492,35 @@ impl PlayoutShared {
             targeter: Targeter::new(self.floor),
         })));
         (id, tx)
+    }
+
+    /// Adds remote audio that the playout pulls on the device clock.
+    pub fn add_pulled_source(&self, gain: Arc<AtomicU32>, source: Box<dyn PulledSource>) -> u64 {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = RingBuffer::new(RATE as usize * SOURCE_RING_MS / 1000);
+        let g = f32::from_bits(gain.load(Ordering::Relaxed));
+        self.send(Cmd::Add(Box::new(Slot {
+            id,
+            kind: SourceKind::Remote,
+            rx,
+            pulled: Some((source, tx)),
+            live: false,
+            gain,
+            g,
+            primed: true,
+            stretch: Stretcher::new(),
+            plan: Plan::default(),
+            fill_mean: 0.0,
+            excess_age: 0.0,
+            targeter: Targeter::new(0),
+        })));
+        id
+    }
+
+    /// Hands over (or takes back) libwebrtc's remote audio clock: with a
+    /// puller, remote audio advances only when this playout pulls it.
+    pub fn set_puller(&self, puller: Option<Puller>) {
+        self.send(Cmd::Puller(puller));
     }
 
     pub fn remove_source(&self, id: u64) {
@@ -505,6 +571,9 @@ impl PlayoutShared {
     fn idle(&self) {
         let mut st = self.state.lock();
         st.drain_commands();
+        // No device: remote audio is still pulled (and dropped) so NetEq
+        // does not pile it up.
+        st.pull_remote(0, &self.stats);
         for s in st.slots.iter_mut() {
             let n = s.rx.slots();
             if n > 0 {
@@ -537,7 +606,7 @@ impl PlayoutShared {
             if !t.attached.load(Ordering::Acquire) {
                 was_attached = false;
                 self.idle();
-                std::thread::park_timeout(Duration::from_millis(20));
+                std::thread::park_timeout(Duration::from_millis(10));
                 continue;
             }
             if !was_attached {
@@ -662,6 +731,7 @@ struct Playout {
     cmd_rx: Consumer<Cmd>,
     garbage_tx: Producer<Garbage>,
     sink: Option<RenderSink>,
+    puller: Option<Puller>,
     resampler: SincFixedOut<f32>,
     /// 48 kHz samples the current render pulls from each source: a new
     /// source starts once it holds its target plus this.
@@ -731,6 +801,7 @@ impl Playout {
             cmd_rx,
             garbage_tx,
             sink: None,
+            puller: None,
             resampler,
             render_pull: 0,
             mix: vec![0.0; max_in],
@@ -790,6 +861,65 @@ impl Playout {
             Cmd::RenderSink(sink) => {
                 if let Some(old) = std::mem::replace(&mut self.sink, sink) {
                     self.dispose(Box::new(old));
+                }
+            }
+            Cmd::Puller(puller) => {
+                if let Some(old) = std::mem::replace(&mut self.puller, puller) {
+                    self.dispose(Box::new(SendPuller(old)));
+                }
+            }
+        }
+    }
+
+    /// Pulls remote audio until every pulled source that is delivering
+    /// holds `need` samples (one pull when nothing delivers yet), at most
+    /// [`MAX_PULLS_PER_STEP`] pulls.
+    fn pull_remote(&mut self, need: usize, stats: &PlayoutStats) {
+        let Some(puller) = self.puller.as_mut() else {
+            return;
+        };
+        if !self.slots.iter().any(|s| s.pulled.is_some()) {
+            return;
+        }
+        for _ in 0..MAX_PULLS_PER_STEP {
+            let mut any_live = false;
+            let mut short = false;
+            for s in self.slots.iter().filter(|s| s.pulled.is_some() && s.live) {
+                any_live = true;
+                short |= s.rx.slots() < need.max(1);
+            }
+            if any_live && !short {
+                break;
+            }
+            if !puller() {
+                break;
+            }
+            stats.pulls.fetch_add(1, Ordering::Relaxed);
+            let mut delivered = false;
+            for s in self.slots.iter_mut() {
+                if let Some((source, tx)) = s.pulled.as_mut() {
+                    let n = source.drain(tx);
+                    s.live = n > 0;
+                    delivered |= n > 0;
+                }
+            }
+            if !delivered {
+                break;
+            }
+        }
+        // Pulled only when short, a source ends a step with less than one
+        // pull left over. More can only have arrived outside the pulls (a
+        // stream's first frames, queued before its slot was added, or
+        // libwebrtc's timer handing over): it would be latency for the
+        // rest of the call, so the oldest of it goes.
+        for s in self.slots.iter_mut().filter(|s| s.pulled.is_some()) {
+            let excess = s.rx.slots().saturating_sub(need + PULL_SAMPLES);
+            if excess > 0 {
+                if let Ok(chunk) = s.rx.read_chunk(excess) {
+                    chunk.commit_all();
+                    stats
+                        .trimmed_samples
+                        .fetch_add(excess as u64, Ordering::Relaxed);
                 }
             }
         }
@@ -898,6 +1028,7 @@ impl Playout {
     /// target and plan, and returns the remote sources' mean fill error
     /// (seconds) for the drift loop.
     fn mix_sources(&mut self, need: usize, floor: usize, stats: &PlayoutStats) -> Option<f32> {
+        self.pull_remote(need, stats);
         self.mix[..need].fill(0.0);
         self.far[..need].fill(0.0);
         let ms = RATE as f32 / 1000.0;
@@ -906,8 +1037,12 @@ impl Playout {
         let mut remote_n = 0u32;
         let mut loop_err = None;
         let mut active = 0;
+        let mut pulled_n = 0u32;
         let (mut fill_sum, mut target_sum) = (0.0f64, 0.0f64);
         for slot in self.slots.iter_mut() {
+            if slot.pulled.is_some() && !slot.live && slot.rx.slots() < need {
+                continue; // not delivering (yet, or any more)
+            }
             if !slot.primed {
                 if slot.rx.slots() < slot.targeter.target + self.render_pull.max(need) {
                     continue;
@@ -955,6 +1090,14 @@ impl Playout {
             }
             slot.g = g_target;
 
+            if slot.pulled.is_some() {
+                // On the device clock: nothing to hold or correct.
+                let fill = slot.rx.slots();
+                fill_sum += fill as f64;
+                pulled_n += 1;
+                continue;
+            }
+
             // Fill bookkeeping: a removal or insertion moves the level at
             // once, so the mean follows it instead of lagging behind.
             let fill = slot.rx.slots();
@@ -997,8 +1140,10 @@ impl Playout {
             }
         }
         stats.active_sources.store(active, Ordering::Relaxed);
-        if remote_n > 0 {
-            let to_us = |v: f64| (v / remote_n as f64 * 1e6 / RATE as f64) as u32;
+        stats.pulled_sources.store(pulled_n, Ordering::Relaxed);
+        if remote_n + pulled_n > 0 {
+            let n = (remote_n + pulled_n) as f64;
+            let to_us = |v: f64| (v / n * 1e6 / RATE as f64) as u32;
             stats.buffer_us.store(to_us(fill_sum), Ordering::Relaxed);
             stats.target_us.store(to_us(target_sum), Ordering::Relaxed);
         }
@@ -1089,6 +1234,121 @@ mod tests {
         );
         assert_eq!(p.stats.underruns.load(Ordering::Relaxed), 0);
         assert_eq!(p.stats.limited_blocks.load(Ordering::Relaxed), 0);
+    }
+
+    /// A remote stream behind libwebrtc's playout clock: each pull of the
+    /// clock decodes the next 10 ms of a 100 Hz tone into it.
+    struct FakeNetEq {
+        pending: Arc<parking_lot::Mutex<Vec<f32>>>,
+    }
+
+    impl PulledSource for FakeNetEq {
+        fn drain(&mut self, out: &mut Producer<f32>) -> usize {
+            let block = std::mem::take(&mut *self.pending.lock());
+            push_all(out, &block);
+            block.len()
+        }
+    }
+
+    /// The clock puller and what it has decoded so far.
+    fn fake_clock() -> (Puller, Arc<parking_lot::Mutex<Vec<f32>>>, Arc<AtomicU64>) {
+        let pending = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let pulls = Arc::new(AtomicU64::new(0));
+        let puller: Puller = Box::new({
+            let pending = pending.clone();
+            let pulls = pulls.clone();
+            move || {
+                let n = pulls.fetch_add(1, Ordering::Relaxed);
+                pending.lock().extend((0..480).map(|i| {
+                    let t = (n * 480 + i) as f32 / 48_000.0;
+                    0.1 * (2.0 * std::f32::consts::PI * 100.0 * t).sin()
+                }));
+                true
+            }
+        });
+        (puller, pending, pulls)
+    }
+
+    #[test]
+    fn pulled_sources_play_on_the_device_clock_without_a_buffer() {
+        for (rate, block_ms) in [(RATE, 10), (RATE, 20), (44_100, 10)] {
+            let (p, mut rx) = setup(10.0, rate);
+            let (puller, pending, pulls) = fake_clock();
+            p.set_puller(Some(puller));
+            p.add_pulled_source(gain(1.0), Box::new(FakeNetEq { pending }));
+            let frames = rate as usize * block_ms / 1000;
+            let mut out = vec![0.0; frames];
+            let callbacks = 200;
+            for _ in 0..callbacks {
+                play(&p, &mut rx, &mut out);
+            }
+            // One 10 ms pull per 10 ms the device plays (less the first
+            // callback, rendered at attach before the source existed),
+            // nothing concealed or stretched, and less than one pull left
+            // over.
+            let played_ms = (callbacks * block_ms) as u64;
+            let n = pulls.load(Ordering::Relaxed);
+            assert!(
+                (played_ms / 10 - 2..=played_ms / 10 + 2).contains(&n),
+                "{rate} Hz, {block_ms} ms: {n} pulls for {played_ms} ms"
+            );
+            assert_eq!(p.stats.underruns.load(Ordering::Relaxed), 0);
+            assert_eq!(p.stats.inserted_samples.load(Ordering::Relaxed), 0);
+            assert_eq!(p.stats.trimmed_samples.load(Ordering::Relaxed), 0);
+            assert!(p.stats.buffer_us.load(Ordering::Relaxed) < 10_000);
+            assert_eq!(p.stats.pulled_sources.load(Ordering::Relaxed), 1);
+        }
+    }
+
+    #[test]
+    fn pulled_audio_comes_out_unchanged() {
+        let (p, mut rx) = setup(10.0, RATE);
+        let (puller, pending, _) = fake_clock();
+        p.set_puller(Some(puller));
+        p.add_pulled_source(gain(1.0), Box::new(FakeNetEq { pending }));
+        let mut heard = Vec::new();
+        let mut out = vec![0.0; 480];
+        for _ in 0..50 {
+            play(&p, &mut rx, &mut out);
+            heard.extend_from_slice(&out);
+        }
+        // The tone at full level and continuous across blocks: no gap,
+        // repeat or concealment (the limiter leaves this level alone).
+        let tail = &heard[heard.len() - 4800..];
+        let peak = tail.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        assert!((0.098..0.102).contains(&peak), "peak {peak}");
+        let max_step = 2.0 * std::f32::consts::PI * 100.0 * 0.1 / 48_000.0;
+        for w in tail.windows(2) {
+            assert!((w[1] - w[0]).abs() < max_step * 1.1, "discontinuity {w:?}");
+        }
+    }
+
+    #[test]
+    fn audio_queued_before_the_first_pull_is_not_kept_as_latency() {
+        let (p, mut rx) = setup(10.0, RATE);
+        let (puller, pending, _) = fake_clock();
+        // 100 ms the stream decoded before its slot existed.
+        pending.lock().extend(std::iter::repeat_n(0.05f32, 4800));
+        p.set_puller(Some(puller));
+        p.add_pulled_source(gain(1.0), Box::new(FakeNetEq { pending }));
+        let mut out = vec![0.0; 480];
+        for _ in 0..20 {
+            play(&p, &mut rx, &mut out);
+        }
+        assert!(p.stats.trimmed_samples.load(Ordering::Relaxed) >= 4800 - 960);
+        assert!(p.stats.buffer_us.load(Ordering::Relaxed) < 10_000);
+    }
+
+    #[test]
+    fn without_a_device_remote_audio_is_still_pulled() {
+        let p = PlayoutShared::new(PlayoutConfig::default(), RATE);
+        let (puller, pending, pulls) = fake_clock();
+        p.set_puller(Some(puller));
+        p.add_pulled_source(gain(1.0), Box::new(FakeNetEq { pending }));
+        for _ in 0..5 {
+            p.idle();
+        }
+        assert_eq!(pulls.load(Ordering::Relaxed), 5);
     }
 
     #[test]

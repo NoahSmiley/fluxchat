@@ -82,6 +82,11 @@ pub struct VoiceStats {
     pub playout_lead_ms: f32,
     /// Callbacks that found nothing rendered (not concealed).
     pub device_underruns: u64,
+    /// Remote audio pulled on the output device's clock: the pulls made
+    /// and the remote sources fed that way (0 while libwebrtc's own timer
+    /// drives remote audio).
+    pub playout_pulls: u64,
+    pub pulled_sources: u32,
     /// Blocks the output limiter reduced.
     pub limiter_blocks: u64,
     /// Voice gating: the gate is open; times it opened; frames sent as
