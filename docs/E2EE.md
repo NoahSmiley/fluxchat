@@ -131,6 +131,19 @@ mid-change, the group ends; if adds are still waiting, the first waiting joiner 
 A client that can't process a commit or welcome sends `e2ee_reset` with a fresh KeyPackage. The
 server queues its removal and re-addition as one change.
 
+What the relay does in the cases above leave open:
+
+- `e2ee_create` needs no `e2ee_ready` and is not followed by `e2ee_execute`: alone in the group, the
+  creator sends with its epoch 0 key at once.
+- A commit answering proposals that add anyone must carry `welcome`; one without it is ignored.
+- Everything goes to the one connection the user joined the voice channel with, never to their other
+  windows or devices, and only that connection may send. Joining the same channel from another
+  connection takes the first one's place: the user's old leaf is removed, and the new connection
+  sends its own KeyPackage to be added.
+- Proposals, commits and `e2ee_execute` skip members on their way out or being added back (left,
+  reset), and the ready barrier doesn't wait for them.
+- An admin's move takes the user out of the group at once, before their app moves.
+
 ## Joining a call
 
 A voice join must say the client speaks this protocol (`e2ee: 1` on the join message). The
