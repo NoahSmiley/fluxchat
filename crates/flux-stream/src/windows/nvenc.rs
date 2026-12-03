@@ -30,6 +30,7 @@ use self::sys::*;
 use super::bitstream::Normalizer;
 use super::device::Gpu;
 use super::input::InputStage;
+use super::preset::{preset, Preset};
 use super::stats::StatsWindow;
 use super::texture::Surface;
 use super::thread::{Com, Mmcss};
@@ -76,6 +77,13 @@ const AV1_PROFILE_MAIN: GUID = GUID::from_values(
     0xf14e,
     0x4f95,
     [0x9a, 0x9e, 0xb7, 0x6d, 0x56, 0x8f, 0xcf, 0x97],
+);
+/// P2: faster still, for HEVC motion at sizes and rates P3 cannot keep up with.
+const PRESET_P2: GUID = GUID::from_values(
+    0xf581cfb8,
+    0x88d6,
+    0x4381,
+    [0x93, 0xf0, 0xdf, 0x13, 0xf9, 0xc2, 0x7d, 0xab],
 );
 /// P3: faster, for motion (games, video) at high frame rates.
 const PRESET_P3: GUID = GUID::from_values(
@@ -538,10 +546,10 @@ impl Session {
                 .unwrap_or(0)
                 != 0;
 
-        let preset = if cfg.mode == ContentMode::Motion {
-            PRESET_P3
-        } else {
-            PRESET_P5
+        let preset = match preset(codec, cfg.mode, cfg.width, cfg.height, cfg.fps) {
+            Preset::P2 => PRESET_P2,
+            Preset::P3 => PRESET_P3,
+            Preset::P5 => PRESET_P5,
         };
         let mut preset_config = NV_ENC_PRESET_CONFIG {
             version: PRESET_CONFIG_VER,

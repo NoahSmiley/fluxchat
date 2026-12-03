@@ -17,6 +17,7 @@ mod geometry;
 mod input;
 mod mf;
 mod nvenc;
+mod preset;
 mod probe;
 mod stats;
 mod targets;
