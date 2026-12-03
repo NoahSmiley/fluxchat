@@ -1,4 +1,5 @@
-.role-badge { flex-shrink: 0; }
-.role-badge.owner { color: #e5c07b; }
-.role-badge.admin { color: #61afef; }
-
+/* Role marks beside a member's name: the crown and shield icons carry the meaning, so they stay
+   neutral (color is for actions, activity and mentions). */
+.role-badge { flex-shrink: 0; color: var(--text-muted); }
+.role-badge.owner { color: var(--text-secondary); }
+.role-badge.admin { color: var(--text-muted); }

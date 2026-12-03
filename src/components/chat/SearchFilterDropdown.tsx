@@ -1,8 +1,9 @@
 import { useMemo, useRef, useImperativeHandle, type Ref } from "react";
-import { User, Hash, Paperclip, AtSign, CalendarDays, Image, Video, Link, Volume2, FileText, type LucideIcon } from "lucide-react";
-import type { Channel, MemberWithUser } from "@/types/shared.js";
-import { avatarColor } from "@/lib/avatarColor.js";
+import { AtSign, CalendarDays, FileText, Hash, Image, Link, Paperclip, User, Video, Volume2, type LucideIcon } from "lucide-react";
+import type { Channel, MemberWithUser, PresenceStatus } from "@/types/shared.js";
+import { Avatar } from "@/components/ui/index.js";
 import { SearchDatePicker, type SearchDatePickerHandle } from "./SearchDatePicker.js";
+import { SuggestionList, type Suggestion } from "./SuggestionList.js";
 
 export type FilterKey = "from" | "in" | "has" | "mentions" | "before" | "on" | "after";
 export type DropdownMode = "main" | FilterKey;
@@ -24,46 +25,51 @@ export const NO_FILTERS: AppliedFilters = { from: null, in: null, has: null, men
 
 const MAX_SUGGESTIONS = 8;
 
-const FILTER_OPTIONS: { key: FilterKey; label: string; hint: string; Icon: LucideIcon }[] = [
-  { key: "from", label: "From a specific user", hint: "from: user", Icon: User },
-  { key: "in", label: "Sent in a specific channel", hint: "in: channel", Icon: Hash },
-  { key: "has", label: "Includes a specific type of data", hint: "has: link, image...", Icon: Paperclip },
-  { key: "mentions", label: "Mentions a specific user", hint: "mentions: user", Icon: AtSign },
-  { key: "before", label: "Sent before a date", hint: "before: YYYY-MM-DD", Icon: CalendarDays },
-  { key: "on", label: "Sent on a specific date", hint: "on: YYYY-MM-DD", Icon: CalendarDays },
-  { key: "after", label: "Sent after a date", hint: "after: YYYY-MM-DD", Icon: CalendarDays },
+const FILTER_OPTIONS: { key: FilterKey; label: string; Icon: LucideIcon }[] = [
+  { key: "from", label: "From a person", Icon: User },
+  { key: "mentions", label: "Mentions a person", Icon: AtSign },
+  { key: "in", label: "In a channel", Icon: Hash },
+  { key: "has", label: "Has a link, image or file", Icon: Paperclip },
+  { key: "before", label: "Before a date", Icon: CalendarDays },
+  { key: "on", label: "On a date", Icon: CalendarDays },
+  { key: "after", label: "After a date", Icon: CalendarDays },
 ];
 
 const HAS_OPTIONS: { value: string; label: string; Icon: LucideIcon }[] = [
+  { value: "link", label: "Link", Icon: Link },
   { value: "image", label: "Image", Icon: Image },
   { value: "video", label: "Video", Icon: Video },
-  { value: "link", label: "Link", Icon: Link },
   { value: "sound", label: "Sound", Icon: Volume2 },
   { value: "file", label: "File", Icon: FileText },
   { value: "event", label: "Event", Icon: CalendarDays },
 ];
 
-/** Lets the search input drive the highlighted row with the keyboard. */
+const MODE_LABELS: Record<FilterKey, string> = {
+  from: "From", mentions: "Mentions", in: "In channel", has: "Has", before: "Before", on: "On", after: "After",
+};
+
+/** Lets the search field drive the highlighted row with the keyboard. */
 export interface SearchFilterDropdownHandle {
   itemCount: () => number;
   pick: (index: number) => void;
+  /** Date modes: move the marked day. */
+  stepDate: (days: number) => void;
 }
 
-/** mousedown + preventDefault keeps focus (and the dropdown) on the search input. */
-const keepFocus = (action: () => void) => (e: React.MouseEvent) => {
-  e.preventDefault();
-  action();
-};
+const icon = (Icon: LucideIcon) => <span className="suggest-icon"><Icon /></span>;
 
-export function SearchFilterDropdown({ ref, mode, selectedIndex, query, members, textChannels, userStatuses, filters, onChooseFilter, onApply }: {
+/** What the search field suggests: filters to add, then people, channels, kinds or a date for one. */
+export function SearchFilterDropdown({ ref, id, mode, selectedIndex, onActive, query, members, textChannels, userStatuses, filters, onChooseFilter, onApply }: {
   ref: Ref<SearchFilterDropdownHandle>;
+  id: string;
   mode: DropdownMode;
   selectedIndex: number;
+  onActive: (index: number) => void;
   /** What's typed after the active `keyword:`. */
   query: string;
   members: MemberWithUser[];
   textChannels: Channel[];
-  userStatuses: Record<string, string>;
+  userStatuses: Record<string, PresenceStatus>;
   filters: AppliedFilters;
   onChooseFilter: (key: FilterKey) => void;
   onApply: <K extends FilterKey>(key: K, value: NonNullable<AppliedFilters[K]>) => void;
@@ -80,107 +86,71 @@ export function SearchFilterDropdown({ ref, mode, selectedIndex, query, members,
   );
   const unusedFilters = FILTER_OPTIONS.filter((opt) => filters[opt.key] === null);
 
-  const pickMember = (member: MemberWithUser) => onApply(mode === "mentions" ? "mentions" : "from", member);
+  const { label, items, pick } = ((): { label: string; items: Suggestion[]; pick: (i: number) => void } => {
+    if (mode === "from" || mode === "mentions") {
+      return {
+        label: MODE_LABELS[mode],
+        items: matchingMembers.map((m) => ({
+          key: m.userId,
+          leading: <span className="suggest-avatar"><Avatar name={m.username} src={m.image} size={20} status={userStatuses[m.userId] ?? "offline"} decorative /></span>,
+          label: m.username,
+        })),
+        pick: (i) => { const m = matchingMembers[i]; if (m) onApply(mode, m); },
+      };
+    }
+    if (mode === "in") {
+      return {
+        label: MODE_LABELS.in,
+        items: matchingChannels.map((c) => ({ key: c.id, leading: icon(Hash), label: c.name })),
+        pick: (i) => { const c = matchingChannels[i]; if (c) onApply("in", c); },
+      };
+    }
+    if (mode === "has") {
+      const options = HAS_OPTIONS.filter((o) => o.value.startsWith(q));
+      return {
+        label: MODE_LABELS.has,
+        items: options.map((o) => ({ key: o.value, leading: icon(o.Icon), label: o.label, hint: `has:${o.value}` })),
+        pick: (i) => { const o = options[i]; if (o) onApply("has", o.value); },
+      };
+    }
+    return {
+      label: "Search options",
+      items: unusedFilters.map((o) => ({ key: o.key, leading: icon(o.Icon), label: o.label, hint: <kbd>{o.key}:</kbd> })),
+      pick: (i) => { const o = unusedFilters[i]; if (o) onChooseFilter(o.key); },
+    };
+  })();
 
   useImperativeHandle(ref, () => ({
-    itemCount: () => {
-      if (mode === "from" || mode === "mentions") return matchingMembers.length;
-      if (mode === "in") return matchingChannels.length;
-      if (mode === "has") return HAS_OPTIONS.length;
-      return isDateMode(mode) ? 1 : unusedFilters.length;
-    },
+    itemCount: () => (isDateMode(mode) ? 1 : items.length),
     pick: (index) => {
-      if (mode === "from" || mode === "mentions") {
-        const member = matchingMembers[index];
-        if (member) pickMember(member);
-      } else if (mode === "in") {
-        const channel = matchingChannels[index];
-        if (channel) onApply("in", channel);
-      } else if (mode === "has") {
-        const option = HAS_OPTIONS[index];
-        if (option) onApply("has", option.value);
-      } else if (isDateMode(mode)) {
-        datePickerRef.current?.apply();
-      } else {
-        const option = unusedFilters[index];
-        if (option) onChooseFilter(option.key);
-      }
+      if (isDateMode(mode)) datePickerRef.current?.apply();
+      else pick(index);
     },
+    stepDate: (days) => datePickerRef.current?.step(days),
   }));
 
-  const rowClass = (base: string, index: number) => `${base} ${index === selectedIndex ? "selected" : ""}`;
+  if (isDateMode(mode)) {
+    return (
+      <div className="search-popover-body">
+        <SearchDatePicker ref={datePickerRef} mode={mode} initialDate={query || null} onApply={(date) => onApply(mode, date)} />
+      </div>
+    );
+  }
 
   return (
-    <div className="search-filter-dropdown">
-      {mode === "main" && unusedFilters.length > 0 && (
+    <div className="search-popover-body search-filter-dropdown">
+      {items.length === 0 ? (
         <>
-          <div className="search-filter-section-label">Filters</div>
-          {unusedFilters.map((opt, i) => (
-            <button key={opt.key} className={rowClass("search-filter-option", i)} onMouseDown={keepFocus(() => onChooseFilter(opt.key))}>
-              <div className="search-filter-option-left">
-                <div className="search-filter-option-icon"><opt.Icon size={14} /></div>
-                <div className="search-filter-option-text">
-                  <span className="search-filter-option-label">{opt.label}</span>
-                  <span className="search-filter-option-hint">{opt.hint}</span>
-                </div>
-              </div>
-              <span className="search-filter-option-keyword">{opt.key}:</span>
-            </button>
-          ))}
+          <div className="suggest-label">{label}</div>
+          <p className="search-popover-empty">{mode === "in" ? "No channels match" : mode === "main" ? "Every filter is in use" : "Nobody matches"}</p>
         </>
+      ) : (
+        <SuggestionList id={id} label={label} items={items} active={selectedIndex} onActive={onActive} onPick={pick} />
       )}
-
-      {(mode === "from" || mode === "mentions") && (
-        <>
-          <div className="search-filter-section-label">{mode === "from" ? "From User" : "Mentions User"}</div>
-          {matchingMembers.length === 0 && <div className="search-filter-empty">No users found</div>}
-          {matchingMembers.map((m, i) => (
-            <button key={m.userId} className={rowClass("search-filter-item", i)} onMouseDown={keepFocus(() => pickMember(m))}>
-              <div className="search-filter-avatar-wrapper">
-                {m.image ? (
-                  <img src={m.image} alt={m.username} className="search-filter-avatar" />
-                ) : (
-                  <span className="search-filter-avatar search-filter-avatar-fallback" style={{ background: avatarColor(m.username) }}>
-                    {m.username.charAt(0).toUpperCase()}
-                  </span>
-                )}
-                <span className={`search-filter-status-dot ${userStatuses[m.userId] ?? "offline"}`} />
-              </div>
-              <span className="search-filter-item-name">{m.username}</span>
-            </button>
-          ))}
-        </>
-      )}
-
-      {mode === "in" && (
-        <>
-          <div className="search-filter-section-label">In Channel</div>
-          {matchingChannels.length === 0 && <div className="search-filter-empty">No channels found</div>}
-          {matchingChannels.map((c, i) => (
-            <button key={c.id} className={rowClass("search-filter-item", i)} onMouseDown={keepFocus(() => onApply("in", c))}>
-              <Hash size={13} className="search-filter-channel-icon" />
-              <span className="search-filter-item-name">{c.name}</span>
-            </button>
-          ))}
-        </>
-      )}
-
-      {mode === "has" && (
-        <>
-          <div className="search-filter-section-label">Media / Content Type</div>
-          <div className="search-has-options">
-            {HAS_OPTIONS.map((opt, i) => (
-              <button key={opt.value} className={rowClass("search-filter-item search-has-item", i)} onMouseDown={keepFocus(() => onApply("has", opt.value))}>
-                <opt.Icon size={13} />
-                <span>{opt.label}</span>
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-
-      {isDateMode(mode) && (
-        <SearchDatePicker ref={datePickerRef} mode={mode} initialDate={query || null} onApply={(date) => onApply(mode, date)} />
+      {mode === "main" && (
+        <p className="search-popover-tip">
+          Type a name to see everything from and about that person. Enter searches.
+        </p>
       )}
     </div>
   );
