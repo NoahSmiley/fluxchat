@@ -24,8 +24,16 @@ export interface PopoverProps {
   children: ReactNode;
   /** Names the panel (role="dialog") for screen readers. */
   "aria-label"?: string;
-  /** On open, focus the panel itself (default) or its first control. */
-  autoFocus?: "panel" | "first";
+  /**
+   * On open, focus the panel itself (default) or its first control. "none" leaves focus where it
+   * is, for a popover driven by a field the user keeps typing in (search, autocomplete).
+   */
+  autoFocus?: "panel" | "first" | "none";
+  /**
+   * Presses on the anchor element count as inside the popover, so they don't dismiss it (a field
+   * that drives the popover). Only applies to an element anchor.
+   */
+  anchorInside?: boolean;
   /** No inner padding, for content that runs to the edges (a banner, a list). */
   flush?: boolean;
   className?: string;
@@ -88,7 +96,7 @@ export function Popover({ open: openProp, onOpenChange, trigger, anchor, ...rest
 
 function PopoverPanel({
   id, anchor, trigger, closing, panelRef, onDismiss, side = "bottom", align = "start", offset = 6, children,
-  autoFocus = "panel", flush = false, className, "aria-label": ariaLabel,
+  autoFocus = "panel", anchorInside = false, flush = false, className, "aria-label": ariaLabel,
 }: Omit<PopoverProps, "open" | "onOpenChange" | "trigger" | "anchor"> & {
   id: string;
   anchor: HTMLElement | Rect;
@@ -101,17 +109,20 @@ function PopoverPanel({
   const placement = useFloating(panelRef, getAnchor, { side, align, offset, track: true }, anchor);
   const [returnTo] = useState(() => document.activeElement as HTMLElement | null);
   const onDismissRef = useRef(onDismiss);
+  const insideAnchorRef = useRef<Element | null>(null);
   const layerRef = useRef<HTMLDivElement>(null);
   const shown = useRef(children);
   if (!closing) shown.current = children;
   useLayoutEffect(() => {
     onDismissRef.current = onDismiss;
+    insideAnchorRef.current = anchorInside && anchor instanceof Element ? anchor : null;
   });
 
   useEffect(() => {
     if (closing) return;
     return pushLayer({
-      contains: (target) => !!layerRef.current?.contains(target) || !!trigger?.contains(target),
+      contains: (target) => !!layerRef.current?.contains(target) || !!trigger?.contains(target)
+        || !!insideAnchorRef.current?.contains(target),
       node: () => layerRef.current,
       onEscape: () => onDismissRef.current(),
       onOutsidePress: () => onDismissRef.current(),
@@ -120,7 +131,7 @@ function PopoverPanel({
 
   useLayoutEffect(() => {
     const panel = panelRef.current;
-    if (!panel) return;
+    if (!panel || autoFocus === "none") return;
     focusWithoutScroll(autoFocus === "first" ? (focusables(panel)[0] ?? panel) : panel);
     // Only on open.
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -126,7 +126,11 @@ export function Tooltip({
   );
 }
 
-function TooltipBubble({ id, anchor, side, align, content, shortcut }: {
+/**
+ * The tooltip bubble alone, beside `anchor`. Tooltip renders it; use it directly only for targets
+ * that are not React elements (emoji images inside rendered message HTML), with your own delay.
+ */
+export function TooltipBubble({ id, anchor, side, align, content, shortcut }: {
   id: string;
   anchor: HTMLElement;
   side: Side;

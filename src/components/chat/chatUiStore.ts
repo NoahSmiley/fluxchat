@@ -1,0 +1,70 @@
+import { create } from "zustand";
+
+/** The message being replied to; replies are sent as a quote of its first line. */
+export interface ReplyTarget {
+  channelId: string;
+  messageId: string;
+  author: string;
+  content: string;
+}
+
+interface ChatUiState {
+  reply: ReplyTarget | null;
+  /** Ping the author of the message being replied to (the quote names them with @). */
+  replyPing: boolean;
+  /** The message being edited in place. */
+  editingId: string | null;
+  /** Bumped to ask the composer to take focus (after Reply, after closing an edit). */
+  focusTick: number;
+  startReply: (target: ReplyTarget) => void;
+  cancelReply: () => void;
+  setReplyPing: (ping: boolean) => void;
+  startEditing: (messageId: string) => void;
+  stopEditing: () => void;
+  focusComposer: () => void;
+}
+
+/** Chat state that lives only in this window: replying, editing, composer focus. */
+export const useChatUi = create<ChatUiState>((set) => ({
+  reply: null,
+  replyPing: true,
+  editingId: null,
+  focusTick: 0,
+  startReply: (reply) => set((s) => ({ reply, editingId: null, focusTick: s.focusTick + 1 })),
+  cancelReply: () => set({ reply: null }),
+  setReplyPing: (replyPing) => set({ replyPing }),
+  startEditing: (editingId) => set({ editingId }),
+  stopEditing: () => set((s) => ({ editingId: null, focusTick: s.focusTick + 1 })),
+  focusComposer: () => set((s) => ({ focusTick: s.focusTick + 1 })),
+}));
+
+const LAST_SEEN_KEY = "flux-chat-last-seen";
+
+function readLastSeen(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(LAST_SEEN_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * The newest message you have seen in each channel, kept on this device, so coming back to a
+ * channel can draw the unread divider where you left off.
+ */
+export const lastSeen = {
+  get(channelId: string): string | undefined {
+    return readLastSeen()[channelId];
+  },
+  set(channelId: string, messageId: string) {
+    const all = readLastSeen();
+    if (all[channelId] === messageId) return;
+    all[channelId] = messageId;
+    try {
+      localStorage.setItem(LAST_SEEN_KEY, JSON.stringify(all));
+    } catch {
+      // Storage full or blocked: the divider just won't survive a reload.
+    }
+  },
+};

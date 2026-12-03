@@ -1,4 +1,4 @@
-/* ── Main Content ── */
+/* ── Main content (the area right of the sidebars) ── */
 .main-content {
   display: flex;
   flex-direction: column;
@@ -14,212 +14,459 @@
   align-items: center;
   justify-content: center;
   flex: 1;
-  gap: 8px;
+  gap: var(--space-2);
   color: var(--text-secondary);
 }
 
-/* ── Chat View ── */
+/* ── Conversation ──
+   One column: header, the message list (which sits on the composer and grows upward), composer.
+   Messages run edge to edge so the hover tint does; text starts at the gutter. */
 .chat-view {
+  --msg-pad-x: var(--space-4);
+  --msg-avatar: 40px;
+  --msg-gutter: calc(var(--msg-pad-x) + var(--msg-avatar) + var(--space-4));
+  --msg-hover: color-mix(in srgb, var(--text-primary) 3%, transparent);
+  --msg-own: color-mix(in srgb, var(--text-primary) 1.6%, transparent);
+
   display: flex;
   flex-direction: column;
   height: 100%;
+  min-height: 0;
+  background: var(--bg-primary);
 }
 
-.dm-banner-strip {
-  height: 48px;
-  flex-shrink: 0;
-  width: 100%;
+/* In its own window, under that window's titlebar. */
+.popout-chat-view {
+  flex: 1;
+  height: auto;
 }
 
-.dm-chat-title {
+/* ── Header: 48px ── */
+.conv-header {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-weight: 600;
-  font-size: 14px;
-  padding: 0 8px;
+  gap: var(--space-2);
+  height: 48px;
+  flex-shrink: 0;
+  padding: 0 var(--space-3) 0 var(--space-4);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-primary);
 }
 
-.messages-container {
-  flex: 1;
-  overflow-y: auto;
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.loading-messages {
-  text-align: center;
+.conv-header-icon {
+  display: inline-flex;
+  flex-shrink: 0;
   color: var(--text-muted);
-  padding: 16px;
+}
+.conv-header-icon svg {
+  width: var(--icon-toolbar);
+  height: var(--icon-toolbar);
 }
 
-.message {
-  margin-left: -16px;
-  padding: 6px 48px 6px 16px;
-  border-radius: 0 6px 6px 0;
+.conv-header-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-lg);
+  line-height: var(--leading-lg);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.conv-header-topic {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-left: var(--space-3);
+  margin-left: var(--space-1);
+  border-left: 1px solid var(--border);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+}
+
+.conv-header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+  padding-left: var(--space-4);
+}
+
+/* ── The list ── */
+.msg-pane {
   position: relative;
   display: flex;
-  gap: 12px;
-}
-
-.message:hover {
-  background: rgba(255, 255, 255, 0.015);
-}
-
-.message.mentioned {
-  padding-left: 14px;
-  border-left: 2px solid rgba(245, 159, 0, 0.75);
-  background: rgba(250, 176, 5, 0.06);
-}
-
-.message.mentioned:hover {
-  background: rgba(250, 176, 5, 0.09);
-}
-
-.highlight-own .message.own {
-  background: rgba(255, 255, 255, 0.015);
-}
-
-/* The sender's Avatar (40px), aligned with the first line of the name. */
-.message-avatar {
-  margin-top: 2px;
-}
-
-.message-content {
   flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.msg-scroll {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  /* useScrollAnchor holds the position itself, the same in Chromium and WebKit. */
+  overflow-anchor: none;
+  outline: none;
+}
+
+/* Few messages sit on the composer, not under the header. */
+.msg-content {
+  margin-top: auto;
+  padding-bottom: var(--space-2);
+}
+
+.msg-loading {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-4) 0;
+  color: var(--text-muted);
+}
+
+.msg-empty {
+  padding: var(--space-10) var(--space-4);
+  text-align: center;
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  color: var(--text-muted);
+}
+
+/* ── Channel start: the top of the history ── */
+.msg-start {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-10) var(--msg-pad-x) var(--space-4);
+}
+
+.msg-start-tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  margin-bottom: var(--space-2);
+  border-radius: var(--radius-lg);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.msg-start-tile > svg {
+  width: 32px;
+  height: 32px;
+}
+/* A person's start (DMs) shows their avatar instead of a tile. */
+.msg-start-tile:has(.ui-avatar) {
+  background: none;
+  border-radius: var(--radius-pill);
+}
+
+.msg-start-title {
+  font-size: var(--font-3xl);
+  line-height: var(--leading-3xl);
+  letter-spacing: var(--tracking-3xl);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.msg-start-description {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-3);
+  row-gap: var(--space-1);
+  max-width: 560px;
+  font-size: var(--font-lg);
+  line-height: var(--leading-lg);
+  color: var(--text-secondary);
+}
+
+.msg-start-note {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+}
+.msg-start-note svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* ── Dividers: the day, and where unread begins ── */
+.msg-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-6) var(--msg-pad-x) var(--space-2);
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+.msg-divider::before,
+.msg-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.msg-divider-unread {
+  margin-top: var(--space-4);
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+.msg-divider-unread::before,
+.msg-divider-unread::after {
+  background: color-mix(in srgb, var(--text-primary) 32%, transparent);
+}
+/* The label sits at the right end, like a tab on the line. */
+.msg-divider-unread::after {
+  flex: 0 0 var(--space-2);
+}
+
+.msg-divider + .msg[data-head] {
+  margin-top: 0;
+}
+
+/* ── A message ── */
+.msg {
+  position: relative;
+  min-height: 24px;
+  padding: var(--space-0-5) var(--space-12) var(--space-0-5) var(--msg-gutter);
+  outline: none;
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+
+.msg[data-head] {
+  margin-top: var(--space-4);
+  padding-top: var(--space-1);
+}
+
+.msg:hover,
+.msg[data-active],
+.msg:focus-visible {
+  background: var(--msg-hover);
+}
+
+.msg:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -2px;
+}
+
+/* Your own messages, if the setting is on: barely there. */
+.msg-scroll[data-highlight-own] .msg[data-own] {
+  background: var(--msg-own);
+}
+.msg-scroll[data-highlight-own] .msg[data-own]:is(:hover, [data-active]) {
+  background: color-mix(in srgb, var(--text-primary) 4.5%, transparent);
+}
+
+/* Mentions of you: an amber bar and tint. A pseudo-element, not a shadow, so Minimal keeps it. */
+.msg[data-mention] {
+  background: var(--mention-soft);
+}
+.msg[data-mention]:is(:hover, [data-active]) {
+  background: color-mix(in srgb, var(--mention) 14%, transparent);
+}
+.msg[data-mention]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  background: var(--mention);
+}
+
+/* Jumped to from a reply quote, for a moment. */
+.msg[data-flash] {
+  background: var(--accent-soft);
+  transition: background-color var(--dur-4) var(--ease-out);
+}
+
+/* Arrived while you were here: a 6px rise and fade. */
+.msg[data-fresh] {
+  --ui-y: var(--travel-md);
+  animation: ui-in var(--dur-2) var(--ease-out);
+}
+
+.msg[data-editing] {
+  background: var(--msg-hover);
+}
+
+.msg-avatar {
+  position: absolute;
+  top: var(--space-1);
+  left: var(--msg-pad-x);
+  margin-top: var(--space-0-5);
+}
+
+.msg-header {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
   min-width: 0;
 }
 
-.message-header {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-bottom: 2px;
-}
-
-.message-sender {
-  font-weight: 600;
-  font-size: 14px;
-}
-
-.message-time {
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
-.message-body {
-  font-size: 14px;
-  line-height: 1.4;
+.msg-author {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-lg);
+  line-height: var(--leading-lg);
+  font-weight: var(--weight-semibold);
   color: var(--text-primary);
-  word-break: break-word;
-  user-select: text;
-  -webkit-user-select: text;
-}
-.message-body * {
   user-select: text;
   -webkit-user-select: text;
 }
 
-/* ── Typing Indicator ── */
-.typing-indicator {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 16px;
-  font-size: 12px;
-  color: var(--text-muted);
+.msg-channel {
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.msg-time {
   flex-shrink: 0;
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  cursor: default;
 }
 
-.typing-text {
-  opacity: 0.8;
+/* Follow-ups name their author for screen readers only. */
+.msg-follow-author {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
-.typing-dots {
-  display: inline-flex;
-  gap: 2px;
-  align-items: center;
+/* Follow-ups: the time sits in the gutter, on hover only. */
+.msg-gutter-time {
+  position: absolute;
+  top: var(--space-0-5);
+  left: 0;
+  width: calc(var(--msg-gutter) - var(--space-3));
+  text-align: right;
+  font-size: 11px;
+  line-height: var(--leading-lg);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  opacity: 0;
+  cursor: default;
+}
+.msg:is(:hover, [data-active], :focus-visible) .msg-gutter-time {
+  opacity: 1;
 }
 
-.typing-dots span {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: var(--text-muted);
-  animation: typing-bounce 1.2s infinite;
-}
-
-.typing-dots span:nth-child(2) {
-  animation-delay: 0.2s;
-}
-
-.typing-dots span:nth-child(3) {
-  animation-delay: 0.4s;
-}
-
-@keyframes typing-bounce {
-  0%, 60%, 100% { opacity: 0.3; transform: translateY(0); }
-  30% { opacity: 1; transform: translateY(-2px); }
-}
-
-.message-input-form {
+/* ── Jump to present ── */
+.msg-jump {
+  position: absolute;
+  left: var(--msg-pad-x);
+  right: var(--msg-pad-x);
+  bottom: var(--space-2);
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px;
-  border-top: 1px solid var(--border);
-  min-height: 56px;
-  box-sizing: border-box;
+  gap: var(--space-3);
+  height: 36px;
+  padding: 0 var(--space-1) 0 var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--bg-tertiary);
+  box-shadow: var(--shadow-popover);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+  --ui-y: var(--travel-sm);
+  animation: ui-in var(--dur-2) var(--ease-out);
+}
+.msg-jump .ui-btn {
+  margin-left: auto;
 }
 
-.message-input {
-  flex: 1;
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  padding: 8px 16px;
-  min-height: 38px;
-  max-height: 160px;
-  overflow-y: auto;
-  line-height: 1.4;
+[data-theme="minimal"] .msg-jump {
+  outline: 1px solid var(--border);
+}
+
+/* ── Dropping files ── */
+.msg-drop {
+  position: absolute;
+  inset: var(--space-2) var(--space-4);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  border: 1px dashed var(--accent-line);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--bg-primary) 90%, transparent);
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  font-weight: var(--weight-medium);
   color: var(--text-primary);
-  font-size: 14px;
-  outline: none;
-  user-select: text;
-  overflow-wrap: break-word;
-  word-break: break-word;
-  box-sizing: border-box;
-}
-
-.message-input:focus {
-  border-color: rgba(255, 255, 255, 0.2);
-}
-
-.message-input[contenteditable]:empty::before {
-  content: attr(data-placeholder);
-  color: var(--text-muted);
   pointer-events: none;
+  animation: ui-fade-in var(--dur-1) var(--ease-out);
+}
+.msg-drop svg {
+  width: 24px;
+  height: 24px;
+  color: var(--accent);
 }
 
-.btn-send {
-  padding: 0 20px;
-  height: 38px;
-  background: var(--accent);
-  color: #000;
-  border: none;
-  border-radius: 999px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.15s;
+/* ── Search results ── */
+.search-results-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 40px;
+  flex-shrink: 0;
+  padding: 0 var(--space-2) 0 var(--space-4);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-secondary);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+}
+.search-results-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.search-results-count {
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
 }
 
-.btn-send:hover:not(:disabled) {
-  background: var(--accent-hover);
+/* Every result stands alone: a head, separated by hairlines. */
+.msg-scroll[data-search] .msg-content {
+  margin-top: 0;
+  padding-top: var(--space-2);
 }
-
-.btn-send:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
+.msg-scroll[data-search] .msg {
+  margin-top: 0;
+  padding-top: var(--space-3);
+  padding-bottom: var(--space-3);
+}
+.msg-scroll[data-search] .msg + .msg {
+  border-top: 1px solid var(--border);
+}
+.msg-scroll[data-search] .msg-avatar {
+  top: var(--space-3);
 }

@@ -16,6 +16,6 @@ export { Select, SelectOptionList, type SelectOption, type SelectProps } from ".
 export { Slider, type SliderProps } from "./Slider.js";
 export { Spinner } from "./Spinner.js";
 export { Toggle, type ToggleProps } from "./Toggle.js";
-export { Tooltip, type TooltipProps } from "./Tooltip.js";
+export { Tooltip, TooltipBubble, type TooltipProps } from "./Tooltip.js";
 export { formatShortcut, isMac, shortcutKeys } from "./shortcut.js";
 export type { Align, Side } from "./internal/position.js";

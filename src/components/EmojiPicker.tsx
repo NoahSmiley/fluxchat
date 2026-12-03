@@ -1,104 +1,57 @@
-import { useState, useEffect, useLayoutEffect, useRef, useMemo, useDeferredValue, useCallback } from "react";
-import type { CustomEmoji } from "@/types/shared.js";
+import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { Star, StarOff } from "lucide-react";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useAuthStore } from "@/stores/auth.js";
 import * as api from "@/lib/api/index.js";
-import { emojiData } from "@/lib/emoji.js";
 import { favoritesCache } from "@/lib/emojiCache.js";
-import { ContextMenu } from "./ui/index.js";
+import { ContextMenu, Popover } from "./ui/index.js";
 import { EmojiPickerTabs } from "./EmojiPickerTabs.js";
-import { EmojiSearchInput, EmojiSearchResults, type EmojiSearchMatches } from "./EmojiSearch.js";
-import { EmojiGrid, type EmojiMenuTarget, type UploaderGroup } from "./EmojiGrid.js";
+import { EmojiSearchField } from "./EmojiSearch.js";
+import { EmojiGlyph, EmojiSection, cellId } from "./EmojiGrid.js";
+import { buildSections, loadRecents, recordRecent, searchSections, GRID_COLUMNS, type PickerCell } from "./emojiPickerData.js";
 
-const PANEL_WIDTH = 320;
-const PANEL_HEIGHT = 420;
-const GAP = 6;
-const VIEWPORT_MARGIN = 8;
-const MIN_SEARCH_LENGTH = 2;
-const COLLAPSED_KEY = "emoji-picker-collapsed";
+/** Sections rendered at once on open; the rest render as they scroll near. */
+const EAGER_SECTIONS = 3;
 
 interface EmojiPickerProps {
   /** Ignored: the picker always shows the active server's emoji. Kept until the soundboard forms stop passing it. */
   serverId?: string;
   onSelect: (emoji: string) => void;
   onClose: () => void;
-  /**
-   * The panel is fixed-positioned against its parent so it escapes overflow:hidden ancestors.
-   * "right" opens beside the trigger; "auto" opens above it, or below when there's more room.
-   */
+  /** "auto" opens above the anchor, right-aligned (flipping below when there's no room); "right" opens beside it. */
   placement: "right" | "auto";
+  /** The element it opens from. Without one, the element the picker is rendered inside. */
+  anchor?: HTMLElement | null;
 }
 
-function computePanelPosition(trigger: DOMRect, placement: EmojiPickerProps["placement"]) {
-  const maxLeft = window.innerWidth - PANEL_WIDTH - VIEWPORT_MARGIN;
-  const maxTop = window.innerHeight - PANEL_HEIGHT - VIEWPORT_MARGIN;
-
-  if (placement === "right") {
-    const left = trigger.right + GAP > maxLeft ? trigger.left - PANEL_WIDTH - GAP : trigger.right + GAP;
-    return { left: Math.max(VIEWPORT_MARGIN, left), top: Math.max(VIEWPORT_MARGIN, Math.min(trigger.top, maxTop)) };
-  }
-
-  const spaceAbove = trigger.top - GAP;
-  const spaceBelow = window.innerHeight - trigger.bottom - GAP;
-  const top = spaceAbove >= PANEL_HEIGHT || spaceAbove >= spaceBelow ? trigger.top - PANEL_HEIGHT - GAP : trigger.bottom + GAP;
-  return {
-    left: Math.min(Math.max(VIEWPORT_MARGIN, trigger.right - PANEL_WIDTH), maxLeft),
-    top: Math.max(VIEWPORT_MARGIN, Math.min(top, maxTop)),
-  };
+interface NavCell {
+  sectionId: string;
+  cell: PickerCell;
 }
 
-function loadCollapsed(): Set<string> {
-  try {
-    const stored = localStorage.getItem(COLLAPSED_KEY);
-    if (stored !== null) return new Set(JSON.parse(stored));
-  } catch {
-    // Corrupt value: fall back to everything collapsed.
-  }
-  return new Set(emojiData.categories.map((cat) => cat.id));
-}
-
-/** Custom emoji grouped by uploader, with the current user's group first. */
-function groupByUploader(customEmojis: CustomEmoji[], selfId: string | undefined) {
-  const groups = new Map<string, UploaderGroup>();
-  for (const emoji of customEmojis) {
-    const group = groups.get(emoji.uploaderId);
-    if (group) group.emojis.push(emoji);
-    else groups.set(emoji.uploaderId, {
-      uploaderId: emoji.uploaderId,
-      uploaderUsername: emoji.uploaderUsername,
-      uploaderImage: emoji.uploaderImage,
-      emojis: [emoji],
-    });
-  }
-  const list = [...groups.values()];
-  const mine = list.findIndex((g) => g.uploaderId === selfId);
-  if (mine > 0) list.unshift(...list.splice(mine, 1));
-  return list;
-}
-
-export default function EmojiPicker({ onSelect, onClose, placement }: EmojiPickerProps) {
+/**
+ * Emoji, as a popover of about 352 by 420: search, recents, favorites, every category in one
+ * scrolling grid with sticky headers and a jump bar, and a footer naming the emoji under the
+ * pointer or the keyboard. Render it while open; it calls onClose on Escape or an outside press.
+ */
+export default function EmojiPicker({ onSelect, onClose, placement, anchor }: EmojiPickerProps) {
   const customEmojis = useChatStore((s) => s.customEmojis);
   const selfId = useAuthStore((s) => s.user?.id);
+  const pickerId = useId().replace(/:/g, "");
+  const gridId = `${pickerId}-grid`;
 
+  const [marker, setMarker] = useState<HTMLSpanElement | null>(null);
   const [search, setSearch] = useState("");
-  const query = useDeferredValue(search);
+  const query = useDeferredValue(search.trim());
   const [standardFavorites, setStandardFavorites] = useState(() => favoritesCache.standard ?? new Set<string>());
   const [customFavoriteIds, setCustomFavoriteIds] = useState(() => favoritesCache.customIds ?? new Set<string>());
-  const [menu, setMenu] = useState<{ x: number; y: number; target: EmojiMenuTarget; isFavorite: boolean } | null>(null);
-  const [activeSection, setActiveSection] = useState(0);
-  const [collapsed, setCollapsed] = useState(loadCollapsed);
-  const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
+  const [recents] = useState(loadRecents);
+  const [active, setActive] = useState<{ row: number; col: number } | null>(null);
+  const [visibleSection, setVisibleSection] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; cell: PickerCell; favorite: boolean } | null>(null);
 
-  const panelRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
-  const navRef = useRef<HTMLDivElement>(null);
-  const sectionRefs = useRef<(HTMLDivElement | null)[]>([]);
-
-  useLayoutEffect(() => {
-    const trigger = panelRef.current?.parentElement;
-    if (trigger) setPosition(computePanelPosition(trigger.getBoundingClientRect(), placement));
-  }, [placement]);
+  const sectionEls = useRef(new Map<string, HTMLElement>());
 
   useEffect(() => {
     api.getEmojiFavorites()
@@ -108,131 +61,216 @@ export default function EmojiPicker({ onSelect, onClose, placement }: EmojiPicke
         setCustomFavoriteIds(new Set(favorites.customIds));
       })
       .catch(() => {});
-    searchRef.current?.focus();
   }, []);
 
-  // Close on outside click or Escape. The click listener is attached on the next tick
-  // so the click that opened the picker doesn't immediately close it.
+  const searching = query.length > 0;
+  const sections = useMemo(
+    () => (searching
+      ? searchSections(query, customEmojis)
+      : buildSections({ customEmojis, standardFavorites, customFavoriteIds, recents, selfId })),
+    [searching, query, customEmojis, standardFavorites, customFavoriteIds, recents, selfId],
+  );
+
+  // Rows of cells across sections (each section starts a row), for the arrow keys.
+  const rows = useMemo(() => {
+    const out: NavCell[][] = [];
+    for (const section of sections) {
+      for (let i = 0; i < section.cells.length; i += GRID_COLUMNS) {
+        out.push(section.cells.slice(i, i + GRID_COLUMNS).map((cell) => ({ sectionId: section.id, cell })));
+      }
+    }
+    return out;
+  }, [sections]);
+  const positions = useMemo(() => {
+    const map = new Map<string, { row: number; col: number }>();
+    rows.forEach((row, r) => row.forEach((nav, c) => map.set(`${nav.sectionId}-${nav.cell.key}`, { row: r, col: c })));
+    return map;
+  }, [rows]);
+
+  // A new search highlights its best match, so Enter picks it.
   useEffect(() => {
-    const onDocumentClick = () => onClose();
-    const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    const timer = setTimeout(() => document.addEventListener("click", onDocumentClick), 0);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener("click", onDocumentClick);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [onClose]);
+    setActive(searching && rows.length > 0 ? { row: 0, col: 0 } : null);
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, [searching, query, rows.length]);
 
-  const toggleSection = useCallback((id: string) => {
-    setCollapsed((prev) => {
-      const next = new Set(prev);
-      if (!next.delete(id)) next.add(id);
-      localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...next]));
-      return next;
-    });
-  }, []);
+  const activeNav = active ? rows[active.row]?.[active.col] ?? null : null;
+  const activeKey = activeNav ? `${activeNav.sectionId}-${activeNav.cell.key}` : null;
+  const activeDomId = activeKey ? cellId(pickerId, activeKey) : null;
 
-  const selectSection = useCallback((index: number) => {
-    sectionRefs.current[index]?.scrollIntoView({ block: "start", behavior: "smooth" });
-    setActiveSection(index);
-  }, []);
+  const pick = useCallback((cell: PickerCell) => {
+    recordRecent(cell.value);
+    onSelect(cell.value);
+  }, [onSelect]);
 
-  const uploaderGroups = useMemo(() => groupByUploader(customEmojis, selfId), [customEmojis, selfId]);
+  // Hover highlights the cell under the pointer (the footer names it).
+  const onCellHover = useCallback((sectionId: string, cell: PickerCell) => {
+    const pos = positions.get(`${sectionId}-${cell.key}`);
+    if (pos) setActive(pos);
+  }, [positions]);
 
-  const matches = useMemo((): EmojiSearchMatches | null => {
-    if (query.trim().length < MIN_SEARCH_LENGTH) return null;
-    const q = query.toLowerCase();
-    return {
-      custom: customEmojis.filter((e) => e.name.toLowerCase().includes(q)),
-      standard: Object.entries(emojiData.emojis)
-        .filter(([id]) => id.toLowerCase().includes(q))
-        .map(([, entry]) => entry.skins[0].native),
-    };
-  }, [query, customEmojis]);
+  const openMenu = useCallback((e: MouseEvent, cell: PickerCell) => {
+    const favorite = cell.custom ? customFavoriteIds.has(cell.custom.id) : standardFavorites.has(cell.value);
+    setMenu({ x: e.clientX, y: e.clientY, cell, favorite });
+  }, [customFavoriteIds, standardFavorites]);
 
-  const openMenu = useCallback((e: React.MouseEvent, target: EmojiMenuTarget, isFavorite: boolean) => {
-    setMenu({ x: e.clientX, y: e.clientY, target, isFavorite });
-  }, []);
-
-  async function toggleFavorite({ target, isFavorite }: NonNullable<typeof menu>) {
-    if (target.kind === "standard") {
-      await (isFavorite ? api.removeStandardFavorite(target.native) : api.addStandardFavorite(target.native));
-      const next = new Set(standardFavorites);
-      if (isFavorite) next.delete(target.native);
-      else next.add(target.native);
-      setStandardFavorites(next);
-      favoritesCache.set({ standard: [...next], customIds: [...customFavoriteIds] });
-    } else {
-      await (isFavorite ? api.removeCustomFavorite(target.emoji.id) : api.addCustomFavorite(target.emoji.id));
+  async function toggleFavorite(cell: PickerCell, favorite: boolean) {
+    if (cell.custom) {
+      const id = cell.custom.id;
+      await (favorite ? api.removeCustomFavorite(id) : api.addCustomFavorite(id));
       const next = new Set(customFavoriteIds);
-      if (isFavorite) next.delete(target.emoji.id);
-      else next.add(target.emoji.id);
+      if (favorite) next.delete(id);
+      else next.add(id);
       setCustomFavoriteIds(next);
       favoritesCache.set({ standard: [...standardFavorites], customIds: [...next] });
+    } else {
+      await (favorite ? api.removeStandardFavorite(cell.value) : api.addStandardFavorite(cell.value));
+      const next = new Set(standardFavorites);
+      if (favorite) next.delete(cell.value);
+      else next.add(cell.value);
+      setStandardFavorites(next);
+      favoritesCache.set({ standard: [...next], customIds: [...customFavoriteIds] });
     }
-    setMenu(null);
   }
 
-  const searching = search.trim().length >= MIN_SEARCH_LENGTH;
+  // Keep the highlighted cell in view (scrolling its section in first if it hasn't rendered yet).
+  useEffect(() => {
+    if (!activeDomId || !activeNav) return;
+    const el = document.getElementById(activeDomId);
+    if (el) el.scrollIntoView({ block: "nearest" });
+    else sectionEls.current.get(activeNav.sectionId)?.scrollIntoView({ block: "start" });
+  }, [activeDomId, activeNav]);
+
+  function jumpTo(sectionId: string) {
+    const scroller = scrollRef.current;
+    const section = sectionEls.current.get(sectionId);
+    if (scroller && section) scroller.scrollTo({ top: section.offsetTop - scroller.offsetTop });
+    setVisibleSection(sectionId);
+  }
+
+  function onScroll() {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const top = scroller.scrollTop + scroller.offsetTop + 1;
+    let current: string | null = sections[0]?.id ?? null;
+    for (const section of sections) {
+      const el = sectionEls.current.get(section.id);
+      if (el && el.offsetTop <= top) current = section.id;
+    }
+    setVisibleSection(current);
+  }
+
+  function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    if (rows.length === 0) return;
+    const move = (row: number, col: number) => {
+      e.preventDefault();
+      const r = Math.max(0, Math.min(rows.length - 1, row));
+      setActive({ row: r, col: Math.max(0, Math.min(rows[r].length - 1, col)) });
+    };
+    switch (e.key) {
+      case "ArrowDown":
+        if (!active) move(0, 0);
+        else move(active.row + 1, active.col);
+        break;
+      case "ArrowUp":
+        if (active && active.row === 0) {
+          e.preventDefault();
+          setActive(null);
+        } else if (active) move(active.row - 1, active.col);
+        break;
+      case "ArrowRight":
+        if (!active) return;
+        if (active.col < rows[active.row].length - 1) move(active.row, active.col + 1);
+        else if (active.row < rows.length - 1) move(active.row + 1, 0);
+        else e.preventDefault();
+        break;
+      case "ArrowLeft":
+        if (!active) return;
+        if (active.col > 0) move(active.row, active.col - 1);
+        else if (active.row > 0) move(active.row - 1, rows[active.row - 1].length - 1);
+        else e.preventDefault();
+        break;
+      case "Enter":
+        if (activeNav) {
+          e.preventDefault();
+          pick(activeNav.cell);
+        }
+        break;
+    }
+  }
+
+  const anchorEl = anchor ?? marker?.parentElement ?? null;
+  const shownSection = searching ? "results" : (visibleSection ?? sections[0]?.id ?? null);
 
   return (
     <>
-      <div
+      {!anchor && <span ref={setMarker} hidden />}
+      <Popover
+        open
+        anchor={anchorEl}
+        anchorInside
+        onOpenChange={(open) => { if (!open) onClose(); }}
+        side={placement === "right" ? "right" : "top"}
+        align={placement === "right" ? "start" : "end"}
+        offset={8}
+        flush
+        autoFocus="first"
         className="emoji-picker-panel"
-        ref={panelRef}
-        style={{ position: "fixed", bottom: "auto", right: "auto", ...(position ?? { left: -9999, top: -9999, opacity: 0 }) }}
-        onClick={(e) => e.stopPropagation()}
+        aria-label="Emoji picker"
       >
-        <EmojiSearchInput search={search} onSearchChange={setSearch} searchRef={searchRef} />
-        {!searching && (
-          <EmojiPickerTabs
-            activeIndex={activeSection}
-            uploaderGroups={uploaderGroups}
-            navRef={navRef}
-            onSelectSection={selectSection}
+        <div className="ep">
+          <EmojiSearchField
+            value={search}
+            onChange={setSearch}
+            onKeyDown={onKeyDown}
+            gridId={gridId}
+            activeId={activeDomId}
+          />
+          {!searching && <EmojiPickerTabs sections={sections} activeId={shownSection} onJump={jumpTo} />}
+          <div ref={scrollRef} id={gridId} className="ep-scroll" role="listbox" aria-label="Emoji" onScroll={onScroll}>
+            {sections.map((section, i) => (
+              <EmojiSection
+                key={section.id}
+                section={section}
+                pickerId={pickerId}
+                activeKey={activeKey}
+                scrollRef={scrollRef}
+                eager={searching || i < EAGER_SECTIONS}
+                sectionRef={(el) => {
+                  if (el) sectionEls.current.set(section.id, el);
+                  else sectionEls.current.delete(section.id);
+                }}
+                onPick={pick}
+                onHover={onCellHover}
+                onMenu={openMenu}
+              />
+            ))}
+          </div>
+          <footer className="ep-footer" aria-live="polite">
+            {activeNav ? (
+              <>
+                <EmojiGlyph cell={activeNav.cell} className="ep-footer-glyph" />
+                <span className="ep-footer-name">{activeNav.cell.name}</span>
+                <span className="ep-footer-code">{activeNav.cell.shortcode}</span>
+              </>
+            ) : (
+              <span className="ep-footer-hint">Arrow keys move, Enter picks, right-click to favorite</span>
+            )}
+          </footer>
+        </div>
+
+        {menu && (
+          <ContextMenu
+            x={menu.x}
+            y={menu.y}
+            onClose={() => setMenu(null)}
+            items={[{
+              label: menu.favorite ? "Remove from favorites" : "Add to favorites",
+              icon: menu.favorite ? <StarOff /> : <Star />,
+              onClick: () => { toggleFavorite(menu.cell, menu.favorite).catch(() => {}); },
+            }]}
           />
         )}
-        <div className="emoji-picker-scroll" ref={scrollRef}>
-          {searching ? (
-            <EmojiSearchResults
-              pending={search !== query}
-              matches={matches}
-              query={query}
-              standardFavorites={standardFavorites}
-              customFavoriteIds={customFavoriteIds}
-              onSelect={onSelect}
-              onEmojiContextMenu={openMenu}
-            />
-          ) : (
-            <EmojiGrid
-              uploaderGroups={uploaderGroups}
-              customEmojis={customEmojis}
-              standardFavorites={standardFavorites}
-              customFavoriteIds={customFavoriteIds}
-              collapsed={collapsed}
-              scrollRef={scrollRef}
-              sectionRefs={sectionRefs}
-              onSelect={onSelect}
-              onToggleSection={toggleSection}
-              onEmojiContextMenu={openMenu}
-            />
-          )}
-        </div>
-      </div>
-
-      {menu && (
-        <ContextMenu
-          x={menu.x}
-          y={menu.y}
-          onClose={() => setMenu(null)}
-          items={[{
-            label: menu.isFavorite ? "Remove from favorites" : "Add to favorites",
-            onClick: () => toggleFavorite(menu),
-          }]}
-        />
-      )}
+      </Popover>
     </>
   );
 }

@@ -14,6 +14,8 @@ import { Spinner } from "./components/ui/index.js";
 const UIShowcase = import.meta.env.DEV ? lazy(() => import("./dev/UIShowcase.js")) : null;
 /** The shell (rail, sidebar, rooms, voice panel, toasts) from fixture data. Dev builds only. */
 const ShellFixture = import.meta.env.DEV ? lazy(() => import("./layouts/ShellFixture.js")) : null;
+/** The real chat components on local fixture data, every chat state. Dev builds only. */
+const ChatFixture = import.meta.env.DEV ? lazy(() => import("./dev/ChatFixture.js")) : null;
 
 export function App() {
   const signedIn = useAuthStore((s) => !!s.user);
@@ -48,6 +50,7 @@ export function App() {
           <Route path="/spotify-callback" element={<SpotifyCallback />} />
           {UIShowcase && <Route path="/__ui" element={<Suspense><UIShowcase /></Suspense>} />}
           {ShellFixture && <Route path="/__shell" element={<Suspense><ShellFixture /></Suspense>} />}
+          {ChatFixture && <Route path="/__chat" element={<Suspense><ChatFixture /></Suspense>} />}
           <Route path="/*" element={signedIn ? <MainLayout /> : <Navigate to="/login" />} />
         </Routes>
         {isTauri && <UpdateToast />}

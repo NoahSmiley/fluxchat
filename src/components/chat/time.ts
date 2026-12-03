@@ -1,0 +1,46 @@
+/**
+ * How chat writes times. Messages show the clock ("3:41 PM"); the day lives in the dividers
+ * ("Today", "Yesterday", "Monday, November 30") and the full date in a tooltip. Formats follow the
+ * user's locale, so a 24-hour locale reads "15:41".
+ */
+
+const DAY_MS = 86_400_000;
+
+const clock = (locale?: string) => new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" });
+
+/** "3:41 PM" */
+export function formatClock(date: Date | string, locale?: string): string {
+  return clock(locale).format(new Date(date));
+}
+
+/** "Wednesday, December 3, 2026 at 3:41 PM", for tooltips. */
+export function formatFullDate(date: Date | string, locale?: string): string {
+  return new Intl.DateTimeFormat(locale, { dateStyle: "full", timeStyle: "short" }).format(new Date(date));
+}
+
+/** "Dec 3, 2026, 3:41 PM", where there are no dividers to give the day (search results). */
+export function formatShortDateTime(date: Date | string, locale?: string): string {
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(date));
+}
+
+/** A key for the local calendar day, e.g. "2026-12-03". */
+export function dayKey(date: Date | string): string {
+  const d = new Date(date);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function startOfDay(date: Date): number {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
+
+/** "Today", "Yesterday", "Monday, November 30", or "November 30, 2025" in another year. */
+export function formatDayLabel(date: Date | string, now: Date = new Date(), locale?: string): string {
+  const d = new Date(date);
+  const days = Math.round((startOfDay(now) - startOfDay(d)) / DAY_MS);
+  if (days === 0) return "Today";
+  if (days === 1) return "Yesterday";
+  const sameYear = d.getFullYear() === now.getFullYear();
+  return new Intl.DateTimeFormat(locale, sameYear
+    ? { weekday: "long", month: "long", day: "numeric" }
+    : { month: "long", day: "numeric", year: "numeric" }).format(d);
+}

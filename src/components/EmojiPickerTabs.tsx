@@ -1,47 +1,50 @@
-import type { RefObject } from "react";
-import { emojiData, twemojiHtml } from "@/lib/emoji.js";
-import { CATEGORY_ICONS, CATEGORY_NAMES, FAVORITES_ICON } from "./emojiPickerData.js";
-import type { UploaderGroup } from "./EmojiGrid.js";
+import type { ReactNode } from "react";
+import { Apple, Car, Clock, Flag, Heart, Leaf, Lightbulb, Search, Smile, Star, Volleyball, type LucideIcon } from "lucide-react";
+import { Avatar, Tooltip } from "./ui/index.js";
+import type { PickerSection } from "./emojiPickerData.js";
 
-export function EmojiPickerTabs({ activeIndex, uploaderGroups, navRef, onSelectSection }: {
-  activeIndex: number;
-  uploaderGroups: UploaderGroup[];
-  navRef: RefObject<HTMLDivElement | null>;
-  onSelectSection: (index: number) => void;
+const CATEGORY_ICONS: Record<string, LucideIcon> = {
+  recent: Clock,
+  favorites: Star,
+  results: Search,
+  people: Smile,
+  nature: Leaf,
+  foods: Apple,
+  activity: Volleyball,
+  places: Car,
+  objects: Lightbulb,
+  symbols: Heart,
+  flags: Flag,
+};
+
+function iconFor(section: PickerSection): ReactNode {
+  if (section.uploader) return <Avatar name={section.uploader.name} src={section.uploader.image} size={16} decorative />;
+  const Icon = CATEGORY_ICONS[section.id] ?? Smile;
+  return <Icon />;
+}
+
+/** The jump bar: one icon per section; the section in view is marked in the accent. */
+export function EmojiPickerTabs({ sections, activeId, onJump }: {
+  sections: PickerSection[];
+  activeId: string | null;
+  onJump: (id: string) => void;
 }) {
-  const tab = (index: number) => ({
-    className: `emoji-category-nav-btn${activeIndex === index ? " active" : ""}`,
-    onClick: () => onSelectSection(index),
-  });
-
   return (
-    <div
-      className="emoji-picker-category-nav"
-      ref={navRef}
-      onWheel={(e) => {
-        // Let a vertical mouse wheel scroll the horizontal tab strip.
-        if (!navRef.current) return;
-        e.preventDefault();
-        navRef.current.scrollLeft += e.deltaY;
-      }}
-    >
-      <button {...tab(0)} title="Favorites">
-        <span dangerouslySetInnerHTML={{ __html: twemojiHtml(FAVORITES_ICON) }} />
-      </button>
-      {emojiData.categories.map((cat, i) => (
-        <button key={cat.id} {...tab(i + 1)} title={CATEGORY_NAMES[cat.id] ?? cat.id}>
-          <span dangerouslySetInnerHTML={{ __html: CATEGORY_ICONS[i] }} />
-        </button>
+    <nav className="ep-jump" aria-label="Emoji categories">
+      {sections.map((section) => (
+        <Tooltip key={section.id} content={section.title} side="bottom" describe={false}>
+          <button
+            type="button"
+            className="ep-jump-btn"
+            tabIndex={-1}
+            aria-label={section.title}
+            aria-current={activeId === section.id || undefined}
+            onClick={() => onJump(section.id)}
+          >
+            {iconFor(section)}
+          </button>
+        </Tooltip>
       ))}
-      {uploaderGroups.map((group, i) => (
-        <button key={group.uploaderId} {...tab(1 + emojiData.categories.length + i)} title={group.uploaderUsername}>
-          {group.uploaderImage ? (
-            <img src={group.uploaderImage} alt={group.uploaderUsername} />
-          ) : (
-            <span className="emoji-category-nav-initials">{group.uploaderUsername.slice(0, 2).toUpperCase()}</span>
-          )}
-        </button>
-      ))}
-    </div>
+    </nav>
   );
 }

@@ -1,0 +1,90 @@
+import { Copy, ExternalLink, ImageDown, Image, Link, Pencil, Reply, SmilePlus, Trash2 } from "lucide-react";
+import type { MenuEntry } from "@/components/ui/index.js";
+
+/**
+ * The actions on a message, in one place, so the hover toolbar, its More menu, the right-click
+ * menu and the keyboard shortcuts on a focused message always agree.
+ */
+
+/** Keys that act on a message focused from the keyboard (arrow keys move between messages). */
+export const MESSAGE_SHORTCUTS = {
+  react: "+",
+  reply: "R",
+  edit: "E",
+  copy: "Mod+C",
+  delete: "Backspace",
+} as const;
+
+export interface MessageCapabilities {
+  canReact: boolean;
+  canReply: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
+  hasText: boolean;
+  /** A link under the pointer, for the right-click menu. */
+  link?: string | null;
+  /** An image under the pointer, for the right-click menu. */
+  imageSrc?: string | null;
+}
+
+export interface MessageActionHandlers {
+  react: () => void;
+  reply: () => void;
+  edit: () => void;
+  copyText: () => void;
+  remove: () => void;
+}
+
+function saveImage(src: string) {
+  const a = document.createElement("a");
+  a.href = src;
+  a.download = "";
+  a.click();
+}
+
+export function messageMenuEntries(caps: MessageCapabilities, on: MessageActionHandlers): MenuEntry[] {
+  const entries: MenuEntry[] = [];
+  if (caps.canReact) entries.push({ label: "Add reaction", icon: <SmilePlus />, shortcut: MESSAGE_SHORTCUTS.react, onClick: on.react });
+  if (caps.canReply) entries.push({ label: "Reply", icon: <Reply />, shortcut: MESSAGE_SHORTCUTS.reply, onClick: on.reply });
+  if (caps.canEdit) entries.push({ label: "Edit message", icon: <Pencil />, shortcut: MESSAGE_SHORTCUTS.edit, onClick: on.edit });
+
+  const copy: MenuEntry[] = [];
+  if (caps.hasText) copy.push({ label: "Copy text", icon: <Copy />, shortcut: MESSAGE_SHORTCUTS.copy, onClick: on.copyText });
+  if (caps.link) {
+    const link = caps.link;
+    copy.push(
+      { label: "Copy link", icon: <Link />, onClick: () => navigator.clipboard.writeText(link) },
+      { label: "Open link", icon: <ExternalLink />, onClick: () => window.open(link, "_blank", "noopener") },
+    );
+  }
+  if (caps.imageSrc) {
+    const src = caps.imageSrc;
+    copy.push(
+      { label: "Open image", icon: <Image />, onClick: () => window.open(src, "_blank", "noopener") },
+      { label: "Save image", icon: <ImageDown />, onClick: () => saveImage(src) },
+    );
+  }
+  if (copy.length > 0) {
+    if (entries.length > 0) entries.push({ type: "separator" });
+    entries.push(...copy);
+  }
+
+  if (caps.canDelete) {
+    if (entries.length > 0) entries.push({ type: "separator" });
+    entries.push({ label: "Delete message", icon: <Trash2 />, shortcut: MESSAGE_SHORTCUTS.delete, danger: true, onClick: on.remove });
+  }
+  return entries;
+}
+
+/** The shortcut for a key event on a focused message, if any. */
+export function shortcutFor(e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }, mac: boolean):
+  keyof typeof MESSAGE_SHORTCUTS | null {
+  const mod = mac ? e.metaKey : e.ctrlKey;
+  if (mod && !e.altKey && e.key.toLowerCase() === "c") return "copy";
+  if (e.metaKey || e.ctrlKey || e.altKey) return null;
+  if (e.key === "+" || e.key === "=") return "react";
+  if (e.key.toLowerCase() === "r") return "reply";
+  if (e.key.toLowerCase() === "e") return "edit";
+  if (e.key === "Backspace" || e.key === "Delete") return "delete";
+  return null;
+}

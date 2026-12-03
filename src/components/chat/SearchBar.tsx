@@ -1,7 +1,8 @@
-import { useState, useRef, useMemo, useEffect, type KeyboardEvent } from "react";
+import { useState, useRef, useMemo, useEffect, useId, type KeyboardEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { Search, X } from "lucide-react";
 import { useChatStore } from "@/stores/chat/index.js";
+import { IconButton, Popover } from "@/components/ui/index.js";
 import { SearchFilterTag } from "./SearchFilterTag.js";
 import {
   SearchFilterDropdown,
@@ -15,8 +16,6 @@ import {
 
 /** A trailing `keyword:value` being typed, e.g. "from:ali". */
 const KEYWORD_REGEX = /(from|in|has|mentions|before|on|after):(\S*)$/i;
-/** Delay before closing on blur, so a click inside the dropdown lands first. */
-const BLUR_CLOSE_MS = 150;
 
 const TAG_ORDER: FilterKey[] = ["from", "in", "has", "mentions", "before", "on", "after"];
 
@@ -29,6 +28,11 @@ function tagValue(key: FilterKey, filters: AppliedFilters): string | null {
   }
 }
 
+/**
+ * The channel header's search: compact until focused, then wider. Filters (from:, in:, has:,
+ * mentions:, before:, on:, after:) become tags inside the field; suggestions open below it and
+ * follow the arrow keys while focus stays in the text.
+ */
 export function SearchBar() {
   const { members, channels, userStatuses, searchResults, searchFilters, searchMessages, searchUserActivity, clearSearch } =
     useChatStore(useShallow((s) => ({
@@ -37,18 +41,19 @@ export function SearchBar() {
       searchMessages: s.searchMessages, searchUserActivity: s.searchUserActivity, clearSearch: s.clearSearch,
     })));
 
+  const listId = useId().replace(/:/g, "");
   const [input, setInput] = useState("");
   const [isOpen, setIsOpen] = useState(false);
   const [mode, setMode] = useState<DropdownMode>("main");
   const [keywordQuery, setKeywordQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(-1);
   const [filters, setFilters] = useState(NO_FILTERS);
+  const [field, setField] = useState<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
   const dropdownRef = useRef<SearchFilterDropdownHandle>(null);
   const textChannels = useMemo(() => channels.filter((c) => c.type === "text"), [channels]);
 
-  // The store's search was cleared elsewhere (e.g. switching channels): reset the bar too.
+  // The store's search was cleared elsewhere (switching channels): reset the field too.
   useEffect(() => {
     const cleared = searchResults === null && !searchFilters.fromUserId && !searchFilters.inChannelId
       && !searchFilters.has && !searchFilters.mentionsUserId && !searchFilters.before && !searchFilters.on && !searchFilters.after;
@@ -59,21 +64,22 @@ export function SearchBar() {
 
   const hasFilter = TAG_ORDER.some((key) => filters[key] !== null);
   const typingKeyword = KEYWORD_REGEX.test(input);
+  const expanded = isOpen || hasFilter || input.length > 0 || searchResults !== null;
 
   function resetDropdown(nextMode: DropdownMode = "main") {
     setMode(nextMode);
     setKeywordQuery("");
-    setSelectedIndex(-1);
+    setSelectedIndex(nextMode === "main" ? -1 : 0);
   }
 
   function handleInputChange(value: string) {
     setInput(value);
+    setIsOpen(true);
     const match = value.match(KEYWORD_REGEX);
     if (match) {
       setMode(match[1].toLowerCase() as FilterKey);
       setKeywordQuery(match[2]);
-      setSelectedIndex(-1);
-      setIsOpen(true);
+      setSelectedIndex(0);
     } else {
       resetDropdown();
     }
@@ -95,12 +101,12 @@ export function SearchBar() {
 
   function submit() {
     const text = input.trim();
-    setIsOpen(false);
-    // A bare username (or @username) shows that user's messages and mentions of them.
-    if (!typingKeyword) {
+    // A bare name (or @name) shows that person's messages and the ones mentioning them.
+    if (!typingKeyword && !hasFilter) {
       const name = text.replace(/^@/, "").toLowerCase();
       const member = name ? members.find((m) => m.username.toLowerCase() === name) : undefined;
       if (member) {
+        setIsOpen(false);
         searchUserActivity(member.userId, member.username);
         setInput("");
         return;
@@ -108,6 +114,7 @@ export function SearchBar() {
     }
     const query = typingKeyword ? "" : text;
     if (!query && !hasFilter) return;
+    setIsOpen(false);
     searchMessages(query, {
       fromUserId: filters.from?.userId,
       fromUsername: filters.from?.username,
@@ -126,77 +133,117 @@ export function SearchBar() {
     clearSearch();
     setFilters(NO_FILTERS);
     setInput("");
-    setIsOpen(false);
+    resetDropdown();
     inputRef.current?.focus();
   }
 
   function handleKeyDown(e: KeyboardEvent<HTMLInputElement>) {
-    if (e.key === "Escape") return setIsOpen(false);
     if (e.key === "Enter") {
       e.preventDefault();
-      if (!isOpen) submit();
-      else if (isDateMode(mode)) dropdownRef.current?.pick(0);
-      else if (selectedIndex >= 0) dropdownRef.current?.pick(selectedIndex);
+      if (isOpen && (isDateMode(mode) || selectedIndex >= 0)) dropdownRef.current?.pick(Math.max(0, selectedIndex));
       else submit();
       return;
     }
-    if (!isOpen) return;
+    if (e.key === "Backspace" && input === "" && hasFilter) {
+      // Backspace in an empty field takes off the last tag.
+      const lastKey = [...TAG_ORDER].reverse().find((key) => filters[key] !== null);
+      if (lastKey) setFilters((f) => ({ ...f, [lastKey]: null }));
+      return;
+    }
+    if (!isOpen) {
+      if (e.key === "ArrowDown") setIsOpen(true);
+      return;
+    }
+    if (isDateMode(mode)) {
+      const days = { ArrowDown: 7, ArrowUp: -7, ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (days) {
+        e.preventDefault();
+        dropdownRef.current?.stepDate(days);
+      }
+      return;
+    }
     const count = dropdownRef.current?.itemCount() ?? 0;
     if (e.key === "ArrowDown") {
       e.preventDefault();
       setSelectedIndex((i) => Math.min(i + 1, count - 1));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setSelectedIndex((i) => Math.max(i - 1, -1));
+      setSelectedIndex((i) => Math.max(i - 1, mode === "main" ? -1 : 0));
     }
   }
 
   return (
-    <div className="search-bar" ref={containerRef}>
-      <div className="search-bar-inner" onClick={() => { setIsOpen(true); inputRef.current?.focus(); }}>
-        {TAG_ORDER.map((key) => {
-          const value = tagValue(key, filters);
-          return value && (
-            <SearchFilterTag key={key} label={key} value={value} onRemove={() => setFilters((f) => ({ ...f, [key]: null }))} />
-          );
-        })}
-        <input
-          ref={inputRef}
-          type="text"
-          placeholder="Search..."
-          value={input}
-          onChange={(e) => handleInputChange(e.target.value)}
-          onFocus={() => setIsOpen(true)}
-          onBlur={(e) => {
-            if (!containerRef.current?.contains(e.relatedTarget as Node)) setTimeout(() => setIsOpen(false), BLUR_CLOSE_MS);
-          }}
-          onKeyDown={handleKeyDown}
-        />
-      </div>
-
-      {searchResults !== null ? (
-        <button type="button" className="search-bar-action-btn" onClick={clear} title="Clear search">
-          <X size={13} />
-        </button>
-      ) : (
-        <button type="button" className="search-bar-action-btn" onClick={submit} title="Search" disabled={!hasFilter && !input.trim()}>
-          <Search size={13} />
-        </button>
+    <div
+      ref={setField}
+      className="search-bar"
+      data-expanded={expanded || undefined}
+      onMouseDown={(e) => {
+        if (e.target instanceof HTMLInputElement) return;
+        e.preventDefault();
+        inputRef.current?.focus();
+        setIsOpen(true);
+      }}
+    >
+      <Search className="search-bar-icon" aria-hidden="true" />
+      {TAG_ORDER.map((key) => {
+        const value = tagValue(key, filters);
+        return value && (
+          <SearchFilterTag key={key} label={key} value={value} onRemove={() => setFilters((f) => ({ ...f, [key]: null }))} />
+        );
+      })}
+      <input
+        ref={inputRef}
+        className="search-bar-input"
+        placeholder={hasFilter ? "" : "Search"}
+        aria-label="Search messages"
+        role="combobox"
+        aria-expanded={isOpen}
+        aria-controls={isOpen ? listId : undefined}
+        aria-activedescendant={isOpen && selectedIndex >= 0 && !isDateMode(mode) ? `${listId}-${selectedIndex}` : undefined}
+        autoComplete="off"
+        spellCheck={false}
+        value={input}
+        onChange={(e) => handleInputChange(e.target.value)}
+        onFocus={() => setIsOpen(true)}
+        onBlur={(e) => {
+          const to = e.relatedTarget as HTMLElement | null;
+          if (!to || !(field?.contains(to) || to.closest(".search-popover"))) setIsOpen(false);
+        }}
+        onKeyDown={handleKeyDown}
+      />
+      {(searchResults !== null || input || hasFilter) && (
+        <IconButton label={searchResults !== null ? "Clear search" : "Clear"} icon={<X />} size="sm" className="search-bar-clear" tabIndex={-1} onClick={clear} />
       )}
 
-      {isOpen && (
-        <SearchFilterDropdown
-          ref={dropdownRef}
-          mode={mode}
-          selectedIndex={selectedIndex}
-          query={keywordQuery}
-          members={members}
-          textChannels={textChannels}
-          userStatuses={userStatuses}
-          filters={filters}
-          onChooseFilter={chooseFilter}
-          onApply={applyFilter}
-        />
+      {isOpen && field && (
+        <Popover
+          open
+          anchor={field}
+          anchorInside
+          side="bottom"
+          align="end"
+          offset={6}
+          flush
+          autoFocus="none"
+          onOpenChange={(open) => { if (!open) setIsOpen(false); }}
+          className="search-popover"
+          aria-label="Search options"
+        >
+          <SearchFilterDropdown
+            ref={dropdownRef}
+            id={listId}
+            mode={mode}
+            selectedIndex={selectedIndex}
+            onActive={setSelectedIndex}
+            query={keywordQuery}
+            members={members}
+            textChannels={textChannels}
+            userStatuses={userStatuses}
+            filters={filters}
+            onChooseFilter={chooseFilter}
+            onApply={applyFilter}
+          />
+        </Popover>
       )}
     </div>
   );
