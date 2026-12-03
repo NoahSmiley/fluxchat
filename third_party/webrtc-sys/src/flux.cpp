@@ -310,6 +310,35 @@ class DelayManagerTrials : public webrtc::FieldTrialsView {
   std::string value_;
 };
 
+// Field trials set from Rust at run time (flux_set_field_trial).
+std::mutex g_trials_mu;
+std::map<std::string, std::string, std::less<>> g_trials;
+
+class FluxFieldTrials final : public webrtc::FieldTrialsView {
+ public:
+  explicit FluxFieldTrials(std::unique_ptr<webrtc::FieldTrialsView> base)
+      : base_(std::move(base)) {}
+
+  std::string Lookup(absl::string_view key) const override {
+    {
+      std::lock_guard<std::mutex> lock(g_trials_mu);
+      auto it = g_trials.find(key);
+      if (it != g_trials.end()) {
+        return it->second;
+      }
+    }
+    return base_ ? base_->Lookup(key) : std::string();
+  }
+
+  std::unique_ptr<webrtc::FieldTrialsView> CreateCopy() const override {
+    return std::make_unique<FluxFieldTrials>(base_ ? base_->CreateCopy()
+                                                   : nullptr);
+  }
+
+ private:
+  std::unique_ptr<webrtc::FieldTrialsView> base_;
+};
+
 webrtc::Environment WithDelayConfig(const webrtc::Environment& env) {
   std::string value;
   {
@@ -771,6 +800,11 @@ void UnregisterSyntheticDevice(SyntheticAudioDevice* device) {
   }
 }
 
+std::unique_ptr<webrtc::FieldTrialsView> WithFluxFieldTrials(
+    std::unique_ptr<webrtc::FieldTrialsView> base) {
+  return std::make_unique<FluxFieldTrials>(std::move(base));
+}
+
 }  // namespace flux
 }  // namespace livekit_ffi
 
@@ -856,6 +890,18 @@ void flux_set_offer_opus_nack(bool enabled) {
 
 void flux_net_sim_uplink_loss(float p) {
   g_up_loss.store(std::clamp(p, 0.0f, 1.0f));
+}
+
+void flux_set_field_trial(const char* key, const char* value) {
+  if (key == nullptr) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(g_trials_mu);
+  if (value == nullptr || value[0] == '\0') {
+    g_trials.erase(key);
+  } else {
+    g_trials[key] = value;
+  }
 }
 
 }  // extern "C"

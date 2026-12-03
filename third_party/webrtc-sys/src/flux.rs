@@ -69,6 +69,16 @@ extern "C" {
     fn flux_net_stats(out: *mut NetStats);
     fn flux_net_sim_uplink_loss(p: f32);
     fn flux_set_offer_opus_nack(enabled: bool);
+    fn flux_set_field_trial(key: *const std::ffi::c_char, value: *const std::ffi::c_char);
+}
+
+/// Sets field trial `key` to `value` (libwebrtc's format; empty clears it) for peer
+/// connections and video streams created from now on, ahead of the factory's own trials.
+pub fn set_field_trial(key: &str, value: &str) {
+    let k = std::ffi::CString::new(key.replace('\0', "")).unwrap_or_default();
+    let v = std::ffi::CString::new(value.replace('\0', "")).unwrap_or_default();
+    // SAFETY: both strings are copied before this returns.
+    unsafe { flux_set_field_trial(k.as_ptr(), v.as_ptr()) }
 }
 
 /// Whether this process's offers carry NACK for Opus (the default; libwebrtc
