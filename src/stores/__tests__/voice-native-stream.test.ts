@@ -308,7 +308,7 @@ describe("while live", () => {
     await flush();
 
     expect(useVoiceStore.getState().isScreenSharing).toBe(false);
-    expect(useGoLiveStore.getState()).toMatchObject({ live: null, notice: { tone: "error", text: "Your stream stopped: Window:9 is gone" } });
+    expect(useGoLiveStore.getState()).toMatchObject({ live: null, notice: { tone: "error", text: "Your stream stopped: what you shared closed or disconnected." } });
     expect(commands()).toContain("stream_stop");
   });
 });

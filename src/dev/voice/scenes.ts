@@ -4,13 +4,18 @@ import { useSpotifyStore } from "@/stores/spotify/index.js";
 import { useYouTubeStore } from "@/stores/youtube.js";
 import { useAuthStore } from "@/stores/auth.js";
 import type { ScreenShareInfo } from "@/stores/voice/types.js";
+import { useGoLiveStore } from "@/stores/voice/native-stream.js";
+import { streamIdentity } from "@/stores/voice/stream-identity.js";
+import { applyStreamScene, type StreamScene } from "./streamFixture.js";
 import {
   CHANNEL, LOCAL_ID, PLAYER_STATE, QUEUE, SEARCH_RESULTS, SERVER_ID, SESSION, displayName, fakeRoom, members, people,
 } from "./fixtureData.js";
 
 /**
  * Puts the real stores into a scene's state, with every action that would reach the server or the
- * voice engine replaced by a local one. Read from the URL: ?scene=call&n=5&share=tim,ada&self=1.
+ * voice engine replaced by a local one. Read from the URL: ?scene=call&n=5&share=tim,ada&self=1;
+ * the native stream with ?stream=picker|permission|live|fallback|ended (live: our own share is
+ * the native stream, so share=noah shows its local preview) and ?layers=1 (streams with layers).
  */
 
 export type SceneName =
@@ -27,11 +32,17 @@ export interface Scene {
   /** A jam session track playing, shown under the call grid. */
   nowPlaying: boolean;
   quality: "good" | "poor";
+  /** The native stream: the Go Live picker, its permission help, or our own stream live. */
+  stream: StreamScene;
 }
+
+const STREAM_SCENES: readonly StreamScene[] = ["picker", "permission", "live", "fallback", "ended"];
 
 export function readScene(): Scene {
   const q = new URLSearchParams(location.search);
+  const stream = q.get("stream") as StreamScene;
   return {
+    stream: STREAM_SCENES.includes(stream) ? stream : null,
     name: (q.get("scene") as SceneName) ?? "call",
     n: Number(q.get("n") ?? 5),
     sharers: (q.get("share") ?? "").split(",").filter(Boolean),
@@ -49,7 +60,14 @@ const asyncNoop = async () => {};
 export function applyScene(scene: Scene) {
   const { users, connecting } = people(scene.n);
   const connected = !["join", "joining", "join-error"].includes(scene.name);
-  const sharers: ScreenShareInfo[] = scene.sharers.map((id) => ({ participantId: id, identity: id, username: displayName(id) }));
+  // Our own share is the desktop app's native stream when the scene streams (`?stream=live`).
+  const nativeSelf = scene.stream === "live" || scene.stream === "fallback";
+  const sharers: ScreenShareInfo[] = scene.sharers.map((id) => ({
+    participantId: id,
+    identity: id === LOCAL_ID && nativeSelf ? streamIdentity(id) : id,
+    username: displayName(id),
+  }));
+  applyStreamScene(scene.stream);
   const room = fakeRoom(scene.sharers, scene.quality);
 
   useAuthStore.setState({ user: { id: LOCAL_ID, username: LOCAL_ID } as never });
@@ -97,7 +115,8 @@ export function applyScene(scene: Scene) {
     toggleMute: () => useVoiceStore.setState((s) => ({ isMuted: !s.isMuted })),
     toggleDeafen: () => useVoiceStore.setState((s) => ({ isDeafened: !s.isDeafened, isMuted: !s.isDeafened ? true : s.isMuted })),
     setMuted: (muted) => useVoiceStore.setState({ isMuted: muted }),
-    toggleScreenShare: asyncNoop,
+    // As in the desktop app: the Go Live picker.
+    toggleScreenShare: async () => useGoLiveStore.getState().openPicker(),
     setParticipantVolume: (id, volume) => useVoiceStore.setState((s) => ({ participantVolumes: { ...s.participantVolumes, [id]: volume } })),
     setScreenShareQuality: (screenShareQuality) => useVoiceStore.setState({ screenShareQuality }),
     setLobbyMusicVolume: (lobbyMusicVolume) => useVoiceStore.setState({ lobbyMusicVolume }),

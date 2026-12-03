@@ -98,9 +98,15 @@ function isPermissionError(e: unknown): boolean {
   return /permission/i.test(errorText(e));
 }
 
-/** Codec names as people read them ("Streaming in H.264 (HEVC was not available)"). */
+/** An engine message as people read it: codec names ("H.264"), and no target ids. */
+function plain(text: string): string {
+  if (/^(display|window|app):\S+ is gone$/i.test(text)) return "what you shared closed or disconnected";
+  return text.replace(/\b(av1|hevc|h264)\b/gi, (m) => codecName(m));
+}
+
+/** `plain`, as a sentence of its own ("Streaming in H.264 (HEVC was not available)"). */
 function readable(text: string): string {
-  const sentence = text.replace(/\b(av1|hevc|h264)\b/gi, (m) => codecName(m));
+  const sentence = plain(text);
   return sentence.charAt(0).toUpperCase() + sentence.slice(1);
 }
 
@@ -314,7 +320,7 @@ function onEngineEvent(event: NativeStreamEvent) {
         if (live && current) {
           void stopNativeStream({
             tone: event.error ? "error" : "info",
-            text: event.error ? `Your stream stopped: ${readable(errorText(event.error))}` : "Your stream ended.",
+            text: event.error ? `Your stream stopped: ${plain(errorText(event.error))}.` : "Your stream ended.",
           });
         }
         return;

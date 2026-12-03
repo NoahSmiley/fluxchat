@@ -1,4 +1,4 @@
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { AppWindow, LayoutGrid, Monitor, Radio, ShieldAlert } from "lucide-react";
 import { useGoLiveStore } from "@/stores/voice/native-stream.js";
@@ -89,8 +89,8 @@ function PermissionHelp({ onOpenSettings, onRetry }: { onOpenSettings: () => voi
           <p>Screen capture is turned off for apps on this computer. Allow it in your privacy settings, then try again.</p>
         )}
         <div className="golive-permission-actions">
-          {mac && <Button variant="secondary" size="sm" onClick={onOpenSettings}>Open System Settings</Button>}
-          <Button variant="ghost" size="sm" onClick={onRetry}>Try again</Button>
+          {mac && <Button variant="primary" size="sm" onClick={onOpenSettings}>Open System Settings</Button>}
+          <Button variant={mac ? "ghost" : "secondary"} size="sm" onClick={onRetry}>Try again</Button>
         </div>
       </div>
     </div>
@@ -141,6 +141,7 @@ export function GoLiveDialog() {
     openPermissionSettings: st.openPermissionSettings,
   })));
   const { choice, targets, caps } = s;
+  const goLiveRef = useRef<HTMLButtonElement>(null);
   const inTab = useMemo(() => (targets ?? []).filter((t) => t.kind === choice.tab), [targets, choice.tab]);
   const target = targets?.find((t) => t.id === choice.targetId);
   const resolutions = resolutionOptions(target ?? null, caps);
@@ -173,13 +174,17 @@ export function GoLiveDialog() {
       description="Everyone in the call can watch. Like the call, the stream is end-to-end encrypted."
       size="lg"
       className="golive"
-      footer={(
+      // Enter goes live with what is picked; the arrow keys and Tab reach the rest.
+      initialFocus={goLiveRef}
+      footer={s.permissionDenied ? (
+        <Button variant="secondary" onClick={s.closePicker}>Close</Button>
+      ) : (
         <>
           <span className={`golive-summary ${s.startError ? "golive-error" : ""}`} role={s.startError ? "alert" : undefined}>
             {s.startError ?? summary}
           </span>
           <Button variant="ghost" onClick={s.closePicker}>Cancel</Button>
-          <Button variant="primary" icon={<Radio />} loading={s.starting} disabled={!canStart} onClick={() => void s.goLive()}>
+          <Button ref={goLiveRef} variant="primary" icon={<Radio />} loading={s.starting} disabled={!canStart} onClick={() => void s.goLive()}>
             Go live
           </Button>
         </>

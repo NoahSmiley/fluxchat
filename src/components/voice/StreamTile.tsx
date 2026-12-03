@@ -5,7 +5,7 @@ import type { RemoteTrackPublication } from "livekit-client";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useGoLiveStore } from "@/stores/voice/native-stream.js";
 import { Badge, DropdownMenu, IconButton } from "@/components/ui/index.js";
-import { nativeStreamSummary, PHASE_LABEL, streamPhase } from "./nativeStreamText.js";
+import { PHASE_LABEL, streamPhase } from "./nativeStreamText.js";
 import { OwnStreamPreview } from "./OwnStreamPreview.js";
 import { useScreenShareVideo } from "./useScreenShareVideo.js";
 import { formatVideoStats, useVideoStats } from "./useVideoStats.js";
@@ -73,14 +73,11 @@ function OwnStreamTile({ isPinned, participantId }: { isPinned: boolean; partici
     pinScreenShare: s.pinScreenShare,
     toggleTheatreMode: s.toggleTheatreMode,
   })));
-  const { engineState, encryption, stats, codec } = useGoLiveStore(useShallow((s) => ({
+  const { engineState, encryption } = useGoLiveStore(useShallow((s) => ({
     engineState: s.engineState,
     encryption: s.encryption,
-    stats: s.stats,
-    codec: s.codec,
   })));
   const phase = streamPhase(engineState, encryption);
-  const summary = nativeStreamSummary(stats, codec);
 
   if (!isPinned) {
     return (
@@ -99,12 +96,12 @@ function OwnStreamTile({ isPinned, participantId }: { isPinned: boolean; partici
           <Badge tone={phase === "live" ? "danger" : "neutral"} variant={phase === "live" ? "solid" : undefined}>{PHASE_LABEL[phase]}</Badge>
           <span className="stream-tile-label">You</span>
         </span>
+        {/* What the stream sends is in the stream bar below; this is only a picture of it. */}
         <div className="stream-chip stream-tile-actions">
-          {summary && <span className="stream-tile-stats">{summary}</span>}
           <TileActions popout={false} />
         </div>
       </div>
-      <span className="stream-chip own-stream-note">Your preview updates every few seconds. Everyone else sees you live.</span>
+      <span className="stream-chip own-stream-note">Preview, every 2 seconds. Viewers see you live.</span>
     </div>
   );
 }

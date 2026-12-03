@@ -49,14 +49,15 @@ export function nativeStreamDetails(stats: NativeStreamStats, encoder: string | 
     {
       label: "Resolution",
       value: stats.captureWidth && (stats.captureWidth !== stats.width || stats.captureHeight !== stats.height)
-        ? `${stats.width}×${stats.height} sent, ${stats.captureWidth}×${stats.captureHeight} captured`
+        ? `${stats.width}×${stats.height} of ${stats.captureWidth}×${stats.captureHeight}`
         : `${stats.width}×${stats.height}`,
     },
-    { label: "Frame rate", value: `${Math.round(stats.encodedFps)} sent of ${stats.fps}, ${Math.round(stats.captureFps)} new on screen` },
+    { label: "Frame rate", value: `${Math.round(stats.encodedFps)} of ${stats.fps} fps, ${Math.round(stats.captureFps)} with changes` },
     { label: "Codec", value: [codecName(stats.codec), encoder].filter(Boolean).join(", ") },
-    { label: "Bitrate", value: `${formatRate(stats.bitrateKbps)} of ${formatRate(stats.targetKbps)} the network allows` },
-    { label: "Encoding", value: `${ms(stats.encodeMs)} a frame, ${ms(stats.encodeMaxMs)} at worst` },
-    { label: "Network", value: `${ms(stats.rttMs)} round trip, ${(stats.fractionLost * 100).toFixed(1)}% lost, ${ms(stats.packetSendDelayMs)} in the pacer` },
+    { label: "Bitrate", value: `${formatRate(stats.bitrateKbps)}, ${formatRate(stats.targetKbps)} allowed` },
+    { label: "Encoding", value: `${ms(stats.encodeMs)} a frame, ${ms(stats.encodeMaxMs)} worst` },
+    { label: "Network", value: `${ms(stats.rttMs)} round trip, ${(stats.fractionLost * 100).toFixed(1)}% lost` },
+    { label: "Send queue", value: ms(stats.packetSendDelayMs) },
     {
       label: "Frames lost",
       value: lost === 0
