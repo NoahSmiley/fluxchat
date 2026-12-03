@@ -71,6 +71,15 @@
   --ib-fg-hover: var(--accent-hover);
 }
 
+/* A toggle whose "on" cuts something off (muted, deafened): danger icon on the danger tint. */
+.ui-icon-btn[aria-pressed="true"][data-pressed-tone="danger"] {
+  --ib-bg: var(--danger-soft);
+  --ib-bg-hover: color-mix(in srgb, var(--danger) 20%, transparent);
+  --ib-bg-active: color-mix(in srgb, var(--danger) 26%, transparent);
+  --ib-fg: var(--danger);
+  --ib-fg-hover: var(--danger);
+}
+
 .ui-icon-btn:is(:hover, [data-force~="hover"]):not(:disabled) {
   background: var(--ib-bg-hover);
   color: var(--ib-fg-hover);
