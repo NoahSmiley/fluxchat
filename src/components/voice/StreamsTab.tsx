@@ -1,8 +1,10 @@
 import { useShallow } from "zustand/react/shallow";
-import { Eye, MonitorOff, MonitorUp } from "lucide-react";
+import { Activity, Eye, Info, MonitorOff, MonitorUp, TriangleAlert, X } from "lucide-react";
 import { useVoiceStore } from "@/stores/voice/index.js";
+import { useGoLiveStore } from "@/stores/voice/native-stream.js";
 import type { ScreenShareInfo, ScreenShareQuality } from "@/stores/voice/index.js";
-import { Badge, Button, Select, type SelectOption } from "@/components/ui/index.js";
+import { Badge, Button, IconButton, Popover, Select, type SelectOption } from "@/components/ui/index.js";
+import { nativeStreamDetails, nativeStreamSummary, PHASE_LABEL, streamPhase } from "./nativeStreamText.js";
 import { StreamTile } from "./StreamTile.js";
 
 const QUALITY_OPTIONS: SelectOption<ScreenShareQuality>[] = [
@@ -22,8 +24,17 @@ interface StreamsTabProps {
   audienceSize: number;
 }
 
-/** Your own stream's bar: that you are live, who can watch, the quality you send, and stop. */
-function OwnStreamBar({ viewers }: { viewers: number }) {
+function Viewers({ viewers }: { viewers: number }) {
+  return (
+    <span className="stream-own-viewers" title={`${viewers} can watch`}>
+      <Eye aria-hidden="true" />
+      <span>{viewers}</span>
+    </span>
+  );
+}
+
+/** A browser share's bar: that you are live, who can watch, the quality you send, and stop. */
+function BrowserStreamBar({ viewers }: { viewers: number }) {
   const { screenShareQuality, setScreenShareQuality, toggleScreenShare } = useVoiceStore(useShallow((s) => ({
     screenShareQuality: s.screenShareQuality,
     setScreenShareQuality: s.setScreenShareQuality,
@@ -34,10 +45,7 @@ function OwnStreamBar({ viewers }: { viewers: number }) {
       <div className="stream-own-status">
         <Badge tone="danger" variant="solid">Live</Badge>
         <span className="stream-own-title">You are sharing your screen</span>
-        <span className="stream-own-viewers" title={`${viewers} can watch`}>
-          <Eye aria-hidden="true" />
-          <span>{viewers}</span>
-        </span>
+        <Viewers viewers={viewers} />
       </div>
       <div className="stream-own-actions">
         <Select
@@ -56,12 +64,86 @@ function OwnStreamBar({ viewers }: { viewers: number }) {
   );
 }
 
+/** Everything the engine measures about our stream. */
+function StreamDetails() {
+  const { stats, codec, caps } = useGoLiveStore(useShallow((s) => ({ stats: s.stats, codec: s.codec, caps: s.caps })));
+  if (!stats || stats.width === 0) return <p className="stream-details-empty">Measuring the first second.</p>;
+  const encoder = caps?.find((c) => c.codec === (codec ?? stats.codec))?.name ?? null;
+  return (
+    <div className="stream-details">
+      <span className="type-2xs stream-details-title">Your stream</span>
+      <dl className="stream-details-rows">
+        {nativeStreamDetails(stats, encoder).map((row) => (
+          <div key={row.label} className="stream-details-row">
+            <dt>{row.label}</dt>
+            <dd>{row.value}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+/** The desktop app's native stream: its state, what it sends, who can watch, and stop. */
+function NativeStreamBar({ viewers }: { viewers: number }) {
+  const { live, engineState, encryption, stats, codec, stop } = useGoLiveStore(useShallow((s) => ({
+    live: s.live,
+    engineState: s.engineState,
+    encryption: s.encryption,
+    stats: s.stats,
+    codec: s.codec,
+    stop: s.stop,
+  })));
+  if (!live) return null;
+  const phase = streamPhase(engineState, encryption);
+  const summary = nativeStreamSummary(stats, codec);
+  return (
+    <section className="stream-own" aria-label="Your stream">
+      <div className="stream-own-status">
+        <Badge tone={phase === "live" ? "danger" : "neutral"} variant={phase === "live" ? "solid" : undefined}>{PHASE_LABEL[phase]}</Badge>
+        <span className="stream-own-title" title={live.target.name}>Streaming {live.target.name}</span>
+        <Viewers viewers={viewers} />
+      </div>
+      <div className="stream-own-actions">
+        {summary && <span className="stream-own-stats">{summary}</span>}
+        <Popover
+          side="top"
+          align="end"
+          aria-label="Stream details"
+          trigger={<IconButton size="sm" label="Stream details" icon={<Activity />} />}
+        >
+          <StreamDetails />
+        </Popover>
+        <Button variant="secondary" size="sm" icon={<MonitorOff />} onClick={() => void stop()}>
+          Stop streaming
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+/** What the engine fell back to while live, or why our stream ended. */
+function StreamNotice() {
+  const { notice, dismissNotice } = useGoLiveStore(useShallow((s) => ({ notice: s.notice, dismissNotice: s.dismissNotice })));
+  if (!notice) return null;
+  const Icon = notice.tone === "error" ? TriangleAlert : Info;
+  return (
+    <div className="stream-notice" data-tone={notice.tone} role={notice.tone === "error" ? "alert" : "status"}>
+      <Icon aria-hidden="true" />
+      <span className="stream-notice-text">{notice.text}</span>
+      <IconButton size="sm" label="Dismiss" icon={<X />} onClick={dismissNotice} />
+    </div>
+  );
+}
+
 export function StreamsTab({ pinned, others, audienceSize }: StreamsTabProps) {
   const { isScreenSharing, sharerCount, toggleScreenShare } = useVoiceStore(useShallow((s) => ({
     isScreenSharing: s.isScreenSharing,
     sharerCount: s.screenSharers.length,
     toggleScreenShare: s.toggleScreenShare,
   })));
+  const nativeLive = useGoLiveStore((s) => s.live !== null);
+  const viewers = Math.max(0, audienceSize - 1);
 
   if (sharerCount === 0) {
     return (
@@ -73,6 +155,7 @@ export function StreamsTab({ pinned, others, audienceSize }: StreamsTabProps) {
             Share your screen
           </Button>
         </div>
+        <StreamNotice />
       </div>
     );
   }
@@ -80,16 +163,17 @@ export function StreamsTab({ pinned, others, audienceSize }: StreamsTabProps) {
   return (
     <div className="streams-tab-view">
       <div className="streams-area">
-        {pinned && <StreamTile key={pinned.participantId} participantId={pinned.participantId} username={pinned.username} isPinned />}
+        {pinned && <StreamTile key={pinned.identity} participantId={pinned.participantId} identity={pinned.identity} username={pinned.username} isPinned />}
         {others.length > 0 && (
           <div className="streams-secondary" aria-label="Other streams">
             {others.map((sharer) => (
-              <StreamTile key={sharer.participantId} participantId={sharer.participantId} username={sharer.username} isPinned={false} />
+              <StreamTile key={sharer.identity} participantId={sharer.participantId} identity={sharer.identity} username={sharer.username} isPinned={false} />
             ))}
           </div>
         )}
       </div>
-      {isScreenSharing && <OwnStreamBar viewers={Math.max(0, audienceSize - 1)} />}
+      <StreamNotice />
+      {nativeLive ? <NativeStreamBar viewers={viewers} /> : isScreenSharing && <BrowserStreamBar viewers={viewers} />}
     </div>
   );
 }

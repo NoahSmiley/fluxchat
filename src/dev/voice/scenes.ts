@@ -49,7 +49,7 @@ const asyncNoop = async () => {};
 export function applyScene(scene: Scene) {
   const { users, connecting } = people(scene.n);
   const connected = !["join", "joining", "join-error"].includes(scene.name);
-  const sharers: ScreenShareInfo[] = scene.sharers.map((id) => ({ participantId: id, username: displayName(id) }));
+  const sharers: ScreenShareInfo[] = scene.sharers.map((id) => ({ participantId: id, identity: id, username: displayName(id) }));
   const room = fakeRoom(scene.sharers, scene.quality);
 
   useAuthStore.setState({ user: { id: LOCAL_ID, username: LOCAL_ID } as never });

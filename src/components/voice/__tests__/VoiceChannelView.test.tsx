@@ -134,7 +134,7 @@ describe("VoiceChannelView", () => {
 
   it("opens a sharer's stream from the Live badge on their tile", async () => {
     connect();
-    useVoiceStore.setState({ screenSharers: [{ participantId: "bob", username: "Bob" }, { participantId: "me", username: "Me" }] });
+    useVoiceStore.setState({ screenSharers: [{ participantId: "bob", identity: "bob", username: "Bob" }, { participantId: "me", identity: "me", username: "Me" }] });
     await act(async () => root.render(<VoiceChannelView />));
     // The first share switched to the streams tab; go back to the grid.
     await act(async () => button("Voice").click());

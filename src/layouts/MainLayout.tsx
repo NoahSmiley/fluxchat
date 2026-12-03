@@ -143,6 +143,7 @@ function FloatingStream({ viewingVoice }: { viewingVoice: boolean }) {
   return (
     <PinnedStreamFloating
       participantId={sharer.participantId}
+      identity={sharer.identity}
       username={sharer.username}
       onGoToStreams={() => useChatStore.getState().selectChannel(connectedChannelId)}
     />

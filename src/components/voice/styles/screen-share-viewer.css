@@ -107,6 +107,32 @@
   white-space: nowrap;
 }
 
+/* Our own native stream: a local picture (the webview doesn't watch our stream). */
+.own-stream-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+}
+.own-stream-empty svg {
+  width: 28px;
+  height: 28px;
+}
+
+.own-stream-note {
+  position: absolute;
+  left: var(--space-2);
+  bottom: var(--space-2);
+  max-width: calc(100% - var(--space-4));
+  color: var(--text-secondary);
+  font-weight: var(--weight-regular);
+  opacity: 0;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.stream-tile.own-stream:hover .own-stream-note {
+  opacity: 1;
+}
+
 /* Thumbnails of the streams that aren't pinned: a click pins one. */
 .streams-secondary {
   display: flex;

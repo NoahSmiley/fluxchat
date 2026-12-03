@@ -33,6 +33,7 @@ import "./components/voice/styles/voice-sidebar.css";
 import "./components/voice/styles/voice-rooms.css";
 import "./components/voice/styles/screen-share-viewer.css";
 import "./components/voice/styles/screen-share-controls.css";
+import "./components/voice/styles/go-live.css";
 import "./components/settings/styles/settings-layout.css";
 import "./components/settings/styles/settings-controls.css";
 import "./components/settings/styles/settings-appearance.css";

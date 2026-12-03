@@ -12,6 +12,7 @@ import { NowPlayingBar } from "./NowPlayingBar.js";
 import { PinnedStreamFloating } from "./PinnedStreamFloating.js";
 import { StreamsTab } from "./StreamsTab.js";
 import { VoiceControlsBar } from "./VoiceControlsBar.js";
+import { GoLiveDialog } from "./GoLiveDialog.js";
 import { VoiceJoinPrompt } from "./VoiceJoinPrompt.js";
 import { VoiceParticipantGrid, type CallParticipant } from "./VoiceParticipantGrid.js";
 
@@ -131,10 +132,12 @@ export function VoiceChannelView() {
       </div>
 
       <VoiceControlsBar />
+      <GoLiveDialog />
 
       {activeTab !== "streams" && !floatingDismissed && pinnedSharer && (
         <PinnedStreamFloating
           participantId={pinnedSharer.participantId}
+          identity={pinnedSharer.identity}
           username={pinnedSharer.username}
           onGoToStreams={() => showStreams()}
         />
