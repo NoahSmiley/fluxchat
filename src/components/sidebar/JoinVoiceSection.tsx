@@ -101,7 +101,8 @@ function RoomItem(props: RoomItemProps) {
                 aria-current={viewing ? "page" : undefined}
               >
                 <span className="room-row-name">{room.name}</span>
-                {room.isLocked && <Lock className="room-row-lock" aria-hidden="true" />}
+                {/* isLocked arrives from the server as 0 or 1; `0 && …` would render "0". */}
+                {room.isLocked ? <Lock className="room-row-lock" aria-hidden="true" /> : null}
               </button>
             )}
             {collapsed && count > 0 && <CollapsedAvatars participants={participants} members={props.members} />}
@@ -197,7 +198,7 @@ export function JoinVoiceSection({ serverId, isOwnerOrAdmin, renamingRoomId, col
     onOverlay({ kind: "userMenu", x: e.clientX, y: e.clientY, userId, username, roomId });
   }, [onOverlay]);
 
-  const mustKnock = (room: Channel) => room.isLocked && room.creatorId !== selfId && !isOwnerOrAdmin;
+  const mustKnock = (room: Channel) => !!room.isLocked && room.creatorId !== selfId && !isOwnerOrAdmin;
 
   function join(room: Channel) {
     if (room.id === connectedChannelId) {

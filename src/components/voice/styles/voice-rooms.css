@@ -110,9 +110,10 @@
   border-radius: var(--radius-md);
   transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
+/* Inside a card the header never gets a fill of its own (the card is the surface): hover and
+   "looking at it" brighten the name instead. */
 .room-row:hover {
   color: var(--text-primary);
-  background: var(--bg-modifier-hover);
 }
 
 .room-row-main {
@@ -168,10 +169,12 @@
   color: var(--text-primary);
 }
 
-/* Looking at it: the same selected state as a channel. */
+/* Looking at it: the name reads as selected. */
 .room-row[data-active] {
   color: var(--text-primary);
-  background: var(--bg-modifier-active);
+}
+.room-row[data-active] .room-row-name {
+  font-weight: var(--weight-semibold);
 }
 
 /* Dragging a member from the rail over a room offers to invite them. */

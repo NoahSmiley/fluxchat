@@ -12,9 +12,11 @@
   border-radius: var(--radius-md);
   transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
+/* A faint fill: these rows sit on a room card, which is already a raised surface. */
 .voice-user:hover,
 .voice-user[data-selected] {
-  background: var(--bg-modifier-hover);
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 3%, transparent);
 }
 .voice-user[data-speaking] {
   color: var(--text-primary);
