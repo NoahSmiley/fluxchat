@@ -4,10 +4,9 @@ Goal: the best stream quality a connection can carry, with as little latency as 
 no frame ever lost to capture or encoding. When the network can't carry the stream, give up
 sharpness (bitrate, then resolution) before frames. Same on macOS and Windows.
 
-This follows the shape of Discord's Go Live engine, learned from what its macOS media engine
-does (no code taken from it): native capture straight off the GPU, the platform's hardware
-encoders driven directly with low-latency rate control, the best codec every viewer can decode,
-and WebRTC only for transport, bandwidth estimation and encryption.
+It follows the usual shape of low-latency game streaming: native capture straight off the GPU,
+the platform's hardware encoders driven directly with low-latency rate control, the best codec
+every viewer can decode, and WebRTC only for transport, bandwidth estimation and encryption.
 
 ## Pipeline
 
