@@ -14,9 +14,10 @@
 - Native voice: Opus in-band FEC is negotiated but only turns on once the SFU reports loss. The
   libwebrtc that webrtc-sys 0.3.55 ships has no `WebRTC-Audio-OpusMinPacketLossRate` field trial and
   no hook into its Opus encoder, so FEC from the first packet would also need a patched webrtc-sys.
-- Native voice: the desktop app's microphone goes out without RED. The LiveKit Rust SDK (0.12.1)
-  sets codec preferences only for video, so `audio/red` never leads its offer and the server answers
-  plain Opus; the web client does get RED. Needs the SDK to order audio codecs too.
+- Voice RED is off everywhere. The LiveKit Rust SDK (0.12.1) sets codec preferences only for video,
+  so the desktop microphone cannot send `audio/red`. Turning it back on needs the SDK to order audio
+  codecs, then a check of every direction: desktop, browser and iOS, each to the others
+  (`crates/flux-voice/interop` covers desktop to browser).
 - Native voice: sound the webview plays (screen-share audio, the soundboard, join cues, lobby music)
   is not part of the echo canceller's reference, so on open speakers its echo is not removed.
   Screen-share audio could move into the engine as a subscribe-only screen-room participant.

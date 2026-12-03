@@ -406,7 +406,11 @@ fn publish_options(bitrate: u32, dtx: bool) -> TrackPublishOptions {
             max_bitrate: bitrate as u64,
         }),
         dtx,
-        red: true,
+        // The SDK orders codecs only for video, so the microphone always
+        // sends plain Opus. Asking for RED anyway makes a server that lists
+        // `audio/red` register the track as RED and forward its Opus packets
+        // to browsers as RED, which they decode to silence.
+        red: false,
         ..TrackPublishOptions::default()
     }
 }

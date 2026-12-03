@@ -247,9 +247,10 @@ sidebar shows, and the join and leave events trigger the users' intro and exit s
 travels as LiveKit participant metadata in the voice room.
 
 **Media.** Voice is mono Opus in VoIP mode at the channel's bitrate, with DTX when voice gating is on
-or the user asks for it, and in-band FEC, which libwebrtc turns on once the SFU reports loss. Browsers
-add RED (the server lists `audio/red` among its codecs in `livekit-server/livekit.yaml`); the desktop
-app's microphone cannot yet, because the LiveKit Rust SDK orders codecs only for video. The desktop
+or the user asks for it, and in-band FEC, which libwebrtc turns on once the SFU reports loss, plus
+NACK retransmission. There is no RED: the LiveKit Rust SDK orders codecs only for video, so the desktop
+app's microphone cannot send it, and the server does not list `audio/red` (with it listed, a client
+that asks for RED but sends Opus is forwarded to browsers as RED, which they decode to silence). The desktop
 app keeps separate publisher and subscriber connections: LiveKit's single-connection mode writes
 `stereo=1` into the microphone's Opus line, which can switch its encoder to stereo music mode. Screen
 share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
