@@ -28,6 +28,7 @@
 #include "audio/remix_resample.h"
 #include "common_audio/include/audio_util.h"
 #include "livekit/encoded_video_frame_buffer.h"
+#include "livekit/flux.h"
 #include "livekit/media_stream.h"
 #include "livekit/packet_trailer.h"
 #include "livekit/video_track.h"
@@ -286,6 +287,32 @@ bool VideoTrackSource::capture_encoded_frame(
   // The single unavoidable copy on this path: the Rust payload only lives
   // for the duration of this call, while the EncodedImageBuffer is shared
   // (uncopied) with the pass-through encoder downstream.
+  // Flux: every simulcast layer of one capture in one payload (flux.h).
+  if (auto parsed = flux::ParseLayers(payload.data(), payload.size())) {
+    std::vector<livekit::EncodedLayer> layers;
+    for (const auto& l : *parsed) {
+      layers.push_back(livekit::EncodedLayer{
+          l.index, l.width, l.height, l.keyframe,
+          webrtc::EncodedImageBuffer::Create(l.data, l.size)});
+    }
+    // The frame has the stream's full size whichever layers it holds (WebRTC
+    // reconfigures the encoder on every size change).
+    const auto& top = layers.back();
+    auto buffer = webrtc::make_ref_counted<livekit::EncodedVideoFrameBuffer>(
+        width, height, ToNativeEncodedCodec(encoded_frame.codec),
+        top.keyframe ? livekit::EncodedFrameType::kKey
+                     : livekit::EncodedFrameType::kDelta,
+        top.payload, source_->keyframe_request_flag(),
+        source_->rate_control_state());
+    buffer->set_layers(std::move(layers));
+    auto frame = webrtc::VideoFrame::Builder()
+                     .set_video_frame_buffer(std::move(buffer))
+                     .set_rotation(webrtc::kVideoRotation_0)
+                     .set_timestamp_us(encoded_frame.timestamp_us)
+                     .build();
+    return source_->on_captured_frame(frame, frame_metadata);
+  }
+
   auto buffer = webrtc::make_ref_counted<livekit::EncodedVideoFrameBuffer>(
       width, height, ToNativeEncodedCodec(encoded_frame.codec),
       ToNativeEncodedFrameType(encoded_frame.frame_type),

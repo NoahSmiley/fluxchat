@@ -18,6 +18,8 @@
 
 #include "api/peer_connection_interface.h"
 #include "api/scoped_refptr.h"
+#include "livekit/flux.h"
+#include "rtc_base/logging.h"
 
 namespace livekit_ffi {
 
@@ -109,6 +111,17 @@ void RtpTransceiver::set_codec_preferences(
 
   for (auto codec : codecs)
     std_codecs.push_back(to_native_rtp_codec_capability(codec));
+
+  // Flux: keep RTX for video (flux.h, AddVideoRtx); without it if libwebrtc
+  // refuses the list.
+  std::vector<webrtc::RtpCodecCapability> with_rtx = std_codecs;
+  if (flux::AddVideoRtx(with_rtx)) {
+    auto rtx_error = transceiver_->SetCodecPreferences(with_rtx);
+    if (rtx_error.ok())
+      return;
+    RTC_LOG(LS_WARNING) << "codec preferences with RTX refused: "
+                        << rtx_error.message();
+  }
 
   auto error = transceiver_->SetCodecPreferences(std_codecs);
   if (!error.ok())

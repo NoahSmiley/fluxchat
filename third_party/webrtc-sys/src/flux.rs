@@ -32,6 +32,9 @@ pub struct NetStats {
     /// What the OS socket reported for it afterwards (-1: unknown).
     pub socket_tos: i32,
     pub installed: u32,
+    /// Dropped at the tail of a rate-capped link's queue ([`net_sim_rate`]).
+    pub up_queue_dropped: u64,
+    pub down_queue_dropped: u64,
 }
 
 /// Packet loss models for [`net_sim_configure`].
@@ -68,9 +71,71 @@ extern "C" {
     );
     fn flux_net_stats(out: *mut NetStats);
     fn flux_net_sim_uplink_loss(p: f32);
+    fn flux_net_sim_uplink(loss_model: u32, p: f32, r: f32);
+    fn flux_net_sim_rate(up_kbps: u32, down_kbps: u32, queue_ms: u32);
     fn flux_set_offer_opus_nack(enabled: bool);
     fn flux_set_field_trial(key: *const std::ffi::c_char, value: *const std::ffi::c_char);
     fn flux_set_video_start_bitrate(kbps: u32);
+    fn flux_set_video_rtx(enabled: bool);
+    fn flux_set_video_max_bitrate(kbps: u32);
+    fn flux_take_urgent_keyframes() -> u32;
+    fn flux_simulcast_rates(out: *mut SimulcastRates);
+    fn flux_take_simulcast_keyframes() -> u32;
+}
+
+/// The pass-through encoder's latest per-layer allocation for a simulcast pre-encoded stream.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SimulcastRates {
+    /// Bumps with every allocation (0: none yet).
+    pub generation: u32,
+    pub count: u32,
+    /// Bits/s per layer, smallest first; 0 for a paused layer.
+    pub bps: [u32; 4],
+    pub fps: f64,
+}
+
+/// The latest per-layer allocation (see [`SimulcastRates`]).
+pub fn simulcast_rates() -> SimulcastRates {
+    let mut out = SimulcastRates::default();
+    // SAFETY: fills the struct it is given.
+    unsafe { flux_simulcast_rates(&mut out) };
+    out
+}
+
+/// Layers viewers asked keyframes for since the last call, one bit per layer index.
+pub fn take_simulcast_keyframes() -> u32 {
+    // SAFETY: an atomic exchange.
+    unsafe { flux_take_simulcast_keyframes() }
+}
+
+/// Packs the layers of one capture into the single payload the source takes
+/// (`include/livekit/flux.h`, `ParseLayers`): `(index, keyframe, width, height, bytes)`,
+/// smallest first.
+pub fn pack_layers(layers: &[(u8, bool, u32, u32, &[u8])], out: &mut Vec<u8>) {
+    out.clear();
+    out.extend_from_slice(b"FLXLAYR1");
+    out.push(layers.len() as u8);
+    for (index, key, w, h, data) in layers {
+        out.push(*index);
+        out.push(*key as u8);
+        out.extend_from_slice(&[0, 0]);
+        out.extend_from_slice(&w.to_le_bytes());
+        out.extend_from_slice(&h.to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    }
+    for (_, _, _, _, data) in layers {
+        out.extend_from_slice(data);
+    }
+}
+
+/// Whether video senders negotiate RTX (on by default): LiveKit's SDK offers only the codec it
+/// chose, which leaves RTX out, so retransmissions and the pacer's padding go out on the media
+/// SSRC, where a lost padding packet leaves a gap no retransmission fills and the viewer holds
+/// every later frame until a keyframe. Off only to measure the difference.
+pub fn set_video_rtx(enabled: bool) {
+    // SAFETY: stores an atomic.
+    unsafe { flux_set_video_rtx(enabled) }
 }
 
 /// The start bitrate (kbps) for video senders negotiated from now on (0: libwebrtc's own),
@@ -80,6 +145,21 @@ extern "C" {
 pub fn set_video_start_bitrate(kbps: u32) {
     // SAFETY: stores an atomic.
     unsafe { flux_set_video_start_bitrate(kbps) }
+}
+
+/// The max bitrate (kbps) for video senders negotiated from now on (0: libwebrtc's, which
+/// caps bandwidth probes at 5 Mbps, so a probe result drags a higher estimate down to it).
+/// Kept for the whole stream: every renegotiation's answer carries it.
+pub fn set_video_max_bitrate(kbps: u32) {
+    // SAFETY: stores an atomic.
+    unsafe { flux_set_video_max_bitrate(kbps) }
+}
+
+/// Keyframes the pass-through encoder needs at once because its reference chain broke: bit 0
+/// for a single-layer stream, bit `1 + i` for simulcast layer `i`.
+pub fn take_urgent_keyframes() -> u32 {
+    // SAFETY: an atomic exchange.
+    unsafe { flux_take_urgent_keyframes() }
 }
 
 /// Sets field trial `key` to `value` (libwebrtc's format; empty clears it) for peer
@@ -102,6 +182,25 @@ pub fn set_offer_opus_nack(enabled: bool) {
 pub fn net_sim_uplink_loss(p: f32) {
     // SAFETY: stores an atomic.
     unsafe { flux_net_sim_uplink_loss(p) }
+}
+
+/// Bottleneck links (simulator only, see [`net_sim_configure`]): outgoing UDP leaves at most
+/// at `up_kbps`, incoming RTP arrives at most at `down_kbps` (0: no cap), each queued up to
+/// `queue_ms` and dropped at the tail beyond that.
+pub fn net_sim_rate(up_kbps: u32, down_kbps: u32, queue_ms: u32) {
+    // SAFETY: stores atomics.
+    unsafe { flux_net_sim_rate(up_kbps, down_kbps, queue_ms) }
+}
+
+/// Loss of outgoing RTP (simulator only, see [`net_sim_configure`]), random or in bursts.
+pub fn net_sim_uplink(loss: LossModel) {
+    let (model, p, r) = match loss {
+        LossModel::None => (0, 0.0, 0.0),
+        LossModel::Random(p) => (1, p, 0.0),
+        LossModel::GilbertElliott { p, r } => (2, p, r),
+    };
+    // SAFETY: stores atomics.
+    unsafe { flux_net_sim_uplink(model, p, r) }
 }
 
 /// Loss rate Opus encoders plan for at least (0 turns the floor off).

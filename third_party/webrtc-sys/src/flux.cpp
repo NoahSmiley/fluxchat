@@ -311,8 +311,28 @@ class DelayManagerTrials : public webrtc::FieldTrialsView {
   std::string value_;
 };
 
-// Start bitrate for video senders, kbps (flux_set_video_start_bitrate).
+// Simulcast of the pre-encoded stream (flux.h).
+std::mutex g_simulcast_mu;
+FluxSimulcastRates g_simulcast_rates{};
+std::atomic<uint32_t> g_simulcast_keyframes{0};
+
+uint32_t ReadLe32(const uint8_t* p) {
+  return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
+         (static_cast<uint32_t>(p[2]) << 16) |
+         (static_cast<uint32_t>(p[3]) << 24);
+}
+
+// Whether video codec preferences get RTX (flux_set_video_rtx).
+std::atomic<bool> g_video_rtx{true};
+
+// Start and max bitrate for video senders, kbps (flux_set_video_start_bitrate,
+// flux_set_video_max_bitrate).
 std::atomic<uint32_t> g_video_start_kbps{0};
+std::atomic<uint32_t> g_video_max_kbps{0};
+
+// Keyframes the pass-through needs at once (its reference chain broke): bit 0
+// for a single-layer stream, bit 1 + i for simulcast layer i.
+std::atomic<uint32_t> g_urgent_keyframes{0};
 
 // Field trials set from Rust at run time (flux_set_field_trial).
 std::mutex g_trials_mu;
@@ -519,7 +539,36 @@ std::atomic<uint32_t> g_delay_min_ms{0};
 std::atomic<uint32_t> g_delay_max_ms{0};
 std::atomic<uint64_t> g_seed{0x9e3779b97f4a7c15ull};
 
+// Bottleneck links (flux_net_sim_rate).
+std::atomic<uint32_t> g_up_kbps{0};
+std::atomic<uint32_t> g_down_kbps{0};
+std::atomic<uint32_t> g_queue_ms{200};
+std::atomic<uint64_t> g_up_queue_dropped{0};
+std::atomic<uint64_t> g_down_queue_dropped{0};
+// When each link is free again (network thread only).
+Clock::time_point g_up_free{};
+Clock::time_point g_down_free{};
+
+// Schedules `bytes` on a link at `kbps` from `now`: when it has left, or
+// nothing when the queue is full (tail drop).
+std::optional<Clock::time_point> Schedule(Clock::time_point& free_at,
+                                          Clock::time_point now,
+                                          size_t bytes,
+                                          uint32_t kbps) {
+  const auto start = (std::max)(now, free_at);
+  const auto done =
+      start + std::chrono::microseconds(bytes * 8 * 1000 / (std::max)(1u, kbps));
+  if (done - now >
+      std::chrono::milliseconds(g_queue_ms.load(std::memory_order_relaxed))) {
+    return std::nullopt;
+  }
+  free_at = done;
+  return done;
+}
+
+std::atomic<uint32_t> g_up_model{1};
 std::atomic<float> g_up_loss{0.0f};
+std::atomic<float> g_up_r{0.0f};
 
 std::atomic<uint64_t> g_rtp_in{0};
 std::atomic<uint64_t> g_rtp_dropped{0};
@@ -563,22 +612,43 @@ bool IsRtp(const uint8_t* data, size_t len) {
   return !(data[1] >= 192 && data[1] <= 223);
 }
 
+// Gilbert-Elliott: move between the states, lose while bad.
+bool GilbertElliott(bool& bad, float p, float r) {
+  const double u = Uniform();
+  if (bad) {
+    if (u < r) {
+      bad = false;
+    }
+  } else if (u < p) {
+    bad = true;
+  }
+  return bad;
+}
+
+// The uplink's channel state (network thread only, like g_sim).
+bool g_up_bad = false;
+
+bool LoseUp() {
+  const float p = g_up_loss.load(std::memory_order_relaxed);
+  switch (g_up_model.load(std::memory_order_relaxed)) {
+    case 1:
+      return p > 0.0f && Uniform() < p;
+    case 2:
+      return GilbertElliott(g_up_bad, p,
+                            g_up_r.load(std::memory_order_relaxed));
+    default:
+      return false;
+  }
+}
+
 bool Lose() {
   switch (g_loss_model.load(std::memory_order_relaxed)) {
     case 1:
       return Uniform() < g_loss_p.load(std::memory_order_relaxed);
-    case 2: {
-      // Gilbert-Elliott: move between the states, lose while bad.
-      const double u = Uniform();
-      if (g_sim.bad) {
-        if (u < g_loss_r.load(std::memory_order_relaxed)) {
-          g_sim.bad = false;
-        }
-      } else if (u < g_loss_p.load(std::memory_order_relaxed)) {
-        g_sim.bad = true;
-      }
-      return g_sim.bad;
-    }
+    case 2:
+      return GilbertElliott(g_sim.bad,
+                            g_loss_p.load(std::memory_order_relaxed),
+                            g_loss_r.load(std::memory_order_relaxed));
     default:
       return false;
   }
@@ -606,6 +676,14 @@ class SimulatedSocket : public webrtc::AsyncSocketAdapter {
       PostRead(webrtc::TimeDelta::Zero());
       return static_cast<int>(packet.data.size());
     }
+    if (!held_.empty()) {
+      // Make sure the next held packet is read when due, whatever woke us.
+      PostRead(webrtc::TimeDelta::Micros(
+          std::chrono::duration_cast<std::chrono::microseconds>(
+              held_.front().release - now)
+              .count() +
+          50));
+    }
     int n = GetSocket()->RecvFrom(buffer);
     if (n <= 0 || !IsRtp(buffer.payload.data(), buffer.payload.size())) {
       return n;
@@ -615,6 +693,37 @@ class SimulatedSocket : public webrtc::AsyncSocketAdapter {
       g_rtp_dropped.fetch_add(1, std::memory_order_relaxed);
       SetError(EWOULDBLOCK);
       return -1;
+    }
+    if (const uint32_t kbps = g_down_kbps.load(std::memory_order_relaxed)) {
+      const auto at = Schedule(g_down_free, now, static_cast<size_t>(n), kbps);
+      if (!at) {
+        g_down_queue_dropped.fetch_add(1, std::memory_order_relaxed);
+        SetError(EWOULDBLOCK);
+        return -1;
+      }
+      if (*at > now + std::chrono::microseconds(100) || !held_.empty()) {
+        // Behind the bottleneck: delivered once it has crossed the link.
+        Held packet;
+        packet.data.assign(buffer.payload.data(),
+                           buffer.payload.data() + buffer.payload.size());
+        packet.from = buffer.source_address;
+        packet.ecn = buffer.ecn;
+        packet.arrival = buffer.arrival_time;
+        const auto wait = *at - now;
+        packet.delay = webrtc::TimeDelta::Micros(
+            std::chrono::duration_cast<std::chrono::microseconds>(wait)
+                .count());
+        packet.release = (std::max)(*at, held_.empty() ? *at
+                                                       : held_.back().release);
+        held_.push_back(std::move(packet));
+        PostRead(webrtc::TimeDelta::Micros(
+            std::chrono::duration_cast<std::chrono::microseconds>(
+                held_.front().release - now)
+                .count() +
+            50));
+        SetError(EWOULDBLOCK);
+        return -1;
+      }
     }
     if (now >= holdback_until_ &&
         Uniform() < g_delay_prob.load(std::memory_order_relaxed)) {
@@ -653,9 +762,34 @@ class SimulatedSocket : public webrtc::AsyncSocketAdapter {
              const webrtc::SocketAddress& addr) override {
     if (IsRtp(static_cast<const uint8_t*>(pv), cb)) {
       g_rtp_out.fetch_add(1, std::memory_order_relaxed);
-      if (Uniform() < g_up_loss.load(std::memory_order_relaxed)) {
+      if (LoseUp()) {
         // Lost on the way out: the sender believes it went.
         g_rtp_out_dropped.fetch_add(1, std::memory_order_relaxed);
+        return static_cast<int>(cb);
+      }
+    }
+    if (const uint32_t kbps = g_up_kbps.load(std::memory_order_relaxed)) {
+      const Clock::time_point now = Clock::now();
+      const auto at = Schedule(g_up_free, now, cb, kbps);
+      if (!at) {
+        g_up_queue_dropped.fetch_add(1, std::memory_order_relaxed);
+        return static_cast<int>(cb);
+      }
+      webrtc::Thread* thread = webrtc::Thread::Current();
+      if (*at > now + std::chrono::microseconds(100) && thread != nullptr) {
+        // Leaves once the link has carried everything before it.
+        std::vector<uint8_t> data(static_cast<const uint8_t*>(pv),
+                                  static_cast<const uint8_t*>(pv) + cb);
+        thread->PostDelayedHighPrecisionTask(
+            webrtc::SafeTask(safety_.flag(),
+                             [this, data = std::move(data), addr] {
+                               webrtc::AsyncSocketAdapter::SendTo(
+                                   data.data(), data.size(), addr);
+                             }),
+            webrtc::TimeDelta::Micros(
+                std::chrono::duration_cast<std::chrono::microseconds>(*at -
+                                                                      now)
+                    .count()));
         return static_cast<int>(cb);
       }
     }
@@ -761,6 +895,67 @@ void RaiseAudioPriority(std::vector<webrtc::RtpEncodingParameters>& encodings) {
   }
 }
 
+std::optional<std::vector<SimulcastLayerData>> ParseLayers(const uint8_t* data,
+                                                           size_t size) {
+  static constexpr char kMagic[8] = {'F', 'L', 'X', 'L', 'A', 'Y', 'R', '1'};
+  if (data == nullptr || size < 9 || std::memcmp(data, kMagic, 8) != 0) {
+    return std::nullopt;
+  }
+  const size_t count = data[8];
+  if (count == 0 || count > 4 || size < 9 + count * 16) {
+    return std::nullopt;
+  }
+  std::vector<SimulcastLayerData> layers;
+  size_t offset = 9 + count * 16;
+  for (size_t i = 0; i < count; ++i) {
+    const uint8_t* h = data + 9 + i * 16;
+    const uint32_t len = ReadLe32(h + 12);
+    if (len == 0 || offset + len > size) {
+      return std::nullopt;
+    }
+    layers.push_back(SimulcastLayerData{
+        h[0], static_cast<int>(ReadLe32(h + 4)),
+        static_cast<int>(ReadLe32(h + 8)), h[1] != 0, data + offset, len});
+    offset += len;
+  }
+  return layers;
+}
+
+void SetSimulcastRates(const std::vector<uint32_t>& bps, double fps) {
+  std::lock_guard<std::mutex> lock(g_simulcast_mu);
+  g_simulcast_rates.generation++;
+  g_simulcast_rates.count =
+      static_cast<uint32_t>((std::min)(bps.size(), static_cast<size_t>(4)));
+  for (uint32_t i = 0; i < 4; ++i) {
+    g_simulcast_rates.bps[i] = i < g_simulcast_rates.count ? bps[i] : 0;
+  }
+  g_simulcast_rates.fps = fps;
+}
+
+void RequestSimulcastKeyframe(int index) {
+  if (index >= 0 && index < 32) {
+    g_simulcast_keyframes.fetch_or(1u << index);
+  }
+}
+
+bool AddVideoRtx(std::vector<webrtc::RtpCodecCapability>& codecs) {
+  if (!g_video_rtx.load() || codecs.empty()) {
+    return false;
+  }
+  for (const auto& codec : codecs) {
+    if (codec.kind != webrtc::MediaType::VIDEO ||
+        absl::EqualsIgnoreCase(codec.name, webrtc::kRtxCodecName)) {
+      return false;
+    }
+  }
+  webrtc::RtpCodecCapability rtx;
+  rtx.name = webrtc::kRtxCodecName;
+  rtx.kind = webrtc::MediaType::VIDEO;
+  rtx.clock_rate = 90000;
+  codecs.push_back(rtx);
+  return true;
+}
+
 void AddOpusNack(webrtc::SessionDescriptionInterface* desc) {
   if (desc == nullptr || desc->GetType() != webrtc::SdpType::kOffer ||
       desc->description() == nullptr || !g_offer_opus_nack.load()) {
@@ -788,18 +983,26 @@ void AddOpusNack(webrtc::SessionDescriptionInterface* desc) {
   }
 }
 
+void RequestUrgentKeyframe(int layer) {
+  g_urgent_keyframes.fetch_or(layer < 0 ? 1u : (2u << layer));
+}
+
 void ApplyVideoStartBitrate(webrtc::SessionDescriptionInterface* desc) {
   const uint32_t kbps = g_video_start_kbps.load();
-  if (kbps == 0 || desc == nullptr || desc->description() == nullptr ||
+  const uint32_t max_kbps = g_video_max_kbps.load();
+  if ((kbps == 0 && max_kbps == 0) || desc == nullptr ||
+      desc->description() == nullptr ||
       (desc->GetType() != webrtc::SdpType::kAnswer &&
        desc->GetType() != webrtc::SdpType::kPrAnswer)) {
     return;
   }
   for (auto& content : desc->description()->contents()) {
     webrtc::MediaContentDescription* media = content.media_description();
-    // The remote side receives what this side sends.
-    if (media == nullptr || media->type() != webrtc::MediaType::VIDEO ||
-        !webrtc::RtpTransceiverDirectionHasRecv(media->direction())) {
+    // Every video section, not only those the remote side receives: in one
+    // BUNDLE group a payload type must carry the same parameters in every
+    // section, or libwebrtc reports a codec collision. The parameter only
+    // matters where this side sends.
+    if (media == nullptr || media->type() != webrtc::MediaType::VIDEO) {
       continue;
     }
     std::vector<webrtc::Codec> codecs = media->codecs();
@@ -807,7 +1010,14 @@ void ApplyVideoStartBitrate(webrtc::SessionDescriptionInterface* desc) {
       if (codec.GetResiliencyType() != webrtc::Codec::ResiliencyType::kNone) {
         continue;
       }
-      codec.SetParam(webrtc::kCodecParamStartBitrate, static_cast<int>(kbps));
+      if (kbps != 0) {
+        codec.SetParam(webrtc::kCodecParamStartBitrate,
+                       static_cast<int>(kbps));
+      }
+      if (max_kbps != 0) {
+        codec.SetParam(webrtc::kCodecParamMaxBitrate,
+                       static_cast<int>(max_kbps));
+      }
     }
     media->set_codecs(codecs);
   }
@@ -911,6 +1121,8 @@ void flux_net_stats(FluxNetStats* out) {
   out->max_dscp = g_max_dscp.load();
   out->socket_tos = g_socket_tos.load();
   out->installed = g_sim_installed.load() ? 1 : 0;
+  out->up_queue_dropped = g_up_queue_dropped.load();
+  out->down_queue_dropped = g_down_queue_dropped.load();
 }
 
 void flux_set_offer_opus_nack(bool enabled) {
@@ -918,11 +1130,44 @@ void flux_set_offer_opus_nack(bool enabled) {
 }
 
 void flux_net_sim_uplink_loss(float p) {
+  flux_net_sim_uplink(1, p, 0.0f);
+}
+
+void flux_net_sim_rate(uint32_t up_kbps, uint32_t down_kbps, uint32_t queue_ms) {
+  g_up_kbps.store(up_kbps);
+  g_down_kbps.store(down_kbps);
+  g_queue_ms.store((std::max)(1u, queue_ms));
+}
+
+void flux_net_sim_uplink(uint32_t loss_model, float p, float r) {
   g_up_loss.store(std::clamp(p, 0.0f, 1.0f));
+  g_up_r.store(std::clamp(r, 0.0f, 1.0f));
+  g_up_model.store(loss_model);
+}
+
+void flux_simulcast_rates(FluxSimulcastRates* out) {
+  std::lock_guard<std::mutex> lock(g_simulcast_mu);
+  *out = g_simulcast_rates;
+}
+
+uint32_t flux_take_simulcast_keyframes() {
+  return g_simulcast_keyframes.exchange(0);
+}
+
+void flux_set_video_rtx(bool enabled) {
+  g_video_rtx.store(enabled);
 }
 
 void flux_set_video_start_bitrate(uint32_t kbps) {
   g_video_start_kbps.store(kbps);
+}
+
+void flux_set_video_max_bitrate(uint32_t kbps) {
+  g_video_max_kbps.store(kbps);
+}
+
+uint32_t flux_take_urgent_keyframes() {
+  return g_urgent_keyframes.exchange(0);
 }
 
 void flux_set_field_trial(const char* key, const char* value) {
