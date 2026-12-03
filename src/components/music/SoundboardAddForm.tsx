@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Play, Square, Upload, X } from "lucide-react";
+import { ArrowLeft, Play, Square, Upload, X } from "lucide-react";
 import * as api from "@/lib/api/index.js";
 import type { SoundboardSound, CustomEmoji } from "@/types/shared.js";
 import { Button, IconButton } from "@/components/ui/index.js";
-import { SettingsError, SettingsRow, SettingsSection } from "@/components/settings/SettingsSection.js";
 import { audioBufferToWav, decodeAudioFile, trimAudioBuffer, WaveformCanvas } from "./SoundboardWaveform.js";
-import { SoundboardFields } from "./SoundboardFields.js";
+import { SoundboardFields, SoundboardRow } from "./SoundboardFields.js";
 
 const MAX_DURATION_S = 10;
 
@@ -28,7 +27,7 @@ export function SoundboardAddForm({ serverId, customEmojis, onSave, onCancel }: 
   const [error, setError] = useState("");
   const [previewing, setPreviewing] = useState(false);
   const previewCtxRef = useRef<AudioContext | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => () => { previewCtxRef.current?.close(); }, []);
 
@@ -46,8 +45,15 @@ export function SoundboardAddForm({ serverId, customEmojis, onSave, onCancel }: 
       setEndSec(Math.min(decoded.duration, MAX_DURATION_S));
     } catch {
       setAudioFile(null);
-      setError("Could not read that audio file");
+      setError("That file could not be read as audio.");
     }
+  }
+
+  function clearAudio() {
+    stopPreview();
+    setAudioFile(null);
+    setAudioBuffer(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
   }
 
   function stopPreview() {
@@ -77,8 +83,8 @@ export function SoundboardAddForm({ serverId, customEmojis, onSave, onCancel }: 
 
   async function handleSave() {
     if (!audioBuffer || !audioFile) return;
-    if (!name.trim()) { setError("Name is required"); return; }
-    if (selectionTooLong) { setError(`Selection must be ${MAX_DURATION_S} seconds or less`); return; }
+    if (!name.trim()) { setError("Give the sound a name."); return; }
+    if (selectionTooLong) { setError(`Select ${MAX_DURATION_S} seconds or less.`); return; }
 
     setSaving(true);
     setError("");
@@ -93,54 +99,65 @@ export function SoundboardAddForm({ serverId, customEmojis, onSave, onCancel }: 
         volume,
       }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save sound");
+      setError(err instanceof Error ? err.message : "The sound could not be saved.");
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <div className="soundboard-add-form">
-      {error && <SettingsError>{error}</SettingsError>}
+    <div className="sb-form">
+      <div className="sb-form-head">
+        <IconButton size="sm" label="Back to sounds" icon={<ArrowLeft />} onClick={onCancel} />
+        <h2 className="sb-form-title">Add sound</h2>
+      </div>
 
-      <SettingsSection label="Add sound">
-        <SettingsRow
+      <div className="sb-rows">
+        <SoundboardRow
           label="Audio file"
-          description={audioFile ? audioFile.name : `MP3, WAV, OGG, WebM or AAC. Up to ${MAX_DURATION_S} seconds, or trim a longer file.`}
-          below={audioBuffer && duration > MAX_DURATION_S && (
-            <div className="sound-editor">
-              <WaveformCanvas
-                audioBuffer={audioBuffer}
-                startSec={startSec}
-                endSec={endSec}
-                duration={duration}
-                onStartChange={setStartSec}
-                onEndChange={setEndSec}
-              />
-              <div className="sound-editor-bar">
-                <span className="sound-editor-length" data-over={selectionTooLong || undefined}>
-                  {selection.toFixed(1)} s <span className="sound-editor-max">of {MAX_DURATION_S.toFixed(1)} s max from a {duration.toFixed(1)} s file. Drag the edges to trim.</span>
-                </span>
-              </div>
-            </div>
-          )}
+          description={`MP3, WAV, OGG, WebM or AAC. Up to ${MAX_DURATION_S} seconds; trim a longer file below.`}
         >
-          {!audioFile ? (
-            <Button icon={<Upload />} onClick={() => fileRef.current?.click()}>Choose file</Button>
-          ) : (
-            <IconButton size="sm" label="Remove file" icon={<X />} onClick={() => { setAudioFile(null); setAudioBuffer(null); }} />
-          )}
           <input
-            ref={fileRef}
+            ref={fileInputRef}
             type="file"
             accept="audio/mpeg,audio/wav,audio/ogg,audio/webm,audio/aac"
             hidden
-            onChange={(e) => { const f = e.target.files?.[0]; if (f) handleAudioPick(f); e.target.value = ""; }}
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleAudioPick(f); }}
           />
-        </SettingsRow>
+          {audioFile ? (
+            <span className="sb-file">
+              <span className="sb-file-name" title={audioFile.name}>{audioFile.name}</span>
+              {duration > 0 && <span className="sb-file-length">{duration.toFixed(1)} s</span>}
+              <IconButton size="sm" label="Remove file" icon={<X />} onClick={clearAudio} />
+            </span>
+          ) : (
+            <Button variant="secondary" icon={<Upload />} onClick={() => fileInputRef.current?.click()}>
+              Choose file
+            </Button>
+          )}
+        </SoundboardRow>
+
+        {audioBuffer && duration > MAX_DURATION_S && (
+          <div className="sb-trim">
+            <div className="sb-row-text">
+              <span className="sb-row-label">Trim</span>
+              <span className="sb-row-desc">Drag the edges to choose up to {MAX_DURATION_S} seconds.</span>
+            </div>
+            <WaveformCanvas
+              audioBuffer={audioBuffer}
+              startSec={startSec}
+              endSec={endSec}
+              duration={duration}
+              onStartChange={setStartSec}
+              onEndChange={setEndSec}
+            />
+            <span className="sb-trim-length" data-over={selectionTooLong || undefined}>
+              {selection.toFixed(1)} s selected, {MAX_DURATION_S.toFixed(1)} s at most
+            </span>
+          </div>
+        )}
 
         <SoundboardFields
-          serverId={serverId}
           customEmojis={customEmojis}
           name={name}
           emoji={emoji}
@@ -149,16 +166,23 @@ export function SoundboardAddForm({ serverId, customEmojis, onSave, onCancel }: 
           onEmojiChange={setEmoji}
           onVolumeChange={setVolume}
         />
-      </SettingsSection>
+      </div>
 
-      <div className="settings-form-actions">
+      {error && <p className="sb-error" role="alert">{error}</p>}
+
+      <div className="sb-form-actions">
         <Button variant="ghost" onClick={onCancel}>Cancel</Button>
         {audioBuffer && (
-          <Button icon={previewing ? <Square /> : <Play />} onClick={handlePreview} disabled={selectionTooLong}>
+          <Button variant="secondary" icon={previewing ? <Square /> : <Play />} onClick={handlePreview} disabled={selectionTooLong}>
             {previewing ? "Stop" : "Preview"}
           </Button>
         )}
-        <Button variant="primary" onClick={handleSave} disabled={!audioBuffer || !name.trim() || selectionTooLong} loading={saving}>
+        <Button
+          variant="primary"
+          onClick={handleSave}
+          loading={saving}
+          disabled={!audioBuffer || !name.trim() || selectionTooLong}
+        >
           Save sound
         </Button>
       </div>

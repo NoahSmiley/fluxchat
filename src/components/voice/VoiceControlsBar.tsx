@@ -1,7 +1,19 @@
 import { useShallow } from "zustand/react/shallow";
-import { Mic, MicOff, Headphones, HeadphoneOff, PhoneOff, Monitor, MonitorOff } from "lucide-react";
+import { Headphones, HeadphoneOff, Mic, MicOff, MonitorOff, MonitorUp, PhoneOff, Settings } from "lucide-react";
 import { useVoiceStore } from "@/stores/voice/index.js";
+import { useKeybindsStore, type KeybindAction } from "@/stores/keybinds.js";
+import { useUIStore } from "@/stores/ui.js";
+import { IconButton } from "@/components/ui/index.js";
 
+/** The bound key for an action, for the tooltip. */
+function useKeybind(action: KeybindAction): string | undefined {
+  return useKeybindsStore((s) => s.keybinds.find((k) => k.action === action)?.label ?? undefined);
+}
+
+/**
+ * The call's controls: mic, deafen, screen share and settings, then disconnect. Muted and deafened
+ * show in danger, so a cut-off mic or headset is never mistaken for an active one.
+ */
 export function VoiceControlsBar() {
   const { isMuted, isDeafened, isScreenSharing, toggleMute, toggleDeafen, toggleScreenShare, leaveVoiceChannel } = useVoiceStore(useShallow((s) => ({
     isMuted: s.isMuted,
@@ -12,25 +24,42 @@ export function VoiceControlsBar() {
     toggleScreenShare: s.toggleScreenShare,
     leaveVoiceChannel: s.leaveVoiceChannel,
   })));
+  const openSettings = useUIStore((s) => s.openSettings);
+  const muteKey = useKeybind("toggle-mute");
+  const deafenKey = useKeybind("toggle-deafen");
 
   return (
-    <div className="voice-controls-bar">
-      <button className={`voice-ctrl-btn ${isMuted ? "active" : ""}`} onClick={toggleMute} title={isMuted ? "Unmute" : "Mute"}>
-        {isMuted ? <MicOff size={20} /> : <Mic size={20} />}
-      </button>
-      <button className={`voice-ctrl-btn ${isDeafened ? "active" : ""}`} onClick={toggleDeafen} title={isDeafened ? "Undeafen" : "Deafen"}>
-        {isDeafened ? <HeadphoneOff size={20} /> : <Headphones size={20} />}
-      </button>
-      <button
-        className={`voice-ctrl-btn ${isScreenSharing ? "active" : ""}`}
-        onClick={() => toggleScreenShare()}
-        title={isScreenSharing ? "Stop Sharing" : "Share Screen"}
-      >
-        {isScreenSharing ? <MonitorOff size={20} /> : <Monitor size={20} />}
-      </button>
-      <button className="voice-ctrl-btn disconnect" onClick={leaveVoiceChannel} title="Disconnect">
-        <PhoneOff size={20} />
-      </button>
+    <div className="call-controls">
+      <div className="call-controls-tray" role="toolbar" aria-label="Call controls">
+        <IconButton
+          size="lg"
+          label={isMuted ? "Unmute" : "Mute"}
+          icon={isMuted ? <MicOff /> : <Mic />}
+          pressed={isMuted}
+          pressedTone="danger"
+          shortcut={muteKey}
+          onClick={toggleMute}
+        />
+        <IconButton
+          size="lg"
+          label={isDeafened ? "Undeafen" : "Deafen"}
+          icon={isDeafened ? <HeadphoneOff /> : <Headphones />}
+          pressed={isDeafened}
+          pressedTone="danger"
+          shortcut={deafenKey}
+          onClick={toggleDeafen}
+        />
+        <IconButton
+          size="lg"
+          label={isScreenSharing ? "Stop sharing" : "Share your screen"}
+          icon={isScreenSharing ? <MonitorOff /> : <MonitorUp />}
+          pressed={isScreenSharing}
+          onClick={() => toggleScreenShare()}
+        />
+        <IconButton size="lg" label="Settings" icon={<Settings />} onClick={openSettings} />
+        <span className="call-controls-divider" aria-hidden="true" />
+        <IconButton size="lg" variant="danger" label="Disconnect" icon={<PhoneOff />} onClick={leaveVoiceChannel} />
+      </div>
     </div>
   );
 }

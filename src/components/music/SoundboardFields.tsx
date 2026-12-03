@@ -1,15 +1,31 @@
-import { lazy, Suspense, useId, useState } from "react";
-import { Music } from "lucide-react";
+import { lazy, Suspense, useId, useState, type ReactNode } from "react";
+import { Smile } from "lucide-react";
 import type { CustomEmoji } from "@/types/shared.js";
 import { API_BASE } from "@/lib/serverUrl.js";
 import { renderEmoji } from "@/lib/emoji.js";
-import { Input, Slider, Tooltip } from "@/components/ui/index.js";
-import { SettingsRow } from "@/components/settings/SettingsSection.js";
+import { Button, Input, Slider } from "@/components/ui/index.js";
 
 const EmojiPicker = lazy(() => import("@/components/EmojiPicker.js"));
 
+/** A settings row: the label and its description on the left, the control on the right. */
+export function SoundboardRow({ label, description, htmlFor, children }: {
+  label: string;
+  description?: ReactNode;
+  htmlFor?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="sb-row">
+      <div className="sb-row-text">
+        <label className="sb-row-label" htmlFor={htmlFor}>{label}</label>
+        {description && <span className="sb-row-desc">{description}</span>}
+      </div>
+      <div className="sb-row-control">{children}</div>
+    </div>
+  );
+}
+
 interface SoundboardFieldsProps {
-  serverId: string;
   customEmojis: CustomEmoji[];
   name: string;
   emoji: string;
@@ -20,10 +36,9 @@ interface SoundboardFieldsProps {
   autoFocusName?: boolean;
 }
 
-/** Name, emoji and volume rows shared by the add and edit sound forms. */
+/** Name, emoji and volume, shared by the add and edit sound forms. */
 export function SoundboardFields({
-  serverId, customEmojis, name, emoji, volume,
-  onNameChange, onEmojiChange, onVolumeChange, autoFocusName,
+  customEmojis, name, emoji, volume, onNameChange, onEmojiChange, onVolumeChange, autoFocusName,
 }: SoundboardFieldsProps) {
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const nameId = useId();
@@ -32,59 +47,58 @@ export function SoundboardFields({
 
   return (
     <>
-      <SettingsRow label="Name" htmlFor={nameId}>
+      <SoundboardRow label="Name" description="Shown on the button, up to 32 characters." htmlFor={nameId}>
         <Input
           id={nameId}
-          className="settings-field"
+          className="sb-field"
           placeholder="Airhorn"
           value={name}
           maxLength={32}
           onChange={(e) => onNameChange(e.target.value)}
           autoFocus={autoFocusName}
         />
-      </SettingsRow>
+      </SoundboardRow>
 
-      <SettingsRow label="Emoji" htmlFor={emojiId} description="Shown on the sound's button.">
-        <div className="soundboard-emoji-anchor">
-          <Tooltip content="Choose emoji" describe={false}>
-            <button
-              id={emojiId}
-              type="button"
-              className="emoji-picker-trigger"
-              aria-label="Choose emoji"
-              aria-expanded={showEmojiPicker}
-              onClick={() => setShowEmojiPicker((open) => !open)}
-            >
-              {emoji
-                ? <span dangerouslySetInnerHTML={{ __html: renderEmoji(emoji, customEmojis, API_BASE) }} />
-                : <Music className="emoji-placeholder" />}
-            </button>
-          </Tooltip>
+      <SoundboardRow label="Emoji" description="Optional. Shown beside the name." htmlFor={emojiId}>
+        <span className="sb-emoji-anchor">
+          <Button
+            id={emojiId}
+            variant="secondary"
+            icon={emoji ? undefined : <Smile />}
+            onClick={() => setShowEmojiPicker((open) => !open)}
+            aria-label={emoji ? "Change emoji" : "Choose emoji"}
+          >
+            {emoji
+              ? <span className="sb-emoji-value" dangerouslySetInnerHTML={{ __html: renderEmoji(emoji, customEmojis, API_BASE) }} />
+              : "Choose"}
+          </Button>
+          {emoji && (
+            <Button variant="ghost" size="sm" onClick={() => onEmojiChange("")}>Remove</Button>
+          )}
           {showEmojiPicker && (
             <Suspense fallback={null}>
               <EmojiPicker
-                serverId={serverId}
                 placement="right"
                 onSelect={(picked) => { onEmojiChange(picked); setShowEmojiPicker(false); }}
                 onClose={() => setShowEmojiPicker(false)}
               />
             </Suspense>
           )}
-        </div>
-      </SettingsRow>
+        </span>
+      </SoundboardRow>
 
-      <SettingsRow label="Volume" htmlFor={volumeId}>
+      <SoundboardRow label="Volume" description="How loud it plays, before each listener's own volume." htmlFor={volumeId}>
         <Slider
           id={volumeId}
-          className="settings-slider"
+          className="sb-field"
           min={0}
           max={100}
           value={Math.round(volume * 100)}
-          onChange={(percent) => onVolumeChange(percent / 100)}
+          onChange={(v) => onVolumeChange(v / 100)}
           showValue
-          formatValue={(percent) => `${percent}%`}
+          formatValue={(v) => `${v}%`}
         />
-      </SettingsRow>
+      </SoundboardRow>
     </>
   );
 }

@@ -1,171 +1,42 @@
-/* ── Music Track Info & Controls ── */
-
-.music-track-info {
+/* ── Now playing: position, transport, volume ── */
+.music-progress {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-  width: 100%;
+  gap: var(--space-1);
 }
 
-.music-track-name {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 100%;
-  text-align: center;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+.music-progress-times {
+  display: flex;
+  justify-content: space-between;
 }
 
-.music-track-artist {
-  font-size: 13px;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 100%;
-  text-align: center;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+.music-progress-time {
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
-/* Controls */
 .music-controls {
   display: flex;
   align-items: center;
-  justify-content: center;
-  width: 100%;
-  position: relative;
+  justify-content: space-between;
+  gap: var(--space-3);
 }
 
 .music-control-buttons {
   display: flex;
   align-items: center;
-  gap: 10px;
-}
-
-.music-control-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: color 0.15s, background 0.15s, transform 0.1s;
-}
-
-.music-control-btn:hover {
-  color: var(--text-primary);
-  transform: scale(1.1);
-}
-
-/* Progress bar */
-.music-progress-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-}
-
-.music-progress-time {
-  font-size: 11px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-  min-width: 32px;
-  text-align: center;
-  user-select: none;
-}
-
-.music-progress-bar {
-  flex: 1;
-  height: 5px;
-  background: var(--bg-tertiary);
-  border-radius: 3px;
-  cursor: pointer;
-  position: relative;
-  overflow: hidden;
-  transition: height 0.1s;
-}
-
-.music-progress-bar:hover {
-  height: 7px;
-}
-
-.music-progress-fill {
-  position: absolute;
-  top: 0;
-  left: 0;
-  height: 100%;
-  background: #fff;
-  border-radius: 3px;
-  transition: width 0.3s linear;
-}
-
-.music-progress-bar:hover .music-progress-fill {
-  background: #1db954;
-}
-
-/* Volume with mute button */
-.music-volume-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  padding: 0;
-  flex-shrink: 0;
-  transition: color 0.15s;
-}
-
-.music-volume-btn:hover {
-  color: var(--text-primary);
-}
-
-.music-end-session {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  width: 100%;
-  padding: 8px;
-  margin-top: 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 12px;
-  cursor: pointer;
-  transition: all 0.15s;
-}
-
-.music-end-session:hover {
-  background: rgba(231, 76, 60, 0.2);
-  border-color: rgba(231, 76, 60, 0.4);
-  color: #e74c3c;
+  gap: var(--space-1);
 }
 
 .music-volume {
   display: flex;
   align-items: center;
-  gap: 6px;
-  position: absolute;
-  right: 0;
-  max-width: 130px;
+  gap: var(--space-1);
+  flex: 0 1 152px;
+  min-width: 96px;
 }
-
-.music-volume .volume-slider {
-  width: 80px;
-  accent-color: #fff;
+.music-volume-slider {
+  flex: 1;
 }

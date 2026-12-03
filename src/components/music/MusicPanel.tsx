@@ -1,53 +1,32 @@
-import { useState, useRef, useEffect } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { Music, LogOut } from "lucide-react";
+import { LogOut, Music } from "lucide-react";
 import { useSpotifyStore } from "@/stores/spotify/index.js";
-import { useYouTubeStore } from "@/stores/youtube.js";
-import { MusicVisualizer } from "./MusicVisualizer.js";
+import { useUIStore } from "@/stores/ui.js";
+import { Button } from "@/components/ui/index.js";
 import { MusicNowPlaying } from "./MusicNowPlaying.js";
 import { MusicSearch } from "./MusicSearch.js";
 import { MusicQueue } from "./MusicQueue.js";
 import { useNowPlaying } from "./useNowPlaying.js";
 
-const KONAMI = ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowRight", "ArrowLeft", "ArrowRight"];
-
-/** The Konami code toggles the shader visualizer ("vibe mode"). */
-function useVibeMode() {
-  const [vibeMode, setVibeMode] = useState(false);
-  const keys = useRef<string[]>([]);
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      keys.current = [...keys.current, e.key].slice(-KONAMI.length);
-      if (keys.current.length === KONAMI.length && keys.current.every((k, i) => k === KONAMI[i])) {
-        setVibeMode((on) => !on);
-        keys.current = [];
-      }
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-  return [vibeMode, setVibeMode] as const;
-}
-
+/** The jam session: what is playing beside search and the queue. */
 export function MusicPanel({ voiceChannelId }: { voiceChannelId: string }) {
-  const { linked, session, isHost, startSession, endSession, spotifyPaused } = useSpotifyStore(useShallow((s) => ({
+  const { linked, session, isHost, startSession, endSession } = useSpotifyStore(useShallow((s) => ({
     linked: !!s.account?.linked,
     session: s.session,
     isHost: s.isHost,
     startSession: s.startSession,
     endSession: s.endSession,
-    spotifyPaused: s.playerState?.paused ?? true,
   })));
-  const youtubePaused = useYouTubeStore((s) => s.youtubePaused);
+  const openSettings = useUIStore((s) => s.openSettings);
   const track = useNowPlaying();
-  const [vibeMode, setVibeMode] = useVibeMode();
 
   if (!linked) {
     return (
       <div className="music-panel">
-        <div className="music-panel-empty">
-          <Music size={48} />
-          <p>Link your Spotify account in Settings to start a jam session.</p>
+        <div className="call-empty">
+          <h2 className="call-empty-title">Listen together</h2>
+          <p className="call-empty-text">Link your Spotify account in Settings to start a jam session in this room.</p>
+          <Button variant="secondary" onClick={openSettings}>Open settings</Button>
         </div>
       </div>
     );
@@ -56,62 +35,43 @@ export function MusicPanel({ voiceChannelId }: { voiceChannelId: string }) {
   if (!session) {
     return (
       <div className="music-panel">
-        <div className="music-panel-empty">
-          <Music size={48} />
-          <h3>Jam Session</h3>
-          <p>Start a jam session to play music with everyone in this voice channel.</p>
-          <button className="btn-spotify" onClick={() => startSession(voiceChannelId)}>
-            Start Jam
-          </button>
+        <div className="call-empty">
+          <h2 className="call-empty-title">Listen together</h2>
+          <p className="call-empty-text">Start a jam session to play music for everyone in this room.</p>
+          <Button variant="primary" onClick={() => startSession(voiceChannelId)}>
+            Start jam session
+          </Button>
         </div>
       </div>
     );
   }
 
-  const albumArtUrl = track?.albumArtUrl;
   return (
-    <div className={`music-panel ${vibeMode ? "vibe-mode" : ""} ${albumArtUrl && !vibeMode ? "has-backdrop" : ""}`}>
-      {vibeMode && track && (
-        <MusicVisualizer isPaused={track.source === "youtube" ? youtubePaused : spotifyPaused} onClose={() => setVibeMode(false)} />
-      )}
-
-      {albumArtUrl && !vibeMode && (
-        <div className="music-backdrop">
-          <img src={albumArtUrl} alt="" crossOrigin="anonymous" />
-        </div>
-      )}
-
-      {track ? (
-        <>
-          <MusicNowPlaying track={track} vibeMode={vibeMode} />
-          <MusicSearch />
-        </>
-      ) : (
-        <div className="music-empty-session">
-          <div className="music-empty-hero">
-            <div className="music-empty-vinyl">
-              <div className="music-empty-vinyl-grooves" />
-              <div className="music-empty-vinyl-label">
-                <Music size={24} />
+    <div className="music-panel">
+      <div className="music-layout">
+        <section className="music-player" aria-label="Now playing">
+          {track ? (
+            <MusicNowPlaying track={track} />
+          ) : (
+            <div className="music-idle">
+              <span className="music-art music-art-empty" aria-hidden="true"><Music /></span>
+              <div className="music-track-info">
+                <span className="music-track-name">Nothing playing</span>
+                <span className="music-track-artist">Search for a track to start the session.</span>
               </div>
-              <div className="music-vinyl-center" />
             </div>
-            <div className="music-empty-text">
-              <h3>Jam session is live</h3>
-              <p>Search for a track to get the party started</p>
-            </div>
-          </div>
+          )}
+          {isHost && (
+            <Button variant="ghost" size="sm" icon={<LogOut />} className="music-end-session" onClick={endSession}>
+              End session
+            </Button>
+          )}
+        </section>
+        <div className="music-browse">
           <MusicSearch />
+          <MusicQueue hasTrack={!!track} />
         </div>
-      )}
-
-      <MusicQueue hasTrack={!!track} />
-
-      {isHost && (
-        <button className="music-end-session" onClick={endSession}>
-          <LogOut size={14} /> End Jam
-        </button>
-      )}
+      </div>
     </div>
   );
 }

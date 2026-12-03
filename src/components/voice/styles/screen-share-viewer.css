@@ -1,58 +1,187 @@
-/* ── Screen Share / Streams ── */
+/* ── Screen share: the streams tab, stream tiles, picture-in-picture and the pop-out viewer ──
+   Chrome over video is small chips on a near-opaque graphite, shown on hover where it isn't
+   needed all the time. No gradients over video. */
 
-/* Default: streams are a contained section, participants stay prominent */
+.streams-tab-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .streams-area {
   display: flex;
   flex-direction: column;
-  flex-shrink: 0;
+  flex: 1;
+  min-height: 0;
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+
+/* Theatre mode: the pinned stream fills the call view. */
+.voice-channel-view.theatre .streams-area {
+  padding: 0;
+}
+.voice-channel-view.theatre .stream-tile.pinned {
+  border: none;
+  border-radius: 0;
+}
+.voice-channel-view.theatre .streams-secondary {
+  display: none;
+}
+
+/* A label or a row of controls over video. */
+.stream-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-height: 28px;
+  padding: 0 var(--space-2);
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--bg-primary) 86%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text-primary) 8%, transparent);
+  border-radius: var(--radius-sm);
+}
+
+.stream-tile {
+  position: relative;
   overflow: hidden;
-  padding: 12px 12px 0;
-  gap: 8px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
 }
 
-/* Theatre mode: expand stream */
-.voice-channel-view.theatre .streams-area { flex: 1; min-height: 0; }
-.voice-channel-view.theatre .voice-participants-grid { flex: 0 0 auto; flex-direction: row; flex-wrap: nowrap; align-content: flex-start; justify-content: flex-start; padding: 8px; gap: 8px; overflow-x: auto; overflow-y: visible; }
-.voice-channel-view.theatre .voice-participant-tile { width: auto; flex-direction: row; padding: 6px 10px; gap: 8px; }
-.voice-channel-view.theatre .voice-avatar-wrapper.large { width: 32px; height: 32px; }
-.voice-channel-view.theatre .voice-participant-avatar.large { width: 32px; height: 32px; font-size: 14px; border-width: 2px; }
-
-/* Stream tiles */
-.stream-tile { position: relative; border-radius: var(--radius); overflow: hidden; background: #000; display: flex; flex-direction: column; }
-.stream-tile.pinned { flex: 1; min-height: 0; align-self: stretch; }
-.stream-tile-label { font-size: 12px; color: #fff; font-weight: 600; text-transform: uppercase; }
-.stream-tile-actions { display: flex; gap: 4px; }
-
-.stream-tile-btn {
-  width: 28px; height: 28px; border-radius: 6px; border: none;
-  background: rgba(255, 255, 255, 0.15); color: #fff; cursor: pointer;
-  display: flex; align-items: center; justify-content: center;
-  transition: background 0.15s; backdrop-filter: blur(4px);
+.stream-tile.pinned {
+  flex: 1;
+  min-height: 0;
 }
-.stream-tile-btn:hover { background: rgba(255, 255, 255, 0.3); }
 
-.stream-tile-video { display: block; width: 100%; height: 100%; object-fit: contain; }
+.stream-tile-video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
 
-/* Secondary streams (unpinned) */
-.streams-secondary { display: flex; gap: 6px; flex-shrink: 0; overflow-x: auto; padding-top: 6px; }
-.streams-secondary .stream-tile { flex: 0 0 180px; height: 110px; }
-.streams-secondary .stream-tile .stream-tile-label { font-size: 10px; }
+.stream-tile-top {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+  right: var(--space-2);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+  pointer-events: none;
+}
+.stream-tile-top > * {
+  pointer-events: auto;
+}
 
-/* ── Floating PiP Stream Player ── */
-/* Floats over the app chrome (it renders after the sidebars), under menus, popovers and dialogs. */
+.stream-tile-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.stream-tile-actions {
+  gap: var(--space-0-5);
+  padding: var(--space-0-5);
+  opacity: 0;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.stream-tile:hover .stream-tile-actions,
+.stream-tile-actions:focus-within {
+  opacity: 1;
+}
+
+.stream-tile-stats {
+  padding: 0 var(--space-1-5) 0 var(--space-1);
+  color: var(--text-secondary);
+  font-weight: var(--weight-regular);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Thumbnails of the streams that aren't pinned: a click pins one. */
+.streams-secondary {
+  display: flex;
+  gap: var(--space-2);
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+
+.stream-tile-thumb {
+  flex: none;
+  width: 192px;
+  aspect-ratio: 16 / 9;
+  padding: 0;
+  cursor: pointer;
+  transition: border-color var(--dur-1) var(--ease-out);
+}
+.stream-tile-thumb:hover {
+  border-color: var(--text-muted);
+}
+.stream-tile-thumb .stream-tile-label {
+  position: absolute;
+  left: var(--space-1-5);
+  bottom: var(--space-1-5);
+  max-width: calc(100% - var(--space-3));
+  min-height: 24px;
+}
+
+.stream-tile-pin {
+  position: absolute;
+  top: var(--space-1-5);
+  right: var(--space-1-5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--bg-primary) 86%, transparent);
+  border-radius: var(--radius-sm);
+  opacity: 0;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.stream-tile-pin svg {
+  width: 14px;
+  height: 14px;
+}
+.stream-tile-thumb:hover .stream-tile-pin,
+.stream-tile-thumb:focus-visible .stream-tile-pin {
+  opacity: 1;
+}
+
+/* ── Picture-in-picture ──
+   Floats over the app chrome (it renders after the sidebars), under menus, popovers and dialogs. */
 .floating-stream-pip {
   position: fixed;
   z-index: var(--z-rail);
-  border-radius: 10px;
-  overflow: visible;
-  background: #000;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  background: var(--bg-secondary);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-popover);
   cursor: grab;
-  transition: top 0.3s ease, left 0.3s ease, right 0.3s ease, bottom 0.3s ease, width 0.15s ease, height 0.15s ease;
+  transition:
+    top var(--dur-4) var(--ease-in-out),
+    left var(--dur-4) var(--ease-in-out),
+    right var(--dur-4) var(--ease-in-out),
+    bottom var(--dur-4) var(--ease-in-out),
+    width var(--dur-2) var(--ease-out),
+    height var(--dur-2) var(--ease-out);
 }
-.floating-stream-pip.dragging { cursor: grabbing; transition: none; }
+.floating-stream-pip.dragging {
+  cursor: grabbing;
+  transition: none;
+}
 
-/* Corner positions — offset from edges */
+/* Corners, clear of the window's edges and chrome */
 .floating-stream-pip.corner-bottom-right { bottom: 80px; right: 16px; top: auto; left: auto; }
 .floating-stream-pip.corner-bottom-left  { bottom: 80px; left: 16px;  top: auto; right: auto; }
 .floating-stream-pip.corner-top-right    { top: 60px;    right: 16px; bottom: auto; left: auto; }
@@ -63,87 +192,173 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
-  border-radius: 10px;
 }
 
-.floating-stream-overlay {
+.floating-stream-label,
+.floating-stream-actions {
   position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px 8px;
-  background: linear-gradient(transparent, rgba(0, 0, 0, 0.7));
-  border-radius: 0 0 10px 10px;
   opacity: 0;
-  transition: opacity 0.15s;
-  pointer-events: none;
+  transition: opacity var(--dur-1) var(--ease-out);
 }
-.floating-stream-pip:hover .floating-stream-overlay { pointer-events: auto; }
-.floating-stream-pip:hover .floating-stream-overlay { opacity: 1; }
-
 .floating-stream-label {
-  font-size: 11px;
-  color: #fff;
-  font-weight: 600;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  left: var(--space-2);
+  bottom: var(--space-2);
+  max-width: calc(100% - var(--space-4));
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.floating-stream-actions {
+  top: var(--space-2);
+  right: var(--space-2);
+  gap: var(--space-0-5);
+  padding: var(--space-0-5);
+  cursor: default;
+}
+.floating-stream-pip:hover .floating-stream-label,
+.floating-stream-pip:hover .floating-stream-actions,
+.floating-stream-actions:focus-within {
+  opacity: 1;
 }
 
-.floating-stream-close {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: none;
-  background: rgba(255, 255, 255, 0.15);
-  color: #fff;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: background 0.15s;
-  backdrop-filter: blur(4px);
-}
-.floating-stream-close:hover { background: rgba(255, 80, 80, 0.6); }
-
-/* Resize handle — placed on the inner corner (opposite to the snapped edge) */
+/* The resize grip sits on the inner corner, the one facing away from the snapped corner. */
 .floating-stream-resize {
   position: absolute;
-  width: 16px;
-  height: 16px;
-  z-index: var(--z-sticky);
+  width: 20px;
+  height: 20px;
   opacity: 0;
-  transition: opacity 0.15s;
+  transition: opacity var(--dur-1) var(--ease-out);
 }
-.floating-stream-pip:hover .floating-stream-resize { opacity: 1; }
+.floating-stream-pip:hover .floating-stream-resize {
+  opacity: 1;
+}
 .floating-stream-resize::after {
   content: "";
   position: absolute;
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   border-style: solid;
-  border-color: rgba(255, 255, 255, 0.4);
+  border-color: var(--text-secondary);
 }
-/* Position resize handle at the inner corner based on the PiP's snapped corner */
-.floating-stream-resize.corner-bottom-right { top: -4px; left: -4px; cursor: nw-resize; }
-.floating-stream-resize.corner-bottom-right::after { border-width: 2px 0 0 2px; top: 4px; left: 4px; }
-.floating-stream-resize.corner-bottom-left  { top: -4px; right: -4px; cursor: ne-resize; }
-.floating-stream-resize.corner-bottom-left::after  { border-width: 2px 2px 0 0; top: 4px; right: 4px; }
-.floating-stream-resize.corner-top-right    { bottom: -4px; left: -4px; cursor: sw-resize; }
-.floating-stream-resize.corner-top-right::after    { border-width: 0 0 2px 2px; bottom: 4px; left: 4px; }
-.floating-stream-resize.corner-top-left     { bottom: -4px; right: -4px; cursor: se-resize; }
-.floating-stream-resize.corner-top-left::after     { border-width: 0 2px 2px 0; bottom: 4px; right: 4px; }
-.floating-stream-resize:hover::after { border-color: rgba(255, 255, 255, 0.7); }
+.floating-stream-resize:hover::after {
+  border-color: var(--text-primary);
+}
+.floating-stream-resize.corner-bottom-right { top: 0; left: 0; cursor: nw-resize; }
+.floating-stream-resize.corner-bottom-right::after { border-width: 2px 0 0 2px; top: 6px; left: 6px; }
+.floating-stream-resize.corner-bottom-left  { top: 0; right: 0; cursor: ne-resize; }
+.floating-stream-resize.corner-bottom-left::after  { border-width: 2px 2px 0 0; top: 6px; right: 6px; }
+.floating-stream-resize.corner-top-right    { bottom: 0; left: 0; cursor: sw-resize; }
+.floating-stream-resize.corner-top-right::after    { border-width: 0 0 2px 2px; bottom: 6px; left: 6px; }
+.floating-stream-resize.corner-top-left     { bottom: 0; right: 0; cursor: se-resize; }
+.floating-stream-resize.corner-top-left::after     { border-width: 0 2px 2px 0; bottom: 6px; right: 6px; }
 
-/* ── Pop-out Windows ── */
+/* ── Pop-out viewer ── */
+.popout-viewer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.popout-viewer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  height: 44px;
+  padding: 0 var(--space-1-5) 0 var(--space-4);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-primary);
+  flex-shrink: 0;
+}
+
+.popout-viewer-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.popout-viewer-name {
+  overflow: hidden;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.popout-viewer-end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+
+.popout-viewer-stats {
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.popout-viewer-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--bg-secondary);
+}
+
+.popout-viewer-video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.popout-viewer-video[data-hidden] {
+  visibility: hidden;
+}
+
+.popout-viewer-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+}
+
+/* Full screen: the stream alone; the bar comes back over it on hover. */
+.popout-viewer[data-fullscreen] .popout-viewer-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: var(--z-sticky);
+  background: color-mix(in srgb, var(--bg-primary) 88%, transparent);
+  opacity: 0;
+  transition: opacity var(--dur-2) var(--ease-out);
+}
+.popout-viewer[data-fullscreen] .popout-viewer-bar:hover,
+.popout-viewer[data-fullscreen] .popout-viewer-bar:focus-within {
+  opacity: 1;
+}
+.popout-viewer[data-fullscreen] .popout-viewer-stage {
+  background: var(--bg-primary);
+}
+
+/* ── Pop-out window shell and the chat header ──
+   Not voice styles: the chat pop-out (PopoutChatView) and the chat header (ChatHeader, DMChatView)
+   use these. They live here for now; they belong with the chat styles. */
 .popout-container { height: 100%; display: flex; flex-direction: column; }
 .popout-header { display: flex; align-items: center; justify-content: space-between; padding: 10px 16px; border-bottom: 1px solid var(--border); font-size: 14px; font-weight: 600; flex-shrink: 0; }
-.popout-status { font-size: 12px; color: var(--text-secondary); font-weight: 400; }
 .popout-chat { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .popout-messages { flex: 1; min-height: 0; }
-.popout-screenshare { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.popout-screenshare-video { flex: 1; width: 100%; background: #000; object-fit: contain; min-height: 0; }
 .chat-header { height: 48px; display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid var(--border); flex-shrink: 0; position: relative; z-index: var(--z-sticky); }
 .chat-header-channel { font-size: 14px; font-weight: 600; white-space: nowrap; }
 .chat-header-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }

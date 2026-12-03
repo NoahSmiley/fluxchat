@@ -1,11 +1,10 @@
 import { useState } from "react";
-import { Play } from "lucide-react";
+import { ArrowLeft, Play } from "lucide-react";
 import * as api from "@/lib/api/index.js";
 import type { SoundboardSound, CustomEmoji } from "@/types/shared.js";
 import { playSoundboardClip, soundboardAudioUrl } from "@/lib/soundboard.js";
-import { Button } from "@/components/ui/index.js";
-import { SettingsError, SettingsRow, SettingsSection } from "@/components/settings/SettingsSection.js";
-import { SoundboardFields } from "./SoundboardFields.js";
+import { Button, IconButton } from "@/components/ui/index.js";
+import { SoundboardFields, SoundboardRow } from "./SoundboardFields.js";
 
 interface SoundboardEditFormProps {
   serverId: string;
@@ -33,22 +32,27 @@ export function SoundboardEditForm({ serverId, sound, customEmojis, onSave, onCa
         volume,
       }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save");
+      setError(err instanceof Error ? err.message : "The sound could not be saved.");
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <div className="soundboard-add-form">
-      {error && <SettingsError>{error}</SettingsError>}
+    <div className="sb-form">
+      <div className="sb-form-head">
+        <IconButton size="sm" label="Back to sounds" icon={<ArrowLeft />} onClick={onCancel} />
+        <h2 className="sb-form-title">Edit sound</h2>
+      </div>
 
-      <SettingsSection label="Edit sound">
-        <SettingsRow label="Audio file" description={sound.audioFilename}>
-          <span className="settings-value">Can't be changed</span>
-        </SettingsRow>
+      <div className="sb-rows">
+        <SoundboardRow label="Audio file" description="The clip can't be changed; add a new sound instead.">
+          <span className="sb-file" data-locked>
+            <span className="sb-file-name" title={sound.audioFilename}>{sound.audioFilename}</span>
+          </span>
+        </SoundboardRow>
+
         <SoundboardFields
-          serverId={serverId}
           customEmojis={customEmojis}
           name={name}
           emoji={emoji}
@@ -58,12 +62,18 @@ export function SoundboardEditForm({ serverId, sound, customEmojis, onSave, onCa
           onVolumeChange={setVolume}
           autoFocusName
         />
-      </SettingsSection>
+      </div>
 
-      <div className="settings-form-actions">
+      {error && <p className="sb-error" role="alert">{error}</p>}
+
+      <div className="sb-form-actions">
         <Button variant="ghost" onClick={onCancel}>Cancel</Button>
-        <Button icon={<Play />} onClick={() => playSoundboardClip(soundboardAudioUrl(sound), volume)}>Preview</Button>
-        <Button variant="primary" onClick={handleSave} disabled={!name.trim()} loading={saving}>Save sound</Button>
+        <Button variant="secondary" icon={<Play />} onClick={() => playSoundboardClip(soundboardAudioUrl(sound), volume)}>
+          Preview
+        </Button>
+        <Button variant="primary" onClick={handleSave} loading={saving} disabled={!name.trim()}>
+          Save changes
+        </Button>
       </div>
     </div>
   );

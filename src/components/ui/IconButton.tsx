@@ -16,6 +16,11 @@ export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonEle
   variant?: IconButtonVariant;
   /** For toggles (mute, deafen, pin): sets aria-pressed and the accent "on" look. */
   pressed?: boolean;
+  /**
+   * The pressed look: accent (default) for something switched on, danger for a toggle whose "on"
+   * state cuts something off (muted, deafened), so it never reads as active.
+   */
+  pressedTone?: "accent" | "danger";
   /** Shown in the tooltip after the label, e.g. "Mod+Shift+M". */
   shortcut?: string;
   tooltipSide?: Side;
@@ -28,7 +33,7 @@ export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonEle
 
 /** A square button with only an icon. It always has a tooltip naming it. */
 export function IconButton({
-  label, icon, size = "md", variant = "ghost", pressed, shortcut, tooltipSide = "top", tooltip = true,
+  label, icon, size = "md", variant = "ghost", pressed, pressedTone, shortcut, tooltipSide = "top", tooltip = true,
   type = "button", className, ...rest
 }: IconButtonProps) {
   const button = (
@@ -41,6 +46,7 @@ export function IconButton({
       className={`ui-icon-btn ${className ?? ""}`}
       data-size={size}
       data-variant={variant}
+      data-pressed-tone={pressedTone === "danger" ? "danger" : undefined}
     >
       {icon}
     </button>

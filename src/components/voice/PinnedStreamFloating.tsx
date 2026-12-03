@@ -1,7 +1,8 @@
 import { useEffect, useRef, useCallback, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { X } from "lucide-react";
+import { Maximize2, X } from "lucide-react";
 import { useVoiceStore } from "@/stores/voice/index.js";
+import { IconButton } from "@/components/ui/index.js";
 import type { FloatingCorner } from "@/stores/voice/types.js";
 import { useScreenShareVideo } from "./useScreenShareVideo.js";
 
@@ -35,7 +36,10 @@ interface Props {
   onGoToStreams: () => void;
 }
 
-/** Picture-in-picture of the pinned stream: drag to snap to a corner, resize from the inner corner. */
+/**
+ * Picture-in-picture of the pinned stream: drag to snap to a corner, resize from the inner corner,
+ * double-click to open it in the call. Its controls show on hover.
+ */
 export function PinnedStreamFloating({ participantId, username, onGoToStreams }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -105,6 +109,8 @@ export function PinnedStreamFloating({ participantId, username, onGoToStreams }:
     ? { position: "fixed", left: dragPosition.x, top: dragPosition.y, width: floatingSize.width, height: floatingSize.height, transition: "none" }
     : { width: floatingSize.width, height: floatingSize.height };
 
+  const stopDrag = (e: React.MouseEvent) => e.stopPropagation();
+
   return (
     <div
       ref={containerRef}
@@ -112,20 +118,16 @@ export function PinnedStreamFloating({ participantId, username, onGoToStreams }:
       style={style}
       onMouseDown={onMouseDown}
       onDoubleClick={onGoToStreams}
+      role="region"
+      aria-label={`${username}'s screen, picture in picture`}
     >
-      <video ref={videoRef} autoPlay playsInline className="floating-stream-video" />
-      <div className="floating-stream-overlay">
-        <span className="floating-stream-label">{username}</span>
-        <button
-          className="floating-stream-close"
-          onMouseDown={(e) => e.stopPropagation()}
-          onClick={(e) => { e.stopPropagation(); dismissFloating(); }}
-          title="Close"
-        >
-          <X size={12} />
-        </button>
+      <video ref={videoRef} autoPlay playsInline muted className="floating-stream-video" />
+      <span className="stream-chip floating-stream-label">{username}</span>
+      <div className="stream-chip floating-stream-actions" onMouseDown={stopDrag} onDoubleClick={stopDrag}>
+        <IconButton size="sm" label="Open in call" icon={<Maximize2 />} tooltipSide="bottom" onClick={onGoToStreams} />
+        <IconButton size="sm" label="Close" icon={<X />} tooltipSide="bottom" onClick={dismissFloating} />
       </div>
-      <div className={`floating-stream-resize corner-${floatingCorner}`} onMouseDown={onResizeMouseDown} />
+      <div className={`floating-stream-resize corner-${floatingCorner}`} onMouseDown={onResizeMouseDown} aria-hidden="true" />
     </div>
   );
 }

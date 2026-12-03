@@ -52,7 +52,7 @@ describe("MusicPanel", () => {
     useSpotifyStore.setState({ account: { linked: true }, startSession });
     await render();
 
-    act(() => container.querySelector<HTMLButtonElement>(".btn-spotify")!.click());
+    act(() => [...container.querySelectorAll("button")].find((b) => b.textContent === "Start jam session")!.click());
     expect(startSession).toHaveBeenCalledWith("vc");
   });
 
@@ -69,8 +69,9 @@ describe("MusicPanel", () => {
     expect(container.querySelector(".music-track-name")?.textContent).toBe("Song");
     expect(container.querySelector(".music-track-artist")?.textContent).toBe("A, B");
     expect(container.querySelector(".music-progress-time")?.textContent).toBe("0:30");
-    expect(text()).toContain("Queue (1)");
-    expect(text()).toContain("End Jam");
+    expect(container.querySelector(".music-queue-count")?.textContent).toBe("1");
+    expect(text()).toContain("Next Up");
+    expect(text()).toContain("End session");
   });
 
   it("prefers the YouTube track while one is loaded", async () => {

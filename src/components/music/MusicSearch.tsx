@@ -1,15 +1,39 @@
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { Play, Plus, Search } from "lucide-react";
 import { useSpotifyStore } from "@/stores/spotify/index.js";
 import { useYouTubeStore } from "@/stores/youtube.js";
+import type { MusicSource } from "@/stores/spotify/types.js";
+import { IconButton, Input, SegmentedControl, Spinner } from "@/components/ui/index.js";
 import { SpotifyIcon, YouTubeIcon } from "./SourceIcons.js";
 
 /** A pasted track link searches the service it belongs to. */
-function linkSource(input: string): "spotify" | "youtube" | null {
+function linkSource(input: string): MusicSource | null {
   if (/youtube\.com\/|youtu\.be\//.test(input)) return "youtube";
   if (/open\.spotify\.com\/track\//.test(input)) return "spotify";
   return null;
+}
+
+function ResultRow({ art, name, detail, onPlay, onAdd }: {
+  art: string | undefined;
+  name: string;
+  detail: string;
+  onPlay: () => void;
+  onAdd: () => void;
+}) {
+  return (
+    <li className="music-row">
+      {art ? <img src={art} alt="" className="music-row-art" crossOrigin="anonymous" /> : <span className="music-row-art" />}
+      <div className="music-row-info">
+        <span className="music-row-name">{name}</span>
+        <span className="music-row-detail">{detail}</span>
+      </div>
+      <div className="music-row-actions">
+        <IconButton size="sm" label={`Play ${name} now`} icon={<Play />} onClick={onPlay} />
+        <IconButton size="sm" label={`Add ${name} to the queue`} icon={<Plus />} onClick={onAdd} />
+      </div>
+    </li>
+  );
 }
 
 export function MusicSearch() {
@@ -42,76 +66,63 @@ export function MusicSearch() {
     else spotify.search(query);
   }
 
+  let results: ReactNode[];
+  if (spotify.source === "spotify") {
+    results = spotify.results.map((track) => (
+      <ResultRow
+        key={track.uri}
+        art={track.album.images[track.album.images.length - 1]?.url}
+        name={track.name}
+        detail={track.artists.map((a) => a.name).join(", ")}
+        onPlay={() => spotify.play(track.uri)}
+        onAdd={() => spotify.addToQueue(track)}
+      />
+    ));
+  } else {
+    results = youtube.results.map((track) => (
+      <ResultRow
+        key={track.id}
+        art={track.thumbnail || undefined}
+        name={track.title}
+        detail={track.channel}
+        onPlay={() => spotify.play(track.id, "youtube")}
+        onAdd={() => youtube.addToQueue(track)}
+      />
+    ));
+  }
+
   return (
-    <div className="music-search">
-      <div className="music-search-source-tabs">
-        <button
-          className={`music-source-tab ${spotify.source === "spotify" ? "active" : ""}`}
-          onClick={() => spotify.setSource("spotify")}
-        >
-          <SpotifyIcon size={16} />
-          Spotify
-        </button>
-        <button
-          className={`music-source-tab ${spotify.source === "youtube" ? "active" : ""}`}
-          onClick={() => spotify.setSource("youtube")}
-        >
-          <YouTubeIcon size={16} />
-          YouTube
-        </button>
-      </div>
+    <section className="music-search" aria-label="Search">
       <form onSubmit={handleSubmit} className="music-search-form">
-        <Search size={14} className="music-search-icon" />
-        <input
-          type="text"
-          placeholder="Search..."
+        <SegmentedControl<MusicSource>
+          aria-label="Search on"
+          size="md"
+          value={spotify.source}
+          onChange={spotify.setSource}
+          options={[
+            { value: "spotify", label: "Spotify", icon: <SpotifyIcon size={14} /> },
+            { value: "youtube", label: "YouTube", icon: <YouTubeIcon size={14} /> },
+          ]}
+        />
+        <Input
+          className="music-search-input"
+          icon={<Search />}
+          placeholder={spotify.source === "youtube" ? "Search YouTube or paste a link" : "Search Spotify or paste a link"}
+          aria-label="Search for a track"
           value={spotify.input}
           onChange={(e) => spotify.setInput(e.target.value)}
-          className="music-search-input"
         />
       </form>
-      {(spotify.loading || youtube.loading) && <div className="music-search-loading">Searching...</div>}
-      {youtube.error && <div className="music-search-loading" style={{ color: "#ff6b6b" }}>{youtube.error}</div>}
-      <div className="music-search-results">
-        {spotify.source === "spotify"
-          ? spotify.results.map((track) => {
-              const art = track.album.images[track.album.images.length - 1];
-              return (
-                <div key={track.uri} className="music-search-item">
-                  {art && <img src={art.url} alt="" className="music-search-item-art" crossOrigin="anonymous" />}
-                  <div className="music-search-item-info">
-                    <span className="music-search-item-name">{track.name}</span>
-                    <span className="music-search-item-artist">{track.artists.map((a) => a.name).join(", ")}</span>
-                  </div>
-                  <div className="music-search-item-actions">
-                    <button className="music-search-item-play" onClick={() => spotify.play(track.uri)} title="Play now">
-                      <Play size={14} />
-                    </button>
-                    <button className="music-search-item-add" onClick={() => spotify.addToQueue(track)} title="Add to queue">
-                      <Plus size={14} />
-                    </button>
-                  </div>
-                </div>
-              );
-            })
-          : youtube.results.map((track) => (
-              <div key={track.id} className="music-search-item">
-                {track.thumbnail && <img src={track.thumbnail} alt="" className="music-search-item-art" crossOrigin="anonymous" />}
-                <div className="music-search-item-info">
-                  <span className="music-search-item-name">{track.title}</span>
-                  <span className="music-search-item-artist">{track.channel}</span>
-                </div>
-                <div className="music-search-item-actions">
-                  <button className="music-search-item-play" onClick={() => spotify.play(track.id, "youtube")} title="Play now">
-                    <Play size={14} />
-                  </button>
-                  <button className="music-search-item-add" onClick={() => youtube.addToQueue(track)} title="Add to queue">
-                    <Plus size={14} />
-                  </button>
-                </div>
-              </div>
-            ))}
-      </div>
-    </div>
+      {(spotify.loading || youtube.loading) && (
+        <div className="music-search-status" role="status"><Spinner size={14} /> Searching</div>
+      )}
+      {youtube.error && <div className="music-search-status music-search-error" role="alert">{youtube.error}</div>}
+      {results.length > 0 && (
+        <>
+          <h3 className="music-section-label type-2xs music-search-label">Results</h3>
+          <ul className="music-list" aria-label="Results">{results}</ul>
+        </>
+      )}
+    </section>
   );
 }

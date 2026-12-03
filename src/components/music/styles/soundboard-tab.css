@@ -1,81 +1,265 @@
-/* ── Server settings: the soundboard tab, and its add and edit forms ──
-   Rows, sections and the trim waveform come from the settings styles. */
-
-.soundboard-list-item {
-  grid-template-columns: 24px minmax(0, 1fr) auto auto;
-  column-gap: var(--space-3);
-  min-height: 48px;
-  padding: var(--space-2) 0;
+/* ── Server settings: the soundboard list, and the add and edit forms ──
+   Settings rows: label and description on the left, the control on the right, hairlines between. */
+.soundboard-tab {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
 }
 
-.soundboard-list-icon {
-  display: inline-flex;
+.soundboard-tab-head {
+  display: flex;
   align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.soundboard-tab-desc,
+.soundboard-tab-confirm {
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  color: var(--text-secondary);
+}
+
+.soundboard-tab-status {
+  display: flex;
+  padding: var(--space-4) 0;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
   color: var(--text-muted);
 }
-.soundboard-list-icon svg {
-  width: var(--icon-dense);
-  height: var(--icon-dense);
+
+.soundboard-tab-label {
+  display: flex;
+  gap: var(--space-1-5);
+  margin-top: var(--space-2);
+  color: var(--text-muted);
 }
-.soundboard-list-icon .soundboard-btn-emoji {
-  font-size: var(--font-xl);
+
+.soundboard-tab-count {
+  font-variant-numeric: tabular-nums;
 }
-.soundboard-list-icon img {
-  width: 20px;
-  height: 20px;
-  object-fit: contain;
+
+.soundboard-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.soundboard-list-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 56px;
+  padding: var(--space-2) 0;
+}
+.soundboard-list-item + .soundboard-list-item {
+  border-top: 1px solid var(--border);
+}
+
+.soundboard-list-info {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.soundboard-list-name,
+.soundboard-list-meta {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .soundboard-list-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
 }
 
-.soundboard-list-vol {
+.soundboard-list-meta {
   font-size: var(--font-xs);
   line-height: var(--leading-xs);
-  font-variant-numeric: tabular-nums;
   color: var(--text-muted);
 }
 
-/* The emoji picker opens against this. */
-.soundboard-emoji-anchor {
-  position: relative;
-  display: inline-flex;
+.soundboard-list-vol {
+  min-width: 40px;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
-.emoji-picker-trigger {
+/* ── Add and edit ── */
+.sb-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-width: 640px;
+}
+
+.sb-form-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: calc(-1 * var(--space-1));
+}
+
+.sb-form-title {
+  font-size: var(--font-xl);
+  line-height: var(--leading-xl);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.sb-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.sb-row,
+.sb-trim {
+  padding: var(--space-4) 0;
+}
+.sb-rows > * + * {
+  border-top: 1px solid var(--border);
+}
+
+.sb-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-6);
+}
+
+.sb-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.sb-row-label {
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.sb-row-desc {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+}
+
+.sb-row-control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+.sb-field {
+  width: 240px;
+}
+
+.sb-emoji-anchor {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 32px;
-  padding: 0;
-  font-size: var(--font-xl);
+  gap: var(--space-1);
+}
+
+.sb-emoji-value {
+  display: inline-flex;
+  font-size: 18px;
   line-height: 1;
+}
+.sb-emoji-value img {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
+.sb-file {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 280px;
+  height: 32px;
+  padding: 0 var(--space-0-5) 0 var(--space-3);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
   color: var(--text-primary);
   background: var(--bg-input);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  cursor: pointer;
-  transition: border-color var(--dur-1) var(--ease-out);
 }
-.emoji-picker-trigger:hover,
-.emoji-picker-trigger[aria-expanded="true"] {
-  border-color: color-mix(in srgb, var(--text-primary) 16%, var(--border));
-}
-.emoji-picker-trigger img {
-  width: 20px;
-  height: 20px;
-  object-fit: contain;
+.sb-file[data-locked] {
+  padding-right: var(--space-3);
+  color: var(--text-muted);
 }
 
-.emoji-placeholder {
-  width: var(--icon-dense);
-  height: var(--icon-dense);
+.sb-file-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sb-file-length {
+  flex-shrink: 0;
   color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.sb-trim {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.trim-waveform-wrapper {
+  position: relative;
+  height: 64px;
+  overflow: hidden;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.trim-waveform-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.sb-trim-length {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.sb-trim-length[data-over] {
+  color: var(--danger);
+}
+
+.sb-error {
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-radius: var(--radius-md);
+}
+
+.sb-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
 }
