@@ -24,6 +24,17 @@
 //! voice gating and measures what the gate kept of the speech, and the
 //! report always shows what A's Opus stream negotiated (mono, FEC, DTX,
 //! RED) and how many packets it sent in two seconds of silence.
+//!
+//! The network scenarios lose or delay real RTP: the harness sets
+//! `FLUX_NET_SIM=1`, which puts webrtc-sys's test network simulator into
+//! libwebrtc's socket path (random or Gilbert-Elliott loss and late
+//! delivery of incoming RTP, loss of outgoing RTP). Their report adds what
+//! the network did, the DSCP marking the sockets got, how many of A's
+//! voiced Opus packets carried in-band FEC, NetEq's postponed resumes and
+//! the NACKs both ways. `--scenario` takes a comma-separated list, and
+//! `--legacy` runs with libwebrtc's own behaviour (no FEC floor, NetEq
+//! resuming at half its target, remote audio on libwebrtc's 10 ms timer,
+//! no NACK offered for the microphone) for before/after comparisons.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -34,11 +45,12 @@ use flux_audio::dsp::resample::{resample_f32, ResampyFilter};
 use flux_audio::wav;
 use flux_voice::sim::{SimBackend, SimConfig};
 use flux_voice::{
-    ClientConfig, JoinRequest, PlayoutConfig, ReceiveJitter, ReceiveStats, SendStats, VoiceClient,
-    VoiceEvent, VoiceSettings, VoiceStats,
+    ClientConfig, JoinRequest, PlayoutConfig, ReceiveJitter, ReceiveStats, SendStats,
+    TransportTuning, VoiceClient, VoiceEvent, VoiceSettings, VoiceStats,
 };
 use livekit_api::access_token::{AccessToken, VideoGrants};
 use parking_lot::Mutex;
+use webrtc_sys::flux::LossModel;
 
 const RATE: usize = 48_000;
 
@@ -55,6 +67,13 @@ struct Args {
     out: Option<PathBuf>,
     scenario: Option<String>,
     gating: bool,
+    /// libwebrtc's defaults: no FEC floor, NetEq's own resume rule, remote
+    /// audio on its 10 ms timer (the "before" of each comparison).
+    legacy: bool,
+    /// NetEq delay manager settings (`WebRTC-Audio-NetEqDelayManagerConfig`).
+    neteq_delay: Option<String>,
+    /// NetEq's resume share alone (percent of its target).
+    resume_percent: Option<u32>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -71,6 +90,9 @@ fn parse_args() -> Result<Args, String> {
         out: None,
         scenario: None,
         gating: false,
+        legacy: false,
+        neteq_delay: None,
+        resume_percent: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -88,6 +110,11 @@ fn parse_args() -> Result<Args, String> {
             "--out" => a.out = Some(val()?.into()),
             "--scenario" => a.scenario = Some(val()?),
             "--gating" => a.gating = true,
+            "--legacy" => a.legacy = true,
+            "--neteq-delay" => a.neteq_delay = Some(val()?),
+            "--resume-percent" => {
+                a.resume_percent = Some(val()?.parse().map_err(|e| format!("{e}"))?)
+            }
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -147,73 +174,81 @@ struct Scenario {
     name: &'static str,
     a: SimConfig,
     b: SimConfig,
-    /// Late remote blocks on B (a busy scheduler), to exercise concealment.
+    /// Late decoded blocks on B (a busy scheduler between libwebrtc's
+    /// timer and the playout). Only the timer-driven path has that gap.
     jitter: Option<ReceiveJitter>,
+    /// What the network does to incoming RTP (both clients).
+    loss: LossModel,
+    /// Late delivery: probability per packet, and the hold-back range.
+    late: (f32, u32, u32),
+    /// Random loss of outgoing RTP (A's microphone on its way to the SFU).
+    uplink: f32,
+}
+
+fn mic48() -> SimConfig {
+    SimConfig {
+        input_rate: 48_000,
+        input_channels: 1,
+        block_ms: 10.0,
+        ..SimConfig::default()
+    }
+}
+
+fn speaker48(block_ms: f32) -> SimConfig {
+    SimConfig {
+        output_rate: 48_000,
+        output_channels: 2,
+        block_ms,
+        ..SimConfig::default()
+    }
+}
+
+fn network(name: &'static str, loss: LossModel, late: (f32, u32, u32)) -> Scenario {
+    Scenario {
+        name,
+        a: mic48(),
+        b: speaker48(10.0),
+        jitter: None,
+        loss,
+        late,
+        uplink: 0.0,
+    }
 }
 
 fn scenarios() -> Vec<Scenario> {
     vec![
-        Scenario {
-            name: "48k",
-            a: SimConfig {
-                input_rate: 48_000,
-                input_channels: 1,
-                block_ms: 10.0,
-                ..SimConfig::default()
-            },
-            b: SimConfig {
-                output_rate: 48_000,
-                output_channels: 2,
-                block_ms: 10.0,
-                ..SimConfig::default()
-            },
-            jitter: None,
-        },
+        network("48k", LossModel::None, (0.0, 0, 0)),
         // A speaker that takes 20 ms per callback (USB and Bluetooth
-        // devices, Windows shared mode): each pull is two remote blocks.
+        // devices, Windows shared mode).
         Scenario {
             name: "48k-20ms",
-            a: SimConfig {
-                input_rate: 48_000,
-                input_channels: 1,
-                block_ms: 10.0,
-                ..SimConfig::default()
-            },
-            b: SimConfig {
-                output_rate: 48_000,
-                output_channels: 2,
-                block_ms: 20.0,
-                ..SimConfig::default()
-            },
+            a: mic48(),
+            b: speaker48(20.0),
             jitter: None,
+            loss: LossModel::None,
+            late: (0.0, 0, 0),
+            uplink: 0.0,
         },
-        // Remote audio arriving late: 3 % of the 10 ms blocks held back
-        // 5-30 ms (later ones queue behind), as a loaded scheduler does to
-        // libwebrtc's playout pump and the receive tasks.
+        // Decoded audio arriving late: 3 % of the 10 ms blocks held back
+        // 5-30 ms on their way from libwebrtc to the playout (later ones
+        // queue behind), as a loaded scheduler does to the timer and the
+        // receive tasks. Pulled on the device clock there is no such step.
         Scenario {
             name: "48k-jitter",
-            a: SimConfig {
-                input_rate: 48_000,
-                input_channels: 1,
-                block_ms: 10.0,
-                ..SimConfig::default()
-            },
-            b: SimConfig {
-                output_rate: 48_000,
-                output_channels: 2,
-                block_ms: 10.0,
-                ..SimConfig::default()
-            },
+            a: mic48(),
+            b: speaker48(10.0),
             jitter: Some(ReceiveJitter {
                 probability: 0.03,
                 min_ms: 5,
                 max_ms: 30,
                 seed: 0x5eed,
             }),
+            loss: LossModel::None,
+            late: (0.0, 0, 0),
+            uplink: 0.0,
         },
         // Odd device formats and clocks: 44.1 kHz stereo mic running slow,
-        // 44.1 kHz speaker running fast with CoreAudio-sized buffers. Both
-        // resamplers and the drift loop are exercised.
+        // 44.1 kHz speaker running fast with CoreAudio-sized buffers.
         Scenario {
             name: "44k1-skewed",
             a: SimConfig {
@@ -231,6 +266,28 @@ fn scenarios() -> Vec<Scenario> {
                 ..SimConfig::default()
             },
             jitter: None,
+            loss: LossModel::None,
+            late: (0.0, 0, 0),
+            uplink: 0.0,
+        },
+        // Packet loss on the way in (random, then bursty: Gilbert-Elliott
+        // with a mean burst of 4 packets and 10 % loss overall).
+        network("48k-loss5", LossModel::Random(0.05), (0.0, 0, 0)),
+        network("48k-loss15", LossModel::Random(0.15), (0.0, 0, 0)),
+        network("48k-loss30", LossModel::Random(0.30), (0.0, 0, 0)),
+        network(
+            "48k-burst",
+            LossModel::GilbertElliott { p: 0.028, r: 0.25 },
+            (0.0, 0, 0),
+        ),
+        // Network jitter: 3 % of packets held back 5-60 ms, later ones
+        // queued behind them.
+        network("48k-netjitter", LossModel::None, (0.03, 5, 60)),
+        // Loss between A and the server instead: recovered by A's FEC and
+        // by the server NACKing A.
+        Scenario {
+            uplink: 0.15,
+            ..network("48k-uplink15", LossModel::None, (0.0, 0, 0))
         },
     ]
 }
@@ -288,6 +345,9 @@ struct Run {
     send_a: SendStats,
     /// Packets A sent during 2 s of silence after the clips.
     silence_packets: u64,
+    opus: webrtc_sys::flux::OpusStats,
+    net: webrtc_sys::flux::NetStats,
+    postponed: u64,
     received: Vec<f32>,
     rec_offset: i64,
     stats_a: VoiceStats,
@@ -323,6 +383,9 @@ fn run_scenario(
         )
     };
 
+    webrtc_sys::flux::net_sim_configure(sc.loss, sc.late.0, (sc.late.1, sc.late.2), 0x0f1e2d3c);
+    webrtc_sys::flux::net_sim_uplink_loss(sc.uplink);
+    let net_before = webrtc_sys::flux::net_stats();
     let sim_a = SimBackend::new(sc.a);
     let sim_b = SimBackend::new(sc.b);
     let b_events: Arc<Mutex<Vec<VoiceEvent>>> = Arc::default();
@@ -396,6 +459,8 @@ fn run_scenario(
         .map_err(|e| e.to_string())?;
     // Let NetEq, AEC3 and the playout settle.
     std::thread::sleep(Duration::from_millis(1500));
+    let opus_before = webrtc_sys::flux::opus_stats();
+    let postponed_before = webrtc_sys::flux::neteq_postponed();
     sim_b.start_recording();
     std::thread::sleep(Duration::from_millis(200));
     sim_a.play_into_mic(mic_signal);
@@ -436,6 +501,28 @@ fn run_scenario(
     std::thread::sleep(Duration::from_secs(2));
     let send_a = rt.block_on(a.send_stats());
     let silence_packets = send_a.packets_sent.saturating_sub(before);
+    let opus_after = webrtc_sys::flux::opus_stats();
+    let net_after = webrtc_sys::flux::net_stats();
+    let opus = webrtc_sys::flux::OpusStats {
+        packets: opus_after.packets - opus_before.packets,
+        bytes: opus_after.bytes - opus_before.bytes,
+        silk_packets: opus_after.silk_packets - opus_before.silk_packets,
+        lbrr_packets: opus_after.lbrr_packets - opus_before.lbrr_packets,
+        voiced_packets: opus_after.voiced_packets - opus_before.voiced_packets,
+        celt_packets: opus_after.celt_packets - opus_before.celt_packets,
+        loss_floor: opus_after.loss_floor,
+    };
+    let net = webrtc_sys::flux::NetStats {
+        rtp_in: net_after.rtp_in - net_before.rtp_in,
+        rtp_dropped: net_after.rtp_dropped - net_before.rtp_dropped,
+        rtp_delayed: net_after.rtp_delayed - net_before.rtp_delayed,
+        rtp_out: net_after.rtp_out - net_before.rtp_out,
+        rtp_out_dropped: net_after.rtp_out_dropped - net_before.rtp_out_dropped,
+        ..net_after
+    };
+    let postponed = webrtc_sys::flux::neteq_postponed() - postponed_before;
+    webrtc_sys::flux::net_sim_configure(LossModel::None, 0.0, (0, 0), 1);
+    webrtc_sys::flux::net_sim_uplink_loss(0.0);
     let mic_started = sim_a.mic_started().ok_or("mic never started")?;
     let receive_b = rt.block_on(b.receive_stats());
     let stats_a = a.stats();
@@ -504,6 +591,9 @@ fn run_scenario(
         verdicts,
         send_a,
         silence_packets,
+        opus,
+        net,
+        postponed,
         received,
         rec_offset,
         stats_a,
@@ -601,7 +691,25 @@ fn main() {
 }
 
 fn real_main() -> Result<(), String> {
+    // The network simulator sits in libwebrtc's socket path only when this
+    // is set before the first connection.
+    std::env::set_var("FLUX_NET_SIM", "1");
     let args = parse_args()?;
+    if args.legacy {
+        flux_voice::set_transport_tuning(TransportTuning {
+            opus_loss_floor: 0.0,
+            neteq_resume_percent: 50,
+            device_clock_pull: false,
+            uplink_nack: false,
+            neteq_delay_config: "",
+        });
+    }
+    if let Some(percent) = args.resume_percent {
+        webrtc_sys::flux::set_neteq_resume_percent(percent);
+    }
+    if let Some(cfg) = &args.neteq_delay {
+        webrtc_sys::flux::set_neteq_delay_config(cfg);
+    }
     let clips = collect_clips(&args)?;
     let dnsmos = match &args.dnsmos {
         Some(d) => Some(flux_audio::dnsmos::Dnsmos::load(d, false)?),
@@ -621,7 +729,11 @@ fn real_main() -> Result<(), String> {
     let mut ref_scores = Scores::default();
     let mut ref_done = false;
     for sc in scenarios() {
-        if args.scenario.as_deref().is_some_and(|s| s != sc.name) {
+        if args
+            .scenario
+            .as_deref()
+            .is_some_and(|s| !s.split(',').any(|n| n == sc.name))
+        {
             continue;
         }
         let run = run_scenario(&args, &sc, &clips, &rt)?;
@@ -770,7 +882,7 @@ fn real_main() -> Result<(), String> {
                 if run.send_a.opus_fmtp_line.contains("usedtx=1") || run.send_a.sdp_fmtp_line.contains("usedtx=1") { "on" } else { "off" }
             ),
             format!(
-                "B NetEq: packets {} lost {}, concealment events {}, audible concealed {} samples ({:.2} ms), jitter buffer {:.1} ms, accel {} / decel {} samples, ring drops {}",
+                "B NetEq: packets {} lost {}, concealment events {}, audible concealed {} samples ({:.2} ms), jitter buffer {:.1} ms, accel {} / decel {} samples, ring drops {}; NACKs sent {}, retransmissions received {}",
                 rb.packets_received,
                 rb.packets_lost,
                 rb.concealment_events,
@@ -779,7 +891,32 @@ fn real_main() -> Result<(), String> {
                 rb.jitter_buffer_ms,
                 rb.accelerate_removed_samples,
                 rb.decelerate_inserted_samples,
-                rb.playout_dropped_samples
+                rb.playout_dropped_samples,
+                rb.nack_count,
+                rb.retransmitted_packets
+            ),
+            format!(
+                "Transport: {}; network: {} RTP in, {} dropped ({:.1} %), {} held back, {} RTP out, {} dropped; DSCP asked {} (socket {}); Opus: {} packets, {} SILK/hybrid ({} voiced, {} with FEC = {:.0} % of voiced), {} CELT, {:.0} B mean, floor {:.2}; NetEq resumes postponed {}; A got {} NACKs, resent {}",
+                if args.legacy { "libwebrtc defaults (timer pull, no FEC floor, resume at 50 %, no uplink NACK)" } else { "device-clock pull, FEC floor, resume at 100 %, uplink NACK" },
+                run.net.rtp_in,
+                run.net.rtp_dropped,
+                run.net.rtp_dropped as f64 * 100.0 / run.net.rtp_in.max(1) as f64,
+                run.net.rtp_delayed,
+                run.net.rtp_out,
+                run.net.rtp_out_dropped,
+                run.net.max_dscp,
+                run.net.socket_tos,
+                run.opus.packets,
+                run.opus.silk_packets,
+                run.opus.voiced_packets,
+                run.opus.lbrr_packets,
+                run.opus.lbrr_packets as f64 * 100.0 / run.opus.voiced_packets.max(1) as f64,
+                run.opus.celt_packets,
+                run.opus.bytes as f64 / run.opus.packets.max(1) as f64,
+                run.opus.loss_floor,
+                run.postponed,
+                run.send_a.nack_count,
+                run.send_a.retransmitted_packets
             ),
             format!(
                 "A capture: frames sent {}, send failures {}, input overflows {}, engine {:.2} ms/frame (peak {:.2}){}",
