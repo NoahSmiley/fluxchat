@@ -4,7 +4,7 @@
 //! timestamps on the crate's clock. Older Windows falls back to the whole system mix, noted in
 //! the capture's stats.
 
-use std::mem::size_of;
+use std::mem::{size_of, ManuallyDrop};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -365,7 +365,10 @@ struct Activated {
 /// the heap (the blob points into the same allocation, which never moves).
 struct ActivationRequest {
     params: AUDIOCLIENT_ACTIVATION_PARAMS,
-    prop: PROPVARIANT,
+    /// Never dropped: the windows crate's PROPVARIANT clears itself on drop, and clearing a
+    /// VT_BLOB frees `pBlobData` with CoTaskMemFree. Ours points into this Box, so that was a
+    /// heap corruption (0xC0000374) when the handler was released.
+    prop: ManuallyDrop<PROPVARIANT>,
 }
 
 impl IActivateAudioInterfaceCompletionHandler_Impl for Activated_Impl {
@@ -395,12 +398,12 @@ fn activate_process_loopback(pid: u32, include: bool) -> Result<IAudioClient> {
                 },
             },
         },
-        prop: PROPVARIANT::default(),
+        prop: ManuallyDrop::new(PROPVARIANT::default()),
     });
     let params_ptr = &mut request.params as *mut AUDIOCLIENT_ACTIVATION_PARAMS as *mut u8;
     // SAFETY: fills the VT_BLOB arm of a zeroed PROPVARIANT. The blob points at `params` in the
     // same heap allocation, owned by the handler below for as long as the activation can read
-    // it. PROPVARIANT has no Drop here, so nothing tries to free the borrowed blob.
+    // it. The PROPVARIANT is never dropped, so nothing tries to free the borrowed blob.
     unsafe {
         let inner = &mut *request.prop.Anonymous.Anonymous;
         inner.vt = VT_BLOB;
@@ -409,7 +412,7 @@ fn activate_process_loopback(pid: u32, include: bool) -> Result<IAudioClient> {
             pBlobData: params_ptr,
         };
     }
-    let prop_ptr: *const PROPVARIANT = &request.prop;
+    let prop_ptr: *const PROPVARIANT = &*request.prop;
     let state = Arc::new((Mutex::new(false), Condvar::new()));
     let handler: IActivateAudioInterfaceCompletionHandler = Activated {
         done: state.clone(),
