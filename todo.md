@@ -5,8 +5,18 @@
 - Voice and screen share are not end-to-end encrypted: no code path creates the community group key
   any more, the client never calls `room.setE2EEEnabled(true)`, and the native voice engine has only
   the seam for it (`room_options()` in crates/flux-voice). See docs/ARCHITECTURE.md.
-- Native voice: only macOS has been run. Windows (WASAPI, the global push-to-talk path into the
-  engine) and Linux (the APM shim and libwebrtc link) are untested.
+- Native voice: only macOS has been run. Windows (WASAPI, MMCSS for the audio workers, the global
+  push-to-talk path into the engine) and Linux (`SCHED_FIFO`, the APM shim and libwebrtc link) are
+  untested.
+- Native voice: remote audio is pulled on libwebrtc's own 10 ms timer (the LiveKit SDK's synthetic
+  audio device), not on the output device's clock, so the playout keeps a small buffer per source
+  and corrects the drift; pulling NetEq from the device would need a patched webrtc-sys.
+- Native voice: Opus in-band FEC is negotiated but only turns on once the SFU reports loss. The
+  libwebrtc that webrtc-sys 0.3.55 ships has no `WebRTC-Audio-OpusMinPacketLossRate` field trial and
+  no hook into its Opus encoder, so FEC from the first packet would also need a patched webrtc-sys.
+- Native voice: the desktop app's microphone goes out without RED. The LiveKit Rust SDK (0.12.1)
+  sets codec preferences only for video, so `audio/red` never leads its offer and the server answers
+  plain Opus; the web client does get RED. Needs the SDK to order audio codecs too.
 - Native voice: sound the webview plays (screen-share audio, the soundboard, join cues, lobby music)
   is not part of the echo canceller's reference, so on open speakers its echo is not removed.
   Screen-share audio could move into the engine as a subscribe-only screen-room participant.

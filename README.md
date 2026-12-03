@@ -84,7 +84,7 @@ npm test                    # Vitest unit tests for the client
 npm run test:e2e            # Playwright; starts its own server on :3002 with a throwaway database
 cargo test -p flux-server   # server integration tests
 cargo test -p flux-tauri    # desktop shell unit tests
-cargo test -p flux-voice    # native voice client (playout, settings, models)
+cargo test -p flux-voice    # native voice client (playout, concealment, stretching, limiter, settings)
 cargo test --release -p flux-audio   # voice processing; release, the models must run in real time
 ```
 
@@ -93,8 +93,12 @@ the dev stack's):
 
 ```sh
 FLUX_AUDIO_MODELS_DIR=<dir with dpdfnet/> cargo run --release -p flux-voice --example voice_e2e -- \
-  --url ws://127.0.0.1:7890 --clips <wav dir> --dnsmos <dnsmos onnx dir>
+  --url ws://127.0.0.1:7890 --clips <wav dir> --dnsmos <dnsmos onnx dir> [--gating] [--scenario 48k-jitter]
 ```
+
+On a new machine or OS, `cargo run -p flux-voice --example device_check` runs the mic test on the real
+devices at zero volume for 20 s and prints what the device and worker threads did (late renders,
+concealment, engine time, overflows).
 
 ## Releasing the desktop app
 

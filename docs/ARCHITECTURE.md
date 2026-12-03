@@ -98,28 +98,48 @@ capture chain). Everything runs locally; nothing but the LiveKit server is conta
 
 ```
 mic ─► device callback ─► ring ─► capture thread: resample to 48 kHz ─► flux-audio
-       (80 Hz high-pass + AEC3, noise model, AGC2, limiter, speech detector)
-       ─► NativeAudioSource (libwebrtc's own AEC/NS/AGC off) ─► Opus ─► SFU
+       (80 Hz high-pass + AEC3, noise model, AGC2, limiter, Silero VAD on the result)
+       ─► gate with 80 ms pre-roll ─► NativeAudioSource (libwebrtc's own AEC/NS/AGC off)
+       ─► Opus (DTX while the gate is closed) ─► SFU
 
 SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─► ring per source
-    ─► device callback: per-user gain, mix, master volume / deafen, limiter
+    ─► playout thread: concealment and time-stretch per source, per-user gain, mix,
+       master volume / deafen, limiter
        ├─► flux-audio render sink: the echo reference, exactly what is played
-       └─► resample 48 kHz to the device rate, with clock drift correction ─► speakers
+       └─► resample 48 kHz to the device rate, with clock drift correction
+           ─► device ring ─► device callback (copies) ─► speakers
 ```
 
-- **Threads.** The OS audio threads run the device callbacks, which only move samples through lock-free
-  rings and never lock or allocate. The capture thread runs the flux-audio engine and hands each 10 ms
-  frame straight to the LiveKit source (no queue: the microphone's clock paces the stream). A device
-  thread owns the cpal streams: it switches devices mid-call, falls back to the system default when a
-  chosen device disappears (and back when it returns), follows the default device when none is
-  chosen, and keeps AEC3's delay hint at the measured output plus input latency. A small Tokio runtime
-  runs LiveKit (signalling, room events, one task per remote track) and a 20 Hz ticker for speaking
-  indicators and stats.
-- **Playout.** Remote audio arrives in 10 ms blocks on libwebrtc's playout clock while the output device
-  runs on its own crystal, so the resampler that converts 48 kHz to the device rate also runs a
-  critically damped PI loop on the source buffers (at most 0.3 %, inaudible). Each source is held at a
-  20 ms fill that grows by 10 ms after an underrun and relaxes back over time. The mic test's loopback
-  is mixed in but kept out of the echo reference, or the canceller would remove the user's own voice.
+- **Threads.** The OS audio threads run the device callbacks, which only copy samples through lock-free
+  rings and wake a worker: no locks, no allocation, no processing. Two workers run at real-time
+  priority (the Mach time-constraint policy on macOS, `SCHED_FIFO` where Linux allows it, MMCSS "Pro
+  Audio" on Windows): the capture thread runs the flux-audio engine and hands each 10 ms frame straight
+  to the LiveKit source (no queue: the microphone's clock paces the stream), and the playout thread
+  mixes. A device thread owns the cpal streams (10 ms buffers where the device allows): it switches
+  devices mid-call, falls back to the system default when a chosen device disappears (and back when it
+  returns), follows the default device when none is chosen, and keeps AEC3's delay hint at the measured
+  latencies. A small Tokio runtime runs LiveKit (signalling, room events, one task per remote track)
+  and a 20 Hz ticker for speaking indicators and stats.
+- **Playout.** The playout thread renders just in time: it wakes a couple of milliseconds before each
+  output callback is due (the lead, raised automatically if a callback ever finds nothing rendered, up
+  to 30 ms of read-ahead) and renders what that callback takes plus 1 ms. Remote audio arrives in 10 ms
+  blocks on libwebrtc's playout clock: the SDK's synthetic audio device pulls every NetEq on a 10 ms
+  timer of its own, with no way to drive that pull from the output device, so the clocks differ and the
+  resampler to the device rate runs a critically damped PI loop on the source buffers (at most 0.3 %,
+  inaudible). Each source's target fill follows the jitter its audio shows: nearly the deepest dip of
+  the last few seconds plus 3 ms, at least 10 ms, lifted at once by a shortfall's depth (a lift that
+  halves every second). A source that runs dry is concealed (its last pitch period repeated, then
+  faded) and crossfaded back when audio returns, never cut to silence; one that holds too much has
+  time removed by WSOLA splices in pauses or on whole pitch periods, one that runs low gets a period
+  repeated. The output limiter works like AGC2's (a sub-block envelope, the gain interpolated per
+  sample, never stepping) and leaves audio under its ceiling untouched. The mic test's loopback is
+  mixed in but kept out of the echo reference, or the canceller would remove the user's own voice.
+- **Voice gating.** Silero VAD v5 (MIT, embedded) judges the fully processed signal, so noise the model
+  removed cannot open the gate and AEC3's leftovers rarely do. The gate holds 250 ms after speech;
+  while it is closed the source gets digital silence and the microphone is published with Opus DTX,
+  which stops the packets (one every 400 ms) without the track looking muted. The last 80 ms of audio
+  wait in a pre-roll buffer and go out first when the gate opens, so the first syllable is not cut by
+  the detector's own delay; receivers absorb the 80 ms by skipping comfort noise.
 - **Noise models.** DPDFNet-2 is the default: on the full capture chain it scores DNSMOS OVRL 2.63
   against 2.58 for DeepFilterNet3 on the DNS5 headset set, and keeps speech intact under keyboard
   noise (typing 2.17 against 1.83, the raw microphone's 1.80). It costs about 3.9 ms per 10 ms frame
@@ -138,9 +158,12 @@ SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─
   bitrate and audio settings go to it as commands. Browsers keep the livekit-client voice path.
 - **Verification.** `cargo run --release -p flux-voice --example voice_e2e` runs two native clients
   through a LiveKit server with simulated, real-time devices (one fed WAV clips, one recording) and
-  reports mouth-to-ear latency, underruns, NetEq concealment and DNSMOS of what was heard.
+  reports mouth-to-ear latency, shortfalls and concealment, NetEq's concealment, DNSMOS of what was
+  heard, what the microphone's Opus stream negotiated, and with `--gating` what the gate kept. One
+  scenario delays 3 % of the remote blocks by 5-30 ms to exercise the concealment.
   `examples/voice_publish.rs` with `interop/browser-receive.mjs` checks that a livekit-client receiver
-  in Chromium hears the native client.
+  in Chromium hears the native client, and `examples/device_check.rs` runs the mic test on the real
+  devices at zero volume and prints what the device and worker threads did.
 
 ## Realtime gateway (`crates/server/src/ws`)
 
@@ -223,13 +246,19 @@ The client then announces the join on the gateway. The gateway's occupancy list 
 sidebar shows, and the join and leave events trigger the users' intro and exit sounds. Deafen state
 travels as LiveKit participant metadata in the voice room.
 
-**Media.** Voice is Opus at the channel's bitrate with RED, plus optional DTX. Screen share is H.264 up
-to 6 Mbps at 60 fps, with VP8 as the backup codec.
+**Media.** Voice is mono Opus in VoIP mode at the channel's bitrate, with DTX when voice gating is on
+or the user asks for it, and in-band FEC, which libwebrtc turns on once the SFU reports loss. Browsers
+add RED (the server lists `audio/red` among its codecs in `livekit-server/livekit.yaml`); the desktop
+app's microphone cannot yet, because the LiveKit Rust SDK orders codecs only for video. The desktop
+app keeps separate publisher and subscriber connections: LiveKit's single-connection mode writes
+`stereo=1` into the microphone's Opus line, which can switch its encoder to stereo music mode. Screen
+share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
 
 **Audio processing.**
 
-- In the desktop app: the native engine above (AEC3, the noise model, AGC2, a limiter and its own speech
-  gate for voice gating), with libwebrtc's processing switched off so nothing runs twice.
+- In the desktop app: the native engine above (AEC3, the noise model, AGC2, a limiter, and Silero VAD
+  with a pre-roll gate for voice gating), with libwebrtc's processing switched off so nothing runs
+  twice.
 - In a browser: the browser's own echo cancellation, gain control and noise suppression, and voice
   gating with the Silero VAD model through `@ricky0123/vad-web` and the ONNX runtime's wasm, which
   `scripts/copy-vad-assets.js` copies into `public/` on install.
