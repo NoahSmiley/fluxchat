@@ -28,8 +28,6 @@ const QUALITY_LABELS: Record<ConnectionQuality, string> = {
   unknown: "Measuring",
 };
 
-export const qualityLabel = (quality: ConnectionQuality) => QUALITY_LABELS[quality];
-
 interface RtcStat {
   type: string;
   nominated?: boolean;

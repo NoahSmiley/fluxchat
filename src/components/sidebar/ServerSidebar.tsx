@@ -200,7 +200,7 @@ export function ServerSidebar() {
         })}
       </div>
 
-      <div className="rail-group rail-end">
+      <div className="rail-group">
         <IconButton
           label="Settings"
           icon={<Settings />}
