@@ -7,7 +7,7 @@ import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useNotifStore, type ChannelNotifSetting, type CategoryNotifSetting } from "@/stores/notifications.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
-import { ContextMenu, type ContextMenuEntry } from "@/components/ContextMenu.js";
+import { ContextMenu, type ContextMenuEntry } from "@/components/ui/index.js";
 import { ChannelSettingsModal, DeleteChannelDialog, deleteChannel } from "@/components/modals/ChannelSettingsModal.js";
 import { CreateChannelModal } from "@/components/modals/CreateChannelModal.js";
 import { toggleRoomLock } from "./JoinVoiceHelpers.js";
@@ -52,7 +52,7 @@ function muteSubmenu(muted: boolean, mentionsMuted: boolean, actions: {
       },
     })),
     { type: "separator" },
-    { label: "Mute @mentions", checked: mentionsMuted, onClick: actions.toggleMentions },
+    { label: "Mute @mentions", checked: mentionsMuted, onClick: actions.toggleMentions, keepOpen: true },
     ...(muted ? [{ type: "separator" } as const, { label: "Unmute", onClick: () => { actions.unmute(); actions.close(); } }] : []),
   ];
 }
@@ -230,7 +230,7 @@ export function ChannelSidebarMenus({ overlay, open, serverId, isOwnerOrAdmin, c
       const otherRooms = rooms.filter((r) => r.id !== overlay.roomId && (channelParticipants[r.id]?.length ?? 0) > 0);
       const items: ContextMenuEntry[] = otherRooms.length > 0
         ? [
-            { label: `Move ${overlay.username} to:`, disabled: true },
+            { type: "label", label: `Move ${overlay.username} to` },
             ...otherRooms.map((r) => ({
               label: r.name,
               onClick: () => {

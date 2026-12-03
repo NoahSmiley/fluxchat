@@ -15,7 +15,7 @@ import {
   setEditableText,
   twemojifyKeepingCaret,
 } from "@/lib/contentEditable.js";
-import { ContextMenu } from "@/components/ContextMenu.js";
+import { ContextMenu } from "@/components/ui/index.js";
 
 const EmojiPicker = lazy(() => import("@/components/EmojiPicker.js"));
 
@@ -340,8 +340,8 @@ export function MessageInput() {
           items={[
             { label: "Paste", onClick: pasteFromMenu },
             { type: "separator" },
-            { label: "Spellcheck", checked: spellcheck, onClick: () => setSpellcheck(!spellcheck) },
-            { label: "Show send button", checked: showSendButton, onClick: () => setShowSendButton(!showSendButton) },
+            { label: "Spellcheck", checked: spellcheck, onClick: () => setSpellcheck(!spellcheck), keepOpen: true },
+            { label: "Show send button", checked: showSendButton, onClick: () => setShowSendButton(!showSendButton), keepOpen: true },
           ]}
         />
       )}
