@@ -102,6 +102,9 @@ export interface NativeStats {
   playoutLeadMs: number;
   /** Device callbacks that found nothing rendered. */
   deviceUnderruns: number;
+  /** Remote audio pulled on the output device's clock: pulls made, remote streams fed that way. */
+  playoutPulls: number;
+  pulledSources: number;
   limiterBlocks: number;
   /** Voice gating: the gate is open, times it opened, frames sent as pre-roll. */
   gateOpen: boolean;

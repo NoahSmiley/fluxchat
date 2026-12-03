@@ -9,6 +9,25 @@
 <script>
 // Joins a room with livekit-client (the browser build's SDK), waits for the first remote audio
 // track and records `seconds` of it through Web Audio at 48 kHz. Returns base64 Float32 samples.
+// Publishes the (fake) microphone for `seconds`, without the browser's voice processing so the
+// receiver can be compared with the file. Returns what livekit-client negotiated.
+window.publish = async (url, token, seconds) => {
+  const { Room, createLocalAudioTrack } = LivekitClient;
+  const room = new Room();
+  await room.connect(url, token);
+  const track = await createLocalAudioTrack({ echoCancellation: false, noiseSuppression: false, autoGainControl: false });
+  await room.localParticipant.publishTrack(track);
+  await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+  const stats = await track.sender.getStats();
+  let out = {};
+  stats.forEach((s) => {
+    if (s.type === "outbound-rtp") out = { ...out, packetsSent: s.packetsSent, nackCount: s.nackCount, retransmittedPacketsSent: s.retransmittedPacketsSent };
+    if (s.type === "codec") out = { ...out, codec: s.mimeType, fmtp: s.sdpFmtpLine };
+  });
+  await room.disconnect();
+  return out;
+};
+
 window.receive = async (url, token, seconds) => {
   const { Room, RoomEvent, Track } = LivekitClient;
   const ctx = new AudioContext({ sampleRate: 48000 });
