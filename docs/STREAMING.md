@@ -96,3 +96,51 @@ source. Changes to the pipeline are judged by these numbers.
 The native publisher joins the screen room as `<userId>-stream` (the webview stays in it as
 `<userId>` to watch). Viewers map `<userId>-stream` back to its member for names, and frame keys
 for it are that member's `screen` keys (docs/E2EE.md).
+
+## Windows
+
+`crates/flux-stream/src/windows.rs` and `src/windows/`. One D3D11 device (video support,
+multithread protected) is shared by capture, conversion and every encoder; it's the system's
+default adapter (the one driving the primary display), or `FLUX_STREAM_ADAPTER=<index>` for
+testing another GPU.
+
+| Needs | For |
+| --- | --- |
+| Windows 10 1803 | Windows.Graphics.Capture (monitors and windows). Older: Desktop Duplication, monitors only |
+| Windows 10 2004 | cursor on/off in WGC; process loopback audio. Older: the whole system mix, Flux included (noted in `CaptureStats::notes`) |
+| Windows 11 | no yellow capture border (24H2: menus of a shared window, and the system thinning frames to the fps cap) |
+| NVIDIA driver 522.25+ | NVENC driven directly (API 12.0, `nvEncodeAPI64.dll` from System32); AV1 needs an RTX 40 / Ada GPU or newer |
+| GPU vendor's driver | Media Foundation hardware MFTs: NVIDIA, AMD (AMF; AV1 on RX 7000), Intel (Quick Sync; AV1 on Arc and Core Ultra) |
+
+- Capture: frames land in WGC's pool and are drawn by the D3D11 video processor into pooled NV12
+  textures (BT.709 limited range, signalled in the VUI) at `max_size`, letterboxed if the aspect
+  differs. Desktop Duplication can only capture monitors on the shared device's GPU, draws the
+  cursor in with GDI on a GPU texture, and turns rotated monitors upright. A window that resizes
+  keeps the stream's size; its content is fitted in. Below the display's rate a frame that comes
+  early waits for its slot (replaced if a newer one comes first), so the last change on screen
+  always goes out. A still screen repeats the last frame at 5 Hz.
+- Audio: a display share takes everything playing except Flux's process tree (WebView2's
+  processes are in that tree); a window share only the shared app's tree.
+- Encoding: `create_encoder` uses NVENC on NVIDIA (falling back to Media Foundation if a session
+  won't open, e.g. the consumer driver's limit on concurrent sessions) and the MFT elsewhere. Both
+  run CBR without B-frames, IDR on request plus a time-based safety keyframe, and drop (and count)
+  the oldest waiting frame rather than queue more than two or three. A session that fails every
+  frame for half a second makes `encode` return an error, so the caller can open another
+  (for instance with `EncoderBackend::MediaFoundation`). `encoder_caps` opens real
+  sessions from 4K down and times encodes (about a second, then cached).
+- Windows-only extras: `start_capture_with` (`CaptureOptions`: BGRA output, repeat rate, forcing
+  Desktop Duplication), `create_encoder_with` (`EncoderOptions`: backend, NVENC intra refresh),
+  `Surface::from_texture` and `d3d11_device` for other sources, `adapter_name`.
+- Contract additions (additive, with defaults): `Capturer::stats` / `CaptureStats`, and
+  `Encoder::name`.
+
+What's verified, and how: it was written on a Mac, so the Windows code is proven only to compile
+(`cargo check` / `cargo clippy --target x86_64-pc-windows-msvc -p flux-stream --all-targets`,
+warning-free). The NVENC bindings are generated from the SDK header with compile-time size and
+offset assertions, so their layout matches the C structs. The platform-free parts (bitstream
+clean-up, stats, scaling geometry, clock rebasing) are unit-tested on any host
+(`cargo test -p flux-stream --test windows_pure`). Everything that touches Windows (capture,
+audio, colour, every encoder, the numbers) is unproven until `win_capture_encode` has run on real
+machines: see the header of `crates/flux-stream/examples/win_capture_encode.rs`, ideally on one
+NVIDIA, one AMD and one Intel system, once with `--backend mf`, once with `--dda`, and once with
+`--window N --audio`.

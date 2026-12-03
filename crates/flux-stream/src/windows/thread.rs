@@ -1,0 +1,94 @@
+//! Per-thread setup for the backend's own threads: COM (multithreaded apartment, which WinRT
+//! capture, WASAPI and Media Foundation all accept from any thread) and MMCSS scheduling, plus
+//! a small wake-up signal.
+
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::Duration;
+
+use windows::core::HSTRING;
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+use windows::Win32::System::Threading::{
+    AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, AvSetMmThreadPriority,
+    AVRT_PRIORITY_HIGH,
+};
+
+/// COM initialised on this thread for as long as the guard lives.
+pub(crate) struct Com {
+    owned: bool,
+}
+
+impl Com {
+    pub(crate) fn init() -> Self {
+        // SAFETY: called once at the top of a thread the backend owns; balanced in Drop.
+        let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        // S_OK and S_FALSE (already initialised as MTA) both need a matching CoUninitialize;
+        // RPC_E_CHANGED_MODE (an STA) does not, and COM still works from here.
+        Self { owned: hr.is_ok() }
+    }
+}
+
+impl Drop for Com {
+    fn drop(&mut self) {
+        if self.owned {
+            // SAFETY: balances the successful CoInitializeEx in `init` on this same thread.
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+/// The thread registered with MMCSS under a task from the registry's
+/// `SystemProfile\Tasks` ("Capture", "Games", "Audio"), at high priority within it. Without
+/// MMCSS (a service, or the task missing) the thread simply runs at normal priority.
+pub(crate) struct Mmcss(Option<HANDLE>);
+
+impl Mmcss {
+    pub(crate) fn join(task: &str) -> Self {
+        let mut index = 0u32;
+        // SAFETY: valid task name and out-pointer; the handle is released in Drop.
+        let handle =
+            unsafe { AvSetMmThreadCharacteristicsW(&HSTRING::from(task), &mut index) }.ok();
+        if let Some(h) = handle {
+            // SAFETY: `h` is the live MMCSS handle just returned for this thread.
+            let _ = unsafe { AvSetMmThreadPriority(h, AVRT_PRIORITY_HIGH) };
+        }
+        Self(handle)
+    }
+}
+
+impl Drop for Mmcss {
+    fn drop(&mut self) {
+        if let Some(h) = self.0.take() {
+            // SAFETY: reverts the registration made in `join` on this same thread.
+            let _ = unsafe { AvRevertMmThreadCharacteristics(h) };
+        }
+    }
+}
+
+/// Bits a thread can be woken with; `wait` returns and clears them.
+#[derive(Default)]
+pub(crate) struct Signal {
+    bits: Mutex<u32>,
+    cv: Condvar,
+}
+
+pub(crate) const WAKE_FRAME: u32 = 1;
+pub(crate) const WAKE_CLOSED: u32 = 2;
+pub(crate) const WAKE_STOP: u32 = 4;
+
+impl Signal {
+    pub(crate) fn raise(&self, bits: u32) {
+        *self.bits.lock().unwrap_or_else(PoisonError::into_inner) |= bits;
+        self.cv.notify_all();
+    }
+
+    /// Waits up to `timeout` for any bit; returns (and clears) what was raised, 0 on timeout.
+    pub(crate) fn wait(&self, timeout: Duration) -> u32 {
+        let guard = self.bits.lock().unwrap_or_else(PoisonError::into_inner);
+        let (mut guard, _) = self
+            .cv
+            .wait_timeout_while(guard, timeout, |bits| *bits == 0)
+            .unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut *guard)
+    }
+}
