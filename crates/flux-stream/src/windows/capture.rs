@@ -15,7 +15,7 @@ use super::audio::{self, AudioCapture};
 use super::convert::{Converter, Rotation};
 use super::dda::DdaSource;
 use super::device::{gpu, Gpu};
-use super::geometry::output_size;
+use super::geometry::{output_size, system_interval};
 use super::targets::{self, Resolved};
 use super::texture::{texture_desc, Surface, SurfaceFormat, TexturePool};
 use super::thread::{Com, Mmcss, Signal, WAKE_STOP};
@@ -209,7 +209,7 @@ impl Session {
         let refresh = target.info().refresh_hz.max(1);
         let fps = config.fps.unwrap_or(refresh).clamp(1, refresh);
         let thin = fps < refresh;
-        let min_interval = thin.then(|| Duration::from_secs_f64(1.0 / f64::from(fps)));
+        let min_interval = Some(system_interval(fps, refresh));
         let mut notes = Vec::new();
 
         let use_dda = matches!(target, Resolved::Monitor { .. })
