@@ -1,6 +1,7 @@
 import { useShallow } from "zustand/react/shallow";
 import { Play, X } from "lucide-react";
 import { useSpotifyStore } from "@/stores/spotify/index.js";
+import { IconButton } from "@/components/ui/index.js";
 import { SpotifyIcon, YouTubeIcon } from "./SourceIcons.js";
 
 export function MusicQueue({ hasTrack }: { hasTrack: boolean }) {
@@ -11,38 +12,40 @@ export function MusicQueue({ hasTrack }: { hasTrack: boolean }) {
   })));
 
   return (
-    <div className="music-queue">
-      <h4 className="music-queue-title">Queue ({queue.length})</h4>
+    <section className="music-queue" aria-labelledby="music-queue-title">
+      <h3 id="music-queue-title" className="music-section-label type-2xs">
+        Up next <span className="music-queue-count">{queue.length}</span>
+      </h3>
       {queue.length === 0 ? (
         <p className="music-queue-empty">
-          {hasTrack ? "Queue is empty — search to add more tracks" : "Tracks you add will appear here"}
+          {hasTrack ? "Nothing queued. Search to add tracks." : "Tracks you add appear here."}
         </p>
       ) : (
-        <div className="music-queue-list">
+        <ol className="music-list">
           {queue.map((item, i) => (
-            <div key={item.id} className="music-queue-item">
-              <span className={`music-queue-source-badge ${item.source === "youtube" ? "youtube" : "spotify"}`}>
-                {item.source === "youtube" ? <YouTubeIcon size={12} /> : <SpotifyIcon size={12} />}
-              </span>
-              {item.trackImageUrl && (
-                <img src={item.trackImageUrl} alt="" className="music-queue-item-art" crossOrigin="anonymous" />
-              )}
-              <div className="music-queue-item-info">
-                <span className="music-queue-item-name">{item.trackName}</span>
-                <span className="music-queue-item-artist">{item.trackArtist}</span>
+            <li key={item.id} className="music-row">
+              {item.trackImageUrl
+                ? <img src={item.trackImageUrl} alt="" className="music-row-art" crossOrigin="anonymous" />
+                : <span className="music-row-art" />}
+              <div className="music-row-info">
+                <span className="music-row-name">{item.trackName}</span>
+                <span className="music-row-detail">
+                  <span className="music-row-source" title={item.source === "youtube" ? "YouTube" : "Spotify"}>
+                    {item.source === "youtube" ? <YouTubeIcon size={11} /> : <SpotifyIcon size={11} />}
+                  </span>
+                  {item.trackArtist}
+                </span>
               </div>
-              {i === 0 && (
-                <button className="music-queue-item-play" onClick={() => play(item.trackUri, item.source)} title="Play">
-                  <Play size={14} />
-                </button>
-              )}
-              <button className="music-queue-item-remove" onClick={() => removeFromQueue(item.id)} title="Remove">
-                <X size={14} />
-              </button>
-            </div>
+              <div className="music-row-actions">
+                {i === 0 && (
+                  <IconButton size="sm" label={`Play ${item.trackName} now`} icon={<Play />} onClick={() => play(item.trackUri, item.source)} />
+                )}
+                <IconButton size="sm" label={`Remove ${item.trackName}`} icon={<X />} onClick={() => removeFromQueue(item.id)} />
+              </div>
+            </li>
           ))}
-        </div>
+        </ol>
       )}
-    </div>
+    </section>
   );
 }

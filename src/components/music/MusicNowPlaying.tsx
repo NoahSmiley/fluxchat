@@ -1,8 +1,10 @@
 import { useState, useEffect, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { Play, Pause, SkipForward, Volume2, VolumeX } from "lucide-react";
+import { Pause, Play, SkipForward, Volume2, VolumeX } from "lucide-react";
 import { useSpotifyStore } from "@/stores/spotify/index.js";
 import { useYouTubeStore } from "@/stores/youtube.js";
+import { IconButton, Slider } from "@/components/ui/index.js";
+import { SpotifyIcon, YouTubeIcon } from "./SourceIcons.js";
 import type { NowPlaying } from "./useNowPlaying.js";
 
 function formatTime(ms: number) {
@@ -27,9 +29,9 @@ function usePlaybackPosition(source: NowPlaying["source"]) {
 
 /**
  * The Spotify SDK only reports position on state changes, so the bar extrapolates from the last
- * report while playing.
+ * report while playing. A drag holds it until the seek is sent.
  */
-function useInterpolatedPosition(position: number, duration: number, paused: boolean) {
+function useInterpolatedPosition(position: number, duration: number, paused: boolean, holding: boolean) {
   const [displayed, setDisplayed] = useState(position);
   const lastReport = useRef({ position, at: Date.now() });
 
@@ -39,13 +41,13 @@ function useInterpolatedPosition(position: number, duration: number, paused: boo
   }, [position]);
 
   useEffect(() => {
-    if (paused || duration <= 0) return;
+    if (paused || holding || duration <= 0) return;
     const timer = setInterval(() => {
       const { position: reported, at } = lastReport.current;
       setDisplayed(Math.min(reported + Date.now() - at, duration));
     }, 250);
     return () => clearInterval(timer);
-  }, [paused, duration]);
+  }, [paused, holding, duration]);
 
   const jumpTo = (ms: number) => {
     lastReport.current = { position: ms, at: Date.now() };
@@ -54,94 +56,78 @@ function useInterpolatedPosition(position: number, duration: number, paused: boo
   return [displayed, jumpTo] as const;
 }
 
-function PlaybackButtons({ paused }: { paused: boolean }) {
-  const { play, pause, skip } = useSpotifyStore(useShallow((s) => ({ play: s.play, pause: s.pause, skip: s.skip })));
-  return (
-    <div className="music-control-buttons">
-      {paused ? (
-        <button className="music-control-btn" onClick={() => play()} title="Resume">
-          <Play size={18} />
-        </button>
-      ) : (
-        <button className="music-control-btn" onClick={() => pause()} title="Pause">
-          <Pause size={18} />
-        </button>
-      )}
-      <button className="music-control-btn" onClick={() => skip()} title="Skip">
-        <SkipForward size={18} />
-      </button>
-    </div>
-  );
-}
-
-export function MusicNowPlaying({ track, vibeMode }: { track: NowPlaying; vibeMode: boolean }) {
+export function MusicNowPlaying({ track }: { track: NowPlaying }) {
   const { paused, position, duration } = usePlaybackPosition(track.source);
-  const [displayed, jumpTo] = useInterpolatedPosition(position, duration, paused);
-  const { volume, setVolume, seek } = useSpotifyStore(useShallow((s) => ({ volume: s.volume, setVolume: s.setVolume, seek: s.seek })));
-
-  function handleSeek(e: React.MouseEvent<HTMLDivElement>) {
-    if (duration <= 0) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const target = Math.round(Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * duration);
-    jumpTo(target);
-    seek(target);
-  }
-
-  const trackInfo = (
-    <div className="music-track-info">
-      <span className="music-track-name">{track.name}</span>
-      <span className="music-track-artist">{track.artist}</span>
-    </div>
-  );
-
-  if (vibeMode) {
-    return (
-      <>
-        <div className="music-now-playing vibe-overlay">{trackInfo}</div>
-        <div className="music-controls vibe-overlay-controls">
-          <PlaybackButtons paused={paused} />
-        </div>
-      </>
-    );
-  }
+  const [scrubbing, setScrubbing] = useState(false);
+  const [displayed, jumpTo] = useInterpolatedPosition(position, duration, paused, scrubbing);
+  const { volume, setVolume, seek, play, pause, skip } = useSpotifyStore(useShallow((s) => ({
+    volume: s.volume, setVolume: s.setVolume, seek: s.seek, play: s.play, pause: s.pause, skip: s.skip,
+  })));
+  const muted = volume === 0;
 
   return (
     <div className="music-now-playing">
-      {track.albumArtUrl && (
-        <div className={`music-vinyl ${paused ? "paused" : "spinning"}`}>
-          <div className="music-vinyl-grooves" />
-          <img src={track.albumArtUrl} alt="" className="music-album-art" crossOrigin="anonymous" />
-          <div className="music-vinyl-center" />
-        </div>
-      )}
-      {trackInfo}
+      {track.albumArtUrl
+        ? <img src={track.albumArtUrl} alt="" className="music-art" crossOrigin="anonymous" />
+        : <span className="music-art music-art-empty" aria-hidden="true" />}
 
-      <div className="music-progress-row">
-        <span className="music-progress-time">{formatTime(displayed)}</span>
-        <div className="music-progress-bar" onClick={handleSeek}>
-          <div className="music-progress-fill" style={{ width: `${duration > 0 ? (displayed / duration) * 100 : 0}%` }} />
+      <div className="music-track-info">
+        <span className="music-track-name">{track.name}</span>
+        <span className="music-track-artist">{track.artist}</span>
+        <span className="music-track-source">
+          {track.source === "youtube" ? <YouTubeIcon size={12} /> : <SpotifyIcon size={12} />}
+          {track.source === "youtube" ? "YouTube" : "Spotify"}
+        </span>
+      </div>
+
+      <div className="music-progress">
+        <Slider
+          aria-label="Position"
+          min={0}
+          max={Math.max(duration, 1)}
+          step={1000}
+          value={Math.min(displayed, duration)}
+          disabled={duration <= 0}
+          formatValue={formatTime}
+          onPointerDown={() => setScrubbing(true)}
+          onChange={jumpTo}
+          onCommit={(ms) => {
+            setScrubbing(false);
+            jumpTo(ms);
+            seek(ms);
+          }}
+        />
+        <div className="music-progress-times">
+          <span className="music-progress-time">{formatTime(displayed)}</span>
+          <span className="music-progress-time">{formatTime(duration)}</span>
         </div>
-        <span className="music-progress-time">{formatTime(duration)}</span>
       </div>
 
       <div className="music-controls">
-        <PlaybackButtons paused={paused} />
+        <div className="music-control-buttons">
+          <IconButton
+            size="lg"
+            variant="secondary"
+            label={paused ? "Play" : "Pause"}
+            icon={paused ? <Play /> : <Pause />}
+            onClick={() => (paused ? play() : pause())}
+          />
+          <IconButton size="lg" label="Skip" icon={<SkipForward />} onClick={() => skip()} />
+        </div>
         <div className="music-volume">
-          <button className="music-volume-btn" onClick={() => setVolume(volume > 0 ? 0 : 0.5)} title={volume === 0 ? "Unmute" : "Mute"}>
-            {volume === 0 ? <VolumeX size={14} /> : <Volume2 size={14} />}
-          </button>
+          <IconButton
+            size="sm"
+            label={muted ? "Unmute music" : "Mute music"}
+            icon={muted ? <VolumeX /> : <Volume2 />}
+            onClick={() => setVolume(muted ? 0.5 : 0)}
+          />
           {/* Perceived loudness is roughly quadratic, so the slider maps to volume squared. */}
-          <input
-            type="range"
-            min="0"
-            max="100"
+          <Slider
+            className="music-volume-slider"
+            aria-label="Music volume"
             value={Math.round(Math.sqrt(volume) * 100)}
-            onChange={(e) => {
-              const linear = parseInt(e.target.value) / 100;
-              setVolume(linear * linear);
-            }}
-            className="volume-slider"
-            title={`Volume: ${Math.round(volume * 100)}%`}
+            onChange={(v) => setVolume((v / 100) ** 2)}
+            formatValue={(v) => `${v}%`}
           />
         </div>
       </div>

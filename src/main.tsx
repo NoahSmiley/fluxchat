@@ -36,7 +36,6 @@ import "./components/settings/styles/settings-appearance.css";
 import "./components/styles/emoji-picker.css";
 import "./components/styles/emoji-grid.css";
 import "./components/music/styles/music-player.css";
-import "./components/music/styles/music-visualizer.css";
 import "./components/music/styles/music-controls.css";
 import "./components/music/styles/music-search.css";
 import "./components/music/styles/music-queue.css";
