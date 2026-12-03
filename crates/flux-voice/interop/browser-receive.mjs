@@ -4,7 +4,15 @@
 //   cargo run --release -p flux-voice --example voice_publish -- --room interop --seconds 25 ...
 //   node crates/flux-voice/interop/browser-receive.mjs --room interop --seconds 15 --out received.wav
 //
-// Options: --url, --key, --secret, --room, --seconds, --out, --chromium <executable>.
+// The other direction: with --publish <wav> the browser publishes that file as its microphone
+// (Chromium's fake capture device, no echo cancellation or noise suppression) for --seconds
+// while the native client records what it hears:
+//
+//   cargo run -p flux-voice --example voice_publish -- --listen --room interop --seconds 15 --out <dir>
+//   node crates/flux-voice/interop/browser-receive.mjs --room interop --seconds 20 --publish clip.wav
+//
+// Options: --url, --key, --secret, --room, --seconds, --out, --publish <wav>,
+// --chromium <executable>.
 // Uses the repository's node_modules (Playwright's Chromium and livekit-client's UMD build).
 
 import { chromium } from "@playwright/test";
@@ -25,14 +33,15 @@ const secret = args.secret ?? "fluxdevsecret_that_is_at_least_32chars_long";
 const room = args.room ?? "interop";
 const seconds = Number(args.seconds ?? 15);
 const out = args.out ?? "received.wav";
+const publish = args.publish;
 
-/** A subscribe-only LiveKit access token (HS256 JWT). */
-function token(identity) {
+/** A LiveKit access token (HS256 JWT), subscribe-only unless `canPublish`. */
+function token(identity, canPublish = false) {
   const now = Math.floor(Date.now() / 1000);
   const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
   const body = `${b64({ alg: "HS256", typ: "JWT" })}.${b64({
     iss: key, sub: identity, name: identity, nbf: now - 10, exp: now + 3600,
-    video: { roomJoin: true, room, canSubscribe: true, canPublish: false },
+    video: { roomJoin: true, room, canSubscribe: true, canPublish },
   })}`;
   return `${body}.${createHmac("sha256", secret).update(body).digest("base64url")}`;
 }
@@ -70,13 +79,23 @@ const page_url = `http://127.0.0.1:${server.address().port}/receiver.html`;
 
 // --chromium <path> uses an already installed Chromium instead of Playwright's pinned build.
 const browser = await chromium.launch({
-  args: ["--autoplay-policy=no-user-gesture-required"],
+  args: [
+    "--autoplay-policy=no-user-gesture-required",
+    ...(publish
+      ? ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${publish}%noloop`]
+      : []),
+  ],
   ...(args.chromium && { executablePath: args.chromium }),
 });
 try {
   const page = await browser.newPage();
   page.on("console", (m) => process.stderr.write(`[page] ${m.text()}\n`));
   await page.goto(page_url);
+  if (publish) {
+    const sent = await page.evaluate(([u, t, s]) => window.publish(u, t, s), [url, token(`browser-${Date.now()}`, true), seconds]);
+    console.log(JSON.stringify(sent));
+    process.exit(0);
+  }
   const result = await page.evaluate(
     ([u, t, s]) => window.receive(u, t, s),
     [url, token(`browser-${Date.now()}`), seconds],

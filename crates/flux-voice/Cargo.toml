@@ -16,6 +16,9 @@ flux-audio = { path = "../flux-audio" }
 # second libwebrtc in one binary does not link, so this pin moves only
 # together with flux-audio's webrtc-sys.
 livekit = { version = "=0.12.1", features = ["native-tls"] }
+# The same (patched) webrtc-sys livekit links, for Flux's additions: the
+# remote audio pull, the Opus FEC floor, NetEq's resume rule.
+webrtc-sys = "=0.3.55"
 cpal = "0.18.2"
 # Already in the build through libDF; the async sinc resamplers do device
 # rate conversion and clock drift correction without allocating.

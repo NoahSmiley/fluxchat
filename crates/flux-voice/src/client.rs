@@ -78,7 +78,66 @@ struct RemoteSource {
     track: RemoteAudioTrack,
     source_id: u64,
     level: Arc<AtomicU32>,
-    task: JoinHandle<()>,
+    /// The receive task, when libwebrtc's own timer drives the track.
+    task: Option<JoinHandle<()>>,
+}
+
+/// A remote track's decoded audio, drained by the playout right after it
+/// pulls the device-clock tick: the NativeAudioStream's sink has the frame
+/// by then, so it is polled once without a waker.
+struct PulledTrack {
+    stream: NativeAudioStream,
+    level: Arc<AtomicU32>,
+    peak_db: f32,
+    dropped: Arc<AtomicU64>,
+}
+
+impl crate::playout::PulledSource for PulledTrack {
+    fn drain(&mut self, out: &mut Producer<f32>) -> usize {
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        let mut written = 0;
+        while let std::task::Poll::Ready(Some(frame)) =
+            futures_util::Stream::poll_next(std::pin::Pin::new(&mut self.stream), &mut cx)
+        {
+            let (db, wrote) = write_frame(&frame.data, out, &self.dropped);
+            written += wrote;
+            self.peak_db = level_step(self.peak_db, db);
+            self.level.store(self.peak_db.to_bits(), Ordering::Relaxed);
+        }
+        written
+    }
+}
+
+/// Writes one decoded frame into a playout ring (dropping it when full);
+/// returns its level in dBFS and how many samples went in.
+fn write_frame(data: &[i16], tx: &mut Producer<f32>, dropped: &AtomicU64) -> (f32, usize) {
+    let n = data.len();
+    let mut energy = 0.0f32;
+    let mut wrote = 0;
+    if tx.slots() >= n {
+        if let Ok(chunk) = tx.write_chunk_uninit(n) {
+            chunk.fill_from_iter(data.iter().map(|&s| {
+                let v = s as f32 / 32768.0;
+                energy += v * v;
+                v
+            }));
+            wrote = n;
+        }
+    } else {
+        dropped.fetch_add(n as u64, Ordering::Relaxed);
+        energy = data.iter().map(|&s| (s as f32 / 32768.0).powi(2)).sum();
+    }
+    (10.0 * (energy / n.max(1) as f32 + 1e-15).log10(), wrote)
+}
+
+/// Instant attack, 1 dB per 10 ms decay: the 50 ms indicator poll sees
+/// every syllable.
+fn level_step(peak_db: f32, db: f32) -> f32 {
+    if db > peak_db {
+        db
+    } else {
+        (peak_db - 1.0).max(db)
+    }
 }
 
 /// libwebrtc's receive-side figures for the remote audio tracks, summed:
@@ -104,6 +163,10 @@ pub struct ReceiveStats {
     pub jitter_ms: f64,
     /// Decoded samples the playout ring had no room for.
     pub playout_dropped_samples: u64,
+    /// NACKs this client sent for remote audio, and the retransmissions
+    /// that came back.
+    pub nack_count: u64,
+    pub retransmitted_packets: u64,
 }
 
 /// What libwebrtc reports for the microphone's outgoing stream: the codec
@@ -122,6 +185,9 @@ pub struct SendStats {
     pub packets_sent: u64,
     pub bytes_sent: u64,
     pub target_bitrate: f64,
+    /// NACKs the server sent for the microphone, and packets resent.
+    pub nack_count: u64,
+    pub retransmitted_packets: u64,
 }
 
 struct Call {
@@ -836,7 +902,9 @@ impl Inner {
         }
         let remote: Vec<RemoteSource> = call.remote.lock().drain().map(|(_, r)| r).collect();
         for r in remote {
-            r.task.abort();
+            if let Some(t) = r.task {
+                t.abort();
+            }
             if let Some(a) = &audio {
                 a.remove_source(r.source_id);
             }
@@ -964,15 +1032,28 @@ impl Inner {
             return;
         };
         let identity = participant.identity().0;
-        let (source_id, tx) = audio.add_remote_source(self.gain_for(&identity));
         let level = Arc::new(AtomicU32::new((-150f32).to_bits()));
-        let task = self.rt.spawn(receive(
-            track.clone(),
-            tx,
-            level.clone(),
-            call.dropped_samples.clone(),
-            self.playout.receive_jitter,
-        ));
+        let (source_id, task) = if audio.pulls_remote() {
+            let stream = NativeAudioStream::new(track.rtc_track(), RATE as i32, 1);
+            let source = PulledTrack {
+                stream,
+                level: level.clone(),
+                peak_db: -150.0,
+                dropped: call.dropped_samples.clone(),
+            };
+            let id = audio.add_pulled_source(self.gain_for(&identity), Box::new(source));
+            (id, None)
+        } else {
+            let (id, tx) = audio.add_remote_source(self.gain_for(&identity));
+            let task = self.rt.spawn(receive(
+                track.clone(),
+                tx,
+                level.clone(),
+                call.dropped_samples.clone(),
+                self.playout.receive_jitter,
+            ));
+            (id, Some(task))
+        };
         let old = call.remote.lock().insert(
             publication.sid(),
             RemoteSource {
@@ -984,14 +1065,18 @@ impl Inner {
             },
         );
         if let Some(old) = old {
-            old.task.abort();
+            if let Some(t) = old.task {
+                t.abort();
+            }
             audio.remove_source(old.source_id);
         }
     }
 
     fn remove_remote(&self, call: &Call, sid: &TrackSid) {
         if let Some(r) = call.remote.lock().remove(sid) {
-            r.task.abort();
+            if let Some(t) = r.task {
+                t.abort();
+            }
             if let Some(a) = self.audio() {
                 a.remove_source(r.source_id);
             }
@@ -1028,6 +1113,8 @@ impl Inner {
                 out.packets_received += rtp.received.packets_received;
                 out.packets_lost += rtp.received.packets_lost;
                 out.jitter_ms = out.jitter_ms.max(rtp.received.jitter * 1000.0);
+                out.nack_count += rtp.inbound.nack_count as u64;
+                out.retransmitted_packets += rtp.inbound.retransmitted_packets_received;
                 let i = &rtp.inbound;
                 out.total_samples_received += i.total_samples_received;
                 out.concealed_samples += i.concealed_samples;
@@ -1066,6 +1153,8 @@ impl Inner {
                     out.packets_sent += o.sent.packets_sent;
                     out.bytes_sent += o.sent.bytes_sent;
                     out.target_bitrate = o.outbound.target_bitrate;
+                    out.nack_count += o.outbound.nack_count as u64;
+                    out.retransmitted_packets += o.outbound.retransmitted_packets_sent;
                     codec_id = Some(o.stream.codec_id.clone());
                 }
                 _ => {}
@@ -1142,6 +1231,8 @@ impl Inner {
         s.playout_target_ms = p.target_us.load(Ordering::Relaxed) as f32 / 1000.0;
         s.playout_lead_ms = p.lead_us.load(Ordering::Relaxed) as f32 / 1000.0;
         s.device_underruns = p.device_underruns.load(Ordering::Relaxed);
+        s.playout_pulls = p.pulls.load(Ordering::Relaxed);
+        s.pulled_sources = p.pulled_sources.load(Ordering::Relaxed);
         s.limiter_blocks = p.limited_blocks.load(Ordering::Relaxed);
         s.gate_open = c.gate_open.load(Ordering::Relaxed);
         s.gate_openings = c.gate_openings.load(Ordering::Relaxed);
@@ -1153,7 +1244,9 @@ impl Inner {
     }
 }
 
-/// Decodes one remote track into its playout ring and tracks its level.
+/// Decodes one remote track into its playout ring and tracks its level,
+/// when libwebrtc's own 10 ms timer drives remote audio (another client in
+/// the process holds the device clock, or the pull is switched off).
 async fn receive(
     track: RemoteAudioTrack,
     mut tx: Producer<f32>,
@@ -1176,29 +1269,8 @@ async fn receive(
                 tokio::time::sleep(Duration::from_millis(ms)).await;
             }
         }
-        let data: &[i16] = &frame.data;
-        let n = data.len();
-        let mut energy = 0.0f32;
-        if tx.slots() >= n {
-            if let Ok(chunk) = tx.write_chunk_uninit(n) {
-                chunk.fill_from_iter(data.iter().map(|&s| {
-                    let v = s as f32 / 32768.0;
-                    energy += v * v;
-                    v
-                }));
-            }
-        } else {
-            dropped.fetch_add(n as u64, Ordering::Relaxed);
-            energy = data.iter().map(|&s| (s as f32 / 32768.0).powi(2)).sum();
-        }
-        let db = 10.0 * (energy / n.max(1) as f32 + 1e-15).log10();
-        // Instant attack, 1 dB per 10 ms decay: the 50 ms indicator poll
-        // sees every syllable.
-        peak_db = if db > peak_db {
-            db
-        } else {
-            (peak_db - 1.0).max(db)
-        };
+        let (db, _) = write_frame(&frame.data, &mut tx, &dropped);
+        peak_db = level_step(peak_db, db);
         level.store(peak_db.to_bits(), Ordering::Relaxed);
     }
 }
