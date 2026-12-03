@@ -1,0 +1,40 @@
+/* The voice fixture's frames: the main content area the call view gets in the app, and a stand-in
+   for the settings sheet around the soundboard tab. Dev only. */
+#root {
+  height: 100%;
+}
+
+.vfx-main {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-primary);
+}
+
+.vfx-settings {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  height: 100%;
+  background: var(--bg-tertiary);
+}
+
+.vfx-settings-nav {
+  background: var(--bg-secondary);
+  border-right: 1px solid var(--border);
+}
+
+.vfx-settings-content {
+  padding: var(--space-8) var(--space-10);
+  overflow-y: auto;
+}
+
+.vfx-settings-title {
+  margin-bottom: var(--space-6);
+}
+
+.vfx-popout {
+  height: 100%;
+}
