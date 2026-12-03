@@ -27,8 +27,8 @@ function QualityBars({ quality }: { quality: ConnectionReading["quality"] }) {
 }
 
 /**
- * The voice panel at the foot of the sidebar: the room you're in, how the connection is doing
- * (latency where it's measured), and mute, deafen and disconnect.
+ * The voice panel at the foot of the sidebar, one compact block: how the connection is doing and
+ * the room you're in on the left, mute, deafen and disconnect on the right.
  */
 export function VoiceStatusPanel({ roomName, reading, encryption = null, muted, deafened, muteShortcut, deafenShortcut, onOpenRoom, onMute, onDeafen, onDisconnect }: {
   roomName: string;
@@ -54,31 +54,30 @@ export function VoiceStatusPanel({ roomName, reading, encryption = null, muted, 
               {reading.reconnecting ? "Reconnecting" : encryption === "failed" ? "Not encrypted" : encryption === "securing" ? "Securing" : "Connected"}
             </span>
             {encryption === "encrypted" && <Lock className="voice-panel-lock" aria-label="End-to-end encrypted" />}
-            {reading.latencyMs !== null && (
-              <span className="voice-panel-latency tabular-nums">{Math.round(reading.latencyMs)} ms</span>
-            )}
           </span>
         </Tooltip>
         <button type="button" className="voice-panel-room" onClick={onOpenRoom}>{roomName}</button>
       </div>
       <div className="voice-panel-controls">
         <IconButton
-          label="Mute"
+          label={muted ? "Unmute" : "Mute"}
           shortcut={muteShortcut}
           pressed={muted}
-          variant="secondary"
+          pressedTone="danger"
+          variant="ghost"
           icon={muted ? <MicOff /> : <Mic />}
           onClick={onMute}
         />
         <IconButton
-          label="Deafen"
+          label={deafened ? "Undeafen" : "Deafen"}
           shortcut={deafenShortcut}
           pressed={deafened}
-          variant="secondary"
+          pressedTone="danger"
+          variant="ghost"
           icon={deafened ? <HeadphoneOff /> : <Headphones />}
           onClick={onDeafen}
         />
-        <IconButton label="Disconnect" variant="danger" icon={<PhoneOff />} className="voice-panel-leave" onClick={onDisconnect} />
+        <IconButton label="Disconnect" variant="ghost" icon={<PhoneOff />} className="voice-panel-leave" onClick={onDisconnect} />
       </div>
     </section>
   );

@@ -1,6 +1,10 @@
-/* ── Rooms in the sidebar ──
-   A room is a row (icon, name, count; click to join or knock) with its people beneath. The room
-   you're connected to has an accent icon; the room you're looking at gets the selected state. */
+/* ── Rooms, docked at the foot of the sidebar ──
+   Each room is a card: a header (collapse chevron, name, count; click to join or knock) with its
+   people beneath, or a row of faces while collapsed. The room you're connected to has an accent
+   edge; the one you're looking at gets the selected header. */
+.room-dock {
+  padding-top: var(--space-2);
+}
 .room-list {
   display: flex;
   flex-direction: column;
@@ -11,6 +15,10 @@
    (src/lib/rooms.ts). */
 .sidebar-foot {
   flex: none;
+  max-height: 60%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
 }
 .room-create {
   display: flex;
@@ -45,9 +53,53 @@
 }
 
 .room {
-  margin: 0 var(--space-2) var(--space-0-5);
-  border-radius: var(--radius-md);
+  margin: 0 var(--space-2) var(--space-1-5);
+  padding: var(--space-1);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
   cursor: pointer;
+  transition: border-color var(--dur-1) var(--ease-out);
+}
+.room[data-connected] {
+  border-color: var(--accent-line);
+}
+
+/* The chevron: open shows the people, closed shows their faces in the header. */
+.room-collapse {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  margin-left: var(--space-1);
+  padding: 0;
+  color: var(--text-muted);
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
+}
+.room-collapse:hover {
+  color: var(--text-primary);
+  background: var(--bg-modifier-hover);
+}
+.room-collapse-icon {
+  width: 14px;
+  height: 14px;
+  transition: transform var(--dur-2) var(--ease-out);
+}
+.room-collapse[aria-expanded="true"] .room-collapse-icon {
+  transform: rotate(90deg);
+}
+
+.room-row-lock {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  color: var(--text-muted);
 }
 
 .room-row {
@@ -72,7 +124,7 @@
   gap: var(--space-2);
   min-width: 0;
   height: 100%;
-  padding: 0 var(--space-2);
+  padding: 0 var(--space-1-5);
   font-size: var(--font-sm);
   line-height: var(--leading-sm);
   color: inherit;
@@ -86,15 +138,8 @@
   outline-offset: -2px;
 }
 
-.room-row-icon {
-  flex-shrink: 0;
-  width: var(--icon-dense);
-  height: var(--icon-dense);
-  color: var(--text-muted);
-}
-
 .room-row-name {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -119,32 +164,16 @@
   display: inline-flex;
 }
 
-/* In it: the icon lights up; the name reads as yours. */
-.room[data-connected] .room-row-icon {
-  color: var(--accent);
-}
+/* In it: the name reads as yours. */
 .room[data-connected] .room-row-name {
   font-weight: var(--weight-medium);
   color: var(--text-primary);
-}
-.room[data-locked] .room-row-icon {
-  color: var(--text-secondary);
 }
 
 /* Looking at it: the same selected state as a channel. */
 .room-row[data-active] {
   color: var(--text-primary);
   background: var(--bg-modifier-active);
-}
-.room-row[data-active]::before {
-  content: "";
-  position: absolute;
-  top: 6px;
-  bottom: 6px;
-  left: calc(-1 * var(--space-2));
-  width: 2px;
-  background: var(--accent);
-  border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
 }
 
 /* Dragging a member from the rail over a room offers to invite them. */
@@ -166,7 +195,7 @@
   margin-right: var(--space-1);
 }
 .room-stack > .ui-avatar {
-  outline: 2px solid var(--bg-secondary);
+  outline: 2px solid var(--bg-tertiary);
 }
 .room-stack > .ui-avatar + .ui-avatar {
   margin-left: calc(-1 * var(--space-1-5));

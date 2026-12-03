@@ -1,6 +1,6 @@
 import { useState, useMemo, useCallback } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { Lock, LockOpen, Plus, Volume2 } from "lucide-react";
+import { ChevronRight, Lock, LockOpen, Plus } from "lucide-react";
 import type { Channel, MemberWithUser, VoiceParticipant } from "@/types/shared.js";
 import type { VoiceUser } from "@/stores/voice/types.js";
 import * as api from "@/lib/api/index.js";
@@ -12,7 +12,6 @@ import { IconButton } from "@/components/ui/index.js";
 import { AnimatedList, type ItemState } from "@/components/AnimatedList.js";
 import type { SidebarOverlay } from "./ChannelSidebarMenus.js";
 import { AnimatedUserRows, CollapsedAvatars, createRoom, RoomRenameInput, ROW_MOTION_MS, toggleRoomLock, useOpenRoomBlock } from "./JoinVoiceHelpers.js";
-import { SectionHeader } from "./SectionHeader.js";
 import { MEMBER_DRAG_TYPE } from "./voicePresence.js";
 
 interface RoomItemProps {
@@ -34,6 +33,7 @@ interface RoomItemProps {
   voiceParticipants: VoiceUser[] | null;
   screenSharerIds: Set<string>;
   onJoin: () => void;
+  onToggleCollapse: () => void;
   onRenameDone: () => void;
   onMenu: (e: React.MouseEvent) => void;
   onDropTarget: (on: boolean) => void;
@@ -41,12 +41,14 @@ interface RoomItemProps {
   onUserContextMenu?: (e: React.MouseEvent, userId: string, username: string, roomId: string) => void;
 }
 
-/** A room: its row (click to join, or knock when locked) and the people in it. */
+/**
+ * A room as a card: its header (collapse, name, count; click to join, or knock when locked) and
+ * the people in it, or just their faces while collapsed.
+ */
 function RoomItem(props: RoomItemProps) {
   const { room, participants, state, connected, viewing, collapsed, canManage, mustKnock, renaming } = props;
   const exiting = state === "exiting";
   const count = participants.length;
-  const RoomIcon = room.isLocked ? Lock : Volume2;
   const action = connected ? `Open ${room.name}` : mustKnock ? `Knock on ${room.name}` : `Join ${room.name}`;
 
   return (
@@ -75,9 +77,20 @@ function RoomItem(props: RoomItemProps) {
           onDrop={props.onDropMember}
         >
           <div className="room-row" data-active={viewing || undefined}>
+            <button
+              type="button"
+              className="room-collapse"
+              aria-expanded={!collapsed}
+              aria-label={collapsed ? `Show who's in ${room.name}` : `Hide who's in ${room.name}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                props.onToggleCollapse();
+              }}
+            >
+              <ChevronRight className="room-collapse-icon" aria-hidden="true" />
+            </button>
             {renaming ? (
               <div className="room-row-main">
-                <RoomIcon className="room-row-icon" aria-hidden="true" />
                 <RoomRenameInput channel={room} serverId={props.serverId} onDone={props.onRenameDone} />
               </div>
             ) : (
@@ -87,8 +100,8 @@ function RoomItem(props: RoomItemProps) {
                 aria-label={`${action}, ${count} ${count === 1 ? "person" : "people"}${room.isLocked ? ", locked" : ""}`}
                 aria-current={viewing ? "page" : undefined}
               >
-                <RoomIcon className="room-row-icon" aria-hidden="true" />
                 <span className="room-row-name">{room.name}</span>
+                {room.isLocked && <Lock className="room-row-lock" aria-hidden="true" />}
               </button>
             )}
             {collapsed && count > 0 && <CollapsedAvatars participants={participants} members={props.members} />}
@@ -150,15 +163,17 @@ export function CreateRoomRow({ serverId }: { serverId: string }) {
 }
 
 /**
- * The Rooms section: every room someone is in (and the one you're in), with the people in each,
- * who is talking, and their mute and deafen state. Click a room to join it; locked rooms are
- * knocked on. Rooms and people fold in and out as they come and go.
+ * The rooms, as cards docked at the foot of the sidebar: every room someone is in (and the one
+ * you're in), with the people in each, who is talking, and their mute and deafen state. Click a
+ * room to join it; locked rooms are knocked on. Each card collapses to a row of faces. Rooms and
+ * people fold in and out as they come and go.
  */
-export function JoinVoiceSection({ serverId, isOwnerOrAdmin, renamingRoomId, collapsedRooms, onRenameDone, onOverlay }: {
+export function JoinVoiceSection({ serverId, isOwnerOrAdmin, renamingRoomId, collapsedRooms, onToggleRoomCollapse, onRenameDone, onOverlay }: {
   serverId: string;
   isOwnerOrAdmin: boolean;
   renamingRoomId: string | null;
   collapsedRooms: Set<string>;
+  onToggleRoomCollapse: (roomId: string) => void;
   onRenameDone: () => void;
   onOverlay: (overlay: SidebarOverlay) => void;
 }) {
@@ -208,8 +223,7 @@ export function JoinVoiceSection({ serverId, isOwnerOrAdmin, renamingRoomId, col
   }
 
   return (
-    <section className="sidebar-section" aria-label="Rooms">
-      <SectionHeader title="Rooms" />
+    <section className="room-dock" aria-label="Rooms">
       <div className="room-list">
         <AnimatedList
           items={rooms}
@@ -232,6 +246,7 @@ export function JoinVoiceSection({ serverId, isOwnerOrAdmin, renamingRoomId, col
               voiceParticipants={connectedChannelId === room.id ? voiceParticipants : null}
               screenSharerIds={screenSharerIds}
               onJoin={() => join(room)}
+              onToggleCollapse={() => onToggleRoomCollapse(room.id)}
               onRenameDone={onRenameDone}
               onMenu={(e) => onOverlay({ kind: "roomMenu", x: e.clientX, y: e.clientY, room })}
               onDropTarget={(on) => setDropTargetRoomId(on ? room.id : null)}

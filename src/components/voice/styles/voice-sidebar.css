@@ -1,11 +1,11 @@
 /* ── People in a room (sidebar) ──
-   Indented under the room's name: a 24px face (its ring follows their voice in your room), the
+   Indented under the room card's name: a 24px face (its ring follows their voice in your room), the
    name (brighter while they talk), then screen share, mute and deafen marks. */
 .voice-user {
   display: flex;
   align-items: center;
   height: 32px;
-  margin-left: var(--space-6);
+  margin-left: var(--space-4);
   padding-right: var(--space-1-5);
   color: var(--text-secondary);
   border-radius: var(--radius-md);
@@ -74,24 +74,26 @@
 
 .voice-panel {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-3);
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
   background: var(--bg-secondary);
   border-top: 1px solid var(--border);
 }
 
 .voice-panel-info {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: var(--space-0-5);
   min-width: 0;
-  padding: 0 var(--space-1);
 }
 
+/* The round trip lives in the tooltip; the panel stays one line wide. */
 .voice-panel-status {
   --quality: var(--text-muted);
 
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   align-self: flex-start;
@@ -126,14 +128,6 @@
   fill: var(--quality);
 }
 
-.voice-panel-latency {
-  font-weight: var(--weight-regular);
-  color: var(--text-muted);
-}
-.voice-panel-latency::before {
-  content: "\00B7";
-  margin-right: var(--space-1-5);
-}
 
 .voice-panel-room {
   align-self: flex-start;
@@ -160,11 +154,17 @@
 
 .voice-panel-controls {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-0-5);
 }
-.voice-panel-leave {
-  margin-left: auto;
+/* Leaving is the one destructive control: red, but an icon, not a slab. */
+.voice-panel-leave.ui-icon-btn {
+  color: var(--danger);
+}
+.voice-panel-leave.ui-icon-btn:hover {
+  color: var(--danger);
+  background: var(--danger-soft);
 }
 
 /* ── Legacy range inputs ──
