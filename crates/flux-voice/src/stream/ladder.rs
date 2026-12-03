@@ -194,6 +194,24 @@ impl Ladder {
         matches!(self.speed_floor, Some((floor, until)) if rung < floor && now < until)
     }
 
+    /// No encoder session opens at the current size (a hardware limit: most H.264 encoders,
+    /// NVENC's included, stop at 4096 pixels wide, short of a 5120x1440 display). Drops this
+    /// rung and every larger one for the rest of the stream and moves to the next one down.
+    /// False on the smallest rung.
+    pub fn give_up_size(&mut self) -> bool {
+        if self.rung + 1 >= self.rungs.len() {
+            return false;
+        }
+        self.rungs.drain(..=self.rung);
+        self.rung = 0;
+        self.below_since = None;
+        self.above_since = None;
+        self.slow_since = None;
+        // It named a rung by index, and every rung it could hold back is gone.
+        self.speed_floor = None;
+        true
+    }
+
     /// The network's estimate changed (or was repeated).
     pub fn on_target(&mut self, bps: u64, now: Instant) -> Change {
         self.target_bps = bps;
@@ -371,6 +389,34 @@ mod tests {
         assert_eq!(r[0], (3456, 2234));
         assert_eq!(r[1], (2228, 1440));
         assert_eq!(rungs(1280, 720), vec![(1280, 720), (960, 540), (640, 360)]);
+    }
+
+    #[test]
+    fn a_size_no_encoder_opens_is_given_up_for_good() {
+        let base = Instant::now();
+        let mut l = Ladder::new(
+            ContentMode::Motion,
+            Codec::H264,
+            (5120, 1440),
+            144,
+            40_000_000,
+            0,
+        );
+        assert_eq!(l.size(), (5120, 1440));
+        assert!(l.give_up_size());
+        assert_eq!(l.size(), (3840, 1080));
+        // A plentiful estimate never climbs back to the size that would not open.
+        for ms in (0..20_000).step_by(500) {
+            assert!(!matches!(
+                l.on_target(200_000_000, t(base, ms)),
+                Change::Resize { .. }
+            ));
+        }
+        assert_eq!(l.size(), (3840, 1080));
+        // Down to the smallest rung, then nothing left to give up.
+        while l.give_up_size() {}
+        assert_eq!(l.size(), (1280, 360));
+        assert!(!l.give_up_size());
     }
 
     #[test]
