@@ -24,6 +24,8 @@ use crate::ws::events::ClientEvent;
 use crate::ws::gateway::ClientId;
 use crate::AppState;
 
+pub use voice::remove_from_voice;
+
 /// An authenticated gateway connection.
 #[derive(Clone)]
 struct Connection {

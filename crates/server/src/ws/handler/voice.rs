@@ -19,20 +19,36 @@ pub(super) async fn voice_state(
         "join" => join(state, conn, channel_id).await?,
         "leave" => {
             if let Some(left) = state.gateway.voice_leave(conn.id).await {
-                if state
-                    .gateway
-                    .voice_channel_participants(&left.channel_id)
-                    .await
-                    .is_empty()
-                {
-                    pause_listening(state, &left.channel_id).await;
-                }
                 announce_leave(state, &conn.user, left).await;
             }
         }
         _ => {}
     }
     Ok(())
+}
+
+/// Takes `user_id` out of the call in `channel_id` now, as an admin's move
+/// does, with everything a leave brings.
+pub async fn remove_from_voice(state: &AppState, channel_id: &str, user_id: &str) {
+    let Some(client_id) = state.gateway.voice_connection(channel_id, user_id).await else {
+        return;
+    };
+    let username = state
+        .gateway
+        .voice_channel_participants(channel_id)
+        .await
+        .into_iter()
+        .find(|p| p.user_id == user_id)
+        .map(|p| p.username)
+        .unwrap_or_default();
+    let Some(left) = state.gateway.voice_leave(client_id).await else {
+        return;
+    };
+    let user = AuthUser {
+        id: user_id.to_string(),
+        username,
+    };
+    announce_leave(state, &user, left).await;
 }
 
 /// Puts the connection in a voice channel of a server its user belongs to,
@@ -61,10 +77,14 @@ async fn join(state: &AppState, conn: &Connection, channel_id: &str) -> sqlx::Re
     state.gateway.cancel_room_cleanup(channel_id).await;
 
     let (intro_sound_url, exit_sound_url) = sound_urls(state, &conn.user.id).await;
-    state
+    // Moving from another channel is a full leave of that one.
+    if let Some(left) = state
         .gateway
         .voice_join(conn.id, channel_id, exit_sound_url)
-        .await;
+        .await
+    {
+        announce_leave(state, &conn.user, left).await;
+    }
 
     let participants = state.gateway.voice_channel_participants(channel_id).await;
     let voice_state = ServerEvent::VoiceState {
@@ -115,8 +135,9 @@ async fn pause_listening(state: &AppState, channel_id: &str) {
     }
 }
 
-/// Tells everyone a user left a voice channel, and schedules the channel for
-/// deletion if it is a room that is now empty.
+/// Tells everyone a user left a voice channel. A room they ran passes on; an
+/// empty channel pauses its listening session and, if it is a room, is
+/// scheduled for deletion.
 pub(super) async fn announce_leave(state: &AppState, user: &AuthUser, left: LeftVoice) {
     let participants = state
         .gateway
@@ -128,6 +149,7 @@ pub(super) async fn announce_leave(state: &AppState, user: &AuthUser, left: Left
         }
     }
     if participants.is_empty() {
+        pause_listening(state, &left.channel_id).await;
         let is_room: sqlx::Result<Option<bool>> =
             sqlx::query_scalar("SELECT is_room = 1 FROM channels WHERE id = ?")
                 .bind(&left.channel_id)

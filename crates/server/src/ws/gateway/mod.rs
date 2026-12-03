@@ -35,6 +35,9 @@ pub struct ConnectedClient {
 }
 
 struct Participant {
+    /// The connection that is in the call. The user's other connections
+    /// (another window or device) are not.
+    client_id: ClientId,
     username: String,
     /// When they joined, as a gateway-wide sequence number: rooms list people
     /// in join order and pass to whoever has been in longest.
@@ -136,22 +139,18 @@ impl GatewayState {
     /// Removes a client with its subscriptions and voice channel membership.
     pub async fn unregister(&self, client_id: ClientId) -> Option<ConnectedClient> {
         let client = self.clients.write().await.remove(&client_id)?;
-
-        let mut channel_subs = self.channel_subs.write().await;
-        for channel_id in &client.subscribed_channels {
-            unsubscribe(&mut channel_subs, channel_id, client_id);
-        }
-        let mut dm_subs = self.dm_subs.write().await;
-        for dm_id in &client.subscribed_dms {
-            unsubscribe(&mut dm_subs, dm_id, client_id);
-        }
-        if let Some(channel_id) = &client.voice_channel_id {
-            let mut voice = self.voice_participants.write().await;
-            if let Some(participants) = voice.get_mut(channel_id) {
-                participants.remove(&client.user_id);
-                if participants.is_empty() {
-                    voice.remove(channel_id);
-                }
+        {
+            let mut channel_subs = self.channel_subs.write().await;
+            for channel_id in &client.subscribed_channels {
+                unsubscribe(&mut channel_subs, channel_id, client_id);
+            }
+            let mut dm_subs = self.dm_subs.write().await;
+            for dm_id in &client.subscribed_dms {
+                unsubscribe(&mut dm_subs, dm_id, client_id);
+            }
+            if let Some(channel_id) = &client.voice_channel_id {
+                let mut voice = self.voice_participants.write().await;
+                voice::take_participant(&mut voice, channel_id, &client.user_id, client_id);
             }
         }
         Some(client)
