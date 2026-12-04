@@ -8,11 +8,18 @@ import { gateway } from "@/lib/ws.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
+import { requestCallTab } from "@/stores/voice/call-tab.js";
 import { IconButton } from "@/components/ui/index.js";
 import { AnimatedList, type ItemState } from "@/components/AnimatedList.js";
 import type { SidebarOverlay } from "./ChannelSidebarMenus.js";
 import { AnimatedUserRows, CollapsedAvatars, createRoom, RoomRenameInput, ROW_MOTION_MS, toggleRoomLock, useOpenRoomBlock } from "./JoinVoiceHelpers.js";
 import { MEMBER_DRAG_TYPE } from "./voicePresence.js";
+
+/**
+ * The event happened on the card itself. A person's profile card opens in a portal, and React
+ * passes its clicks up to the room card all the same; those must not open or join the room.
+ */
+const onCard = (e: React.MouseEvent<HTMLElement>) => e.currentTarget.contains(e.target as Node);
 
 interface RoomItemProps {
   room: Channel;
@@ -33,6 +40,8 @@ interface RoomItemProps {
   voiceParticipants: VoiceUser[] | null;
   screenSharerIds: Set<string>;
   onJoin: () => void;
+  /** Double click: the room, on its Voice tab. */
+  onOpenVoice: () => void;
   onToggleCollapse: () => void;
   onRenameDone: () => void;
   onMenu: (e: React.MouseEvent) => void;
@@ -42,8 +51,9 @@ interface RoomItemProps {
 }
 
 /**
- * A room as a card: its header (collapse, name, count; click to join, or knock when locked) and
- * the people in it, or just their faces while collapsed.
+ * A room as a card: its header (collapse, name, count) and the people in it, or just their faces
+ * while collapsed. A click anywhere on the card opens the room (joining it, or knocking when it's
+ * locked, if you aren't in it); a double click opens it on its Voice tab.
  */
 function RoomItem(props: RoomItemProps) {
   const { room, participants, state, connected, viewing, collapsed, canManage, mustKnock, renaming } = props;
@@ -59,8 +69,13 @@ function RoomItem(props: RoomItemProps) {
           data-connected={connected || undefined}
           data-locked={room.isLocked || undefined}
           data-drop-target={props.dropTarget || undefined}
-          onClick={() => { if (!exiting && !renaming) props.onJoin(); }}
+          onClick={(e) => {
+            // The second click of a double click is skipped: the first already joined (or knocked).
+            if (!exiting && !renaming && e.detail < 2 && onCard(e)) props.onJoin();
+          }}
+          onDoubleClick={(e) => { if (!exiting && !renaming && onCard(e)) props.onOpenVoice(); }}
           onContextMenu={(e) => {
+            if (!onCard(e)) return;
             e.preventDefault();
             e.stopPropagation();
             if (!exiting) props.onMenu(e);
@@ -213,6 +228,12 @@ export function JoinVoiceSection({ serverId, isOwnerOrAdmin, renamingRoomId, col
     useVoiceStore.getState().joinVoiceChannel(room.id);
   }
 
+  function openVoice(room: Channel) {
+    if (mustKnock(room) && room.id !== connectedChannelId) return;
+    requestCallTab("voice");
+    join(room);
+  }
+
   function inviteDroppedMember(e: React.DragEvent, room: Channel) {
     setDropTargetRoomId(null);
     try {
@@ -247,6 +268,7 @@ export function JoinVoiceSection({ serverId, isOwnerOrAdmin, renamingRoomId, col
               voiceParticipants={connectedChannelId === room.id ? voiceParticipants : null}
               screenSharerIds={screenSharerIds}
               onJoin={() => join(room)}
+              onOpenVoice={() => openVoice(room)}
               onToggleCollapse={() => onToggleRoomCollapse(room.id)}
               onRenameDone={onRenameDone}
               onMenu={(e) => onOverlay({ kind: "roomMenu", x: e.clientX, y: e.clientY, room })}

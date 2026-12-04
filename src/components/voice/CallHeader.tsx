@@ -1,9 +1,10 @@
 import { Volume2 } from "lucide-react";
 import { Badge, SegmentedControl } from "@/components/ui/index.js";
 import { CallSecurity } from "./CallSecurity.js";
+import type { CallTab } from "@/stores/voice/call-tab.js";
 import { ConnectionReadout } from "./ConnectionReadout.js";
 
-export type CallTab = "voice" | "streams" | "music" | "sounds";
+export type { CallTab };
 
 interface CallHeaderProps {
   channelName: string;

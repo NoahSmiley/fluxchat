@@ -4,6 +4,7 @@ import { AlertTriangle } from "lucide-react";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useSpotifyStore } from "@/stores/spotify/index.js";
+import { useCallTabRequest } from "@/stores/voice/call-tab.js";
 import { SoundboardPanel } from "@/components/music/SoundboardPanel.js";
 import { MusicPanel } from "@/components/music/MusicPanel.js";
 import { CallHeader, type CallTab } from "./CallHeader.js";
@@ -46,6 +47,7 @@ export function VoiceChannelView() {
     floatingDismissed: s.floatingDismissed,
   })));
   const loadSession = useSpotifyStore((s) => s.loadSession);
+  const requestedTab = useCallTabRequest((s) => s.tab);
   const users = useChannelUsers();
   const [activeTab, setActiveTab] = useState<CallTab>("voice");
 
@@ -72,6 +74,13 @@ export function VoiceChannelView() {
     }
     previousSharerCount.current = screenSharers.length;
   }, [screenSharers.length]);
+
+  // A tab asked for from outside (double-clicking the room's card); after the jump above, so it wins.
+  useEffect(() => {
+    if (!requestedTab) return;
+    setActiveTab(requestedTab);
+    useCallTabRequest.setState({ tab: null });
+  }, [requestedTab]);
 
   // Escape leaves theatre mode.
   useEffect(() => {

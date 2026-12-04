@@ -53,8 +53,9 @@ export const VoiceUserRow = memo(function VoiceUserRow({
       type="button"
       className="voice-user-main"
       aria-label={`${username}${isMuted ? ", muted" : ""}${isDeafened ? ", deafened" : ""}`}
-      // The room around this row joins on click; a person's row opens their card instead.
-      onClick={(e) => e.stopPropagation()}
+      // A person's row opens their card. In the room you're in, the click also reaches the room's
+      // card, which opens the room; in another room it stays here, so it never joins a call.
+      onClick={(e) => { if (!live) e.stopPropagation(); }}
       onContextMenu={onContextMenu ? (e) => {
         setCardOpen(false);
         onContextMenu(e);

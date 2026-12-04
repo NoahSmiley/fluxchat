@@ -12,6 +12,7 @@ vi.mock("@/lib/ws.js", () => ({ gateway: { on: vi.fn(), onConnect: vi.fn(), send
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useSpotifyStore } from "@/stores/spotify/index.js";
+import { requestCallTab, useCallTabRequest } from "@/stores/voice/call-tab.js";
 import { VoiceChannelView } from "../VoiceChannelView.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -142,5 +143,19 @@ describe("VoiceChannelView", () => {
     await act(async () => button("Watch Bob's screen").click());
     expect(useVoiceStore.getState().pinnedScreenShare).toBe("bob");
     expect(container.querySelector(".stream-tile.pinned")).not.toBeNull();
+  });
+
+  it("goes to the tab the room's card asks for, over the jump to a new stream", async () => {
+    connect();
+    useVoiceStore.setState({ screenSharers: [{ participantId: "bob", identity: "bob", username: "Bob" }] });
+    requestCallTab("voice");
+    await act(async () => root.render(<VoiceChannelView />));
+    expect(container.querySelector(".voice-channel-view")?.getAttribute("data-tab")).toBe("voice");
+    expect(useCallTabRequest.getState().tab).toBeNull();
+
+    await act(async () => button("Streams, 1 live").click());
+    expect(container.querySelector(".voice-channel-view")?.getAttribute("data-tab")).toBe("streams");
+    await act(async () => requestCallTab("voice"));
+    expect(container.querySelector(".voice-channel-view")?.getAttribute("data-tab")).toBe("voice");
   });
 });
