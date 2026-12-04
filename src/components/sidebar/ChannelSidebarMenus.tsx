@@ -7,7 +7,8 @@ import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useNotifStore, type ChannelNotifSetting, type CategoryNotifSetting } from "@/stores/notifications.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
-import { ContextMenu, type ContextMenuEntry } from "@/components/ui/index.js";
+import { ContextMenu, MenuList, Popover, type ContextMenuEntry } from "@/components/ui/index.js";
+import { PersonVolume } from "@/components/voice/PersonVolume.js";
 import { ChannelSettingsModal, DeleteChannelDialog, deleteChannel } from "@/components/modals/ChannelSettingsModal.js";
 import { CreateChannelModal } from "@/components/modals/CreateChannelModal.js";
 import { toggleRoomLock } from "./JoinVoiceHelpers.js";
@@ -238,19 +239,57 @@ export function ChannelSidebarMenus({
     }
     case "userMenu": {
       const otherRooms = rooms.filter((r) => r.id !== overlay.roomId && (channelParticipants[r.id]?.length ?? 0) > 0);
-      const items: ContextMenuEntry[] = otherRooms.length > 0
-        ? [
-            { type: "label", label: `Move ${overlay.username} to` },
-            ...otherRooms.map((r) => ({
-              label: r.name,
-              onClick: () => {
-                api.moveUserToRoom(serverId, overlay.roomId, overlay.userId, r.id).catch((err) => dbg("ui", "[move-user] failed:", err));
-                close();
-              },
-            })),
-          ]
-        : [{ label: "No other active rooms", disabled: true }];
-      return <ContextMenu x={overlay.x} y={overlay.y} onClose={close} items={items} />;
+      const moves: ContextMenuEntry[] = !isOwnerOrAdmin
+        ? []
+        : otherRooms.length > 0
+          ? [
+              { type: "label", label: `Move ${overlay.username} to` },
+              ...otherRooms.map((r) => ({
+                label: r.name,
+                onClick: () => {
+                  api.moveUserToRoom(serverId, overlay.roomId, overlay.userId, r.id).catch((err) => dbg("ui", "[move-user] failed:", err));
+                  close();
+                },
+              })),
+            ]
+          : [{ label: "No other active rooms", disabled: true }];
+      return <PersonMenu overlay={overlay} adjustable={overlay.userId !== selfId} moves={moves} onClose={close} />;
     }
   }
+}
+
+/**
+ * Right-clicking someone in a room: how loud you hear them (in the room you're in) and, for
+ * owners and admins, where to move them. Opens at the pointer.
+ */
+function PersonMenu({ overlay, adjustable, moves, onClose }: {
+  overlay: Extract<SidebarOverlay, { kind: "userMenu" }>;
+  /** Someone other than you. */
+  adjustable: boolean;
+  moves: ContextMenuEntry[];
+  onClose: () => void;
+}) {
+  const { connectedChannelId, volume, setParticipantVolume } = useVoiceStore(useShallow((s) => ({
+    connectedChannelId: s.connectedChannelId,
+    volume: s.participantVolumes[overlay.userId] ?? 1,
+    setParticipantVolume: s.setParticipantVolume,
+  })));
+  const showVolume = adjustable && overlay.roomId === connectedChannelId;
+  return (
+    <Popover
+      open
+      onOpenChange={(open) => { if (!open) onClose(); }}
+      anchor={{ left: overlay.x, top: overlay.y, right: overlay.x, bottom: overlay.y }}
+      side="right"
+      align="start"
+      offset={2}
+      autoFocus="first"
+      aria-label={overlay.username}
+      className="person-menu"
+    >
+      {showVolume && <PersonVolume username={overlay.username} volume={volume} onChange={(v) => setParticipantVolume(overlay.userId, v)} />}
+      {showVolume && moves.length > 0 && <div className="person-menu-separator" role="separator" />}
+      {moves.length > 0 && <MenuList entries={moves} onClose={onClose} autoFocus="none" aria-label={`Move ${overlay.username}`} />}
+    </Popover>
+  );
 }

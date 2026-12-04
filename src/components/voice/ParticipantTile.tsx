@@ -1,5 +1,6 @@
 import { HeadphoneOff, MicOff, Volume2, VolumeX } from "lucide-react";
-import { Avatar, Badge, IconButton, Popover, Slider } from "@/components/ui/index.js";
+import { Avatar, Badge, IconButton, Popover } from "@/components/ui/index.js";
+import { PersonVolume } from "./PersonVolume.js";
 import { speakingLevelOf } from "./speakingLevel.js";
 
 interface ParticipantTileProps {
@@ -70,19 +71,7 @@ export function ParticipantTile({
               />
             }
           >
-            <div className="call-volume-popover">
-              <span className="call-volume-label">Volume for {username}</span>
-              <Slider
-                aria-label={`Volume for ${username}`}
-                min={0}
-                max={200}
-                step={5}
-                value={Math.round(volume * 100)}
-                onChange={(v) => onVolumeChange(v / 100)}
-                showValue
-                formatValue={(v) => `${v}%`}
-              />
-            </div>
+            <PersonVolume username={username} volume={volume} onChange={onVolumeChange} />
           </Popover>
         </div>
       )}

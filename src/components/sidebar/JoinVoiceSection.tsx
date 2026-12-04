@@ -209,9 +209,17 @@ export function JoinVoiceSection({ serverId, isOwnerOrAdmin, renamingRoomId, col
     .filter((r) => r.participants.length > 0 || r.channel.id === connectedChannelId), [channels, channelParticipants, connectedChannelId]);
   const screenSharerIds = useMemo(() => new Set(screenSharers.map((s) => s.participantId)), [screenSharers]);
 
+  // Right-clicking someone: their volume in the room you're in, and moving them for owners and
+  // admins. With neither to offer (yourself, or another room) it's the room's own menu.
   const onUserContextMenu = useCallback((e: React.MouseEvent, userId: string, username: string, roomId: string) => {
+    const volume = roomId === connectedChannelId && userId !== selfId;
+    if (!volume && !isOwnerOrAdmin) {
+      const room = channels.find((c) => c.id === roomId);
+      if (room) onOverlay({ kind: "roomMenu", x: e.clientX, y: e.clientY, room });
+      return;
+    }
     onOverlay({ kind: "userMenu", x: e.clientX, y: e.clientY, userId, username, roomId });
-  }, [onOverlay]);
+  }, [onOverlay, connectedChannelId, selfId, isOwnerOrAdmin, channels]);
 
   const mustKnock = (room: Channel) => !!room.isLocked && room.creatorId !== selfId && !isOwnerOrAdmin;
 
@@ -274,7 +282,7 @@ export function JoinVoiceSection({ serverId, isOwnerOrAdmin, renamingRoomId, col
               onMenu={(e) => onOverlay({ kind: "roomMenu", x: e.clientX, y: e.clientY, room })}
               onDropTarget={(on) => setDropTargetRoomId(on ? room.id : null)}
               onDropMember={(e) => inviteDroppedMember(e, room)}
-              onUserContextMenu={isOwnerOrAdmin ? onUserContextMenu : undefined}
+              onUserContextMenu={onUserContextMenu}
             />
           )}
         />

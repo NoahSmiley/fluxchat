@@ -223,3 +223,19 @@
   border-radius: var(--radius-sm);
   outline: none;
 }
+
+/* Right-clicking someone in a room: their volume, then (owners and admins) where to move them. */
+.person-menu .ui-menu {
+  position: static;
+  min-width: 0;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  animation: none;
+}
+
+.person-menu-separator {
+  height: 1px;
+  margin: var(--space-2) 0;
+  background: var(--border);
+}
