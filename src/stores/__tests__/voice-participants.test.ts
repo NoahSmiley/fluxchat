@@ -64,6 +64,24 @@ describe("voice_state from the gateway", () => {
     voiceState("ch1", ["bob"]);
     expect(useVoiceStore.getState().channelParticipants.ch1.map((p) => p.userId)).toEqual(["bob", "me"]);
   });
+
+  it("renames someone everywhere they are listed, tiles included", () => {
+    const room = connectedRoom();
+    room.addRemote("dave");
+    voiceState("ch1", ["me", "dave"]);
+    voiceState("ch2", ["erin"]);
+    syncParticipants(useVoiceStore);
+
+    handleGatewayEvent({ type: "profile_update", userId: "dave", username: "evosity" });
+
+    const state = useVoiceStore.getState();
+    expect(state.channelParticipants.ch1.find((p) => p.userId === "dave")?.username).toBe("evosity");
+    expect(state.channelParticipants.ch2).toEqual([{ userId: "erin", username: "erin" }]);
+    // The LiveKit name is still the old one; the tile shows the new one, and keeps it.
+    expect(state.participants.find((p) => p.userId === "dave")?.username).toBe("evosity");
+    syncParticipants(useVoiceStore);
+    expect(useVoiceStore.getState().participants.find((p) => p.userId === "dave")?.username).toBe("evosity");
+  });
 });
 
 describe("participants", () => {

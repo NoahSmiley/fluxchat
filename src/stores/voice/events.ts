@@ -3,6 +3,7 @@ import { gateway } from "@/lib/ws.js";
 import { broadcastState, onCommand, isPopout } from "@/lib/broadcast.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { updateLobbyMusic } from "./lobby.js";
+import { noteRename, syncParticipants, syncScreenSharers } from "./participants.js";
 import { activeSession, initNativeVoice, reannounceVoiceState } from "./session.js";
 import type { VoiceState, VoiceStore } from "./types.js";
 
@@ -30,6 +31,19 @@ function handleVoiceState(store: VoiceStore, { channelId, participants }: VoiceS
   if (connectedHere) updateLobbyMusic(store);
 }
 
+/** Someone renamed themselves: every list that shows them takes the new name. */
+function handleRename(store: VoiceStore, userId: string, username: string) {
+  noteRename(userId, username);
+  store.setState((s) => ({
+    channelParticipants: Object.fromEntries(Object.entries(s.channelParticipants).map(([channelId, occupants]) => [
+      channelId,
+      occupants.some((p) => p.userId === userId) ? occupants.map((p) => (p.userId === userId ? { ...p, username } : p)) : occupants,
+    ])),
+  }));
+  syncParticipants(store);
+  syncScreenSharers(store);
+}
+
 function broadcastVoiceState({ connectedChannelId, screenSharers, pinnedScreenShare }: VoiceState) {
   const sharer = screenSharers.find((s) => s.participantId === pinnedScreenShare);
   broadcastState({
@@ -53,6 +67,7 @@ function isE2EEEvent(event: WSServerEvent): event is E2EEServerEvent {
 export function initVoiceEvents(store: VoiceStore) {
   gateway.on((event) => {
     if (event.type === "voice_state") handleVoiceState(store, event);
+    else if (event.type === "profile_update" && event.username) handleRename(store, event.userId, event.username);
     else if (isE2EEEvent(event)) activeSession()?.encryption?.handle(event);
   });
   gateway.onConnect(reannounceVoiceState);

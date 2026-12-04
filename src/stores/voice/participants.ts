@@ -2,9 +2,19 @@ import { Track, type Participant } from "livekit-client";
 import { isStreamIdentity, memberOf } from "./stream-identity.js";
 import type { ScreenShareInfo, VoiceStore, VoiceUser } from "./types.js";
 
-/** LiveKit name, falling back to a short identity. */
+/**
+ * New names of people who renamed themselves this session. A LiveKit name is fixed when its
+ * token is issued, so someone who renames mid-call keeps the old one there until they rejoin.
+ */
+const renamed = new Map<string, string>();
+
+export function noteRename(userId: string, username: string) {
+  renamed.set(userId, username);
+}
+
+/** The member's current name (a rename, else their LiveKit name), falling back to a short identity. */
 export const displayName = (participant: Pick<Participant, "name" | "identity">) =>
-  participant.name ?? participant.identity.slice(0, 8);
+  renamed.get(memberOf(participant.identity)) ?? participant.name ?? participant.identity.slice(0, 8);
 
 function isDeafened(metadata: string | undefined): boolean {
   if (!metadata) return false;
