@@ -8,6 +8,9 @@ WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY crates/shared/Cargo.toml crates/shared/
 COPY crates/server/Cargo.toml crates/server/
+# The workspace patches webrtc-sys with its vendored copy (Cargo.toml, [patch.crates-io]), so cargo
+# needs that copy to load the workspace, though the server does not link it.
+COPY third_party/webrtc-sys/ third_party/webrtc-sys/
 RUN mkdir -p src-tauri/src crates/shared/src crates/server/src \
     && printf '[package]\nname = "flux-tauri"\nversion = "0.1.0"\nedition = "2021"\n' > src-tauri/Cargo.toml \
     && echo 'fn main() {}' > src-tauri/src/main.rs \
