@@ -291,3 +291,25 @@ Flux's own voice kept out of a share's audio in a real call. The platform-free p
 clean-up, stats, scaling geometry, clock rebasing, NVENC presets) are unit-tested on any host
 (`cargo test -p flux-stream --test windows_pure`); see the header of
 `crates/flux-stream/examples/win_capture_encode.rs` to run the rest.
+
+In a call, the Windows desktop app (dev build) streaming to a Mac viewer through LiveKit 1.9.11
+on the LAN, end-to-end encrypted: the display at Source, 5120x1440 at 144, HEVC on P2, with a
+full-screen animation running. It held 144 fps at full size for 60 s with 6.25 ms mean encode
+(6.8 ms at most), nothing dropped or lost, a 1 to 2 ms round trip, and no size changes. The
+viewer decoded in hardware in about 2.7 ms with a 9 ms jitter buffer. A still desktop holds full
+size too. There the GPU idles in its lowest power state and the same encoder takes 17 to 19 ms
+a frame at 6 to 9 fps, which the ladder now ignores (encode times only count while frames come
+at half the target rate or more). When LiveKit restarted mid-stream, the app republished on its
+own and was back at 144 within about 15 s.
+
+HEVC from Windows needs two things in webrtc-sys that the Mac gets from VideoToolbox:
+
+- The H265 format offered for the pre-encoded sender carries `profile-id=1;tier-flag=0;
+  level-id=186;tx-mode=SRST` (Main, main tier, level 6.2, which covers 5120x1440 at 144). LiveKit
+  (Pion) matches H265 on profile and tier, and answers a bare `H265` without it.
+- H265 in the recvonly sections. Pion settles a PeerConnection's video codecs from its first video
+  m-section, and on the stream connection that is a recvonly one built from the decoder factory.
+  Windows has no H265 decoder, so H265 never entered the set and the publish was answered with
+  VP8 (nothing sent: every encoded frame dropped inside WebRTC). The decoder factory therefore
+  lists a receive-only H265 with the same fmtp wherever no real decoder does. Nothing decodes it:
+  the desktop app never subscribes to video (viewing happens in its webview).
