@@ -146,13 +146,19 @@ describe("Go Live choices", () => {
     expect(streamSize(display(5120, 2880, 60), "source")).toEqual({ width: 3840, height: 2160 });
   });
 
-  it("leaves out a resolution the target is already smaller than", () => {
+  it("offers the smallest box a target fits inside, and leaves out the larger ones", () => {
+    // A 1080p display streams at 1080p, its full size; 1440p would give the same.
     const options = resolutionOptions(office, caps);
     expect(options.map((o) => [o.value, o.unavailable === null])).toEqual([
-      ["source", true], ["1440p", false], ["1080p", false], ["720p", true],
+      ["source", true], ["1440p", false], ["1080p", true], ["720p", true],
     ]);
-    // A 1600x1000 window already fits 1080p; 720p makes it smaller.
-    expect(resolutionOptions(window, caps).filter((o) => !o.unavailable).map((o) => o.value)).toEqual(["source", "720p"]);
+    expect(options.find((o) => o.value === "1080p")?.size).toEqual({ width: 1920, height: 1080 });
+    // A 1600x1000 window fits 1080p, at its own size; 720p makes it smaller.
+    expect(resolutionOptions(window, caps).filter((o) => !o.unavailable).map((o) => o.value)).toEqual(["source", "1080p", "720p"]);
+    // A maximized window on a 1080p display (taskbar showing): 1080p is its full size.
+    const maximized: NativeStreamTarget = { ...window, id: "window:10", width: 1920, height: 1032 };
+    expect(streamSize(maximized, "1080p")).toEqual({ width: 1920, height: 1032 });
+    expect(resolutionOptions(maximized, caps).find((o) => o.value === "1080p")?.unavailable).toBeNull();
   });
 
   it("leaves out a size larger than the encoders take", () => {
@@ -186,9 +192,12 @@ describe("Go Live choices", () => {
     // A target that is gone: the first of its tab, keeping the rest.
     expect(resolveChoice({ ...DEFAULT_CHOICE, targetId: "display:gone", fps: 120, resolution: "1440p" }, targets, caps))
       .toMatchObject({ tab: "display", targetId: macBook.id, resolution: "1440p", fps: 120 });
-    // The office display can't do 1440p or 120 fps: the next size down that works, at 60.
+    // The office display can't do 1440p or 120 fps: the next size down that works, at 60, which
+    // is its full size.
     expect(resolveChoice({ ...DEFAULT_CHOICE, targetId: office.id, resolution: "1440p", fps: 120 }, targets, caps))
-      .toMatchObject({ targetId: office.id, resolution: "720p", fps: 60 });
+      .toMatchObject({ targetId: office.id, resolution: "1080p", fps: 60 });
+    // The default (1080p) stays 1080p there, not 720p.
+    expect(resolveChoice({ ...DEFAULT_CHOICE, targetId: office.id }, targets, caps)).toMatchObject({ resolution: "1080p" });
     // A window keeps its tab.
     expect(resolveChoice({ ...DEFAULT_CHOICE, targetId: window.id }, targets, caps)).toMatchObject({ tab: "window", targetId: window.id });
   });

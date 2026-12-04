@@ -83,16 +83,19 @@ export interface ResolutionOption {
 }
 
 /**
- * Every resolution with the size it gives this target. A box the target already fits inside
- * gives the target's own size, the same as Source, so it is left unavailable.
+ * Every resolution with the size it gives this target. The smallest box the target fits inside
+ * gives its full size (1080p on a 1080p screen); a larger box would give the same again, so it
+ * is left unavailable.
  */
 export function resolutionOptions(target: NativeStreamTarget | null, caps: readonly NativeStreamCaps[] | null): ResolutionOption[] {
-  return RESOLUTIONS.map((value) => {
+  return RESOLUTIONS.map((value, i) => {
     if (!target) return { value, size: BOXES[value === "source" ? "1080p" : value], unavailable: null };
     const size = streamSize(target, value);
-    const source = streamSize(target, "source");
+    const smaller = RESOLUTIONS[i + 1];
+    const fitsSmaller = smaller !== undefined && smaller !== "source"
+      && target.width <= BOXES[smaller].width && target.height <= BOXES[smaller].height;
     let unavailable: string | null = null;
-    if (value !== "source" && size.width >= source.width && size.height >= source.height) {
+    if (value !== "source" && fitsSmaller) {
       unavailable = "Already the full size";
     } else if (!encoderTakes(caps, size)) {
       unavailable = "Larger than this computer's encoder takes";
