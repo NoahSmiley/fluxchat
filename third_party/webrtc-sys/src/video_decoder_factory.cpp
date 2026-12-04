@@ -16,6 +16,8 @@
 
 #include "livekit/video_decoder_factory.h"
 
+#include <algorithm>
+
 #include <modules/video_coding/codecs/av1/av1_svc_config.h>
 #include "api/environment/environment.h"
 #include "api/video_codecs/av1_profile.h"
@@ -115,6 +117,26 @@ std::vector<webrtc::SdpVideoFormat> VideoDecoderFactory::GetSupportedFormats()
   formats.push_back(webrtc::SdpVideoFormat(
       webrtc::SdpVideoFormat::AV1Profile0(),
       webrtc::LibaomAv1EncoderSupportedScalabilityModes()));
+
+  // Receive-only H265 where no real decoder lists it (Windows, Linux without
+  // NVIDIA). LiveKit (Pion) settles a PeerConnection's video codecs from its
+  // first video m-section, which is a recvonly one built from this list: with
+  // no H265 here, a pre-encoded H265 publish on the same connection is answered
+  // without H265 and lands on VP8. Same fmtp as the pass-through encoder's
+  // H265 entry. Nothing decodes it: the desktop app never subscribes to video
+  // (viewing happens in its webview), so Create() hands out no decoder.
+  const bool h265_listed =
+      std::any_of(formats.begin(), formats.end(), [](const auto& f) {
+        return absl::EqualsIgnoreCase(f.name, "H265") ||
+               absl::EqualsIgnoreCase(f.name, "HEVC");
+      });
+  if (!h265_listed) {
+    formats.push_back(webrtc::SdpVideoFormat(
+        "H265", {{"profile-id", "1"},
+                 {"tier-flag", "0"},
+                 {"level-id", "186"},
+                 {"tx-mode", "SRST"}}));
+  }
   return formats;
 }
 
@@ -179,6 +201,14 @@ std::unique_ptr<webrtc::VideoDecoder> VideoDecoderFactory::Create(
   }
 #endif
 
+  // The receive-only H265 entry from GetSupportedFormats(): no decoder backs
+  // it. Should a stream ever be created for it, libwebrtc substitutes a null
+  // decoder that drops the frames.
+  if (absl::EqualsIgnoreCase(format.name, "H265") ||
+      absl::EqualsIgnoreCase(format.name, "HEVC")) {
+    RTC_LOG(LS_WARNING) << "No H265 decoder on this host";
+    return nullptr;
+  }
 
   RTC_LOG(LS_ERROR) << "No VideoDecoder found for " << format.name;
   return nullptr;
