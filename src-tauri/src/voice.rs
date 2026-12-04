@@ -215,19 +215,24 @@ pub struct StreamThumbnail {
 }
 
 /// Pictures of the targets `ids` (from `stream_list_targets`), each fitted inside `max_size`
-/// pixels square. macOS 14 and later (ScreenCaptureKit's screenshots); elsewhere, and for
-/// targets that can't be captured, none: the picker shows the target's icon and name instead.
+/// pixels square. macOS 14 and later (ScreenCaptureKit's screenshots) and Windows (GDI and
+/// WIC); elsewhere, and for targets that can't be captured, none: the picker shows the target's
+/// icon and name instead.
 /// Fails only when screen capture isn't allowed at all.
 #[tauri::command]
 pub async fn stream_thumbnails(
     ids: Vec<String>,
     max_size: u32,
 ) -> Result<Vec<StreamThumbnail>, String> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     {
         use base64::Engine;
         let shots = tauri::async_runtime::spawn_blocking(move || {
-            flux_stream::mac::thumbnails::thumbnails(&ids, max_size)
+            #[cfg(target_os = "macos")]
+            use flux_stream::mac::thumbnails::thumbnails;
+            #[cfg(windows)]
+            use flux_stream::windows::thumbnails::thumbnails;
+            thumbnails(&ids, max_size)
         })
         .await
         .map_err(|e| e.to_string())?
@@ -245,7 +250,7 @@ pub async fn stream_thumbnails(
             })
             .collect())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = (ids, max_size);
         Ok(Vec::new())

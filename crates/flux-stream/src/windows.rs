@@ -23,6 +23,7 @@ mod stats;
 mod targets;
 mod texture;
 mod thread;
+pub mod thumbnails;
 mod wgc;
 
 pub use capture::CaptureOptions;

@@ -13,8 +13,9 @@ log = "0.4"
 # [target.'cfg(windows)'.dependencies] for Windows.Graphics.Capture / Media Foundation / NVENC.
 
 # Windows backend (src/windows.rs): Windows.Graphics.Capture and DXGI Desktop Duplication,
-# the D3D11 video processor, WASAPI process loopback, Media Foundation hardware MFTs, and
-# NVENC (nvEncodeAPI64.dll, loaded at run time; no SDK needed to build).
+# GDI and WIC for the picker's thumbnails, the D3D11 video processor, WASAPI process loopback,
+# Media Foundation hardware MFTs, and NVENC (nvEncodeAPI64.dll, loaded at run time; no SDK
+# needed to build).
 [target.'cfg(windows)'.dependencies]
 windows-core = "0.62"
 windows = { version = "0.62", features = [
@@ -33,12 +34,14 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
     "Win32_Media_Audio",
     "Win32_Media_KernelStreaming",
     "Win32_Media_MediaFoundation",
     "Win32_Media_Multimedia",
     "Win32_Security",
     "Win32_Storage_FileSystem",
+    "Win32_Storage_Xps",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_LibraryLoader",

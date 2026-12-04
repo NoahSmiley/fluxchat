@@ -224,7 +224,8 @@ decoded but not shown, and freezes since the tile opened. Read them when a strea
 
 `src/stores/voice/native-stream.ts` drives the stream for a call; the Go Live picker
 (`src/components/voice/GoLiveDialog.tsx`) chooses the target (with pictures from
-`stream_thumbnails`: ScreenCaptureKit screenshots on macOS 14+, none on Windows yet), the preset
+`stream_thumbnails`: ScreenCaptureKit screenshots on macOS 14+, GDI captures encoded by WIC on
+Windows), the preset
 (resolution and frame rate, up to the display's refresh and what `stream_caps` measured), Motion
 or Detail, and audio, and remembers them.
 
