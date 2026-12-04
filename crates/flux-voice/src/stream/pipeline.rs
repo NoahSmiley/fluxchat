@@ -854,7 +854,8 @@ fn encode_loop(
             // once it has run for a while.
             if matches!(change, Change::None) && session_started.elapsed() > Duration::from_secs(2)
             {
-                change = ladder.on_encode_time(per_frame_us, now);
+                let frames = (encoded_n as f64 / secs).round() as u32;
+                change = ladder.on_encode_time(per_frame_us, frames, now);
             }
             // Frames the encoder dropped to stay within the target outrank a rate update.
             let dropped = st.frames_dropped.saturating_sub(session_dropped);

@@ -46,6 +46,8 @@ const SLOW_AFTER: Duration = Duration::from_secs(1);
 const SPEED_HOLD: Duration = Duration::from_secs(30);
 /// Share of the frame interval the encoder may use.
 const SPEED_BUDGET: f64 = 0.85;
+/// Encode times count only in a second with at least 1/this of the target frame rate.
+const SPEED_MIN_RATE_DIV: u32 = 2;
 /// Share of the encoder's measured throughput a starting rung may use.
 const START_BUDGET: f64 = 0.95;
 
@@ -359,9 +361,19 @@ impl Ladder {
     }
 
     /// The encoder's time per frame over the last second, as throughput (a frame's own time
-    /// over the frames it encodes at once, or what it got through when it fell behind).
-    pub fn on_encode_time(&mut self, mean_us: u32, now: Instant) -> Change {
+    /// over the frames it encodes at once, or what it got through when it fell behind), and how
+    /// many frames it encoded in that second.
+    ///
+    /// Only a second with frames coming near the target rate counts. A still screen sends a few
+    /// frames a second, and a GPU that idle drops its clocks: an NVIDIA RTX 5090 at 5120x1440
+    /// took 7 to 14 ms a frame at 7 fps (video clock 615 MHz) and 6.4 ms at full rate, so judging
+    /// it then stepped every still stream down a size within seconds.
+    pub fn on_encode_time(&mut self, mean_us: u32, frames: u32, now: Instant) -> Change {
         if mean_us == 0 {
+            return Change::None;
+        }
+        if frames.saturating_mul(SPEED_MIN_RATE_DIV) < self.fps {
+            self.slow_since = None;
             return Change::None;
         }
         let budget = SPEED_BUDGET * 1e6 / self.fps as f64;
@@ -675,6 +687,30 @@ mod tests {
     }
 
     #[test]
+    fn encode_times_from_a_still_screen_do_not_cost_a_rung() {
+        let base = Instant::now();
+        let mut l = Ladder::new(
+            ContentMode::Motion,
+            Codec::Hevc,
+            (5120, 1440),
+            144,
+            50_000_000,
+            0,
+        );
+        // 7 frames a second from an idle GPU, far over the 144 fps budget: not judged.
+        for s in 0..10 {
+            assert_eq!(l.on_encode_time(14_000, 7, t(base, s * 1000)), Change::None);
+        }
+        assert_eq!(l.size(), (5120, 1440));
+        // At full rate the same times are too slow.
+        assert_eq!(l.on_encode_time(14_000, 140, t(base, 10_000)), Change::None);
+        assert!(matches!(
+            l.on_encode_time(14_000, 140, t(base, 11_100)),
+            Change::Resize { .. }
+        ));
+    }
+
+    #[test]
     fn a_slow_encoder_gets_a_smaller_rung_and_keeps_it() {
         let base = Instant::now();
         let mut l = Ladder::new(
@@ -685,16 +721,16 @@ mod tests {
             40_000_000,
             0,
         );
-        assert_eq!(l.on_encode_time(9_000, t(base, 0)), Change::None);
+        assert_eq!(l.on_encode_time(9_000, 120, t(base, 0)), Change::None);
         assert!(matches!(
-            l.on_encode_time(9_000, t(base, 1100)),
+            l.on_encode_time(9_000, 120, t(base, 1100)),
             Change::Resize {
                 width: 2228,
                 height: 1440,
                 ..
             }
         ));
-        assert_eq!(l.on_encode_time(5_000, t(base, 2000)), Change::None);
+        assert_eq!(l.on_encode_time(5_000, 120, t(base, 2000)), Change::None);
         // Bandwidth to spare does not take it back up while the hold lasts.
         for s in 3..20 {
             assert!(matches!(
