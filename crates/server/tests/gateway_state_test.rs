@@ -122,6 +122,27 @@ async fn update_drink_count() {
 }
 
 #[tokio::test]
+async fn rename_reaches_the_call_and_later_joins() {
+    let gw = GatewayState::new();
+    let (tx1, _rx1) = make_tx();
+    let (tx2, _rx2) = make_tx();
+    let in_call = gw.next_client_id();
+    let other_window = gw.next_client_id();
+    gw.register(in_call, "u1".into(), "NoahSmiley".into(), tx1, "online".into())
+        .await;
+    gw.register(other_window, "u1".into(), "NoahSmiley".into(), tx2, "online".into())
+        .await;
+    gw.voice_join(in_call, "vc1", None).await;
+
+    gw.rename_user("u1", "Noah").await;
+    assert_eq!(gw.voice_channel_participants("vc1").await[0].username, "Noah");
+
+    // The user's other connection joining later carries the new name too.
+    gw.voice_join(other_window, "vc2", None).await;
+    assert_eq!(gw.voice_channel_participants("vc2").await[0].username, "Noah");
+}
+
+#[tokio::test]
 async fn set_activity() {
     let gw = GatewayState::new();
     let (tx, _rx) = make_tx();

@@ -260,6 +260,9 @@ pub async fn update_me(
         )
     })?;
 
+    if let Some(username) = changes.username {
+        state.gateway.rename_user(&user.id, username).await;
+    }
     state
         .gateway
         .broadcast_all(

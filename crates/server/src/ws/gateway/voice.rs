@@ -174,6 +174,22 @@ impl GatewayState {
         self.e2ee.channel_cleared(channel_id);
     }
 
+    /// A user renamed themselves: their connections and their place in a call take the new name,
+    /// so voice lists sent from now on carry it (each connection keeps the name it signed in
+    /// with otherwise, until it reconnects).
+    pub async fn rename_user(&self, user_id: &str, username: &str) {
+        {
+            let mut clients = self.clients.write().await;
+            for client in clients.values_mut().filter(|c| c.user_id == user_id) {
+                client.username = username.to_string();
+            }
+        }
+        let mut voice = self.voice_participants.write().await;
+        for participant in voice.values_mut().filter_map(|p| p.get_mut(user_id)) {
+            participant.username = username.to_string();
+        }
+    }
+
     pub async fn update_drink_count(&self, user_id: &str, channel_id: &str, drink_count: i32) {
         let mut voice = self.voice_participants.write().await;
         if let Some(participant) = voice.get_mut(channel_id).and_then(|p| p.get_mut(user_id)) {
