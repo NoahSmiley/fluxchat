@@ -1,7 +1,7 @@
 /**
  * Which codec the native stream sends (docs/STREAMING.md, "Codec choice"): the best one this
- * computer encodes in hardware that every current viewer decodes in hardware. AV1, then HEVC,
- * then H.264, which every client decodes and which is therefore the floor.
+ * computer encodes in hardware that every current viewer decodes in hardware: HEVC, then H.264,
+ * which every client decodes and which is therefore the floor. Not AV1 (see `STREAMABLE`).
  *
  * Every client in a screen room says what it decodes in a participant attribute
  * (`flux.decode`: "av1,hevc,h264", see `decode-caps.ts`). A viewer that hasn't said (an older
@@ -13,6 +13,16 @@ import { isStreamIdentity } from "./stream-identity.js";
 
 /** Best first. */
 export const CODEC_PREFERENCE: readonly NativeStreamCodec[] = ["av1", "hevc", "h264"];
+
+/**
+ * What a stream can be sent in, best first. Not AV1: streams are end-to-end encrypted, and
+ * LiveKit finds keyframes by reading the payload. H.264 and HEVC keep their NAL headers in the
+ * clear, but an AV1 frame is encrypted whole, so the server never sees a keyframe, never starts
+ * forwarding, and keeps asking the streamer for one (measured: Windows NVENC AV1 to a Mac viewer,
+ * no frames forwarded, about 1.5 keyframe requests a second, the encoder stepping down under them).
+ * Viewers still report AV1 decoding, so this is the one place to change if that is ever solved.
+ */
+const STREAMABLE: readonly NativeStreamCodec[] = CODEC_PREFERENCE.filter((c) => c !== "av1");
 
 /** The participant attribute a screen room member lists its hardware decoders in. */
 export const DECODE_ATTRIBUTE = "flux.decode";
@@ -32,14 +42,14 @@ export function parseDecodeAttribute(value: string | undefined): NativeStreamCod
 }
 
 /**
- * The best codec in `encodable` that every viewer decodes (`null`: hasn't said, so H.264).
- * With nobody watching, the best this computer encodes.
+ * The best streamable codec in `encodable` that every viewer decodes (`null`: hasn't said, so
+ * H.264). With nobody watching, the best this computer encodes.
  */
 export function chooseStreamCodec(
   encodable: readonly NativeStreamCodec[],
   viewers: readonly (readonly NativeStreamCodec[] | null)[],
 ): NativeStreamCodec {
-  for (const codec of CODEC_PREFERENCE) {
+  for (const codec of STREAMABLE) {
     if (!encodable.includes(codec)) continue;
     if (viewers.every((decodes) => (decodes ?? BASELINE).includes(codec))) return codec;
   }

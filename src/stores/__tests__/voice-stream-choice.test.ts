@@ -37,12 +37,17 @@ describe("codec choice", () => {
 
   it("sends the best codec this computer encodes when every viewer decodes it", () => {
     expect(chooseStreamCodec(["hevc", "h264"], [["hevc", "h264"], ["av1", "hevc", "h264"]])).toBe("hevc");
-    expect(chooseStreamCodec([...all], [["av1", "hevc", "h264"]])).toBe("av1");
+    expect(chooseStreamCodec([...all], [["av1", "hevc", "h264"]])).toBe("hevc");
+  });
+
+  it("never sends AV1: the server can't find keyframes in an encrypted AV1 stream", () => {
+    expect(chooseStreamCodec(["av1", "h264"], [["av1", "h264"]])).toBe("h264");
+    expect(chooseStreamCodec(["av1"], [])).toBe("h264");
   });
 
   it("drops to what the least capable viewer decodes", () => {
     expect(chooseStreamCodec(["hevc", "h264"], [["hevc", "h264"], ["h264"]])).toBe("h264");
-    expect(chooseStreamCodec([...all], [["av1", "h264"], ["av1", "hevc", "h264"]])).toBe("av1");
+    expect(chooseStreamCodec([...all], [["av1", "h264"], ["av1", "hevc", "h264"]])).toBe("h264");
     expect(chooseStreamCodec([...all], [["av1", "h264"], ["hevc", "h264"]])).toBe("h264");
   });
 

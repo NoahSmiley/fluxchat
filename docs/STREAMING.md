@@ -105,9 +105,17 @@ ladder) is unchanged.
 ## Codec choice
 
 Every client reports what it can decode in hardware (AV1, HEVC, H.264). The streamer uses the
-best codec that it can encode in hardware and every current viewer can decode: AV1, then HEVC,
-then H.264. If a viewer joins who can't decode the current codec, the stream switches (a new
-keyframe in the new codec), never leaving a viewer with a black tile.
+best codec that it can encode in hardware and every current viewer can decode: HEVC, then H.264.
+If a viewer joins who can't decode the current codec, the stream switches (a new keyframe in the
+new codec), never leaving a viewer with a black tile.
+
+Not AV1, although encoders and viewers support it: streams are end-to-end encrypted, and LiveKit
+finds keyframes by reading the payload. H.264 and HEVC keep their NAL headers in the clear; an AV1
+frame is encrypted whole, so the server never sees a keyframe, never starts forwarding to a
+viewer, and keeps asking the streamer for one ("sending PLI for layer lock"). Measured Windows
+(NVENC AV1) to a Mac viewer: no frames forwarded, about 1.5 keyframe requests a second, and the
+encoder stepping down a size under the stream of keyframes. `STREAMABLE` in `codec-choice.ts`
+leaves it out.
 
 How it is reported (`src/stores/voice/decode-caps.ts`, `codec-choice.ts`): every screen room member
 (the webview and the pop-out) sets the participant attribute `flux.decode` (`"hevc,h264"`). A
