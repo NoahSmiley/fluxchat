@@ -73,21 +73,20 @@ export function MessageAttachments({ attachments }: { attachments: Attachment[] 
 
         if (att.contentType.startsWith("image/")) {
           return (
-            <a
+            // A button, not a link: a click (with any modifier, or the middle button) only
+            // enlarges the photo. The viewer's "Open original" is the way to the browser.
+            <button
               key={att.id}
+              type="button"
               className="msg-image"
-              href={url}
-              target="_blank"
-              rel="noopener noreferrer"
+              aria-label={`Open image: ${att.filename}`}
               onClick={(e) => {
-                if (e.metaKey || e.ctrlKey || e.shiftKey) return;
-                e.preventDefault();
                 const img = e.currentTarget.querySelector("img");
                 openImage({ src: url, original: url, width: img?.naturalWidth, height: img?.naturalHeight, alt: att.filename });
               }}
             >
               <img src={url} alt={att.filename} loading="lazy" draggable={false} />
-            </a>
+            </button>
           );
         }
 
