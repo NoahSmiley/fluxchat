@@ -1,11 +1,12 @@
-import { RoomEvent, Track, type Participant, type RemoteTrackPublication, type Room, type TrackPublication } from "livekit-client";
-import { playStreamStartSound } from "@/lib/sounds.js";
+import { ConnectionState, RoomEvent, Track, type Participant, type RemoteTrackPublication, type Room, type TrackPublication } from "livekit-client";
+import { playStreamEndSound, playStreamStartSound } from "@/lib/sounds.js";
 import { updateLobbyMusic } from "./lobby.js";
 import { syncParticipants, syncScreenSharers } from "./participants.js";
 import { playScreenShareAtOnce } from "./playout.js";
 import type { RemoteAudio } from "./remote-audio.js";
 import { streamIdentity } from "./stream-identity.js";
 import type { VoiceStore } from "./types.js";
+import { bindWatching, cuesAllowed } from "./watching.js";
 
 interface RoomBindings {
   store: VoiceStore;
@@ -116,6 +117,11 @@ function bindRemoteAudio(room: Room, { store, remoteAudio }: RoomBindings) {
 
 function bindScreenShare(room: Room, store: VoiceStore) {
   const sharersChanged = () => syncScreenSharers(store);
+  /** A stream starting or ending, ours included; not while the room connects or leaves. */
+  const cue = (play: () => void) => {
+    if (room.state === ConnectionState.Connected && cuesAllowed(store)) play();
+  };
+  bindWatching(room, store);
   room
     .on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
       if (track.kind !== Track.Kind.Video || declineOwnStream(room, publication, participant)) return;
@@ -128,18 +134,28 @@ function bindScreenShare(room: Room, store: VoiceStore) {
       sharersChanged();
     })
     .on(RoomEvent.TrackPublished, (publication, participant) => {
-      // Our own native stream is listed (with its local preview) but never subscribed to.
-      const own = declineOwnStream(room, publication, participant);
-      if (!own && publication.source === Track.Source.ScreenShare) playStreamStartSound();
+      // Our own native stream is listed (with its local preview) but never subscribed to. Its
+      // start cue plays all the same: it tells us we are live.
+      declineOwnStream(room, publication, participant);
+      if (publication.source === Track.Source.ScreenShare) cue(playStreamStartSound);
       sharersChanged();
     })
-    .on(RoomEvent.TrackUnpublished, sharersChanged)
+    .on(RoomEvent.TrackUnpublished, (publication) => {
+      if (publication.source === Track.Source.ScreenShare) cue(playStreamEndSound);
+      sharersChanged();
+    })
     .on(RoomEvent.LocalTrackPublished, (publication) => {
-      if (publication.source === Track.Source.ScreenShare) store.setState({ isScreenSharing: true });
+      if (publication.source === Track.Source.ScreenShare) {
+        store.setState({ isScreenSharing: true });
+        cue(playStreamStartSound);
+      }
       sharersChanged();
     })
     .on(RoomEvent.LocalTrackUnpublished, (publication) => {
-      if (publication.source === Track.Source.ScreenShare) store.setState({ isScreenSharing: false });
+      if (publication.source === Track.Source.ScreenShare) {
+        store.setState({ isScreenSharing: false });
+        cue(playStreamEndSound);
+      }
       sharersChanged();
     });
 }

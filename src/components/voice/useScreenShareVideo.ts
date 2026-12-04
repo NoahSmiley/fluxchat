@@ -1,5 +1,6 @@
 import { useEffect, useState, type RefObject } from "react";
 import { RoomEvent, Track, type RemoteTrackPublication, type Room, type TrackPublication } from "livekit-client";
+import { noteFullView } from "@/stores/voice/watching.js";
 import { applyViewQuality, shownSize, type StreamView, type ViewQuality } from "./viewQuality.js";
 
 export type { StreamView } from "./viewQuality.js";
@@ -83,6 +84,14 @@ export function useScreenShareVideo(
       setPublication(null);
     };
   }, [videoRef, room, identity]);
+
+  // Shown at full size: we watch this stream (stores/voice/watching.ts).
+  useEffect(() => {
+    if (view !== "full" || !room) return;
+    const local = room.localParticipant.identity;
+    noteFullView(identity, local, 1);
+    return () => noteFullView(identity, local, -1);
+  }, [view, room, identity]);
 
   const remote = publication && room && identity !== room.localParticipant.identity ? publication as RemoteTrackPublication : null;
   useLayerRequest(videoRef, remote, view, quality);

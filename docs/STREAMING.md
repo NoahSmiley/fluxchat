@@ -202,6 +202,20 @@ The native publisher joins the screen room as `<userId>-stream` (the webview sta
 `<userId>` to watch). Viewers map `<userId>-stream` back to its member for names, and frame keys
 for it are that member's `screen` keys (docs/E2EE.md).
 
+## Watching
+
+A stream counts as watched while it is shown at full size: the pinned tile, the floating player
+or a pop-out, not a thumbnail. Each screen room member (the webview and each pop-out) tells the
+room which members' streams it watches in the participant attribute `flux.watching`
+(`"<userId>,<userId>"`, empty for none; `src/stores/voice/watching.ts`). What a window shows
+settles for 400 ms before it counts, so a tile moving from the Streams tab to the floating player
+is no change.
+
+Cues, in a call and not while deafened: a stream starting and ending (ours included), us
+opening and closing someone's stream, and, while we stream, a member starting or stopping to
+watch ours (a member watching from the webview and a pop-out counts once). No cue for streams
+or viewers already there when we join.
+
 ## In the desktop app
 
 `src/stores/voice/native-stream.ts` drives the stream for a call; the Go Live picker

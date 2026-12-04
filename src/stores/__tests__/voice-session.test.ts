@@ -36,6 +36,11 @@ vi.mock("@/lib/sounds.js", () => ({
   playDeafenSound: vi.fn(),
   playUndeafenSound: vi.fn(),
   playStreamStartSound: vi.fn(),
+  playStreamEndSound: vi.fn(),
+  playWatchStartSound: vi.fn(),
+  playWatchStopSound: vi.fn(),
+  playViewerJoinSound: vi.fn(),
+  playViewerLeaveSound: vi.fn(),
 }));
 vi.mock("@/stores/auth.js", () => ({ useAuthStore: { getState: () => ({ user: { id: "me" } }) } }));
 vi.mock("@/stores/spotify/store.js", () => ({ useSpotifyStore: { getState: () => ({ leaveSession: mocks.leaveSession }) } }));

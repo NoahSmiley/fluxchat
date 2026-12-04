@@ -95,9 +95,40 @@ export function playUnlockSound() {
   setTimeout(() => playTone(700, 0.10, "sine", 0.08), 60);
 }
 
-/** Ascending C–E–G: someone started streaming. */
+/** Ascending C–E–G: someone (or we) started streaming. */
 export function playStreamStartSound() {
   playTone(523, 0.10, "sine", 0.12);
   setTimeout(() => playTone(659, 0.10, "sine", 0.12), 100);
   setTimeout(() => playTone(784, 0.15, "sine", 0.14), 200);
+}
+
+/** Descending G–E–C: a stream ended (someone's, or ours). */
+export function playStreamEndSound() {
+  playTone(784, 0.10, "sine", 0.11);
+  setTimeout(() => playTone(659, 0.10, "sine", 0.11), 100);
+  setTimeout(() => playTone(523, 0.16, "sine", 0.12), 200);
+}
+
+/** Two quick rising notes: we opened someone's stream. */
+export function playWatchStartSound() {
+  playTone(659, 0.07, "sine", 0.09);
+  setTimeout(() => playTone(988, 0.10, "sine", 0.09), 60);
+}
+
+/** The same two notes falling: we closed it. */
+export function playWatchStopSound() {
+  playTone(988, 0.07, "sine", 0.08);
+  setTimeout(() => playTone(659, 0.10, "sine", 0.08), 60);
+}
+
+/** Higher and softer than our own: someone started watching our stream. */
+export function playViewerJoinSound() {
+  playTone(988, 0.06, "sine", 0.07);
+  setTimeout(() => playTone(1319, 0.09, "sine", 0.07), 55);
+}
+
+/** Someone stopped watching our stream. */
+export function playViewerLeaveSound() {
+  playTone(1319, 0.06, "sine", 0.06);
+  setTimeout(() => playTone(988, 0.09, "sine", 0.06), 55);
 }

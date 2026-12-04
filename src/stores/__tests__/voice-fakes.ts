@@ -314,6 +314,7 @@ export class FakeRoom extends Emitter {
   static onCreate: ((room: FakeRoom) => void) | null = null;
   readonly localParticipant = new FakeLocalParticipant(this);
   readonly remoteParticipants = new Map<string, FakeRemoteParticipant>();
+  state = "connected";
   connect = vi.fn(async (_url: string, _token: string) => {});
   disconnect = vi.fn(async () => {});
   switchActiveDevice = vi.fn(async (_kind: string, _deviceId: string) => true);
@@ -347,7 +348,9 @@ export function fakeLiveKitModule() {
     BaseKeyProvider: class {
       protected onSetEncryptionKey() {}
     },
+    ConnectionState: { Connected: "connected", Connecting: "connecting", Disconnected: "disconnected" },
     RoomEvent: {
+      Connected: "connected",
       ParticipantConnected: "participantConnected",
       ParticipantDisconnected: "participantDisconnected",
       ParticipantMetadataChanged: "participantMetadataChanged",
