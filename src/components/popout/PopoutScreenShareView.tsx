@@ -12,7 +12,7 @@ import { isTauri } from "@/lib/tauri.js";
 import { Badge, IconButton, Spinner } from "@/components/ui/index.js";
 import { ViewQualityMenu } from "@/components/voice/StreamTile.js";
 import { useLayerRequest } from "@/components/voice/useScreenShareVideo.js";
-import { formatVideoStats, useVideoStats } from "@/components/voice/useVideoStats.js";
+import { formatVideoStats, useVideoStats, videoStatsDetail } from "@/components/voice/useVideoStats.js";
 import { hasLayers, loadViewQuality, saveViewQuality, type ViewQuality } from "@/components/voice/viewQuality.js";
 
 const CLOSE_AFTER_END_MS = 2000;
@@ -96,7 +96,7 @@ export function ScreenShareViewer({ videoRef, sharerName, phase, publication = n
           <span className="popout-viewer-name">{sharerName ? `${sharerName}'s screen` : "Screen share"}</span>
         </div>
         <div className="popout-viewer-end">
-          {live && stats && <span className="popout-viewer-stats">{formatVideoStats(stats)}</span>}
+          {live && stats && <span className="popout-viewer-stats" title={videoStatsDetail(stats)}>{formatVideoStats(stats)}</span>}
           {layered && <ViewQualityMenu quality={quality} onChange={onQuality} />}
           <IconButton
             label={fullscreen ? "Exit full screen" : "Full screen"}

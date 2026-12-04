@@ -216,6 +216,10 @@ opening and closing someone's stream, and, while we stream, a member starting or
 watch ours (a member watching from the webview and a pop-out counts once). No cue for streams
 or viewers already there when we join.
 
+The pinned tile's stats show size, frame rate and codec; hovering them shows how the stream
+arrives: receive delay, network jitter, packets lost, frames dropped before decoding, frames
+decoded but not shown, and freezes since the tile opened. Read them when a stream stutters.
+
 ## In the desktop app
 
 `src/stores/voice/native-stream.ts` drives the stream for a call; the Go Live picker

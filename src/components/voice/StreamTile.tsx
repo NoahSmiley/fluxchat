@@ -8,7 +8,7 @@ import { Badge, DropdownMenu, IconButton } from "@/components/ui/index.js";
 import { PHASE_LABEL, streamPhase } from "./nativeStreamText.js";
 import { OwnStreamPreview } from "./OwnStreamPreview.js";
 import { useScreenShareVideo } from "./useScreenShareVideo.js";
-import { formatVideoStats, useVideoStats } from "./useVideoStats.js";
+import { formatVideoStats, useVideoStats, videoStatsDetail } from "./useVideoStats.js";
 import { hasLayers, loadViewQuality, saveViewQuality, VIEW_QUALITIES, type ViewQuality } from "./viewQuality.js";
 
 function openScreenSharePopout() {
@@ -151,10 +151,7 @@ function VideoStreamTile({ participantId, identity, username, isPinned, isLocal 
         </span>
         <div className="stream-chip stream-tile-actions">
           {stats && (
-            <span
-              className="stream-tile-stats"
-              title={stats.receiveMs !== undefined ? `${stats.receiveMs} ms in the jitter buffer and decoder` : undefined}
-            >
+            <span className="stream-tile-stats" title={videoStatsDetail(stats)}>
               {formatVideoStats(stats)}
             </span>
           )}
