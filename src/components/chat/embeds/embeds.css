@@ -255,7 +255,8 @@ button.embed-media {
   cursor: zoom-in;
 }
 button.embed-media:focus-visible,
-.embed-gallery-cell:focus-visible {
+.embed-gallery-cell:focus-visible,
+.embed-overlay-button:focus-visible {
   outline: 2px solid var(--accent-line);
   outline-offset: 2px;
 }
@@ -330,7 +331,8 @@ button.embed-media:focus-visible,
   background: var(--bg-input);
   cursor: zoom-in;
 }
-.embed-gallery-cell img {
+.embed-gallery-cell img,
+.embed-poster img {
   display: block;
   width: 100%;
   height: 100%;
@@ -347,12 +349,6 @@ button.embed-media:focus-visible,
   border-radius: var(--radius-sm);
   background: var(--bg-input);
   cursor: pointer;
-}
-.embed-poster img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
 }
 .embed-poster-controls {
   position: absolute;
@@ -380,10 +376,6 @@ button.embed-media:focus-visible,
 .embed-overlay-button:hover {
   color: var(--accent);
   background: var(--bg-primary);
-}
-.embed-overlay-button:focus-visible {
-  outline: 2px solid var(--accent-line);
-  outline-offset: 2px;
 }
 .embed-overlay-button svg {
   width: 20px;

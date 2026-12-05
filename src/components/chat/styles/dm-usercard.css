@@ -148,6 +148,3 @@
 .user-card-section + .user-card-actions {
   padding-top: 0;
 }
-
-/* ── Mention suggestions (the chat composer's list) ──
-   Used by chat (MessageInput); kept here until that list moves to the Avatar primitive. */
