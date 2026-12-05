@@ -103,14 +103,22 @@ pub async fn list_messages(
         .limit
         .unwrap_or(MESSAGE_PAGE_SIZE)
         .clamp(1, MAX_PAGE_SIZE);
-    let rows: Vec<Message> = sqlx::query_as(
-        "SELECT * FROM messages
-         WHERE channel_id = ?1 AND (?2 IS NULL OR created_at < ?2)
-         ORDER BY created_at DESC LIMIT ?3",
-    )
-    .bind(&channel_id)
-    .bind(&query.cursor)
-    .bind(limit + 1)
+    // Two statements, not `?2 IS NULL OR created_at < ?2`: with the OR, SQLite can't start at the
+    // cursor in idx_messages_channel_time and reads every newer message of the channel first.
+    let rows: Vec<Message> = match &query.cursor {
+        Some(cursor) => sqlx::query_as(
+            "SELECT * FROM messages WHERE channel_id = ? AND created_at < ?
+             ORDER BY created_at DESC LIMIT ?",
+        )
+        .bind(&channel_id)
+        .bind(cursor)
+        .bind(limit + 1),
+        None => sqlx::query_as(
+            "SELECT * FROM messages WHERE channel_id = ? ORDER BY created_at DESC LIMIT ?",
+        )
+        .bind(&channel_id)
+        .bind(limit + 1),
+    }
     .fetch_all(&state.db)
     .await?;
 

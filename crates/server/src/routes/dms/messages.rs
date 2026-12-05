@@ -51,14 +51,22 @@ pub async fn list_dm_messages(
 ) -> AppResult<Json<PaginatedResponse<DmMessage>>> {
     require_participant(&state.db, &dm_channel_id, &user.id).await?;
 
-    let rows: Vec<DmMessage> = sqlx::query_as(
-        "SELECT * FROM dm_messages
-         WHERE dm_channel_id = ?1 AND (?2 IS NULL OR created_at < ?2)
-         ORDER BY created_at DESC LIMIT ?3",
-    )
-    .bind(&dm_channel_id)
-    .bind(&query.cursor)
-    .bind(MESSAGE_PAGE_SIZE + 1)
+    // Two statements for the reason in routes/messages: an OR on the cursor would read every
+    // newer message of the conversation before the page.
+    let rows: Vec<DmMessage> = match &query.cursor {
+        Some(cursor) => sqlx::query_as(
+            "SELECT * FROM dm_messages WHERE dm_channel_id = ? AND created_at < ?
+             ORDER BY created_at DESC LIMIT ?",
+        )
+        .bind(&dm_channel_id)
+        .bind(cursor)
+        .bind(MESSAGE_PAGE_SIZE + 1),
+        None => sqlx::query_as(
+            "SELECT * FROM dm_messages WHERE dm_channel_id = ? ORDER BY created_at DESC LIMIT ?",
+        )
+        .bind(&dm_channel_id)
+        .bind(MESSAGE_PAGE_SIZE + 1),
+    }
     .fetch_all(&state.db)
     .await?;
 
