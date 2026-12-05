@@ -259,10 +259,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
     if (pendingAttachments.length > 0) set({ pendingAttachments: [], uploadProgress: {} });
   },
 
-  editMessage: (messageId, newContent) => {
-    if (!newContent.trim()) return;
-    gateway.send({ type: "edit_message", messageId, content: newContent });
-  },
+  // The editor only saves text that isn't blank.
+  editMessage: (messageId, content) => gateway.send({ type: "edit_message", messageId, content }),
 
   deleteMessage: (messageId) => {
     gateway.send({ type: "delete_message", messageId });

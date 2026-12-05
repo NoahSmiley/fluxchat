@@ -39,12 +39,11 @@ export function customEmojiUrl(emoji: CustomEmoji, apiBase = API_BASE): string {
 
 /** `:name:` label for an emoji; custom emoji are already in that form. */
 export function getEmojiLabel(emoji: string): string {
-  if (emoji.startsWith(":") && emoji.endsWith(":")) return emoji;
   const id = nativeToId.get(emoji);
   return id ? `:${id}:` : emoji;
 }
 
-function escapeHtml(text: string): string {
+export function escapeHtml(text: string): string {
   return text
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -56,9 +55,8 @@ const MENTION_REGEX = /@([a-zA-Z0-9_-]+)/g;
 const CUSTOM_EMOJI_REGEX = /:([a-zA-Z0-9_]+):/g;
 const EMOJI_SEQUENCE_REGEX = /\p{Extended_Pictographic}(‍\p{Extended_Pictographic}|️|⃣|[\u{1F3FB}-\u{1F3FF}])*/gu;
 
-/** True if `text` is only whitespace and 1..maxCount emoji (standard or known custom). */
-export function isEmojiOnly(text: string, customEmojis: CustomEmoji[], maxCount = 10): boolean {
-  if (!text.trim()) return false;
+/** True if `text` is only whitespace and 1 to 10 emoji (standard or known custom). */
+export function isEmojiOnly(text: string, customEmojis: CustomEmoji[]): boolean {
   let customCount = 0;
   const withoutCustom = text.replace(CUSTOM_EMOJI_REGEX, (match, name: string) => {
     if (!customEmojis.some((e) => e.name === name)) return match;
@@ -68,7 +66,7 @@ export function isEmojiOnly(text: string, customEmojis: CustomEmoji[], maxCount 
   const standardCount = withoutCustom.match(EMOJI_SEQUENCE_REGEX)?.length ?? 0;
   if (withoutCustom.replace(EMOJI_SEQUENCE_REGEX, "").trim()) return false;
   const total = customCount + standardCount;
-  return total > 0 && total <= maxCount;
+  return total > 0 && total <= 10;
 }
 
 function customEmojiImg(emoji: CustomEmoji, apiBase: string, uploader?: string): string {
@@ -97,8 +95,6 @@ export function renderMessageContent(
   apiBase: string,
   memberUsernames?: Set<string>,
 ): string {
-  if (!text) return "";
-
   const segments: { start: number; end: number; html: string }[] = [];
   for (const link of findLinks(text)) {
     const url = escapeHtml(link.url);
