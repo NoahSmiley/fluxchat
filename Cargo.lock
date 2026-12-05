@@ -2164,6 +2164,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "axum-test",
+ "base64 0.22.1",
  "chrono",
  "dotenvy",
  "encoding_rs",
@@ -2178,6 +2179,7 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "sqlx",
  "tokio",
  "tokio-tungstenite 0.26.2",

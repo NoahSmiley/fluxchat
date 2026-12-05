@@ -1,6 +1,7 @@
 mod common;
 
 use axum::http::StatusCode;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use flux_server::config::Config;
 use serde_json::{json, Value};
 
@@ -37,28 +38,7 @@ async fn tokens_only_for_voice_channels_of_ones_own_servers() {
 /// The claims of a JWT (signature not checked: the server signed it).
 fn claims(jwt: &Value) -> Value {
     let payload = jwt.as_str().unwrap().split('.').nth(1).unwrap();
-    // base64url without padding
-    let mut bits = 0u32;
-    let mut n = 0;
-    let mut bytes = Vec::new();
-    for c in payload.bytes() {
-        let v = match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'-' => 62,
-            b'_' => 63,
-            _ => continue,
-        } as u32;
-        bits = (bits << 6) | v;
-        n += 6;
-        if n >= 8 {
-            n -= 8;
-            bytes.push((bits >> n) as u8);
-            bits &= (1 << n) - 1;
-        }
-    }
-    serde_json::from_slice(&bytes).unwrap()
+    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap()
 }
 
 /// What `/api/voice/token` answers for `body` with LiveKit configured.
