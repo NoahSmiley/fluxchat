@@ -76,11 +76,7 @@ enum StartGate {
 }
 
 impl StartGate {
-    /// `FLUX_STREAM_PRIME=0` starts open, as before the gate (for measurements).
     fn new() -> StartGate {
-        if std::env::var("FLUX_STREAM_PRIME").as_deref() == Ok("0") {
-            return StartGate::Open;
-        }
         StartGate::Waiting {
             since: None,
             seen: webrtc_sys::flux::primed_state().0,

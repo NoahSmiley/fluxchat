@@ -169,9 +169,6 @@ pub struct StreamRequest {
     pub audio: bool,
     #[serde(default = "yes")]
     pub cursor: bool,
-    /// Overrides the preset's bitrate (kbps), for measurements.
-    #[serde(default)]
-    pub bitrate_kbps: Option<u64>,
     /// Quality levels (simulcast): 1 (or 0) streams one; 2 or 3 also stream smaller copies
     /// (about 1080p and 720p under a larger stream), so the server can give each viewer the
     /// one their connection takes while the others keep the full picture.
@@ -343,8 +340,6 @@ impl Session {
 
 struct Inner {
     events: EventSink,
-    /// Measurements only (`harness` feature): publish without end-to-end encryption.
-    unencrypted: AtomicBool,
     keys: Mutex<FrameKeys>,
     session: Mutex<Option<Arc<Session>>>,
     op: tokio::sync::Mutex<()>,
@@ -364,7 +359,7 @@ pub struct StreamClient {
 /// larger than the average waits there: a 1440p keyframe for well over 100 ms. The stream
 /// paces at 2.5x (the old video default: a frame leaves in well under a frame interval) and
 /// has the pacer catch up once 300 ms are queued, keeping the experiment's probing of an
-/// application-limited link. `FLUX_STREAM_PACING` overrides the value, for measurements.
+/// application-limited link.
 ///
 /// When more is in flight than the congestion window allows, libwebrtc by default drops
 /// frames before the encoder (`DropFrame:true`). Dropping a pre-encoded frame breaks the
@@ -372,22 +367,20 @@ pub struct StreamClient {
 /// congested link is exactly what it cannot afford, and the next drop starts it over (with
 /// an 8 Mbps uplink, ten keyframes in the stream's first second). With `DropFrame:false` the
 /// window lowers the encoder's target instead, which the encoder follows within a frame.
-/// `FLUX_STREAM_CWND` overrides it, for measurements.
 fn apply_transport_trials() {
-    let value =
-        std::env::var("FLUX_STREAM_PACING").unwrap_or_else(|_| "2.5,300,80,40,-60,3".to_string());
-    webrtc_sys::flux::set_field_trial("WebRTC-ProbingScreenshareBwe", &value);
-    let cwnd = std::env::var("FLUX_STREAM_CWND")
-        .unwrap_or_else(|_| "QueueSize:350,MinBitrate:30000,DropFrame:false".to_string());
-    webrtc_sys::flux::set_field_trial("WebRTC-CongestionWindow", &cwnd);
+    use webrtc_sys::flux::set_field_trial;
+    set_field_trial("WebRTC-ProbingScreenshareBwe", "2.5,300,80,40,-60,3");
+    set_field_trial(
+        "WebRTC-CongestionWindow",
+        "QueueSize:350,MinBitrate:30000,DropFrame:false",
+    );
     // An ICE route change (the connection settling on another candidate pair, often a few
     // hundred ms in) resets the estimator to the start bitrate; with this it resets to the
     // lower of the start and its current estimate instead of jumping above a slow link.
     // Measured with an 8 Mbps uplink at 1440p60: without it the reset sent the estimate back to
     // 14 Mbps, the queue overflowed and the target collapsed to 0.3 Mbps for nine seconds
     // (p95 latency 1 s, 159 frames lost); with it, no frame lost and steady p95 25 ms.
-    let reset = std::env::var("FLUX_STREAM_ROUTE_RESET").unwrap_or_else(|_| "Enabled".into());
-    webrtc_sys::flux::set_field_trial("WebRTC-Bwe-SafeResetOnRouteChange", &reset);
+    set_field_trial("WebRTC-Bwe-SafeResetOnRouteChange", "Enabled");
     // The loss-based estimator (v2) blames loss above 5% on the rate: past it, the instant
     // upper bound is 100 kbps over (loss - 0.05) and the loss it accepts as the link's own
     // shrinks towards 5% as the rate grows. Random loss of 5% crosses that whenever a window
@@ -395,11 +388,10 @@ fn apply_transport_trials() {
     // 33.6 to 15.8 at 1440p120 (harness, 5% random uplink loss). With both offsets at 10% the
     // same runs hold the full rate throughout, while a real bottleneck still sets it (the delay
     // signal, and loss over 10%): an 8 Mbps uplink holds 8.1 to 8.9 Mbps either way.
-    // `FLUX_STREAM_LOSS_BWE` overrides it, for measurements.
-    let loss = std::env::var("FLUX_STREAM_LOSS_BWE").unwrap_or_else(|_| {
-        "Enabled:true,InherentLossUpperBoundOffset:0.1,InstantUpperBoundLossOffset:0.1".into()
-    });
-    webrtc_sys::flux::set_field_trial("WebRTC-Bwe-LossBasedBweV2", &loss);
+    set_field_trial(
+        "WebRTC-Bwe-LossBasedBweV2",
+        "Enabled:true,InherentLossUpperBoundOffset:0.1,InstantUpperBoundLossOffset:0.1",
+    );
 }
 
 impl StreamClient {
@@ -413,7 +405,6 @@ impl StreamClient {
             .map_err(|e| VoiceError::Audio(format!("cannot start the stream runtime: {e}")))?;
         let inner = Arc::new(Inner {
             events,
-            unencrypted: AtomicBool::new(false),
             keys: Mutex::new(FrameKeys::default()),
             session: Mutex::new(None),
             op: tokio::sync::Mutex::new(()),
@@ -463,13 +454,6 @@ impl StreamClient {
         self.inner.keys.lock().reset();
         let inner = self.inner.clone();
         self.run(async move { inner.stop(None).await }).await
-    }
-
-    /// Publishes the next streams without end-to-end encryption, to measure what encryption
-    /// costs. Only in the measurement harness (the `harness` feature).
-    #[cfg(feature = "harness")]
-    pub fn measure_without_encryption(&self, on: bool) {
-        self.inner.unencrypted.store(on, Ordering::Relaxed);
     }
 
     /// Moves a running stream to `codec` (docs/STREAMING.md, "Codec choice": when a viewer who
@@ -845,10 +829,6 @@ impl Inner {
 
     /// Feeds the encoder's output to LiveKit only while every publication is encrypted.
     fn secure(&self, s: &Session) -> bool {
-        if self.unencrypted.load(Ordering::Relaxed) {
-            s.secure.store(true, Ordering::Relaxed);
-            return true;
-        }
         let send_index = self.keys.lock().send_index();
         let ok = local_encrypted(&s.room, send_index) == Some(true);
         s.secure.store(ok, Ordering::Relaxed);
@@ -918,10 +898,7 @@ impl Inner {
             capture_size(native, req.preset)
         };
         let fps = limit_fps.map_or(refresh, |f| f.min(refresh)).clamp(1, 144);
-        let bps = req
-            .bitrate_kbps
-            .map(|k| k * 1000)
-            .unwrap_or_else(|| req.preset.bitrate(size.0, size.1, fps));
+        let bps = req.preset.bitrate(size.0, size.1, fps);
 
         // Codecs to try, best first: the one asked for, then what this Mac encodes below it.
         let caps = tokio::task::spawn_blocking(platform_caps)
@@ -940,9 +917,6 @@ impl Inner {
 
         let layers = layer_configs(size, fps, bps, req.layers, ns_per_pixel(&caps, wanted));
         let mut options = room_options(&self.keys.lock());
-        if self.unencrypted.load(Ordering::Relaxed) {
-            options.encryption = None;
-        }
         // With simulcast, the server pauses layers no viewer takes: none of their frames are
         // encoded then.
         options.dynacast = !layers.is_empty();
@@ -1269,18 +1243,14 @@ async fn publish_video(
     // start, up to the max bitrate) find what the link carries within about 100 ms, so a fast
     // link is at the full rate almost at once, while on a slow one the first keyframes are a
     // third the size (an 8 Mbps uplink at 1440p: p95 latency 68 against 132 ms in the first
-    // seconds). `FLUX_STREAM_START` overrides the share, for measurements.
-    let start = std::env::var("FLUX_STREAM_START")
-        .ok()
-        .and_then(|v| v.parse::<f64>().ok())
-        .unwrap_or(0.3);
+    // seconds).
     // With simulcast the estimator starts where all layers fit.
     let total: u64 = if layers.is_empty() {
         bps
     } else {
         layers.iter().map(|l| l.max_bps).sum()
     };
-    webrtc_sys::flux::set_video_start_bitrate((total as f64 * start / 1000.0) as u32);
+    webrtc_sys::flux::set_video_start_bitrate((total as f64 * 0.3 / 1000.0) as u32);
     webrtc_sys::flux::set_video_max_bitrate(max_bitrate_kbps(total));
     match local
         .publish_track(
@@ -1303,17 +1273,9 @@ async fn publish_video(
 
 /// The transport's ceiling for a stream whose video needs at most `video_bps`: room for the
 /// audio, packet overhead and retransmissions above it. libwebrtc probes up to it (without one,
-/// only to 5 Mbps, and a probe's result replaces the estimate). `FLUX_STREAM_MAX_BITRATE`
-/// scales it for measurements (0: none).
+/// only to 5 Mbps, and a probe's result replaces the estimate).
 fn max_bitrate_kbps(video_bps: u64) -> u32 {
-    let scale = std::env::var("FLUX_STREAM_MAX_BITRATE")
-        .ok()
-        .and_then(|v| v.parse::<f64>().ok())
-        .unwrap_or(1.3);
-    if scale <= 0.0 {
-        return 0;
-    }
-    ((video_bps as f64 * scale + 500_000.0) / 1000.0) as u32
+    ((video_bps as f64 * 1.3 + 500_000.0) / 1000.0) as u32
 }
 
 fn codec_from_mime(mime: &str) -> Option<Codec> {

@@ -192,7 +192,7 @@ impl AudioRuntime {
         // every NetEq just before it mixes. Another runtime in the process
         // may already hold the clock (the headless harness runs two). Claimed
         // after everything that can fail, so `shutdown` always releases it.
-        let pulls_remote = crate::device_clock_pull() && webrtc_sys::flux::claim_playout_clock();
+        let pulls_remote = webrtc_sys::flux::claim_playout_clock();
         if pulls_remote {
             playout.set_puller(Some(Box::new(webrtc_sys::flux::pull_playout)));
         }

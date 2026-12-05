@@ -31,10 +31,7 @@
 //! delivery of incoming RTP, loss of outgoing RTP). Their report adds what
 //! the network did, the DSCP marking the sockets got, how many of A's
 //! voiced Opus packets carried in-band FEC, NetEq's postponed resumes and
-//! the NACKs both ways. `--scenario` takes a comma-separated list, and
-//! `--legacy` runs with libwebrtc's own behaviour (no FEC floor, NetEq
-//! resuming at half its target, remote audio on libwebrtc's 10 ms timer,
-//! no NACK offered for the microphone) for before/after comparisons.
+//! the NACKs both ways. `--scenario` takes a comma-separated list.
 
 mod common;
 
@@ -44,8 +41,8 @@ use std::time::{Duration, Instant};
 
 use flux_voice::sim::{SimBackend, SimConfig};
 use flux_voice::{
-    ClientConfig, JoinRequest, PlayoutConfig, ReceiveJitter, ReceiveStats, SendStats,
-    TransportTuning, VoiceClient, VoiceEvent, VoiceSettings, VoiceStats,
+    ClientConfig, JoinRequest, PlayoutConfig, ReceiveJitter, ReceiveStats, SendStats, VoiceClient,
+    VoiceEvent, VoiceSettings, VoiceStats,
 };
 use livekit_api::access_token::{AccessToken, VideoGrants};
 use parking_lot::Mutex;
@@ -65,9 +62,6 @@ struct Args {
     out: Option<PathBuf>,
     scenario: Option<String>,
     gating: bool,
-    /// libwebrtc's defaults: no FEC floor, NetEq's own resume rule, remote
-    /// audio on its 10 ms timer (the "before" of each comparison).
-    legacy: bool,
     /// NetEq delay manager settings (`WebRTC-Audio-NetEqDelayManagerConfig`).
     neteq_delay: Option<String>,
     /// NetEq's resume share alone (percent of its target).
@@ -87,7 +81,6 @@ fn parse_args() -> Result<Args, String> {
         out: None,
         scenario: None,
         gating: false,
-        legacy: false,
         neteq_delay: None,
         resume_percent: None,
     };
@@ -106,7 +99,6 @@ fn parse_args() -> Result<Args, String> {
             "--out" => a.out = Some(val()?.into()),
             "--scenario" => a.scenario = Some(val()?),
             "--gating" => a.gating = true,
-            "--legacy" => a.legacy = true,
             "--neteq-delay" => a.neteq_delay = Some(val()?),
             "--resume-percent" => {
                 a.resume_percent = Some(val()?.parse().map_err(|e| format!("{e}"))?)
@@ -706,15 +698,6 @@ fn real_main() -> Result<(), String> {
     // is set before the first connection.
     std::env::set_var("FLUX_NET_SIM", "1");
     let args = parse_args()?;
-    if args.legacy {
-        flux_voice::set_transport_tuning(TransportTuning {
-            opus_loss_floor: 0.0,
-            neteq_resume_percent: 50,
-            device_clock_pull: false,
-            uplink_nack: false,
-            neteq_delay_config: "",
-        });
-    }
     if let Some(percent) = args.resume_percent {
         webrtc_sys::flux::set_neteq_resume_percent(percent);
     }
@@ -882,7 +865,7 @@ fn real_main() -> Result<(), String> {
             ),
             format!(
                 "Transport: {}; network: {} RTP in, {} dropped ({:.1} %), {} held back, {} RTP out, {} dropped; DSCP asked {} (socket {}); Opus: {} packets, {} SILK/hybrid ({} voiced, {} with FEC = {:.0} % of voiced), {} CELT, {:.0} B mean, floor {:.2}; NetEq resumes postponed {}; A got {} NACKs, resent {}",
-                if args.legacy { "libwebrtc defaults (timer pull, no FEC floor, resume at 50 %, no uplink NACK)" } else { "device-clock pull, FEC floor, resume at 100 %, uplink NACK" },
+                "device-clock pull, FEC floor, resume at 100 %, uplink NACK",
                 run.net.rtp_in,
                 run.net.rtp_dropped,
                 run.net.rtp_dropped as f64 * 100.0 / run.net.rtp_in.max(1) as f64,

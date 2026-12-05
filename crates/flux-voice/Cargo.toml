@@ -41,7 +41,7 @@ libc = "0.2"
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Threading"] }
 
 [features]
-# Measurement switches for the stream harness (examples/stream_e2e.rs): never in the app.
+# Builds the stream harness (examples/stream_e2e.rs), for measurements only.
 harness = []
 
 [[example]]
