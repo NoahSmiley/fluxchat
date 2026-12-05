@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { ImageOff } from "lucide-react";
 import type { EmbedMedia } from "@/types/shared.js";
-import { mediaSrc, type Size } from "./layout.js";
+import { coverWidth, imageSrc, mediaSrc, type Size } from "./layout.js";
 
 type LoadState = "loading" | "loaded" | "failed";
 
@@ -35,7 +35,7 @@ export function SizedImage({ media, size, alt, className = "", onOpen, hideOnErr
   if (state === "failed" && hideOnError) return null;
   const content = state === "failed" ? <Unavailable label="Image unavailable" /> : (
     <img
-      src={mediaSrc(media)}
+      src={imageSrc(media, coverWidth(media, size))}
       width={size.width}
       height={size.height}
       alt={alt}
@@ -83,7 +83,7 @@ export function GifVideo({ media, size, label, className = "" }: { media: EmbedM
         <video
           ref={ref}
           src={mediaSrc(media)}
-          poster={media.poster ? mediaSrc(media.poster) : undefined}
+          poster={media.poster ? imageSrc(media.poster, coverWidth(media.poster, size)) : undefined}
           width={size.width}
           height={size.height}
           aria-label={label}
@@ -110,7 +110,7 @@ export function FileVideo({ media, size, className = "" }: { media: EmbedMedia; 
       {state === "failed" ? <Unavailable label="Video unavailable" /> : (
         <video
           src={mediaSrc(media)}
-          poster={media.poster ? mediaSrc(media.poster) : undefined}
+          poster={media.poster ? imageSrc(media.poster, coverWidth(media.poster, size)) : undefined}
           width={size.width}
           height={size.height}
           controls

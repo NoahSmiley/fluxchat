@@ -49,7 +49,7 @@ describe("MessageEmbeds", () => {
     const image = card.querySelector<HTMLElement>(".embed-image")!;
     expect(image.style.width).toBe("400px");
     expect(image.style.aspectRatio).toBe("400 / 210");
-    expect(card.querySelector("img")?.getAttribute("src")).toBe("/api/embed-media/img1");
+    expect(card.querySelector("img")?.getAttribute("src")).toBe("/api/embed-media/img1?w=400");
   });
 
   it("shows nothing once the author removed the embeds", () => {

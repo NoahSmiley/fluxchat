@@ -5,7 +5,7 @@ import { IconButton } from "@/components/ui/index.js";
 import { openImage } from "../ImageViewer.js";
 import { EmbedCard } from "./EmbedCard.js";
 import { FileVideo, GifVideo, SizedImage } from "./EmbedMedia.js";
-import { layoutEmbed, mediaSrc, replacesLink, type EmbedLayout } from "./layout.js";
+import { layoutEmbed, replacesLink, viewerSrc, type EmbedLayout } from "./layout.js";
 import { useLinkEmbed } from "./useLinkEmbed.js";
 import "./embeds.css";
 
@@ -19,7 +19,7 @@ function EmbedView({ layout }: { layout: EmbedLayout }) {
           media={media}
           size={size}
           alt="Image"
-          onOpen={() => openImage({ src: mediaSrc(media), original: media.url, width: media.width, height: media.height, alt: "Image" })}
+          onOpen={() => openImage({ src: viewerSrc(media), original: media.url, width: media.width, height: media.height, alt: "Image" })}
         />
       );
     }
