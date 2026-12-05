@@ -25,30 +25,32 @@ export function DMSidebar() {
         </div>
       </header>
       <div className="sidebar-scroll">
-        <section className="sidebar-section" aria-label="Conversations">
-          <SectionHeader title="Conversations" />
-          {conversations.length === 0 && (
-            <p className="sidebar-empty">No conversations yet. Click someone on the rail to message them.</p>
-          )}
-          {conversations.map((dm) => {
-            const status: PresenceStatus = userStatuses[dm.otherUser.id] ?? (onlineUsers.has(dm.otherUser.id) ? "online" : "offline");
-            const dot = status === "offline" || status === "invisible" ? null : status;
-            const active = dm.id === activeDMChannelId;
-            return (
-              <div key={dm.id} className="dm-row" data-active={active || undefined}>
-                <button
-                  type="button"
-                  className="dm-row-main"
-                  aria-current={active ? "page" : undefined}
-                  onClick={() => selectDM(dm.id)}
-                >
-                  <Avatar name={dm.otherUser.username} src={dm.otherUser.image} size={24} status={dot} decorative />
-                  <span className="dm-row-name">{dm.otherUser.username}</span>
-                </button>
-              </div>
-            );
-          })}
-        </section>
+        <div className="sidebar-scroll-content">
+          <section className="sidebar-section" aria-label="Conversations">
+            <SectionHeader title="Conversations" />
+            {conversations.length === 0 && (
+              <p className="sidebar-empty">No conversations yet. Click someone on the rail to message them.</p>
+            )}
+            {conversations.map((dm) => {
+              const status: PresenceStatus = userStatuses[dm.otherUser.id] ?? (onlineUsers.has(dm.otherUser.id) ? "online" : "offline");
+              const dot = status === "offline" || status === "invisible" ? null : status;
+              const active = dm.id === activeDMChannelId;
+              return (
+                <div key={dm.id} className="dm-row" data-active={active || undefined}>
+                  <button
+                    type="button"
+                    className="dm-row-main"
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => selectDM(dm.id)}
+                  >
+                    <Avatar name={dm.otherUser.username} src={dm.otherUser.image} size={24} status={dot} decorative />
+                    <span className="dm-row-name">{dm.otherUser.username}</span>
+                  </button>
+                </div>
+              );
+            })}
+          </section>
+        </div>
       </div>
     </div>
   );

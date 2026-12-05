@@ -26,32 +26,34 @@ export function ChannelSidebar() {
   return (
     <div className="channel-sidebar">
       <div className="sidebar-scroll">
-        <section className="sidebar-section" aria-label="Channels">
-          <SectionHeader
-            title="Channels"
-            action={isOwnerOrAdmin && (
-              <IconButton size="sm" label="Create channel" icon={<Plus />} onClick={() => setOverlay({ kind: "create" })} />
-            )}
-          />
-          <ChannelTree
-            serverId={serverId}
-            isOwnerOrAdmin={isOwnerOrAdmin}
-            collapsed={collapsed}
-            onToggleCollapse={toggleCollapsed}
-            onOverlay={setOverlay}
-          />
-        </section>
-        <div className="sidebar-foot" data-glide-scope="">
-          <JoinVoiceSection
-            serverId={serverId}
-            isOwnerOrAdmin={isOwnerOrAdmin}
-            renamingRoomId={renamingRoomId}
-            collapsedRooms={collapsedRooms}
-            onToggleRoomCollapse={toggleRoomCollapsed}
-            onRenameDone={() => setRenamingRoomId(null)}
-            onOverlay={setOverlay}
-          />
-          <CreateRoomRow serverId={serverId} />
+        <div className="sidebar-scroll-content">
+          <section className="sidebar-section" aria-label="Channels">
+            <SectionHeader
+              title="Channels"
+              action={isOwnerOrAdmin && (
+                <IconButton size="sm" label="Create channel" icon={<Plus />} onClick={() => setOverlay({ kind: "create" })} />
+              )}
+            />
+            <ChannelTree
+              serverId={serverId}
+              isOwnerOrAdmin={isOwnerOrAdmin}
+              collapsed={collapsed}
+              onToggleCollapse={toggleCollapsed}
+              onOverlay={setOverlay}
+            />
+          </section>
+          <div className="sidebar-foot" data-glide-scope="">
+            <JoinVoiceSection
+              serverId={serverId}
+              isOwnerOrAdmin={isOwnerOrAdmin}
+              renamingRoomId={renamingRoomId}
+              collapsedRooms={collapsedRooms}
+              onToggleRoomCollapse={toggleRoomCollapsed}
+              onRenameDone={() => setRenamingRoomId(null)}
+              onOverlay={setOverlay}
+            />
+            <CreateRoomRow serverId={serverId} />
+          </div>
         </div>
       </div>
       <ChannelSidebarMenus

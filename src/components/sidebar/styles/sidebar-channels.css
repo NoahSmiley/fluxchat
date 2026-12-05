@@ -79,14 +79,25 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  padding: var(--space-2) 0 var(--space-1);
   overflow-x: hidden;
   overflow-y: auto;
 }
 
+/* The scroll's contents, at least as tall as the scroll. They clip what's slid past their ends
+   (a room riding in from the sidebar's bottom edge, or out of it): moved content would otherwise
+   make the list scrollable for a moment, a scroll bar would appear, and everything would narrow
+   by its width and widen again. */
+.sidebar-scroll-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  padding: var(--space-2) 0 var(--space-1);
+  overflow: clip;
+}
+
 /* Room at the end for the voice panel, which lies over the foot of the sidebar (voice-sidebar.css):
    the rooms rise with it as it slides in instead of the list being cut short under it. */
-.sidebar-scroll::after {
+.sidebar-scroll-content::after {
   content: "";
   flex: none;
   height: var(--voice-panel-height, 0px);
