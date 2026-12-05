@@ -27,13 +27,9 @@ type CommandMessage = { type: "request-state" };
  * Pop-outs are separate webviews. Tauri events reach across them; BroadcastChannel covers the
  * browser (dev server and web builds). Every message goes out on both and both are listened to.
  */
-interface Route {
-  tauriEvent: string;
-  channel: string;
-}
-
-const STATE: Route = { tauriEvent: "flux-state", channel: "flux-state" };
-const COMMANDS: Route = { tauriEvent: "flux-command", channel: "flux-commands" };
+const STATE = { tauriEvent: "flux-state", channel: "flux-state" };
+const COMMANDS = { tauriEvent: "flux-command", channel: "flux-commands" };
+type Route = typeof STATE;
 
 type TauriEvents = typeof import("@tauri-apps/api/event");
 
