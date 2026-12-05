@@ -4,8 +4,8 @@ import { create } from "zustand";
 export type CallTab = "voice" | "streams" | "music" | "sounds";
 
 /**
- * A tab the call view should switch to, asked from outside it (double-clicking a room card in
- * the sidebar opens the room on its Voice tab). The view takes the request and clears it.
+ * A tab the call view should switch to, asked from outside it (clicking a room card in the
+ * sidebar opens the room on its Voice tab). The view takes the request and clears it.
  */
 export const useCallTabRequest = create<{ tab: CallTab | null }>(() => ({ tab: null }));
 

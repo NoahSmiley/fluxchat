@@ -75,7 +75,7 @@ export function VoiceChannelView() {
     previousSharerCount.current = screenSharers.length;
   }, [screenSharers.length]);
 
-  // A tab asked for from outside (double-clicking the room's card); after the jump above, so it wins.
+  // A tab asked for from outside (clicking the room's card); after the jump above, so it wins.
   useEffect(() => {
     if (!requestedTab) return;
     setActiveTab(requestedTab);

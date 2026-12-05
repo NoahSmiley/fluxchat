@@ -40,8 +40,6 @@ interface RoomItemProps {
   voiceParticipants: VoiceUser[] | null;
   screenSharerIds: Set<string>;
   onJoin: () => void;
-  /** Double click: the room, on its Voice tab. */
-  onOpenVoice: () => void;
   onToggleCollapse: () => void;
   onRenameDone: () => void;
   onMenu: (e: React.MouseEvent) => void;
@@ -52,8 +50,8 @@ interface RoomItemProps {
 
 /**
  * A room as a card: its header (collapse, name, count) and the people in it, or just their faces
- * while collapsed. A click anywhere on the card opens the room (joining it, or knocking when it's
- * locked, if you aren't in it); a double click opens it on its Voice tab.
+ * while collapsed. A click anywhere on the card opens the room on its Voice tab (joining it, or
+ * knocking when it's locked, if you aren't in it).
  */
 function RoomItem(props: RoomItemProps) {
   const { room, participants, state, connected, viewing, collapsed, canManage, mustKnock, renaming } = props;
@@ -73,7 +71,6 @@ function RoomItem(props: RoomItemProps) {
             // The second click of a double click is skipped: the first already joined (or knocked).
             if (!exiting && !renaming && e.detail < 2 && onCard(e)) props.onJoin();
           }}
-          onDoubleClick={(e) => { if (!exiting && !renaming && onCard(e)) props.onOpenVoice(); }}
           onContextMenu={(e) => {
             if (!onCard(e)) return;
             e.preventDefault();
@@ -223,8 +220,10 @@ export function JoinVoiceSection({ serverId, isOwnerOrAdmin, renamingRoomId, col
 
   const mustKnock = (room: Channel) => !!room.isLocked && room.creatorId !== selfId && !isOwnerOrAdmin;
 
+  /** Opens the room on its Voice tab (also when a stream had switched it to Streams). */
   function join(room: Channel) {
     if (room.id === connectedChannelId) {
+      requestCallTab("voice");
       selectChannel(room.id);
       return;
     }
@@ -232,14 +231,9 @@ export function JoinVoiceSection({ serverId, isOwnerOrAdmin, renamingRoomId, col
       gateway.send({ type: "room_knock", channelId: room.id });
       return;
     }
+    requestCallTab("voice");
     selectChannel(room.id);
     useVoiceStore.getState().joinVoiceChannel(room.id);
-  }
-
-  function openVoice(room: Channel) {
-    if (mustKnock(room) && room.id !== connectedChannelId) return;
-    requestCallTab("voice");
-    join(room);
   }
 
   function inviteDroppedMember(e: React.DragEvent, room: Channel) {
@@ -276,7 +270,6 @@ export function JoinVoiceSection({ serverId, isOwnerOrAdmin, renamingRoomId, col
               voiceParticipants={connectedChannelId === room.id ? voiceParticipants : null}
               screenSharerIds={screenSharerIds}
               onJoin={() => join(room)}
-              onOpenVoice={() => openVoice(room)}
               onToggleCollapse={() => onToggleRoomCollapse(room.id)}
               onRenameDone={onRenameDone}
               onMenu={(e) => onOverlay({ kind: "roomMenu", x: e.clientX, y: e.clientY, room })}

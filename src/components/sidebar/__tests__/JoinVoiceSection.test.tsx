@@ -119,17 +119,22 @@ describe("a room's card", () => {
     expect(selectChannel).not.toHaveBeenCalled();
   });
 
-  it("opens on the Voice tab on a double click", async () => {
+  it("opens on the Voice tab with one click", async () => {
     await render();
-    await act(async () => doubleClick(card("Room 2").querySelector(".room-row-main")!));
-    // The store ignores a second join to the room it is joining.
-    expect(joinVoiceChannel.mock.calls.map(([id]) => id)).toEqual(["r2", "r2"]);
+    await act(async () => click(card("Room 2").querySelector(".room-row-main")!));
+    expect(joinVoiceChannel).toHaveBeenCalledWith("r2");
     expect(useCallTabRequest.getState().tab).toBe("voice");
 
     useCallTabRequest.setState({ tab: null });
-    await act(async () => doubleClick(person("Trevor")));
+    await act(async () => click(person("Trevor")));
     expect(selectChannel).toHaveBeenLastCalledWith("r1");
     expect(useCallTabRequest.getState().tab).toBe("voice");
+  });
+
+  it("joins once on a double click", async () => {
+    await render();
+    await act(async () => doubleClick(card("Room 2").querySelector(".room-row-main")!));
+    expect(joinVoiceChannel.mock.calls.map(([id]) => id)).toEqual(["r2"]);
   });
 
   it("knocks once on a locked room, and asks for no tab", async () => {
