@@ -8,9 +8,7 @@ use serde_json::json;
 struct World {
     base: String,
     pool: sqlx::SqlitePool,
-    server_id: String,
     channel_id: String,
-    member_id: String,
     member_token: String,
     outsider_token: String,
 }
@@ -26,9 +24,7 @@ async fn world() -> World {
     World {
         base,
         pool,
-        server_id,
         channel_id,
-        member_id,
         member_token,
         outsider_token,
     }
@@ -92,101 +88,4 @@ async fn outsiders_cannot_post_to_a_channel() {
         .await
         .unwrap();
     assert_eq!(stored, 0);
-}
-
-#[tokio::test]
-async fn outsiders_cannot_share_a_server_key() {
-    let w = world().await;
-    let mut member = ws_connect(&w.base, &w.member_token).await;
-    let mut outsider = ws_connect(&w.base, &w.outsider_token).await;
-    drain_messages(&mut member).await;
-    drain_messages(&mut outsider).await;
-
-    send_json(
-        &mut outsider,
-        &json!({"type": "share_server_key", "serverId": w.server_id, "userId": w.member_id, "encryptedKey": "planted"}),
-    )
-    .await;
-
-    assert!(!drain_messages(&mut member)
-        .await
-        .iter()
-        .any(|m| m["type"] == "server_key_shared"));
-    let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM server_keys")
-        .fetch_one(&w.pool)
-        .await
-        .unwrap();
-    assert_eq!(stored, 0);
-}
-
-#[tokio::test]
-async fn members_can_share_a_server_key() {
-    let w = world().await;
-    let (other_id, other_token) = common::create_test_user(&w.pool, "other").await;
-    common::add_member(&w.pool, &other_id, &w.server_id, "member").await;
-    let mut member = ws_connect(&w.base, &w.member_token).await;
-    let mut other = ws_connect(&w.base, &other_token).await;
-    drain_messages(&mut member).await;
-    drain_messages(&mut other).await;
-
-    send_json(
-        &mut member,
-        &json!({"type": "share_server_key", "serverId": w.server_id, "userId": other_id, "encryptedKey": "wrapped"}),
-    )
-    .await;
-
-    let shared = drain_messages(&mut other)
-        .await
-        .into_iter()
-        .find(|m| m["type"] == "server_key_shared")
-        .unwrap();
-    assert_eq!(shared["encryptedKey"], "wrapped");
-    assert_eq!(shared["senderId"], w.member_id);
-    let (key, sender): (String, String) = sqlx::query_as(
-        "SELECT encrypted_key, sender_id FROM server_keys WHERE server_id = ? AND user_id = ?",
-    )
-    .bind(&w.server_id)
-    .bind(&other_id)
-    .fetch_one(&w.pool)
-    .await
-    .unwrap();
-    assert_eq!((key.as_str(), sender), ("wrapped", w.member_id));
-}
-
-#[tokio::test]
-async fn key_requests_reach_only_members() {
-    let w = world().await;
-    let (other_id, other_token) = common::create_test_user(&w.pool, "other").await;
-    common::add_member(&w.pool, &other_id, &w.server_id, "member").await;
-    let mut member = ws_connect(&w.base, &w.member_token).await;
-    let mut other = ws_connect(&w.base, &other_token).await;
-    let mut outsider = ws_connect(&w.base, &w.outsider_token).await;
-    for ws in [&mut member, &mut other, &mut outsider] {
-        drain_messages(ws).await;
-    }
-
-    send_json(
-        &mut other,
-        &json!({"type": "request_server_key", "serverId": w.server_id}),
-    )
-    .await;
-    assert!(drain_messages(&mut member)
-        .await
-        .iter()
-        .any(|m| m["type"] == "server_key_requested"));
-    assert!(!drain_messages(&mut outsider)
-        .await
-        .iter()
-        .any(|m| m["type"] == "server_key_requested"));
-
-    // An outsider's request goes nowhere.
-    send_json(
-        &mut outsider,
-        &json!({"type": "request_server_key", "serverId": w.server_id}),
-    )
-    .await;
-    assert!(!drain_messages(&mut member)
-        .await
-        .iter()
-        .any(|m| m["type"] == "server_key_requested"));
 }

@@ -75,8 +75,43 @@ export function safeColor(color: string | undefined): string | undefined {
 /** Stand-in media for the dev fixture (/__chat); real media come from the server's proxy. */
 export const fixtureMediaUrls = new Map<string, string>();
 
+/** A video (or anything played as it is) from the proxy. Images use `imageSrc`. */
 export function mediaSrc(media: EmbedMedia): string {
   return fixtureMediaUrls.get(media.id) ?? `${API_BASE}/embed-media/${encodeURIComponent(media.id)}`;
+}
+
+/** Device pixels per CSS pixel, from 1 to 2: enough for a sharp image on a HiDPI display. */
+function pixelRatio(): number {
+  const ratio = typeof window === "undefined" ? 1 : window.devicePixelRatio || 1;
+  return Math.min(Math.max(ratio, 1), 2);
+}
+
+/**
+ * An image from the proxy, scaled for a box `cssWidth` CSS pixels wide on this display. The
+ * server rounds the width up to one it serves and never scales an image up.
+ */
+export function imageSrc(media: EmbedMedia, cssWidth: number): string {
+  const fixture = fixtureMediaUrls.get(media.id);
+  if (fixture) return fixture;
+  const width = Math.max(1, Math.ceil(cssWidth * pixelRatio()));
+  return `${API_BASE}/embed-media/${encodeURIComponent(media.id)}?w=${width}`;
+}
+
+/**
+ * How wide an image must be to cover `box` (`object-fit: cover`): wider when it is wider than the
+ * box. Rounded down, so a box `fit` made for the image (its height rounded) asks for the box's own
+ * width rather than a pixel more, which could tip the request into the next served width.
+ */
+export function coverWidth(media: EmbedMedia, box: Size): number {
+  if (!media.width || !media.height) return box.width;
+  return Math.max(box.width, Math.floor((box.height * media.width) / media.height));
+}
+
+/** The image viewer's copy: as large as it could be shown on this screen. */
+export function viewerSrc(media: EmbedMedia): string {
+  const screen = typeof window === "undefined" ? undefined : window.screen;
+  const box = { width: screen?.width || 1920, height: screen?.height || 1080 };
+  return imageSrc(media, fit(media.width, media.height, box).width);
 }
 
 /** Players that take the media area (16:9 video) versus a strip under the text (audio). */
@@ -177,6 +212,12 @@ export function galleryAreas(count: number): string[] {
   if (count === 2) return ["1 / 1 / 3 / 2", "1 / 2 / 3 / 3"];
   if (count === 3) return ["1 / 1 / 3 / 2", "1 / 2 / 2 / 3", "2 / 2 / 3 / 3"];
   return ["1 / 1 / 2 / 2", "1 / 2 / 2 / 3", "2 / 1 / 3 / 2", "2 / 2 / 3 / 3"];
+}
+
+/** The box of cell `index` in a grid of `count` images: half the gallery wide, full or half height. */
+export function galleryCell(count: number, index: number): Size {
+  const tall = count === 2 || (count === 3 && index === 0);
+  return { width: GALLERY.width / 2, height: tall ? GALLERY.height : GALLERY.height / 2 };
 }
 
 /** Media that can stand in for the message text when the text is just their link. */

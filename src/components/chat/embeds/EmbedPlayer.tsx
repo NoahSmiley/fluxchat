@@ -3,7 +3,7 @@ import { ExternalLink, Play } from "lucide-react";
 import type { EmbedMedia, EmbedPlayer as Player } from "@/types/shared.js";
 import { Tooltip } from "@/components/ui/index.js";
 import { openExternal } from "@/lib/tauri.js";
-import { mediaSrc, type Size } from "./layout.js";
+import { coverWidth, imageSrc, type Size } from "./layout.js";
 
 /** The provider's player. Loaded only when asked for: nothing reaches the provider before then. */
 export function PlayerFrame({ player, size, title, autoplay }: { player: Player; size: Size; title: string; autoplay?: boolean }) {
@@ -61,7 +61,9 @@ export function VideoPlayer({ player, poster, size, title, url }: {
       style={{ width: size.width, aspectRatio: `${size.width} / ${size.height}` }}
       onClick={() => setPlaying(true)}
     >
-      {poster && <img src={mediaSrc(poster)} alt="" loading="lazy" decoding="async" draggable={false} />}
+      {poster && (
+        <img src={imageSrc(poster, coverWidth(poster, size))} alt="" loading="lazy" decoding="async" draggable={false} />
+      )}
       <div className="embed-poster-controls">
         <OverlayButton label="Play" onClick={() => setPlaying(true)}><Play aria-hidden="true" /></OverlayButton>
         <OverlayButton label="Open in browser" onClick={() => openExternal(url)}><ExternalLink aria-hidden="true" /></OverlayButton>

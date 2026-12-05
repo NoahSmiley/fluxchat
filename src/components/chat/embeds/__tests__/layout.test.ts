@@ -1,8 +1,8 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import type { Embed, EmbedMedia } from "@/types/shared.js";
 import {
-  BARE_MEDIA, CARD_MEDIA, fieldRows, fit, footerTime, galleryAreas, layoutEmbed, linkify, mediaSrc, replacesLink,
-  safeColor, safeHref, type CardLayout,
+  BARE_MEDIA, CARD_MEDIA, coverWidth, fieldRows, fit, footerTime, galleryAreas, galleryCell, imageSrc, layoutEmbed,
+  linkify, mediaSrc, replacesLink, safeColor, safeHref, viewerSrc, type CardLayout,
 } from "../layout.js";
 
 const media = (id: string, width?: number, height?: number): EmbedMedia => ({ id, url: `https://cdn.example/${id}`, width, height });
@@ -146,5 +146,39 @@ describe("helpers", () => {
       { text: ". ok" },
     ]);
     expect(linkify("plain")).toEqual([{ text: "plain" }]);
+  });
+});
+
+describe("image sizes", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("asks the proxy for the width shown, in device pixels up to 2x", () => {
+    expect(imageSrc(media("abc123"), 400)).toBe("/api/embed-media/abc123?w=400");
+    vi.stubGlobal("devicePixelRatio", 1.5);
+    expect(imageSrc(media("abc123"), 80)).toBe("/api/embed-media/abc123?w=120");
+    vi.stubGlobal("devicePixelRatio", 2);
+    expect(imageSrc(media("abc123"), 420)).toBe("/api/embed-media/abc123?w=840");
+    vi.stubGlobal("devicePixelRatio", 3);
+    expect(imageSrc(media("abc123"), 20)).toBe("/api/embed-media/abc123?w=40");
+  });
+
+  it("covers a box with an image of another shape", () => {
+    expect(coverWidth(media("a", 1600, 900), { width: 200, height: 300 })).toBe(533);
+    expect(coverWidth(media("a", 900, 1600), { width: 200, height: 300 })).toBe(200);
+    expect(coverWidth(media("a"), { width: 20, height: 20 })).toBe(20);
+    // A box fit for the image itself: its own width, whatever the height's rounding.
+    const photo = media("a", 10109, 4542);
+    expect(coverWidth(photo, fit(photo.width, photo.height, BARE_MEDIA))).toBe(420);
+    expect(galleryCell(2, 1)).toEqual({ width: 200, height: 300 });
+    expect(galleryCell(3, 0)).toEqual({ width: 200, height: 300 });
+    expect(galleryCell(3, 2)).toEqual({ width: 200, height: 150 });
+    expect(galleryCell(4, 0)).toEqual({ width: 200, height: 150 });
+  });
+
+  it("gives the viewer as much as the screen can show", () => {
+    vi.stubGlobal("screen", { width: 1512, height: 982 });
+    vi.stubGlobal("devicePixelRatio", 2);
+    expect(viewerSrc(media("big", 4000, 3000))).toBe("/api/embed-media/big?w=2618");
+    expect(viewerSrc(media("small", 640, 480))).toBe("/api/embed-media/small?w=1280");
   });
 });

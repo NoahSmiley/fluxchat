@@ -1,19 +1,26 @@
 //! The media proxy. Images in embeds are fetched by the server, checked to be
 //! images by their bytes (not their headers), measured, and kept on disk, so
 //! clients load them from Flux instead of from every site, and lay them out at
-//! their real size before they arrive. Videos are registered and streamed
-//! through on request, with range requests passed along.
+//! their real size before they arrive. Viewers get them scaled to the size
+//! they are shown (`resize`), each width made once and kept beside the
+//! original. Videos are registered and streamed through on request, with range
+//! requests passed along.
 //!
 //! Only addresses the unfurler itself found get an id, so the proxy can't be
 //! used to fetch arbitrary URLs.
 
+use futures::future::{BoxFuture, FutureExt, Shared};
 use reqwest::header::HeaderMap;
 use sqlx::SqlitePool;
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::sync::Semaphore;
 
 use super::fetch::{read_capped, read_prefix, Fetcher, Request};
 use super::model::Media;
+use super::resize::{self, Output};
 
 /// Largest image kept (animated GIFs are the big ones).
 pub const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
@@ -21,6 +28,11 @@ pub const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 const IMAGE_TTL: chrono::TimeDelta = chrono::TimeDelta::days(7);
 /// Enough of an MP4 to find its track header when the file is laid out for streaming.
 const VIDEO_PROBE_BYTES: usize = 256 * 1024;
+/// Scaled copies made at once. A decode can take a few hundred megabytes.
+const SCALERS: usize = 2;
+
+/// A scaled copy being made: its file, or `None` if it couldn't be.
+type Scaling = Shared<BoxFuture<'static, Option<PathBuf>>>;
 
 #[derive(sqlx::FromRow)]
 pub struct MediaRow {
@@ -55,15 +67,66 @@ pub struct MediaStore {
     db: SqlitePool,
     fetcher: Fetcher,
     dir: PathBuf,
+    /// Copies being made, so viewers asking at once share one decode.
+    scaling: Arc<Mutex<HashMap<PathBuf, Scaling>>>,
+    scalers: Arc<Semaphore>,
 }
 
 impl MediaStore {
     pub fn new(db: SqlitePool, fetcher: Fetcher, dir: PathBuf) -> Self {
-        Self { db, fetcher, dir }
+        Self {
+            db,
+            fetcher,
+            dir,
+            scaling: Arc::default(),
+            scalers: Arc::new(Semaphore::new(SCALERS)),
+        }
     }
 
+    /// The original, as fetched.
     pub fn path(&self, id: &str) -> PathBuf {
         self.dir.join(id)
+    }
+
+    /// The copy served at `width` (one of `resize::WIDTHS`).
+    fn scaled_path(&self, id: &str, width: u32) -> PathBuf {
+        self.dir.join(format!("{id}.w{width}"))
+    }
+
+    /// The file to serve for image `row` at `width` (one of `resize::WIDTHS`):
+    /// its scaled copy, made on the first request, or the original when no
+    /// copy can be made. `None` if the original is gone and can't be fetched
+    /// again.
+    pub async fn image_file(&self, row: &MediaRow, width: u32) -> Option<PathBuf> {
+        let scaled = self.scaled_path(&row.id, width);
+        if tokio::fs::try_exists(&scaled).await.unwrap_or(false) {
+            return Some(scaled);
+        }
+        let original = self.path(&row.id);
+        if !tokio::fs::try_exists(&original).await.unwrap_or(false) {
+            self.refresh_image(row).await?;
+        }
+        let task = {
+            let mut scaling = self.scaling.lock().unwrap_or_else(|e| e.into_inner());
+            scaling
+                .entry(scaled.clone())
+                .or_insert_with(|| {
+                    let task = make_scaled(
+                        original.clone(),
+                        scaled.clone(),
+                        width,
+                        self.scalers.clone(),
+                        self.scaling.clone(),
+                    )
+                    .boxed()
+                    .shared();
+                    // Finish (and leave the map) even if every viewer goes away.
+                    tokio::spawn(task.clone());
+                    task
+                })
+                .clone()
+        };
+        Some(task.await.unwrap_or(original))
     }
 
     pub async fn row(&self, id: &str) -> Option<MediaRow> {
@@ -107,6 +170,7 @@ impl MediaStore {
     /// Keeps image bytes already fetched (a link straight to an image).
     pub async fn store_image(&self, url: &str, bytes: &[u8]) -> Option<Media> {
         let (content_type, width, height) = sniff_image(bytes)?;
+        let (width, height) = resize::upright_size(bytes, width, height);
         let id = match self.row_for(url).await {
             Some(row) => row.id,
             None => uuid::Uuid::new_v4().simple().to_string(),
@@ -116,6 +180,10 @@ impl MediaStore {
         let partial = self.dir.join(format!("{id}.part"));
         tokio::fs::write(&partial, bytes).await.ok()?;
         tokio::fs::rename(&partial, self.path(&id)).await.ok()?;
+        // Copies of what was here before.
+        for served in resize::WIDTHS {
+            let _ = tokio::fs::remove_file(self.scaled_path(&id, served)).await;
+        }
         self.upsert(&id, url, "image", content_type, Some(width), Some(height))
             .await?;
         Some(Media {
@@ -246,11 +314,53 @@ impl MediaStore {
     }
 }
 
-/// The MIME type and pixel size of an image Flux shows, read from its bytes.
-/// SVG is never proxied: served from Flux's origin it could run script.
-pub fn sniff_image(bytes: &[u8]) -> Option<(&'static str, u32, u32)> {
+/// Makes the copy of `original` served at `width`, off the async threads and a
+/// few at a time. When scaling doesn't help, the copy is the original itself,
+/// linked, so the work isn't repeated.
+async fn make_scaled(
+    original: PathBuf,
+    scaled: PathBuf,
+    width: u32,
+    scalers: Arc<Semaphore>,
+    scaling: Arc<Mutex<HashMap<PathBuf, Scaling>>>,
+) -> Option<PathBuf> {
+    let made = async {
+        let _permit = scalers.acquire_owned().await.ok()?;
+        let (original, scaled) = (original.clone(), scaled.clone());
+        tokio::task::spawn_blocking(move || write_scaled(&original, &scaled, width))
+            .await
+            .ok()?
+    }
+    .await;
+    scaling
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&scaled);
+    made
+}
+
+fn write_scaled(original: &Path, scaled: &Path, width: u32) -> Option<PathBuf> {
+    let bytes = std::fs::read(original).ok()?;
+    let name = scaled.file_name()?.to_str()?;
+    let partial = scaled.with_file_name(format!("{name}.{}.part", uuid::Uuid::new_v4().simple()));
+    let written = match resize::render(&bytes, width) {
+        Output::Encoded(data) => std::fs::write(&partial, data),
+        Output::Original => std::fs::hard_link(original, &partial)
+            .or_else(|_| std::fs::copy(original, &partial).map(|_| ())),
+    };
+    if let Err(e) = written.and_then(|()| std::fs::rename(&partial, scaled)) {
+        tracing::warn!("Writing {}: {e}", scaled.display());
+        let _ = std::fs::remove_file(&partial);
+        return None;
+    }
+    Some(scaled.to_path_buf())
+}
+
+/// The MIME type of an image Flux shows, from its first bytes. SVG is never
+/// proxied: served from Flux's origin it could run script.
+pub fn image_mime(bytes: &[u8]) -> Option<&'static str> {
     use imagesize::{Compression, ImageType};
-    let mime = match imagesize::image_type(bytes).ok()? {
+    Some(match imagesize::image_type(bytes).ok()? {
         ImageType::Png => "image/png",
         ImageType::Jpeg => "image/jpeg",
         ImageType::Gif => "image/gif",
@@ -259,7 +369,12 @@ pub fn sniff_image(bytes: &[u8]) -> Option<(&'static str, u32, u32)> {
         ImageType::Ico => "image/x-icon",
         ImageType::Heif(Compression::Av1) => "image/avif",
         _ => return None,
-    };
+    })
+}
+
+/// The MIME type and pixel size of an image Flux shows, read from its bytes.
+pub fn sniff_image(bytes: &[u8]) -> Option<(&'static str, u32, u32)> {
+    let mime = image_mime(bytes)?;
     let size = imagesize::blob_size(bytes).ok()?;
     let width = u32::try_from(size.width)
         .ok()

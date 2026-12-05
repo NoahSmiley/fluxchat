@@ -94,3 +94,46 @@ async fn upgraded_legacy_database_matches_a_fresh_one() {
             .unwrap();
     assert_eq!(index_columns, ["userId", "providerId"]);
 }
+
+/// A database from before calls used MLS still has the per-server voice key
+/// table, with rows in it. Opening it the way the server does drops the table
+/// and keeps everything else.
+#[tokio::test]
+async fn opening_an_older_database_drops_the_server_keys_table() {
+    let path = std::env::temp_dir().join(format!("flux-db-test-{}.db", uuid::Uuid::new_v4()));
+    let path = path.to_str().unwrap();
+
+    let pool = db::connect(path).await.unwrap();
+    for statement in [
+        r#"CREATE TABLE "server_keys" (
+            server_id TEXT NOT NULL REFERENCES "servers"(id) ON DELETE CASCADE,
+            user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+            encrypted_key TEXT NOT NULL,
+            sender_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (server_id, user_id)
+        )"#,
+        r#"INSERT INTO "user" (id, name, username, email, createdAt, updatedAt)
+           VALUES ('u1', 'U', 'u', 'u@example.com', '', '')"#,
+        r#"INSERT INTO "servers" (id, name, owner_id, invite_code, created_at)
+           VALUES ('s1', 'flux', 'u1', 'code', '')"#,
+        "INSERT INTO server_keys VALUES ('s1', 'u1', 'wrapped', 'u1', '')",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    pool.close().await;
+
+    let pool = db::connect(path).await.unwrap();
+    let tables = columns(&pool).await;
+    assert!(!tables.contains_key("server_keys"));
+    let servers: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "servers""#)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(servers, 1);
+
+    pool.close().await;
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{path}{suffix}"));
+    }
+}

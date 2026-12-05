@@ -155,3 +155,33 @@ async fn send_message_broadcasts_to_channel_subscribers() {
     let has_msg = msgs.iter().any(|m| m["type"] == "message");
     assert!(has_msg, "Bob should receive the message");
 }
+
+/// Desktop releases from before calls used MLS ask for the old per-server voice
+/// key when they start. The server no longer knows those messages; it ignores
+/// them and the connection carries on.
+#[tokio::test]
+async fn old_server_key_messages_are_ignored() {
+    let (base, pool) = start_server().await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
+    let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
+    let channel_id = common::create_text_channel(&pool, &server_id, "test-channel").await;
+
+    let mut ws = ws_connect(&base, &token).await;
+    drain_messages(&mut ws).await;
+    for event in [
+        json!({"type": "request_server_key", "serverId": server_id}),
+        json!({"type": "share_server_key", "serverId": server_id, "userId": user_id, "encryptedKey": "k"}),
+        json!({"type": "join_channel", "channelId": channel_id}),
+        json!({"type": "send_message", "channelId": channel_id, "content": "still here"}),
+    ] {
+        send_json(&mut ws, &event).await;
+    }
+
+    let messages = drain_messages(&mut ws).await;
+    assert!(messages
+        .iter()
+        .any(|m| m["type"] == "message" && m["message"]["content"] == "still here"));
+    assert!(!messages
+        .iter()
+        .any(|m| m["type"].as_str().unwrap_or("").starts_with("server_key")));
+}

@@ -10,6 +10,7 @@ pub mod html;
 pub mod media;
 pub mod model;
 pub mod providers;
+pub mod resize;
 pub mod text;
 pub mod urls;
 

@@ -12,8 +12,15 @@ dotenvy = "0.15"
 # Decodes link-preview pages that are not UTF-8.
 encoding_rs = "0.8"
 futures = "0.3"
+# The media proxy scales embed images to the size they are shown: decoding (image),
+# Lanczos scaling (fast_image_resize) and JPEG with 4:2:0 chroma and optimised
+# Huffman tables, about a quarter smaller than image's own encoder (jpeg-encoder).
+# All pure Rust.
+fast_image_resize = { version = "6", features = ["image"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "ico"] }
 # Reads image dimensions for link previews from the first bytes of a file.
 imagesize = { version = "0.15", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "heif"] }
+jpeg-encoder = "0.7"
 livekit-api = "0.4"
 regex-lite = "0.1"
 reqwest = { version = "0.12", features = ["rustls-tls", "json", "stream"] }

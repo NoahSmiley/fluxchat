@@ -134,14 +134,6 @@ pub enum ClientEvent {
     UpdateStatus {
         status: String,
     },
-    ShareServerKey {
-        server_id: String,
-        user_id: String,
-        encrypted_key: String,
-    },
-    RequestServerKey {
-        server_id: String,
-    },
     /// The calls' MLS messages (docs/E2EE.md). Binary values are base64 and
     /// opaque to the server.
     E2eeKeyPackage {

@@ -15,7 +15,7 @@ final class Session {
         let socket = FluxWebSocket()
         self.socket = socket
         chat = ChatState(socket: socket)
-        crypto = CryptoState(socket: socket)
+        crypto = CryptoState()
         voice = VoiceState(socket: socket)
 
         socket.onConnect = { [weak self] in self?.chat.gatewayDidConnect() }
@@ -49,8 +49,6 @@ final class Session {
         case .presence(let event): chat.handlePresence(event)
         case .profileUpdate(let event): chat.handleProfileUpdate(event)
         case .voiceState(let event): chat.handleVoiceState(event)
-        case .serverKeyShared(let event): crypto.handleKeyShared(event)
-        case .serverKeyRequested(let event): crypto.handleKeyRequested(event)
         case .error(let message): Logger.gateway.error("Server error: \(message, privacy: .public)")
         case .unhandled: break
         }

@@ -24,13 +24,11 @@ enum WSClientEvent: Encodable {
     case leaveDM(dmChannelId: String)
     case sendDM(dmChannelId: String, ciphertext: String, mlsEpoch: Int)
     case voiceStateUpdate(channelId: String, action: VoiceAction)
-    case shareServerKey(serverId: String, userId: String, encryptedKey: String)
-    case requestServerKey(serverId: String)
     case ping
 
     private enum CodingKeys: String, CodingKey {
-        case type, channelId, messageId, dmChannelId, serverId, userId
-        case content, attachmentIds, emoji, ciphertext, mlsEpoch, action, encryptedKey
+        case type, channelId, messageId, dmChannelId
+        case content, attachmentIds, emoji, ciphertext, mlsEpoch, action
     }
 
     func encode(to encoder: Encoder) throws {
@@ -62,12 +60,6 @@ enum WSClientEvent: Encodable {
         case let .voiceStateUpdate(channelId, action):
             try container.encode(channelId, forKey: .channelId)
             try container.encode(action, forKey: .action)
-        case let .shareServerKey(serverId, userId, encryptedKey):
-            try container.encode(serverId, forKey: .serverId)
-            try container.encode(userId, forKey: .userId)
-            try container.encode(encryptedKey, forKey: .encryptedKey)
-        case let .requestServerKey(serverId):
-            try container.encode(serverId, forKey: .serverId)
         case .ping:
             break
         }
@@ -88,8 +80,6 @@ enum WSClientEvent: Encodable {
         case .leaveDM: "leave_dm"
         case .sendDM: "send_dm"
         case .voiceStateUpdate: "voice_state_update"
-        case .shareServerKey: "share_server_key"
-        case .requestServerKey: "request_server_key"
         case .ping: "ping"
         }
     }
@@ -112,8 +102,6 @@ enum WSServerEvent: Decodable {
     case channelUpdate(ChannelUpdateEvent)
     case profileUpdate(ProfileUpdateEvent)
     case serverUpdated(ServerUpdatedEvent)
-    case serverKeyShared(ServerKeySharedEvent)
-    case serverKeyRequested(ServerKeyRequestedEvent)
     case error(message: String)
     /// A type this client has no use for (Spotify, rooms, soundboard, roles, activities...).
     case unhandled(type: String)
@@ -142,8 +130,6 @@ enum WSServerEvent: Decodable {
         case "channel_update": self = .channelUpdate(try payload.decode(ChannelUpdateEvent.self))
         case "profile_update": self = .profileUpdate(try payload.decode(ProfileUpdateEvent.self))
         case "server_updated": self = .serverUpdated(try payload.decode(ServerUpdatedEvent.self))
-        case "server_key_shared": self = .serverKeyShared(try payload.decode(ServerKeySharedEvent.self))
-        case "server_key_requested": self = .serverKeyRequested(try payload.decode(ServerKeyRequestedEvent.self))
         case "error": self = .error(message: try container.decode(String.self, forKey: .message))
         default: self = .unhandled(type: type)
         }
@@ -234,15 +220,4 @@ struct ProfileUpdateEvent: Decodable {
 struct ServerUpdatedEvent: Decodable {
     let serverId: String
     let name: String
-}
-
-struct ServerKeySharedEvent: Decodable {
-    let serverId: String
-    let encryptedKey: String
-    let senderId: String
-}
-
-struct ServerKeyRequestedEvent: Decodable {
-    let serverId: String
-    let userId: String
 }

@@ -6,11 +6,12 @@ import { openImage } from "../ImageViewer.js";
 import { FileVideo, SizedImage } from "./EmbedMedia.js";
 import { OverlayButton, PlayerFrame, VideoPlayer } from "./EmbedPlayer.js";
 import {
-  CARD_MEDIA, GALLERY, THUMBNAIL, fit, footerTime, galleryAreas, linkify, mediaSrc, safeHref, type CardLayout,
+  CARD_MEDIA, GALLERY, THUMBNAIL, coverWidth, fit, footerTime, galleryAreas, galleryCell, imageSrc, linkify, safeHref,
+  viewerSrc, type CardLayout,
 } from "./layout.js";
 
 function viewImage(media: EmbedMedia, alt: string) {
-  openImage({ src: mediaSrc(media), original: media.url, width: media.width, height: media.height, alt });
+  openImage({ src: viewerSrc(media), original: media.url, width: media.width, height: media.height, alt });
 }
 
 function Link({ href, className, children }: { href?: string; className?: string; children: React.ReactNode }) {
@@ -19,6 +20,9 @@ function Link({ href, className, children }: { href?: string; className?: string
   return <a className={className} href={safe} target="_blank" rel="noopener noreferrer">{children}</a>;
 }
 
+/** Icons are 20 px (16 for the site and the footer). */
+const ICON = { width: 20, height: 20 };
+
 /** A small round icon (author, site, footer); gone if it can't load. */
 function Icon({ media }: { media?: EmbedMedia }) {
   const [failed, setFailed] = useState(false);
@@ -26,7 +30,7 @@ function Icon({ media }: { media?: EmbedMedia }) {
   return (
     <img
       className="embed-icon"
-      src={mediaSrc(media)}
+      src={imageSrc(media, coverWidth(media, ICON))}
       alt=""
       width={20}
       height={20}
@@ -73,7 +77,13 @@ function Gallery({ images, alt }: { images: EmbedMedia[]; alt: string }) {
           aria-label={`Open image ${i + 1} of ${images.length}`}
           onClick={() => viewImage(image, alt)}
         >
-          <img src={mediaSrc(image)} alt="" loading="lazy" decoding="async" draggable={false} />
+          <img
+            src={imageSrc(image, coverWidth(image, galleryCell(images.length, i)))}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            draggable={false}
+          />
         </button>
       ))}
     </div>
