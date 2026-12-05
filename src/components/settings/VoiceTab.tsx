@@ -1,36 +1,12 @@
-import { useEffect, useId, useState } from "react";
+import { useId } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useVoiceStore } from "@/stores/voice/index.js";
-import { useNativeVoiceStore } from "@/stores/voice/native.js";
+import { useNativeVoiceStore, type NativeDevice } from "@/stores/voice/native.js";
 import { useKeybindsStore } from "@/stores/keybinds.js";
 import { Select, Slider, type SelectOption } from "@/components/ui/index.js";
 import { IntroExitSounds } from "./IntroExitSounds.js";
 import { MicTest, NoiseModelRow, ms, useNativeDevices } from "./NativeVoiceSettings.js";
 import { SettingsError, SettingsRow, SettingsSection, ToggleRow } from "./SettingsSection.js";
-import { useVoiceSettingsEnv } from "./voiceEnv.js";
-
-interface DeviceOption {
-  id: string;
-  name: string;
-  isDefault?: boolean;
-}
-
-/** The browser's media devices (web client). */
-function useMediaDevices(enabled: boolean) {
-  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
-  useEffect(() => {
-    if (!enabled) return;
-    const refresh = () => navigator.mediaDevices.enumerateDevices().then(setDevices).catch(() => {});
-    refresh();
-    navigator.mediaDevices.addEventListener("devicechange", refresh);
-    return () => navigator.mediaDevices.removeEventListener("devicechange", refresh);
-  }, [enabled]);
-  const pick = (kind: MediaDeviceKind, fallback: string): DeviceOption[] => devices
-    // The browser lists its own "default" entry; the Select already offers the system default.
-    .filter((d) => d.kind === kind && d.deviceId !== "default")
-    .map((d) => ({ id: d.deviceId, name: d.label || `${fallback} ${d.deviceId.slice(0, 8)}` }));
-  return { inputs: pick("audioinput", "Microphone"), outputs: pick("audiooutput", "Speaker") };
-}
 
 function VolumeRow({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
   const id = useId();
@@ -59,16 +35,15 @@ function formatStream(stream: { sampleRate: number; channels: number; bufferFram
 
 function DeviceRow({ kind, devices, value, onChange }: {
   kind: "input" | "output";
-  devices: DeviceOption[];
+  devices: NativeDevice[];
   value: string;
   onChange: (deviceId: string) => void;
 }) {
   const id = useId();
-  const { native } = useVoiceSettingsEnv();
   const status = useNativeVoiceStore((s) => s.deviceStatus);
-  const stream = native ? status?.[kind] : null;
-  const error = native ? status?.[kind === "input" ? "inputError" : "outputError"] : null;
-  const fellBack = native && !!status?.[kind === "input" ? "inputFallback" : "outputFallback"];
+  const stream = status?.[kind];
+  const error = status?.[kind === "input" ? "inputError" : "outputError"];
+  const fellBack = !!status?.[kind === "input" ? "inputFallback" : "outputFallback"];
 
   // A saved device that is gone shows (and works) as the system default.
   const known = devices.some((d) => d.id === value) ? value : "";
@@ -130,12 +105,11 @@ function LiveGateMeter() {
 }
 
 function SensitivityRow() {
-  const { native } = useVoiceSettingsEnv();
   const { sensitivity, updateAudioSetting, inCall } = useVoiceStore(useShallow((s) => ({
     sensitivity: s.audioSettings.sensitivity, updateAudioSetting: s.updateAudioSetting, inCall: !!s.connectedChannelId,
   })));
   // Live only while the engine runs: in a call or during the mic test.
-  const live = useNativeVoiceStore((s) => !!(native && s.stats?.running && (inCall || (s.micTest && s.stats.micTest))));
+  const live = useNativeVoiceStore((s) => !!(s.stats?.running && (inCall || (s.micTest && s.stats.micTest))));
   const id = useId();
 
   return (
@@ -146,7 +120,7 @@ function SensitivityRow() {
       description={
         <>
           How sure Flux must be that you are speaking before it sends your voice. Left picks up whispers, right needs a clear voice.
-          {native && !live && " Run the mic test to see your voice against it."}
+          {!live && " Run the mic test to see your voice against it."}
         </>
       }
     >
@@ -172,11 +146,7 @@ export function VoiceTab() {
     audioSettings: s.audioSettings, updateAudioSetting: s.updateAudioSetting,
   })));
   const pushToTalk = useKeybindsStore((s) => s.keybinds.some((kb) => kb.action === "push-to-talk" && kb.key !== null));
-  // In the desktop app voice runs in the native engine, which has its own devices and models.
-  const { native } = useVoiceSettingsEnv();
-  const browserDevices = useMediaDevices(!native);
-  const nativeDevices = useNativeDevices(native);
-  const devices = native ? nativeDevices : browserDevices;
+  const devices = useNativeDevices();
 
   return (
     <>
@@ -201,16 +171,7 @@ export function VoiceTab() {
       </SettingsSection>
 
       <SettingsSection label="Processing">
-        {native ? (
-          <NoiseModelRow />
-        ) : (
-          <ToggleRow
-            label="Noise suppression"
-            description="Your browser's noise suppression"
-            checked={!!audioSettings.noiseSuppression}
-            onChange={(v) => updateAudioSetting("noiseSuppression", v)}
-          />
-        )}
+        <NoiseModelRow />
         <ToggleRow
           label="Echo cancellation"
           description="Keeps others from hearing themselves through your speakers"
@@ -223,21 +184,11 @@ export function VoiceTab() {
           checked={audioSettings.autoGainControl}
           onChange={(v) => updateAudioSetting("autoGainControl", v)}
         />
-        {!native && (
-          <ToggleRow
-            label="Adaptive bitrate"
-            description="Lowers quality when the network is struggling"
-            checked={audioSettings.adaptiveBitrate}
-            onChange={(v) => updateAudioSetting("adaptiveBitrate", v)}
-          />
-        )}
       </SettingsSection>
 
-      {native && (
-        <SettingsSection label="Mic test">
-          <MicTest />
-        </SettingsSection>
-      )}
+      <SettingsSection label="Mic test">
+        <MicTest />
+      </SettingsSection>
 
       <SettingsSection label="Voice activity">
         <ToggleRow

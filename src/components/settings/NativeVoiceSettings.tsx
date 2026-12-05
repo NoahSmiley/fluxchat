@@ -11,14 +11,13 @@ import { LevelMeter, MeterScale } from "./LevelMeter.js";
 import { useVoiceSettingsEnv } from "./voiceEnv.js";
 
 /** The engine's devices, refreshed when it reports a change (plug, unplug, default moved). */
-export function useNativeDevices(enabled: boolean): { inputs: NativeDevice[]; outputs: NativeDevice[] } {
+export function useNativeDevices(): { inputs: NativeDevice[]; outputs: NativeDevice[] } {
   const devices = useNativeVoiceStore((s) => s.devices);
   useEffect(() => {
-    if (!enabled) return;
     nativeVoice.devices()
       .then((list) => useNativeVoiceStore.setState({ devices: list }))
       .catch((e) => dbg("voice", "Listing audio devices failed", e));
-  }, [enabled]);
+  }, []);
   return devices ?? { inputs: [], outputs: [] };
 }
 

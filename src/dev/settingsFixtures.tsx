@@ -79,7 +79,7 @@ function useLiveStats(overrides: Partial<NativeStats> = {}, startAt = 1.2) {
   }, []);
 }
 
-const nativeEnv = { native: true, models: MODELS };
+const nativeEnv = { models: MODELS };
 
 function Sheet({ tab, children }: { tab: SettingsTab; children: ReactNode }) {
   return (
