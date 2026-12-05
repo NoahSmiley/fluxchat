@@ -82,6 +82,10 @@ CREATE TABLE IF NOT EXISTS "messages" (
     suppress_embeds INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_messages_channel_time ON messages(channel_id, created_at);
+-- Server search returns the newest matches: one sender's (from:), and for filters
+-- without an index of their own (has:, before:, after:) the newest messages overall.
+CREATE INDEX IF NOT EXISTS idx_messages_sender_time ON messages(sender_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_messages_time ON messages(created_at);
 
 CREATE TABLE IF NOT EXISTS "memberships" (
     user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,

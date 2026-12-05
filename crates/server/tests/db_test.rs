@@ -32,6 +32,28 @@ async fn columns(pool: &SqlitePool) -> BTreeMap<String, BTreeSet<String>> {
     out
 }
 
+/// Index name to its columns, for every index the schema makes (not SQLite's own).
+async fn indexes(pool: &SqlitePool) -> BTreeMap<String, Vec<String>> {
+    let names: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%'",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+
+    let mut out = BTreeMap::new();
+    for name in names {
+        let columns: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM pragma_index_info(?) ORDER BY seqno")
+                .bind(&name)
+                .fetch_all(pool)
+                .await
+                .unwrap();
+        out.insert(name, columns);
+    }
+    out
+}
+
 #[tokio::test]
 async fn every_pooled_connection_enforces_foreign_keys() {
     let path = std::env::temp_dir().join(format!("flux-db-test-{}.db", uuid::Uuid::new_v4()));
@@ -87,12 +109,12 @@ async fn upgraded_legacy_database_matches_a_fresh_one() {
 
     assert_eq!(columns(&legacy).await, columns(&fresh).await);
 
-    let index_columns: Vec<String> =
-        sqlx::query_scalar("SELECT name FROM pragma_index_info('idx_account_user_provider')")
-            .fetch_all(&legacy)
-            .await
-            .unwrap();
-    assert_eq!(index_columns, ["userId", "providerId"]);
+    let upgraded = indexes(&legacy).await;
+    assert_eq!(upgraded, indexes(&fresh).await);
+    assert_eq!(upgraded["idx_account_user_provider"], ["userId", "providerId"]);
+    // Server search by sender and by date.
+    assert_eq!(upgraded["idx_messages_sender_time"], ["sender_id", "created_at"]);
+    assert_eq!(upgraded["idx_messages_time"], ["created_at"]);
 }
 
 /// Tables and columns that older databases still have, with data in them,
