@@ -3,7 +3,7 @@
 //! Every participant has its own key per epoch, handed in by the call's MLS
 //! member as 32 raw bytes. LiveKit derives the 128-bit AES-GCM frame key from
 //! them with PBKDF2 (SHA-256, 100,000 rounds, salt `LKFrameEncryptionKey`),
-//! the same on Rust, JS and Swift, and keeps them in a ring of 16 per
+//! the same on Rust and JS, and keeps them in a ring of 16 per
 //! participant: index `epoch mod 16`.
 //! Receivers take the index from each frame's trailer, so old and new keys
 //! both decrypt while a change goes round.
