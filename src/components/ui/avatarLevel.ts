@@ -6,7 +6,7 @@
 
 interface Ring {
   el: HTMLElement;
-  /** The level right now, 0..1. Polled every frame. */
+  /** The level right now, 0..1, or below 0 to switch the ring off at once. Polled every frame. */
   read: () => number;
   /** Ring width, in px. */
   width: number;
@@ -42,7 +42,14 @@ function tick(now: number) {
   lastTime = now;
   const reduced = !!reducedMotion?.matches;
   for (const ring of rings) {
-    const target = clamp01(ring.read());
+    const raw = ring.read();
+    // Below zero: off this frame, no release (muting; a sentence ending still fades).
+    if (raw < 0) {
+      ring.value = 0;
+      apply(ring);
+      continue;
+    }
+    const target = clamp01(raw);
     if (reduced) {
       ring.value = target > REDUCED_THRESHOLD ? 1 : 0;
     } else {
