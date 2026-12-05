@@ -6,18 +6,16 @@
   the global push-to-talk path into the engine and the audio workers' MMCSS priority.
 - Voice RED is off everywhere. The LiveKit Rust SDK (0.12.1) sets codec preferences only for video,
   so the desktop microphone cannot send `audio/red`. Turning it back on needs the SDK to order audio
-  codecs, then a check of every direction: desktop, browser and iOS, each to the others
-  (`crates/flux-voice/interop` covers desktop to browser).
+  codecs, then a check between two desktop apps.
 - Native voice: sound the webview plays (screen-share audio, the soundboard, join cues, lobby music)
   is not part of the echo canceller's reference, so on open speakers its echo is not removed.
   Screen-share audio could move into the engine as a subscribe-only screen-room participant.
 - Native voice: changing a room's bitrate republishes the microphone (LiveKit has no in-place Opus
-  bitrate change), a short gap for listeners; adaptive bitrate applies to browsers only.
+  bitrate change), a short gap for listeners.
 - DM keys are per install and the server keeps one public key per user, so a new device or cleared
   storage makes DM history unreadable for both sides. Needs per-device keys or key backup.
 - Anyone with an Athion account can sign in and join; there is no invite or allow-list since the
   whitelist routes were removed.
-- The iOS app still signs in with the removed email/password endpoints instead of SSO.
 
 ## Features
 

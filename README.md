@@ -3,7 +3,7 @@
 Flux is a self-hosted, Discord-style chat app for a small group: text channels with search, end-to-end
 encrypted direct messages, drop-in voice rooms with screen sharing (LiveKit), shared Spotify and YouTube
 listening sessions, a soundboard, and custom emoji. People use it through a desktop app for Windows and
-macOS (Tauri around a React client) that talks to one Rust server. A native iOS client lives in `ios/`.
+macOS (Tauri around a React client) that talks to one Rust server.
 
 How the pieces fit together, the encryption design and the deployment model are in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Open work is in [todo.md](todo.md).
@@ -16,10 +16,11 @@ How the pieces fit together, the encryption design and the deployment model are 
 | `crates/shared` | Limits and validation helpers used by the server |
 | `crates/flux-audio` | The desktop app's voice processing: echo cancellation, noise models, gain control |
 | `crates/flux-voice` | The desktop app's native voice client: devices, mixing, the LiveKit transport |
+| `crates/flux-stream` | Go Live: native screen capture and hardware video encoding on macOS and Windows |
+| `crates/flux-e2ee` | Call encryption: the MLS group every call member shares |
 | `src/` | Web client: React 19, TypeScript, Zustand, Vite |
 | `src-tauri/` | Desktop shell: Tauri 2 config plus the native commands the client calls |
-| `ios/FluxChat` | Native SwiftUI client (XcodeGen project) |
-| `scripts/` | Dev launcher and the `npm install` hooks |
+| `scripts/` | Dev launcher, and the build of the call encryption's WebAssembly |
 | `livekit-server/livekit.yaml` | LiveKit config used by the launcher and `docker-compose.yml` |
 
 ## Running locally
@@ -31,7 +32,7 @@ the desktop app the [Tauri prerequisites](https://v2.tauri.app/start/prerequisit
 
 ```sh
 cp .env.example .env     # the defaults work for local development
-npm install              # also copies the VAD assets into public/
+npm install
 ```
 
 Then start the three processes, each in its own terminal:
@@ -45,12 +46,6 @@ npm run tauri dev                                     # desktop app, served by V
 (With the binary in `livekit-server/`, run `livekit-server/livekit-server --config livekit-server/livekit.yaml`.)
 Or run `node scripts/launcher.mjs`, which starts all three and shows their logs, with start, stop and
 restart buttons, at http://localhost:9000.
-
-`npm run dev` serves the client to a normal browser at http://127.0.0.1:1420 instead; Vite proxies
-`/api` and `/gateway` to the server. The desktop-only pieces are then missing: the native voice engine
-(the browser uses its own audio processing instead), global push-to-talk (Windows), game and music
-activity detection, system-wide idle detection (the browser only sees input to the page), popout
-windows, and auto-update.
 
 The desktop app's default noise model, DPDFNet-2, needs its weights file (10.5 MB, Apache-2.0). The
 first build of `src-tauri` fetches it into `src-tauri/resources/models` (pinned revision, SHA-256

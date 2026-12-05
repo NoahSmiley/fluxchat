@@ -7,8 +7,6 @@ export function loadAudioSettings(): AudioSettings {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (!saved) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(saved);
-    // noiseSuppression used to be a model name ("off" | "rnnoise" | ...).
-    if (typeof parsed.noiseSuppression === "string") parsed.noiseSuppression = parsed.noiseSuppression !== "off";
     // Until the user picks a noise model, the default is used, whatever was saved before.
     if (parsed.noiseModelManual !== true) {
       parsed.noiseModel = DEFAULT_NOISE_MODEL;

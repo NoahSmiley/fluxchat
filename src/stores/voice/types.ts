@@ -9,8 +9,6 @@ export interface AudioSettings {
   audioInputDeviceId: string;
   audioOutputDeviceId: string;
   dtx: boolean;
-  /** Kept in stored settings; the native engine doesn't use it (nor `adaptiveBitrate`). */
-  noiseSuppression: boolean;
   /** The desktop app's noise model (see `voice_models`); DPDFNet-2 unless the user picked one. */
   noiseModel: string;
   /** The user picked `noiseModel`; otherwise it is the default and may fall back on slow machines. */
@@ -20,7 +18,6 @@ export interface AudioSettings {
   voiceGating: boolean;
   /** Voice gating threshold, 0 (most sensitive) to 1. */
   sensitivity: number;
-  adaptiveBitrate: boolean;
   /** Linear gain, 0–2. */
   micVolume: number;
   /** Linear gain, 0–2. */
@@ -33,14 +30,12 @@ export const DEFAULT_SETTINGS: AudioSettings = {
   audioInputDeviceId: "",
   audioOutputDeviceId: "",
   dtx: false,
-  noiseSuppression: true,
   noiseModel: DEFAULT_NOISE_MODEL,
   noiseModelManual: false,
   echoCancellation: true,
   autoGainControl: true,
   voiceGating: true,
   sensitivity: 0.5,
-  adaptiveBitrate: true,
   micVolume: 1.0,
   speakerVolume: 1.0,
 };
