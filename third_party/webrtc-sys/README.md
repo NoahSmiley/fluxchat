@@ -15,8 +15,11 @@
 > Linux, Android and iOS parts are removed: the NVIDIA, VA-API and Jetson
 > encoders, the lazy-loading stubs, the DMA-BUF frame buffer, the Android
 > bindings, the Linux benchmarks under `test/`, their `#if` blocks in the
-> shared sources, and the libwebrtc build scripts and patches for those
-> platforms (`libwebrtc/` keeps the macOS and Windows ones).
+> shared sources, and upstream's `libwebrtc/` build scripts and patches: Flux
+> links LiveKit's prebuilt libwebrtc (downloaded by `build.rs`), so nothing
+> here builds libwebrtc from source. A custom build can still be used through
+> `LK_CUSTOM_WEBRTC`; the scripts for making one are in LiveKit's
+> `rust-sdks` repository (`webrtc-sys/libwebrtc/`).
 
 This crate provides wrapper over the WebRTC API for use from Rust.
 We use the crate [cxx.rs](https://cxx.rs/) to simplify our bindings.
