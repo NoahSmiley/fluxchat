@@ -54,7 +54,7 @@ use windows::Win32::System::Variant::{VARIANT, VT_BOOL, VT_UI4};
 use super::bitstream::Normalizer;
 use super::device::{Ctx, Gpu};
 use super::input::InputStage;
-use super::stats::StatsWindow;
+use crate::stats::StatsWindow;
 use super::texture::Surface;
 use super::thread::{Com, Mmcss};
 use crate::{
@@ -895,7 +895,7 @@ impl Session {
             .stats
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .frame_out(now, encode_us, au.keyframe);
+            .frame_out(now, encode_us);
         sink(EncodedFrame {
             codec: self.config.codec,
             data: au.data,

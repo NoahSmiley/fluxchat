@@ -519,8 +519,8 @@ mod win {
             capture_stats.frames_skipped
         );
         println!(
-            "  encode:  {} in, {} out, {} dropped, {} keyframes",
-            stats.frames_in, stats.frames_out, stats.frames_dropped, stats.keyframes
+            "  encode:  {} in, {} out, {} dropped",
+            stats.frames_in, stats.frames_out, stats.frames_dropped
         );
         if out.frames > 0 {
             println!(

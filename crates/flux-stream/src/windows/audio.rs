@@ -33,7 +33,7 @@ use windows::Win32::System::Com::{CoCreateInstance, BLOB, CLSCTX_ALL};
 use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcessId, WaitForSingleObject};
 use windows::Win32::System::Variant::VT_BLOB;
 
-use super::clock;
+use crate::clock;
 use super::device::Ctx;
 use super::thread::{Com, Mmcss};
 use crate::{now_us, AudioChunk, AudioSink, CaptureStats, Result, StreamError};

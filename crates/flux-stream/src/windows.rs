@@ -9,7 +9,6 @@
 mod audio;
 mod bitstream;
 mod capture;
-mod clock;
 mod convert;
 mod dda;
 mod device;
@@ -19,7 +18,6 @@ mod mf;
 mod nvenc;
 mod preset;
 mod probe;
-mod stats;
 mod targets;
 mod texture;
 mod thread;

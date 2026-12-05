@@ -372,8 +372,3 @@ extern "C" {
     pub fn CGMainDisplayID() -> u32;
     pub fn CGPreflightScreenCaptureAccess() -> bool;
 }
-
-// mach_absolute_time: the host clock ScreenCaptureKit stamps frames with.
-extern "C" {
-    pub fn mach_absolute_time() -> u64;
-}

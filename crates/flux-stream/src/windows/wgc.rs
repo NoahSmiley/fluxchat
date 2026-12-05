@@ -24,7 +24,7 @@ use windows::Win32::System::WinRT::Direct3D11::{
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 
 use super::capture::{Next, Source, SourceFrame};
-use super::clock;
+use crate::clock;
 use super::convert::Rotation;
 use super::device::{Ctx, Gpu};
 use super::targets::Resolved;

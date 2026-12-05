@@ -30,7 +30,7 @@ use super::bitstream::Normalizer;
 use super::device::Gpu;
 use super::input::InputStage;
 use super::preset::{preset, Preset};
-use super::stats::StatsWindow;
+use crate::stats::StatsWindow;
 use super::texture::Surface;
 use super::thread::{Com, Mmcss};
 use super::EncoderOptions;
@@ -720,7 +720,7 @@ impl Session {
                         .stats
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
-                        .frame_out(now, encode_us, keyframe);
+                        .frame_out(now, encode_us);
                     sink(EncodedFrame {
                         codec: self.codec,
                         data,

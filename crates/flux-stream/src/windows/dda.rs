@@ -28,7 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::capture::{Next, Source, SourceFrame};
-use super::clock;
+use crate::clock;
 use super::convert::Rotation;
 use super::device::{Ctx, Gpu};
 use super::texture::{create_texture, texture_desc};

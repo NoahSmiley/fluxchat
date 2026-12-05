@@ -12,7 +12,6 @@
 
 pub mod capture;
 mod cf;
-pub mod clock;
 pub mod encoder;
 mod ffi;
 pub mod surface;

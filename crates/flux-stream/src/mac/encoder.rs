@@ -4,12 +4,12 @@
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::cf::{self, Cf, Dict};
 use super::ffi::*;
+use crate::stats::StatsWindow;
 use crate::{
     Codec, EncodedFrame, EncodedSink, Encoder, EncoderConfig, EncoderStats, Frame, Result,
     StreamError,
@@ -22,12 +22,7 @@ struct Shared {
     sink: Mutex<EncodedSink>,
     /// Frames handed to the session and not yet called back, by sequence number.
     pending: Mutex<VecDeque<Pending>>,
-    frames_in: AtomicU64,
-    frames_out: AtomicU64,
-    frames_dropped: AtomicU64,
-    keyframes: AtomicU64,
-    /// Encode times (microseconds) over the last second.
-    times: Mutex<VecDeque<(Instant, u32)>>,
+    stats: Mutex<StatsWindow>,
     /// Reused for each access unit's raw bytes.
     scratch: Mutex<Vec<u8>>,
 }
@@ -50,7 +45,7 @@ pub struct VtEncoder {
 }
 
 // SAFETY: VTCompressionSession may be driven from any thread (one at a time, which `&mut self`
-// guarantees); `Shared` is only touched through its mutexes and atomics.
+// guarantees); `Shared` is only touched through its mutexes.
 unsafe impl Send for VtEncoder {}
 
 fn status(what: &str, r: OSStatus) -> Result<()> {
@@ -68,11 +63,7 @@ impl VtEncoder {
             codec: config.codec,
             sink: Mutex::new(out),
             pending: Mutex::new(VecDeque::new()),
-            frames_in: AtomicU64::new(0),
-            frames_out: AtomicU64::new(0),
-            frames_dropped: AtomicU64::new(0),
-            keyframes: AtomicU64::new(0),
-            times: Mutex::new(VecDeque::new()),
+            stats: Mutex::default(),
             scratch: Mutex::new(Vec::new()),
         }));
         // VideoToolbox's low-latency rate control for H.264 (and AV1), not for HEVC. Measured on
@@ -275,7 +266,7 @@ impl Encoder for VtEncoder {
             timestamp_us: frame.timestamp_us,
             submitted: Instant::now(),
         });
-        shared.frames_in.fetch_add(1, Ordering::Relaxed);
+        shared.stats.lock().unwrap().frame_in();
         let props = if force_keyframe {
             self.force_key.as_ptr()
         } else {
@@ -301,7 +292,7 @@ impl Encoder for VtEncoder {
             if let Some(i) = pending.iter().position(|p| p.seq == seq) {
                 pending.remove(i);
             }
-            shared.frames_dropped.fetch_add(1, Ordering::Relaxed);
+            shared.stats.lock().unwrap().dropped(1);
             return status("VTCompressionSessionEncodeFrame", r);
         }
         Ok(())
@@ -342,35 +333,7 @@ impl Encoder for VtEncoder {
     }
 
     fn stats(&self) -> EncoderStats {
-        let s = self.shared();
-        let (mean, max) = {
-            let mut t = s.times.lock().unwrap();
-            prune(&mut t);
-            let n = t.len().max(1) as u64;
-            let sum: u64 = t.iter().map(|(_, us)| *us as u64).sum();
-            (
-                (sum / n) as u32,
-                t.iter().map(|(_, us)| *us).max().unwrap_or(0),
-            )
-        };
-        EncoderStats {
-            frames_in: s.frames_in.load(Ordering::Relaxed),
-            frames_out: s.frames_out.load(Ordering::Relaxed),
-            frames_dropped: s.frames_dropped.load(Ordering::Relaxed),
-            keyframes: s.keyframes.load(Ordering::Relaxed),
-            encode_us_mean: mean,
-            encode_us_max: max,
-        }
-    }
-}
-
-fn prune(t: &mut VecDeque<(Instant, u32)>) {
-    let now = Instant::now();
-    while t
-        .front()
-        .is_some_and(|(at, _)| now.duration_since(*at) > Duration::from_secs(1))
-    {
-        t.pop_front();
+        self.shared().stats.lock().unwrap().snapshot(Instant::now())
     }
 }
 
@@ -426,7 +389,7 @@ fn on_output(shared: &Shared, seq: u64, status: OSStatus, flags: u32, sbuf: CMSa
         .as_micros()
         .min(u32::MAX as u128) as u32;
     if status != 0 || flags & kVTEncodeInfo_FrameDropped != 0 || sbuf.is_null() {
-        shared.frames_dropped.fetch_add(1, Ordering::Relaxed);
+        shared.stats.lock().unwrap().dropped(1);
         log::warn!("VideoToolbox dropped a frame (status {status}, flags {flags:#x})");
         return;
     }
@@ -435,19 +398,12 @@ fn on_output(shared: &Shared, seq: u64, status: OSStatus, flags: u32, sbuf: CMSa
     let au = unsafe { access_unit(shared.codec, sbuf, &mut scratch) };
     drop(scratch);
     let Some((data, keyframe, width, height)) = au else {
-        shared.frames_dropped.fetch_add(1, Ordering::Relaxed);
+        shared.stats.lock().unwrap().dropped(1);
         log::warn!("VideoToolbox produced an access unit that could not be read");
         return;
     };
-    shared.frames_out.fetch_add(1, Ordering::Relaxed);
-    if keyframe {
-        shared.keyframes.fetch_add(1, Ordering::Relaxed);
-    }
-    {
-        let mut t = shared.times.lock().unwrap();
-        t.push_back((Instant::now(), encode_us));
-        prune(&mut t);
-    }
+    let now = Instant::now();
+    shared.stats.lock().unwrap().frame_out(now, encode_us);
     let frame = EncodedFrame {
         codec: shared.codec,
         data,

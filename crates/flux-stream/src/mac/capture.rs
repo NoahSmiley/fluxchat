@@ -26,9 +26,9 @@ use objc2_screen_capture_kit::{
 };
 
 use super::cf;
-use super::clock::host_ticks_to_now_us;
 use super::ffi::*;
 use super::surface::Surface;
+use crate::clock::host_ticks_to_now_us;
 use crate::{
     AudioChunk, AudioSink, CaptureConfig, CaptureTarget, Capturer, Frame, FrameSink, Result,
     StreamError, TargetKind,

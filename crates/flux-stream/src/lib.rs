@@ -11,7 +11,12 @@
 
 use std::time::Duration;
 
+mod clock;
+#[cfg(any(target_os = "macos", windows))]
+mod stats;
 pub mod synthetic;
+
+pub use clock::now_us;
 
 #[cfg(target_os = "macos")]
 pub mod mac;
@@ -207,7 +212,6 @@ pub struct EncoderStats {
     pub frames_in: u64,
     pub frames_out: u64,
     pub frames_dropped: u64,
-    pub keyframes: u64,
     /// Mean and worst time in the encoder over the last second.
     pub encode_us_mean: u32,
     pub encode_us_max: u32,
@@ -232,12 +236,4 @@ pub mod platform_surface {
     /// Hosts without a backend only run the synthetic source.
     #[cfg(not(any(target_os = "macos", windows)))]
     pub struct Surface;
-}
-
-/// Microseconds on the monotonic clock every timestamp in this crate uses.
-pub fn now_us() -> i64 {
-    use std::sync::OnceLock;
-    use std::time::Instant;
-    static START: OnceLock<Instant> = OnceLock::new();
-    START.get_or_init(Instant::now).elapsed().as_micros() as i64
 }
