@@ -19,8 +19,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use windows::core::{Interface, GUID};
-// `RECT` is named by the generated bindings (`use super::{GUID, RECT}`).
-use windows::Win32::Foundation::{HMODULE, RECT};
+use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::System::LibraryLoader::{
     GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
@@ -137,7 +136,8 @@ const MAX_REGISTERED: usize = 16;
 struct Api(NV_ENCODE_API_FUNCTION_LIST, CreateInstanceFn);
 
 // SAFETY: a table of function pointers into the driver DLL, filled once and never mutated, and
-// the DLL's own entry point; the DLL is never unloaded. The raw pointers in it are reserved fields that are never read.
+// the DLL's own entry point; the DLL is never unloaded. The raw pointers in it (reserved fields,
+// and the slots Flux never calls) are never read.
 unsafe impl Send for Api {}
 // SAFETY: as above.
 unsafe impl Sync for Api {}
