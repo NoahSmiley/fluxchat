@@ -8,36 +8,6 @@ import { Toast, ToastPortal, TOAST_EXIT_MS } from "@/layouts/Toasts.js";
 
 type ShownStatus = Extract<UpdateStatus, "available" | "downloading" | "ready" | "error">;
 
-/** The update notice for one updater state. */
-export function UpdateToastView({ status, version, progress, state, onInstall, onRelaunch, onDismiss }: {
-  status: ShownStatus;
-  version: string | null;
-  progress: number;
-  state?: "entering" | "exiting" | "idle";
-  onInstall: () => void;
-  onRelaunch: () => void;
-  onDismiss: () => void;
-}) {
-  const dismiss = (label: string) => <Button size="sm" variant="ghost" onClick={onDismiss}>{label}</Button>;
-  const toast = {
-    available: {
-      icon: <ArrowDownToLine />,
-      title: version ? `Flux ${version} is available` : "An update is available",
-      description: "Download it now; a restart finishes the update.",
-      actions: <>{dismiss("Later")}<Button size="sm" variant="primary" onClick={onInstall}>Update</Button></>,
-    },
-    downloading: { icon: <Spinner size={16} label="Downloading" />, title: <>Downloading update <span className="tabular-nums">{progress}%</span></> },
-    ready: {
-      icon: <RotateCw />,
-      title: "Update ready",
-      description: "Restart Flux to finish updating.",
-      actions: <Button size="sm" variant="primary" onClick={onRelaunch}>Restart</Button>,
-    },
-    error: { icon: <CircleAlert />, title: "The update didn't install", description: "Flux will try again next time it starts.", actions: dismiss("Dismiss") },
-  }[status];
-  return <Toast state={state} {...toast} />;
-}
-
 const isShown = (status: UpdateStatus): status is ShownStatus =>
   status === "available" || status === "downloading" || status === "ready" || status === "error";
 
@@ -58,23 +28,30 @@ export function UpdateToast() {
 
   const visible = isShown(status) && (status !== "error" || installing);
   const shown = !dismissed && visible ? [{ key: "update", status }] : [];
+  const dismiss = (label: string) => <Button size="sm" variant="ghost" onClick={() => setDismissed(true)}>{label}</Button>;
+  // The notice for each state the updater shows.
+  const toast = (shownStatus: ShownStatus) => ({
+    available: {
+      icon: <ArrowDownToLine />,
+      title: version ? `Flux ${version} is available` : "An update is available",
+      description: "Download it now; a restart finishes the update.",
+      actions: <>{dismiss("Later")}<Button size="sm" variant="primary" onClick={() => { setInstalling(true); downloadAndInstall(); }}>Update</Button></>,
+    },
+    downloading: { icon: <Spinner size={16} label="Downloading" />, title: <>Downloading update <span className="tabular-nums">{progress}%</span></> },
+    ready: {
+      icon: <RotateCw />,
+      title: "Update ready",
+      description: "Restart Flux to finish updating.",
+      actions: <Button size="sm" variant="primary" onClick={relaunch}>Restart</Button>,
+    },
+    error: { icon: <CircleAlert />, title: "The update didn't install", description: "Flux will try again next time it starts.", actions: dismiss("Dismiss") },
+  }[shownStatus]);
   return (
     <ToastPortal>
       <AnimatedList
         items={shown}
         duration={TOAST_EXIT_MS}
-        renderItem={(item, state) => (
-          <UpdateToastView
-            key={item.key}
-            status={item.status}
-            version={version}
-            progress={progress}
-            state={state}
-            onInstall={() => { setInstalling(true); downloadAndInstall(); }}
-            onRelaunch={relaunch}
-            onDismiss={() => setDismissed(true)}
-          />
-        )}
+        renderItem={(item, state) => <Toast key={item.key} state={state} {...toast(item.status)} />}
       />
     </ToastPortal>
   );

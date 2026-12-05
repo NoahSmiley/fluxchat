@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode, type UIEvent } from "react";
+import { useRef, useState, type UIEvent } from "react";
 import { X } from "lucide-react";
 import { useUIStore } from "@/stores/ui.js";
 import { useChatStore } from "@/stores/chat/index.js";
@@ -38,23 +38,21 @@ const SERVER_TABS = {
 } as const;
 
 const TAB_LABELS = { ...USER_TABS, ...APP_TABS, ...SERVER_TABS };
-export type SettingsTab = keyof typeof TAB_LABELS;
+type SettingsTab = keyof typeof TAB_LABELS;
 
 const tabsOf = (group: object) => Object.keys(group) as SettingsTab[];
 
 /**
  * The settings sheet: a centered dialog with grouped navigation on the left and the page on the
- * right. SettingsModal drives it; dev fixtures render it around a page in a chosen state.
+ * right. The active server's pages are listed when there is one.
  */
-export function SettingsSheet({ open, onClose, tab, onSelect, serverName, children }: {
-  open: boolean;
-  onClose: () => void;
-  tab: SettingsTab;
-  onSelect: (tab: SettingsTab) => void;
-  /** The active server's name; its pages are listed when there is one. */
-  serverName?: string;
-  children: ReactNode;
-}) {
+export function SettingsModal() {
+  const settingsOpen = useUIStore((s) => s.settingsOpen);
+  const closeSettings = useUIStore((s) => s.closeSettings);
+  const server = useChatStore((s) => s.servers.find((sv) => sv.id === s.activeServerId));
+  // Stays mounted while closed, so reopening returns to the last page.
+  const [activeTab, setActiveTab] = useState<SettingsTab>("profile");
+  const tab = !server && activeTab.startsWith("server-") ? "profile" : activeTab;
   const [scrolled, setScrolled] = useState(false);
   // Opening puts focus on the current page's nav item, so Tab starts from where you are.
   const activeItem = useRef<HTMLButtonElement>(null);
@@ -71,7 +69,7 @@ export function SettingsSheet({ open, onClose, tab, onSelect, serverName, childr
           aria-current={t === tab ? "page" : undefined}
           onClick={() => {
             setScrolled(false);
-            onSelect(t);
+            setActiveTab(t);
           }}
         >
           {TAB_LABELS[t]}
@@ -81,18 +79,18 @@ export function SettingsSheet({ open, onClose, tab, onSelect, serverName, childr
   );
 
   return (
-    <Dialog open={open} onClose={onClose} size="sheet" bare aria-label="Settings" initialFocus={activeItem}>
+    <Dialog open={settingsOpen} onClose={closeSettings} size="sheet" bare aria-label="Settings" initialFocus={activeItem}>
       <div className="settings-layout">
         <nav className="settings-nav" aria-label="Settings">
           {group("User", tabsOf(USER_TABS))}
           {group("App", tabsOf(APP_TABS))}
-          {serverName && group(serverName, tabsOf(SERVER_TABS))}
+          {server?.name && group(server.name, tabsOf(SERVER_TABS))}
         </nav>
 
         <div className="settings-main">
           <header className="settings-header" data-scrolled={scrolled || undefined}>
             <h1 className="settings-title">{TAB_LABELS[tab]}</h1>
-            <IconButton label="Close" shortcut="Esc" icon={<X />} size="sm" tooltipSide="bottom" onClick={onClose} />
+            <IconButton label="Close" shortcut="Esc" icon={<X />} size="sm" tooltipSide="bottom" onClick={closeSettings} />
           </header>
           {/* Keyed by page, so each page opens at its top. */}
           <div
@@ -100,36 +98,21 @@ export function SettingsSheet({ open, onClose, tab, onSelect, serverName, childr
             className="settings-scroll"
             onScroll={(e: UIEvent<HTMLDivElement>) => setScrolled(e.currentTarget.scrollTop > 0)}
           >
-            {children}
+            {tab === "profile" && <ProfileTab />}
+            {tab === "appearance" && <AppearanceTab />}
+            {tab === "notifications" && <NotificationsTab />}
+            {tab === "voice" && <VoiceTab />}
+            {tab === "keybinds" && <KeybindsTab />}
+            {tab === "updates" && <UpdatesTab />}
+            {tab === "spotify" && <SpotifyTab />}
+            {tab === "debug" && <DebugTab />}
+            {server && tab === "server-overview" && <ServerOverviewTab server={server} />}
+            {server && tab === "server-members" && <ServerMembersTab server={server} />}
+            {server && tab === "server-emojis" && <EmojiTab server={server} />}
+            {server && tab === "server-soundboard" && <SoundboardTab serverId={server.id} />}
           </div>
         </div>
       </div>
     </Dialog>
-  );
-}
-
-export function SettingsModal() {
-  const settingsOpen = useUIStore((s) => s.settingsOpen);
-  const closeSettings = useUIStore((s) => s.closeSettings);
-  const server = useChatStore((s) => s.servers.find((sv) => sv.id === s.activeServerId));
-  // Stays mounted while closed, so reopening returns to the last page.
-  const [activeTab, setActiveTab] = useState<SettingsTab>("profile");
-  const tab = !server && activeTab.startsWith("server-") ? "profile" : activeTab;
-
-  return (
-    <SettingsSheet open={settingsOpen} onClose={closeSettings} tab={tab} onSelect={setActiveTab} serverName={server?.name}>
-      {tab === "profile" && <ProfileTab />}
-      {tab === "appearance" && <AppearanceTab />}
-      {tab === "notifications" && <NotificationsTab />}
-      {tab === "voice" && <VoiceTab />}
-      {tab === "keybinds" && <KeybindsTab />}
-      {tab === "updates" && <UpdatesTab />}
-      {tab === "spotify" && <SpotifyTab />}
-      {tab === "debug" && <DebugTab />}
-      {server && tab === "server-overview" && <ServerOverviewTab server={server} />}
-      {server && tab === "server-members" && <ServerMembersTab server={server} />}
-      {server && tab === "server-emojis" && <EmojiTab server={server} />}
-      {server && tab === "server-soundboard" && <SoundboardTab serverId={server.id} />}
-    </SettingsSheet>
   );
 }

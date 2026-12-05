@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Room, RoomEvent, Track, type RemoteTrack, type RemoteTrackPublication } from "livekit-client";
 import { Maximize, Minimize } from "lucide-react";
 import { onStateUpdate, sendCommand } from "@/lib/broadcast.js";
@@ -18,7 +18,7 @@ import { hasLayers, loadViewQuality, saveViewQuality, type ViewQuality } from "@
 const CLOSE_AFTER_END_MS = 2000;
 
 /** Where the viewer is: waiting for the main window, joining, showing the stream, or done. */
-export type ViewerPhase = "waiting" | "connecting" | "live" | "ended" | "disconnected" | "failed";
+type ViewerPhase = "waiting" | "connecting" | "live" | "ended" | "disconnected" | "failed";
 
 const PHASE_TEXT: Record<Exclude<ViewerPhase, "live">, string> = {
   waiting: "Waiting for a screen share",
@@ -56,60 +56,10 @@ function useFullscreen() {
   return [fullscreen, set] as const;
 }
 
-interface ScreenShareViewerProps {
-  videoRef: RefObject<HTMLVideoElement | null>;
-  sharerName: string | null;
-  phase: ViewerPhase;
-  /** The stream shown, for its stats and layers. */
-  publication?: RemoteTrackPublication | null;
-  /** The quality asked for, and changing it (shown only when the stream has layers). */
-  quality?: ViewQuality;
-  onQuality?: (quality: ViewQuality) => void;
-}
-
-/** The pop-out's viewer: who is sharing, live state and the measured video, quality, and fullscreen. */
-export function ScreenShareViewer({ videoRef, sharerName, phase, publication = null, quality = "auto", onQuality }: ScreenShareViewerProps) {
-  const [fullscreen, setFullscreen] = useFullscreen();
-  const stats = useVideoStats(videoRef, phase === "live", publication?.track ?? null);
-  const live = phase === "live";
-  const layered = live && !!publication && !!onQuality && hasLayers(publication);
-
-  return (
-    <div className="popout-viewer" data-fullscreen={fullscreen || undefined}>
-      <header className="popout-viewer-bar">
-        <div className="popout-viewer-title">
-          {live && <Badge tone="danger" variant="solid">Live</Badge>}
-          <span className="popout-viewer-name">{sharerName ? `${sharerName}'s screen` : "Screen share"}</span>
-        </div>
-        <div className="popout-viewer-end">
-          {live && stats && <span className="popout-viewer-stats" title={videoStatsDetail(stats)}>{formatVideoStats(stats)}</span>}
-          {layered && <ViewQualityMenu quality={quality} onChange={onQuality} />}
-          <IconButton
-            label={fullscreen ? "Exit full screen" : "Full screen"}
-            icon={fullscreen ? <Minimize /> : <Maximize />}
-            shortcut={fullscreen ? "Esc" : undefined}
-            tooltipSide="bottom"
-            onClick={() => setFullscreen(!fullscreen)}
-            disabled={!live && !fullscreen}
-          />
-        </div>
-      </header>
-      <div className="popout-viewer-stage" onDoubleClick={() => live && setFullscreen(!fullscreen)}>
-        <video ref={videoRef} autoPlay playsInline className="popout-viewer-video" data-hidden={!live || undefined} />
-        {!live && (
-          <div className="popout-viewer-status" role="status">
-            {(phase === "waiting" || phase === "connecting") && <Spinner size={16} />}
-            <span>{PHASE_TEXT[phase]}</span>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
 /**
- * Pop-out window for the main window's pinned screen share. It joins the room on its own
- * connection as a viewer, since joining as the user would kick the main window out. A native
+ * Pop-out window for the main window's pinned screen share: who is sharing, live state and the
+ * measured video, quality (when the stream has layers), and fullscreen. It joins the room on its
+ * own connection as a viewer, since joining as the user would kick the main window out. A native
  * stream is published by `<userId>-stream`; the main window says which identity to watch and
  * passes every sender's `screen` key, under both identities.
  */
@@ -120,6 +70,10 @@ export function PopoutScreenShareView() {
   const [sharerId, setSharerId] = useState<string | null>(null);
   const [publication, setPublication] = useState<RemoteTrackPublication | null>(null);
   const [quality, setQuality] = useState<ViewQuality>("auto");
+  const [fullscreen, setFullscreen] = useFullscreen();
+  const live = phase === "live";
+  const stats = useVideoStats(videoRef, live, publication?.track ?? null);
+  const layered = live && !!publication && hasLayers(publication);
   useLayerRequest(videoRef, publication, "full", quality);
 
   // The quality picked for this sharer before.
@@ -231,13 +185,34 @@ export function PopoutScreenShareView() {
   };
 
   return (
-    <ScreenShareViewer
-      videoRef={videoRef}
-      sharerName={sharerName}
-      phase={phase}
-      publication={publication}
-      quality={quality}
-      onQuality={changeQuality}
-    />
+    <div className="popout-viewer" data-fullscreen={fullscreen || undefined}>
+      <header className="popout-viewer-bar">
+        <div className="popout-viewer-title">
+          {live && <Badge tone="danger" variant="solid">Live</Badge>}
+          <span className="popout-viewer-name">{sharerName ? `${sharerName}'s screen` : "Screen share"}</span>
+        </div>
+        <div className="popout-viewer-end">
+          {live && stats && <span className="popout-viewer-stats" title={videoStatsDetail(stats)}>{formatVideoStats(stats)}</span>}
+          {layered && <ViewQualityMenu quality={quality} onChange={changeQuality} />}
+          <IconButton
+            label={fullscreen ? "Exit full screen" : "Full screen"}
+            icon={fullscreen ? <Minimize /> : <Maximize />}
+            shortcut={fullscreen ? "Esc" : undefined}
+            tooltipSide="bottom"
+            onClick={() => setFullscreen(!fullscreen)}
+            disabled={!live && !fullscreen}
+          />
+        </div>
+      </header>
+      <div className="popout-viewer-stage" onDoubleClick={() => live && setFullscreen(!fullscreen)}>
+        <video ref={videoRef} autoPlay playsInline className="popout-viewer-video" data-hidden={!live || undefined} />
+        {!live && (
+          <div className="popout-viewer-status" role="status">
+            {(phase === "waiting" || phase === "connecting") && <Spinner size={16} />}
+            <span>{PHASE_TEXT[phase]}</span>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }

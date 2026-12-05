@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { X } from "lucide-react";
 import { IconButton } from "./IconButton.js";
 import { LayerPortal } from "./internal/LayerPortal.js";
@@ -43,7 +43,10 @@ export function Dialog(props: DialogProps) {
   return <DialogLayer {...shown.current} onClose={props.onClose} closing={closing} rootRef={ref} />;
 }
 
-function DialogLayer({ open: _open, onClose, closing, rootRef, initialFocus, ...panel }: DialogProps & {
+function DialogLayer({
+  open: _open, onClose, closing, rootRef, initialFocus, size = "md", title, description, footer, children, bare = false, className,
+  "aria-label": ariaLabel,
+}: DialogProps & {
   closing: boolean;
   rootRef: RefObject<HTMLDivElement | null>;
 }) {
@@ -144,68 +147,36 @@ function DialogLayer({ open: _open, onClose, closing, rootRef, initialFocus, ...
           }}
         />
         <div className="ui-dialog-positioner">
-          <DialogPanel
-            {...panel}
-            sheetRef={sheetRef}
-            state={state}
-            showClose={!!panel.title}
-            onClose={onClose}
-            titleId={titleId}
-            descriptionId={descriptionId}
+          <div
+            ref={sheetRef}
             role="dialog"
-          />
+            aria-modal
+            aria-labelledby={title && !ariaLabel ? titleId : undefined}
+            aria-describedby={description ? descriptionId : undefined}
+            aria-label={ariaLabel}
+            tabIndex={-1}
+            className={`ui-dialog ui-motion ${className ?? ""}`}
+            data-size={size}
+            data-state={state}
+          >
+            {bare ? children : (
+              <>
+                {title && (
+                  <div className="ui-dialog-header">
+                    <div className="ui-dialog-heading">
+                      <h2 id={titleId} className="ui-dialog-title">{title}</h2>
+                      {description && <p id={descriptionId} className="ui-dialog-description">{description}</p>}
+                    </div>
+                    <IconButton className="ui-dialog-close" label="Close" icon={<X />} size="sm" onClick={onClose} />
+                  </div>
+                )}
+                {children !== undefined && children !== null && <div className="ui-dialog-body">{children}</div>}
+                {footer && <div className="ui-dialog-footer">{footer}</div>}
+              </>
+            )}
+          </div>
         </div>
       </div>
     </LayerPortal>
-  );
-}
-
-/**
- * The dialog sheet itself, without behavior. Dialog renders it; the showcase renders it inline to
- * show every state at once.
- */
-export function DialogPanel({
-  sheetRef, state = "open", size = "md", title, description, footer, children, bare = false, showClose = true,
-  onClose, titleId, descriptionId, className, role, "aria-label": ariaLabel,
-}: Omit<DialogProps, "open" | "onClose" | "initialFocus"> & {
-  sheetRef?: Ref<HTMLDivElement>;
-  state?: "open" | "closed";
-  showClose?: boolean;
-  onClose?: () => void;
-  titleId?: string;
-  descriptionId?: string;
-  role?: "dialog";
-}) {
-  return (
-    <div
-      ref={sheetRef}
-      role={role}
-      aria-modal={role ? true : undefined}
-      aria-labelledby={title && !ariaLabel ? titleId : undefined}
-      aria-describedby={description ? descriptionId : undefined}
-      aria-label={ariaLabel}
-      tabIndex={-1}
-      className={`ui-dialog ui-motion ${className ?? ""}`}
-      data-size={size}
-      data-state={state}
-    >
-      {bare ? children : (
-        <>
-          {(title || showClose) && (
-            <div className="ui-dialog-header">
-              <div className="ui-dialog-heading">
-                {title && <h2 id={titleId} className="ui-dialog-title">{title}</h2>}
-                {description && <p id={descriptionId} className="ui-dialog-description">{description}</p>}
-              </div>
-              {showClose && onClose && (
-                <IconButton className="ui-dialog-close" label="Close" icon={<X />} size="sm" onClick={onClose} />
-              )}
-            </div>
-          )}
-          {children !== undefined && children !== null && <div className="ui-dialog-body">{children}</div>}
-          {footer && <div className="ui-dialog-footer">{footer}</div>}
-        </>
-      )}
-    </div>
   );
 }

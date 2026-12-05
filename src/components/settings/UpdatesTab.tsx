@@ -14,18 +14,11 @@ const STATUS_LABELS: Record<UpdateStatus, string> = {
   error: "The update check failed",
 };
 
-/** What the updater exposes, so a fixture can show any state. */
-export type UpdaterView = Pick<ReturnType<typeof useUpdater>, "status" | "version" | "progress" | "error" | "checkForUpdate" | "downloadAndInstall" | "relaunch">;
-
 export function UpdatesTab() {
-  const betaUpdates = useUIStore((s) => s.betaUpdates);
-  return <UpdatesPage updater={useUpdater(betaUpdates)} />;
-}
-
-export function UpdatesPage({ updater }: { updater: UpdaterView }) {
   const { betaUpdates, setBetaUpdates } = useUIStore(useShallow((s) => ({
     betaUpdates: s.betaUpdates, setBetaUpdates: s.setBetaUpdates,
   })));
+  const updater = useUpdater(betaUpdates);
   const { status } = updater;
   const statusText = status === "available" && updater.version ? `Version ${updater.version} is available` : STATUS_LABELS[status];
 

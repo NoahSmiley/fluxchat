@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type R
 import { useShallow } from "zustand/react/shallow";
 import { useChatStore, teardownChatEvents } from "@/stores/chat/index.js";
 import { useDMStore } from "@/stores/dm/index.js";
-import { useUIStore, type SidebarPosition } from "@/stores/ui.js";
+import { useUIStore } from "@/stores/ui.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { gateway } from "@/lib/ws.js";
 import { glide } from "@/lib/glide.js";
@@ -81,52 +81,11 @@ function ResizeHandle({ onResize, onCommit }: { onResize: (delta: number) => voi
   return <div className="sidebar-resize" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" onPointerDown={startDrag} />;
 }
 
-/**
- * The window's grid: the rail (down the left or right edge, or a bar along the top or bottom),
- * the sidebar column (channels or conversations, with the voice panel at its foot) and the main
- * view. The rail's position is a user setting; the sidebar sits beside the main view in all four.
- */
-export function AppLayout({ position, rail, sidebar, voicePanel, main, sidebarWidth, onResizeSidebar, onCommitSidebar, children }: {
-  position: SidebarPosition;
-  rail: ReactNode;
-  /** Null hides the sidebar column. */
-  sidebar: ReactNode | null;
-  voicePanel?: ReactNode;
-  main: ReactNode;
-  sidebarWidth: number;
-  onResizeSidebar?: (delta: number) => void;
-  onCommitSidebar?: () => void;
-  children?: ReactNode;
-}) {
-  const style = { "--sidebar-width": sidebar ? `${sidebarWidth}px` : "0px" } as CSSProperties;
-
-  // Toasts sit in the corner clear of the rail.
-  useEffect(() => {
-    document.documentElement.dataset.rail = position;
-    return () => { delete document.documentElement.dataset.rail; };
-  }, [position]);
-
-  return (
-    <div className="app-layout" data-rail={position} data-sidebar={sidebar ? "" : undefined} style={style}>
-      <div className="app-rail">{rail}</div>
-      {sidebar && (
-        <aside className="app-sidebar" ref={glideSidebar}>
-          <div className="app-sidebar-content">{sidebar}</div>
-          {voicePanel}
-          {onResizeSidebar && <ResizeHandle onResize={onResizeSidebar} onCommit={onCommitSidebar ?? (() => {})} />}
-        </aside>
-      )}
-      <main className="app-main main-content">{main}</main>
-      {children}
-    </div>
-  );
-}
-
 /** Rooms, people and the voice panel come and go in the sidebar on the compositor (src/lib/glide.ts). */
 const glideSidebar = (el: HTMLElement | null) => (el ? glide(el) : undefined);
 
 /** An empty main view: a title and a line of guidance, centered. */
-export function EmptyState({ title, children }: { title?: string; children?: ReactNode }) {
+function EmptyState({ title, children }: { title?: string; children?: ReactNode }) {
   return (
     <div className="layout-empty">
       {title && <h2 className="layout-empty-title">{title}</h2>}
@@ -180,7 +139,18 @@ function MainView({ showingDMs }: { showingDMs: boolean }) {
   );
 }
 
+/**
+ * The window's grid: the rail (down the left or right edge, or a bar along the top or bottom),
+ * the sidebar column (channels or conversations, with the voice panel at its foot) and the main
+ * view. The rail's position is a user setting; the sidebar sits beside the main view in all four.
+ */
 export function MainLayout() {
+  const position = useUIStore((s) => s.sidebarPosition);
+  // Toasts sit in the corner clear of the rail.
+  useEffect(() => {
+    document.documentElement.dataset.rail = position;
+    return () => { delete document.documentElement.dataset.rail; };
+  }, [position]);
   useKeybindListener();
   useIdleDetection();
   const { loadServers, selectServer, servers, activeServerId, viewingVoice } = useChatStore(useShallow((s) => ({
@@ -191,7 +161,6 @@ export function MainLayout() {
     viewingVoice: s.channels.find((c) => c.id === s.activeChannelId)?.type === "voice",
   })));
   const showingDMs = useDMStore((s) => s.showingDMs);
-  const position = useUIStore((s) => s.sidebarPosition);
   const sidebar = useSidebarWidth();
 
   useEffect(() => {
@@ -209,22 +178,24 @@ export function MainLayout() {
     if (servers.length === 1 && !activeServerId && !showingDMs) selectServer(servers[0].id);
   }, [servers, activeServerId, showingDMs, selectServer]);
 
+  // Null hides the sidebar column.
   const sidebarContent = showingDMs ? <DMSidebar /> : activeServerId ? <ChannelSidebar /> : null;
+  const style = { "--sidebar-width": sidebarContent ? `${sidebar.width}px` : "0px" } as CSSProperties;
 
   return (
-    <AppLayout
-      position={position}
-      rail={<ServerSidebar />}
-      sidebar={sidebarContent}
-      voicePanel={<VoiceStatusBar />}
-      main={<MainView showingDMs={showingDMs} />}
-      sidebarWidth={sidebar.width}
-      onResizeSidebar={sidebar.resize}
-      onCommitSidebar={sidebar.commit}
-    >
+    <div className="app-layout" data-rail={position} data-sidebar={sidebarContent ? "" : undefined} style={style}>
+      <div className="app-rail"><ServerSidebar /></div>
+      {sidebarContent && (
+        <aside className="app-sidebar" ref={glideSidebar}>
+          <div className="app-sidebar-content">{sidebarContent}</div>
+          <VoiceStatusBar />
+          <ResizeHandle onResize={sidebar.resize} onCommit={sidebar.commit} />
+        </aside>
+      )}
+      <main className="app-main main-content"><MainView showingDMs={showingDMs} /></main>
       <Suspense fallback={null}><SettingsModal /></Suspense>
       <RoomToasts />
       <FloatingStream viewingVoice={!showingDMs && viewingVoice} />
-    </AppLayout>
+    </div>
   );
 }

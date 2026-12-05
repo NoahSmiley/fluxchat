@@ -187,43 +187,28 @@ function SelectListbox<T extends string>({ id, options, selectedIndex, active, t
         // Keep focus on the trigger while clicking an option.
         onMouseDown={(e) => e.preventDefault()}
       >
-        <SelectOptionList id={id} options={options} selectedIndex={selectedIndex} active={active} onActive={onActive} onChoose={onChoose} />
+        {options.map((option, i) => (
+          <div
+            key={option.value}
+            id={`${id}-${i}`}
+            role="option"
+            aria-selected={i === selectedIndex}
+            aria-disabled={option.disabled || undefined}
+            data-index={i}
+            data-active={i === active || undefined}
+            className="ui-select-option"
+            onMouseEnter={() => !option.disabled && onActive(i)}
+            onClick={() => onChoose(i)}
+          >
+            {option.icon && <span className="ui-select-option-icon">{option.icon}</span>}
+            <span className="ui-select-option-text">
+              <span className="ui-select-option-label truncate">{option.label}</span>
+              {option.description && <span className="ui-select-option-description">{option.description}</span>}
+            </span>
+            {i === selectedIndex && <Check className="ui-select-option-check" aria-hidden="true" />}
+          </div>
+        ))}
       </div>
     </LayerPortal>
   );
-}
-
-/**
- * The options, without the floating listbox around them. Select renders them in its listbox;
- * the showcase renders them inside a static `.ui-select-list` to show the open state.
- */
-export function SelectOptionList<T extends string>({ id, options, selectedIndex, active, onActive, onChoose }: {
-  id: string;
-  options: SelectOption<T>[];
-  selectedIndex: number;
-  active: number;
-  onActive?: (index: number) => void;
-  onChoose?: (index: number) => void;
-}) {
-  return options.map((option, i) => (
-    <div
-      key={option.value}
-      id={`${id}-${i}`}
-      role="option"
-      aria-selected={i === selectedIndex}
-      aria-disabled={option.disabled || undefined}
-      data-index={i}
-      data-active={i === active || undefined}
-      className="ui-select-option"
-      onMouseEnter={() => !option.disabled && onActive?.(i)}
-      onClick={() => onChoose?.(i)}
-    >
-      {option.icon && <span className="ui-select-option-icon">{option.icon}</span>}
-      <span className="ui-select-option-text">
-        <span className="ui-select-option-label truncate">{option.label}</span>
-        {option.description && <span className="ui-select-option-description">{option.description}</span>}
-      </span>
-      {i === selectedIndex && <Check className="ui-select-option-check" aria-hidden="true" />}
-    </div>
-  ));
 }

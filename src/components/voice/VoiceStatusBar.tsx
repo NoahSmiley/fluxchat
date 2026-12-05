@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { Headphones, HeadphoneOff, Lock, Mic, MicOff, PhoneOff } from "lucide-react";
 import type { E2EEState } from "@/lib/e2ee/call.js";
@@ -26,63 +26,6 @@ function QualityBars({ quality }: { quality: ConnectionReading["quality"] }) {
   );
 }
 
-/**
- * The voice panel at the foot of the sidebar, one compact block: how the connection is doing and
- * the room you're in on the left, mute, deafen and disconnect on the right.
- */
-export function VoiceStatusPanel({ roomName, reading, encryption = null, muted, deafened, muteShortcut, deafenShortcut, onOpenRoom, onMute, onDeafen, onDisconnect }: {
-  roomName: string;
-  reading: ConnectionReading;
-  /** The call's end-to-end encryption; a lock shows once it's in place. */
-  encryption?: E2EEState | null;
-  muted: boolean;
-  deafened: boolean;
-  muteShortcut?: string;
-  deafenShortcut?: string;
-  onOpenRoom: () => void;
-  onMute: () => void;
-  onDeafen: () => void;
-  onDisconnect: () => void;
-}) {
-  return (
-    <section className="voice-panel" aria-label="Voice connection">
-      <div className="voice-panel-info">
-        <Tooltip content={encryption === "encrypted" ? `${reading.detail}. End-to-end encrypted` : reading.detail} side="top" align="start">
-          <span className="voice-panel-status" data-quality={reading.quality} data-encryption={encryption ?? undefined} tabIndex={0}>
-            <QualityBars quality={reading.quality} />
-            <span className="voice-panel-state">
-              {reading.reconnecting ? "Reconnecting" : encryption === "failed" ? "Not encrypted" : encryption === "securing" ? "Securing" : "Connected"}
-            </span>
-            {encryption === "encrypted" && <Lock className="voice-panel-lock" aria-label="End-to-end encrypted" />}
-          </span>
-        </Tooltip>
-        <button type="button" className="voice-panel-room" onClick={onOpenRoom}>{roomName}</button>
-      </div>
-      <div className="voice-panel-controls">
-        <IconButton
-          label={muted ? "Unmute" : "Mute"}
-          shortcut={muteShortcut}
-          pressed={muted}
-          pressedTone="danger"
-          variant="ghost"
-          icon={muted ? <MicOff /> : <Mic />}
-          onClick={onMute}
-        />
-        <IconButton
-          label={deafened ? "Undeafen" : "Deafen"}
-          shortcut={deafenShortcut}
-          pressed={deafened}
-          pressedTone="danger"
-          variant="ghost"
-          icon={deafened ? <HeadphoneOff /> : <Headphones />}
-          onClick={onDeafen}
-        />
-        <IconButton label="Disconnect" variant="ghost" icon={<PhoneOff />} className="voice-panel-leave" onClick={onDisconnect} />
-      </div>
-    </section>
-  );
-}
-
 const MEASURING: ConnectionReading = { quality: "unknown", reconnecting: false, detail: "Measuring the connection" };
 
 /** Room names by id, so the panel keeps its label while the DM view has the channels unloaded. */
@@ -92,6 +35,10 @@ function useKeybindLabel(action: KeybindAction) {
   return useKeybindsStore((s) => s.keybinds.find((k) => k.action === action)?.label ?? undefined);
 }
 
+/**
+ * The voice panel at the foot of the sidebar, one compact block: how the connection is doing and
+ * the room you're in on the left, mute, deafen and disconnect on the right.
+ */
 function LiveVoicePanel() {
   const { connectedChannelId, isMuted, isDeafened, encryption, leaveVoiceChannel, toggleMute, toggleDeafen } =
     useVoiceStore(useShallow((s) => ({
@@ -117,7 +64,8 @@ function LiveVoicePanel() {
     last.current.encryption = encryption;
   }
   if (live) last.current.reading = live;
-  const { known, reading, muted, deafened } = last.current;
+  // The call's end-to-end encryption; a lock shows once it's in place.
+  const { known, reading, muted, deafened, encryption: shownEncryption } = last.current;
   const muteShortcut = useKeybindLabel("toggle-mute");
   const deafenShortcut = useKeybindLabel("toggle-deafen");
 
@@ -129,19 +77,41 @@ function LiveVoicePanel() {
   };
 
   return (
-    <VoiceStatusPanel
-      roomName={known?.name ?? "Room"}
-      reading={reading}
-      encryption={last.current.encryption}
-      muted={muted}
-      deafened={deafened}
-      muteShortcut={muteShortcut}
-      deafenShortcut={deafenShortcut}
-      onOpenRoom={openRoom}
-      onMute={toggleMute}
-      onDeafen={toggleDeafen}
-      onDisconnect={leaveVoiceChannel}
-    />
+    <section className="voice-panel" aria-label="Voice connection">
+      <div className="voice-panel-info">
+        <Tooltip content={shownEncryption === "encrypted" ? `${reading.detail}. End-to-end encrypted` : reading.detail} side="top" align="start">
+          <span className="voice-panel-status" data-quality={reading.quality} data-encryption={shownEncryption ?? undefined} tabIndex={0}>
+            <QualityBars quality={reading.quality} />
+            <span className="voice-panel-state">
+              {reading.reconnecting ? "Reconnecting" : shownEncryption === "failed" ? "Not encrypted" : shownEncryption === "securing" ? "Securing" : "Connected"}
+            </span>
+            {shownEncryption === "encrypted" && <Lock className="voice-panel-lock" aria-label="End-to-end encrypted" />}
+          </span>
+        </Tooltip>
+        <button type="button" className="voice-panel-room" onClick={openRoom}>{known?.name ?? "Room"}</button>
+      </div>
+      <div className="voice-panel-controls">
+        <IconButton
+          label={muted ? "Unmute" : "Mute"}
+          shortcut={muteShortcut}
+          pressed={muted}
+          pressedTone="danger"
+          variant="ghost"
+          icon={muted ? <MicOff /> : <Mic />}
+          onClick={toggleMute}
+        />
+        <IconButton
+          label={deafened ? "Undeafen" : "Deafen"}
+          shortcut={deafenShortcut}
+          pressed={deafened}
+          pressedTone="danger"
+          variant="ghost"
+          icon={deafened ? <HeadphoneOff /> : <Headphones />}
+          onClick={toggleDeafen}
+        />
+        <IconButton label="Disconnect" variant="ghost" icon={<PhoneOff />} className="voice-panel-leave" onClick={leaveVoiceChannel} />
+      </div>
+    </section>
   );
 }
 
@@ -158,11 +128,12 @@ function reserveVoicePanel(sidebar: HTMLElement, height: number) {
 }
 
 /**
- * Where the voice panel docks at the foot of the sidebar. It slides up from the sidebar's bottom
- * edge when `connected` turns on, the rooms rising with it, and back down when it turns off
+ * The voice panel while connected, docked at the foot of the sidebar. It slides up from the
+ * sidebar's bottom edge on joining, the rooms rising with it, and back down on leaving
  * (src/lib/glide.ts moves both).
  */
-export function VoicePanelDock({ connected, children }: { connected: boolean; children: ReactNode }) {
+export function VoiceStatusBar() {
+  const connected = useVoiceStore((s) => !!s.connectedChannelId);
   const slot = useRef<HTMLDivElement | null>(null);
 
   // In the same commit as the panel, so the rooms move in the same glide.
@@ -184,15 +155,9 @@ export function VoicePanelDock({ connected, children }: { connected: boolean; ch
       duration={ROW_MOTION_MS}
       renderItem={(item, state) => (
         <div key={item.key} ref={slot} className="voice-panel-slot" data-state={state}>
-          <div data-glide="panel">{children}</div>
+          <div data-glide="panel"><LiveVoicePanel /></div>
         </div>
       )}
     />
   );
-}
-
-/** The voice panel while connected. */
-export function VoiceStatusBar() {
-  const connected = useVoiceStore((s) => !!s.connectedChannelId);
-  return <VoicePanelDock connected={connected}><LiveVoicePanel /></VoicePanelDock>;
 }
