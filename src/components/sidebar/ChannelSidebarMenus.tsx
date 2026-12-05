@@ -1,4 +1,3 @@
-import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 import type { Channel } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
@@ -203,16 +202,14 @@ export function ChannelSidebarMenus({
   const close = () => open(null);
   if (!overlay) return null;
 
+  // The dialogs put themselves on the modal layer (LayerPortal).
   switch (overlay.kind) {
     case "create":
-      return createPortal(<CreateChannelModal serverId={serverId} parentId={overlay.parentId} onClose={close} />, document.body);
+      return <CreateChannelModal serverId={serverId} parentId={overlay.parentId} onClose={close} />;
     case "settings":
-      return createPortal(<ChannelSettingsModal channel={overlay.channel} serverId={serverId} onClose={close} />, document.body);
+      return <ChannelSettingsModal channel={overlay.channel} serverId={serverId} onClose={close} />;
     case "delete":
-      return createPortal(
-        <DeleteChannelDialog channel={overlay.channel} serverId={serverId} onCancel={close} onDeleted={close} />,
-        document.body,
-      );
+      return <DeleteChannelDialog channel={overlay.channel} serverId={serverId} onCancel={close} onDeleted={close} />;
     case "channelMenu":
       return <ChannelMenu overlay={overlay} isOwnerOrAdmin={isOwnerOrAdmin} collapsed={collapsed} onToggleCollapse={onToggleCollapse} open={open} />;
     case "sidebarMenu":
