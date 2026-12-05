@@ -3,7 +3,7 @@ import { X } from "lucide-react";
 import type { Embed } from "@/types/shared.js";
 import { IconButton } from "@/components/ui/index.js";
 import { EmbedCard, viewImage } from "./EmbedCard.js";
-import { FileVideo, GifVideo, SizedImage } from "./EmbedMedia.js";
+import { EmbedVideo, SizedImage } from "./EmbedMedia.js";
 import { layoutEmbed, replacesLink, type EmbedLayout } from "./layout.js";
 import { useLinkEmbed } from "./useLinkEmbed.js";
 import "./embeds.css";
@@ -13,9 +13,9 @@ function EmbedView({ layout }: { layout: EmbedLayout }) {
     case "image":
       return <SizedImage className="embed-bare" media={layout.media} size={layout.size} alt="Image" onOpen={() => viewImage(layout.media, "Image")} />;
     case "gifv":
-      return <GifVideo className="embed-bare" media={layout.media} size={layout.size} label={layout.embed.title ?? "GIF"} />;
+      return <EmbedVideo className="embed-bare" media={layout.media} size={layout.size} gif label={layout.embed.title ?? "GIF"} />;
     case "video":
-      return <FileVideo className="embed-bare" media={layout.media} size={layout.size} />;
+      return <EmbedVideo className="embed-bare" media={layout.media} size={layout.size} />;
     case "card":
       return <EmbedCard layout={layout} />;
   }

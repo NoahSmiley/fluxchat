@@ -3,7 +3,7 @@ import { Play } from "lucide-react";
 import type { EmbedMedia } from "@/types/shared.js";
 import { Button } from "@/components/ui/index.js";
 import { openImage } from "../ImageViewer.js";
-import { FileVideo, SizedImage } from "./EmbedMedia.js";
+import { EmbedVideo, SizedImage } from "./EmbedMedia.js";
 import { OverlayButton, PlayerFrame, VideoPlayer } from "./EmbedPlayer.js";
 import {
   CARD_MEDIA, GALLERY, THUMBNAIL, coverWidth, fit, footerTime, galleryAreas, galleryCell, imageSrc, linkify, safeHref,
@@ -162,7 +162,7 @@ export function EmbedCard({ layout }: { layout: CardLayout }) {
         <div className="embed-media-area">
           {images.length > 0 && <Gallery images={images} alt={label} />}
           {video && (
-            <FileVideo
+            <EmbedVideo
               media={video}
               size={fit(video.width, video.height, CARD_MEDIA, { width: 16, height: 9 })}
             />
