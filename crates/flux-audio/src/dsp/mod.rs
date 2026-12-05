@@ -3,4 +3,3 @@
 pub mod biquad;
 pub mod denormal;
 pub mod limiter;
-pub mod resample;

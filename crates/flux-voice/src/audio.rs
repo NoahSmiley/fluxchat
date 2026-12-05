@@ -258,11 +258,6 @@ impl AudioRuntime {
     /// Builds the model on the calling thread (up to a few hundred ms), then
     /// hands it to the engine, which warms it up and crossfades to it.
     pub fn set_noise_model(&self, model: NsModel) -> Result<(), VoiceError> {
-        if !model.is_realtime() {
-            return Err(VoiceError::Audio(format!(
-                "{model} is too slow for real time"
-            )));
-        }
         let opts = self.ns_options.lock().clone();
         let ns = model.build(&opts).map_err(flux_audio::EngineError::from)?;
         self.controller.lock().install_suppressor(ns)?;

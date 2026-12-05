@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Downloads the DPDFNet 48 kHz ONNX models (Apache-2.0, Ceva-IP/DPDFNet on
+# Downloads the DPDFNet-2 48 kHz ONNX model (Apache-2.0, Ceva-IP/DPDFNet on
 # Hugging Face) into a models directory, pinned to a fixed revision and
 # verified by SHA-256. This is a one-time developer/packaging step: the engine
 # never touches the network at runtime, it loads the files from disk.
@@ -32,4 +32,3 @@ fetch() {
 }
 
 fetch dpdfnet2_48khz_hr.onnx 7f0575a5cec0ba4ffd8f8bd657e06d007e4ccdd955d76faab922b9d3291dc14b
-fetch dpdfnet8_48khz_hr.onnx 7b3afbb260a08fe9af3d16e3bda992971be1e7e951d1dee7c2d235f5c43f5631

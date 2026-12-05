@@ -5,8 +5,8 @@
 //! publishes them; B receives, mixes and plays them into a recording
 //! "speaker". Both devices are simulated threads paced like real ones, so the
 //! whole pipeline (device rings, resamplers, drift control, LiveKit, Opus,
-//! NetEq, playout) runs in real time. Reports mouth-to-ear latency, glitches
-//! and DNSMOS of what B heard against the clip and against what A sent.
+//! NetEq, playout) runs in real time. Reports mouth-to-ear latency and
+//! glitches.
 //!
 //! ```text
 //! livekit-server --config <yaml with port 7890>      # a local, throwaway SFU
@@ -14,7 +14,7 @@
 //! cargo run --release -p flux-voice --example voice_e2e -- \
 //!     --url ws://127.0.0.1:7890 --key KEY --secret SECRET \
 //!     --clips ~/projects/fluxchat-testdata/dns5/V5_dev_testset/Track1_Headset/noisy \
-//!     --dnsmos ~/projects/fluxchat-testdata/dnsmos --out /tmp/e2e
+//!     --out /tmp/e2e
 //! ```
 //!
 //! A runs the app's default noise model (DPDFNet-2, whose weights come from
@@ -36,13 +36,12 @@
 //! resuming at half its target, remote audio on libwebrtc's 10 ms timer,
 //! no NACK offered for the microphone) for before/after comparisons.
 
+mod common;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use flux_audio::analysis::{estimate_delay, percentile};
-use flux_audio::dsp::resample::{resample_f32, ResampyFilter};
-use flux_audio::wav;
 use flux_voice::sim::{SimBackend, SimConfig};
 use flux_voice::{
     ClientConfig, JoinRequest, PlayoutConfig, ReceiveJitter, ReceiveStats, SendStats,
@@ -60,7 +59,6 @@ struct Args {
     secret: String,
     clips: Vec<PathBuf>,
     count: usize,
-    dnsmos: Option<PathBuf>,
     model: String,
     b_model: String,
     bitrate: u32,
@@ -83,7 +81,6 @@ fn parse_args() -> Result<Args, String> {
         secret: "fluxdevsecret_that_is_at_least_32chars_long".into(),
         clips: Vec::new(),
         count: 8,
-        dnsmos: None,
         model: flux_audio::engine::default_model().id().into(),
         b_model: "off".into(),
         bitrate: 256_000,
@@ -103,7 +100,6 @@ fn parse_args() -> Result<Args, String> {
             "--secret" => a.secret = val()?,
             "--clips" => a.clips.push(val()?.into()),
             "--count" => a.count = val()?.parse().map_err(|e| format!("{e}"))?,
-            "--dnsmos" => a.dnsmos = Some(val()?.into()),
             "--model" => a.model = val()?,
             "--b-model" => a.b_model = val()?,
             "--bitrate" => a.bitrate = val()?.parse().map_err(|e| format!("{e}"))?,
@@ -163,9 +159,7 @@ fn collect_clips(args: &Args) -> Result<Vec<(String, Vec<f32>)>, String> {
         .take(args.count)
         .map(|f| {
             let name = f.file_stem().unwrap().to_string_lossy().into_owned();
-            wav::read_mono_48k(f)
-                .map(|x| (name, x))
-                .map_err(|e| format!("{}: {e}", f.display()))
+            common::read_wav_48k(f).map(|x| (name, x))
         })
         .collect()
 }
@@ -292,37 +286,6 @@ fn scenarios() -> Vec<Scenario> {
     ]
 }
 
-#[derive(Default)]
-struct Scores {
-    ovrl: Vec<f64>,
-    sig: Vec<f64>,
-    bak: Vec<f64>,
-    p808: Vec<f64>,
-}
-
-impl Scores {
-    fn add(&mut self, s: &flux_audio::dnsmos::DnsmosScore) {
-        self.ovrl.push(s.ovrl);
-        self.sig.push(s.sig);
-        self.bak.push(s.bak);
-        if let Some(p) = s.p808 {
-            self.p808.push(p);
-        }
-    }
-    fn mean(v: &[f64]) -> f64 {
-        v.iter().sum::<f64>() / v.len().max(1) as f64
-    }
-    fn line(&self) -> String {
-        format!(
-            "OVRL {:.3}  SIG {:.3}  BAK {:.3}  P808 {:.3}",
-            Self::mean(&self.ovrl),
-            Self::mean(&self.sig),
-            Self::mean(&self.bak),
-            Self::mean(&self.p808)
-        )
-    }
-}
-
 fn wait_for(what: &str, timeout: Duration, mut ok: impl FnMut() -> bool) -> Result<(), String> {
     let t0 = Instant::now();
     while !ok() {
@@ -372,16 +335,7 @@ fn run_scenario(
         signal.extend_from_slice(c);
         signal.extend(std::iter::repeat_n(0.0, RATE / 2));
     }
-    let mic_signal = if sc.a.input_rate as usize == RATE {
-        signal.clone()
-    } else {
-        resample_f32(
-            &signal,
-            RATE as u32,
-            sc.a.input_rate,
-            ResampyFilter::KaiserFast,
-        )
-    };
+    let mic_signal = common::resample(&signal, RATE as u32, sc.a.input_rate);
 
     webrtc_sys::flux::net_sim_configure(sc.loss, sc.late.0, (sc.late.1, sc.late.2), 0x0f1e2d3c);
     webrtc_sys::flux::net_sim_uplink_loss(sc.uplink);
@@ -557,16 +511,7 @@ fn run_scenario(
     let sent = drain(&mut tap_rx);
     let ungated = drain(&mut ungated_rx);
     let verdicts = drain(&mut verdict_rx);
-    let received = if recording.rate as usize == RATE {
-        recording.samples
-    } else {
-        resample_f32(
-            &recording.samples,
-            recording.rate,
-            RATE as u32,
-            ResampyFilter::KaiserFast,
-        )
-    };
+    let received = common::resample(&recording.samples, recording.rate, RATE as u32);
     let started = recording.started.ok_or("speaker never rendered")?;
     let rec_offset = if mic_started >= started {
         ((mic_started - started).as_secs_f64() * RATE as f64) as i64
@@ -679,6 +624,63 @@ fn gate_report(ungated: &[f32], verdicts: &[f32]) -> GateReport {
     r
 }
 
+/// Where `output` best matches `input`: the lag in samples (`0..=max_lag`)
+/// and the normalized cross-correlation there.
+struct Delay {
+    lag: usize,
+    correlation: f32,
+}
+
+/// Finds the lag `d` in `0..=max_lag` maximizing the normalized correlation
+/// between `output[n]` and `input[n - d]` (FFT based).
+fn estimate_delay(input: &[f32], output: &[f32], max_lag: usize) -> Delay {
+    let n = input.len().min(output.len());
+    let size = (n + max_lag + 1).next_power_of_two();
+    let mut planner = realfft::RealFftPlanner::<f64>::new();
+    let fwd = planner.plan_fft_forward(size);
+    let inv = planner.plan_fft_inverse(size);
+    let mut a = vec![0.0f64; size];
+    let mut b = vec![0.0f64; size];
+    for i in 0..n {
+        a[i] = input[i] as f64;
+        b[i] = output[i] as f64;
+    }
+    let mut fa = fwd.make_output_vec();
+    let mut fb = fwd.make_output_vec();
+    fwd.process(&mut a, &mut fa).expect("fft");
+    fwd.process(&mut b, &mut fb).expect("fft");
+    // corr[d] = sum_n out[n] * in[n - d]  ->  IFFT(FB * conj(FA))
+    let mut prod: Vec<_> = fa.iter().zip(&fb).map(|(x, y)| y * x.conj()).collect();
+    let mut corr = inv.make_output_vec();
+    inv.process(&mut prod, &mut corr).expect("ifft");
+    let energy = |x: &[f32]| x.iter().map(|&v| (v as f64).powi(2)).sum::<f64>();
+    let norm = (energy(&input[..n]) * energy(&output[..n])).sqrt().max(1e-20) * size as f64;
+    let mut best = Delay {
+        lag: 0,
+        correlation: f32::MIN,
+    };
+    for (lag, &c) in corr.iter().enumerate().take(max_lag + 1) {
+        let v = (c / norm) as f32;
+        if v > best.correlation {
+            best = Delay {
+                lag,
+                correlation: v,
+            };
+        }
+    }
+    best
+}
+
+/// Percentile (0..=100) of a sample.
+fn percentile(values: &[f64], pct: f64) -> f64 {
+    if values.is_empty() {
+        return f64::NAN;
+    }
+    let mut v = values.to_vec();
+    v.sort_by(|a, b| a.total_cmp(b));
+    v[((pct / 100.0 * (v.len() - 1) as f64).round() as usize).min(v.len() - 1)]
+}
+
 fn segment(x: &[f32], start: i64, len: usize) -> Vec<f32> {
     (0..len as i64)
         .map(|i| {
@@ -720,23 +722,12 @@ fn real_main() -> Result<(), String> {
         webrtc_sys::flux::set_neteq_delay_config(cfg);
     }
     let clips = collect_clips(&args)?;
-    let dnsmos = match &args.dnsmos {
-        Some(d) => Some(flux_audio::dnsmos::Dnsmos::load(d, false)?),
-        None => None,
-    };
-    let score = |x: &[f32]| -> Option<flux_audio::dnsmos::DnsmosScore> {
-        let d = dnsmos.as_ref()?;
-        let v: Vec<f64> = x.iter().map(|&s| s as f64).collect();
-        d.score(&v, RATE as u32).ok()
-    };
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?;
 
     let mut report = String::new();
-    let mut ref_scores = Scores::default();
-    let mut ref_done = false;
     for sc in scenarios() {
         if args
             .scenario
@@ -759,13 +750,10 @@ fn real_main() -> Result<(), String> {
         let gate = gate_report(&run.ungated, &run.verdicts);
         // Mouth to ear, per clip (the drift loop warps time slightly).
         let mut lags = Vec::new();
-        let mut sent_scores = Scores::default();
-        let mut recv_scores = Scores::default();
         let mut correlations = Vec::new();
         let mut received_aligned = vec![0.0f32; run.signal.len()];
         let mut sent_aligned = vec![0.0f32; run.signal.len()];
         for (k, &(off, len)) in run.offsets.iter().enumerate() {
-            let clip = &run.signal[off..off + len];
             // sent[n] carries the processed signal[n - chain.lag]: aligned
             // with the clip, the capture chain's own latency taken out.
             let sent = if args.gating {
@@ -795,30 +783,18 @@ fn real_main() -> Result<(), String> {
             let heard = segment(&run.received, base + d.lag as i64, len);
             received_aligned[off..off + len].copy_from_slice(&heard);
             sent_aligned[off..off + len].copy_from_slice(&sent);
-            if let Some(s) = score(&heard) {
-                recv_scores.add(&s);
-            }
-            if let Some(s) = score(&sent) {
-                sent_scores.add(&s);
-            }
-            if !ref_done {
-                if let Some(s) = score(clip) {
-                    ref_scores.add(&s);
-                }
-            }
             eprintln!(
                 "[{}] clip {k} ({}): {:.1} ms, corr {:.3}",
                 sc.name, clips[k].0, lags[k], d.correlation
             );
         }
-        ref_done = true;
         if let Some(out) = &args.out {
             let dir = out.join(sc.name);
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            let w = |name: &str, x: &[f32]| wav::write_mono_i16(&dir.join(name), x, RATE as u32);
-            w("1-mic.wav", &run.signal).map_err(|e| e.to_string())?;
-            w("2-sent-by-a.wav", &sent_aligned).map_err(|e| e.to_string())?;
-            w("3-heard-by-b.wav", &received_aligned).map_err(|e| e.to_string())?;
+            let w = |name: &str, x: &[f32]| common::write_wav_i16(&dir.join(name), x, RATE as u32);
+            w("1-mic.wav", &run.signal)?;
+            w("2-sent-by-a.wav", &sent_aligned)?;
+            w("3-heard-by-b.wav", &received_aligned)?;
         }
 
         let sb = &run.stats_b;
@@ -967,20 +943,6 @@ fn real_main() -> Result<(), String> {
         let _ = writeln_report(&mut report, "B playout timeline (every 2 s):");
         for l in &run.timeline {
             let _ = writeln_report(&mut report, &format!("  {l}"));
-        }
-        if dnsmos.is_some() {
-            let _ = writeln_report(
-                &mut report,
-                &format!("DNSMOS clip (unprocessed): {}", ref_scores.line()),
-            );
-            let _ = writeln_report(
-                &mut report,
-                &format!("DNSMOS sent by A:          {}", sent_scores.line()),
-            );
-            let _ = writeln_report(
-                &mut report,
-                &format!("DNSMOS heard by B:         {}", recv_scores.line()),
-            );
         }
     }
     println!("{report}");

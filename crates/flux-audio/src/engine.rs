@@ -110,18 +110,6 @@ pub enum EngineError {
     Ns(#[from] NsError),
     #[error("engine command queue is full; is the engine being driven?")]
     QueueFull,
-    #[error("{0} cannot keep up with real time; it is available for offline evaluation only")]
-    NotRealtime(NsModel),
-}
-
-fn build_realtime(
-    model: NsModel,
-    opts: &NsOptions,
-) -> Result<Box<dyn NoiseSuppressor>, EngineError> {
-    if !model.is_realtime() {
-        return Err(EngineError::NotRealtime(model));
-    }
-    Ok(model.build(opts)?)
 }
 
 /// Per-frame results returned by [`VoiceEngine::process_capture`].
@@ -350,7 +338,7 @@ impl VoiceEngine {
     /// audio stream starts or on a control thread).
     pub fn new(config: EngineConfig) -> Result<Self, EngineError> {
         let front = build_front(config.echo_cancellation, config.stream_delay_ms);
-        let ns = match build_realtime(config.noise_model, &config.ns_options) {
+        let ns = match config.noise_model.build(&config.ns_options) {
             Ok(ns) => ns,
             Err(e) => match config.fallback_model.filter(|&m| m != config.noise_model) {
                 Some(fallback) => {
@@ -359,9 +347,9 @@ impl VoiceEngine {
                         config.noise_model,
                         fallback
                     );
-                    build_realtime(fallback, &config.ns_options)?
+                    fallback.build(&config.ns_options)?
                 }
-                None => return Err(e),
+                None => return Err(e.into()),
             },
         };
         let render_cap = (config.render_queue_ms.max(20) as usize * SAMPLE_RATE as usize / 1000)

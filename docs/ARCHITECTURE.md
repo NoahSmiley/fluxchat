@@ -158,9 +158,9 @@ SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─
   bitrate and audio settings go to it as commands. Browsers keep the livekit-client voice path.
 - **Verification.** `cargo run --release -p flux-voice --example voice_e2e` runs two native clients
   through a LiveKit server with simulated, real-time devices (one fed WAV clips, one recording) and
-  reports mouth-to-ear latency, shortfalls and concealment, NetEq's concealment, DNSMOS of what was
-  heard, what the microphone's Opus stream negotiated, and with `--gating` what the gate kept. One
-  scenario delays 3 % of the remote blocks by 5-30 ms to exercise the concealment.
+  reports mouth-to-ear latency, shortfalls and concealment, NetEq's concealment, what the
+  microphone's Opus stream negotiated, and with `--gating` what the gate kept. One scenario delays
+  3 % of the remote blocks by 5-30 ms to exercise the concealment.
   `examples/voice_publish.rs` with `interop/browser-receive.mjs` checks that a livekit-client receiver
   in Chromium hears the native client, and `examples/device_check.rs` runs the mic test on the real
   devices at zero volume and prints what the device and worker threads did.

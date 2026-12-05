@@ -105,14 +105,12 @@ impl VoiceSettings {
         }
     }
 
-    /// The model to run: the chosen one if it is known and real-time,
-    /// otherwise the default.
+    /// The model to run: the chosen one if it is known, otherwise the
+    /// default.
     pub fn model(&self) -> NsModel {
         self.noise_model
             .parse::<NsModel>()
-            .ok()
-            .filter(|m| m.is_realtime())
-            .unwrap_or_else(flux_audio::engine::default_model)
+            .unwrap_or_else(|_| flux_audio::engine::default_model())
     }
 
     /// The speech detector (Silero VAD, as in the browser path).
@@ -164,13 +162,11 @@ mod tests {
     }
 
     #[test]
-    fn unknown_or_offline_models_fall_back_to_the_default() {
-        let mut s = VoiceSettings {
+    fn unknown_models_fall_back_to_the_default() {
+        let s = VoiceSettings {
             noise_model: "nonsense".into(),
             ..Default::default()
         };
-        assert_eq!(s.model(), flux_audio::engine::default_model());
-        s.noise_model = "dpdfnet8".into(); // not real-time
         assert_eq!(s.model(), flux_audio::engine::default_model());
     }
 

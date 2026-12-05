@@ -8,17 +8,7 @@ description = "Native voice processing engine for Flux: WebRTC APM (AEC3, AGC2, 
 [lib]
 name = "flux_audio"
 
-[[bin]]
-name = "flux-audio-bench"
-path = "src/bin/flux-audio-bench.rs"
-
-[features]
-default = ["dnsmos"]
-# DNSMOS P.835 / P.808 scoring for the bench tool.
-dnsmos = []
-
 [dependencies]
-hound = "3.5"
 log = "0.4"
 realfft = "3.3"
 rtrb = "0.3"
@@ -37,10 +27,10 @@ nnnoiseless = { version = "0.5.2", default-features = false }
 # upstream commit that documents the weights as MIT/Apache-2.0.
 deep_filter = { git = "https://github.com/Rikorose/DeepFilterNet", rev = "7b14b895fe7fc42cab72b4a4c1e49c982bd6404b", default-features = false, features = ["tract", "default-model"] }
 ndarray = "0.15"
-# DPDFNet (weights loaded from a file), Silero VAD v5 (MIT, embedded from
-# assets/) and DNSMOS run with tract. libDF only compiles against tract 0.21.4
-# (later 0.21.x patch releases renamed fields it uses), so the tract family is
-# pinned exactly.
+# DPDFNet-2 (weights loaded from a file) and Silero VAD v5 (MIT, embedded from
+# assets/) run with tract. libDF only compiles against tract 0.21.4 (later
+# 0.21.x patch releases renamed fields it uses), so the tract family is pinned
+# exactly.
 tract-onnx = "=0.21.4"
 tract-pulse = "=0.21.4"
 

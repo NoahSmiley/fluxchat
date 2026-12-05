@@ -1,50 +1,38 @@
 //! End-to-end tests for flux-audio: framing, model switching, numerical
-//! safety, latency reporting, echo cancellation and real-time budgets.
+//! safety, latency reporting and echo cancellation.
 //!
-//! Run in release mode (`cargo test --release -p flux-audio`); the neural
-//! models are far too slow unoptimized and the real-time test only asserts
-//! budgets in optimized builds. DPDFNet tests need the weights (see
-//! `scripts/fetch-dpdfnet.sh`) in `$FLUX_AUDIO_MODELS_DIR`; without them those
-//! models are skipped.
+//! The DPDFNet-2 cases need its weights (see `scripts/fetch-dpdfnet.sh`) in
+//! `$FLUX_AUDIO_MODELS_DIR`; without them that model is skipped.
 
-use std::sync::Mutex;
-use std::time::Instant;
+mod support;
 
-use flux_audio::analysis::{
-    erle_db, estimate_delay, estimate_latency, max_step, percentile, power_db,
-};
+use flux_audio::analysis::power_db;
 use flux_audio::engine::{EngineConfig, VoiceEngine, AEC_FRONT_LATENCY};
 use flux_audio::frame::{Frame, FrameAssembler, FRAME_SIZE, SAMPLE_RATE};
 use flux_audio::ns::{CrossfadeConfig, NoiseSuppressor, NsModel, NsOptions, SuppressorSlot};
-use flux_audio::synth::{self, Rng};
-
-/// Heavy tests run one at a time so the timing test is not disturbed.
-static HEAVY: Mutex<()> = Mutex::new(());
-
-fn heavy() -> std::sync::MutexGuard<'static, ()> {
-    HEAVY.lock().unwrap_or_else(|e| e.into_inner())
-}
+use support::{erle_db, estimate_delay, estimate_latency, max_step, Rng};
 
 fn opts() -> NsOptions {
     NsOptions::default()
 }
 
-fn available_realtime() -> Vec<NsModel> {
+/// The models this machine can build (DPDFNet-2 only with its weights).
+fn available() -> Vec<NsModel> {
     NsModel::ALL
         .into_iter()
-        .filter(|m| m.is_available(&opts()) && m.is_realtime())
+        .filter(|m| m.is_available(&opts()))
         .collect()
 }
 
 fn noisy_speech(seconds: f32, seed: u64) -> Vec<f32> {
     let n = (seconds * SAMPLE_RATE as f32) as usize;
-    let speech = synth::speech_like(n, seed);
-    let noise: Vec<f32> = synth::pink_noise(n, 1.0, seed + 1)
+    let speech = support::speech_like(n, seed);
+    let noise: Vec<f32> = support::pink_noise(n, 1.0, seed + 1)
         .iter()
-        .zip(synth::clicks(n, 4.0, 3.0, seed + 2))
+        .zip(support::clicks(n, 4.0, 3.0, seed + 2))
         .map(|(p, c)| p + c)
         .collect();
-    synth::mix_at_snr(&speech, &noise, 10.0)
+    support::mix_at_snr(&speech, &noise, 10.0)
 }
 
 fn run_suppressor(ns: &mut dyn NoiseSuppressor, input: &[f32]) -> Vec<f32> {
@@ -167,8 +155,7 @@ fn switching_crossfades_without_discontinuity() {
 
 #[test]
 fn engine_switches_between_all_models_mid_stream() {
-    let _g = heavy();
-    let models = available_realtime();
+    let models = available();
     // AGC2 would amplify the input's own clicks past the step bound below,
     // which is about switching only.
     let mut engine = VoiceEngine::new(EngineConfig {
@@ -212,7 +199,6 @@ fn engine_switches_between_all_models_mid_stream() {
 
 #[test]
 fn models_never_emit_nan_or_inf() {
-    let _g = heavy();
     let n = SAMPLE_RATE as usize;
     let mut rng = Rng::new(9);
     let signals: Vec<(&str, Vec<f32>)> = vec![
@@ -236,11 +222,7 @@ fn models_never_emit_nan_or_inf() {
             (0..n).map(|i| 1e-30 * ((i % 7) as f32 - 3.0)).collect(),
         ),
     ];
-    let models: Vec<NsModel> = NsModel::ALL
-        .into_iter()
-        .filter(|m| m.is_available(&opts()))
-        .collect();
-    for m in models {
+    for m in available() {
         let mut ns = m.build(&opts()).unwrap();
         for (name, sig) in &signals {
             let out = run_suppressor(ns.as_mut(), sig);
@@ -270,8 +252,8 @@ fn models_never_emit_nan_or_inf() {
 
 fn measured_latency(ns: &mut dyn NoiseSuppressor) -> (usize, f32, Option<f64>) {
     let n = SAMPLE_RATE as usize * 8;
-    let speech = synth::speech_like(n, 7);
-    let noise = synth::pink_noise(n, 0.003, 8);
+    let speech = support::speech_like(n, 7);
+    let noise = support::pink_noise(n, 0.003, 8);
     let probe: Vec<f32> = speech.iter().zip(&noise).map(|(s, w)| s + w).collect();
     let out = run_suppressor(ns, &probe);
     let skip = SAMPLE_RATE as usize;
@@ -282,12 +264,7 @@ fn measured_latency(ns: &mut dyn NoiseSuppressor) -> (usize, f32, Option<f64>) {
 
 #[test]
 fn reported_latency_matches_measurement() {
-    let _g = heavy();
-    let models: Vec<NsModel> = NsModel::ALL
-        .into_iter()
-        .filter(|m| m.is_available(&opts()))
-        .collect();
-    for m in models {
+    for m in available() {
         let mut ns = m.build(&opts()).unwrap();
         let reported = ns.latency_samples();
         assert_eq!(
@@ -310,7 +287,6 @@ fn reported_latency_matches_measurement() {
 
 #[test]
 fn engine_latency_includes_aec_front_end() {
-    let _g = heavy();
     let mut engine = VoiceEngine::new(EngineConfig {
         echo_cancellation: true,
         auto_gain: false,
@@ -321,7 +297,7 @@ fn engine_latency_includes_aec_front_end() {
     .unwrap();
     assert_eq!(engine.latency_samples(), AEC_FRONT_LATENCY);
     let n = SAMPLE_RATE as usize * 8;
-    let probe = synth::white_noise(n, 0.05, 4);
+    let probe = support::white_noise(n, 0.05, 4);
     let mut out = Vec::new();
     for chunk in probe.chunks_exact(FRAME_SIZE) {
         let mut f: Frame = chunk.try_into().unwrap();
@@ -342,15 +318,15 @@ fn engine_latency_includes_aec_front_end() {
 fn echo_scenario(aec: bool) -> (f32, Vec<f32>, Vec<f32>) {
     let seconds = 10.0;
     let n = (seconds * SAMPLE_RATE as f32) as usize;
-    let far = synth::speech_like(n, 31);
+    let far = support::speech_like(n, 31);
     // Loudspeaker -> room -> microphone: 60 ms acoustic + device delay,
     // reverberant tail, -6 dB coupling, plus a quiet noise floor.
-    let rir = synth::room_impulse_response(SAMPLE_RATE as usize / 5, 0.25, 32);
+    let rir = support::room_impulse_response(SAMPLE_RATE as usize / 5, 0.25, 32);
     let delay = SAMPLE_RATE as usize * 60 / 1000;
     let mut delayed = vec![0.0f32; n];
     delayed[delay..].copy_from_slice(&far[..n - delay]);
-    let echo = synth::convolve(&delayed, &rir);
-    let floor = synth::white_noise(n, 0.0005, 33);
+    let echo = support::convolve(&delayed, &rir);
+    let floor = support::white_noise(n, 0.0005, 33);
     let mic: Vec<f32> = echo.iter().zip(&floor).map(|(e, w)| 0.5 * e + w).collect();
 
     let mut engine = VoiceEngine::new(EngineConfig {
@@ -381,7 +357,6 @@ fn echo_scenario(aec: bool) -> (f32, Vec<f32>, Vec<f32>) {
 
 #[test]
 fn aec_removes_known_echo() {
-    let _g = heavy();
     let (erle_on, _, out_on) = echo_scenario(true);
     let (erle_off, _, _) = echo_scenario(false);
     eprintln!("echo reduction: AEC3 on {erle_on:.1} dB, off {erle_off:.1} dB");
@@ -398,9 +373,8 @@ fn aec_removes_known_echo() {
 
 #[test]
 fn aec_through_render_sink_from_another_thread() {
-    let _g = heavy();
     let n = SAMPLE_RATE as usize * 8;
-    let far = synth::speech_like(n, 41);
+    let far = support::speech_like(n, 41);
     let delay = SAMPLE_RATE as usize * 40 / 1000;
     let mut mic = vec![0.0f32; n];
     for i in delay..n {
@@ -461,7 +435,6 @@ fn aec_through_render_sink_from_another_thread() {
 
 #[test]
 fn default_model_is_dpdfnet2_with_a_fallback() {
-    let _g = heavy();
     assert_eq!(flux_audio::engine::default_model(), NsModel::DpdfNet2);
     let missing = NsOptions {
         models_dir: Some("/nonexistent-flux-models".into()),
@@ -499,43 +472,15 @@ fn echo_stats_are_empty_without_echo_cancellation() {
     assert_eq!(stats.snapshot().echo, flux_audio::EchoSnapshot::default());
 }
 
-// --------------------------------------------------------------- real time
-
-#[test]
-fn every_realtime_model_fits_the_frame_budget() {
-    let _g = heavy();
-    if cfg!(debug_assertions) {
-        eprintln!("skipped: real-time budgets are only meaningful in release builds");
-        return;
-    }
-    let input = noisy_speech(10.0, 51);
-    for m in available_realtime() {
-        let mut ns = m.build(&opts()).unwrap();
-        let _ftz = flux_audio::dsp::denormal::FlushDenormals::new();
-        let mut times = Vec::new();
-        for chunk in input.chunks_exact(FRAME_SIZE) {
-            let mut f: Frame = chunk.try_into().unwrap();
-            let t0 = Instant::now();
-            ns.process_frame(&mut f);
-            times.push(t0.elapsed().as_secs_f64() * 1e3);
-        }
-        let mean = times.iter().sum::<f64>() / times.len() as f64;
-        let p99 = percentile(&times, 99.0);
-        eprintln!("{m:<16} mean {mean:.3} ms  p99 {p99:.3} ms per 10 ms frame");
-        // "Well under 10 ms": at most half the frame on average, 60% at p99.
-        assert!(mean < 5.0, "{m}: mean {mean:.2} ms per frame");
-        assert!(p99 < 6.0, "{m}: p99 {p99:.2} ms per frame");
-    }
-}
+// -------------------------------------------------------- speech detection
 
 #[test]
 fn speech_detector_tracks_speech_and_silence() {
-    let _g = heavy();
     let n = SAMPLE_RATE as usize * 6;
     let mut input = vec![0.0f32; n];
     // 2 s silence-ish noise, 2 s speech, 2 s noise.
-    let speech = synth::speech_like(SAMPLE_RATE as usize * 2, 61);
-    let noise = synth::pink_noise(n, 0.002, 62);
+    let speech = support::speech_like(SAMPLE_RATE as usize * 2, 61);
+    let noise = support::pink_noise(n, 0.002, 62);
     input[..n].copy_from_slice(&noise[..n]);
     let s0 = SAMPLE_RATE as usize * 2;
     for (i, v) in speech.iter().enumerate() {

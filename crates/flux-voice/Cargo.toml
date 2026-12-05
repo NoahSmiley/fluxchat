@@ -49,5 +49,8 @@ name = "stream_e2e"
 required-features = ["harness"]
 
 [dev-dependencies]
+# WAV files and the offline measurements of the voice examples.
+hound = "3.5"
+realfft = "3.3"
 livekit-api = "0.4"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }

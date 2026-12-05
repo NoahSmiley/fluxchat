@@ -28,7 +28,6 @@ type Plan = TypedSimplePlan<TypedModel>;
 type State = TypedSimpleState<TypedModel, Plan>;
 
 pub struct DpdfNet {
-    variant: NsModel,
     state: SendCell<State>,
     init_state: Tensor,
     rnn_state: Tensor,
@@ -84,7 +83,7 @@ fn vorbis_window(n: usize) -> Vec<f32> {
 }
 
 impl DpdfNet {
-    pub fn load(variant: NsModel, path: &Path) -> Result<Self, NsError> {
+    pub fn load(path: &Path) -> Result<Self, NsError> {
         let meta = onnx_metadata(path).map_err(load_err)?;
         if meta.get("sample_rate").map(String::as_str) != Some("48000")
             || meta.get("n_fft").map(String::as_str) != Some("960")
@@ -125,7 +124,6 @@ impl DpdfNet {
         let fft = planner.plan_fft_forward(WIN);
         let ifft = planner.plan_fft_inverse(WIN);
         Ok(Self {
-            variant,
             state: SendCell(state),
             rnn_state: init_state.clone(),
             init_state,
@@ -167,7 +165,7 @@ impl DpdfNet {
 
 impl NoiseSuppressor for DpdfNet {
     fn model(&self) -> NsModel {
-        self.variant
+        NsModel::DpdfNet2
     }
 
     fn latency_samples(&self) -> usize {

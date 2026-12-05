@@ -38,12 +38,13 @@
 //! the engine's encryption and connection events to stderr, so a receiver's
 //! recording can be lined up against them.
 
+mod common;
+
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use flux_audio::wav;
 use flux_voice::sim::{SimBackend, SimConfig};
 use flux_voice::{
     ClientConfig, EventSink, JoinRequest, PlayoutConfig, VoiceClient, VoiceEvent, VoiceSettings,
@@ -213,7 +214,7 @@ fn run() -> Result<(), String> {
     }
     let mut signal = Vec::new();
     for f in &files {
-        signal.extend(wav::read_mono_48k(f).map_err(|e| format!("{}: {e}", f.display()))?);
+        signal.extend(common::read_wav_48k(f)?);
         signal.extend(std::iter::repeat_n(0.0f32, 24_000));
     }
     if signal.is_empty() {
@@ -351,8 +352,8 @@ fn run() -> Result<(), String> {
     }
     if let Some(out) = out {
         std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-        wav::write_mono_i16(&out.join("sent.wav"), &sent, 48_000).map_err(|e| e.to_string())?;
-        wav::write_mono_i16(&out.join("mic.wav"), &signal, 48_000).map_err(|e| e.to_string())?;
+        common::write_wav_i16(&out.join("sent.wav"), &sent, 48_000)?;
+        common::write_wav_i16(&out.join("mic.wav"), &signal, 48_000)?;
     }
     Ok(())
 }
@@ -444,8 +445,7 @@ fn run_listener(
     );
     if let Some(out) = out {
         std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-        wav::write_mono_i16(&out.join("heard.wav"), samples, recording.rate)
-            .map_err(|e| e.to_string())?;
+        common::write_wav_i16(&out.join("heard.wav"), samples, recording.rate)?;
     }
     Ok(())
 }

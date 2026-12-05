@@ -35,12 +35,6 @@ pub fn f32_to_i16(x: f32) -> i16 {
     v.clamp(-32768.0, 32767.0) as i16
 }
 
-/// `i16` to `f32` in `[-1, 1)`.
-#[inline]
-pub fn i16_to_f32(x: i16) -> f32 {
-    x as f32 / 32768.0
-}
-
 /// Collects arbitrarily sized chunks of samples into complete 10 ms frames.
 #[derive(Clone)]
 pub struct FrameAssembler {
@@ -88,7 +82,7 @@ mod tests {
     #[test]
     fn i16_roundtrip_is_exact() {
         for v in [-32768i16, -1, 0, 1, 12345, 32767] {
-            assert_eq!(f32_to_i16(i16_to_f32(v)), v);
+            assert_eq!(f32_to_i16(v as f32 / 32768.0), v);
         }
         assert_eq!(f32_to_i16(2.0), 32767);
         assert_eq!(f32_to_i16(-2.0), -32768);

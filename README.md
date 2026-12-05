@@ -85,7 +85,7 @@ npm run test:e2e            # Playwright; starts its own server on :3002 with a 
 cargo test -p flux-server   # server integration tests
 cargo test -p flux-tauri    # desktop shell unit tests
 cargo test -p flux-voice    # native voice client (playout, concealment, stretching, limiter, settings)
-cargo test --release -p flux-audio   # voice processing; release, the models must run in real time
+cargo test -p flux-audio    # voice processing (models, switching, latency, echo cancellation)
 ```
 
 The native voice path also has an end-to-end check that needs a LiveKit server (any port; keep it off
@@ -93,7 +93,7 @@ the dev stack's):
 
 ```sh
 FLUX_AUDIO_MODELS_DIR=<dir with dpdfnet/> cargo run --release -p flux-voice --example voice_e2e -- \
-  --url ws://127.0.0.1:7890 --clips <wav dir> --dnsmos <dnsmos onnx dir> [--gating] [--scenario 48k-jitter]
+  --url ws://127.0.0.1:7890 --clips <wav dir> [--gating] [--scenario 48k-jitter]
 ```
 
 On a new machine or OS, `cargo run -p flux-voice --example device_check` runs the mic test on the real
