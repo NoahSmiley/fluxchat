@@ -12,6 +12,8 @@ services:
     environment:
       DATABASE_PATH: /app/data/flux.db
       UPLOAD_DIR: /app/uploads
+      # Avatar and header URLs are absolute on this address, so it must be the one clients reach.
+      PUBLIC_URL: ${PUBLIC_URL:-https://flux.athion.me}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?required}
       ATHION_URL: ${ATHION_URL:-https://www.athion.me}
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:?required}

@@ -9,16 +9,17 @@
 //! without taking any gateway lock.
 
 mod broadcast;
+mod outbox;
 mod voice;
 
+pub use outbox::{Outbox, OutboxReceiver, DEFAULT_LIMIT as DEFAULT_OUTBOX_LIMIT};
 pub use voice::LeftVoice;
 
-use axum::extract::ws::Utf8Bytes;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{mpsc, RwLock};
+use tokio::sync::RwLock;
 use tokio::task::JoinHandle;
 
 use crate::e2ee::{E2eeRelay, E2eeTiming};
@@ -30,10 +31,10 @@ pub type ClientId = u64;
 pub struct ConnectedClient {
     pub user_id: String,
     pub username: String,
-    /// Serialized events waiting to be written to the socket. An event sent to
-    /// many connections is serialized once and shared (`Utf8Bytes` clones are
-    /// reference counts, not copies).
-    pub tx: mpsc::UnboundedSender<Utf8Bytes>,
+    /// Serialized events waiting to be written to the socket, up to a limit. An
+    /// event sent to many connections is serialized once and shared (`Utf8Bytes`
+    /// clones are reference counts, not copies).
+    pub outbox: Outbox,
     pub subscribed_channels: HashSet<String>,
     pub subscribed_dms: HashSet<String>,
     pub voice_channel_id: Option<String>,
@@ -137,13 +138,13 @@ impl GatewayState {
         client_id: ClientId,
         user_id: String,
         username: String,
-        tx: mpsc::UnboundedSender<Utf8Bytes>,
+        outbox: Outbox,
         status: String,
     ) {
         let client = ConnectedClient {
             user_id,
             username,
-            tx,
+            outbox,
             subscribed_channels: HashSet::new(),
             subscribed_dms: HashSet::new(),
             voice_channel_id: None,
@@ -229,6 +230,16 @@ impl GatewayState {
         }
     }
 
+    /// The activity one of the user's connections reports, if any does.
+    pub async fn activity_of(&self, user_id: &str) -> Option<ActivityInfo> {
+        self.clients
+            .read()
+            .await
+            .values()
+            .filter(|c| c.user_id == user_id)
+            .find_map(|c| c.activity.clone())
+    }
+
     /// The current activity of each user that has one, taken from one of their connections.
     pub async fn activities(&self) -> Vec<(String, ActivityInfo)> {
         let clients = self.clients.read().await;
@@ -241,9 +252,11 @@ impl GatewayState {
             .collect()
     }
 
-    pub async fn set_status(&self, client_id: ClientId, status: String) {
-        if let Some(client) = self.clients.write().await.get_mut(&client_id) {
-            client.status = status;
+    /// A status is the user's, not a connection's: it changes on all of their connections.
+    pub async fn set_status(&self, user_id: &str, status: &str) {
+        let mut clients = self.clients.write().await;
+        for client in clients.values_mut().filter(|c| c.user_id == user_id) {
+            client.status = status.to_string();
         }
     }
 
@@ -315,10 +328,7 @@ impl GatewayState {
         tracing::info!("Cleaning up empty temporary room {channel_id}");
         self.room_passes.write().await.remove(channel_id);
         self.e2ee.channel_cleared(channel_id);
-        sqlx::query("DELETE FROM channels WHERE id = ?")
-            .bind(channel_id)
-            .execute(db)
-            .await?;
+        crate::db::delete_channel(db, channel_id).await?;
         self.broadcast_all(
             &ServerEvent::RoomDeleted {
                 channel_id: channel_id.to_string(),

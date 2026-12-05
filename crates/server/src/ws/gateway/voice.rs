@@ -84,13 +84,13 @@ impl GatewayState {
         channel_id: &str,
         exit_sound_url: Option<String>,
     ) -> Option<LeftVoice> {
-        let (user_id, tx, left) = {
+        let (user_id, outbox, left) = {
             let mut clients = self.clients.write().await;
             let mut voice = self.voice_participants.write().await;
             let client = clients.get_mut(&client_id)?;
             let user_id = client.user_id.clone();
             let username = client.username.clone();
-            let tx = client.tx.clone();
+            let outbox = client.outbox.clone();
             let previous = client.voice_channel_id.replace(channel_id.to_string());
 
             let mut joined = None;
@@ -126,13 +126,13 @@ impl GatewayState {
                     exit_sound_url,
                 },
             );
-            (user_id, tx, left)
+            (user_id, outbox, left)
         };
 
         if let Some(left) = &left {
             self.e2ee.voice_left(&left.channel_id, &user_id, client_id);
         }
-        self.e2ee.voice_joined(channel_id, &user_id, client_id, tx);
+        self.e2ee.voice_joined(channel_id, &user_id, client_id, outbox);
         left
     }
 

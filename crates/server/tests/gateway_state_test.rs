@@ -1,13 +1,8 @@
-use axum::extract::ws::Utf8Bytes;
 use flux_server::ws::events::{ActivityInfo, ServerEvent};
-use flux_server::ws::gateway::GatewayState;
-use tokio::sync::mpsc;
+use flux_server::ws::gateway::{GatewayState, Outbox, OutboxReceiver, DEFAULT_OUTBOX_LIMIT};
 
-fn make_tx() -> (
-    mpsc::UnboundedSender<Utf8Bytes>,
-    mpsc::UnboundedReceiver<Utf8Bytes>,
-) {
-    mpsc::unbounded_channel()
+fn make_tx() -> (Outbox, OutboxReceiver) {
+    Outbox::new(DEFAULT_OUTBOX_LIMIT)
 }
 
 #[tokio::test]
@@ -195,13 +190,20 @@ async fn set_status() {
         [("u1".to_string(), "online".to_string())]
     );
 
-    gw.set_status(cid, "dnd".into()).await;
+    gw.set_status("u1", "dnd").await;
     assert_eq!(
         gw.online_user_statuses().await,
         [("u1".to_string(), "dnd".to_string())]
     );
 
-    gw.set_status(cid, "invisible".into()).await;
+    // A second connection of the same user takes a change made after it opened.
+    let (tx2, _rx2) = make_tx();
+    let cid2 = gw.next_client_id();
+    gw.register(cid2, "u1".into(), "alice".into(), tx2, "dnd".into())
+        .await;
+    gw.set_status("u1", "invisible").await;
+    assert!(gw.online_user_statuses().await.is_empty());
+    gw.unregister(cid).await;
     assert!(gw.online_user_statuses().await.is_empty());
 }
 

@@ -12,8 +12,8 @@ fn encode(event: &ServerEvent) -> Option<Utf8Bytes> {
         .ok()
 }
 
-// A send fails only when the client's connection is already closing, so
-// failures are ignored.
+// A send never waits: an event for a connection that is closing, or too far
+// behind (outbox.rs, which then closes it), is dropped.
 impl GatewayState {
     /// Sends to the clients subscribed to a channel.
     pub async fn broadcast_channel(
@@ -28,7 +28,7 @@ impl GatewayState {
         for id in subs.get(channel_id).into_iter().flatten() {
             if Some(*id) != exclude {
                 if let Some(client) = clients.get(id) {
-                    let _ = client.tx.send(text.clone());
+                    client.outbox.send(text.clone());
                 }
             }
         }
@@ -41,16 +41,33 @@ impl GatewayState {
         let clients = self.clients.read().await;
         for id in subs.get(dm_channel_id).into_iter().flatten() {
             if let Some(client) = clients.get(id) {
-                let _ = client.tx.send(text.clone());
+                client.outbox.send(text.clone());
             }
         }
+    }
+
+    /// Sends to everyone, unless the user has a connection open; returns whether it went. The
+    /// check and the sends hold the lock connections register under, so one opening at the same
+    /// moment either stops the event or registers after it (and announces itself after it).
+    pub async fn broadcast_unless_connected(&self, user_id: &str, event: &ServerEvent) -> bool {
+        let clients = self.clients.read().await;
+        if clients.values().any(|c| c.user_id == user_id) {
+            return false;
+        }
+        let Some(text) = encode(event) else {
+            return false;
+        };
+        for client in clients.values() {
+            client.outbox.send(text.clone());
+        }
+        true
     }
 
     pub async fn broadcast_all(&self, event: &ServerEvent, exclude: Option<ClientId>) {
         let Some(text) = encode(event) else { return };
         for (id, client) in self.clients.read().await.iter() {
             if Some(*id) != exclude {
-                let _ = client.tx.send(text.clone());
+                client.outbox.send(text.clone());
             }
         }
     }
@@ -58,7 +75,7 @@ impl GatewayState {
     pub async fn send_to(&self, client_id: ClientId, event: &ServerEvent) {
         let Some(text) = encode(event) else { return };
         if let Some(client) = self.clients.read().await.get(&client_id) {
-            let _ = client.tx.send(text);
+            client.outbox.send(text);
         }
     }
 
@@ -67,7 +84,7 @@ impl GatewayState {
         let Some(text) = encode(event) else { return };
         for client in self.clients.read().await.values() {
             if client.user_id == user_id {
-                let _ = client.tx.send(text.clone());
+                client.outbox.send(text.clone());
             }
         }
     }
@@ -82,7 +99,7 @@ impl GatewayState {
         let Some(text) = encode(event) else { return };
         for (id, client) in self.clients.read().await.iter() {
             if Some(*id) != exclude && user_ids.contains(&client.user_id) {
-                let _ = client.tx.send(text.clone());
+                client.outbox.send(text.clone());
             }
         }
     }

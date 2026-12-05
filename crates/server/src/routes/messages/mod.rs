@@ -131,9 +131,12 @@ pub async fn list_messages(
 }
 
 /// GET /api/messages/reactions?ids=a,b,c
+///
+/// 403 unless the caller belongs to the server of every channel the messages are in. A message
+/// that doesn't exist (deleted meanwhile) has no reactions.
 pub async fn get_reactions(
     State(state): State<Arc<AppState>>,
-    _user: AuthUser,
+    user: AuthUser,
     Query(query): Query<ReactionQuery>,
 ) -> AppResult<Json<Vec<Reaction>>> {
     let ids: Vec<&str> = query
@@ -145,6 +148,24 @@ pub async fn get_reactions(
         .collect();
     if ids.is_empty() {
         return Ok(Json(Vec::new()));
+    }
+
+    let mut channels =
+        QueryBuilder::<Sqlite>::new("SELECT DISTINCT channel_id FROM messages WHERE id IN (");
+    let mut binds = channels.separated(", ");
+    for id in &ids {
+        binds.push_bind(*id);
+    }
+    binds.push_unseparated(")");
+    let channel_ids: Vec<String> = channels.build_query_scalar().fetch_all(&state.db).await?;
+    for channel_id in &channel_ids {
+        require_channel_access(
+            &state.db,
+            &user.id,
+            channel_id,
+            "Not a member of this server",
+        )
+        .await?;
     }
 
     let mut sql = QueryBuilder::<Sqlite>::new("SELECT * FROM reactions WHERE message_id IN (");

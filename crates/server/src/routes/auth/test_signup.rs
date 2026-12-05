@@ -53,7 +53,7 @@ pub async fn test_signup(
             id: user.id,
             email,
             username: user.username,
-            image: user.image,
+            image: crate::profile_images::public(&state.config.public_url, user.image),
         },
         token,
     }))

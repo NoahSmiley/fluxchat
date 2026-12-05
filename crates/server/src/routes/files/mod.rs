@@ -18,6 +18,7 @@ use tokio_util::io::ReaderStream;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::models::Attachment;
+use crate::profile_images;
 use crate::AppState;
 
 #[derive(Serialize)]
@@ -135,6 +136,31 @@ async fn save_upload(mut field: Field<'_>, path: &std::path::Path, max: u64) -> 
     }
     file.flush().await.map_err(save_failed)?;
     Ok(size)
+}
+
+/// GET /api/profile-images/{name}: an avatar or profile header (crate::profile_images).
+///
+/// Unauthenticated, like the files below: clients put these URLs into `<img>` and CSS. A name is
+/// its image's SHA-256, so what it serves never changes and may be cached for good.
+pub async fn serve_profile_image(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+) -> AppResult<Response> {
+    let not_found = || AppError::not_found("Image not found");
+    let content_type = profile_images::content_type(&name).ok_or_else(not_found)?;
+    let file = tokio::fs::File::open(profile_images::dir(&state.config.upload_dir).join(&name))
+        .await
+        .map_err(|_| not_found())?;
+    let mut response = (
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+        ],
+        Body::from_stream(ReaderStream::with_capacity(file, READ_CHUNK)),
+    )
+        .into_response();
+    preview::harden(response.headers_mut());
+    Ok(response)
 }
 
 /// GET /api/files/{id}/{filename}

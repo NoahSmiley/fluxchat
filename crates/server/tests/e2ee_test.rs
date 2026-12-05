@@ -4,15 +4,13 @@
 
 mod common;
 
-use axum::extract::ws::Utf8Bytes;
 use common::ws_helpers::{drain_messages, send_json, start_server_with, ws_connect, WsStream};
 use flux_server::config::Config;
-use flux_server::ws::gateway::GatewayState;
+use flux_server::ws::gateway::{GatewayState, Outbox, OutboxReceiver, DEFAULT_OUTBOX_LIMIT};
 use futures::StreamExt;
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use std::time::Duration;
-use tokio::sync::mpsc;
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -772,11 +770,8 @@ async fn a_disconnect_leaves_the_call() {
 
 // The gateway reports every way out of a call to the relay.
 
-async fn connection(
-    gw: &GatewayState,
-    user_id: &str,
-) -> (u64, mpsc::UnboundedReceiver<Utf8Bytes>) {
-    let (tx, rx) = mpsc::unbounded_channel();
+async fn connection(gw: &GatewayState, user_id: &str) -> (u64, OutboxReceiver) {
+    let (tx, rx) = Outbox::new(DEFAULT_OUTBOX_LIMIT);
     let id = gw.next_client_id();
     gw.register(id, user_id.into(), user_id.into(), tx, "online".into())
         .await;

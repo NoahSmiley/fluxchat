@@ -94,6 +94,46 @@ async fn migrate_is_idempotent() {
     assert_eq!(columns(&pool).await, before);
 }
 
+/// Search index rows of messages that are gone, as deleted channels used to leave, are cleared
+/// when an older database is opened, once: the next start leaves the index alone.
+#[tokio::test]
+async fn opening_an_older_database_clears_orphaned_search_rows_once() {
+    let pool = empty_db().await;
+    db::migrate(&pool).await.unwrap();
+    for statement in [
+        r#"INSERT INTO "user" (id, name, username, email, createdAt, updatedAt)
+           VALUES ('u1', 'U', 'u', 'u@example.com', '', '')"#,
+        r#"INSERT INTO "servers" (id, name, owner_id, invite_code, created_at)
+           VALUES ('s1', 'flux', 'u1', 'code', '')"#,
+        r#"INSERT INTO "channels" (id, server_id, name, type, created_at)
+           VALUES ('c1', 's1', 'general', 'text', '')"#,
+        r#"INSERT INTO "messages" (id, channel_id, sender_id, content, created_at)
+           VALUES ('m1', 'c1', 'u1', 'still here', '')"#,
+        "INSERT INTO messages_fts (message_id, plaintext) VALUES ('m1', 'still here')",
+        "INSERT INTO messages_fts (message_id, plaintext) VALUES ('m0', 'deleted with its channel')",
+        // A database from before the repair.
+        "PRAGMA user_version = 0",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    let indexed = || async {
+        sqlx::query_scalar::<_, String>("SELECT message_id FROM messages_fts ORDER BY message_id")
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+    };
+
+    db::migrate(&pool).await.unwrap();
+    assert_eq!(indexed().await, ["m1"]);
+
+    sqlx::query("INSERT INTO messages_fts (message_id, plaintext) VALUES ('m2', 'later')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    db::migrate(&pool).await.unwrap();
+    assert_eq!(indexed().await, ["m1", "m2"]);
+}
+
 #[tokio::test]
 async fn upgraded_legacy_database_matches_a_fresh_one() {
     let fresh = empty_db().await;

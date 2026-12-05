@@ -9,7 +9,10 @@ export interface ActivityInfo {
 
 export type PresenceStatus = "online" | "idle" | "dnd" | "invisible" | "offline";
 
-/** The signed-in user. The session endpoint omits the fields marked optional below; a profile update fills them in. */
+/**
+ * The signed-in user. The session endpoint sends every field; sign-in answers (SSO, test sign-up) only
+ * the first four, which is why the rest are optional, and the app reads the session after signing in.
+ */
 export interface SessionUser {
   id: string;
   email: string;
@@ -24,7 +27,10 @@ export interface SessionUser {
 /** Response of PATCH /users/me. */
 export type UserProfile = Required<SessionUser>;
 
-/** Body of PATCH /users/me; `null` clears a field. */
+/**
+ * Body of PATCH /users/me; `null` clears a field. Pictures go up as data: URLs, and the server keeps
+ * them as files: the answer and everything after give their URLs.
+ */
 export interface ProfileUpdate {
   username?: string;
   image?: string | null;

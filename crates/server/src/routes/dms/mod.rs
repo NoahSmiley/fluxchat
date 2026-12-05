@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
+use crate::profile_images;
 use crate::AppState;
 
 #[derive(Deserialize)]
@@ -57,6 +58,7 @@ pub async fn list_dms(
     .fetch_all(&state.db)
     .await?;
 
+    let public_url = &state.config.public_url;
     let dms = rows
         .into_iter()
         .map(
@@ -65,7 +67,7 @@ pub async fn list_dms(
                 other_user: DmOtherUser {
                     id: other_id,
                     username,
-                    image,
+                    image: profile_images::public(public_url, image),
                 },
                 created_at,
             },
@@ -85,6 +87,10 @@ pub async fn create_dm(
             .bind(&body.user_id)
             .fetch_optional(&state.db)
             .await?
+            .map(|user| DmOtherUser {
+                image: profile_images::public(&state.config.public_url, user.image),
+                ..user
+            })
             .ok_or_else(|| AppError::not_found("User not found"))?;
 
     // Each pair is stored once, lowest id first; idx_dm_channels_pair keeps it unique.

@@ -20,7 +20,6 @@ import {
   handleMemberJoined,
   handleMemberLeft,
   handleServerUpdated,
-  handleServerDeleted,
   handleMemberRoleUpdated,
   handleProfileUpdate,
 } from "./events-members.js";
@@ -104,7 +103,6 @@ gateway.on((event) => {
     case "member_role_updated": return handleMemberRoleUpdated(event);
     case "profile_update": return handleProfileUpdate(event);
     case "server_updated": return handleServerUpdated(event);
-    case "server_deleted": return handleServerDeleted(event);
 
     case "channel_update": return handleChannelUpdate(event);
     case "room_created": return handleRoomCreated(event);

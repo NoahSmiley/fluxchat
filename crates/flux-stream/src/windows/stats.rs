@@ -46,7 +46,7 @@ impl StatsWindow {
                 max = max.max(us);
             }
         }
-        stats.encode_us_mean = if count == 0 { 0 } else { (sum / count) as u32 };
+        stats.encode_us_mean = sum.checked_div(count).unwrap_or(0) as u32;
         stats.encode_us_max = max;
         stats
     }

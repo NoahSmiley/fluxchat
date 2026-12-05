@@ -79,21 +79,30 @@
   overflow: hidden;
 }
 
+/* The level and the peak move by transform (scaleX from the left, translateX), which the compositor
+   animates: a changing width or left would lay the page out at every frame of the 10 Hz updates. */
 .level-meter-fill {
   height: 100%;
   background: var(--text-secondary);
-  transition: width var(--dur-1) linear;
+  transform-origin: left;
+  transition: transform var(--dur-1) linear;
 }
 .level-meter[data-clipping] .level-meter-fill {
   background: var(--danger);
 }
 
+/* As wide as the track, so translateX's percentage is of the track; the tick is its left edge. */
 .level-meter-peak {
+  position: absolute;
+  inset: 0;
+}
+.level-meter-peak::before {
+  content: "";
   position: absolute;
   top: 0;
   bottom: 0;
+  left: -1px;
   width: 2px;
-  margin-left: -1px;
   background: var(--text-primary);
 }
 
@@ -189,12 +198,15 @@
   overflow: hidden;
 }
 
+/* As wide as the track and slid left until its rounded end sits at the level: a transform the
+   compositor animates (a width would lay the page out every frame), and a translate, unlike a
+   scale, keeps the end's shape. The track clips the rest. */
 .gate-meter-fill {
   height: 100%;
-  width: calc(var(--gate-thumb) / 2 + var(--gate-fill) * (100% - var(--gate-thumb)));
   background: var(--text-muted);
   border-radius: var(--radius-pill);
-  transition: width var(--dur-1) linear;
+  transform: translateX(calc(var(--gate-thumb) / 2 + var(--gate-fill) * (100% - var(--gate-thumb)) - 100%));
+  transition: transform var(--dur-1) linear;
 }
 .gate-meter[data-open] .gate-meter-fill {
   background: var(--accent);

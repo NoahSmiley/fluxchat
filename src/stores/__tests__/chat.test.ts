@@ -275,12 +275,32 @@ describe("loadMoreMessages", () => {
   it("prepends older messages", async () => {
     useChatStore.setState({ activeChannelId: "ch1", hasMoreMessages: true, messageCursor: "c1", messages: [message({ id: "m2" })] });
     mockedApi.getMessages.mockResolvedValue({ items: [message({ id: "m1" })], hasMore: false, cursor: null });
+    mockedApi.getReactions.mockResolvedValue([]);
 
     await useChatStore.getState().loadMoreMessages();
 
     expect(mockedApi.getMessages).toHaveBeenCalledWith("ch1", "c1");
     expect(useChatStore.getState().messages.map((m) => m.id)).toEqual(["m1", "m2"]);
     expect(useChatStore.getState().hasMoreMessages).toBe(false);
+  });
+
+  it("loads the older page's reactions, keeping those already shown", async () => {
+    const shown = { m3: [{ emoji: "🎉", userIds: ["u1"] }] };
+    useChatStore.setState({
+      activeChannelId: "ch1", hasMoreMessages: true, messageCursor: "c1", messages: [message({ id: "m3" })], reactions: shown,
+    });
+    mockedApi.getMessages.mockResolvedValue({ items: [message({ id: "m1" }), message({ id: "m2" })], hasMore: true, cursor: "c0" });
+    mockedApi.getReactions.mockResolvedValue([
+      { id: "r1", messageId: "m1", userId: "u2", emoji: "👍", createdAt: "" },
+      { id: "r2", messageId: "m1", userId: "u3", emoji: "👍", createdAt: "" },
+    ]);
+
+    await useChatStore.getState().loadMoreMessages();
+
+    expect(mockedApi.getReactions).toHaveBeenCalledWith(["m1", "m2"]);
+    const { reactions } = useChatStore.getState();
+    expect(reactions).toEqual({ m1: [{ emoji: "👍", userIds: ["u2", "u3"] }], m3: shown.m3 });
+    expect(reactions.m3).toBe(shown.m3);
   });
 
   it("drops the page if the channel changed meanwhile", async () => {
@@ -545,6 +565,18 @@ describe("presence and member events", () => {
     dispatch({ type: "member_role_updated", serverId: "s1", userId: "u1", role: "admin" });
 
     expect(useChatStore.getState().servers[0].role).toBe("admin");
+  });
+
+  it("has no server_deleted event: servers can't be deleted, and the server never sends one", () => {
+    const servers = [{ id: "s1", name: "S", ownerId: "u9", createdAt: "", role: "member" as const }];
+    useChatStore.setState({ servers, activeServerId: "s1" });
+
+    // @ts-expect-error not a gateway event
+    const event: WSServerEvent = { type: "server_deleted", serverId: "s1" };
+    dispatch(event);
+
+    expect(useChatStore.getState().servers).toBe(servers);
+    expect(useChatStore.getState().activeServerId).toBe("s1");
   });
 });
 

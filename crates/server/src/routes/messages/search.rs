@@ -133,7 +133,8 @@ pub async fn search_server_messages(
     }
     if let Some(username) = &query.mentions_username {
         sql.push(" AND m.content LIKE ")
-            .push_bind(format!("%@{username}%"));
+            .push_bind(format!("%@{}%", like_literal(username)))
+            .push(r" ESCAPE '\'");
     }
     if let Some(day) = query.before.as_deref().filter(|d| is_date(d)) {
         sql.push(" AND m.created_at < ").push_bind(day);
@@ -181,6 +182,19 @@ fn has_condition(kind: &str) -> &'static str {
     }
 }
 
+/// `text` for a LIKE pattern with `ESCAPE '\'`: its `_` (usernames have them), `%` and `\`
+/// match only themselves rather than any character or run of them.
+fn like_literal(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(c, '_' | '%' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// `YYYY-MM-DD`.
 fn is_date(s: &str) -> bool {
     s.len() == 10
@@ -220,6 +234,13 @@ mod tests {
     fn an_unknown_has_kind_matches_nothing() {
         assert_eq!(has_condition("event"), " AND 0 = 1");
         assert_ne!(has_condition("link"), " AND 0 = 1");
+    }
+
+    #[test]
+    fn like_literal_escapes_the_wildcards() {
+        assert_eq!(like_literal("rob_003"), r"rob\_003");
+        assert_eq!(like_literal(r"100%\"), r"100\%\\");
+        assert_eq!(like_literal("plain-name"), "plain-name");
     }
 
     #[test]

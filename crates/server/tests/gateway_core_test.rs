@@ -1,13 +1,8 @@
-use axum::extract::ws::Utf8Bytes;
 use flux_server::ws::events::ServerEvent;
-use flux_server::ws::gateway::GatewayState;
-use tokio::sync::mpsc;
+use flux_server::ws::gateway::{GatewayState, Outbox, OutboxReceiver, DEFAULT_OUTBOX_LIMIT};
 
-fn make_tx() -> (
-    mpsc::UnboundedSender<Utf8Bytes>,
-    mpsc::UnboundedReceiver<Utf8Bytes>,
-) {
-    mpsc::unbounded_channel()
+fn make_tx() -> (Outbox, OutboxReceiver) {
+    Outbox::new(DEFAULT_OUTBOX_LIMIT)
 }
 
 #[tokio::test]

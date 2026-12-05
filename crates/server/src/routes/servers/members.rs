@@ -10,6 +10,7 @@ use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::membership;
 use crate::models::MemberWithUser;
+use crate::profile_images;
 use crate::ws::events::ServerEvent;
 use crate::AppState;
 
@@ -29,7 +30,7 @@ pub async fn list_members(
     Path(server_id): Path<String>,
 ) -> AppResult<Json<Vec<MemberWithUser>>> {
     membership::require_member(&state.db, &user.id, &server_id).await?;
-    let members = sqlx::query_as(
+    let members: Vec<MemberWithUser> = sqlx::query_as(
         r#"SELECT m.user_id, m.server_id, m.role, m.joined_at, u.username, u.image,
                   u.banner_css
            FROM memberships m
@@ -39,7 +40,17 @@ pub async fn list_members(
     .bind(&server_id)
     .fetch_all(&state.db)
     .await?;
-    Ok(Json(members))
+    let public_url = &state.config.public_url;
+    Ok(Json(
+        members
+            .into_iter()
+            .map(|member| MemberWithUser {
+                image: profile_images::public(public_url, member.image),
+                banner_css: profile_images::public(public_url, member.banner_css),
+                ..member
+            })
+            .collect(),
+    ))
 }
 
 /// PATCH /api/members/{userId}/role

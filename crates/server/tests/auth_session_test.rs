@@ -97,6 +97,36 @@ async fn get_session_with_valid_token() {
     assert_eq!(body["user"]["username"], "alice");
 }
 
+/// The session carries the profile header, so Settings shows it from the start and not only
+/// after a header is uploaded in that session.
+#[tokio::test]
+async fn get_session_includes_the_profile_header() {
+    const HEADER: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    let (server, pool) = setup().await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
+    let session = || async {
+        server
+            .get("/api/auth/get-session")
+            .authorization_bearer(&token)
+            .await
+            .json::<serde_json::Value>()
+    };
+
+    let body = session().await;
+    assert!(body["user"]
+        .get("bannerCss")
+        .is_some_and(serde_json::Value::is_null));
+
+    let profile: serde_json::Value = server
+        .patch("/api/users/me")
+        .authorization_bearer(&token)
+        .json(&json!({ "bannerCss": HEADER }))
+        .await
+        .json();
+    assert!(profile["bannerCss"].is_string());
+    assert_eq!(session().await["user"]["bannerCss"], profile["bannerCss"]);
+}
+
 #[tokio::test]
 async fn get_session_with_missing_token_returns_null() {
     let (server, _pool) = setup().await;

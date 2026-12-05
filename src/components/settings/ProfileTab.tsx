@@ -2,6 +2,7 @@ import { useId, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { ProfileUpdate } from "@/types/shared.js";
 import { useAuthStore } from "@/stores/auth.js";
+import { bannerUrl } from "@/lib/banner.js";
 import { Avatar, Button, Input } from "@/components/ui/index.js";
 import { ImageCropModal, AVATAR_CROP, BANNER_CROP } from "@/components/modals/ImageCropModal.js";
 import { SettingsError, SettingsRow, SettingsSection, useEscapeToCancel } from "./SettingsSection.js";
@@ -124,14 +125,15 @@ export function ProfileTab() {
   }
 
   const username = user?.username ?? "";
+  const banner = bannerUrl(user?.bannerCss);
   return (
     <>
       {/* How others see you: the header, with your avatar over its lower edge. */}
       <div className="profile-preview">
         <div
           className="profile-preview-banner"
-          style={user?.bannerCss ? { backgroundImage: `url(${user.bannerCss})` } : undefined}
-          data-empty={!user?.bannerCss || undefined}
+          style={banner ? { backgroundImage: `url("${banner}")` } : undefined}
+          data-empty={!banner || undefined}
         />
         <div className="profile-preview-identity">
           <span className="profile-preview-avatar">

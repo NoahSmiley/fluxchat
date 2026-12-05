@@ -226,7 +226,8 @@ pub(super) async fn play_sound(
     Ok(())
 }
 
-/// Asks to enter a locked room: notifies its creator and the server's admins.
+/// Asks to enter a locked room: notifies its creator and the server's admins. Only members of
+/// the server knock.
 pub(super) async fn room_knock(
     state: &AppState,
     conn: &Connection,
@@ -240,6 +241,12 @@ pub(super) async fn room_knock(
     let Some((creator_id, true, server_id)) = room else {
         return Ok(());
     };
+    if membership::role(&state.db, &conn.user.id, &server_id)
+        .await?
+        .is_none()
+    {
+        return Ok(());
+    }
 
     let event = ServerEvent::RoomKnock {
         channel_id,
