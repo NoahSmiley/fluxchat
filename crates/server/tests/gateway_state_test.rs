@@ -18,7 +18,7 @@ async fn connect(gw: &GatewayState, user_id: &str, name: &str) -> (ClientId, Out
 /// state on connecting to the one connection.
 #[tokio::test]
 async fn events_for_one_user_or_connection_reach_only_them() {
-    let gw = GatewayState::new();
+    let gw = GatewayState::default();
     let (alice_id, mut alice) = connect(&gw, "u1", "alice").await;
     let (_, mut bob) = connect(&gw, "u2", "bob").await;
     let event = ServerEvent::Error {
@@ -34,7 +34,7 @@ async fn events_for_one_user_or_connection_reach_only_them() {
 
 #[tokio::test]
 async fn leaving_voice_gives_the_exit_sound() {
-    let gw = GatewayState::new();
+    let gw = GatewayState::default();
     let (cid, _rx) = connect(&gw, "u1", "alice").await;
     gw.voice_join(cid, "vc1", Some("/files/a/bye.mp3".into()))
         .await;
@@ -47,7 +47,7 @@ async fn leaving_voice_gives_the_exit_sound() {
 
 #[tokio::test]
 async fn rename_reaches_the_call_and_later_joins() {
-    let gw = GatewayState::new();
+    let gw = GatewayState::default();
     let (in_call, _rx1) = connect(&gw, "u1", "NoahSmiley").await;
     let (other_window, _rx2) = connect(&gw, "u1", "NoahSmiley").await;
     gw.voice_join(in_call, "vc1", None).await;
@@ -69,7 +69,7 @@ async fn rename_reaches_the_call_and_later_joins() {
 /// What a new connection is told: one activity per user that has one.
 #[tokio::test]
 async fn activities_are_those_users_have() {
-    let gw = GatewayState::new();
+    let gw = GatewayState::default();
     let (cid1, _rx1) = connect(&gw, "u1", "alice").await;
     connect(&gw, "u2", "bob").await;
     let activity = ActivityInfo {
@@ -90,7 +90,7 @@ async fn activities_are_those_users_have() {
 
 #[tokio::test]
 async fn unregister_cleans_voice_and_subscriptions() {
-    let gw = GatewayState::new();
+    let gw = GatewayState::default();
     let (cid, _rx) = connect(&gw, "u1", "alice").await;
     gw.subscribe_channel(cid, "ch1").await;
     gw.subscribe_dm(cid, "dm1").await;

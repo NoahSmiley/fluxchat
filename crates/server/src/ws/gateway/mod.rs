@@ -53,6 +53,7 @@ struct Participant {
     exit_sound_url: Option<String>,
 }
 
+#[derive(Default)]
 pub struct GatewayState {
     next_id: AtomicU64,
     pub clients: RwLock<HashMap<ClientId, ConnectedClient>>,
@@ -70,13 +71,7 @@ pub struct GatewayState {
     room_passes: RwLock<HashMap<String, HashSet<String>>>,
     next_join: AtomicU64,
     /// The calls' end-to-end encryption groups (docs/E2EE.md).
-    e2ee: E2eeRelay,
-}
-
-impl Default for GatewayState {
-    fn default() -> Self {
-        Self::new()
-    }
+    pub e2ee: E2eeRelay,
 }
 
 /// Removes `client_id` from the subscriber set for `key`, dropping the set once empty.
@@ -90,26 +85,11 @@ fn unsubscribe(subs: &mut HashMap<String, HashSet<ClientId>>, key: &str, client_
 }
 
 impl GatewayState {
-    pub fn new() -> Self {
-        Self::with_e2ee_timing(E2eeTiming::default())
-    }
-
-    pub fn with_e2ee_timing(timing: E2eeTiming) -> Self {
+    pub fn new(timing: E2eeTiming) -> Self {
         Self {
-            next_id: AtomicU64::new(1),
-            clients: RwLock::default(),
-            channel_subs: RwLock::default(),
-            dm_subs: RwLock::default(),
-            voice_participants: RwLock::default(),
-            cleanup_timers: RwLock::default(),
-            room_passes: RwLock::default(),
-            next_join: AtomicU64::new(1),
             e2ee: E2eeRelay::new(timing),
+            ..Self::default()
         }
-    }
-
-    pub fn e2ee(&self) -> &E2eeRelay {
-        &self.e2ee
     }
 
     pub async fn grant_room_pass(&self, channel_id: &str, user_id: &str) {

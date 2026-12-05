@@ -1,6 +1,5 @@
 mod chat;
 mod dm;
-mod e2ee;
 mod lifecycle;
 mod presence;
 mod spotify;
@@ -212,7 +211,8 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
             channel_id,
             key_package,
         } => {
-            e2ee::key_package(state, conn, &channel_id, key_package);
+            let relay = &state.gateway.e2ee;
+            relay.key_package(&channel_id, &conn.user.id, conn.id, key_package);
             Ok(())
         }
         ClientEvent::E2eeCommit {
@@ -221,11 +221,13 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
             commit,
             welcome,
         } => {
-            e2ee::commit(state, conn, &channel_id, epoch, commit, welcome);
+            let relay = &state.gateway.e2ee;
+            relay.commit(&channel_id, &conn.user.id, conn.id, epoch, commit, welcome);
             Ok(())
         }
         ClientEvent::E2eeReady { channel_id, epoch } => {
-            e2ee::ready(state, conn, &channel_id, epoch);
+            let relay = &state.gateway.e2ee;
+            relay.ready(&channel_id, &conn.user.id, conn.id, epoch);
             Ok(())
         }
         ClientEvent::Ping => Ok(()),
