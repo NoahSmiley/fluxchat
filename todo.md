@@ -23,7 +23,6 @@
   Screen-share audio could move into the engine as a subscribe-only screen-room participant.
 - Native voice: changing a room's bitrate republishes the microphone (LiveKit has no in-place Opus
   bitrate change), a short gap for listeners; adaptive bitrate applies to browsers only.
-- Release builds reach the server over plain `http://` and `ws://`; it needs TLS.
 - DM keys are per install and the server keeps one public key per user, so a new device or cleared
   storage makes DM history unreadable for both sides. Needs per-device keys or key backup.
 - Anyone with an Athion account can sign in and join; there is no invite or allow-list since the

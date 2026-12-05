@@ -1,0 +1,50 @@
+name: Build
+
+# Compiles the desktop app on both release platforms for every push to `next`, without signing or
+# publishing anything, so a release tag never finds a broken build first.
+
+on:
+  push:
+    branches: [next]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [windows-latest, macos-latest]
+
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Type-check and test the client
+        run: |
+          npx tsc --noEmit -p .
+          npx vitest run
+
+      - name: Build the app (release, not bundled)
+        run: npx tauri build --no-bundle

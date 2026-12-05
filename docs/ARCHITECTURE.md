@@ -286,8 +286,10 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
 
 ## Security notes
 
-- Release builds point at a plain `http://` server, so session tokens, channel messages and the gateway
-  cross the network unencrypted. DM contents stay protected by their end-to-end encryption.
+- Release builds reach the server over TLS (`https://flux.athion.me`, gateway on `wss://`), and LiveKit
+  signalling goes over `wss://` on the same name: Caddy on the homelab terminates TLS and proxies `/rtc`
+  to LiveKit and everything else to flux-server. Call media is encrypted end to end on top of DTLS-SRTP.
+  The plain `:3001` and `:7880` ports stay open only for clients older than 0.6.
 - Voice and screen share are end-to-end encrypted (see above and `docs/E2EE.md`). Who is in a call,
   and when, is not.
 - Text channel messages are stored in plaintext on the server, by design.
