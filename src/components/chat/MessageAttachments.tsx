@@ -1,6 +1,7 @@
 import { Download, FileArchive, FileAudio, FileCode, FileText, FileVideo, type LucideIcon } from "lucide-react";
 import type { Attachment } from "@/types/shared.js";
 import { getFileUrl } from "@/lib/api/index.js";
+import { openExternal } from "@/lib/tauri.js";
 import { IconButton } from "@/components/ui/index.js";
 import { openImage } from "./ImageViewer.js";
 
@@ -26,15 +27,6 @@ export function fileIcon(contentType: string, filename: string): LucideIcon {
   return FileText;
 }
 
-async function openFile(url: string) {
-  try {
-    const { open } = await import("@tauri-apps/plugin-shell");
-    await open(url);
-  } catch {
-    window.open(url, "_blank", "noopener");
-  }
-}
-
 function FileCard({ att, url, children }: { att: Attachment; url: string; children?: React.ReactNode }) {
   const Icon = fileIcon(att.contentType, att.filename);
   return (
@@ -48,14 +40,14 @@ function FileCard({ att, url, children }: { att: Attachment; url: string; childr
             download={att.filename}
             onClick={(e) => {
               e.preventDefault();
-              openFile(url);
+              openExternal(url);
             }}
           >
             {att.filename}
           </a>
           <span className="msg-file-size">{formatFileSize(att.size)}</span>
         </span>
-        <IconButton label="Download" icon={<Download />} size="sm" onClick={() => openFile(url)} />
+        <IconButton label="Download" icon={<Download />} size="sm" onClick={() => openExternal(url)} />
       </div>
       {children}
     </div>

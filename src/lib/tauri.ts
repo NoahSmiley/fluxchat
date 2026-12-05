@@ -10,6 +10,6 @@ export async function openExternal(url: string) {
     await open(url);
   } catch (e) {
     dbg("ui", "Opening the system browser failed", e);
-    window.open(url, "_blank");
+    window.open(url, "_blank", "noopener");
   }
 }
