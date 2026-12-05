@@ -1,17 +1,11 @@
-use axum::extract::ws::Utf8Bytes;
-use tokio::sync::mpsc;
-
 use super::{voice, Connection};
 use crate::ws::events::ServerEvent;
+use crate::ws::gateway::Outbox;
 use crate::AppState;
 
 /// Registers the connection, announces the user as online (unless invisible),
 /// and sends the new client the current voice, presence and activity state.
-pub(super) async fn connect(
-    state: &AppState,
-    conn: &Connection,
-    tx: mpsc::UnboundedSender<Utf8Bytes>,
-) {
+pub(super) async fn connect(state: &AppState, conn: &Connection, outbox: Outbox) {
     let user = &conn.user;
     let stored: sqlx::Result<Option<String>> =
         sqlx::query_scalar(r#"SELECT status FROM "user" WHERE id = ?"#)
@@ -30,7 +24,7 @@ pub(super) async fn connect(
             conn.id,
             user.id.clone(),
             user.username.clone(),
-            tx,
+            outbox,
             status.clone(),
         )
         .await;

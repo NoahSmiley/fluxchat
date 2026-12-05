@@ -8,7 +8,7 @@ mod voice;
 
 use axum::{
     extract::{
-        ws::{Message, Utf8Bytes, WebSocket},
+        ws::{Message, WebSocket},
         Query, State, WebSocketUpgrade,
     },
     http::HeaderMap,
@@ -17,11 +17,10 @@ use axum::{
 use futures::{stream::SplitSink, SinkExt, StreamExt};
 use serde::Deserialize;
 use std::sync::Arc;
-use tokio::sync::mpsc;
 
 use crate::auth::{self, AuthUser};
 use crate::ws::events::ClientEvent;
-use crate::ws::gateway::ClientId;
+use crate::ws::gateway::{ClientId, Outbox, OutboxReceiver};
 use crate::AppState;
 
 pub use voice::remove_from_voice;
@@ -75,8 +74,8 @@ async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser) {
         user,
     };
     let (sink, mut stream) = socket.split();
-    let (tx, rx) = mpsc::unbounded_channel::<Utf8Bytes>();
-    lifecycle::connect(&state, &conn, tx).await;
+    let (outbox, rx) = Outbox::new(state.config.gateway_outbox_limit);
+    lifecycle::connect(&state, &conn, outbox.clone()).await;
 
     let mut send_task = tokio::spawn(write_events(sink, rx));
     let mut recv_task = tokio::spawn({
@@ -97,10 +96,20 @@ async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser) {
     });
 
     // The connection is over when either direction ends; stop the other so no
-    // events are handled for a client that is no longer registered.
+    // events are handled for a client that is no longer registered. It is also
+    // over when the client stops reading and falls too far behind: dropping the
+    // socket closes it, and the client reconnects and loads what it missed.
     tokio::select! {
         _ = &mut send_task => recv_task.abort(),
         _ = &mut recv_task => send_task.abort(),
+        () = outbox.overflowed() => {
+            tracing::warn!(
+                "Closing a connection of {}: it stopped reading its events",
+                conn.user.id
+            );
+            send_task.abort();
+            recv_task.abort();
+        }
     }
     lifecycle::disconnect(&state, &conn).await;
 }
@@ -108,10 +117,7 @@ async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser) {
 /// Writes the connection's queued events to its socket. What is already queued
 /// goes out in one write: a burst (the presence list on connect, typing) costs one
 /// flush rather than one per event.
-async fn write_events(
-    mut sink: SplitSink<WebSocket, Message>,
-    mut rx: mpsc::UnboundedReceiver<Utf8Bytes>,
-) {
+async fn write_events(mut sink: SplitSink<WebSocket, Message>, mut rx: OutboxReceiver) {
     while let Some(mut text) = rx.recv().await {
         loop {
             if sink.feed(Message::Text(text)).await.is_err() {

@@ -26,6 +26,9 @@ pub struct Config {
     /// docs/E2EE.md: from a call's proposals to sending them again when no
     /// commit has come.
     pub e2ee_repropose_ms: u64,
+    /// Bytes of events a gateway connection may have waiting before it is closed
+    /// for not reading them (ws::gateway::outbox). Fixed; tests lower it.
+    pub gateway_outbox_limit: usize,
     pub athion_url: String,
     pub spotify_client_id: Option<String>,
     pub spotify_redirect_uri: String,
@@ -65,6 +68,7 @@ impl Default for Config {
             room_cleanup_delay_secs: 120,
             e2ee_ready_deadline_ms: 1500,
             e2ee_repropose_ms: 3000,
+            gateway_outbox_limit: crate::ws::gateway::DEFAULT_OUTBOX_LIMIT,
             athion_url: "https://www.athion.me".into(),
             spotify_client_id: None,
             spotify_redirect_uri: "http://127.0.0.1:3001/api/spotify/callback".into(),
@@ -100,6 +104,7 @@ impl Config {
             ),
             e2ee_ready_deadline_ms: defaults.e2ee_ready_deadline_ms,
             e2ee_repropose_ms: defaults.e2ee_repropose_ms,
+            gateway_outbox_limit: defaults.gateway_outbox_limit,
             athion_url: string("ATHION_URL", defaults.athion_url),
             spotify_client_id: non_empty("SPOTIFY_CLIENT_ID"),
             spotify_redirect_uri: string("SPOTIFY_REDIRECT_URI", defaults.spotify_redirect_uri),

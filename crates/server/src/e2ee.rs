@@ -25,15 +25,13 @@
 //! it alone receives them. The gateway reports every voice join and leave
 //! here, so the relay's view of who is in each call is the gateway's.
 
-use axum::extract::ws::Utf8Bytes;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
-use tokio::sync::mpsc;
 
 use crate::ws::events::{E2eeAdd, ServerEvent};
-use crate::ws::gateway::ClientId;
+use crate::ws::gateway::{ClientId, Outbox};
 
 /// The call protocol a voice join must declare (`e2ee` on `voice_state_update`).
 pub const PROTOCOL: u32 = 1;
@@ -141,10 +139,10 @@ impl E2eeRelay {
         channel_id: &str,
         user_id: &str,
         client_id: ClientId,
-        tx: mpsc::UnboundedSender<Utf8Bytes>,
+        outbox: Outbox,
     ) {
         self.with_call(channel_id, true, |call| {
-            call.joined(channel_id, user_id, Conn { client_id, tx })
+            call.joined(channel_id, user_id, Conn { client_id, outbox })
         });
     }
 
@@ -235,7 +233,7 @@ struct Conn {
     client_id: ClientId,
     /// The connection's outgoing queue, so the relay sends without taking
     /// the gateway's locks.
-    tx: mpsc::UnboundedSender<Utf8Bytes>,
+    outbox: Outbox,
 }
 
 /// A key package waiting to be added, with the connection it came from: only
@@ -330,10 +328,8 @@ impl Call {
             return;
         };
         match serde_json::to_string(event) {
-            // Fails only when the connection is already closing.
-            Ok(text) => {
-                let _ = conn.tx.send(text.into());
-            }
+            // Dropped only for a connection that is closing, or too far behind (and closed).
+            Ok(text) => conn.outbox.send(text.into()),
             Err(e) => tracing::error!("Serializing {event:?}: {e}"),
         }
     }
@@ -598,11 +594,12 @@ impl Call {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ws::gateway::{OutboxReceiver, DEFAULT_OUTBOX_LIMIT};
     use serde_json::Value;
 
     struct Client {
         id: ClientId,
-        rx: mpsc::UnboundedReceiver<Utf8Bytes>,
+        rx: OutboxReceiver,
     }
 
     impl Client {
@@ -625,8 +622,15 @@ mod tests {
     const CH: &str = "vc";
 
     fn join(call: &mut Call, user_id: &str, id: ClientId) -> Client {
-        let (tx, rx) = mpsc::unbounded_channel();
-        call.joined(CH, user_id, Conn { client_id: id, tx });
+        let (outbox, rx) = Outbox::new(DEFAULT_OUTBOX_LIMIT);
+        call.joined(
+            CH,
+            user_id,
+            Conn {
+                client_id: id,
+                outbox,
+            },
+        );
         Client { id, rx }
     }
 
