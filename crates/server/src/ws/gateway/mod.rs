@@ -13,6 +13,7 @@ mod voice;
 
 pub use voice::LeftVoice;
 
+use axum::extract::ws::Utf8Bytes;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -29,8 +30,10 @@ pub type ClientId = u64;
 pub struct ConnectedClient {
     pub user_id: String,
     pub username: String,
-    /// Serialized events waiting to be written to the socket.
-    pub tx: mpsc::UnboundedSender<String>,
+    /// Serialized events waiting to be written to the socket. An event sent to
+    /// many connections is serialized once and shared (`Utf8Bytes` clones are
+    /// reference counts, not copies).
+    pub tx: mpsc::UnboundedSender<Utf8Bytes>,
     pub subscribed_channels: HashSet<String>,
     pub subscribed_dms: HashSet<String>,
     pub voice_channel_id: Option<String>,
@@ -134,7 +137,7 @@ impl GatewayState {
         client_id: ClientId,
         user_id: String,
         username: String,
-        tx: mpsc::UnboundedSender<String>,
+        tx: mpsc::UnboundedSender<Utf8Bytes>,
         status: String,
     ) {
         let client = ConnectedClient {

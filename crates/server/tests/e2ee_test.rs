@@ -4,6 +4,7 @@
 
 mod common;
 
+use axum::extract::ws::Utf8Bytes;
 use common::ws_helpers::{drain_messages, send_json, start_server_with, ws_connect, WsStream};
 use flux_server::config::Config;
 use flux_server::ws::gateway::GatewayState;
@@ -771,7 +772,10 @@ async fn a_disconnect_leaves_the_call() {
 
 // The gateway reports every way out of a call to the relay.
 
-async fn connection(gw: &GatewayState, user_id: &str) -> (u64, mpsc::UnboundedReceiver<String>) {
+async fn connection(
+    gw: &GatewayState,
+    user_id: &str,
+) -> (u64, mpsc::UnboundedReceiver<Utf8Bytes>) {
     let (tx, rx) = mpsc::unbounded_channel();
     let id = gw.next_client_id();
     gw.register(id, user_id.into(), user_id.into(), tx, "online".into())

@@ -1,10 +1,11 @@
+use axum::extract::ws::Utf8Bytes;
 use flux_server::ws::events::ServerEvent;
 use flux_server::ws::gateway::GatewayState;
 use tokio::sync::mpsc;
 
 fn make_tx() -> (
-    mpsc::UnboundedSender<String>,
-    mpsc::UnboundedReceiver<String>,
+    mpsc::UnboundedSender<Utf8Bytes>,
+    mpsc::UnboundedReceiver<Utf8Bytes>,
 ) {
     mpsc::unbounded_channel()
 }

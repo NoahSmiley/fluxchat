@@ -1,3 +1,4 @@
+use axum::extract::ws::Utf8Bytes;
 use tokio::sync::mpsc;
 
 use super::{voice, Connection};
@@ -9,7 +10,7 @@ use crate::AppState;
 pub(super) async fn connect(
     state: &AppState,
     conn: &Connection,
-    tx: mpsc::UnboundedSender<String>,
+    tx: mpsc::UnboundedSender<Utf8Bytes>,
 ) {
     let user = &conn.user;
     let stored: sqlx::Result<Option<String>> =
