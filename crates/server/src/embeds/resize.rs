@@ -545,10 +545,13 @@ mod tests {
         let frame = [0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x4C, 0x01, 0];
         let mut gif = b"GIF89a\x01\0\x01\0\0\0\0".to_vec();
         gif.extend_from_slice(&frame);
-        assert_eq!(gif_frames(&[gif.clone(), vec![0x3B]].concat()), Some(1));
+        let one_frame = [gif.clone(), vec![0x3B]].concat();
+        assert_eq!(gif_frames(&one_frame), Some(1));
+        assert!(!is_animated("image/gif", &one_frame));
         gif.extend_from_slice(&frame);
         gif.push(0x3B);
         assert_eq!(gif_frames(&gif), Some(2));
+        assert!(is_animated("image/gif", &gif));
         assert_eq!(render(&gif, 64), Output::Original);
         // Cut short: can't prove it's one frame.
         assert_eq!(gif_frames(&gif[..20]), None);

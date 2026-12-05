@@ -3,7 +3,9 @@
 mod common;
 
 use common::ws_helpers::{drain_messages, send_json, start_server, ws_connect};
+use futures::StreamExt;
 use serde_json::json;
+use tokio_tungstenite::tungstenite::Message;
 
 struct World {
     base: String,
@@ -226,4 +228,69 @@ async fn outsiders_cannot_post_to_a_channel() {
         .await
         .unwrap();
     assert_eq!(stored, 0);
+}
+
+/// Nor may they join a call of the server, or steer its music.
+#[tokio::test]
+async fn outsiders_cannot_join_a_call_or_play_its_music() {
+    let w = world().await;
+    let voice = common::create_voice_channel(&w.pool, &w.server_id, "Lounge").await;
+    sqlx::query(
+        "INSERT INTO listening_sessions (id, voice_channel_id, host_user_id, is_playing, created_at, updated_at)
+         VALUES ('ls1', ?, ?, 1, '', '')",
+    )
+    .bind(&voice)
+    .bind(&w.member_id)
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    let mut member = ws_connect(&w.base, &w.member_token).await;
+    let mut outsider = ws_connect(&w.base, &w.outsider_token).await;
+    drain_messages(&mut member).await;
+    drain_messages(&mut outsider).await;
+
+    for event in [
+        json!({"type": "voice_state_update", "channelId": voice, "action": "join", "e2ee": 1}),
+        json!({"type": "spotify_playback_control", "sessionId": "ls1", "action": "pause"}),
+    ] {
+        send_json(&mut outsider, &event).await;
+    }
+
+    let heard = drain_messages(&mut member).await;
+    assert!(
+        !heard
+            .iter()
+            .any(|m| m["type"] == "voice_state" || m["type"] == "spotify_playback_sync"),
+        "{heard:?}"
+    );
+    let playing: i64 = sqlx::query_scalar("SELECT is_playing FROM listening_sessions")
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+    assert_eq!(playing, 1);
+}
+
+/// Without a valid session the gateway closes the socket at once, telling it nothing.
+#[tokio::test]
+async fn connections_without_a_session_are_closed() {
+    let w = world().await;
+    let expired = flux_server::auth::create_session(&w.pool, &w.member_id)
+        .await
+        .unwrap();
+    sqlx::query(r#"UPDATE "session" SET expiresAt = '2000-01-01T00:00:00+00:00' WHERE token = ?"#)
+        .bind(&expired)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    for token in ["", "not-a-session", expired.as_str()] {
+        let url = format!(
+            "{}/gateway?token={token}",
+            w.base.replace("http://", "ws://")
+        );
+        let (mut ws, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        match tokio::time::timeout(std::time::Duration::from_secs(2), ws.next()).await {
+            Ok(Some(Ok(Message::Close(_))) | Some(Err(_)) | None) => {}
+            other => panic!("{token:?}: {other:?}"),
+        }
+    }
 }

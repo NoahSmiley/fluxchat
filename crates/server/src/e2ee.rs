@@ -691,6 +691,22 @@ mod tests {
     }
 
     #[test]
+    fn a_joiner_who_reset_meanwhile_is_not_welcomed_on_the_old_key_package() {
+        let mut call = Call::default();
+        let mut alice = join(&mut call, "alice", 1);
+        kp(&mut call, "alice", &alice, "kp-a");
+        let mut bob = join(&mut call, "bob", 2);
+        kp(&mut call, "bob", &bob, "kp-b");
+        // His add is in flight when his state breaks.
+        kp(&mut call, "bob", &bob, "kp-b2");
+        alice.events();
+
+        call.commit(CH, "alice", 0, "c1".into(), Some("w1".into()));
+        assert_eq!(alice.types(), ["e2ee_commit"]);
+        assert!(bob.events().is_empty(), "the welcome is for kp-b");
+    }
+
+    #[test]
     fn a_takeover_by_another_connection_leaves_the_group() {
         let (mut call, mut alice, mut bob) = pair();
         let mut bob2 = join(&mut call, "bob", 9);

@@ -2,7 +2,6 @@
 
 pub mod ws_helpers;
 
-use axum::Router;
 use axum_test::TestServer;
 use flux_server::{auth, config::Config, db, routes, AppState};
 use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
@@ -13,8 +12,12 @@ pub const UPLOAD_DIR: &str = "/tmp/flux-test-uploads";
 /// The app with a fresh database, driven in-process.
 pub async fn setup() -> (TestServer, SqlitePool) {
     let pool = setup_test_db().await;
-    let server = TestServer::new(create_test_app(pool.clone())).expect("test server");
-    (server, pool)
+    (serve(pool.clone(), test_config()), pool)
+}
+
+/// The app on `pool` with `config`, driven in-process.
+pub fn serve(pool: SqlitePool, config: Config) -> TestServer {
+    TestServer::new(routes::build_router(test_state(pool, config))).expect("test server")
 }
 
 /// An in-memory database with the server's schema. One connection, because
@@ -43,10 +46,6 @@ pub fn test_config() -> Config {
 pub fn test_state(pool: SqlitePool, config: Config) -> Arc<AppState> {
     std::fs::create_dir_all(&config.upload_dir).expect("upload directory");
     Arc::new(AppState::new(pool, config).expect("app state"))
-}
-
-pub fn create_test_app(pool: SqlitePool) -> Router {
-    routes::build_router(test_state(pool, test_config()))
 }
 
 /// A user with email `{username}@test.com` and a signed-in session.

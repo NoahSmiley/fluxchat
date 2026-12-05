@@ -3,105 +3,58 @@ mod common;
 use common::ws_helpers::{drain_messages, send_json, start_server, ws_connect};
 use serde_json::json;
 
+/// A DM is stored and reaches the other person in it; someone else's goes nowhere.
 #[tokio::test]
-async fn send_dm_creates_record_and_broadcasts() {
+async fn dms_are_stored_and_delivered_to_their_two_people() {
     let (base, pool) = start_server().await;
-    let (user1_id, token1) = common::create_test_user(&pool, "alice").await;
-    let (user2_id, token2) = common::create_test_user(&pool, "bob").await;
-
-    // Create DM channel
+    let (alice_id, alice_token) = common::create_test_user(&pool, "alice").await;
+    let (bob_id, bob_token) = common::create_test_user(&pool, "bob").await;
+    let (_, charlie_token) = common::create_test_user(&pool, "charlie").await;
     let dm_id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().to_rfc3339();
-    sqlx::query("INSERT INTO dm_channels (id, user1_id, user2_id, created_at) VALUES (?, ?, ?, ?)")
-        .bind(&dm_id)
-        .bind(&user1_id)
-        .bind(&user2_id)
-        .bind(&now)
-        .execute(&pool)
-        .await
-        .unwrap();
-
-    let mut ws1 = ws_connect(&base, &token1).await;
-    let mut ws2 = ws_connect(&base, &token2).await;
-    drain_messages(&mut ws1).await;
-    drain_messages(&mut ws2).await;
-
-    send_json(&mut ws1, &json!({"type": "join_dm", "dmChannelId": dm_id})).await;
-    send_json(&mut ws2, &json!({"type": "join_dm", "dmChannelId": dm_id})).await;
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-
-    send_json(
-        &mut ws1,
-        &json!({
-            "type": "send_dm",
-            "dmChannelId": dm_id,
-            "ciphertext": "encrypted-hello",
-            "mlsEpoch": 0
-        }),
+    sqlx::query(
+        "INSERT INTO dm_channels (id, user1_id, user2_id, created_at) VALUES (?, ?, ?, '')",
     )
-    .await;
+    .bind(&dm_id)
+    .bind(&alice_id)
+    .bind(&bob_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut bob = ws_connect(&base, &bob_token).await;
+    send_json(&mut bob, &json!({"type": "join_dm", "dmChannelId": dm_id})).await;
+    drain_messages(&mut bob).await;
 
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    for (token, ciphertext) in [(&charlie_token, "snoop"), (&alice_token, "encrypted-hello")] {
+        let mut ws = ws_connect(&base, token).await;
+        send_json(
+            &mut ws,
+            &json!({"type": "send_dm", "dmChannelId": dm_id, "ciphertext": ciphertext, "mlsEpoch": 0}),
+        )
+        .await;
+        drain_messages(&mut ws).await;
+    }
 
-    let count =
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM dm_messages WHERE dm_channel_id = ?")
+    let stored: Vec<String> =
+        sqlx::query_scalar("SELECT ciphertext FROM dm_messages WHERE dm_channel_id = ?")
             .bind(&dm_id)
-            .fetch_one(&pool)
+            .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(count, 1);
+    assert_eq!(stored, ["encrypted-hello"]);
+    let heard: Vec<_> = drain_messages(&mut bob)
+        .await
+        .into_iter()
+        .filter(|m| m["type"] == "dm_message")
+        .map(|m| m["message"]["ciphertext"].clone())
+        .collect();
+    assert_eq!(heard, [json!("encrypted-hello")]);
 }
 
 #[tokio::test]
-async fn send_dm_non_participant_ignored() {
-    let (base, pool) = start_server().await;
-    let (user1_id, _) = common::create_test_user(&pool, "alice").await;
-    let (user2_id, _) = common::create_test_user(&pool, "bob").await;
-    let (_, token3) = common::create_test_user(&pool, "charlie").await;
-
-    let dm_id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().to_rfc3339();
-    sqlx::query("INSERT INTO dm_channels (id, user1_id, user2_id, created_at) VALUES (?, ?, ?, ?)")
-        .bind(&dm_id)
-        .bind(&user1_id)
-        .bind(&user2_id)
-        .bind(&now)
-        .execute(&pool)
-        .await
-        .unwrap();
-
-    let mut ws3 = ws_connect(&base, &token3).await;
-    drain_messages(&mut ws3).await;
-
-    // Charlie tries to send DM in Alice-Bob channel
-    send_json(
-        &mut ws3,
-        &json!({
-            "type": "send_dm",
-            "dmChannelId": dm_id,
-            "ciphertext": "snoop",
-            "mlsEpoch": 0
-        }),
-    )
-    .await;
-
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-
-    let count =
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM dm_messages WHERE dm_channel_id = ?")
-            .bind(&dm_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(count, 0, "Non-participant DM should be ignored");
-}
-
-#[tokio::test]
-async fn update_activity_broadcasts() {
+async fn activity_and_status_reach_everyone() {
     let (base, pool) = start_server().await;
     let (_, token1) = common::create_test_user(&pool, "alice").await;
     let (_, token2) = common::create_test_user(&pool, "bob").await;
-
     let mut ws1 = ws_connect(&base, &token1).await;
     let mut ws2 = ws_connect(&base, &token2).await;
     drain_messages(&mut ws1).await;
@@ -109,58 +62,25 @@ async fn update_activity_broadcasts() {
 
     send_json(
         &mut ws1,
-        &json!({
-            "type": "update_activity",
-            "activity": {
-                "name": "Spotify",
-                "activityType": "listening",
-                "artist": "Artist"
-            }
-        }),
+        &json!({"type": "update_activity", "activity": {"name": "Spotify", "activityType": "listening", "artist": "Artist"}}),
     )
     .await;
-
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    let msgs = drain_messages(&mut ws2).await;
-    let has_activity = msgs
-        .iter()
-        .any(|m| m["type"] == "activity_update" && m["activity"]["name"] == "Spotify");
-    assert!(has_activity);
-}
-
-#[tokio::test]
-async fn update_status_broadcasts_presence() {
-    let (base, pool) = start_server().await;
-    let (_, token1) = common::create_test_user(&pool, "alice").await;
-    let (_, token2) = common::create_test_user(&pool, "bob").await;
-
-    let mut ws1 = ws_connect(&base, &token1).await;
-    let mut ws2 = ws_connect(&base, &token2).await;
-    drain_messages(&mut ws1).await;
-    drain_messages(&mut ws2).await;
-
     send_json(&mut ws1, &json!({"type": "update_status", "status": "dnd"})).await;
+    // Others see an invisible user as offline.
+    send_json(
+        &mut ws1,
+        &json!({"type": "update_status", "status": "invisible"}),
+    )
+    .await;
 
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let msgs = drain_messages(&mut ws2).await;
-    let has_presence = msgs
+    assert!(msgs
         .iter()
-        .any(|m| m["type"] == "presence" && m["status"] == "dnd");
-    assert!(has_presence);
-}
-
-#[tokio::test]
-async fn ping_event_does_not_error() {
-    let (base, pool) = start_server().await;
-    let (_, token) = common::create_test_user(&pool, "alice").await;
-
-    let mut ws = ws_connect(&base, &token).await;
-    drain_messages(&mut ws).await;
-
-    send_json(&mut ws, &json!({"type": "ping"})).await;
-
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    let msgs = drain_messages(&mut ws).await;
-    let has_error = msgs.iter().any(|m| m["type"] == "error");
-    assert!(!has_error, "Ping should not produce error");
+        .any(|m| m["type"] == "activity_update" && m["activity"]["name"] == "Spotify"));
+    let statuses: Vec<_> = msgs
+        .iter()
+        .filter(|m| m["type"] == "presence")
+        .map(|m| m["status"].clone())
+        .collect();
+    assert_eq!(statuses, [json!("dnd"), json!("offline")]);
 }
