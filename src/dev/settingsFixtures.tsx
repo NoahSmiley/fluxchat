@@ -53,15 +53,15 @@ function stats(t: number, overrides: Partial<NativeStats> = {}): NativeStats {
   const speech = Math.min(0.99, 0.05 + level * 1.05);
   return {
     running: true, micTest: true, connection: null,
-    inputDbfs, processedDbfs: inputDbfs - 4 - (1 - level) * 10, playbackDbfs: -90,
-    speechProbability: speech, voiceActive: speech > 0.6, transmitting: speech > 0.6,
+    inputDbfs, processedDbfs: inputDbfs - 4 - (1 - level) * 10,
+    speechProbability: speech,
     model: "dpdfnet2", switching: false, noiseFallback: null,
     captureLatencyMs: 50, processMs: 1.84 + 0.2 * Math.sin(t * 3), processMaxMs: 3.1,
-    echo: { erlDb: 18.2, erleDb: 24.6, delayMs: 12, residualEchoLikelihood: 0.02 },
-    aecDelayMs: 12, inputLatencyMs: 10.7, outputLatencyMs: 14.2,
+    echo: { erleDb: 24.6, delayMs: 12 },
+    inputLatencyMs: 10.7, outputLatencyMs: 14.2,
     playoutBufferMs: 42, playoutTargetMs: 40, driftPpm: -12, playoutUnderruns: 3, playoutConcealedMs: 60,
-    playoutTrimmedMs: 120, playoutInsertedMs: 80, playoutLeadMs: 10, deviceUnderruns: 0, playoutPulls: 48210, pulledSources: 2, limiterBlocks: 0,
-    gateOpen: speech > 0.6, gateOpenings: 214, prerollFrames: 642, inputOverflows: 0, echoReferenceDropped: 0,
+    playoutTrimmedMs: 120, playoutInsertedMs: 80, playoutLeadMs: 10, deviceUnderruns: 0, limiterBlocks: 0,
+    gateOpen: speech > 0.6, gateOpenings: 214, inputOverflows: 0,
     framesSent: 184_220, sendFailures: 0, remoteTracks: 3, devices: DEVICE_STATUS,
     ...overrides,
   };
