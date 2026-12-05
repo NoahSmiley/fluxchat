@@ -5,12 +5,10 @@
 //!
 //! ```text
 //! cargo run --release -p flux-stream --example vt_bench -- --codec hevc --size 3456x2234 \
-//!     --fps 60 --inflight 2 --mode ll --bitrate 20000 --drop-at 3 --drop-to 4000
+//!     --fps 60 --inflight 2 --bitrate 20000 --drop-at 3 --drop-to 4000
 //! ```
 //!
-//! `--mode ll` is the stream's low-latency rate control, `--mode fast` the normal mode with
-//! speed priority (`FLUX_STREAM_VT=fast`); `--inflight N` lets N frames be in the encoder at
-//! once (frames that find it full are skipped and counted); `--drop-at S --drop-to K` moves the
+//! `--inflight N` lets N frames be in the encoder at once (frames that find it full are skipped and counted); `--drop-at S --drop-to K` moves the
 //! target to K kbps after S seconds, to see how fast the output follows. Prints one JSON line.
 
 #[cfg(target_os = "macos")]
@@ -42,7 +40,6 @@ mod mac {
         fps: u32,
         seconds: f64,
         inflight: u64,
-        mode: String,
         bitrate_kbps: u64,
         drop_at: Option<f64>,
         drop_to_kbps: u64,
@@ -56,7 +53,6 @@ mod mac {
             fps: 60,
             seconds: 6.0,
             inflight: 1,
-            mode: "ll".into(),
             bitrate_kbps: 20_000,
             drop_at: None,
             drop_to_kbps: 4_000,
@@ -86,7 +82,6 @@ mod mac {
                 "--fps" => a.fps = num(v()?)? as u32,
                 "--seconds" => a.seconds = num(v()?)?,
                 "--inflight" => a.inflight = num(v()?)? as u64,
-                "--mode" => a.mode = v()?,
                 "--bitrate" => a.bitrate_kbps = num(v()?)? as u64,
                 "--drop-at" => a.drop_at = Some(num(v()?)?),
                 "--drop-to" => a.drop_to_kbps = num(v()?)? as u64,
@@ -113,9 +108,6 @@ mod mac {
 
     pub fn run() -> Result<(), String> {
         let a = args()?;
-        if a.mode == "fast" {
-            std::env::set_var("FLUX_STREAM_VT", "fast");
-        }
         let (w, h) = a.size;
         // Distinct moving frames, rendered ahead (the renderer is too slow for 4K in real time).
         const N: usize = 24;
@@ -228,12 +220,11 @@ mod mac {
             .collect();
         let mean_delta = deltas.iter().sum::<usize>() / deltas.len().max(1);
         println!(
-            "{{\"codec\":\"{:?}\",\"size\":\"{}x{}\",\"fps\":{},\"mode\":\"{}\",\"inflight\":{},\"submitted\":{},\"skipped\":{},\"out\":{},\"dropped\":{},\"outFps\":{:.1},\"encMs\":{{\"mean\":{:.2},\"p50\":{:.2},\"p95\":{:.2},\"max\":{:.2}}},\"keyBytes\":{:?},\"deltaBytesMean\":{},\"perSecond\":[{}]}}",
+            "{{\"codec\":\"{:?}\",\"size\":\"{}x{}\",\"fps\":{},\"inflight\":{},\"submitted\":{},\"skipped\":{},\"out\":{},\"dropped\":{},\"outFps\":{:.1},\"encMs\":{{\"mean\":{:.2},\"p50\":{:.2},\"p95\":{:.2},\"max\":{:.2}}},\"keyBytes\":{:?},\"deltaBytesMean\":{},\"perSecond\":[{}]}}",
             a.codec,
             w,
             h,
             a.fps,
-            a.mode,
             a.inflight,
             submitted,
             skipped,

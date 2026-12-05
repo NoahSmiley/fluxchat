@@ -24,31 +24,18 @@ fn timebase() -> (u64, u64) {
     })
 }
 
-/// Host ticks to nanoseconds.
-pub fn ticks_to_ns(ticks: u64) -> u64 {
-    let (n, d) = timebase();
-    (ticks as u128 * n as u128 / d as u128) as u64
-}
-
 /// A host-time instant (ticks) on the crate's microsecond clock.
 pub fn host_ticks_to_now_us(ticks: u64) -> i64 {
+    let (n, d) = timebase();
+    let us = |t: u64| (t as u128 * n as u128 / d as u128 / 1000) as i64;
     // SAFETY: reads the host clock.
     let now_ticks = unsafe { mach_absolute_time() };
     let now = crate::now_us();
     if ticks >= now_ticks {
-        now + (ticks_to_ns(ticks - now_ticks) / 1000) as i64
+        now + us(ticks - now_ticks)
     } else {
-        now - (ticks_to_ns(now_ticks - ticks) / 1000) as i64
+        now - us(now_ticks - ticks)
     }
-}
-
-/// Microseconds since the Unix epoch (the stamp clock shared with a viewer on the same
-/// machine).
-pub fn wall_us() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_micros() as u64)
-        .unwrap_or(0)
 }
 
 #[cfg(test)]

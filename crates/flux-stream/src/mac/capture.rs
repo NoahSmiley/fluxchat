@@ -8,7 +8,7 @@
 //! keyframe request on a still screen is answered at once through
 //! [`crate::Capturer::request_repeat`].
 
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -246,9 +246,6 @@ struct Shared {
     repeat: Mutex<bool>,
     wake: Condvar,
     stopped: AtomicBool,
-    new_frames: AtomicU64,
-    repeats: AtomicU64,
-    error: Mutex<Option<String>>,
 }
 
 impl Shared {
@@ -297,7 +294,6 @@ impl Shared {
             };
             let surface = Surface::retain(pb);
             *self.last.lock().unwrap() = Some(surface.clone());
-            self.new_frames.fetch_add(1, Ordering::Relaxed);
             self.deliver(surface, ts, false);
         }
     }
@@ -425,9 +421,7 @@ define_class!(
     unsafe impl SCStreamDelegate for StreamOutput {
         #[unsafe(method(stream:didStopWithError:))]
         fn stream_did_stop(&self, _stream: &SCStream, error: &NSError) {
-            let msg = error.localizedDescription().to_string();
-            log::warn!("screen capture stopped: {msg}");
-            *self.ivars().error.lock().unwrap() = Some(msg);
+            log::warn!("screen capture stopped: {}", error.localizedDescription());
         }
     }
 );
@@ -487,11 +481,9 @@ impl Capturer for ScCapturer {
         self.shared.wake.notify_all();
         let stream = &self.stream.0;
         // SAFETY: stopping a started stream.
-        if let Err(e) = wait_completion("stopping capture", |b| unsafe {
+        let _ = wait_completion("stopping capture", |b| unsafe {
             stream.stopCaptureWithCompletionHandler(Some(b))
-        }) {
-            log::debug!("{e}");
-        }
+        });
         if let Some(t) = self.repeater.take() {
             let _ = t.join();
         }
@@ -524,7 +516,6 @@ fn repeat_loop(shared: Arc<Shared>) {
             let last = shared.last.lock().unwrap().clone();
             if let Some(s) = last {
                 drop(asked);
-                shared.repeats.fetch_add(1, Ordering::Relaxed);
                 shared.deliver(s, crate::now_us(), true);
                 asked = shared.repeat.lock().unwrap();
                 continue;
@@ -666,9 +657,6 @@ pub fn start_capture(
         repeat: Mutex::new(false),
         wake: Condvar::new(),
         stopped: AtomicBool::new(false),
-        new_frames: AtomicU64::new(0),
-        repeats: AtomicU64::new(0),
-        error: Mutex::new(None),
     });
     let output = StreamOutput::new(shared.clone());
     let video_queue = DispatchQueue::new(
@@ -718,11 +706,6 @@ pub fn start_capture(
     wait_completion("starting capture", |b| unsafe {
         stream.startCaptureWithCompletionHandler(Some(b))
     })?;
-    log::info!(
-        "screen capture: {} at {width}x{height}, up to {fps} fps{}",
-        config.target_id,
-        if want_audio { ", with audio" } else { "" }
-    );
     let repeat_shared = shared.clone();
     let repeater = std::thread::Builder::new()
         .name("flux-stream-zero-hz".into())

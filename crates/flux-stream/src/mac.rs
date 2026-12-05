@@ -21,30 +21,12 @@ pub mod thumbnails;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+pub use capture::{list_targets, start_capture};
 pub use surface::{Pool, Surface};
 
 use crate::{
-    AudioSink, CaptureConfig, CaptureTarget, Capturer, Codec, ContentMode, EncodedSink, Encoder,
-    EncoderCaps, EncoderConfig, FrameSink, Result, StreamError,
+    Codec, ContentMode, EncodedSink, Encoder, EncoderCaps, EncoderConfig, Result, StreamError,
 };
-
-pub fn list_targets() -> Result<Vec<CaptureTarget>> {
-    capture::list_targets()
-}
-
-pub fn start_capture(
-    config: &CaptureConfig,
-    frames: FrameSink,
-    audio: Option<AudioSink>,
-) -> Result<Box<dyn Capturer>> {
-    capture::start_capture(config, frames, audio)
-}
-
-/// Whether this process may record the screen (without prompting).
-pub fn screen_capture_allowed() -> bool {
-    // SAFETY: a plain query.
-    unsafe { ffi::CGPreflightScreenCaptureAccess() }
-}
 
 pub fn create_encoder(config: &EncoderConfig, out: EncodedSink) -> Result<Box<dyn Encoder>> {
     let caps = encoder_caps();
@@ -82,6 +64,7 @@ pub fn encoder_caps() -> Vec<EncoderCaps> {
 }
 
 /// Hardware encoders VideoToolbox lists: (codec, display name).
+#[allow(non_upper_case_globals)]
 fn hardware_encoders() -> Vec<(Codec, String)> {
     use ffi::*;
     let mut out = Vec::new();
@@ -105,14 +88,11 @@ fn hardware_encoders() -> Vec<(Codec, String)> {
                 .unwrap_or(0) as u32;
             let name = cf::get_string(CFDictionaryGetValue(e, kVTVideoEncoderList_DisplayName))
                 .unwrap_or_default();
-            let codec = if codec_type == kCMVideoCodecType_H264 {
-                Codec::H264
-            } else if codec_type == kCMVideoCodecType_HEVC {
-                Codec::Hevc
-            } else if codec_type == kCMVideoCodecType_AV1 {
-                Codec::Av1
-            } else {
-                continue;
+            let codec = match codec_type {
+                kCMVideoCodecType_H264 => Codec::H264,
+                kCMVideoCodecType_HEVC => Codec::Hevc,
+                kCMVideoCodecType_AV1 => Codec::Av1,
+                _ => continue,
             };
             if hw && !out.iter().any(|(c, _)| *c == codec) {
                 out.push((codec, name));
@@ -375,7 +355,9 @@ mod tests {
             &config,
             Box::new(move |f| {
                 let nal = f.data.starts_with(&[0, 0, 0, 1]).then(|| f.data[4] & 0x1f);
-                g2.lock().unwrap().push((f.width, f.height, f.keyframe, nal))
+                g2.lock()
+                    .unwrap()
+                    .push((f.width, f.height, f.keyframe, nal))
             }),
         )
         .unwrap();
@@ -441,7 +423,7 @@ mod tests {
         let lag = Arc::new(std::sync::atomic::AtomicI64::new(0));
         let lag2 = lag.clone();
         let mut cap = start_capture(
-            &CaptureConfig {
+            &crate::CaptureConfig {
                 target_id: display.id.clone(),
                 max_size: None,
                 fps: None,
