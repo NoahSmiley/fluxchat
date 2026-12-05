@@ -823,10 +823,8 @@ fn cmd_models(args: &Args) -> Result<(), String> {
             i.id,
             if m.is_available(&opts) {
                 "yes"
-            } else if m.compiled_in() {
-                "no weights"
             } else {
-                "not built"
+                "no weights"
             },
             i.native_sample_rate,
             i.native_hop,

@@ -1,20 +1,12 @@
-//! Native piece of flux-audio, the `webrtc-apm` feature: compiles
-//! `csrc/flux_apm.cc`, a C ABI over `webrtc::AudioProcessing`, against the
-//! headers of the prebuilt libwebrtc that `webrtc-sys` downloads, with the
-//! same defines and language flags `webrtc-sys` uses. The library itself is
-//! linked by `webrtc-sys`.
+//! Compiles `csrc/flux_apm.cc`, a C ABI over `webrtc::AudioProcessing`,
+//! against the headers of the prebuilt libwebrtc that `webrtc-sys` downloads,
+//! with the same defines and language flags `webrtc-sys` uses. The library
+//! itself is linked by `webrtc-sys`.
 
 use std::env;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    if env::var_os("CARGO_FEATURE_WEBRTC_APM").is_some() {
-        build_apm_shim();
-    }
-}
-
-#[cfg(feature = "webrtc-apm")]
-fn build_apm_shim() {
     println!("cargo:rerun-if-changed=csrc/flux_apm.cc");
     println!("cargo:rerun-if-env-changed=LK_CUSTOM_WEBRTC");
     let webrtc_dir = webrtc_sys_build::webrtc_dir();
@@ -40,12 +32,9 @@ fn build_apm_shim() {
         b.flag("/std:c++20").flag("/EHsc");
     } else {
         b.flag("-std=c++20").flag("-fno-exceptions");
-        if target_os == "macos" || target_os == "ios" {
+        if target_os == "macos" {
             b.flag("-stdlib=libc++");
         }
     }
     b.compile("flux_apm");
 }
-
-#[cfg(not(feature = "webrtc-apm"))]
-fn build_apm_shim() {}

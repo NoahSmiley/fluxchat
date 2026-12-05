@@ -4,8 +4,8 @@
 //! cancellation, the noise model, AGC2 and the limiter: what would be sent.
 //! Noise the model removed cannot open the gate, and neither can the far
 //! end's voice that AEC3 removed. The probability comes from Silero VAD v5
-//! (see [`crate::silero`]); builds without the `silero` feature use an
-//! RNNoise instance's VAD head, or an energy detector without `rnnoise`.
+//! (see [`crate::silero`]), or from an RNNoise instance's VAD head if Silero
+//! fails to load.
 //!
 //! The decision has hysteresis: a frame at or above `threshold` makes the
 //! speaker active, and activity holds while the probability stays above
@@ -52,58 +52,39 @@ impl Default for VadConfig {
 }
 
 enum Backend {
-    #[cfg(feature = "silero")]
     Silero(Box<crate::silero::Silero>),
-    #[cfg(feature = "rnnoise")]
     RnNoise {
         state: Box<nnnoiseless::DenoiseState<'static>>,
         scaled: Box<Frame>,
         scratch: Box<Frame>,
     },
-    #[cfg_attr(feature = "rnnoise", allow(dead_code))]
-    Energy { floor_db: f32 },
 }
 
 impl Backend {
     fn new() -> Self {
-        #[cfg(feature = "silero")]
         match crate::silero::Silero::new() {
-            Ok(s) => return Backend::Silero(Box::new(s)),
-            Err(e) => log::warn!("flux-audio: {e}; using a simpler speech detector"),
-        }
-        Self::fallback()
-    }
-
-    fn fallback() -> Self {
-        #[cfg(feature = "rnnoise")]
-        {
-            Backend::RnNoise {
-                state: nnnoiseless::DenoiseState::new(),
-                scaled: Box::new([0.0; crate::frame::FRAME_SIZE]),
-                scratch: Box::new([0.0; crate::frame::FRAME_SIZE]),
+            Ok(s) => Backend::Silero(Box::new(s)),
+            Err(e) => {
+                log::warn!("flux-audio: {e}; using a simpler speech detector");
+                Backend::RnNoise {
+                    state: nnnoiseless::DenoiseState::new(),
+                    scaled: Box::new([0.0; crate::frame::FRAME_SIZE]),
+                    scratch: Box::new([0.0; crate::frame::FRAME_SIZE]),
+                }
             }
-        }
-        #[cfg(not(feature = "rnnoise"))]
-        {
-            Backend::Energy { floor_db: -60.0 }
         }
     }
 
     fn name(&self) -> &'static str {
         match self {
-            #[cfg(feature = "silero")]
             Backend::Silero(_) => "silero",
-            #[cfg(feature = "rnnoise")]
             Backend::RnNoise { .. } => "rnnoise",
-            Backend::Energy { .. } => "energy",
         }
     }
 
     fn probability(&mut self, frame: &Frame) -> f32 {
         match self {
-            #[cfg(feature = "silero")]
             Backend::Silero(s) => s.process(frame),
-            #[cfg(feature = "rnnoise")]
             Backend::RnNoise {
                 state,
                 scaled,
@@ -113,17 +94,6 @@ impl Backend {
                     *d = s * 32768.0;
                 }
                 state.process_frame(&mut scratch[..], &scaled[..])
-            }
-            Backend::Energy { floor_db } => {
-                let e = crate::analysis::power_db(frame);
-                // Fast-down, slow-up noise floor tracker (~3 dB/s rise).
-                if e < *floor_db {
-                    *floor_db = 0.7 * *floor_db + 0.3 * e;
-                } else {
-                    *floor_db += 0.03;
-                }
-                let snr = e - *floor_db;
-                1.0 / (1.0 + (-(snr - 10.0) / 2.5).exp())
             }
         }
     }
@@ -153,7 +123,7 @@ impl SpeechDetector {
         }
     }
 
-    /// Which model scores speech: "silero", "rnnoise" or "energy".
+    /// Which model scores speech: "silero" or "rnnoise".
     pub fn backend(&self) -> &'static str {
         self.backend.name()
     }
@@ -175,9 +145,8 @@ impl SpeechDetector {
             0.0
         };
         let attack = match self.backend {
-            #[cfg(feature = "silero")]
             Backend::Silero(_) => 1,
-            _ => self.config.attack_frames.max(1),
+            Backend::RnNoise { .. } => self.config.attack_frames.max(1),
         };
         let threshold = self.config.threshold;
         let speech = if self.active {

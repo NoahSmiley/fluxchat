@@ -27,7 +27,7 @@ pub struct ModelEntry {
     pub cpu_ms: f32,
     /// One line for the settings menu.
     pub description: &'static str,
-    /// Compiled in and, for file-based weights, the file is present.
+    /// For file-based weights, the file is present.
     pub available: bool,
     pub is_default: bool,
     /// The light model the default falls back to on slow computers.
@@ -73,18 +73,12 @@ pub fn catalog(opts: &NsOptions) -> Vec<ModelEntry> {
         .map(|&m| {
             let info = m.info();
             let available = m.is_available(opts);
-            let note = if !m.compiled_in() {
-                Some("not included in this build".to_string())
-            } else if !available {
-                match info.weights {
-                    Weights::File { file, bytes, .. } => Some(format!(
-                        "needs its weights file ({:.1} MB) at models/{file}",
-                        bytes as f64 / 1e6
-                    )),
-                    _ => None,
-                }
-            } else {
-                None
+            let note = match info.weights {
+                Weights::File { file, bytes, .. } if !available => Some(format!(
+                    "needs its weights file ({:.1} MB) at models/{file}",
+                    bytes as f64 / 1e6
+                )),
+                _ => None,
             };
             let (cpu_ms, description) = reference(m);
             ModelEntry {

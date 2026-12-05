@@ -105,13 +105,13 @@ impl VoiceSettings {
         }
     }
 
-    /// The model to run: the chosen one if it is known, real-time and
-    /// compiled in, otherwise the default.
+    /// The model to run: the chosen one if it is known and real-time,
+    /// otherwise the default.
     pub fn model(&self) -> NsModel {
         self.noise_model
             .parse::<NsModel>()
             .ok()
-            .filter(|m| m.compiled_in() && m.is_realtime())
+            .filter(|m| m.is_realtime())
             .unwrap_or_else(flux_audio::engine::default_model)
     }
 

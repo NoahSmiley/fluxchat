@@ -16,10 +16,9 @@
 //!   weights file is missing.
 //!
 //! Everything here is independent of Tauri so the same crate can back the
-//! desktop shell, the `flux-audio-bench` tool and mobile builds.
+//! desktop shell and the `flux-audio-bench` tool.
 
 pub mod analysis;
-#[cfg(feature = "webrtc-apm")]
 pub mod apm;
 #[cfg(feature = "dnsmos")]
 pub mod dnsmos;
@@ -27,7 +26,6 @@ pub mod dsp;
 pub mod engine;
 pub mod frame;
 pub mod ns;
-#[cfg(feature = "silero")]
 pub mod silero;
 pub mod synth;
 pub mod vad;

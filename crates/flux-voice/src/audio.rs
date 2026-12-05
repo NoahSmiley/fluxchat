@@ -350,7 +350,7 @@ impl AudioRuntime {
         self.capture_cmd(CaptureCmd::TapUngated(tap));
     }
 
-    /// The engine's speech detector ("silero", "rnnoise" or "energy").
+    /// The engine's speech detector ("silero" or "rnnoise").
     pub fn vad_backend(&self) -> &'static str {
         self.vad_backend
     }

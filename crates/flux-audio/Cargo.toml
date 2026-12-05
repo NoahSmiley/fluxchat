@@ -13,23 +13,9 @@ name = "flux-audio-bench"
 path = "src/bin/flux-audio-bench.rs"
 
 [features]
-default = ["webrtc-apm", "rnnoise", "deepfilter", "dpdfnet", "dnsmos", "silero"]
-# WebRTC Audio Processing Module (AEC3, AGC2, HPF, classic NS) from the
-# prebuilt libwebrtc that LiveKit's Rust SDK links. The webrtc-sys build
-# script downloads it once (~277 MB zip) from LiveKit's GitHub releases;
-# csrc/flux_apm.cc is compiled against its headers.
-webrtc-apm = ["dep:webrtc-sys", "dep:webrtc-sys-build"]
-# RNNoise via nnnoiseless (pure Rust, weights compiled in).
-rnnoise = ["dep:nnnoiseless"]
-# DeepFilterNet3 via libDF + tract (pure Rust, model embedded in the binary).
-deepfilter = ["dep:deep_filter", "dep:ndarray", "dep:tract-pulse", "tract"]
-# DPDFNet 48 kHz ONNX models run with tract; weights are loaded from a file.
-dpdfnet = ["tract"]
+default = ["dnsmos"]
 # DNSMOS P.835 / P.808 scoring for the bench tool.
-dnsmos = ["tract"]
-# Silero VAD v5 (MIT, embedded from assets/) for speech detection.
-silero = ["tract"]
-tract = ["dep:tract-onnx"]
+dnsmos = []
 
 [dependencies]
 hound = "3.5"
@@ -38,21 +24,26 @@ realfft = "3.3"
 rtrb = "0.3"
 thiserror = "2"
 
-# Same webrtc-sys (prebuilt libwebrtc) that livekit 0.12.x -> libwebrtc 0.4.2
-# depends on, so the LiveKit transport can be added later without a second
-# WebRTC build.
-webrtc-sys = { version = "0.3.55", optional = true }
-nnnoiseless = { version = "0.5.2", default-features = false, optional = true }
+# The WebRTC Audio Processing Module (AEC3, AGC2, HPF, classic NS) from the
+# prebuilt libwebrtc that LiveKit's Rust SDK links: the same webrtc-sys that
+# livekit 0.12.x -> libwebrtc 0.4.2 depends on, so there is one WebRTC build.
+# Its build script downloads the library once (~277 MB zip) from LiveKit's
+# GitHub releases; csrc/flux_apm.cc is compiled against its headers.
+webrtc-sys = "0.3.55"
+# RNNoise (pure Rust, weights compiled in).
+nnnoiseless = { version = "0.5.2", default-features = false }
+# DeepFilterNet3 via libDF + tract (pure Rust, model embedded in the binary).
 # libDF is not published on crates.io past 0.2.5 (pre-DeepFilterNet3); pin the
 # upstream commit that documents the weights as MIT/Apache-2.0.
-deep_filter = { git = "https://github.com/Rikorose/DeepFilterNet", rev = "7b14b895fe7fc42cab72b4a4c1e49c982bd6404b", default-features = false, features = ["tract", "default-model"], optional = true }
-ndarray = { version = "0.15", optional = true }
-# libDF only compiles against tract 0.21.4 (later 0.21.x patch releases renamed
-# fields it uses), so the tract family is pinned exactly; DPDFNet and DNSMOS
-# share the same build.
-tract-onnx = { version = "=0.21.4", optional = true }
-tract-pulse = { version = "=0.21.4", optional = true }
+deep_filter = { git = "https://github.com/Rikorose/DeepFilterNet", rev = "7b14b895fe7fc42cab72b4a4c1e49c982bd6404b", default-features = false, features = ["tract", "default-model"] }
+ndarray = "0.15"
+# DPDFNet (weights loaded from a file), Silero VAD v5 (MIT, embedded from
+# assets/) and DNSMOS run with tract. libDF only compiles against tract 0.21.4
+# (later 0.21.x patch releases renamed fields it uses), so the tract family is
+# pinned exactly.
+tract-onnx = "=0.21.4"
+tract-pulse = "=0.21.4"
 
 [build-dependencies]
 cc = "1.2"
-webrtc-sys-build = { version = "0.3.21", optional = true }
+webrtc-sys-build = "0.3.21"

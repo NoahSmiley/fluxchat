@@ -32,7 +32,6 @@ use std::sync::Arc;
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::analysis::power_db;
-#[cfg(feature = "webrtc-apm")]
 use crate::apm::{Apm, ApmConfig};
 use crate::dsp::biquad::HighPass;
 use crate::dsp::denormal::FlushDenormals;
@@ -66,7 +65,7 @@ pub struct EngineConfig {
     pub limiter: Option<LimiterConfig>,
     pub noise_model: NsModel,
     /// Built instead when `noise_model` cannot be (its weights file is
-    /// missing, it is not compiled in).
+    /// missing).
     pub fallback_model: Option<NsModel>,
     pub ns_options: NsOptions,
     pub crossfade: CrossfadeConfig,
@@ -96,36 +95,27 @@ impl Default for EngineConfig {
     }
 }
 
-/// The default noise model: DPDFNet-2 when compiled in. It scores best
-/// on the full capture chain (DNSMOS OVRL 2.63 against 2.58 for
-/// DeepFilterNet3 on the DNS5 headset set) and keeps speech intact under
-/// keyboard noise, where DeepFilterNet3 damages it; it costs about 4 ms per
-/// 10 ms frame and 50 ms of delay. Its weights load from the models
-/// directory; without them the engine builds [`fallback_model`] instead.
+/// The default noise model: DPDFNet-2. It scores best on the full capture
+/// chain (DNSMOS OVRL 2.63 against 2.58 for DeepFilterNet3 on the DNS5
+/// headset set) and keeps speech intact under keyboard noise, where
+/// DeepFilterNet3 damages it; it costs about 4 ms per 10 ms frame and 50 ms
+/// of delay. Its weights load from the models directory; without them the
+/// engine builds [`fallback_model`] instead.
 pub fn default_model() -> NsModel {
-    if NsModel::DpdfNet2.compiled_in() {
-        NsModel::DpdfNet2
-    } else {
-        fallback_model()
-    }
+    NsModel::DpdfNet2
 }
 
-/// Best compiled-in model that needs no external weight file: the light
-/// choice for machines too slow for DPDFNet-2, and the fallback when its
-/// weights are missing.
+/// DeepFilterNet3, the best model that needs no external weight file: the
+/// light choice for machines too slow for DPDFNet-2, and the fallback when
+/// its weights are missing.
 pub fn fallback_model() -> NsModel {
-    [NsModel::DeepFilterNet3, NsModel::RnNoise, NsModel::WebRtc]
-        .into_iter()
-        .find(|m| m.compiled_in())
-        .unwrap_or(NsModel::Off)
+    NsModel::DeepFilterNet3
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
     #[error(transparent)]
     Ns(#[from] NsError),
-    #[error("{0} needs the webrtc-apm feature")]
-    ApmUnavailable(&'static str),
     #[error("engine command queue is full; is the engine being driven?")]
     QueueFull,
     #[error("{0} cannot keep up with real time; it is available for offline evaluation only")]
@@ -159,52 +149,36 @@ enum Command {
     SetVad(VadConfig),
     SetStreamDelay(i32),
     SetFront(Front),
-    #[cfg(feature = "webrtc-apm")]
     SetAgc(Option<Apm>),
 }
 
 enum Front {
     None,
     HighPass(HighPass),
-    #[cfg(feature = "webrtc-apm")]
     Apm(Apm),
 }
 
 type Garbage = Box<dyn Any + Send>;
 
-fn build_front(
-    high_pass: bool,
-    echo_cancellation: bool,
-    delay_ms: i32,
-) -> Result<Front, EngineError> {
+fn build_front(high_pass: bool, echo_cancellation: bool, delay_ms: i32) -> Front {
     // AEC3 needs the APM (which then also runs its own high-pass). Without
     // AEC, a Rust high-pass avoids the APM's band-split filter bank: no
     // added delay and no crossover dips at 8 and 16 kHz.
     if echo_cancellation {
-        #[cfg(feature = "webrtc-apm")]
-        {
-            let mut apm = Apm::new(ApmConfig {
-                echo_cancellation: true,
-                high_pass,
-                ..Default::default()
-            });
-            apm.set_stream_delay_ms(delay_ms);
-            return Ok(Front::Apm(apm));
-        }
-        #[cfg(not(feature = "webrtc-apm"))]
-        {
-            let _ = delay_ms;
-            return Err(EngineError::ApmUnavailable("echo cancellation"));
-        }
-    }
-    Ok(if high_pass {
+        let mut apm = Apm::new(ApmConfig {
+            echo_cancellation: true,
+            high_pass,
+            ..Default::default()
+        });
+        apm.set_stream_delay_ms(delay_ms);
+        Front::Apm(apm)
+    } else if high_pass {
         Front::HighPass(HighPass::new(SAMPLE_RATE as f32, 80.0))
     } else {
         Front::None
-    })
+    }
 }
 
-#[cfg(feature = "webrtc-apm")]
 fn build_agc(on: bool) -> Option<Apm> {
     on.then(|| {
         Apm::new(ApmConfig {
@@ -344,23 +318,12 @@ impl EngineController {
 
     pub fn set_echo_cancellation(&mut self, on: bool) -> Result<(), EngineError> {
         self.echo_cancellation = on;
-        let front = build_front(self.high_pass, on, self.stream_delay_ms)?;
+        let front = build_front(self.high_pass, on, self.stream_delay_ms);
         self.send(Command::SetFront(front))
     }
 
     pub fn set_auto_gain(&mut self, on: bool) -> Result<(), EngineError> {
-        #[cfg(feature = "webrtc-apm")]
-        {
-            self.send(Command::SetAgc(build_agc(on)))
-        }
-        #[cfg(not(feature = "webrtc-apm"))]
-        {
-            if on {
-                Err(EngineError::ApmUnavailable("automatic gain control"))
-            } else {
-                Ok(())
-            }
-        }
+        self.send(Command::SetAgc(build_agc(on)))
     }
 
     pub fn set_vad(&mut self, vad: VadConfig) -> Result<(), EngineError> {
@@ -386,7 +349,6 @@ impl EngineController {
 
 pub struct VoiceEngine {
     front: Front,
-    #[cfg(feature = "webrtc-apm")]
     agc: Option<Apm>,
     agc_before_ns: bool,
     ns: SuppressorSlot,
@@ -415,11 +377,7 @@ impl VoiceEngine {
             config.high_pass,
             config.echo_cancellation,
             config.stream_delay_ms,
-        )?;
-        #[cfg(not(feature = "webrtc-apm"))]
-        if config.auto_gain {
-            log::warn!("flux-audio: automatic gain control needs the webrtc-apm feature; disabled");
-        }
+        );
         let ns = match build_realtime(config.noise_model, &config.ns_options) {
             Ok(ns) => ns,
             Err(e) => match config.fallback_model.filter(|&m| m != config.noise_model) {
@@ -442,7 +400,6 @@ impl VoiceEngine {
         let stats = Arc::new(StatsInner::default());
         let engine = Self {
             front,
-            #[cfg(feature = "webrtc-apm")]
             agc: build_agc(config.auto_gain),
             agc_before_ns: config.agc_before_ns,
             ns: SuppressorSlot::new(ns, config.crossfade),
@@ -501,14 +458,10 @@ impl VoiceEngine {
     /// Total algorithmic latency of the capture chain, in samples.
     pub fn latency_samples(&self) -> usize {
         let front = match self.front {
-            #[cfg(feature = "webrtc-apm")]
             Front::Apm(_) => AEC_FRONT_LATENCY,
             _ => 0,
         };
-        #[cfg(feature = "webrtc-apm")]
         let agc = if self.agc.is_some() { AGC_LATENCY } else { 0 };
-        #[cfg(not(feature = "webrtc-apm"))]
-        let agc = 0;
         front + self.ns.latency_samples() + agc
     }
 
@@ -516,7 +469,7 @@ impl VoiceEngine {
         self.ns.active_model()
     }
 
-    /// The speech detector's model ("silero", "rnnoise" or "energy").
+    /// The speech detector's model ("silero" or "rnnoise").
     pub fn vad_backend(&self) -> &'static str {
         self.detector.backend()
     }
@@ -531,14 +484,11 @@ impl VoiceEngine {
     }
 
     fn process_render_frame(&mut self, frame: &Frame) {
-        #[cfg(feature = "webrtc-apm")]
         if let Front::Apm(apm) = &mut self.front {
             if apm.config().echo_cancellation {
                 apm.process_render(frame);
             }
         }
-        #[cfg(not(feature = "webrtc-apm"))]
-        let _ = frame;
         self.stats.render_frames.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -572,20 +522,17 @@ impl VoiceEngine {
                 Command::SetVad(v) => self.detector.set_config(v),
                 Command::SetStreamDelay(ms) => {
                     self.stream_delay_ms = ms;
-                    #[cfg(feature = "webrtc-apm")]
                     if let Front::Apm(apm) = &mut self.front {
                         apm.set_stream_delay_ms(ms);
                     }
                 }
                 Command::SetFront(front) => {
                     let old = std::mem::replace(&mut self.front, front);
-                    #[cfg(feature = "webrtc-apm")]
                     if let Front::Apm(apm) = &mut self.front {
                         apm.set_stream_delay_ms(self.stream_delay_ms);
                     }
                     self.dispose(Box::new(SendFront(old)));
                 }
-                #[cfg(feature = "webrtc-apm")]
                 Command::SetAgc(agc) => {
                     if let Some(old) = std::mem::replace(&mut self.agc, agc) {
                         self.dispose(Box::new(old));
@@ -609,18 +556,15 @@ impl VoiceEngine {
         match &mut self.front {
             Front::None => {}
             Front::HighPass(h) => h.process(frame),
-            #[cfg(feature = "webrtc-apm")]
             Front::Apm(apm) => apm.process_capture(frame),
         }
 
-        #[cfg(feature = "webrtc-apm")]
         if self.agc_before_ns {
             if let Some(agc) = &mut self.agc {
                 agc.process_capture(frame);
             }
         }
         self.ns.process(frame);
-        #[cfg(feature = "webrtc-apm")]
         if !self.agc_before_ns {
             if let Some(agc) = &mut self.agc {
                 agc.process_capture(frame);
@@ -670,7 +614,6 @@ impl VoiceEngine {
     /// Reads AEC3's statistics (a short lock inside WebRTC, so only every
     /// [`ECHO_STATS_INTERVAL`] frames) and publishes them.
     fn publish_echo(&mut self) {
-        #[cfg(feature = "webrtc-apm")]
         let echo = match &mut self.front {
             Front::Apm(apm) if apm.config().echo_cancellation => {
                 let e = apm.echo_stats();
@@ -683,8 +626,6 @@ impl VoiceEngine {
             }
             _ => EchoSnapshot::default(),
         };
-        #[cfg(not(feature = "webrtc-apm"))]
-        let echo = EchoSnapshot::default();
         self.store_echo(echo);
     }
 

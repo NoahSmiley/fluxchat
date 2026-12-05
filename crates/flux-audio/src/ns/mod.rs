@@ -8,22 +8,15 @@
 //! ([`SuppressorSlot`]).
 
 use std::fmt;
-#[cfg(feature = "tract")]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use crate::frame::Frame;
 
-mod switcher;
-
-#[cfg(feature = "deepfilter")]
 mod deepfilter;
-#[cfg(feature = "dpdfnet")]
 mod dpdfnet;
-#[cfg(feature = "rnnoise")]
 mod rnnoise;
-#[cfg(feature = "webrtc-apm")]
+mod switcher;
 mod webrtc;
 
 pub use switcher::{CrossfadeConfig, SuppressorSlot};
@@ -113,8 +106,6 @@ impl NsOptions {
 
 #[derive(Debug, thiserror::Error)]
 pub enum NsError {
-    #[error("{0} is not compiled into this build")]
-    NotCompiled(&'static str),
     #[error("model weights not found at {0} (run scripts/fetch-dpdfnet.sh)")]
     MissingWeights(PathBuf),
     #[error("no models directory configured (set NsOptions::models_dir or FLUX_AUDIO_MODELS_DIR)")]
@@ -133,18 +124,7 @@ pub const DEEPFILTER_LATENCY: usize = 1440;
 /// DPDFNet: causal 960/480 STFT (480) + 4 frames of model delay (1920).
 pub const DPDFNET_LATENCY: usize = 2400;
 /// WebRTC classic NS inside the APM (band-split filter bank + NS overlap).
-pub const WEBRTC_NS_LATENCY: usize = webrtc_latency();
-
-const fn webrtc_latency() -> usize {
-    #[cfg(feature = "webrtc-apm")]
-    {
-        webrtc::LATENCY
-    }
-    #[cfg(not(feature = "webrtc-apm"))]
-    {
-        0
-    }
-}
+pub const WEBRTC_NS_LATENCY: usize = webrtc::LATENCY;
 
 impl NsModel {
     pub const ALL: [NsModel; 6] = [
@@ -245,17 +225,6 @@ impl NsModel {
         self.info().realtime
     }
 
-    /// Whether support for this model is compiled into the binary.
-    pub fn compiled_in(self) -> bool {
-        match self {
-            NsModel::Off => true,
-            NsModel::WebRtc => cfg!(feature = "webrtc-apm"),
-            NsModel::RnNoise => cfg!(feature = "rnnoise"),
-            NsModel::DeepFilterNet3 => cfg!(feature = "deepfilter"),
-            NsModel::DpdfNet2 | NsModel::DpdfNet8 => cfg!(feature = "dpdfnet"),
-        }
-    }
-
     /// Path of the weights file for file-based models.
     pub fn weights_path(self, opts: &NsOptions) -> Option<PathBuf> {
         match self.info().weights {
@@ -264,11 +233,8 @@ impl NsModel {
         }
     }
 
-    /// Compiled in and, for file-based models, weights present on disk.
+    /// For file-based models, whether the weights are present on disk.
     pub fn is_available(self, opts: &NsOptions) -> bool {
-        if !self.compiled_in() {
-            return false;
-        }
         match self.info().weights {
             Weights::File { .. } => self.weights_path(opts).is_some_and(|p| p.is_file()),
             _ => true,
@@ -278,13 +244,21 @@ impl NsModel {
     /// Instantiates the model. Can take hundreds of milliseconds for the
     /// neural models; call it off the audio thread.
     pub fn build(self, opts: &NsOptions) -> Result<Box<dyn NoiseSuppressor>, NsError> {
-        match self {
-            NsModel::Off => Ok(Box::new(Passthrough)),
-            NsModel::WebRtc => build_webrtc(),
-            NsModel::RnNoise => build_rnnoise(),
-            NsModel::DeepFilterNet3 => build_deepfilter(opts),
-            NsModel::DpdfNet2 | NsModel::DpdfNet8 => build_dpdfnet(self, opts),
-        }
+        Ok(match self {
+            NsModel::Off => Box::new(Passthrough),
+            NsModel::WebRtc => Box::new(webrtc::WebRtcNs::new()),
+            NsModel::RnNoise => Box::new(rnnoise::RnNoise::new()),
+            NsModel::DeepFilterNet3 => {
+                Box::new(deepfilter::DeepFilter::new(opts.attenuation_limit_db)?)
+            }
+            NsModel::DpdfNet2 | NsModel::DpdfNet8 => {
+                let path = self.weights_path(opts).ok_or(NsError::NoModelsDir)?;
+                if !path.is_file() {
+                    return Err(NsError::MissingWeights(path));
+                }
+                Box::new(dpdfnet::DpdfNet::load(self, &path)?)
+            }
+        })
     }
 }
 
@@ -323,58 +297,6 @@ impl NoiseSuppressor for Passthrough {
     fn process_frame(&mut self, _frame: &mut Frame) {}
 }
 
-fn build_webrtc() -> Result<Box<dyn NoiseSuppressor>, NsError> {
-    #[cfg(feature = "webrtc-apm")]
-    {
-        Ok(Box::new(webrtc::WebRtcNs::new()))
-    }
-    #[cfg(not(feature = "webrtc-apm"))]
-    {
-        Err(NsError::NotCompiled("WebRTC APM (feature webrtc-apm)"))
-    }
-}
-
-fn build_rnnoise() -> Result<Box<dyn NoiseSuppressor>, NsError> {
-    #[cfg(feature = "rnnoise")]
-    {
-        Ok(Box::new(rnnoise::RnNoise::new()))
-    }
-    #[cfg(not(feature = "rnnoise"))]
-    {
-        Err(NsError::NotCompiled("RNNoise (feature rnnoise)"))
-    }
-}
-
-fn build_deepfilter(opts: &NsOptions) -> Result<Box<dyn NoiseSuppressor>, NsError> {
-    #[cfg(feature = "deepfilter")]
-    {
-        Ok(Box::new(deepfilter::DeepFilter::new(
-            opts.attenuation_limit_db,
-        )?))
-    }
-    #[cfg(not(feature = "deepfilter"))]
-    {
-        let _ = opts;
-        Err(NsError::NotCompiled("DeepFilterNet3 (feature deepfilter)"))
-    }
-}
-
-fn build_dpdfnet(model: NsModel, opts: &NsOptions) -> Result<Box<dyn NoiseSuppressor>, NsError> {
-    #[cfg(feature = "dpdfnet")]
-    {
-        let path = model.weights_path(opts).ok_or(NsError::NoModelsDir)?;
-        if !path.is_file() {
-            return Err(NsError::MissingWeights(path));
-        }
-        Ok(Box::new(dpdfnet::DpdfNet::load(model, &path)?))
-    }
-    #[cfg(not(feature = "dpdfnet"))]
-    {
-        let _ = (model, opts);
-        Err(NsError::NotCompiled("DPDFNet (feature dpdfnet)"))
-    }
-}
-
 /// Moves a tract inference state between threads.
 ///
 /// tract's `SimpleState` (and libDF's `DfTract`, which owns several) keep
@@ -385,16 +307,13 @@ fn build_dpdfnet(model: NsModel, opts: &NsOptions) -> Result<Box<dyn NoiseSuppre
 /// audio thread therefore moves every handle at once, which is sound; what
 /// would be unsound is using it from two threads at the same time, which
 /// `&mut` access through the owning suppressor rules out.
-#[cfg(feature = "tract")]
 pub(crate) struct SendCell<T>(pub T);
 
-#[cfg(feature = "tract")]
 // SAFETY: see the type docs; the wrapped value is only accessed through
 // `&mut self` of its single owner and never leaks an `Rc` clone.
 unsafe impl<T> Send for SendCell<T> {}
 
 /// Loads an ONNX file's metadata map (shared by the tract-based models).
-#[cfg(feature = "tract")]
 pub(crate) fn onnx_metadata(
     path: &Path,
 ) -> Result<std::collections::HashMap<String, String>, String> {
