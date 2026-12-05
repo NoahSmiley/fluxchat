@@ -41,6 +41,45 @@ fn mp4_box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
     out
 }
 
+/// A real 2400x1600 photo-like JPEG (gradients and grain), made once.
+fn big_photo() -> &'static [u8] {
+    static PHOTO: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    PHOTO.get_or_init(|| {
+        let image = image::RgbImage::from_fn(2400, 1600, |x, y| {
+            let grain = ((x * 7919 + y * 104_729) % 29) as u8;
+            image::Rgb([
+                (x * 255 / 2400) as u8 ^ grain,
+                (y * 255 / 1600) as u8,
+                ((x / 3 + y / 5) % 256) as u8,
+            ])
+        });
+        let mut out = Vec::new();
+        jpeg_encoder::Encoder::new(&mut out, 92)
+            .encode(image.as_raw(), 2400, 1600, jpeg_encoder::ColorType::Rgb)
+            .unwrap();
+        out
+    })
+}
+
+/// A real 1200x1200 PNG, see-through around a disc.
+fn logo() -> Vec<u8> {
+    let image = image::RgbaImage::from_fn(1200, 1200, |x, y| {
+        let (dx, dy) = (x as i64 - 600, y as i64 - 600);
+        let inside = dx * dx + dy * dy < 500 * 500;
+        image::Rgba([
+            (x % 256) as u8,
+            (y % 256) as u8,
+            90,
+            if inside { 255 } else { 0 },
+        ])
+    });
+    let mut out = Vec::new();
+    image::DynamicImage::ImageRgba8(image)
+        .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+        .unwrap();
+    out
+}
+
 /// An MP4 header with one 640x360 video track, padded to 4 KB.
 fn mp4() -> Vec<u8> {
     let mut tkhd = vec![0u8; 76];
@@ -120,6 +159,11 @@ async fn start_site() -> (Site, SocketAddr) {
         }))
         .route("/photo.png", get(|| async { png(2048, 1365) }))
         .route("/image.png", get(|| async { ([(header::CONTENT_TYPE, "image/png")], png(800, 600)) }))
+        .route("/big-photo.jpg", get(|site: State<Site>| async move {
+            *site.hits.lock().unwrap().entry("/big-photo.jpg".into()).or_default() += 1;
+            ([(header::CONTENT_TYPE, "image/jpeg")], big_photo())
+        }))
+        .route("/logo.png", get(|| async { ([(header::CONTENT_TYPE, "image/png")], logo()) }))
         .route("/clip.mp4", get(clip))
         .route("/counted", get(|site: State<Site>| async move {
             *site.hits.lock().unwrap().entry("/counted".into()).or_default() += 1;
@@ -353,6 +397,89 @@ async fn direct_media_links_embed_as_media() {
     assert_eq!(res.headers()["content-range"], "bytes 0-99/4096");
     assert_eq!(res.headers()["content-type"], "video/mp4");
     assert_eq!(res.bytes().await.unwrap().len(), 100);
+}
+
+async fn embed_image(base: &str, id: &str, width: Option<&str>) -> reqwest::Response {
+    let mut url = format!("{base}/api/embed-media/{id}");
+    if let Some(width) = width {
+        url = format!("{url}?w={width}");
+    }
+    reqwest::get(url).await.unwrap()
+}
+
+/// The response's image: its type, pixel size and bytes.
+async fn served(res: reqwest::Response) -> (String, (u32, u32), Vec<u8>) {
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.headers()["x-content-type-options"], "nosniff");
+    let content_type = res.headers()["content-type"].to_str().unwrap().to_string();
+    let bytes = res.bytes().await.unwrap().to_vec();
+    let size = image::load_from_memory(&bytes).unwrap();
+    (content_type, (size.width(), size.height()), bytes)
+}
+
+#[tokio::test]
+async fn images_are_served_at_the_size_they_are_shown() {
+    let (site, addr) = start_site().await;
+    let (base, _pool, token) = start_app(&site, addr).await;
+
+    let embed = preview(&base, &token, &site.url("/big-photo.jpg")).await;
+    let photo = &embed["images"][0];
+    assert_eq!(
+        (photo["width"].as_u64(), photo["height"].as_u64()),
+        (Some(2400), Some(1600))
+    );
+    let id = photo["id"].as_str().unwrap();
+
+    // Rounded up to a served width, scaled down and re-encoded.
+    let (content_type, size, chat) = served(embed_image(&base, id, Some("800")).await).await;
+    assert_eq!(content_type, "image/jpeg");
+    assert_eq!(size, (840, 560));
+    assert!(chat.len() * 4 < big_photo().len(), "{} bytes", chat.len());
+    let (_, size, thumb) = served(embed_image(&base, id, Some("100")).await).await;
+    assert_eq!(size, (160, 107));
+    assert!(thumb.len() < chat.len());
+
+    // Clients from before widths get the in-chat size.
+    let (_, _, default) = served(embed_image(&base, id, None).await).await;
+    assert_eq!(default, chat);
+    // Never scaled up: wider than the photo, it's the photo.
+    let (_, size, full) = served(embed_image(&base, id, Some("5000")).await).await;
+    assert_eq!(size, (2400, 1600));
+    assert_eq!(full, big_photo());
+
+    // Made once and kept: viewers asking at once get the same copy, and it
+    // outlives the original on disk.
+    let copies =
+        futures::future::join_all((0..4).map(|_| embed_image(&base, id, Some("320")))).await;
+    let mut first = None;
+    for res in copies {
+        let (_, size, bytes) = served(res).await;
+        assert_eq!(size, (320, 213));
+        assert_eq!(first.get_or_insert_with(|| bytes.clone()), &bytes);
+    }
+    let dir = std::path::Path::new(common::UPLOAD_DIR).join("embed-media");
+    assert!(dir.join(format!("{id}.w320")).exists());
+    std::fs::remove_file(dir.join(id)).unwrap();
+    let (_, _, again) = served(embed_image(&base, id, Some("320")).await).await;
+    assert_eq!(Some(again), first);
+    assert_eq!(site.hits("/big-photo.jpg"), 1);
+    // A width not made yet fetches the original again.
+    let (_, size, _) = served(embed_image(&base, id, Some("1280")).await).await;
+    assert_eq!(size, (1280, 853));
+    assert_eq!(site.hits("/big-photo.jpg"), 2);
+
+    // Transparency stays.
+    let embed = preview(&base, &token, &site.url("/logo.png")).await;
+    let logo_id = embed["images"][0]["id"].as_str().unwrap();
+    let (content_type, size, bytes) = served(embed_image(&base, logo_id, Some("160")).await).await;
+    assert_eq!(content_type, "image/png");
+    assert_eq!(size, (160, 160));
+    let pixels = image::load_from_memory(&bytes).unwrap().to_rgba8();
+    assert_eq!(pixels.get_pixel(0, 0)[3], 0);
+    assert_eq!(pixels.get_pixel(80, 80)[3], 255);
+
+    let res = embed_image(&base, id, Some("wide")).await;
+    assert_eq!(res.status(), 400);
 }
 
 #[tokio::test]

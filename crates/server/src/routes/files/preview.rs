@@ -8,11 +8,13 @@ use axum::{
 use serde::Deserialize;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
 
 use crate::auth::AuthUser;
 use crate::embeds::fetch::Request;
-use crate::embeds::Embed;
+use crate::embeds::media::image_mime;
+use crate::embeds::{resize, Embed};
 use crate::error::{AppError, AppResult};
 use crate::AppState;
 
@@ -36,14 +38,23 @@ pub async fn link_preview(
     Ok(Json(state.embeds.unfurl(&url).await))
 }
 
-/// GET /api/embed-media/{id}: an embed's image (from the proxy's copy) or video
-/// (streamed through, with range requests passed along).
+#[derive(Deserialize)]
+pub struct EmbedMediaQuery {
+    /// The width an image is shown at, in device pixels; rounded up to one the
+    /// proxy serves (`embeds::resize::WIDTHS`). Ignored for videos.
+    w: Option<u32>,
+}
+
+/// GET /api/embed-media/{id}?w=...: an embed's image (from the proxy's copy,
+/// scaled to `w`) or video (streamed through, with range requests passed
+/// along).
 ///
 /// Unauthenticated, like `/api/files`: clients put these URLs straight into
 /// `<img>` and `<video>`. Ids are random and only name media the unfurler found.
 pub async fn embed_media(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
+    Query(query): Query<EmbedMediaQuery>,
     headers: HeaderMap,
 ) -> AppResult<Response> {
     let not_found = || AppError::not_found("Media not found");
@@ -57,17 +68,20 @@ pub async fn embed_media(
         return stream_video(&state, &row.url, row.content_type.as_deref(), &headers).await;
     }
 
-    let path = media.path(&id);
-    if !path.exists() {
-        media.refresh_image(&row).await.ok_or_else(not_found)?;
-    }
-    let file = tokio::fs::File::open(&path)
+    let width = resize::served_width(query.w);
+    let path = media.image_file(&row, width).await.ok_or_else(not_found)?;
+    let mut file = tokio::fs::File::open(&path)
         .await
         .map_err(|_| not_found())?;
-    let content_type = row
-        .content_type
-        .filter(|t| t.starts_with("image/") && t != "image/svg+xml")
-        .ok_or_else(not_found)?;
+    // The type of what is served, read from its bytes: always an image.
+    let mut head = Vec::with_capacity(512);
+    (&mut file)
+        .take(512)
+        .read_to_end(&mut head)
+        .await
+        .map_err(|_| not_found())?;
+    file.rewind().await.map_err(|_| not_found())?;
+    let content_type = image_mime(&head).ok_or_else(not_found)?.to_string();
     let mut response = (
         [
             (header::CONTENT_TYPE, content_type),
