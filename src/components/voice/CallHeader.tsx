@@ -4,8 +4,6 @@ import { CallSecurity } from "./CallSecurity.js";
 import type { CallTab } from "@/stores/voice/call-tab.js";
 import { ConnectionReadout } from "./ConnectionReadout.js";
 
-export type { CallTab };
-
 interface CallHeaderProps {
   channelName: string;
   people: number;

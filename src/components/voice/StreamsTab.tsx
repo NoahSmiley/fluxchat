@@ -14,15 +14,6 @@ interface StreamsTabProps {
   audienceSize: number;
 }
 
-function Viewers({ viewers }: { viewers: number }) {
-  return (
-    <span className="stream-own-viewers" title={`${viewers} can watch`}>
-      <Eye aria-hidden="true" />
-      <span>{viewers}</span>
-    </span>
-  );
-}
-
 /** Everything the engine measures about our stream. */
 function StreamDetails() {
   const { stats, codec, caps } = useGoLiveStore(useShallow((s) => ({ stats: s.stats, codec: s.codec, caps: s.caps })));
@@ -61,7 +52,10 @@ function NativeStreamBar({ viewers }: { viewers: number }) {
       <div className="stream-own-status">
         <Badge tone={phase === "live" ? "danger" : "neutral"} variant={phase === "live" ? "solid" : undefined}>{PHASE_LABEL[phase]}</Badge>
         <span className="stream-own-title" title={live.target.name}>Streaming {live.target.name}</span>
-        <Viewers viewers={viewers} />
+        <span className="stream-own-viewers" title={`${viewers} can watch`}>
+          <Eye aria-hidden="true" />
+          <span>{viewers}</span>
+        </span>
       </div>
       <div className="stream-own-actions">
         {summary && <span className="stream-own-stats">{summary}</span>}

@@ -10,15 +10,6 @@ const GRADE_LABELS: Record<QualityGrade, string> = {
 
 const ms = (v: number) => `${Math.round(v)} ms`;
 
-/** Three bars, filled to the grade: all three when good, one (in danger) when poor. */
-function SignalBars({ grade }: { grade: QualityGrade }) {
-  return (
-    <span className="call-signal" data-grade={grade} aria-hidden="true">
-      <span /><span /><span />
-    </span>
-  );
-}
-
 function Row({ label, value }: { label: string; value: string | null }) {
   return (
     <div className="call-quality-row">
@@ -71,7 +62,8 @@ export function ConnectionReadout() {
       aria-label="Connection details"
       trigger={
         <button type="button" className="call-quality" data-grade={grade} aria-label={`Connection: ${summary}. Show details`}>
-          <SignalBars grade={grade} />
+          {/* Three bars, filled to the grade: all three when good, one (in danger) when poor. */}
+          <span className="call-signal" data-grade={grade} aria-hidden="true"><span /><span /><span /></span>
           <span className="call-quality-figure">{summary}</span>
         </button>
       }

@@ -11,7 +11,7 @@ import { create } from "zustand";
 import { RoomEvent, type Room } from "livekit-client";
 import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
-import { chooseStreamCodec, codecName, viewerDecoders } from "./codec-choice.js";
+import { CODEC_PREFERENCE, chooseStreamCodec, codecName, viewerDecoders } from "./codec-choice.js";
 import { loadGoLiveChoice, presetFor, resolveChoice, saveGoLiveChoice, type GoLiveChoice } from "./go-live.js";
 import {
   nativeStream,
@@ -192,10 +192,6 @@ let current: StreamRun | null = null;
 let voiceStore: VoiceStore | null = null;
 let provideContext: (() => StreamContext | null) | null = null;
 
-function asCodec(name: string | undefined): NativeStreamCodec | null {
-  return name === "av1" || name === "hevc" || name === "h264" ? name : null;
-}
-
 async function refreshTargets(): Promise<void> {
   const set = useGoLiveStore.setState;
   try {
@@ -325,7 +321,7 @@ function onEngineEvent(event: NativeStreamEvent) {
     }
     case "streamStats": {
       if (!current) return;
-      const codec = asCodec(event.stats.codec);
+      const codec = CODEC_PREFERENCE.find((c) => c === event.stats.codec);
       if (codec) current.observed(codec);
       set({ stats: event.stats, ...(codec && { codec }) });
       return;
