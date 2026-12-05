@@ -75,9 +75,8 @@ impl SoftAv1Encoder {
         enc.time_base = Rational::new(1, config.fps.max(1) as u64);
         enc.low_latency = true;
         enc.min_key_frame_interval = 0;
-        enc.max_key_frame_interval = (config.keyframe_interval.as_secs_f64()
-            * config.fps.max(1) as f64)
-            .max(1.0) as u64;
+        enc.max_key_frame_interval =
+            (config.keyframe_interval.as_secs_f64() * config.fps.max(1) as f64).max(1.0) as u64;
         enc.quantizer = 120;
         enc.bitrate = 0;
         enc.tiles = 16;
@@ -152,7 +151,10 @@ impl SoftAv1Encoder {
                 }
             })
             .map_err(|e| StreamError::Platform(e.to_string()))?;
-        log::info!("rav1e AV1 {w}x{h}@{} (software, measurements only)", config.fps);
+        log::info!(
+            "rav1e AV1 {w}x{h}@{} (software, measurements only)",
+            config.fps
+        );
         Ok(SoftAv1Encoder {
             width: w,
             height: h,
