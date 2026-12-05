@@ -216,16 +216,6 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
     tokenize='porter unicode61'
 );
 
--- E2EE: each member's copy of the server's group key, wrapped for them by sender_id.
-CREATE TABLE IF NOT EXISTS "server_keys" (
-    server_id TEXT NOT NULL REFERENCES "servers"(id) ON DELETE CASCADE,
-    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
-    encrypted_key TEXT NOT NULL,
-    sender_id TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    PRIMARY KEY (server_id, user_id)
-);
-
 CREATE TABLE IF NOT EXISTS "roadmap_items" (
     id TEXT PRIMARY KEY,
     server_id TEXT NOT NULL REFERENCES "servers"(id) ON DELETE CASCADE,

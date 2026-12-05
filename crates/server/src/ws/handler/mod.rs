@@ -1,7 +1,6 @@
 mod chat;
 mod dm;
 mod e2ee;
-mod keys;
 mod lifecycle;
 mod presence;
 mod spotify;
@@ -187,14 +186,6 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
         ClientEvent::UpdateStatus { status } => {
             presence::update_status(state, conn, status).await;
             Ok(())
-        }
-        ClientEvent::ShareServerKey {
-            server_id,
-            user_id,
-            encrypted_key,
-        } => keys::share_server_key(state, conn, server_id, user_id, encrypted_key).await,
-        ClientEvent::RequestServerKey { server_id } => {
-            keys::request_server_key(state, conn, server_id).await
         }
         ClientEvent::E2eeKeyPackage {
             channel_id,

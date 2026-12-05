@@ -4,7 +4,8 @@ use std::path::Path;
 /// Changes made after their table first shipped, applied in order to bring older
 /// databases up to date. A fresh database already has these columns from
 /// schema.sql, so its ALTERs fail with "duplicate column name"; that is how
-/// these stay idempotent.
+/// these stay idempotent. Dropped tables use `DROP TABLE IF EXISTS`, which is
+/// idempotent by itself.
 const UPGRADES: &[&str] = &[
     r#"ALTER TABLE "user" ADD COLUMN public_key TEXT"#,
     r#"ALTER TABLE "user" ADD COLUMN ring_style TEXT NOT NULL DEFAULT 'default'"#,
@@ -27,6 +28,9 @@ const UPGRADES: &[&str] = &[
     r#"ALTER TABLE "messages" ADD COLUMN embeds TEXT"#,
     r#"ALTER TABLE "messages" ADD COLUMN suppress_embeds INTEGER NOT NULL DEFAULT 0"#,
     r#"ALTER TABLE "link_previews" ADD COLUMN data TEXT"#,
+    // The per-server voice key, replaced by MLS for calls (docs/E2EE.md). No
+    // table references it, so dropping it cannot trip a foreign key.
+    r#"DROP TABLE IF EXISTS "server_keys""#,
 ];
 
 /// Opens (creating if needed) the database at `path` and brings its schema up to date.

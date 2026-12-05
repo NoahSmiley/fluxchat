@@ -175,15 +175,6 @@ pub enum ServerEvent {
         target_channel_id: String,
         target_channel_name: String,
     },
-    ServerKeyShared {
-        server_id: String,
-        encrypted_key: String,
-        sender_id: String,
-    },
-    ServerKeyRequested {
-        server_id: String,
-        user_id: String,
-    },
     SpotifyQueueUpdate {
         session_id: String,
         voice_channel_id: String,

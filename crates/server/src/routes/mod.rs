@@ -93,12 +93,6 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/users/me", get(users::get_me).patch(users::update_me))
         .route("/users/me/public-key", put(keys::set_public_key))
         .route("/users/{userId}/public-key", get(keys::get_public_key))
-        .route("/servers/{serverId}/keys", post(keys::store_server_key))
-        .route("/servers/{serverId}/keys/me", get(keys::get_my_server_key))
-        .route(
-            "/servers/{serverId}/keys/{userId}",
-            post(keys::share_server_key),
-        )
         .route("/voice/token", post(voice::get_token))
         .route(
             "/upload",

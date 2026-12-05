@@ -232,21 +232,6 @@ fn server_events() {
         }),
         json!({"type": "member_left", "serverId": "s1", "userId": "u1"})
     );
-    assert_eq!(
-        encode(ServerEvent::ServerKeyShared {
-            server_id: s("s1"),
-            encrypted_key: s("k"),
-            sender_id: s("u2")
-        }),
-        json!({"type": "server_key_shared", "serverId": "s1", "encryptedKey": "k", "senderId": "u2"})
-    );
-    assert_eq!(
-        encode(ServerEvent::ServerKeyRequested {
-            server_id: s("s1"),
-            user_id: s("u1")
-        }),
-        json!({"type": "server_key_requested", "serverId": "s1", "userId": "u1"})
-    );
     let queue_item = QueueItem {
         id: s("q1"),
         session_id: s("ls"),
@@ -507,13 +492,6 @@ fn client_events() {
         decode(json!({"type": "update_activity", "activity": null})),
         ClientEvent::UpdateActivity { activity: None }
     ));
-    assert!(matches!(
-        decode(json!({"type": "share_server_key", "serverId": "s1", "userId": "u2", "encryptedKey": "k"})),
-        ClientEvent::ShareServerKey { server_id, user_id, encrypted_key } if server_id == "s1" && user_id == "u2" && encrypted_key == "k"
-    ));
-    assert!(
-        matches!(decode(json!({"type": "request_server_key", "serverId": "s1"})), ClientEvent::RequestServerKey { server_id } if server_id == "s1")
-    );
     assert!(matches!(
         decode(json!({"type": "voice_drink_update", "channelId": "v1", "drinkCount": 4})),
         ClientEvent::VoiceDrinkUpdate { channel_id, drink_count } if channel_id == "v1" && drink_count == 4
