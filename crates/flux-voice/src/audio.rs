@@ -138,12 +138,7 @@ impl AudioRuntime {
             auto_gain: config.auto_gain,
             noise_model: config.noise_model,
             ns_options: config.ns_options.clone(),
-            // The capture thread gates (with pre-roll); the engine only
-            // detects speech.
-            vad: VadConfig {
-                gate: false,
-                ..config.vad
-            },
+            vad: config.vad,
             ..Default::default()
         })?;
         let controller = engine.controller().expect("fresh engine");
@@ -283,10 +278,7 @@ impl AudioRuntime {
     }
 
     pub fn set_vad(&self, vad: VadConfig) -> Result<(), VoiceError> {
-        Ok(self
-            .controller
-            .lock()
-            .set_vad(VadConfig { gate: false, ..vad })?)
+        Ok(self.controller.lock().set_vad(vad)?)
     }
 
     /// Transmit only while speaking.

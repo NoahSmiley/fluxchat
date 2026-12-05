@@ -32,7 +32,7 @@ flux-audio-bench: evaluate flux-audio noise suppression models offline
 
 USAGE:
   flux-audio-bench run     -i <wav|dir>... [-m <model|all>]... [-o <dir>] [--dnsmos <dir>]
-                           [--models-dir <dir>] [--chain ns|engine] [--agc-first]
+                           [--models-dir <dir>] [--chain ns|engine]
                            [--group-field <n>] [--personalized] [--no-compensate]
                            [--json <file>] [--threads <n>]
   flux-audio-bench models  [--models-dir <dir>]
@@ -51,7 +51,7 @@ run:
   group is the n-th underscore-separated field of the file name
   (--group-field 3 gives the noise type for DNS Challenge clips).
   --chain engine runs the whole capture chain (HPF, model, AGC2, limiter)
-  instead of the model alone; --agc-first puts AGC2 before the model.
+  instead of the model alone.
   Each output also gets its noise floor and speech level: the 10th and
   90th percentile of its 10 ms frame levels (dBFS). The floor is the noise
   left between words.
@@ -69,7 +69,6 @@ struct Args {
     dnsmos: Option<PathBuf>,
     models_dir: Option<PathBuf>,
     chain_engine: bool,
-    agc_first: bool,
     group_field: Option<usize>,
     personalized: bool,
     compensate: bool,
@@ -106,7 +105,6 @@ fn parse_args() -> Result<Args, String> {
             "--dnsmos" => a.dnsmos = Some(value(&mut it, &arg)?.into()),
             "--models-dir" => a.models_dir = Some(value(&mut it, &arg)?.into()),
             "--chain" => a.chain_engine = value(&mut it, &arg)? == "engine",
-            "--agc-first" => a.agc_first = true,
             "--group-field" => {
                 a.group_field = Some(value(&mut it, &arg)?.parse().map_err(|e| format!("{e}"))?)
             }
@@ -214,12 +212,10 @@ impl Unit {
         model: NsModel,
         opts: &NsOptions,
         engine: bool,
-        agc_first: bool,
     ) -> Result<Self, String> {
         if engine {
             let cfg = EngineConfig {
                 echo_cancellation: false,
-                agc_before_ns: agc_first,
                 noise_model: model,
                 ns_options: opts.clone(),
                 ..Default::default()
@@ -303,9 +299,8 @@ fn measure_latency(
     model: NsModel,
     opts: &NsOptions,
     engine: bool,
-    agc_first: bool,
 ) -> Result<LatencyProbe, String> {
-    let mut unit = Unit::build(model, opts, engine, agc_first)?;
+    let mut unit = Unit::build(model, opts, engine)?;
     let reported = unit.latency();
     let n = SAMPLE_RATE as usize * 8;
     let speech = synth::speech_like(n, 7);
@@ -500,9 +495,7 @@ fn cmd_run(args: &Args) -> Result<(), String> {
     }
 
     for &model in &models {
-        let label = if args.chain_engine && args.agc_first {
-            format!("engine-agc-first+{}", model.id())
-        } else if args.chain_engine {
+        let label = if args.chain_engine {
             format!("engine+{}", model.id())
         } else {
             model.id().to_string()
@@ -511,7 +504,7 @@ fn cmd_run(args: &Args) -> Result<(), String> {
             "Running {label} on {} file(s) ({total_audio_s:.0} s of audio)...",
             files.len()
         );
-        let probe = match measure_latency(model, &opts, args.chain_engine, args.agc_first) {
+        let probe = match measure_latency(model, &opts, args.chain_engine) {
             Ok(v) => v,
             Err(e) => {
                 eprintln!("  skipped: {e}");
@@ -522,7 +515,7 @@ fn cmd_run(args: &Args) -> Result<(), String> {
         let mut times = Vec::new();
         let mut outputs: Vec<(PathBuf, Vec<f64>, u32)> = Vec::new();
         for (f, input) in files.iter().zip(&inputs) {
-            let mut unit = Unit::build(model, &opts, args.chain_engine, args.agc_first)?;
+            let mut unit = Unit::build(model, &opts, args.chain_engine)?;
             let (out, t) = run_unit(&mut unit, input, args.compensate);
             times.extend(t);
             if let Some(dir) = &args.out {
@@ -840,7 +833,7 @@ fn cmd_latency(args: &Args) -> Result<(), String> {
         "model", "reported", "measured", "xcorr peak", "xcorr r", "phase slope", "coherence"
     );
     for m in models {
-        match measure_latency(m, &opts, args.chain_engine, args.agc_first) {
+        match measure_latency(m, &opts, args.chain_engine) {
             Ok(p) => {
                 let (gd, coh) = p.group_delay.unwrap_or((f64::NAN, f64::NAN));
                 let best = p

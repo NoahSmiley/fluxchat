@@ -1,17 +1,16 @@
 //! The capture-side voice engine.
 //!
 //! ```text
-//! mic ──► sanitize ──► [HPF + AEC3] ──► [noise model] ──► [AGC2] ──► limiter ──► VAD ──► gate ──► out
+//! mic ──► sanitize ──► [HPF + AEC3] ──► [noise model] ──► [AGC2] ──► limiter ──► VAD ──► out
 //!                          ▲  (WebRTC APM)  (swappable,       (APM)               (Silero, on
 //! far end (playback) ──────┘                 crossfaded)                           what is sent)
 //! ```
 //!
-//! [`EngineConfig::agc_before_ns`] moves AGC2 in front of the noise model
-//! (the order some apps use). On the 38 DNS5 headset clips that scores
-//! DNSMOS OVRL 2.621 against 2.626 with DPDFNet-2 (BAK 3.72 against 3.77)
-//! and 2.574 against 2.583 with DeepFilterNet3, and leaves the same noise
-//! between words relative to the speech (about 70 dB down with DPDFNet-2)
-//! at a 2 dB lower level, so the default runs AGC2 after the model.
+//! AGC2 runs after the noise model. In front of it (the order some apps
+//! use), the 38 DNS5 headset clips scored DNSMOS OVRL 2.621 against 2.626
+//! with DPDFNet-2 (BAK 3.72 against 3.77) and 2.574 against 2.583 with
+//! DeepFilterNet3, and left the same noise between words relative to the
+//! speech (about 70 dB down with DPDFNet-2) at a 2 dB lower level.
 //!
 //! Threading model (the usual one for real-time audio):
 //! * [`VoiceEngine`] lives on the capture/audio thread and is driven one
@@ -38,7 +37,7 @@ use crate::dsp::denormal::FlushDenormals;
 use crate::dsp::limiter::{Limiter, LimiterConfig};
 use crate::frame::{sanitize, Frame, FRAME_SIZE, SAMPLE_RATE};
 use crate::ns::{CrossfadeConfig, NoiseSuppressor, NsError, NsModel, NsOptions, SuppressorSlot};
-use crate::vad::{Gate, SpeechDetector, VadConfig};
+use crate::vad::{SpeechDetector, VadConfig};
 
 /// Latency of the AEC3 front end: the APM's 48 kHz three-band filter bank
 /// (~46 samples) plus AEC3's block framing, measured from the phase slope
@@ -50,15 +49,12 @@ const ECHO_STATS_INTERVAL: u32 = 50;
 
 #[derive(Clone, Debug)]
 pub struct EngineConfig {
-    /// 80 Hz high-pass (WebRTC APM's, or a Rust biquad without the APM).
-    pub high_pass: bool,
-    /// WebRTC AEC3. Needs the far-end signal via [`RenderSink`] or
-    /// [`VoiceEngine::push_render`].
+    /// WebRTC AEC3, with the APM's 80 Hz high-pass in front (off, a Rust
+    /// high-pass runs instead). Needs the far-end signal via [`RenderSink`]
+    /// or [`VoiceEngine::push_render`].
     pub echo_cancellation: bool,
     /// WebRTC AGC2 adaptive digital gain (includes its own limiter).
     pub auto_gain: bool,
-    /// Run AGC2 before the noise model instead of after it.
-    pub agc_before_ns: bool,
     /// Final safety limiter.
     pub limiter: Option<LimiterConfig>,
     pub noise_model: NsModel,
@@ -77,10 +73,8 @@ pub struct EngineConfig {
 impl Default for EngineConfig {
     fn default() -> Self {
         Self {
-            high_pass: true,
             echo_cancellation: true,
             auto_gain: true,
-            agc_before_ns: false,
             limiter: Some(LimiterConfig::default()),
             noise_model: default_model(),
             fallback_model: Some(fallback_model()),
@@ -151,29 +145,26 @@ enum Command {
 }
 
 enum Front {
-    None,
     HighPass(HighPass),
     Apm(Apm),
 }
 
 type Garbage = Box<dyn Any + Send>;
 
-fn build_front(high_pass: bool, echo_cancellation: bool, delay_ms: i32) -> Front {
+fn build_front(echo_cancellation: bool, delay_ms: i32) -> Front {
     // AEC3 needs the APM (which then also runs its own high-pass). Without
     // AEC, a Rust high-pass avoids the APM's band-split filter bank: no
     // added delay and no crossover dips at 8 and 16 kHz.
     if echo_cancellation {
         let mut apm = Apm::new(ApmConfig {
             echo_cancellation: true,
-            high_pass,
+            high_pass: true,
             ..Default::default()
         });
         apm.set_stream_delay_ms(delay_ms);
         Front::Apm(apm)
-    } else if high_pass {
-        Front::HighPass(HighPass::new(SAMPLE_RATE as f32, 80.0))
     } else {
-        Front::None
+        Front::HighPass(HighPass::new(SAMPLE_RATE as f32, 80.0))
     }
 }
 
@@ -290,8 +281,6 @@ impl RenderSink {
 pub struct EngineController {
     tx: Producer<Command>,
     garbage: Consumer<Garbage>,
-    high_pass: bool,
-    echo_cancellation: bool,
     stream_delay_ms: i32,
 }
 
@@ -308,8 +297,7 @@ impl EngineController {
     }
 
     pub fn set_echo_cancellation(&mut self, on: bool) -> Result<(), EngineError> {
-        self.echo_cancellation = on;
-        let front = build_front(self.high_pass, on, self.stream_delay_ms);
+        let front = build_front(on, self.stream_delay_ms);
         self.send(Command::SetFront(front))
     }
 
@@ -341,11 +329,9 @@ impl EngineController {
 pub struct VoiceEngine {
     front: Front,
     agc: Option<Apm>,
-    agc_before_ns: bool,
     ns: SuppressorSlot,
     limiter: Option<Limiter>,
     detector: SpeechDetector,
-    gate: Gate,
     stream_delay_ms: i32,
     render_rx: Consumer<f32>,
     render_tx: Option<Producer<f32>>,
@@ -355,7 +341,6 @@ pub struct VoiceEngine {
     garbage_tx: Producer<Garbage>,
     garbage_rx: Option<Consumer<Garbage>>,
     stats: Arc<StatsInner>,
-    controller_seed: (bool, bool, i32),
     /// Frames until the echo statistics are published again.
     echo_countdown: u32,
 }
@@ -364,11 +349,7 @@ impl VoiceEngine {
     /// Builds the engine and its initial model (blocking; do it before the
     /// audio stream starts or on a control thread).
     pub fn new(config: EngineConfig) -> Result<Self, EngineError> {
-        let front = build_front(
-            config.high_pass,
-            config.echo_cancellation,
-            config.stream_delay_ms,
-        );
+        let front = build_front(config.echo_cancellation, config.stream_delay_ms);
         let ns = match build_realtime(config.noise_model, &config.ns_options) {
             Ok(ns) => ns,
             Err(e) => match config.fallback_model.filter(|&m| m != config.noise_model) {
@@ -392,11 +373,9 @@ impl VoiceEngine {
         let engine = Self {
             front,
             agc: build_agc(config.auto_gain),
-            agc_before_ns: config.agc_before_ns,
             ns: SuppressorSlot::new(ns, config.crossfade),
             limiter: config.limiter.map(Limiter::new),
             detector: SpeechDetector::new(config.vad),
-            gate: Gate::default(),
             stream_delay_ms: config.stream_delay_ms,
             render_rx,
             render_tx: Some(render_tx),
@@ -407,11 +386,6 @@ impl VoiceEngine {
             garbage_rx: Some(garbage_rx),
             stats,
             echo_countdown: ECHO_STATS_INTERVAL,
-            controller_seed: (
-                config.high_pass,
-                config.echo_cancellation,
-                config.stream_delay_ms,
-            ),
         };
         engine.publish_static();
         Ok(engine)
@@ -429,13 +403,10 @@ impl VoiceEngine {
     pub fn controller(&mut self) -> Option<EngineController> {
         let tx = self.cmd_tx.take()?;
         let garbage = self.garbage_rx.take()?;
-        let (high_pass, echo_cancellation, stream_delay_ms) = self.controller_seed;
         Some(EngineController {
             tx,
             garbage,
-            high_pass,
-            echo_cancellation,
-            stream_delay_ms,
+            stream_delay_ms: self.stream_delay_ms,
         })
     }
 
@@ -542,21 +513,12 @@ impl VoiceEngine {
         let input_dbfs = power_db(frame);
 
         match &mut self.front {
-            Front::None => {}
             Front::HighPass(h) => h.process(frame),
             Front::Apm(apm) => apm.process_capture(frame),
         }
-
-        if self.agc_before_ns {
-            if let Some(agc) = &mut self.agc {
-                agc.process_capture(frame);
-            }
-        }
         self.ns.process(frame);
-        if !self.agc_before_ns {
-            if let Some(agc) = &mut self.agc {
-                agc.process_capture(frame);
-            }
+        if let Some(agc) = &mut self.agc {
+            agc.process_capture(frame);
         }
         if let Some(l) = &mut self.limiter {
             l.process(frame);
@@ -564,10 +526,6 @@ impl VoiceEngine {
         // Speech is judged on what would be sent.
         let speech_probability = self.detector.process(frame);
         let voice_active = self.detector.is_active();
-        let vad_cfg = self.detector.config();
-        if vad_cfg.gate {
-            self.gate.apply(frame, voice_active, &vad_cfg);
-        }
         let output_dbfs = power_db(frame);
         self.echo_countdown = self.echo_countdown.saturating_sub(1);
         if self.echo_countdown == 0 {

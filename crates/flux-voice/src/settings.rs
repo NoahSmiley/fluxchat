@@ -121,7 +121,6 @@ impl VoiceSettings {
     /// thread, with pre-roll ([`AudioConfig::voice_gating`]).
     pub fn vad(&self) -> VadConfig {
         VadConfig {
-            gate: false,
             threshold: 0.35 + 0.5 * self.sensitivity.clamp(0.0, 1.0),
             ..VadConfig::default()
         }
