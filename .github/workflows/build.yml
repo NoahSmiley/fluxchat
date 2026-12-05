@@ -8,9 +8,10 @@ on:
     branches: [next]
   workflow_dispatch:
 
+# A running build finishes; of the pushes made meanwhile only the newest waits to build next.
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
