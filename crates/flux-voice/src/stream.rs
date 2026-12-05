@@ -388,6 +388,18 @@ fn apply_transport_trials() {
     // (p95 latency 1 s, 159 frames lost); with it, no frame lost and steady p95 25 ms.
     let reset = std::env::var("FLUX_STREAM_ROUTE_RESET").unwrap_or_else(|_| "Enabled".into());
     webrtc_sys::flux::set_field_trial("WebRTC-Bwe-SafeResetOnRouteChange", &reset);
+    // The loss-based estimator (v2) blames loss above 5% on the rate: past it, the instant
+    // upper bound is 100 kbps over (loss - 0.05) and the loss it accepts as the link's own
+    // shrinks towards 5% as the rate grows. Random loss of 5% crosses that whenever a window
+    // comes out a little higher, and the estimate fell: 34.8 to 5.2 Mbps at 3456x2234@60 and
+    // 33.6 to 15.8 at 1440p120 (harness, 5% random uplink loss). With both offsets at 10% the
+    // same runs hold the full rate throughout, while a real bottleneck still sets it (the delay
+    // signal, and loss over 10%): an 8 Mbps uplink holds 8.6 to 8.9 Mbps either way.
+    // `FLUX_STREAM_LOSS_BWE` overrides it, for measurements.
+    let loss = std::env::var("FLUX_STREAM_LOSS_BWE").unwrap_or_else(|_| {
+        "Enabled:true,InherentLossUpperBoundOffset:0.1,InstantUpperBoundLossOffset:0.1".into()
+    });
+    webrtc_sys::flux::set_field_trial("WebRTC-Bwe-LossBasedBweV2", &loss);
 }
 
 impl StreamClient {
