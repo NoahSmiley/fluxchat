@@ -304,11 +304,7 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
 - In the desktop app: the native engine above (AEC3, the noise model, AGC2, a limiter, and Silero VAD
   with a pre-roll gate for voice gating), with libwebrtc's processing switched off so nothing runs
   twice.
-- In a browser: the browser's own echo cancellation, gain control and noise suppression, and voice
-  gating with the Silero VAD model through `@ricky0123/vad-web` and the ONNX runtime's wasm, which
-  `scripts/copy-vad-assets.js` copies into `public/` on install. The desktop app's build (the Tauri
-  CLI sets `TAURI_ENV_PLATFORM`) leaves the package and those files out (`vite.config.ts`); the dev
-  server and a plain `vite build` keep them.
+- A plain browser has no voice: joining a call says it needs the desktop app.
 - Push-to-talk and push-to-mute work from the app window everywhere, and globally on Windows through
   the shell's input hook.
 

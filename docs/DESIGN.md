@@ -92,8 +92,8 @@ labels. No emoji in UI copy, no exclamation marks.
   uncover it. Nothing in that swap fades. Elsewhere new pieces fade in rising 8px and leaving ones
   fade out in place (140ms), showing what they last showed; a room card's surface stretches in
   three pieces and clips its rows at its edge. Never animate height there.
-- Speaking is the only continuous motion: a ring whose opacity and width follow the measured audio
-  level, smoothed, never a canned pulse. Also allowed: typing dots, a loading spinner.
+- Speaking is the only continuous motion: a ring that eases in while someone speaks and out when
+  they stop, never a canned pulse. Also allowed: typing dots, a loading spinner.
 - `prefers-reduced-motion`: no transforms; fades of 90ms or less.
 
 ## Components
