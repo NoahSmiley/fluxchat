@@ -1,14 +1,6 @@
-import type { Message } from "@/types/shared.js";
 import { isTauri } from "./tauri.js";
 
 /** Main window → pop-outs. */
-export interface ChatStateMessage {
-  type: "chat-state";
-  messages: Message[];
-  activeChannelId: string | null;
-  channelName: string | null;
-}
-
 export interface VoiceStateMessage {
   type: "voice-state";
   connectedChannelId: string | null;
@@ -26,12 +18,10 @@ export interface ScreenKeysMessage {
   keys: { identity: string; index: number; key: string }[];
 }
 
-export type StateMessage = ChatStateMessage | VoiceStateMessage | ScreenKeysMessage;
+export type StateMessage = VoiceStateMessage | ScreenKeysMessage;
 
 /** Pop-outs → main window. */
-type CommandMessage =
-  | { type: "send-message"; content: string }
-  | { type: "request-state" };
+type CommandMessage = { type: "request-state" };
 
 /**
  * Pop-outs are separate webviews. Tauri events reach across them; BroadcastChannel covers the
@@ -91,9 +81,9 @@ export const onStateUpdate = (callback: (message: StateMessage) => void) => subs
 export const sendCommand = (command: CommandMessage) => publish(COMMANDS, command);
 export const onCommand = (callback: (command: CommandMessage) => void) => subscribe(COMMANDS, callback);
 
-export function getPopoutType(): "chat" | "screenshare" | null {
+export function getPopoutType(): "screenshare" | null {
   const type = new URLSearchParams(window.location.search).get("popout");
-  return type === "chat" || type === "screenshare" ? type : null;
+  return type === "screenshare" ? type : null;
 }
 
 export function isPopout(): boolean {

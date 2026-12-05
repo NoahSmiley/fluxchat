@@ -25,12 +25,6 @@ vi.mock("../../lib/ws.js", () => ({
   },
 }));
 
-vi.mock("../../lib/broadcast.js", () => ({
-  broadcastState: vi.fn(),
-  onCommand: vi.fn(),
-  isPopout: vi.fn(() => true),
-}));
-
 vi.mock("../../lib/notifications.js", () => ({
   playMessageSound: vi.fn(),
   showDesktopNotification: vi.fn(),

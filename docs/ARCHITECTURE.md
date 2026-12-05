@@ -62,8 +62,8 @@ dev-only "Sign in locally" field on the login screen rely on it.
   server proxies to `localhost:3001`.
 - The same bundle runs in the desktop webview and, for development and the e2e tests, in a browser.
   Desktop-only features check for `window.__TAURI_INTERNALS__` and fall back or switch off without it.
-- Popout windows load the bundle with `?popout=<kind>` (`screenshare` from a stream tile; a `chat` view
-  exists too) and stay in sync with the main window over a `BroadcastChannel` (`src/lib/broadcast.ts`).
+- Popout windows load the bundle with `?popout=<kind>` (`screenshare`, from a stream tile) and stay in
+  sync with the main window over a `BroadcastChannel` (`src/lib/broadcast.ts`).
 
 ## Desktop shell (`src-tauri/`)
 

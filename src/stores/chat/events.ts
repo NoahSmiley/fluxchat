@@ -1,11 +1,9 @@
 import type { ActivityInfo } from "@/types/shared.js";
 import { gateway } from "@/lib/ws.js";
-import { broadcastState, onCommand, isPopout } from "@/lib/broadcast.js";
 import { dbg } from "@/lib/debug.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useCryptoStore } from "@/stores/crypto.js";
 import { useChatStore } from "./store.js";
-import type { ChatState } from "./types.js";
 import { voiceStore } from "./voice.js";
 import {
   handleMessage,
@@ -124,29 +122,6 @@ gateway.on((event) => {
     case "error": return dbg("chat", `Server error: ${event.message}`);
   }
 });
-
-// Popout chat windows mirror the active channel through broadcast.ts.
-function publishChatState(state: ChatState) {
-  broadcastState({
-    type: "chat-state",
-    messages: state.messages,
-    activeChannelId: state.activeChannelId,
-    channelName: state.channels.find((c) => c.id === state.activeChannelId)?.name ?? null,
-  });
-}
-
-if (!isPopout()) {
-  useChatStore.subscribe((state, prev) => {
-    if (state.messages !== prev.messages || state.activeChannelId !== prev.activeChannelId || state.channels !== prev.channels) {
-      publishChatState(state);
-    }
-  });
-
-  onCommand((cmd) => {
-    if (cmd.type === "send-message") useChatStore.getState().sendMessage(cmd.content);
-    if (cmd.type === "request-state") publishChatState(useChatStore.getState());
-  });
-}
 
 /** Stops background work started on connect; call before `gateway.disconnect()`. */
 export function teardownChatEvents() {

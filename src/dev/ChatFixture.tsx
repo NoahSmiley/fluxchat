@@ -7,7 +7,6 @@ import { useDMStore } from "@/stores/dm/index.js";
 import { useUIStore } from "@/stores/ui.js";
 import { ChatView } from "@/components/chat/ChatView.js";
 import { DMChatView } from "@/components/chat/DMChatView.js";
-import { PopoutChatView } from "@/components/popout/PopoutChatView.js";
 import { fixtureFileUrls } from "@/components/chat/MessageAttachments.js";
 import { primeEmbed } from "@/components/chat/embeds/useLinkEmbed.js";
 import { fixtureMediaUrls } from "@/components/chat/embeds/layout.js";
@@ -18,12 +17,12 @@ import * as fx from "./chatFixture/data.js";
 import * as fxEmbeds from "./chatFixture/embeds.js";
 import "./chatFixture/fixture.css";
 
-type View = "channel" | "dm" | "popout";
+type View = "channel" | "dm";
 
 /**
  * The real chat components on fixture data (dev builds only, at /__chat). Nothing here talks to
  * the server: the store actions that would send, react, edit, delete or upload are replaced with
- * local ones. URL options: ?view=channel|dm|popout, ?search=1, ?reply=1, ?uploads=1, ?edit=1,
+ * local ones. URL options: ?view=channel|dm, ?search=1, ?reply=1, ?uploads=1, ?edit=1,
  * ?start=1 (a short history that shows the channel start), ?embeds=1 (#links, every kind of link
  * embed), ?theme=minimal.
  */
@@ -62,24 +61,13 @@ export default function ChatFixture() {
           fullWidth
           value={view}
           onChange={setView}
-          options={[{ value: "channel", label: "Channel" }, { value: "dm", label: "DM" }, { value: "popout", label: "Pop-out" }]}
+          options={[{ value: "channel", label: "Channel" }, { value: "dm", label: "DM" }]}
         />
         <p className="fx-note">Real components, local data. Nothing is sent.</p>
       </aside>
       <main className="fx-main main-content">
         {view === "channel" && <ChatView />}
         {view === "dm" && <DMChatView />}
-        {view === "popout" && (
-          <div className="fx-popout">
-            <PopoutChatView
-              initial={{
-                messages: fx.MESSAGES.slice(-8),
-                channelName: "general",
-                directory: { self: fx.SELF, members: fx.MEMBERS, customEmojis: [] },
-              }}
-            />
-          </div>
-        )}
       </main>
     </div>
   );
