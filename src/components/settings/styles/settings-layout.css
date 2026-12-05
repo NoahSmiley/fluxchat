@@ -127,7 +127,8 @@
   border-top: 1px solid var(--border);
 }
 
-.settings-row-info {
+.settings-row-info,
+.readout-cell {
   display: flex;
   flex-direction: column;
   gap: var(--space-0-5);
@@ -216,7 +217,9 @@ label.settings-row-label {
   flex-direction: column;
   gap: var(--space-1);
 }
-.settings-note {
+.settings-note,
+.stat dt,
+.color-field-label {
   font-size: var(--font-sm);
   line-height: var(--leading-sm);
   color: var(--text-secondary);

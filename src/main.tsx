@@ -8,13 +8,11 @@ import { initThemeApplicator } from "./lib/themes.js";
 import { prefetchServers } from "./stores/chat/index.js";
 // Inter, bundled (never fetched): weight and optical-size axes, so display sizes get the tighter cut.
 import "@fontsource-variable/inter/opsz.css";
-// Global styles
 import "./styles/base.css";
 import "./styles/layout-main.css";
 import "./styles/layout-grid.css";
 import "./styles/layout-auth.css";
 import "./styles/layout-toasts.css";
-// Component styles — co-located with their components
 import "./components/sidebar/styles/sidebar-server.css";
 import "./components/sidebar/styles/sidebar-channels.css";
 import "./components/sidebar/styles/sidebar-items.css";
