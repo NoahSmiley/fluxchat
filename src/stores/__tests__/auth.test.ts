@@ -10,7 +10,7 @@ vi.mock("../../lib/api/index.js", () => ({
   getStoredToken: vi.fn(() => null),
 }));
 
-vi.mock("../../lib/tauri.js", () => ({ isTauri: false, openExternal: vi.fn() }));
+vi.mock("../../lib/tauri.js", () => ({ openExternal: vi.fn() }));
 
 import { useAuthStore } from "@/stores/auth.js";
 import * as api from "@/lib/api/index.js";

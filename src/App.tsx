@@ -2,7 +2,6 @@ import { lazy, Suspense, useEffect } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { useAuthStore } from "./stores/auth.js";
 import { prefetchEmojiFavorites } from "./lib/emojiCache.js";
-import { isTauri } from "./lib/tauri.js";
 import { LoginPage } from "./pages/LoginPage.js";
 import { MainLayout } from "./layouts/MainLayout.js";
 import { Titlebar } from "./components/Titlebar.js";
@@ -51,7 +50,7 @@ export function App() {
           {ChatFixture && <Route path="/__chat" element={<Suspense><ChatFixture /></Suspense>} />}
           <Route path="/*" element={signedIn ? <MainLayout /> : <Navigate to="/login" />} />
         </Routes>
-        {isTauri && <UpdateToast />}
+        <UpdateToast />
       </div>
     </div>
   );

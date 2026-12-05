@@ -14,11 +14,12 @@ vi.stubGlobal("AudioContext", class extends AudioContext {
   }
 });
 
-const NotificationMock = Object.assign(vi.fn(), {
-  permission: "granted" as NotificationPermission,
-  requestPermission: vi.fn(),
-});
-vi.stubGlobal("Notification", NotificationMock);
+const plugin = vi.hoisted(() => ({
+  isPermissionGranted: vi.fn(async () => true),
+  requestPermission: vi.fn(async () => "granted"),
+  sendNotification: vi.fn(),
+}));
+vi.mock("@tauri-apps/plugin-notification", () => plugin);
 
 import {
   playMessageSound,
@@ -32,7 +33,6 @@ describe("notifications", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
-    NotificationMock.permission = "granted";
     chatState.userStatuses = {};
   });
 
@@ -48,24 +48,23 @@ describe("notifications", () => {
     expect(chimes).toHaveBeenCalledTimes(1);
   });
 
-  it("shows a silent notification cut to 100 characters, unless turned off or on do not disturb", () => {
+  it("shows a notification cut to 100 characters, unless turned off or on do not disturb", async () => {
     showDesktopNotification("Bob", "A".repeat(150));
-    expect(NotificationMock).toHaveBeenCalledWith("Bob", { body: "A".repeat(100) + "...", silent: true });
+    await vi.waitFor(() => expect(plugin.sendNotification).toHaveBeenCalledWith({ title: "Bob", body: "A".repeat(100) + "..." }));
 
     localStorage.setItem("flux-notifications-enabled", "false");
     showDesktopNotification("Alice", "Hello!");
     localStorage.clear();
     chatState.userStatuses = { u1: "dnd" };
     showDesktopNotification("Alice", "Hello!");
-    expect(NotificationMock).toHaveBeenCalledTimes(1);
+    await vi.dynamicImportSettled();
+    expect(plugin.sendNotification).toHaveBeenCalledTimes(1);
   });
 
-  it("requestNotificationPermission asks when permission is undecided", () => {
-    NotificationMock.permission = "default";
-
+  it("requestNotificationPermission asks when permission is undecided", async () => {
+    plugin.isPermissionGranted.mockResolvedValueOnce(false);
     requestNotificationPermission();
-
-    expect(NotificationMock.requestPermission).toHaveBeenCalled();
+    await vi.waitFor(() => expect(plugin.requestPermission).toHaveBeenCalled());
   });
 
   describe("shouldNotifyChannel", () => {

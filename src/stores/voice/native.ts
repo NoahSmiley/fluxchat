@@ -1,8 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
-import { isTauri } from "@/lib/tauri.js";
-import { isPopout } from "@/lib/broadcast.js";
 
 /**
  * The desktop app's native voice engine (crates/flux-voice through src-tauri/src/voice.rs). In
@@ -11,11 +9,6 @@ import { isPopout } from "@/lib/broadcast.js";
  * webview only drives it and shows its state. Screen share is published natively too (`nativeStream`
  * below: hardware capture and encoding); the webview only watches.
  */
-
-/** Voice runs natively in the desktop app's main window; pop-outs only watch streams. */
-export function isNativeVoice(): boolean {
-  return isTauri && !isPopout();
-}
 
 export interface NativeParticipant {
   identity: string;

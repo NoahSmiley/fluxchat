@@ -1,7 +1,8 @@
 import { useEffect } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { useKeybindsStore, type KeybindAction, type KeybindEntry } from "@/stores/keybinds.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
-import { isTauri } from "@/lib/tauri.js";
 
 type HoldAction = "push-to-talk" | "push-to-mute";
 
@@ -34,14 +35,12 @@ function holdKeybind() {
   );
 }
 
-// On the desktop app a native hook reports the hold key even while Flux is in the
-// background, and mutes or unmutes the native voice engine itself. It runs only while in
-// voice with a hold key bound.
+// A native hook reports the hold key even while Flux is in the background, and mutes or
+// unmutes the native voice engine itself. It runs only while in voice with a hold key bound.
 let globalHookActive = false;
 
 async function startGlobalHook(keyCode: string, action: HoldAction) {
   try {
-    const { invoke } = await import("@tauri-apps/api/core");
     await invoke("start_global_key_listen", { keyCode, action });
     globalHookActive = true;
   } catch {
@@ -52,14 +51,12 @@ async function startGlobalHook(keyCode: string, action: HoldAction) {
 async function stopGlobalHook() {
   if (!globalHookActive) return;
   globalHookActive = false;
-  const { invoke } = await import("@tauri-apps/api/core");
   await invoke("stop_global_key_listen").catch(() => {});
 }
 
 const inVoice = () => !!useVoiceStore.getState().connectedChannelId;
 
 function syncGlobalHook() {
-  if (!isTauri) return;
   const kb = holdKeybind();
   if (inVoice() && kb) startGlobalHook(kb.key, kb.action);
   else stopGlobalHook();
@@ -74,29 +71,26 @@ export function listenForKeybinds(): () => void {
   let disposed = false;
   let unlistenGlobal: (() => void)[] = [];
 
-  if (isTauri) {
-    import("@tauri-apps/api/event").then(async ({ listen }) => {
-      const unlisten = await Promise.all([
-        listen("global-key-down", () => {
-          const kb = holdKeybind();
-          if (!kb || !inVoice()) return;
-          globalHold = kb.action;
-          hold(kb.action, true);
-        }),
-        listen("global-key-up", () => {
-          const action = globalHold;
-          globalHold = null;
-          if (action && inVoice()) hold(action, false);
-        }),
-      ]);
-      if (disposed) {
-        unlisten.forEach((stop) => stop());
-        return;
-      }
-      unlistenGlobal = unlisten;
-      syncGlobalHook();
-    });
-  }
+  void Promise.all([
+    listen("global-key-down", () => {
+      const kb = holdKeybind();
+      if (!kb || !inVoice()) return;
+      globalHold = kb.action;
+      hold(kb.action, true);
+    }),
+    listen("global-key-up", () => {
+      const action = globalHold;
+      globalHold = null;
+      if (action && inVoice()) hold(action, false);
+    }),
+  ]).then((unlisten) => {
+    if (disposed) {
+      unlisten.forEach((stop) => stop());
+      return;
+    }
+    unlistenGlobal = unlisten;
+    syncGlobalHook();
+  });
 
   let prevChannel = useVoiceStore.getState().connectedChannelId;
   const unsubVoice = useVoiceStore.subscribe(({ connectedChannelId }) => {

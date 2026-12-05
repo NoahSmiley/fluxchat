@@ -1,5 +1,3 @@
-import { isTauri } from "./tauri.js";
-
 /** Main window → pop-outs. */
 export interface VoiceStateMessage {
   type: "voice-state";
@@ -24,8 +22,8 @@ export type StateMessage = VoiceStateMessage | ScreenKeysMessage;
 type CommandMessage = { type: "request-state" };
 
 /**
- * Pop-outs are separate webviews. Tauri events reach across them; BroadcastChannel covers the
- * browser (dev server and web builds). Every message goes out on both and both are listened to.
+ * Pop-outs are separate webviews. Every message goes out as a Tauri event, which reaches across
+ * them, and on a BroadcastChannel; both are listened to.
  */
 const STATE = { tauriEvent: "flux-state", channel: "flux-state" };
 const COMMANDS = { tauriEvent: "flux-command", channel: "flux-commands" };
@@ -33,9 +31,7 @@ type Route = typeof STATE;
 
 type TauriEvents = typeof import("@tauri-apps/api/event");
 
-const tauriEvents: Promise<TauriEvents | null> = isTauri
-  ? import("@tauri-apps/api/event").catch(() => null)
-  : Promise.resolve(null);
+const tauriEvents: Promise<TauriEvents | null> = import("@tauri-apps/api/event").catch(() => null);
 let tauri: TauriEvents | null = null;
 void tauriEvents.then((events) => { tauri = events; });
 

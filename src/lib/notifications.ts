@@ -3,7 +3,6 @@ import { useChatStore } from "@/stores/chat/store.js";
 import { useNotifStore } from "@/stores/notifications.js";
 import { dbg } from "./debug.js";
 import { EVERYONE_MENTION_RE, HERE_MENTION_RE, mentionPattern } from "./mention.js";
-import { isTauri } from "./tauri.js";
 
 // Opt-outs from an older settings screen; still honoured for users who set them.
 const soundEnabled = () => localStorage.getItem("flux-sound-enabled") !== "false";
@@ -43,27 +42,19 @@ export function playMessageSound() {
 export function showDesktopNotification(title: string, text: string) {
   if (!desktopNotificationsEnabled() || isDoNotDisturb()) return;
   const body = text.length > 100 ? text.slice(0, 100) + "..." : text;
-  if (isTauri) {
-    import("@tauri-apps/plugin-notification")
-      .then(async ({ isPermissionGranted, sendNotification }) => {
-        if (await isPermissionGranted()) sendNotification({ title, body });
-      })
-      .catch((e) => dbg("notif", "Desktop notification failed", e));
-  } else if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-    new Notification(title, { body, silent: true });
-  }
+  import("@tauri-apps/plugin-notification")
+    .then(async ({ isPermissionGranted, sendNotification }) => {
+      if (await isPermissionGranted()) sendNotification({ title, body });
+    })
+    .catch((e) => dbg("notif", "Desktop notification failed", e));
 }
 
 export function requestNotificationPermission() {
-  if (isTauri) {
-    import("@tauri-apps/plugin-notification")
-      .then(async ({ isPermissionGranted, requestPermission }) => {
-        if (!(await isPermissionGranted())) await requestPermission();
-      })
-      .catch((e) => dbg("notif", "Notification permission request failed", e));
-  } else if (typeof Notification !== "undefined" && Notification.permission === "default") {
-    Notification.requestPermission();
-  }
+  import("@tauri-apps/plugin-notification")
+    .then(async ({ isPermissionGranted, requestPermission }) => {
+      if (!(await isPermissionGranted())) await requestPermission();
+    })
+    .catch((e) => dbg("notif", "Notification permission request failed", e));
 }
 
 /**

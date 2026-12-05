@@ -37,7 +37,6 @@ export default defineConfig({
     },
     proxy: {
       "/api": apiTarget,
-      "/gateway": { target: apiTarget, ws: true },
     },
     // Worktrees under .claude/ and the Rust build output are not part of this app; watching them
     // reloads the page whenever another checkout changes.

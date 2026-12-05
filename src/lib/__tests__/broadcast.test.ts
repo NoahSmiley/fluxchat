@@ -44,7 +44,7 @@ function setSearch(search: string) {
   });
 }
 
-/** A fresh module instance, so the Tauri check reruns against the current globals. */
+/** A fresh module instance, so each test starts with its own Tauri event module. */
 const loadBroadcast = () => import("@/lib/broadcast.js");
 
 beforeEach(() => {
@@ -60,7 +60,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("broadcast in the browser", () => {
+describe("broadcast on a BroadcastChannel", () => {
   it("broadcastState posts on the state channel and closes it", async () => {
     const { broadcastState } = await loadBroadcast();
     broadcastState(voiceState);
@@ -107,22 +107,9 @@ describe("broadcast in the browser", () => {
     listener.onmessage!({ data: { type: "request-state" } });
     expect(callback).toHaveBeenCalledWith({ type: "request-state" });
   });
-
-  it("never loads the Tauri event API", async () => {
-    const { broadcastState, onStateUpdate } = await loadBroadcast();
-    onStateUpdate(vi.fn());
-    broadcastState(voiceState);
-    await vi.dynamicImportSettled();
-    expect(tauri.emit).not.toHaveBeenCalled();
-    expect(tauri.handlers.size).toBe(0);
-  });
 });
 
-describe("broadcast inside Tauri", () => {
-  beforeEach(() => {
-    vi.stubGlobal("__TAURI_INTERNALS__", {});
-  });
-
+describe("broadcast as Tauri events", () => {
   it("emits state and commands as Tauri events as well", async () => {
     const { broadcastState, sendCommand } = await loadBroadcast();
     await vi.dynamicImportSettled();

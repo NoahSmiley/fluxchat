@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
 import type { KeybindAction } from "@/stores/keybinds.js";
 
 const voice = vi.hoisted(() => ({ setMuted: vi.fn(), toggleMute: vi.fn(), toggleDeafen: vi.fn() }));
@@ -28,6 +29,8 @@ let stop: () => void;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // The native hold-key hook can't start, so the window's listeners handle hold keys too.
+  vi.mocked(invoke).mockRejectedValue(new Error("no global hook"));
   useKeybindsStore.setState({
     recording: null,
     keybinds: (["push-to-talk", "push-to-mute", "toggle-mute", "toggle-deafen"] as const)

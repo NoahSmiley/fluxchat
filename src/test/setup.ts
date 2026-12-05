@@ -1,7 +1,13 @@
 import { vi } from "vitest";
 
+// Flux runs only in the desktop app's webview; these stand in for its bridge.
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn(),
+  invoke: vi.fn(async () => undefined),
+}));
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async () => () => {}),
+  emit: vi.fn(async () => {}),
 }));
 
 vi.mock("@tauri-apps/plugin-process", () => ({

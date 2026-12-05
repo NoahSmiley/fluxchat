@@ -231,7 +231,7 @@ async function pollActivity() {
     lastActivityName = name;
     gateway.send({ type: "update_activity", activity: detected && { name: detected.name, activityType: detected.activityType } });
   } catch {
-    // Outside Tauri, or the shell couldn't inspect running processes.
+    // The shell couldn't inspect running processes.
   }
 }
 

@@ -9,7 +9,7 @@ const MAX_ZOOM = 1.5;
 const ZOOM_STEP = 0.1;
 const ZOOM_KEY = "app-zoom";
 
-/** Runs a window action; outside Tauri (plain browser) there's no window to act on. */
+/** Runs a window action; a failure is logged, not thrown. */
 async function withWindow(action: (win: TauriWindow) => Promise<unknown>) {
   try {
     const { getCurrentWindow } = await import("@tauri-apps/api/window");

@@ -10,7 +10,7 @@ import { FluxKeyProvider } from "@/lib/e2ee/livekit-keys.js";
 import { CallEncryption, CallKeys, encryptedRoom } from "./e2ee.js";
 import { rampLobbyMusic, stopLobbyMusic, updateLobbyMusic } from "./lobby.js";
 import {
-  isNativeVoice, nativeVoice, useNativeVoiceStore,
+  nativeVoice, useNativeVoiceStore,
   type NativeEncryptionState, type NativeParticipant, type NativeSettings, type NativeVoiceEvent,
 } from "./native.js";
 import { reportDecoders } from "./decode-caps.js";
@@ -171,8 +171,6 @@ export function refreshParticipants(store: VoiceStore) {
 
 /** Voice through the native engine; the webview joins only the screen room. */
 async function join(store: VoiceStore, session: VoiceSession, channelId: string) {
-  // Voice runs in the desktop app's native engine, which a browser doesn't have.
-  if (!isNativeVoice()) throw new Error("Voice calls need the desktop app.");
   const { token, url, screenToken, screenUrl } = await api.getVoiceToken(channelId);
   if (session.disposed) return null;
 
@@ -318,7 +316,7 @@ export function applyAudioSetting(store: VoiceStore, key: keyof AudioSettings) {
     active?.remoteAudio.setMasterVolume(isDeafened ? 0 : audioSettings.speakerVolume);
     rampLobbyMusic(store);
   }
-  const patch = isNativeVoice() ? NATIVE_SETTING[key]?.(nativeSettings(audioSettings)) : undefined;
+  const patch = NATIVE_SETTING[key]?.(nativeSettings(audioSettings));
   if (!patch) return;
   nativeVoice.configure(patch).catch((e) => {
     dbg("voice", `Native voice rejected ${key}`, e);
@@ -403,9 +401,8 @@ function streamContext(store: VoiceStore): StreamContext | null {
   };
 }
 
-/** In the desktop app: listens to the native engine and keeps its settings in step with the store. */
+/** The main window listens to the native engine and keeps its settings in step with the store. */
 export function initNativeVoice(store: VoiceStore) {
-  if (!isNativeVoice()) return;
   nativeVoice.onEvent((event) => handleNativeEvent(store, event))
     .catch((e) => dbg("voice", "Native voice events unavailable", e));
   initNativeStream(store, () => streamContext(store));

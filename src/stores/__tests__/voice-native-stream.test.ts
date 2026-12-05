@@ -16,7 +16,6 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("livekit-client", async () => (await import("./voice-fakes.js")).fakeLiveKitModule());
-vi.mock("@/lib/tauri.js", () => ({ isTauri: true }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async (_name: string, handler: (event: { payload: unknown }) => void) => {
