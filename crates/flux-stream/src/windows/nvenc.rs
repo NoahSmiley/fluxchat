@@ -11,7 +11,7 @@
 
 mod sys;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::ffi::{c_void, CStr};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -147,27 +147,16 @@ fn codec_guid(codec: Codec) -> GUID {
     }
 }
 
-/// (adapter LUID low, high, codec) -> whether NVENC encodes it.
-type Availability = HashMap<(u32, i32, Codec), bool>;
-
 /// Whether NVENC can encode `codec` on the shared device (cached per GPU and codec).
 pub(crate) fn available(gpu: &Gpu, codec: Codec) -> bool {
-    static CACHE: Mutex<Option<Availability>> = Mutex::new(None);
+    static CACHE: Mutex<Vec<(u32, i32, Codec, bool)>> = Mutex::new(Vec::new());
+    let cache = || CACHE.lock().unwrap_or_else(PoisonError::into_inner);
     let key = (gpu.luid.LowPart, gpu.luid.HighPart, codec);
-    if let Some(&known) = CACHE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get_or_insert_with(HashMap::new)
-        .get(&key)
-    {
+    if let Some(&(.., known)) = cache().iter().find(|e| (e.0, e.1, e.2) == key) {
         return known;
     }
     let ok = RawSession::open(gpu).is_ok_and(|s| s.supports(codec));
-    CACHE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get_or_insert_with(HashMap::new)
-        .insert(key, ok);
+    cache().push((key.0, key.1, key.2, ok));
     ok
 }
 
