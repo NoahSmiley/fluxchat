@@ -48,6 +48,8 @@ const MOVE_ID = "glide-move";
 const FADE_ID = "glide-fade";
 
 interface Box { top: number; left: number; width: number; height: number }
+/** A layout rect as a Box, `up` px lower than where it shows. */
+const box = (r: DOMRect, up = 0): Box => ({ top: r.top - up, left: r.left, width: r.width, height: r.height });
 
 const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 /** The Minimal theme takes leaving rows away at once, as it always has. */
@@ -99,11 +101,7 @@ export function glide(root: HTMLElement): () => void {
     const els = tracked();
     const lift = new Map(els.map((el) => [el, liftOf(el)]));
     boxes = new WeakMap();
-    for (const el of els) {
-      const r = el.getBoundingClientRect();
-      const up = [el, ...ancestors(el)].reduce((s, a) => s + (lift.get(a) ?? 0), 0);
-      boxes.set(el, { top: r.top - up, left: r.left, width: r.width, height: r.height });
-    }
+    for (const el of els) boxes.set(el, box(el.getBoundingClientRect(), [el, ...ancestors(el)].reduce((s, a) => s + (lift.get(a) ?? 0), 0)));
     remember(els);
   }
 
@@ -215,10 +213,7 @@ export function glide(root: HTMLElement): () => void {
 
     const leaving = els.filter((el) => stateOf(el) === "exiting");
     const back = [...ghosts].filter((el) => el.isConnected && stateOf(el) !== "exiting");
-    const backWas = new Map(back.map((el) => {
-      const r = el.getBoundingClientRect();
-      return [el, { top: r.top, left: r.left, width: r.width, height: r.height }] as const;
-    }));
+    const backWas = new Map(back.map((el) => [el, box(el.getBoundingClientRect())] as const));
     const fresh = els.filter((el) => !boxes.has(el) && stateOf(el) !== "exiting");
 
     // Tracked elements that were simply removed, outermost only, with where they were.
@@ -251,8 +246,8 @@ export function glide(root: HTMLElement): () => void {
     const still = reducedMotion();
 
     // From here everything is measured at rest.
-    for (const el of els) if (!ghosts.has(el)) cancel(el, MOVE_ID);
     for (const el of els) {
+      if (!ghosts.has(el)) cancel(el, MOVE_ID);
       const f = frameOf(el);
       if (f) stopStretch(f);
     }
@@ -418,10 +413,7 @@ export function glide(root: HTMLElement): () => void {
     }
 
     boxes = new WeakMap();
-    for (const el of live) {
-      const r = after.get(el)!;
-      boxes.set(el, { top: r.top, left: r.left, width: r.width, height: r.height });
-    }
+    for (const el of live) boxes.set(el, box(after.get(el)!));
     remember(live);
   }
 
