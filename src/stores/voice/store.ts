@@ -14,7 +14,6 @@ function loadLobbyVolume(): number {
 }
 
 export const useVoiceStore = create<VoiceState>()((set, get, store) => ({
-  room: null,
   screenRoom: null,
   connectedChannelId: null,
   localIdentity: null,

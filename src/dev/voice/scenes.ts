@@ -86,7 +86,6 @@ export function applyScene(scene: Scene) {
   }
 
   useVoiceStore.setState({
-    room: connected ? room : null,
     screenRoom: connected ? room : null,
     connectedChannelId: connected ? CHANNEL.id : null,
     localIdentity: connected ? LOCAL_ID : null,

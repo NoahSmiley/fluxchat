@@ -137,7 +137,6 @@ function useFixtureStores(params: URLSearchParams) {
       dismissRoomInvite: (t) => useChatStore.setState((s) => ({ roomInvites: s.roomInvites.filter((i) => i.timestamp !== t) })),
     });
     useVoiceStore.setState({
-      room: null,
       connectedChannelId: inVoice ? "r-1" : null,
       channelParticipants: inVoice ? PARTICIPANTS : { "r-late": PARTICIPANTS["r-late"], "r-study": PARTICIPANTS["r-study"] },
       participants: [

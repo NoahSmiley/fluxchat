@@ -66,8 +66,6 @@ export interface ScreenShareInfo {
 export type FloatingCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 
 export interface VoiceState {
-  /** Always null: voice runs in the native engine, not in a webview room. */
-  room: Room | null;
   /** The screen room: screen share video and its audio (null only with an older server). */
   screenRoom: Room | null;
   connectedChannelId: string | null;

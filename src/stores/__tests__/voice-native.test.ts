@@ -139,7 +139,6 @@ describe("native voice in the desktop app", () => {
     const [screenRoom] = FakeRoom.created;
     expect(screenRoom.connect).toHaveBeenCalledWith("wss://lk", "screen-t");
     expect(useVoiceStore.getState()).toMatchObject({
-      room: null,
       screenRoom,
       connectedChannelId: "ch1",
       localIdentity: "me",
