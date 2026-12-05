@@ -14,10 +14,8 @@ use flux_audio::analysis::{
     erle_db, estimate_delay, estimate_latency, max_step, percentile, power_db,
 };
 use flux_audio::engine::{EngineConfig, VoiceEngine, AEC_FRONT_LATENCY};
-use flux_audio::frame::{Frame, FrameAssembler, HopAdapter, SampleFifo, FRAME_SIZE, SAMPLE_RATE};
-use flux_audio::ns::{
-    CrossfadeConfig, ModelAdapter, NativeModel, NoiseSuppressor, NsModel, NsOptions, SuppressorSlot,
-};
+use flux_audio::frame::{Frame, FrameAssembler, FRAME_SIZE, SAMPLE_RATE};
+use flux_audio::ns::{CrossfadeConfig, NoiseSuppressor, NsModel, NsOptions, SuppressorSlot};
 use flux_audio::synth::{self, Rng};
 
 /// Heavy tests run one at a time so the timing test is not disturbed.
@@ -90,107 +88,6 @@ fn frame_assembler_reassembles_arbitrary_chunks() {
     assert_eq!(out.len(), input.len() / FRAME_SIZE * FRAME_SIZE);
     assert_eq!(&out[..], &input[..out.len()]);
     assert_eq!(asm.pending(), input.len() % FRAME_SIZE);
-}
-
-#[test]
-fn sample_fifo_wraps_correctly() {
-    let mut fifo = SampleFifo::with_capacity(7);
-    let mut next = 0.0f32;
-    let mut expect = 0.0f32;
-    for round in 0..50 {
-        let n = 1 + round % 5;
-        let data: Vec<f32> = (0..n).map(|i| next + i as f32).collect();
-        next += n as f32;
-        fifo.push(&data);
-        let mut out = vec![0.0; n];
-        fifo.pop(&mut out);
-        for v in out {
-            assert_eq!(v, expect);
-            expect += 1.0;
-        }
-    }
-}
-
-#[test]
-fn hop_adapter_is_exact_identity_with_reported_delay() {
-    for hop in [320usize, 512, 160, 441, 480, 960] {
-        let mut ad = HopAdapter::new(FRAME_SIZE, hop);
-        let input: Vec<f32> = (0..FRAME_SIZE * 40)
-            .map(|i| (i as f32 * 0.37).sin())
-            .collect();
-        let mut out = Vec::new();
-        for chunk in input.chunks(FRAME_SIZE) {
-            let mut f = chunk.to_vec();
-            ad.process(&mut f, |i, o| {
-                assert_eq!(i.len(), hop);
-                o.copy_from_slice(i)
-            });
-            out.extend(f);
-        }
-        let d = ad.delay();
-        for n in d..out.len() {
-            assert_eq!(out[n], input[n - d], "hop {hop} sample {n}");
-        }
-        assert!(out[..d].iter().all(|&v| v == 0.0));
-    }
-}
-
-/// An identity "model" at 16 kHz with a known native latency, to exercise
-/// the resampling + re-blocking adapter.
-struct Identity16k {
-    hop: usize,
-    delay: usize,
-    line: Vec<f32>,
-}
-
-impl NativeModel for Identity16k {
-    fn model(&self) -> NsModel {
-        NsModel::Off
-    }
-    fn sample_rate(&self) -> u32 {
-        16_000
-    }
-    fn hop_size(&self) -> usize {
-        self.hop
-    }
-    fn latency(&self) -> usize {
-        self.delay
-    }
-    fn process_hop(&mut self, input: &[f32], output: &mut [f32]) {
-        self.line.extend_from_slice(input);
-        output.copy_from_slice(&self.line[..input.len()]);
-        self.line.drain(..input.len());
-    }
-    fn reset(&mut self) {}
-}
-
-#[test]
-fn adapter_runs_16k_models_with_exact_latency() {
-    for (hop, delay) in [(160usize, 0usize), (256, 7), (128, 33)] {
-        let model = Identity16k {
-            hop,
-            delay,
-            line: vec![0.0; delay],
-        };
-        let mut ad = ModelAdapter::new(model);
-        let reported = ad.latency_samples();
-        // Band-limited probe (energy well below 8 kHz).
-        let n = SAMPLE_RATE as usize * 2;
-        let input: Vec<f32> = (0..n)
-            .map(|i| {
-                let t = i as f32 / SAMPLE_RATE as f32;
-                0.3 * (2.0 * std::f32::consts::PI * 440.0 * t).sin()
-                    + 0.2 * (2.0 * std::f32::consts::PI * 1730.0 * t).sin()
-            })
-            .collect();
-        let out = run_suppressor(&mut ad, &input);
-        let est = estimate_delay(&input, &out, 4000);
-        assert_eq!(est.lag, reported, "hop {hop} delay {delay}");
-        let err = (reported + 2000..n)
-            .map(|i| (out[i] - input[i - reported]).abs())
-            .fold(0f32, f32::max);
-        assert!(err < 5e-3, "hop {hop}: reconstruction error {err}");
-    }
 }
 
 // --------------------------------------------------------------- switching

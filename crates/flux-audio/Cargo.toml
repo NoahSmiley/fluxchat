@@ -13,7 +13,7 @@ name = "flux-audio-bench"
 path = "src/bin/flux-audio-bench.rs"
 
 [features]
-default = ["webrtc-apm", "rnnoise", "deepfilter", "dpdfnet", "fastenhancer", "dnsmos", "silero"]
+default = ["webrtc-apm", "rnnoise", "deepfilter", "dpdfnet", "dnsmos", "silero"]
 # WebRTC Audio Processing Module (AEC3, AGC2, HPF, classic NS) from the
 # prebuilt libwebrtc that LiveKit's Rust SDK links. The webrtc-sys build
 # script downloads it once (~277 MB zip) from LiveKit's GitHub releases;
@@ -25,8 +25,6 @@ rnnoise = ["dep:nnnoiseless"]
 deepfilter = ["dep:deep_filter", "dep:ndarray", "dep:tract-pulse", "tract"]
 # DPDFNet 48 kHz ONNX models run with tract; weights are loaded from a file.
 dpdfnet = ["tract"]
-# FastEnhancer-M 48 kHz via the vendored int8 C runtime (faster-enhancer.c).
-fastenhancer = []
 # DNSMOS P.835 / P.808 scoring for the bench tool.
 dnsmos = ["tract"]
 # Silero VAD v5 (MIT, embedded from assets/) for speech detection.

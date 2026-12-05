@@ -110,10 +110,9 @@ pub fn default_model() -> NsModel {
     }
 }
 
-/// Best compiled-in model that needs no external weight file (and does not
-/// damage clean speech, which rules out FastEnhancer): the light choice for
-/// machines too slow for DPDFNet-2, and the fallback when its weights are
-/// missing.
+/// Best compiled-in model that needs no external weight file: the light
+/// choice for machines too slow for DPDFNet-2, and the fallback when its
+/// weights are missing.
 pub fn fallback_model() -> NsModel {
     [NsModel::DeepFilterNet3, NsModel::RnNoise, NsModel::WebRtc]
         .into_iter()

@@ -1,11 +1,6 @@
-//! Noise suppression: the [`NoiseSuppressor`] trait, the registry of models
-//! selectable at runtime ([`NsModel`]), and the machinery that hides each
-//! model's native sample rate and hop size from the engine.
-//!
-//! Every model runs on 10 ms frames of 48 kHz mono `f32`. Models with other
-//! hops or rates implement [`NativeModel`] and are wrapped in a
-//! [`ModelAdapter`], which re-blocks and resamples internally and accounts
-//! for the extra delay in [`NoiseSuppressor::latency_samples`].
+//! Noise suppression: the [`NoiseSuppressor`] trait and the registry of
+//! models selectable at runtime ([`NsModel`]). Every model runs on 10 ms
+//! frames of 48 kHz mono `f32`.
 //!
 //! Building a model can take hundreds of milliseconds (graph optimization),
 //! so [`NsModel::build`] is meant to run off the audio thread; the result is
@@ -20,21 +15,17 @@ use std::str::FromStr;
 
 use crate::frame::Frame;
 
-mod adapter;
 mod switcher;
 
 #[cfg(feature = "deepfilter")]
 mod deepfilter;
 #[cfg(feature = "dpdfnet")]
 mod dpdfnet;
-#[cfg(flux_fe)]
-mod fastenhancer;
 #[cfg(feature = "rnnoise")]
 mod rnnoise;
 #[cfg(feature = "webrtc-apm")]
 mod webrtc;
 
-pub use adapter::{ModelAdapter, NativeModel};
 pub use switcher::{CrossfadeConfig, SuppressorSlot};
 
 /// A streaming noise suppressor on 48 kHz mono 10 ms frames.
@@ -73,8 +64,6 @@ pub enum NsModel {
     DpdfNet2,
     /// DPDFNet-8 48 kHz "hr" (8 dual-path RNN blocks), ONNX via tract.
     DpdfNet8,
-    /// FastEnhancer-M 48 kHz, int8, via the vendored faster-enhancer.c runtime.
-    FastEnhancer,
 }
 
 /// Where a model's weights come from.
@@ -151,8 +140,6 @@ pub enum NsError {
 pub const RNNOISE_LATENCY: usize = 480;
 /// DeepFilterNet3: (fft 960 - hop 480) + lookahead 2 x 480.
 pub const DEEPFILTER_LATENCY: usize = 1440;
-/// FastEnhancer: 704-sample STFT alignment + 160 samples of 480->320 re-blocking.
-pub const FASTENHANCER_LATENCY: usize = 704 + 160;
 /// DPDFNet: causal 960/480 STFT (480) + 4 frames of model delay (1920).
 pub const DPDFNET_LATENCY: usize = 2400;
 /// WebRTC classic NS inside the APM (band-split filter bank + NS overlap).
@@ -170,14 +157,13 @@ const fn webrtc_latency() -> usize {
 }
 
 impl NsModel {
-    pub const ALL: [NsModel; 7] = [
+    pub const ALL: [NsModel; 6] = [
         NsModel::Off,
         NsModel::WebRtc,
         NsModel::RnNoise,
         NsModel::DeepFilterNet3,
         NsModel::DpdfNet2,
         NsModel::DpdfNet8,
-        NsModel::FastEnhancer,
     ];
 
     pub fn id(self) -> &'static str {
@@ -269,20 +255,6 @@ impl NsModel {
                 // ~11.6 ms per 10 ms frame with tract on an M4 Pro.
                 realtime: false,
             },
-            NsModel::FastEnhancer => ModelInfo {
-                id: "fastenhancer",
-                name: "FastEnhancer-M 48 kHz (int8)",
-                code_license: "MIT (faster-enhancer.c, vendored)",
-                weights_license: "MIT (FastEnhancer, quantized by faster-enhancer.c)",
-                weights: Weights::Embedded {
-                    bytes: 565_108,
-                    origin: "vendor/faster-enhancer/weights/fe.q8 embedded by this crate",
-                },
-                native_sample_rate: 48_000,
-                native_hop: 320,
-                latency_samples: FASTENHANCER_LATENCY,
-                realtime: true,
-            },
         }
     }
 
@@ -299,7 +271,6 @@ impl NsModel {
             NsModel::RnNoise => cfg!(feature = "rnnoise"),
             NsModel::DeepFilterNet3 => cfg!(feature = "deepfilter"),
             NsModel::DpdfNet2 | NsModel::DpdfNet8 => cfg!(feature = "dpdfnet"),
-            NsModel::FastEnhancer => cfg!(flux_fe),
         }
     }
 
@@ -331,7 +302,6 @@ impl NsModel {
             NsModel::RnNoise => build_rnnoise(),
             NsModel::DeepFilterNet3 => build_deepfilter(opts),
             NsModel::DpdfNet2 | NsModel::DpdfNet8 => build_dpdfnet(self, opts),
-            NsModel::FastEnhancer => build_fastenhancer(),
         }
     }
 }
@@ -352,23 +322,9 @@ impl FromStr for NsModel {
             .or(match s.as_str() {
                 "none" => Some(NsModel::Off),
                 "dfn3" | "deepfilter" | "deepfilternet" => Some(NsModel::DeepFilterNet3),
-                "fe" => Some(NsModel::FastEnhancer),
                 _ => None,
             })
             .ok_or_else(|| format!("unknown model '{s}'"))
-    }
-}
-
-/// The int8 kernel tier FastEnhancer selected on this CPU (after a model
-/// has been built), if FastEnhancer is compiled in.
-pub fn fastenhancer_tier() -> Option<String> {
-    #[cfg(flux_fe)]
-    {
-        Some(fastenhancer::tier_name())
-    }
-    #[cfg(not(flux_fe))]
-    {
-        None
     }
 }
 
@@ -435,21 +391,6 @@ fn build_dpdfnet(model: NsModel, opts: &NsOptions) -> Result<Box<dyn NoiseSuppre
     {
         let _ = (model, opts);
         Err(NsError::NotCompiled("DPDFNet (feature dpdfnet)"))
-    }
-}
-
-fn build_fastenhancer() -> Result<Box<dyn NoiseSuppressor>, NsError> {
-    #[cfg(flux_fe)]
-    {
-        Ok(Box::new(ModelAdapter::new(
-            fastenhancer::FastEnhancer::new()?,
-        )))
-    }
-    #[cfg(not(flux_fe))]
-    {
-        Err(NsError::NotCompiled(
-            "FastEnhancer (feature fastenhancer, arm64/x86_64, non-MSVC)",
-        ))
     }
 }
 

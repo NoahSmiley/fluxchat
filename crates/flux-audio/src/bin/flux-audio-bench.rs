@@ -56,7 +56,7 @@ run:
   90th percentile of its 10 ms frame levels (dBFS). The floor is the noise
   left between words.
 
-Models: off webrtc rnnoise deepfilternet3 dpdfnet2 dpdfnet8 fastenhancer
+Models: off webrtc rnnoise deepfilternet3 dpdfnet2 dpdfnet8
 DPDFNet weights are looked up in <models-dir>/dpdfnet (or $FLUX_AUDIO_MODELS_DIR).
 ";
 
@@ -871,9 +871,6 @@ fn cmd_latency(args: &Args) -> Result<(), String> {
     println!(
         "(samples at 48 kHz; measured = cross-correlation peak when r >= 0.75, else the xcorr-aligned phase slope over 300-6000 Hz)"
     );
-    if let Some(tier) = flux_audio::ns::fastenhancer_tier() {
-        println!("fastenhancer int8 tier: {tier}");
-    }
     Ok(())
 }
 

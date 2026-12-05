@@ -4,8 +4,8 @@ use flux_audio::ns::{NsOptions, Weights};
 use flux_audio::NsModel;
 use serde::Serialize;
 
-/// Models offered in settings, in menu order. FastEnhancer is left out (it
-/// damages clean speech) and DPDFNet-8 too (slower than real time).
+/// Models offered in settings, in menu order. DPDFNet-8 is left out (slower
+/// than real time).
 pub const OFFERED: [NsModel; 5] = [
     NsModel::DpdfNet2,
     NsModel::DeepFilterNet3,
@@ -50,7 +50,6 @@ fn reference(model: NsModel) -> (f32, &'static str) {
         NsModel::WebRtc => (0.008, "Classic statistical suppressor"),
         NsModel::Off => (0.0, "No noise suppression"),
         NsModel::DpdfNet8 => (12.717, "Offline evaluation only"),
-        NsModel::FastEnhancer => (0.632, "Offline evaluation only"),
     }
 }
 
@@ -62,7 +61,6 @@ pub fn display_name(model: NsModel) -> &'static str {
         NsModel::DeepFilterNet3 => "DeepFilterNet3",
         NsModel::RnNoise => "RNNoise",
         NsModel::WebRtc => "WebRTC",
-        NsModel::FastEnhancer => "FastEnhancer",
         NsModel::Off => "Off",
     }
 }
@@ -109,7 +107,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn offers_dpdfnet2_first_and_hides_fastenhancer() {
+    fn offers_dpdfnet2_first() {
         let list = catalog(&NsOptions::default());
         let ids: Vec<&str> = list.iter().map(|m| m.id).collect();
         assert_eq!(
