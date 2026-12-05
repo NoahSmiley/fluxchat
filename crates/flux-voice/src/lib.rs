@@ -42,7 +42,6 @@ pub mod client;
 pub mod cpal_backend;
 pub mod e2ee;
 pub mod events;
-mod limiter;
 pub mod models;
 mod playout;
 mod rt;

@@ -57,6 +57,7 @@ use std::sync::Arc;
 use std::thread::Thread;
 use std::time::{Duration, Instant};
 
+use flux_audio::dsp::limiter::Limiter;
 use flux_audio::RenderSink;
 use parking_lot::Mutex;
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -64,7 +65,6 @@ use rubato::{
     Resampler, SincFixedOut, SincInterpolationParameters, SincInterpolationType, WindowFunction,
 };
 
-use crate::limiter::OutputLimiter;
 use crate::rt::{self, RtParams};
 use crate::stretch::{self, Plan, Stretcher};
 use crate::RATE;
@@ -770,7 +770,7 @@ struct Playout {
     /// Device-rate output of one step.
     chunk: Vec<f32>,
     master: f32,
-    limiter: OutputLimiter,
+    limiter: Limiter,
     level_db: f32,
     drift: Drift,
 }
@@ -836,7 +836,7 @@ impl Playout {
             src: vec![0.0; max_in],
             chunk: vec![0.0; max_out],
             master: 1.0,
-            limiter: OutputLimiter::new(LIMIT_CEILING, LIMIT_RELEASE_S, RATE, max_in),
+            limiter: Limiter::new(LIMIT_CEILING, 1.0, LIMIT_RELEASE_S, max_in),
             level_db: -150.0,
             drift: Drift::new(),
         }
@@ -850,7 +850,7 @@ impl Playout {
             self.far = vec![0.0; max_in];
             self.src = vec![0.0; max_in];
             self.chunk = vec![0.0; self.resampler.output_frames_max()];
-            self.limiter = OutputLimiter::new(LIMIT_CEILING, LIMIT_RELEASE_S, RATE, max_in);
+            self.limiter = Limiter::new(LIMIT_CEILING, 1.0, LIMIT_RELEASE_S, max_in);
             self.device_rate = device_rate;
         } else {
             self.resampler.reset();

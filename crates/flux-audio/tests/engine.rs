@@ -261,7 +261,7 @@ fn a_call_starts_with_its_model_heard() {
         let config = EngineConfig {
             echo_cancellation: false,
             auto_gain: false,
-            limiter: None,
+            limiter: false,
             noise_model: m,
             ..Default::default()
         };
@@ -480,7 +480,7 @@ fn engine_latency_includes_aec_front_end() {
     let mut engine = VoiceEngine::new(EngineConfig {
         echo_cancellation: true,
         auto_gain: false,
-        limiter: None,
+        limiter: false,
         noise_model: NsModel::Off,
         ..Default::default()
     })
@@ -522,7 +522,7 @@ fn echo_scenario(aec: bool) -> (f32, Vec<f32>, Vec<f32>) {
     let mut engine = VoiceEngine::new(EngineConfig {
         echo_cancellation: aec,
         auto_gain: false,
-        limiter: None,
+        limiter: false,
         noise_model: NsModel::Off,
         stream_delay_ms: 60,
         ..Default::default()
@@ -573,7 +573,7 @@ fn aec_through_render_sink_from_another_thread() {
     let mut engine = VoiceEngine::new(EngineConfig {
         echo_cancellation: true,
         auto_gain: false,
-        limiter: None,
+        limiter: false,
         noise_model: NsModel::Off,
         ..Default::default()
     })

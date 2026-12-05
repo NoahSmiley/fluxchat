@@ -34,7 +34,7 @@ use crate::analysis::power_db;
 use crate::apm::{Apm, ApmConfig};
 use crate::dsp::biquad::HighPass;
 use crate::dsp::denormal::FlushDenormals;
-use crate::dsp::limiter::{Limiter, LimiterConfig};
+use crate::dsp::limiter::Limiter;
 use crate::frame::{sanitize, Frame, FRAME_SIZE, SAMPLE_RATE};
 use crate::ns::{CrossfadeConfig, NoiseSuppressor, NsError, NsModel, NsOptions, SuppressorSlot};
 use crate::vad::{SpeechDetector, VadConfig};
@@ -55,8 +55,8 @@ pub struct EngineConfig {
     pub echo_cancellation: bool,
     /// WebRTC AGC2 adaptive digital gain (includes its own limiter).
     pub auto_gain: bool,
-    /// Final safety limiter.
-    pub limiter: Option<LimiterConfig>,
+    /// Final safety limiter: -1 dBFS, 60 ms release.
+    pub limiter: bool,
     pub noise_model: NsModel,
     /// Built instead when `noise_model` cannot be (its weights file is
     /// missing).
@@ -75,7 +75,7 @@ impl Default for EngineConfig {
         Self {
             echo_cancellation: true,
             auto_gain: true,
-            limiter: Some(LimiterConfig::default()),
+            limiter: true,
             noise_model: default_model(),
             fallback_model: Some(fallback_model()),
             ns_options: NsOptions::default(),
@@ -393,7 +393,10 @@ impl VoiceEngine {
             front,
             agc: build_agc(config.auto_gain),
             ns,
-            limiter: config.limiter.map(Limiter::new),
+            limiter: config.limiter.then(|| {
+                let ceiling = 10f32.powf(-1.0 / 20.0);
+                Limiter::new(ceiling, ceiling, 60.0 * 1e-3, FRAME_SIZE)
+            }),
             detector: SpeechDetector::new(config.vad),
             stream_delay_ms: config.stream_delay_ms,
             render_rx,
@@ -551,7 +554,7 @@ impl VoiceEngine {
             agc.process_capture(frame);
         }
         if let Some(l) = &mut self.limiter {
-            l.process(frame);
+            l.process(frame, &mut []);
         }
         // Speech is judged on what would be sent.
         let speech_probability = self.detector.process(frame);
