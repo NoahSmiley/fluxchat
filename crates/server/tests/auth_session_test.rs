@@ -17,12 +17,12 @@ async fn test_signup_signs_in_and_reuses_the_account() {
         .json();
     assert_eq!(first["user"]["email"], "alice@test.com");
     let token = first["token"].as_str().unwrap();
-    let me: serde_json::Value = server
-        .get("/api/users/me")
+    let session: serde_json::Value = server
+        .get("/api/auth/get-session")
         .authorization_bearer(token)
         .await
         .json();
-    assert_eq!(me["username"], "alice");
+    assert_eq!(session["user"]["username"], "alice");
 
     let again: serde_json::Value = server
         .post("/api/auth/test-signup")

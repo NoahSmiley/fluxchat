@@ -67,35 +67,6 @@ async fn list_servers_returns_user_servers() {
 }
 
 #[tokio::test]
-async fn get_server_as_member() {
-    let (server, _pool, _user_id, token, server_id) = setup_with_server().await;
-
-    let res = server
-        .get(&format!("/api/servers/{}", server_id))
-        .authorization_bearer(&token)
-        .await;
-
-    res.assert_status_ok();
-    let body: serde_json::Value = res.json();
-    assert_eq!(body["id"], server_id);
-    assert_eq!(body["role"], "owner");
-}
-
-#[tokio::test]
-async fn get_server_as_non_member_returns_403() {
-    let (server, pool, _user_id, _token, server_id) = setup_with_server().await;
-
-    let (_, outsider_token) = common::create_test_user(&pool, "outsider").await;
-
-    let res = server
-        .get(&format!("/api/servers/{}", server_id))
-        .authorization_bearer(&outsider_token)
-        .await;
-
-    res.assert_status(StatusCode::FORBIDDEN);
-}
-
-#[tokio::test]
 async fn create_channel_as_owner() {
     let (server, _pool, _user_id, token, server_id) = setup_with_server().await;
 

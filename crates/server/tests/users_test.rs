@@ -6,31 +6,13 @@ use axum::http::StatusCode;
 use serde_json::json;
 
 #[tokio::test]
-async fn get_me_returns_profile() {
-    let (server, pool) = setup().await;
-
-    let (user_id, token) = common::create_test_user(&pool, "alice").await;
-
-    let res = server
-        .get("/api/users/me")
-        .authorization_bearer(&token)
-        .await;
-
-    res.assert_status_ok();
-    let body: serde_json::Value = res.json();
-    assert_eq!(body["id"], user_id);
-    assert_eq!(body["username"], "alice");
-    assert_eq!(body["email"], "alice@test.com");
-    assert_eq!(body["ringStyle"], "default");
-    assert_eq!(body["ringSpin"], false);
-    assert_eq!(body["status"], "online");
-}
-
-#[tokio::test]
-async fn get_me_without_auth_returns_401() {
+async fn update_without_auth_returns_401() {
     let (server, _pool) = setup().await;
 
-    let res = server.get("/api/users/me").await;
+    let res = server
+        .patch("/api/users/me")
+        .json(&json!({ "username": "nobody" }))
+        .await;
 
     res.assert_status(StatusCode::UNAUTHORIZED);
 }
@@ -141,11 +123,12 @@ async fn update_ring_style_invalid() {
     assert_eq!(body["error"], "Invalid ring style");
 }
 
+/// An update answers with the whole profile.
 #[tokio::test]
 async fn update_image_to_null() {
     let (server, pool) = setup().await;
 
-    let (_, token) = common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let res = server
         .patch("/api/users/me")
@@ -156,6 +139,12 @@ async fn update_image_to_null() {
     res.assert_status_ok();
     let body: serde_json::Value = res.json();
     assert!(body["image"].is_null());
+    assert_eq!(body["id"], user_id);
+    assert_eq!(body["username"], "alice");
+    assert_eq!(body["email"], "alice@test.com");
+    assert_eq!(body["ringStyle"], "default");
+    assert_eq!(body["ringSpin"], false);
+    assert_eq!(body["status"], "online");
 }
 
 #[tokio::test]
@@ -187,12 +176,12 @@ async fn rejected_update_changes_nothing() {
         .await;
     res.assert_status(StatusCode::BAD_REQUEST);
 
-    let me: serde_json::Value = server
-        .get("/api/users/me")
+    let session: serde_json::Value = server
+        .get("/api/auth/get-session")
         .authorization_bearer(&token)
         .await
         .json();
-    assert_eq!(me["username"], "alice");
+    assert_eq!(session["user"]["username"], "alice");
 }
 
 #[tokio::test]

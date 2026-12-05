@@ -125,12 +125,12 @@ async fn first_sign_in_provisions_the_user_and_a_server() {
     assert_eq!(channels, ["general", "Lobby"]);
 
     // The session works for the API.
-    let me: Value = server
-        .get("/api/users/me")
+    let session: Value = server
+        .get("/api/auth/get-session")
         .authorization_bearer(token)
         .await
         .json();
-    assert_eq!(me["id"], user_id);
+    assert_eq!(session["user"]["id"], user_id);
 
     // Signing in again reuses the account.
     let again: Value = server

@@ -223,17 +223,6 @@ async fn fetch_profile(db: &SqlitePool, user_id: &str) -> sqlx::Result<Option<Pr
     .await
 }
 
-/// GET /api/users/me
-pub async fn get_me(
-    State(state): State<Arc<AppState>>,
-    user: AuthUser,
-) -> AppResult<Json<Profile>> {
-    fetch_profile(&state.db, &user.id)
-        .await?
-        .map(Json)
-        .ok_or_else(|| AppError::not_found("User not found"))
-}
-
 /// PATCH /api/users/me
 pub async fn update_me(
     State(state): State<Arc<AppState>>,

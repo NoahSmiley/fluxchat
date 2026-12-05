@@ -45,26 +45,6 @@ pub async fn list_servers(
     Ok(Json(servers))
 }
 
-/// GET /api/servers/{serverId}
-pub async fn get_server(
-    State(state): State<Arc<AppState>>,
-    user: AuthUser,
-    Path(server_id): Path<String>,
-) -> AppResult<Json<ServerWithRole>> {
-    sqlx::query_as(
-        "SELECT s.id, s.name, s.owner_id, s.invite_code, s.created_at, m.role
-         FROM memberships m
-         JOIN servers s ON s.id = m.server_id
-         WHERE m.user_id = ? AND s.id = ?",
-    )
-    .bind(&user.id)
-    .bind(&server_id)
-    .fetch_optional(&state.db)
-    .await?
-    .map(Json)
-    .ok_or_else(|| AppError::forbidden("Not a member of this server"))
-}
-
 /// PATCH /api/servers/{serverId}
 pub async fn update_server(
     State(state): State<Arc<AppState>>,
