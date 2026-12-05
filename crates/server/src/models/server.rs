@@ -21,8 +21,10 @@ pub struct ServerWithRole {
     pub role: String,
 }
 
-/// A text, voice, game or category channel. Rooms are voice channels that any
+/// A text, voice or category channel. Rooms are voice channels that any
 /// member can create; they are deleted once they have been empty for a while.
+/// A database may still hold `game` channels, which could be made in early
+/// 2026; they are served like any other.
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct Channel {

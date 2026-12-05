@@ -144,6 +144,36 @@ async fn create_channel_as_member_returns_403() {
     res.assert_status(StatusCode::FORBIDDEN);
 }
 
+/// Game channels can no longer be made, but a database may still hold some
+/// from early 2026, and they are listed like any other channel.
+#[tokio::test]
+async fn game_channels_cannot_be_created_but_old_ones_are_listed() {
+    let (server, pool, _user_id, token, server_id) = setup_with_server().await;
+
+    let res = server
+        .post(&format!("/api/servers/{server_id}/channels"))
+        .authorization_bearer(&token)
+        .json(&json!({ "name": "minecraft", "type": "game" }))
+        .await;
+    res.assert_status(StatusCode::BAD_REQUEST);
+
+    sqlx::query(
+        "INSERT INTO channels (id, server_id, name, type, created_at) VALUES ('g1', ?, 'minecraft', 'game', '')",
+    )
+    .bind(&server_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let channels: Vec<serde_json::Value> = server
+        .get(&format!("/api/servers/{server_id}/channels"))
+        .authorization_bearer(&token)
+        .await
+        .json();
+    assert!(channels
+        .iter()
+        .any(|c| c["id"] == "g1" && c["type"] == "game"));
+}
+
 #[tokio::test]
 async fn update_channel() {
     let (server, pool, _user_id, token, server_id) = setup_with_server().await;

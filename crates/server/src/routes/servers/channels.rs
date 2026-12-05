@@ -14,7 +14,7 @@ use crate::models::Channel;
 use crate::ws::events::ServerEvent;
 use crate::AppState;
 
-const CHANNEL_TYPES: &[&str] = &["text", "voice", "game", "category"];
+const CHANNEL_TYPES: &[&str] = &["text", "voice", "category"];
 const MAX_ROOM_NAME_LENGTH: usize = 64;
 const MAX_CATEGORY_DEPTH: usize = 3;
 
