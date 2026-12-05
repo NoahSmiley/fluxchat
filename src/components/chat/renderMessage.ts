@@ -160,3 +160,19 @@ export function renderMessage(content: string, ctx: RenderContext): RenderedMess
       || (!!reply?.ping && reply.author.toLowerCase() === ctx.selfUsername.toLowerCase())),
   };
 }
+
+const rendered = new WeakMap<object, { content: string; ctx: RenderContext; result: RenderedMessage }>();
+
+/**
+ * renderMessage, remembered for each message object: a list that grows by one message, or loads a
+ * page of older ones, renders only the new ones. The same text with the same context (pass a
+ * memoized `ctx`) gives back the very same object, so rows memoized on it stay put. Stores replace
+ * a message object when it changes (an edit), which renders it again.
+ */
+export function renderMessageCached(message: object, content: string, ctx: RenderContext): RenderedMessage {
+  const hit = rendered.get(message);
+  if (hit && hit.content === content && hit.ctx === ctx) return hit.result;
+  const result = renderMessage(content, ctx);
+  rendered.set(message, { content, ctx, result });
+  return result;
+}
