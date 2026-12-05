@@ -748,11 +748,15 @@ mod tests {
 
     #[test]
     fn length_prefixed_units_become_annex_b() {
-        let raw = [0, 0, 0, 2, 0x65, 0x88, 0, 0, 0, 1, 0x41];
+        let mut raw = vec![0, 0, 0, 2, 0x65, 0x88, 0, 0, 1, 2];
+        raw.extend([0x41; 258]);
         let mut out = Vec::new();
         assert!(avcc_to_annexb(&raw, 4, &mut out));
-        assert_eq!(out, [0, 0, 0, 1, 0x65, 0x88, 0, 0, 0, 1, 0x41]);
-        let mut bad = Vec::new();
-        assert!(!avcc_to_annexb(&[0, 0, 0, 9, 1], 4, &mut bad));
+        assert_eq!(out[..10], [0, 0, 0, 1, 0x65, 0x88, 0, 0, 0, 1]);
+        assert_eq!(out.len(), 10 + 258);
+        // Too long, a stray byte, an empty unit.
+        for bad in [&[0, 0, 0, 9, 1][..], &[0, 0, 0, 1, 0x41, 7], &[0, 0, 0, 0]] {
+            assert!(!avcc_to_annexb(bad, 4, &mut Vec::new()));
+        }
     }
 }

@@ -355,7 +355,7 @@ mod tests {
     use super::*;
 
     /// A session smaller than the captured frames scales them (on the GPU) itself: the
-    /// resolution ladder relies on it.
+    /// resolution ladder relies on it. Its output is Annex B, keyframes led by their SPS.
     #[test]
     fn the_encoder_scales_larger_frames_to_its_size() {
         use std::sync::{Arc, Mutex};
@@ -373,7 +373,10 @@ mod tests {
         };
         let mut enc = create_encoder(
             &config,
-            Box::new(move |f| g2.lock().unwrap().push((f.width, f.height, f.keyframe))),
+            Box::new(move |f| {
+                let nal = f.data.starts_with(&[0, 0, 0, 1]).then(|| f.data[4] & 0x1f);
+                g2.lock().unwrap().push((f.width, f.height, f.keyframe, nal))
+            }),
         )
         .unwrap();
         for i in 0..3 {
@@ -393,42 +396,15 @@ mod tests {
         }
         drop(enc);
         let got = got.lock().unwrap();
+        // NAL types: 7 SPS, 1 a non-IDR slice.
         assert_eq!(
             *got,
-            vec![(1280, 720, true), (1280, 720, false), (1280, 720, true)]
+            vec![
+                (1280, 720, true, Some(7)),
+                (1280, 720, false, Some(1)),
+                (1280, 720, true, Some(7))
+            ]
         );
-    }
-
-    /// Encode speed per size and codec (`cargo test -p flux-stream bench -- --ignored --nocapture`).
-    #[test]
-    #[ignore]
-    fn bench() {
-        let sizes: Vec<(u32, u32)> = match std::env::var("FLUX_BENCH_SIZES") {
-            Ok(v) => v
-                .split(',')
-                .filter_map(|s| s.split_once('x'))
-                .map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap()))
-                .collect(),
-            Err(_) => vec![
-                (1280, 720),
-                (1920, 1080),
-                (2560, 1440),
-                (3456, 2234),
-                (3840, 2160),
-            ],
-        };
-        for (w, h) in sizes {
-            for codec in [Codec::H264, Codec::Hevc] {
-                let bps = std::env::var("FLUX_BENCH_BPS")
-                    .ok()
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or((w as u64 * h as u64 * 60) / 10);
-                eprintln!(
-                    "{codec:?} {w}x{h}: {:?}",
-                    bench_encoder(codec, w, h, 60, true, bps)
-                );
-            }
-        }
     }
 
     #[test]

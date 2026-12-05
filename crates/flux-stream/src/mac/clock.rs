@@ -55,10 +55,10 @@ pub fn wall_us() -> u64 {
 mod tests {
     #[test]
     fn host_time_maps_onto_the_crate_clock() {
-        // SAFETY: reads the host clock.
-        let ticks = unsafe { super::mach_absolute_time() };
-        let a = super::host_ticks_to_now_us(ticks);
-        let b = crate::now_us();
-        assert!((b - a).abs() < 2_000, "{a} vs {b}");
+        let (n, d) = super::timebase();
+        // SAFETY: reads the host clock. The host time 10 ms ago:
+        let ticks = unsafe { super::mach_absolute_time() } - 10_000_000 * d / n;
+        let age = crate::now_us() - super::host_ticks_to_now_us(ticks);
+        assert!((10_000..20_000).contains(&age), "{age} us");
     }
 }

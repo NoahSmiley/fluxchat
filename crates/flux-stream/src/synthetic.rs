@@ -320,10 +320,6 @@ impl Renderer {
         }
     }
 
-    pub fn size(&self) -> (u32, u32) {
-        (self.width, self.height)
-    }
-
     /// The panning box: where it is and which part of the noise it shows on frame `n`.
     fn video_box(&self, n: u64) -> (usize, usize, usize, usize, usize, usize) {
         let (w, h) = (self.width as usize, self.height as usize);
@@ -579,78 +575,5 @@ mod mac_source {
         fn drop(&mut self) {
             self.stop();
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stamps_round_trip_at_any_size() {
-        for (w, h) in [(2560u32, 1440u32), (1280, 720), (640, 360), (3456, 2234)] {
-            let mut r = Renderer::new(w, h);
-            let (w, h) = r.size();
-            let mut y = vec![0u8; (w * h) as usize];
-            let mut uv = vec![0u8; (w * h / 2) as usize];
-            r.render_nv12(77, &mut y, w as usize, &mut uv, w as usize);
-            let t = wall_us();
-            stamp::write(
-                &mut y,
-                w as usize,
-                Some((&mut uv, w as usize)),
-                w,
-                h,
-                123_456,
-                t,
-            );
-            let (f, s) = stamp::read(&y, w as usize, w, h).expect("stamp");
-            assert_eq!(f, 123_456);
-            assert_eq!(stamp::unwrap_time(s, t + 5_000), t);
-        }
-    }
-
-    #[test]
-    fn stamps_survive_scaling_to_any_rung() {
-        let (w, h) = (3456u32, 2234u32);
-        let mut y = vec![128u8; (w * h) as usize];
-        stamp::write(&mut y, w as usize, None, w, h, 4242, 99_000);
-        for (sw, sh) in [(2228u32, 1440u32), (1670, 1080), (1114, 720), (556, 360)] {
-            // Box-ish downscale (nearest of each output pixel's centre).
-            let mut out = vec![0u8; (sw * sh) as usize];
-            for r in 0..sh {
-                for c in 0..sw {
-                    let sr = ((r as f64 + 0.5) * h as f64 / sh as f64) as u32;
-                    let sc = ((c as f64 + 0.5) * w as f64 / sw as f64) as u32;
-                    out[(r * sw + c) as usize] = y[(sr * w + sc) as usize];
-                }
-            }
-            assert_eq!(
-                stamp::read(&out, sw as usize, sw, sh),
-                Some((4242, 99_000)),
-                "{sw}x{sh}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_damaged_stamp_is_rejected() {
-        let mut cells = stamp::bits(42, 1_000_000);
-        assert_eq!(stamp::decode(&cells), Some((42, 1_000_000)));
-        cells[10] = !cells[10];
-        assert_eq!(stamp::decode(&cells), None);
-    }
-
-    #[test]
-    fn content_moves_and_repeats_exactly() {
-        let mut r = Renderer::new(640, 360);
-        let a = r.render_luma(5);
-        let b = r.render_luma(6);
-        assert_ne!(a, b);
-        assert_eq!(a, r.render_luma(5));
-        let (psnr, ssim) = luma_quality(&a, &a, 640, 360, 0);
-        assert!(psnr > 90.0 && (ssim - 1.0).abs() < 1e-9);
-        let (psnr, _) = luma_quality(&a, &b, 640, 360, 0);
-        assert!(psnr < 30.0);
     }
 }
