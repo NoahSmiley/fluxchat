@@ -13,8 +13,10 @@ jobs:
         include:
           - platform: windows-latest
             args: ""
+          # The updater package (Flux.app.tar.gz and its signature, which latest.json points Macs
+          # at) is made from the `app` bundle; without it the build makes only the .dmg.
           - platform: macos-latest
-            args: "--bundles dmg,updater"
+            args: "--bundles app,dmg"
 
     runs-on: ${{ matrix.platform }}
     permissions:
