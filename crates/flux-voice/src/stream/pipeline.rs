@@ -223,6 +223,50 @@ struct Shared {
     assembly: Mutex<Vec<(u8, EncodedFrame)>>,
 }
 
+impl Shared {
+    /// The newest capture, waiting up to 10 ms for one; the older ones the encoder never saw
+    /// count as lost to it.
+    fn newest_frame(&self) -> Option<Frame> {
+        let mut q = self.slot.frames.lock().unwrap();
+        if q.is_empty() {
+            q = self
+                .slot
+                .ready
+                .wait_timeout(q, Duration::from_millis(10))
+                .unwrap()
+                .0;
+        }
+        let newest = q.pop_back();
+        for old in q.drain(..) {
+            if !old.repeated {
+                self.counters.dropped_queue.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        newest
+    }
+
+    /// The network's target bitrate when WebRTC set a new one. The first one ends the stream's
+    /// start bitrate (set around its publication), which has done its job.
+    fn take_target(&self) -> Option<u64> {
+        let rc = self.video.take_rate_control_request()?;
+        let bps = rc.target_bitrate_bps;
+        let c = &self.counters;
+        if c.first_target_bps.load(Ordering::Relaxed) == 0 && bps > 0 {
+            webrtc_sys::flux::set_video_start_bitrate(0);
+            c.first_target_bps.store(bps, Ordering::Relaxed);
+            log::info!("stream: first network target {} kbps", bps / 1000);
+        }
+        log::debug!(
+            target: "flux_voice::stream::rate",
+            "target {} kbps at {} fps",
+            bps / 1000,
+            rc.framerate_fps
+        );
+        c.target_bps.store(bps, Ordering::Relaxed);
+        Some(bps)
+    }
+}
+
 pub struct Pipeline {
     shared: Arc<Shared>,
     capturer: Arc<Mutex<Box<dyn Capturer>>>,
@@ -616,15 +660,7 @@ fn encode_layers_loop(
         // 2. The network's allocation per layer, and keyframes viewers ask for.
         let now = Instant::now();
         gate.poll();
-        if let Some(rc) = shared.video.take_rate_control_request() {
-            let bps = rc.target_bitrate_bps;
-            if c.first_target_bps.load(Ordering::Relaxed) == 0 && bps > 0 {
-                webrtc_sys::flux::set_video_start_bitrate(0);
-                c.first_target_bps.store(bps, Ordering::Relaxed);
-                log::info!("stream: first network target {} kbps", bps / 1000);
-            }
-            c.target_bps.store(bps, Ordering::Relaxed);
-        }
+        shared.take_target();
         let rates = webrtc_sys::flux::simulcast_rates();
         if rates.generation != rates_seen && rates.count as usize >= n {
             rates_seen = rates.generation;
@@ -699,24 +735,7 @@ fn encode_layers_loop(
         }
 
         // 3. The newest frame.
-        let frame = {
-            let mut q = shared.slot.frames.lock().unwrap();
-            if q.is_empty() {
-                q = shared
-                    .slot
-                    .ready
-                    .wait_timeout(q, Duration::from_millis(10))
-                    .unwrap()
-                    .0;
-            }
-            let newest = q.pop_back();
-            for old in q.drain(..) {
-                if !old.repeated {
-                    c.dropped_queue.fetch_add(1, Ordering::Relaxed);
-                }
-            }
-            newest
-        };
+        let frame = shared.newest_frame();
         let pending_key = (0..n).any(|i| active[i] && (must_key[i] || want_key[i]));
         let Some(frame) = frame else {
             if pending_key && key_asked_at.is_some_and(|t| t.elapsed() > Duration::from_millis(30))
@@ -876,24 +895,8 @@ fn encode_loop(
         let now = Instant::now();
         gate.poll();
         let mut change = Change::None;
-        if let Some(rc) = shared.video.take_rate_control_request() {
-            let bps = rc.target_bitrate_bps;
-            if c.first_target_bps.load(Ordering::Relaxed) == 0 && bps > 0 {
-                // The stream's start bitrate (set around its publication) has done its job.
-                webrtc_sys::flux::set_video_start_bitrate(0);
-                c.first_target_bps.store(bps, Ordering::Relaxed);
-                log::info!("stream: first network target {} kbps", bps / 1000);
-            }
-            log::debug!(
-                target: "flux_voice::stream::rate",
-                "target {} kbps at {} fps",
-                bps / 1000,
-                rc.framerate_fps
-            );
-            c.target_bps.store(bps, Ordering::Relaxed);
-            if bps > 0 {
-                change = ladder.on_target(bps, now);
-            }
+        if let Some(bps) = shared.take_target().filter(|&bps| bps > 0) {
+            change = ladder.on_target(bps, now);
         }
         if shared.video.take_keyframe_request() {
             log::info!("stream: keyframe requested");
@@ -990,24 +993,7 @@ fn encode_loop(
         }
 
         // 3. The newest frame.
-        let frame = {
-            let mut q = shared.slot.frames.lock().unwrap();
-            if q.is_empty() {
-                q = shared
-                    .slot
-                    .ready
-                    .wait_timeout(q, Duration::from_millis(10))
-                    .unwrap()
-                    .0;
-            }
-            let newest = q.pop_back();
-            for old in q.drain(..) {
-                if !old.repeated {
-                    c.dropped_queue.fetch_add(1, Ordering::Relaxed);
-                }
-            }
-            newest
-        };
+        let frame = shared.newest_frame();
         let Some(frame) = frame else {
             // A still screen and a viewer waiting for a keyframe: have the last frame again.
             if (want_key || must_key)
