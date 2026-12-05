@@ -251,9 +251,11 @@ impl GatewayState {
             .collect()
     }
 
-    pub async fn set_status(&self, client_id: ClientId, status: String) {
-        if let Some(client) = self.clients.write().await.get_mut(&client_id) {
-            client.status = status;
+    /// A status is the user's, not a connection's: it changes on all of their connections.
+    pub async fn set_status(&self, user_id: &str, status: &str) {
+        let mut clients = self.clients.write().await;
+        for client in clients.values_mut().filter(|c| c.user_id == user_id) {
+            client.status = status.to_string();
         }
     }
 

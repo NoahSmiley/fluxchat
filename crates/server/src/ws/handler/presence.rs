@@ -17,12 +17,12 @@ pub(super) async fn update_activity(
     state.gateway.broadcast_all(&event, None).await;
 }
 
-/// Changes the user's status and remembers it for their next connection.
+/// Changes the user's status, on all of their connections, and remembers it for their next one.
 pub(super) async fn update_status(state: &AppState, conn: &Connection, status: String) {
     if !STATUSES.contains(&status.as_str()) {
         return;
     }
-    state.gateway.set_status(conn.id, status.clone()).await;
+    state.gateway.set_status(&conn.user.id, &status).await;
     let saved = sqlx::query(r#"UPDATE "user" SET status = ? WHERE id = ?"#)
         .bind(&status)
         .bind(&conn.user.id)
@@ -42,9 +42,10 @@ pub(super) async fn update_status(state: &AppState, conn: &Connection, status: S
         status: public_status.to_string(),
     };
     state.gateway.broadcast_all(&event, None).await;
+    // The user's own windows and devices see the real status, invisible included.
     let own = ServerEvent::Presence {
         user_id: conn.user.id.clone(),
         status,
     };
-    state.gateway.send_to(conn.id, &own).await;
+    state.gateway.send_to_user(&conn.user.id, &own).await;
 }

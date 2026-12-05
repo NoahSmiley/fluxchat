@@ -46,6 +46,42 @@ async fn a_user_goes_offline_only_when_their_last_connection_closes() {
     );
 }
 
+/// A status set on one connection holds for the user's others: after the one that set it
+/// closes, someone connecting is told the status, not the one the other connection began with.
+#[tokio::test]
+async fn a_status_holds_for_all_of_a_users_connections() {
+    let (base, pool) = start_server().await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
+    let (_, observer_token) = common::create_test_user(&pool, "bob").await;
+
+    for (status, seen) in [("dnd", vec!["dnd"]), ("invisible", vec![])] {
+        let mut setter = ws_connect(&base, &token).await;
+        let mut other = ws_connect(&base, &token).await;
+        drain_messages(&mut setter).await;
+        drain_messages(&mut other).await;
+        send_json(
+            &mut setter,
+            &json!({"type": "update_status", "status": status}),
+        )
+        .await;
+        // The user's other window learns the real status too, invisible included.
+        assert_eq!(
+            presence_of(&drain_messages(&mut other).await, &user_id).last(),
+            Some(&status)
+        );
+        close(setter).await;
+
+        let mut observer = ws_connect(&base, &observer_token).await;
+        assert_eq!(
+            presence_of(&drain_messages(&mut observer).await, &user_id),
+            seen,
+            "{status}"
+        );
+        close(observer).await;
+        close(other).await;
+    }
+}
+
 #[tokio::test]
 async fn closing_one_connection_keeps_the_activity_another_shows() {
     let (base, pool) = start_server().await;
