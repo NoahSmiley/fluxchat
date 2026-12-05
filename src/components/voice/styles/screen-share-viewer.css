@@ -378,8 +378,5 @@
   background: var(--bg-primary);
 }
 
-/* ── Pop-out window shell and the chat header ──
-   Not voice styles: the chat pop-out (PopoutChatView) and the chat header (ChatHeader, DMChatView)
-   use these. They live here for now; they belong with the chat styles. */
+/* ── Pop-out window shell (PopoutApp), which holds the viewer above ── */
 .popout-container { height: 100%; display: flex; flex-direction: column; }
-.popout-chat { display: flex; flex-direction: column; flex: 1; min-height: 0; }

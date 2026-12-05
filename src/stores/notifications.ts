@@ -19,7 +19,6 @@ interface NotifState {
   categorySettings: Record<string, CategoryNotifSetting>;
   mutedChannels: Record<string, number>;
   mutedCategories: Record<string, number>;
-  mutedUsers: string[];
   /** Channels and categories whose @mention badges are suppressed as well. */
   mutedMentionChannels: Record<string, boolean>;
   mutedMentionCategories: Record<string, boolean>;
@@ -33,13 +32,10 @@ interface NotifState {
   unmuteChannel: (channelId: string) => void;
   muteCategory: (categoryId: string, untilMs: number) => void;
   unmuteCategory: (categoryId: string) => void;
-  muteUser: (userId: string) => void;
-  unmuteUser: (userId: string) => void;
   setMuteChannelMentions: (channelId: string, muted: boolean) => void;
   setMuteCategoryMentions: (categoryId: string, muted: boolean) => void;
   isChannelMuted: (channelId: string) => boolean;
   isCategoryMuted: (categoryId: string) => boolean;
-  isUserMuted: (userId: string) => boolean;
   isChannelMentionMuted: (channelId: string) => boolean;
   isCategoryMentionMuted: (categoryId: string) => boolean;
   getEffectiveChannelSetting: (channelId: string, categoryId?: string | null) => GlobalNotifSetting;
@@ -52,7 +48,6 @@ export const useNotifStore = create<NotifState>()(
       categorySettings: {},
       mutedChannels: {},
       mutedCategories: {},
-      mutedUsers: [],
       mutedMentionChannels: {},
       mutedMentionCategories: {},
       defaultChannelSetting: "only_mentions",
@@ -68,9 +63,6 @@ export const useNotifStore = create<NotifState>()(
       muteCategory: (categoryId, untilMs) =>
         set((s) => ({ mutedCategories: { ...s.mutedCategories, [categoryId]: untilMs } })),
       unmuteCategory: (categoryId) => set((s) => ({ mutedCategories: without(s.mutedCategories, categoryId) })),
-      muteUser: (userId) =>
-        set((s) => ({ mutedUsers: s.mutedUsers.includes(userId) ? s.mutedUsers : [...s.mutedUsers, userId] })),
-      unmuteUser: (userId) => set((s) => ({ mutedUsers: s.mutedUsers.filter((id) => id !== userId) })),
       setMuteChannelMentions: (channelId, muted) =>
         set((s) => ({ mutedMentionChannels: { ...s.mutedMentionChannels, [channelId]: muted } })),
       setMuteCategoryMentions: (categoryId, muted) =>
@@ -78,7 +70,6 @@ export const useNotifStore = create<NotifState>()(
 
       isChannelMuted: (channelId) => isMuteActive(get().mutedChannels[channelId]),
       isCategoryMuted: (categoryId) => isMuteActive(get().mutedCategories[categoryId]),
-      isUserMuted: (userId) => get().mutedUsers.includes(userId),
       isChannelMentionMuted: (channelId) => get().mutedMentionChannels[channelId] === true,
       isCategoryMentionMuted: (categoryId) => get().mutedMentionCategories[categoryId] === true,
 

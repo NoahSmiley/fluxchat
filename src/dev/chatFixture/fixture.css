@@ -34,11 +34,3 @@
 .fx-main {
   min-height: 0;
 }
-
-.fx-popout {
-  display: flex;
-  flex-direction: column;
-  width: 420px;
-  height: 100%;
-  border-right: 1px solid var(--border);
-}

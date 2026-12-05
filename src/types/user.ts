@@ -1,5 +1,3 @@
-import type { RingStyle } from "./server.js";
-
 export interface ActivityInfo {
   name: string;
   activityType: "playing" | "listening";
@@ -17,13 +15,9 @@ export interface SessionUser {
   email: string;
   username: string;
   image?: string | null;
-  ringStyle: RingStyle;
-  ringSpin: boolean;
   status?: PresenceStatus;
   introSoundUrl?: string | null;
   exitSoundUrl?: string | null;
-  steamId?: string | null;
-  ringPatternSeed?: number | null;
   bannerCss?: string | null;
   bannerPatternSeed?: number | null;
 }
@@ -35,9 +29,6 @@ export type UserProfile = Required<SessionUser>;
 export interface ProfileUpdate {
   username?: string;
   image?: string | null;
-  ringStyle?: RingStyle;
-  ringSpin?: boolean;
-  steamId?: string | null;
   introSoundAttachmentId?: string | null;
   exitSoundAttachmentId?: string | null;
   /** A data: URL of the cropped header image. */

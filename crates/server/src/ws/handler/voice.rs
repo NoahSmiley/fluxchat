@@ -191,29 +191,6 @@ pub(super) async fn announce_leave(state: &AppState, user: &AuthUser, left: Left
     state.gateway.broadcast_all(&voice_state, None).await;
 }
 
-pub(super) async fn drink_update(
-    state: &AppState,
-    conn: &Connection,
-    channel_id: String,
-    drink_count: i32,
-) {
-    state
-        .gateway
-        .update_drink_count(&conn.user.id, &channel_id, drink_count)
-        .await;
-    let participants = state.gateway.voice_channel_participants(&channel_id).await;
-    state
-        .gateway
-        .broadcast_all(
-            &ServerEvent::VoiceState {
-                channel_id,
-                participants,
-            },
-            None,
-        )
-        .await;
-}
-
 /// Plays a soundboard sound for everyone. The sender must be in that voice channel.
 pub(super) async fn play_sound(
     state: &AppState,

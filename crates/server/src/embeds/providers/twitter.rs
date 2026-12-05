@@ -55,7 +55,6 @@ pub struct Response {
 
 #[derive(Deserialize)]
 pub struct Post {
-    pub url: Option<String>,
     #[serde(default)]
     pub text: String,
     pub author: PostAuthor,

@@ -35,7 +35,7 @@ export function NotificationsTab() {
       </SettingsRow>
       <SettingsRow
         label="Direct messages"
-        description="Every direct message notifies you. Mute a person to silence theirs."
+        description="Every direct message notifies you."
       >
         <span className="settings-value">Always</span>
       </SettingsRow>

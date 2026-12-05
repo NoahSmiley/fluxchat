@@ -95,11 +95,22 @@ async fn upgraded_legacy_database_matches_a_fresh_one() {
     assert_eq!(index_columns, ["userId", "providerId"]);
 }
 
-/// A database from before calls used MLS still has the per-server voice key
-/// table, with rows in it. Opening it the way the server does drops the table
-/// and keeps everything else.
+/// Tables and columns that older databases still have, with data in them,
+/// though nothing uses them any more: the per-server voice key from before
+/// calls used MLS, the roadmap, image gallery and email allow-list, and the
+/// users' ring styles and Steam ID. Opening such a database the way the server
+/// does drops them and keeps everything else.
 #[tokio::test]
-async fn opening_an_older_database_drops_the_server_keys_table() {
+async fn opening_an_older_database_drops_what_nothing_uses() {
+    const DROPPED_COLUMNS: [&str; 4] = ["ring_style", "ring_spin", "ring_pattern_seed", "steam_id"];
+    const DROPPED: [&str; 6] = [
+        "server_keys",
+        "roadmap_items",
+        "gallery_sets",
+        "gallery_set_images",
+        "gallery_subscriptions",
+        "email_whitelist",
+    ];
     let path = std::env::temp_dir().join(format!("flux-db-test-{}.db", uuid::Uuid::new_v4()));
     let path = path.to_str().unwrap();
 
@@ -113,11 +124,49 @@ async fn opening_an_older_database_drops_the_server_keys_table() {
             created_at TEXT NOT NULL,
             PRIMARY KEY (server_id, user_id)
         )"#,
-        r#"INSERT INTO "user" (id, name, username, email, createdAt, updatedAt)
-           VALUES ('u1', 'U', 'u', 'u@example.com', '', '')"#,
+        r#"CREATE TABLE "roadmap_items" (
+            id TEXT PRIMARY KEY,
+            server_id TEXT NOT NULL REFERENCES "servers"(id) ON DELETE CASCADE,
+            title TEXT NOT NULL,
+            created_by TEXT NOT NULL REFERENCES "user"(id)
+        )"#,
+        r#"CREATE TABLE "gallery_sets" (
+            id TEXT PRIMARY KEY,
+            creator_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+            cover_attachment_id TEXT REFERENCES "attachments"(id) ON DELETE SET NULL
+        )"#,
+        r#"CREATE TABLE "gallery_set_images" (
+            id TEXT PRIMARY KEY,
+            set_id TEXT NOT NULL REFERENCES "gallery_sets"(id) ON DELETE CASCADE,
+            attachment_id TEXT NOT NULL REFERENCES "attachments"(id) ON DELETE CASCADE
+        )"#,
+        r#"CREATE TABLE "gallery_subscriptions" (
+            user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+            set_id TEXT NOT NULL REFERENCES "gallery_sets"(id) ON DELETE CASCADE,
+            PRIMARY KEY (user_id, set_id)
+        )"#,
+        r#"CREATE TABLE "email_whitelist" (
+            id TEXT PRIMARY KEY,
+            email TEXT UNIQUE NOT NULL,
+            added_by TEXT NOT NULL REFERENCES "user"(id)
+        )"#,
+        r#"ALTER TABLE "user" ADD COLUMN ring_style TEXT NOT NULL DEFAULT 'default'"#,
+        r#"ALTER TABLE "user" ADD COLUMN ring_spin INTEGER NOT NULL DEFAULT 0"#,
+        r#"ALTER TABLE "user" ADD COLUMN ring_pattern_seed INTEGER"#,
+        r#"ALTER TABLE "user" ADD COLUMN steam_id TEXT"#,
+        r#"INSERT INTO "user" (id, name, username, email, createdAt, updatedAt,
+                               ring_style, ring_spin, ring_pattern_seed, steam_id)
+           VALUES ('u1', 'U', 'u', 'u@example.com', '', '', 'pulse', 1, 42, '7656')"#,
         r#"INSERT INTO "servers" (id, name, owner_id, invite_code, created_at)
            VALUES ('s1', 'flux', 'u1', 'code', '')"#,
+        r#"INSERT INTO "attachments" (id, uploader_id, filename, content_type, size, created_at)
+           VALUES ('a1', 'u1', 'cat.png', 'image/png', 1, '')"#,
         "INSERT INTO server_keys VALUES ('s1', 'u1', 'wrapped', 'u1', '')",
+        "INSERT INTO roadmap_items VALUES ('r1', 's1', 'Ship it', 'u1')",
+        "INSERT INTO gallery_sets VALUES ('g1', 'u1', 'a1')",
+        "INSERT INTO gallery_set_images VALUES ('i1', 'g1', 'a1')",
+        "INSERT INTO gallery_subscriptions VALUES ('u1', 'g1')",
+        "INSERT INTO email_whitelist VALUES ('w1', 'friend@example.com', 'u1')",
     ] {
         sqlx::query(statement).execute(&pool).await.unwrap();
     }
@@ -125,12 +174,19 @@ async fn opening_an_older_database_drops_the_server_keys_table() {
 
     let pool = db::connect(path).await.unwrap();
     let tables = columns(&pool).await;
-    assert!(!tables.contains_key("server_keys"));
-    let servers: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "servers""#)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(servers, 1);
+    for table in DROPPED {
+        assert!(!tables.contains_key(table), "{table} is still there");
+    }
+    for column in DROPPED_COLUMNS {
+        assert!(!tables["user"].contains(column), "user.{column} is still there");
+    }
+    for table in ["user", "servers", "attachments"] {
+        let rows: i64 = sqlx::query_scalar(&format!(r#"SELECT COUNT(*) FROM "{table}""#))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(rows, 1, "{table} lost its row");
+    }
 
     pool.close().await;
     for suffix in ["", "-wal", "-shm"] {

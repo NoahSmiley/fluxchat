@@ -124,8 +124,8 @@ pub async fn search_server_messages(
     if let Some(channel_id) = &query.channel_id {
         sql.push(" AND m.channel_id = ").push_bind(channel_id);
     }
-    if let Some(condition) = query.has.as_deref().and_then(has_condition) {
-        sql.push(condition);
+    if let Some(kind) = &query.has {
+        sql.push(has_condition(kind));
     }
     if let Some(username) = &query.mentions_username {
         sql.push(" AND m.content LIKE ")
@@ -155,18 +155,17 @@ pub async fn search_server_messages(
     }))
 }
 
-/// SQL for the `has:` filter.
-fn has_condition(kind: &str) -> Option<&'static str> {
-    Some(match kind {
+/// SQL for the `has:` filter. A kind the server doesn't know, such as the
+/// `event` that older desktop releases offer, matches nothing.
+fn has_condition(kind: &str) -> &'static str {
+    match kind {
         "image" => " AND EXISTS(SELECT 1 FROM attachments a WHERE a.message_id = m.id AND a.content_type LIKE 'image/%')",
         "video" => " AND EXISTS(SELECT 1 FROM attachments a WHERE a.message_id = m.id AND a.content_type LIKE 'video/%')",
         "sound" => " AND EXISTS(SELECT 1 FROM attachments a WHERE a.message_id = m.id AND a.content_type LIKE 'audio/%')",
         "file" => " AND EXISTS(SELECT 1 FROM attachments a WHERE a.message_id = m.id AND a.content_type NOT LIKE 'image/%' AND a.content_type NOT LIKE 'video/%' AND a.content_type NOT LIKE 'audio/%')",
         "link" => " AND (m.content LIKE '%http://%' OR m.content LIKE '%https://%')",
-        // Clients offer an "event" filter, but there are no events to match yet.
-        "event" => " AND 0 = 1",
-        _ => return None,
-    })
+        _ => " AND 0 = 1",
+    }
 }
 
 /// `YYYY-MM-DD`.
@@ -202,6 +201,12 @@ mod tests {
         assert_eq!(fts_query("hello  world"), r#""hello"* "world"*"#);
         assert_eq!(fts_query("don't!"), r#""don't"*"#);
         assert_eq!(fts_query("' !! ..."), "");
+    }
+
+    #[test]
+    fn an_unknown_has_kind_matches_nothing() {
+        assert_eq!(has_condition("event"), " AND 0 = 1");
+        assert_ne!(has_condition("link"), " AND 0 = 1");
     }
 
     #[test]

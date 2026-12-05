@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import type { ChatStateMessage } from "@/lib/broadcast.js";
+import type { VoiceStateMessage } from "@/lib/broadcast.js";
 
 class MockBroadcastChannel {
   static instances: MockBroadcastChannel[] = [];
@@ -32,7 +32,9 @@ const tauri = vi.hoisted(() => {
 
 vi.mock("@tauri-apps/api/event", () => ({ emit: tauri.emit, listen: tauri.listen }));
 
-const chatState: ChatStateMessage = { type: "chat-state", messages: [], activeChannelId: "ch1", channelName: "general" };
+const voiceState: VoiceStateMessage = {
+  type: "voice-state", connectedChannelId: "ch1", screenSharerParticipantId: null, screenSharerIdentity: null, screenSharerUsername: null,
+};
 
 function setSearch(search: string) {
   Object.defineProperty(window, "location", {
@@ -61,11 +63,11 @@ afterEach(() => {
 describe("broadcast in the browser", () => {
   it("broadcastState posts on the state channel and closes it", async () => {
     const { broadcastState } = await loadBroadcast();
-    broadcastState(chatState);
+    broadcastState(voiceState);
 
     const [channel] = MockBroadcastChannel.instances;
     expect(channel.name).toBe("flux-state");
-    expect(channel.postMessage).toHaveBeenCalledWith(chatState);
+    expect(channel.postMessage).toHaveBeenCalledWith(voiceState);
     expect(channel.close).toHaveBeenCalled();
   });
 
@@ -74,7 +76,7 @@ describe("broadcast in the browser", () => {
       constructor() { throw new Error("Not supported"); }
     });
     const { broadcastState } = await loadBroadcast();
-    expect(() => broadcastState(chatState)).not.toThrow();
+    expect(() => broadcastState(voiceState)).not.toThrow();
   });
 
   it("onStateUpdate delivers messages until cleaned up", async () => {
@@ -84,8 +86,8 @@ describe("broadcast in the browser", () => {
 
     const [channel] = MockBroadcastChannel.instances;
     expect(channel.name).toBe("flux-state");
-    channel.onmessage!({ data: chatState });
-    expect(callback).toHaveBeenCalledWith(chatState);
+    channel.onmessage!({ data: voiceState });
+    expect(callback).toHaveBeenCalledWith(voiceState);
 
     cleanup();
     expect(channel.close).toHaveBeenCalled();
@@ -95,12 +97,12 @@ describe("broadcast in the browser", () => {
     const { sendCommand, onCommand } = await loadBroadcast();
     const callback = vi.fn();
     onCommand(callback);
-    sendCommand({ type: "send-message", content: "hello" });
+    sendCommand({ type: "request-state" });
 
     const [listener, sender] = MockBroadcastChannel.instances;
     expect(listener.name).toBe("flux-commands");
     expect(sender.name).toBe("flux-commands");
-    expect(sender.postMessage).toHaveBeenCalledWith({ type: "send-message", content: "hello" });
+    expect(sender.postMessage).toHaveBeenCalledWith({ type: "request-state" });
 
     listener.onmessage!({ data: { type: "request-state" } });
     expect(callback).toHaveBeenCalledWith({ type: "request-state" });
@@ -109,7 +111,7 @@ describe("broadcast in the browser", () => {
   it("never loads the Tauri event API", async () => {
     const { broadcastState, onStateUpdate } = await loadBroadcast();
     onStateUpdate(vi.fn());
-    broadcastState(chatState);
+    broadcastState(voiceState);
     await vi.dynamicImportSettled();
     expect(tauri.emit).not.toHaveBeenCalled();
     expect(tauri.handlers.size).toBe(0);
@@ -125,9 +127,9 @@ describe("broadcast inside Tauri", () => {
     const { broadcastState, sendCommand } = await loadBroadcast();
     await vi.dynamicImportSettled();
 
-    broadcastState(chatState);
+    broadcastState(voiceState);
     sendCommand({ type: "request-state" });
-    expect(tauri.emit).toHaveBeenCalledWith("flux-state", chatState);
+    expect(tauri.emit).toHaveBeenCalledWith("flux-state", voiceState);
     expect(tauri.emit).toHaveBeenCalledWith("flux-command", { type: "request-state" });
   });
 
@@ -166,10 +168,11 @@ describe("broadcast inside Tauri", () => {
 describe("popout detection", () => {
   it("reads the popout type from the query string", async () => {
     const { getPopoutType, isPopout } = await loadBroadcast();
-    setSearch("?popout=chat");
-    expect(getPopoutType()).toBe("chat");
     setSearch("?popout=screenshare");
+    expect(getPopoutType()).toBe("screenshare");
     expect(isPopout()).toBe(true);
+    setSearch("?popout=chat");
+    expect(getPopoutType()).toBeNull();
     setSearch("?popout=other");
     expect(getPopoutType()).toBeNull();
     setSearch("");

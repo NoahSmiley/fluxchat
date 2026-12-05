@@ -25,12 +25,6 @@ vi.mock("../../lib/ws.js", () => ({
   },
 }));
 
-vi.mock("../../lib/broadcast.js", () => ({
-  broadcastState: vi.fn(),
-  onCommand: vi.fn(),
-  isPopout: vi.fn(() => true),
-}));
-
 vi.mock("../../lib/notifications.js", () => ({
   playMessageSound: vi.fn(),
   showDesktopNotification: vi.fn(),
@@ -95,15 +89,15 @@ beforeEach(() => {
   channelSnapshots.clear();
   serverSnapshots.clear();
   useChatStore.setState(INITIAL, true);
-  useAuthStore.setState({ user: { id: "u1", email: "a@test.com", username: "alice", ringStyle: "default", ringSpin: false } });
-  useNotifStore.setState({ mutedChannels: {}, mutedCategories: {}, mutedUsers: [], mutedMentionChannels: {}, mutedMentionCategories: {} });
+  useAuthStore.setState({ user: { id: "u1", email: "a@test.com", username: "alice" } });
+  useNotifStore.setState({ mutedChannels: {}, mutedCategories: {}, mutedMentionChannels: {}, mutedMentionCategories: {} });
 });
 
 describe("actions", () => {
   it("loadServers populates servers array", async () => {
     const servers = [
-      { id: "s1", name: "Server 1", ownerId: "u1", inviteCode: "abc", createdAt: "2024-01-01", role: "owner" as const },
-      { id: "s2", name: "Server 2", ownerId: "u2", inviteCode: "def", createdAt: "2024-01-01", role: "member" as const },
+      { id: "s1", name: "Server 1", ownerId: "u1", createdAt: "2024-01-01", role: "owner" as const },
+      { id: "s2", name: "Server 2", ownerId: "u2", createdAt: "2024-01-01", role: "member" as const },
     ];
     mockedApi.getServers.mockResolvedValue(servers);
 
@@ -426,13 +420,13 @@ describe("presence and member events", () => {
     useChatStore.setState({
       members: [{
         userId: "u2", serverId: "s1", role: "member", joinedAt: "", username: "bob", image: "a.png",
-        ringStyle: "default", ringSpin: false, steamId: null, ringPatternSeed: null, bannerCss: null, bannerPatternSeed: null,
+        bannerCss: "header.png", bannerPatternSeed: null,
       }],
     });
 
     dispatch({ type: "profile_update", userId: "u2", username: "bobby", image: null });
 
-    expect(useChatStore.getState().members[0]).toMatchObject({ username: "bobby", image: null, ringStyle: "default" });
+    expect(useChatStore.getState().members[0]).toMatchObject({ username: "bobby", image: null, bannerCss: "header.png" });
   });
 
   it("renames you in your own profile at once, without a reload", () => {
@@ -457,7 +451,7 @@ describe("presence and member events", () => {
   });
 
   it("updates our role on the server list when we are promoted", () => {
-    useChatStore.setState({ servers: [{ id: "s1", name: "S", ownerId: "u9", inviteCode: "x", createdAt: "", role: "member" }] });
+    useChatStore.setState({ servers: [{ id: "s1", name: "S", ownerId: "u9", createdAt: "", role: "member" }] });
 
     dispatch({ type: "member_role_updated", serverId: "s1", userId: "u1", role: "admin" });
 

@@ -65,41 +65,6 @@ async fn voice_leave_broadcasts_state() {
 }
 
 #[tokio::test]
-async fn voice_drink_update() {
-    let (base, pool) = start_server().await;
-    let (user_id, token) = common::create_test_user(&pool, "alice").await;
-    let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
-    let vc_id = common::create_voice_channel(&pool, &server_id, "voice-chat").await;
-
-    let mut ws = ws_connect(&base, &token).await;
-    drain_messages(&mut ws).await;
-
-    send_json(
-        &mut ws,
-        &json!({"type": "voice_state_update", "channelId": vc_id, "action": "join", "e2ee": 1}),
-    )
-    .await;
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-    drain_messages(&mut ws).await;
-
-    send_json(
-        &mut ws,
-        &json!({"type": "voice_drink_update", "channelId": vc_id, "drinkCount": 3}),
-    )
-    .await;
-
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    let msgs = drain_messages(&mut ws).await;
-    let has_drink = msgs.iter().any(|m| {
-        m["type"] == "voice_state"
-            && m["participants"]
-                .as_array()
-                .is_some_and(|a| a.iter().any(|p| p["drinkCount"] == 3))
-    });
-    assert!(has_drink);
-}
-
-#[tokio::test]
 async fn add_reaction_persists_and_broadcasts() {
     let (base, pool) = start_server().await;
     let (user_id, token) = common::create_test_user(&pool, "alice").await;

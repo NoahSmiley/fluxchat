@@ -39,7 +39,7 @@ fn to_participants(participants: &HashMap<String, Participant>) -> Vec<VoicePart
         .map(|(user_id, p)| VoiceParticipant {
             user_id: user_id.clone(),
             username: p.username.clone(),
-            drink_count: p.drink_count,
+            drink_count: 0,
         })
         .collect()
 }
@@ -123,7 +123,6 @@ impl GatewayState {
                     username,
                     joined: joined
                         .unwrap_or_else(|| self.next_join.fetch_add(1, Ordering::Relaxed)),
-                    drink_count: 0,
                     exit_sound_url,
                 },
             );
@@ -187,13 +186,6 @@ impl GatewayState {
         let mut voice = self.voice_participants.write().await;
         for participant in voice.values_mut().filter_map(|p| p.get_mut(user_id)) {
             participant.username = username.to_string();
-        }
-    }
-
-    pub async fn update_drink_count(&self, user_id: &str, channel_id: &str, drink_count: i32) {
-        let mut voice = self.voice_participants.write().await;
-        if let Some(participant) = voice.get_mut(channel_id).and_then(|p| p.get_mut(user_id)) {
-            participant.drink_count = drink_count;
         }
     }
 }

@@ -6,31 +6,13 @@ use axum::http::StatusCode;
 use serde_json::json;
 
 #[tokio::test]
-async fn get_me_returns_profile() {
-    let (server, pool) = setup().await;
-
-    let (user_id, token) = common::create_test_user(&pool, "alice").await;
-
-    let res = server
-        .get("/api/users/me")
-        .authorization_bearer(&token)
-        .await;
-
-    res.assert_status_ok();
-    let body: serde_json::Value = res.json();
-    assert_eq!(body["id"], user_id);
-    assert_eq!(body["username"], "alice");
-    assert_eq!(body["email"], "alice@test.com");
-    assert_eq!(body["ringStyle"], "default");
-    assert_eq!(body["ringSpin"], false);
-    assert_eq!(body["status"], "online");
-}
-
-#[tokio::test]
-async fn get_me_without_auth_returns_401() {
+async fn update_without_auth_returns_401() {
     let (server, _pool) = setup().await;
 
-    let res = server.get("/api/users/me").await;
+    let res = server
+        .patch("/api/users/me")
+        .json(&json!({ "username": "nobody" }))
+        .await;
 
     res.assert_status(StatusCode::UNAUTHORIZED);
 }
@@ -107,45 +89,12 @@ async fn update_username_already_taken() {
     assert_eq!(body["error"], "Username already taken");
 }
 
-#[tokio::test]
-async fn update_ring_style() {
-    let (server, pool) = setup().await;
-
-    let (_, token) = common::create_test_user(&pool, "alice").await;
-
-    let res = server
-        .patch("/api/users/me")
-        .authorization_bearer(&token)
-        .json(&json!({ "ringStyle": "chroma" }))
-        .await;
-
-    res.assert_status_ok();
-    let body: serde_json::Value = res.json();
-    assert_eq!(body["ringStyle"], "chroma");
-}
-
-#[tokio::test]
-async fn update_ring_style_invalid() {
-    let (server, pool) = setup().await;
-
-    let (_, token) = common::create_test_user(&pool, "alice").await;
-
-    let res = server
-        .patch("/api/users/me")
-        .authorization_bearer(&token)
-        .json(&json!({ "ringStyle": "garbage" }))
-        .await;
-
-    res.assert_status(StatusCode::BAD_REQUEST);
-    let body: serde_json::Value = res.json();
-    assert_eq!(body["error"], "Invalid ring style");
-}
-
+/// An update answers with the whole profile.
 #[tokio::test]
 async fn update_image_to_null() {
     let (server, pool) = setup().await;
 
-    let (_, token) = common::create_test_user(&pool, "alice").await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
 
     let res = server
         .patch("/api/users/me")
@@ -156,6 +105,10 @@ async fn update_image_to_null() {
     res.assert_status_ok();
     let body: serde_json::Value = res.json();
     assert!(body["image"].is_null());
+    assert_eq!(body["id"], user_id);
+    assert_eq!(body["username"], "alice");
+    assert_eq!(body["email"], "alice@test.com");
+    assert_eq!(body["status"], "online");
 }
 
 #[tokio::test]
@@ -183,20 +136,20 @@ async fn rejected_update_changes_nothing() {
     let res = server
         .patch("/api/users/me")
         .authorization_bearer(&token)
-        .json(&json!({ "username": "renamed", "ringStyle": "garbage" }))
+        .json(&json!({ "username": "renamed", "introSoundAttachmentId": "not-mine" }))
         .await;
     res.assert_status(StatusCode::BAD_REQUEST);
 
-    let me: serde_json::Value = server
-        .get("/api/users/me")
+    let session: serde_json::Value = server
+        .get("/api/auth/get-session")
         .authorization_bearer(&token)
         .await
         .json();
-    assert_eq!(me["username"], "alice");
+    assert_eq!(session["user"]["username"], "alice");
 }
 
 #[tokio::test]
-async fn update_sound_and_steam_fields() {
+async fn update_sound_fields() {
     let (server, pool) = setup().await;
     let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let (other_id, _) = common::create_test_user(&pool, "bob").await;
@@ -206,13 +159,12 @@ async fn update_sound_and_steam_fields() {
     let res = server
         .patch("/api/users/me")
         .authorization_bearer(&token)
-        .json(&json!({ "introSoundAttachmentId": mine, "steamId": "  7656  " }))
+        .json(&json!({ "introSoundAttachmentId": mine }))
         .await;
     res.assert_status_ok();
     let body: serde_json::Value = res.json();
     assert_eq!(body["introSoundUrl"], format!("/files/{mine}/hi.mp3"));
     assert!(body["exitSoundUrl"].is_null());
-    assert_eq!(body["steamId"], "7656");
 
     let res = server
         .patch("/api/users/me")
@@ -228,10 +180,9 @@ async fn update_sound_and_steam_fields() {
     let res = server
         .patch("/api/users/me")
         .authorization_bearer(&token)
-        .json(&json!({ "introSoundAttachmentId": null, "steamId": null }))
+        .json(&json!({ "introSoundAttachmentId": null }))
         .await;
     res.assert_status_ok();
     let body: serde_json::Value = res.json();
     assert!(body["introSoundUrl"].is_null());
-    assert!(body["steamId"].is_null());
 }

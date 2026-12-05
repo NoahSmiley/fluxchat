@@ -10,43 +10,9 @@ describe("useNotifStore", () => {
       categorySettings: {},
       mutedChannels: {},
       mutedCategories: {},
-      mutedUsers: [],
       mutedMentionChannels: {},
       mutedMentionCategories: {},
       defaultChannelSetting: "only_mentions",
-    });
-  });
-
-  // ── muteUser / unmuteUser / isUserMuted ──
-
-  describe("user muting", () => {
-    it("muteUser adds user to muted list", () => {
-      useNotifStore.getState().muteUser("u1");
-      expect(useNotifStore.getState().isUserMuted("u1")).toBe(true);
-    });
-
-    it("muteUser does not duplicate user", () => {
-      useNotifStore.getState().muteUser("u1");
-      useNotifStore.getState().muteUser("u1");
-      expect(useNotifStore.getState().mutedUsers).toEqual(["u1"]);
-    });
-
-    it("isUserMuted returns false for unknown user", () => {
-      expect(useNotifStore.getState().isUserMuted("unknown")).toBe(false);
-    });
-
-    it("unmuteUser removes user from muted list", () => {
-      useNotifStore.getState().muteUser("u1");
-      useNotifStore.getState().unmuteUser("u1");
-      expect(useNotifStore.getState().isUserMuted("u1")).toBe(false);
-    });
-
-    it("unmuteUser preserves other muted users", () => {
-      useNotifStore.getState().muteUser("u1");
-      useNotifStore.getState().muteUser("u2");
-      useNotifStore.getState().unmuteUser("u1");
-      expect(useNotifStore.getState().isUserMuted("u1")).toBe(false);
-      expect(useNotifStore.getState().isUserMuted("u2")).toBe(true);
     });
   });
 
@@ -178,7 +144,6 @@ describe("useNotifStore", () => {
     it("store uses flux-notif-prefs as persistence key", () => {
       // Set some state to trigger persistence
       useNotifStore.getState().setChannelSetting("ch1", "all");
-      useNotifStore.getState().muteUser("u1");
 
       // The persist middleware writes to localStorage under the configured name
       const stored = localStorage.getItem("flux-notif-prefs");
@@ -186,7 +151,6 @@ describe("useNotifStore", () => {
 
       const parsed = JSON.parse(stored!);
       expect(parsed.state.channelSettings).toEqual({ ch1: "all" });
-      expect(parsed.state.mutedUsers).toEqual(["u1"]);
     });
 
     it("persists all partialized fields", () => {
@@ -194,7 +158,6 @@ describe("useNotifStore", () => {
       useNotifStore.getState().setCategorySetting("cat1", "none");
       useNotifStore.getState().muteChannel("ch2", -1);
       useNotifStore.getState().muteCategory("cat2", -1);
-      useNotifStore.getState().muteUser("u1");
       useNotifStore.getState().setMuteChannelMentions("ch3", true);
       useNotifStore.getState().setMuteCategoryMentions("cat3", true);
       useNotifStore.getState().setDefaultChannelSetting("all");
@@ -206,7 +169,6 @@ describe("useNotifStore", () => {
       expect(parsed.state.categorySettings).toEqual({ cat1: "none" });
       expect(parsed.state.mutedChannels).toEqual({ ch2: -1 });
       expect(parsed.state.mutedCategories).toEqual({ cat2: -1 });
-      expect(parsed.state.mutedUsers).toEqual(["u1"]);
       expect(parsed.state.mutedMentionChannels).toEqual({ ch3: true });
       expect(parsed.state.mutedMentionCategories).toEqual({ cat3: true });
       expect(parsed.state.defaultChannelSetting).toBe("all");

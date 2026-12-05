@@ -55,10 +55,6 @@ impl PageMeta {
             .iter()
             .filter(move |l| l.rel.iter().any(|r| r == rel))
     }
-
-    pub fn is_empty(&self) -> bool {
-        self.metas.is_empty() && self.title.is_none()
-    }
 }
 
 /// Elements whose content is not markup.

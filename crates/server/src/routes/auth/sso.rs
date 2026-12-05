@@ -161,11 +161,6 @@ pub async fn sso_poll(
                     username: user.username.clone(),
                     image: None,
                     role: server.role().to_string(),
-                    ring_style: "default".to_string(),
-                    ring_spin: false,
-                    ring_pattern_seed: None,
-                    banner_css: None,
-                    banner_pattern_seed: None,
                 },
                 None,
             )

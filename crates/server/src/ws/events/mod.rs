@@ -116,10 +116,6 @@ pub enum ClientEvent {
         #[serde(default)]
         e2ee: u32,
     },
-    VoiceDrinkUpdate {
-        channel_id: String,
-        drink_count: i32,
-    },
     PlaySound {
         channel_id: String,
         sound_id: String,

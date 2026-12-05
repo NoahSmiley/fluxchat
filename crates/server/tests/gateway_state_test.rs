@@ -107,21 +107,6 @@ async fn voice_channel_participants() {
 }
 
 #[tokio::test]
-async fn update_drink_count() {
-    let gw = GatewayState::new();
-    let (tx, _rx) = make_tx();
-    let cid = gw.next_client_id();
-    gw.register(cid, "u1".into(), "alice".into(), tx, "online".into())
-        .await;
-
-    gw.voice_join(cid, "vc1", None).await;
-    gw.update_drink_count("u1", "vc1", 5).await;
-
-    let participants = gw.voice_channel_participants("vc1").await;
-    assert_eq!(participants[0].drink_count, 5);
-}
-
-#[tokio::test]
 async fn rename_reaches_the_call_and_later_joins() {
     let gw = GatewayState::new();
     let (tx1, _rx1) = make_tx();

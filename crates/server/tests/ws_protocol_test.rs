@@ -98,10 +98,10 @@ fn server_events() {
             participants: vec![VoiceParticipant {
                 user_id: s("u1"),
                 username: s("al"),
-                drink_count: 2
+                drink_count: 0
             }],
         }),
-        json!({"type": "voice_state", "channelId": "v1", "participants": [{"userId": "u1", "username": "al", "drinkCount": 2}]})
+        json!({"type": "voice_state", "channelId": "v1", "participants": [{"userId": "u1", "username": "al", "drinkCount": 0}]})
     );
     assert_eq!(
         encode(ServerEvent::VoiceJoinLeave {
@@ -166,14 +166,8 @@ fn server_events() {
             username: s("al"),
             image: None,
             role: s("member"),
-            ring_style: s("default"),
-            ring_spin: false,
-            ring_pattern_seed: None,
-            banner_css: None,
-            banner_pattern_seed: Some(4),
         }),
-        json!({"type": "member_joined", "serverId": "s1", "userId": "u1", "username": "al", "image": null, "role": "member",
-               "ringStyle": "default", "ringSpin": false, "bannerPatternSeed": 4})
+        json!({"type": "member_joined", "serverId": "s1", "userId": "u1", "username": "al", "image": null, "role": "member"})
     );
     assert_eq!(
         encode(ServerEvent::ChannelUpdate {
@@ -188,13 +182,8 @@ fn server_events() {
             user_id: s("u1"),
             username: Some(s("al")),
             image: Some(None),
-            ring_style: None,
-            ring_spin: Some(true),
-            ring_pattern_seed: None,
-            banner_css: None,
-            banner_pattern_seed: None,
         }),
-        json!({"type": "profile_update", "userId": "u1", "username": "al", "image": null, "ringSpin": true})
+        json!({"type": "profile_update", "userId": "u1", "username": "al", "image": null})
     );
     assert_eq!(
         encode(ServerEvent::ActivityUpdate {
@@ -340,11 +329,10 @@ fn server_events() {
         encode(ServerEvent::RoomInvite {
             channel_id: s("r1"),
             channel_name: s("Room"),
-            inviter_id: s("u1"),
             inviter_username: s("al"),
             server_id: s("s1")
         }),
-        json!({"type": "room_invite", "channelId": "r1", "channelName": "Room", "inviterId": "u1", "inviterUsername": "al", "serverId": "s1"})
+        json!({"type": "room_invite", "channelId": "r1", "channelName": "Room", "inviterUsername": "al", "serverId": "s1"})
     );
     assert_eq!(
         encode(ServerEvent::RoomForceMove {
@@ -491,10 +479,6 @@ fn client_events() {
     assert!(matches!(
         decode(json!({"type": "update_activity", "activity": null})),
         ClientEvent::UpdateActivity { activity: None }
-    ));
-    assert!(matches!(
-        decode(json!({"type": "voice_drink_update", "channelId": "v1", "drinkCount": 4})),
-        ClientEvent::VoiceDrinkUpdate { channel_id, drink_count } if channel_id == "v1" && drink_count == 4
     ));
     assert!(
         matches!(decode(json!({"type": "update_status", "status": "dnd"})), ClientEvent::UpdateStatus { status } if status == "dnd")

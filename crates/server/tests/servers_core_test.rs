@@ -67,35 +67,6 @@ async fn list_servers_returns_user_servers() {
 }
 
 #[tokio::test]
-async fn get_server_as_member() {
-    let (server, _pool, _user_id, token, server_id) = setup_with_server().await;
-
-    let res = server
-        .get(&format!("/api/servers/{}", server_id))
-        .authorization_bearer(&token)
-        .await;
-
-    res.assert_status_ok();
-    let body: serde_json::Value = res.json();
-    assert_eq!(body["id"], server_id);
-    assert_eq!(body["role"], "owner");
-}
-
-#[tokio::test]
-async fn get_server_as_non_member_returns_403() {
-    let (server, pool, _user_id, _token, server_id) = setup_with_server().await;
-
-    let (_, outsider_token) = common::create_test_user(&pool, "outsider").await;
-
-    let res = server
-        .get(&format!("/api/servers/{}", server_id))
-        .authorization_bearer(&outsider_token)
-        .await;
-
-    res.assert_status(StatusCode::FORBIDDEN);
-}
-
-#[tokio::test]
 async fn create_channel_as_owner() {
     let (server, _pool, _user_id, token, server_id) = setup_with_server().await;
 
@@ -142,6 +113,36 @@ async fn create_channel_as_member_returns_403() {
         .await;
 
     res.assert_status(StatusCode::FORBIDDEN);
+}
+
+/// Game channels can no longer be made, but a database may still hold some
+/// from early 2026, and they are listed like any other channel.
+#[tokio::test]
+async fn game_channels_cannot_be_created_but_old_ones_are_listed() {
+    let (server, pool, _user_id, token, server_id) = setup_with_server().await;
+
+    let res = server
+        .post(&format!("/api/servers/{server_id}/channels"))
+        .authorization_bearer(&token)
+        .json(&json!({ "name": "minecraft", "type": "game" }))
+        .await;
+    res.assert_status(StatusCode::BAD_REQUEST);
+
+    sqlx::query(
+        "INSERT INTO channels (id, server_id, name, type, created_at) VALUES ('g1', ?, 'minecraft', 'game', '')",
+    )
+    .bind(&server_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let channels: Vec<serde_json::Value> = server
+        .get(&format!("/api/servers/{server_id}/channels"))
+        .authorization_bearer(&token)
+        .await
+        .json();
+    assert!(channels
+        .iter()
+        .any(|c| c["id"] == "g1" && c["type"] == "game"));
 }
 
 #[tokio::test]

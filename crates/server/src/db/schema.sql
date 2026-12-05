@@ -13,12 +13,8 @@ CREATE TABLE IF NOT EXISTS "user" (
     createdAt TEXT NOT NULL,
     updatedAt TEXT NOT NULL,
     public_key TEXT,
-    ring_style TEXT NOT NULL DEFAULT 'default',
-    ring_spin INTEGER NOT NULL DEFAULT 0,
-    ring_pattern_seed INTEGER,
     banner_css TEXT,
     banner_pattern_seed INTEGER,
-    steam_id TEXT,
     status TEXT NOT NULL DEFAULT 'online',
     intro_sound_attachment_id TEXT,
     exit_sound_attachment_id TEXT
@@ -54,6 +50,8 @@ CREATE TABLE IF NOT EXISTS "servers" (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     owner_id TEXT NOT NULL REFERENCES "user"(id),
+    -- Unused since invite codes went (the one server gets 'none'). SQLite
+    -- cannot drop a UNIQUE column in place, so it stays.
     invite_code TEXT UNIQUE NOT NULL,
     created_at TEXT NOT NULL
 );
@@ -93,13 +91,6 @@ CREATE TABLE IF NOT EXISTS "memberships" (
     joined_at TEXT NOT NULL,
     role_updated_at TEXT,
     PRIMARY KEY (user_id, server_id)
-);
-
-CREATE TABLE IF NOT EXISTS "email_whitelist" (
-    id TEXT PRIMARY KEY,
-    email TEXT UNIQUE NOT NULL,
-    added_by TEXT NOT NULL REFERENCES "user"(id),
-    added_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS "reactions" (
@@ -214,47 +205,6 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
     message_id,
     plaintext,
     tokenize='porter unicode61'
-);
-
-CREATE TABLE IF NOT EXISTS "roadmap_items" (
-    id TEXT PRIMARY KEY,
-    server_id TEXT NOT NULL REFERENCES "servers"(id) ON DELETE CASCADE,
-    title TEXT NOT NULL,
-    description TEXT NOT NULL DEFAULT '',
-    status TEXT NOT NULL DEFAULT 'planned',
-    category TEXT,
-    created_by TEXT NOT NULL REFERENCES "user"(id),
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_roadmap_server ON roadmap_items(server_id);
-
-CREATE TABLE IF NOT EXISTS "gallery_sets" (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    description TEXT NOT NULL DEFAULT '',
-    creator_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
-    cover_attachment_id TEXT REFERENCES "attachments"(id) ON DELETE SET NULL,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_gallery_sets_creator ON gallery_sets(creator_id);
-
-CREATE TABLE IF NOT EXISTS "gallery_set_images" (
-    id TEXT PRIMARY KEY,
-    set_id TEXT NOT NULL REFERENCES "gallery_sets"(id) ON DELETE CASCADE,
-    attachment_id TEXT NOT NULL REFERENCES "attachments"(id) ON DELETE CASCADE,
-    name TEXT NOT NULL,
-    position INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_gallery_set_images_set ON gallery_set_images(set_id);
-
-CREATE TABLE IF NOT EXISTS "gallery_subscriptions" (
-    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
-    set_id TEXT NOT NULL REFERENCES "gallery_sets"(id) ON DELETE CASCADE,
-    created_at TEXT NOT NULL,
-    PRIMARY KEY (user_id, set_id)
 );
 
 -- Spotify / YouTube group listening.

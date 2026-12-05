@@ -1,12 +1,11 @@
 import type { Attachment, DMMessage, Embed, Message } from "./message.js";
 import type { Channel, VoiceParticipant } from "./channel.js";
-import type { MemberRole, RingStyle } from "./server.js";
+import type { MemberRole } from "./server.js";
 import type { ActivityInfo, PresenceStatus, QueueItem } from "./user.js";
 
 export type {
   Server,
   ServerWithRole,
-  RingStyle,
   MemberWithUser,
   MemberRole,
   UpdateServerRequest,
@@ -98,13 +97,13 @@ export type WSServerEvent =
   | { type: "message"; message: Message; attachments?: Attachment[] }
   | { type: "typing"; channelId: string; userId: string; active: boolean }
   | { type: "presence"; userId: string; status: PresenceStatus }
-  | { type: "member_joined"; serverId: string; userId: string; username: string; image: string | null; role: MemberRole; ringStyle: RingStyle; ringSpin: boolean; ringPatternSeed?: number | null; bannerCss?: string | null; bannerPatternSeed?: number | null }
+  | { type: "member_joined"; serverId: string; userId: string; username: string; image: string | null; role: MemberRole }
   | { type: "member_left"; serverId: string; userId: string }
   | { type: "server_updated"; serverId: string; name: string }
   | { type: "server_deleted"; serverId: string }
   | { type: "member_role_updated"; serverId: string; userId: string; role: MemberRole }
   | { type: "channel_update"; channelId: string; name?: string; bitrate: number | null }
-  | { type: "profile_update"; userId: string; username?: string; image?: string | null; ringStyle?: RingStyle; ringSpin?: boolean; ringPatternSeed?: number | null; bannerCss?: string | null; bannerPatternSeed?: number | null }
+  | { type: "profile_update"; userId: string; username?: string; image?: string | null }
   | { type: "voice_state"; channelId: string; participants: VoiceParticipant[] }
   | { type: "reaction_add"; messageId: string; userId: string; emoji: string }
   | { type: "reaction_remove"; messageId: string; userId: string; emoji: string }

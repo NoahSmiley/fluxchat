@@ -13,13 +13,13 @@ export const OTHER_CHANNEL_ID = "fx-design";
 export const DM_ID = "fx-dm-tim";
 
 export const SELF: SessionUser = {
-  id: "fx-noah", email: "noah@example.com", username: "noah", image: null, ringStyle: "default", ringSpin: false, status: "online",
+  id: "fx-noah", email: "noah@example.com", username: "noah", image: null, status: "online",
 };
 
 function member(userId: string, username: string, role: MemberWithUser["role"] = "member"): MemberWithUser {
   return {
     userId, serverId: SERVER_ID, role, joinedAt: "2025-06-01T12:00:00Z", username, image: null,
-    ringStyle: "default", ringSpin: false, steamId: null, ringPatternSeed: null, bannerCss: null, bannerPatternSeed: null,
+    bannerCss: null, bannerPatternSeed: null,
   };
 }
 

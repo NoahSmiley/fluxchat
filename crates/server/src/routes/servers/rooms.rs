@@ -100,7 +100,6 @@ pub async fn invite_to_room(
             &ServerEvent::RoomInvite {
                 channel_id,
                 channel_name: room_name,
-                inviter_id: user.id,
                 inviter_username: user.username,
                 server_id,
             },

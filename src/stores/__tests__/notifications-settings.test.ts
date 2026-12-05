@@ -10,7 +10,6 @@ describe("useNotifStore", () => {
       categorySettings: {},
       mutedChannels: {},
       mutedCategories: {},
-      mutedUsers: [],
       mutedMentionChannels: {},
       mutedMentionCategories: {},
       defaultChannelSetting: "only_mentions",
@@ -38,10 +37,6 @@ describe("useNotifStore", () => {
 
     it("mutedCategories defaults to empty object", () => {
       expect(useNotifStore.getState().mutedCategories).toEqual({});
-    });
-
-    it("mutedUsers defaults to empty array", () => {
-      expect(useNotifStore.getState().mutedUsers).toEqual([]);
     });
 
     it("mutedMentionChannels defaults to empty object", () => {

@@ -164,13 +164,6 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
             action,
             e2ee,
         } => voice::voice_state(state, conn, &channel_id, &action, e2ee).await,
-        ClientEvent::VoiceDrinkUpdate {
-            channel_id,
-            drink_count,
-        } => {
-            voice::drink_update(state, conn, channel_id, drink_count).await;
-            Ok(())
-        }
         ClientEvent::PlaySound {
             channel_id,
             sound_id,

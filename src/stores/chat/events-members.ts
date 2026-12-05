@@ -45,12 +45,9 @@ export function handleMemberJoined(event: WSServerEventOf<"member_joined">) {
         image: event.image,
         role: event.role,
         joinedAt: new Date().toISOString(),
-        ringStyle: event.ringStyle,
-        ringSpin: event.ringSpin,
-        steamId: null,
-        ringPatternSeed: event.ringPatternSeed ?? null,
-        bannerCss: event.bannerCss ?? null,
-        bannerPatternSeed: event.bannerPatternSeed ?? null,
+        // Someone new has no header yet.
+        bannerCss: null,
+        bannerPatternSeed: null,
       }],
     }));
   }

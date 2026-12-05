@@ -22,7 +22,7 @@ export function handleMessage({ message, attachments }: WSServerEventOf<"message
   }
 
   if (isFromSelf || (msg.channelId === state.activeChannelId && document.hasFocus())) return;
-  if (shouldNotifyChannel(msg.channelId, msg.senderId, msg.content, channel?.parentId, self?.username)) {
+  if (shouldNotifyChannel(msg.channelId, msg.content, channel?.parentId, self?.username)) {
     playMessageSound();
     showDesktopNotification(state.members.find((m) => m.userId === msg.senderId)?.username ?? "Someone", msg.content);
   }
@@ -31,9 +31,7 @@ export function handleMessage({ message, attachments }: WSServerEventOf<"message
 /** Unread dot unless the channel/category is muted; mention badge unless mentions are muted too. */
 function trackUnread(msg: Message, parentId: string | null, selfUsername: string | undefined) {
   const notif = useNotifStore.getState();
-  if (notif.isUserMuted(msg.senderId)) return;
-
-  const muted = notif.isChannelMuted(msg.channelId) || (!!parentId && notif.isCategoryMuted(parentId));
+  const muted =notif.isChannelMuted(msg.channelId) || (!!parentId && notif.isCategoryMuted(parentId));
   const mentionMuted = notif.isChannelMentionMuted(msg.channelId) || (!!parentId && notif.isCategoryMentionMuted(parentId));
   const countMention = !!selfUsername && isUserMentioned(msg.content, selfUsername) && !mentionMuted;
   if (muted && !countMention) return;

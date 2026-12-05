@@ -10,10 +10,6 @@ use crate::models::{SOUND_URL_COLUMNS, SOUND_URL_JOINS};
 use crate::ws::events::ServerEvent;
 use crate::AppState;
 
-const RING_STYLES: &[&str] = &[
-    "default", "chroma", "pulse", "wave", "ember", "frost", "neon", "galaxy", "none",
-];
-
 /// Avatars and banners are stored inline as data URLs.
 const MAX_IMAGE_LEN: usize = 5_000_000;
 
@@ -24,10 +20,6 @@ pub struct Profile {
     username: String,
     email: String,
     image: Option<String>,
-    ring_style: String,
-    ring_spin: bool,
-    steam_id: Option<String>,
-    ring_pattern_seed: Option<i64>,
     banner_css: Option<String>,
     banner_pattern_seed: Option<i64>,
     status: String,
@@ -43,10 +35,6 @@ pub struct UpdateUserRequest {
     username: Option<String>,
     #[serde(default, deserialize_with = "present")]
     image: Option<Value>,
-    ring_style: Option<String>,
-    ring_spin: Option<bool>,
-    #[serde(default, deserialize_with = "present")]
-    steam_id: Option<Value>,
     #[serde(default, deserialize_with = "present")]
     intro_sound_attachment_id: Option<Value>,
     #[serde(default, deserialize_with = "present")]
@@ -74,9 +62,6 @@ fn nullable_text(value: &Option<Value>) -> Option<Option<&str>> {
 struct ProfileChanges<'a> {
     username: Option<&'a str>,
     image: Option<Option<&'a str>>,
-    ring_style: Option<&'a str>,
-    ring_spin: Option<bool>,
-    steam_id: Option<Option<&'a str>>,
     banner_css: Option<Option<&'a str>>,
     intro_sound_attachment_id: Option<Option<&'a str>>,
     exit_sound_attachment_id: Option<Option<&'a str>>,
@@ -112,21 +97,6 @@ impl<'a> ProfileChanges<'a> {
             changes.image = Some(image);
         }
 
-        if let Some(style) = body.ring_style.as_deref() {
-            if !RING_STYLES.contains(&style) {
-                return Err(AppError::bad_request("Invalid ring style"));
-            }
-            changes.ring_style = Some(style);
-        }
-
-        changes.ring_spin = body.ring_spin;
-
-        changes.steam_id = match nullable_text(&body.steam_id) {
-            Some(None) => Some(None),
-            Some(Some(id)) if !id.trim().is_empty() => Some(Some(id.trim())),
-            _ => None,
-        };
-
         if let Some(banner) = nullable_text(&body.banner_css) {
             if banner.is_some_and(|b| b.len() > MAX_IMAGE_LEN) {
                 return Err(AppError::bad_request("Banner image too large (max ~4MB)"));
@@ -145,9 +115,6 @@ impl<'a> ProfileChanges<'a> {
     fn is_empty(&self) -> bool {
         self.username.is_none()
             && self.image.is_none()
-            && self.ring_style.is_none()
-            && self.ring_spin.is_none()
-            && self.steam_id.is_none()
             && self.banner_css.is_none()
             && self.intro_sound_attachment_id.is_none()
             && self.exit_sound_attachment_id.is_none()
@@ -162,7 +129,6 @@ impl<'a> ProfileChanges<'a> {
         }
         let nullable_columns = [
             ("image", self.image),
-            ("steam_id", self.steam_id),
             ("banner_css", self.banner_css),
             ("intro_sound_attachment_id", self.intro_sound_attachment_id),
             ("exit_sound_attachment_id", self.exit_sound_attachment_id),
@@ -171,12 +137,6 @@ impl<'a> ProfileChanges<'a> {
             if let Some(value) = value {
                 sql.push(format_args!(", {column} = ")).push_bind(value);
             }
-        }
-        if let Some(style) = self.ring_style {
-            sql.push(", ring_style = ").push_bind(style);
-        }
-        if let Some(spin) = self.ring_spin {
-            sql.push(", ring_spin = ").push_bind(spin);
         }
         sql.push(" WHERE id = ").push_bind(user_id);
         sql.build().execute(db).await?;
@@ -212,8 +172,8 @@ fn username_taken() -> AppError {
 
 async fn fetch_profile(db: &SqlitePool, user_id: &str) -> sqlx::Result<Option<Profile>> {
     sqlx::query_as(&format!(
-        r#"SELECT u.id, u.username, u.email, u.image, u.ring_style, u.ring_spin, u.steam_id,
-                  u.ring_pattern_seed, u.banner_css, u.banner_pattern_seed, u.status, {SOUND_URL_COLUMNS}
+        r#"SELECT u.id, u.username, u.email, u.image, u.banner_css, u.banner_pattern_seed,
+                  u.status, {SOUND_URL_COLUMNS}
            FROM "user" u
            {SOUND_URL_JOINS}
            WHERE u.id = ?"#
@@ -221,17 +181,6 @@ async fn fetch_profile(db: &SqlitePool, user_id: &str) -> sqlx::Result<Option<Pr
     .bind(user_id)
     .fetch_optional(db)
     .await
-}
-
-/// GET /api/users/me
-pub async fn get_me(
-    State(state): State<Arc<AppState>>,
-    user: AuthUser,
-) -> AppResult<Json<Profile>> {
-    fetch_profile(&state.db, &user.id)
-        .await?
-        .map(Json)
-        .ok_or_else(|| AppError::not_found("User not found"))
 }
 
 /// PATCH /api/users/me
@@ -270,11 +219,6 @@ pub async fn update_me(
                 user_id: user.id,
                 username: changes.username.map(str::to_string),
                 image: changes.image.map(|image| image.map(str::to_string)),
-                ring_style: changes.ring_style.map(str::to_string),
-                ring_spin: changes.ring_spin,
-                ring_pattern_seed: None,
-                banner_css: None,
-                banner_pattern_seed: None,
             },
             None,
         )

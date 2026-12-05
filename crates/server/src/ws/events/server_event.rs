@@ -68,16 +68,6 @@ pub enum ServerEvent {
         /// `Some(None)` clears the avatar.
         #[serde(skip_serializing_if = "Option::is_none")]
         image: Option<Option<String>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        ring_style: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        ring_spin: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        ring_pattern_seed: Option<Option<i64>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        banner_css: Option<Option<String>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        banner_pattern_seed: Option<Option<i64>>,
     },
     VoiceState {
         channel_id: String,
@@ -110,14 +100,6 @@ pub enum ServerEvent {
         username: String,
         image: Option<String>,
         role: String,
-        ring_style: String,
-        ring_spin: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        ring_pattern_seed: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        banner_css: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        banner_pattern_seed: Option<i64>,
     },
     MemberLeft {
         server_id: String,
@@ -167,7 +149,6 @@ pub enum ServerEvent {
     RoomInvite {
         channel_id: String,
         channel_name: String,
-        inviter_id: String,
         inviter_username: String,
         server_id: String,
     },

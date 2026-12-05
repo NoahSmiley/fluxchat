@@ -37,10 +37,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 
     let api_routes = Router::new()
         .route("/servers", get(servers::list_servers))
-        .route(
-            "/servers/{serverId}",
-            get(servers::get_server).patch(servers::update_server),
-        )
+        .route("/servers/{serverId}", patch(servers::update_server))
         .route("/servers/{serverId}/members", get(servers::list_members))
         .route(
             "/servers/{serverId}/members/me",
@@ -90,7 +87,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/dms/{dmChannelId}/messages/search",
             get(dms::search_dm_messages),
         )
-        .route("/users/me", get(users::get_me).patch(users::update_me))
+        .route("/users/me", patch(users::update_me))
         .route("/users/me/public-key", put(keys::set_public_key))
         .route("/users/{userId}/public-key", get(keys::get_public_key))
         .route("/voice/token", post(voice::get_token))
