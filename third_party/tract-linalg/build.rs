@@ -9,22 +9,12 @@ use liquid_core::{Value, ValueView};
 
 use std::{env, ffi, fs, path};
 
-#[path = "arm64/apple_amx/instructions.rs"]
-mod apple_amx_instructions;
-
 fn var(k: &str) -> String {
     env::var(k).unwrap()
 }
 
 fn use_masm() -> bool {
     env::var("CARGO_CFG_TARGET_ENV") == Ok("msvc".to_string()) && var("HOST").contains("-windows-")
-}
-
-fn include_amx() -> bool {
-    let arch = var("CARGO_CFG_TARGET_ARCH");
-    let os = var("CARGO_CFG_TARGET_OS");
-    os == "macos"
-        || (env::var("CARGO_FEATURE_APPLE_AMX_IOS").is_ok() && os == "ios" && arch == "aarch64")
 }
 
 fn jump_table() -> Vec<String> {
@@ -146,27 +136,8 @@ fn main() {
                 cc::Build::new().files(files).flag("-mfma").static_flag(true).compile("x86_64_fma");
             }
         }
-        "arm" | "armv7" => {
-            let files = preprocess_files("arm32/armvfpv2", &[], &suffix, false);
-            cc::Build::new()
-                .files(files)
-                .flag("-marm")
-                .flag("-mfpu=vfp")
-                .static_flag(true)
-                .compile("armvfpv2");
-            let files = preprocess_files(
-                "arm32/armv7neon",
-                &[("core", vec!["cortexa7", "cortexa9", "generic"])],
-                &suffix,
-                false,
-            );
-            cc::Build::new()
-                .files(files)
-                .flag("-marm")
-                .flag("-mfpu=neon")
-                .static_flag(true)
-                .compile("armv7neon");
-        }
+        // Flux: no 32-bit ARM ("arm" | "armv7") kernels and no Apple AMX kernels (see
+        // src/arm64.rs); everything else as upstream.
         "aarch64" => {
             let files = preprocess_files(
                 "arm64/arm64simd",
@@ -175,10 +146,6 @@ fn main() {
                 false,
             );
             cc::Build::new().files(files).static_flag(true).compile("arm64simd");
-            if include_amx() {
-                let files = preprocess_files("arm64/apple_amx", &[], &suffix, false);
-                cc::Build::new().files(files).static_flag(true).compile("appleamx");
-            }
             if std::env::var("CARGO_FEATURE_NO_FP16").is_err() {
                 let config =
                     ConfigForHalf::probe().expect("No configuration found for fp16 support");
@@ -291,13 +258,9 @@ fn preprocess_file(
         globals.insert(k.to_string().into(), liquid::model::Value::scalar(*v));
     }
     let partials = load_partials(template.as_ref().parent().unwrap(), msvc);
-    let mut parser = liquid::ParserBuilder::with_stdlib()
+    let parser = liquid::ParserBuilder::with_stdlib()
         .partials(liquid::partials::LazyCompiler::new(partials))
         .filter(F16);
-    if include_amx() {
-        parser = apple_amx_instructions::register(parser);
-        globals.extend(apple_amx_instructions::globals());
-    }
     if let Err(e) = parser
         .build()
         .and_then(|p| p.parse(&input))

@@ -32,8 +32,8 @@ pub mod x86_64_fma;
 #[cfg(target_arch = "aarch64")]
 pub mod arm64;
 
-#[cfg(any(target_arch = "arm", target_arch = "armv7"))]
-pub mod arm32;
+// Flux: upstream's 32-bit ARM kernels (`arm32`) are left out. Flux builds for aarch64 and x86_64;
+// a 32-bit ARM build would run the generic kernels.
 
 pub use self::frame::{element_wise, lut, mmm};
 
@@ -154,8 +154,6 @@ pub fn best() -> Ops {
     let mut ops = generic();
     #[cfg(target_arch = "x86_64")]
     x86_64_fma::plug(&mut ops);
-    #[cfg(any(target_arch = "arm", target_arch = "armv7"))]
-    arm32::plug(&mut ops);
     #[cfg(target_arch = "aarch64")]
     arm64::plug(&mut ops);
     ops

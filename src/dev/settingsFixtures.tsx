@@ -33,8 +33,8 @@ import { VoiceSettingsEnvContext } from "@/components/settings/voiceEnv.js";
 
 // The engine's catalogue as crates/flux-voice/src/models.rs reports it.
 const MODELS: NativeModel[] = [
-  { id: "dpdfnet2", name: "DPDFNet-2", latencyMs: 50, cpuMs: 3.94, description: "Best quality, keeps speech intact under keyboard noise", available: true, isDefault: true, isLight: false, note: null },
-  { id: "deepfilternet3", name: "DeepFilterNet3", latencyMs: 30, cpuMs: 0.652, description: "Light: for slower computers", available: true, isDefault: false, isLight: true, note: null },
+  { id: "dpdfnet2", name: "DPDFNet-2", latencyMs: 50, cpuMs: 2.37, description: "Best quality, keeps speech intact under keyboard noise", available: true, isDefault: true, isLight: false, note: null },
+  { id: "deepfilternet3", name: "DeepFilterNet3", latencyMs: 30, cpuMs: 0.3, description: "Light: for slower computers", available: true, isDefault: false, isLight: true, note: null },
   { id: "rnnoise", name: "RNNoise", latencyMs: 10, cpuMs: 0.027, description: "Lightest neural model, removes less noise", available: true, isDefault: false, isLight: false, note: null },
   { id: "webrtc", name: "WebRTC", latencyMs: 0, cpuMs: 0.008, description: "Classic statistical suppressor", available: true, isDefault: false, isLight: false, note: null },
   { id: "off", name: "Off", latencyMs: 0, cpuMs: 0, description: "No noise suppression", available: true, isDefault: false, isLight: false, note: null },

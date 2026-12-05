@@ -1,6 +1,10 @@
 #![allow(clippy::excessive_precision)]
-#[cfg(any(target_os = "macos", all(target_os = "ios", feature = "apple-amx-ios")))]
-mod apple_amx;
+// Flux: upstream's Apple AMX kernels (`apple_amx`) are left out, so macOS runs the NEON kernels
+// below. Flux's models multiply small matrices (one 10 ms frame at a time, 64-wide GRUs), where
+// the AMX kernels spend their time storing tiles and starting and stopping the coprocessor. On an
+// M4 Pro DPDFNet-2 takes 2.37 ms a frame with NEON against 3.70 ms with AMX, DeepFilterNet3 0.30
+// against 0.66 and Silero VAD 0.029 against 0.042, and the output is bit-identical (both
+// accumulate in the same order).
 mod arm64simd;
 pub mod cortex_a53;
 mod cortex_a55;
@@ -91,22 +95,6 @@ lazy_static::lazy_static! {
             major.parse::<usize>().ok()
         }
     };
-}
-
-#[cfg(target_os = "macos")]
-pub fn has_amx() -> bool {
-    // Flux: the NEON kernels on macOS, not AMX. Flux's models multiply small matrices (one
-    // frame at a time, 64-wide GRUs), where the AMX kernels spend their time storing tiles and
-    // starting and stopping the coprocessor. On an M4 Pro DPDFNet-2 takes 2.37 ms a frame with
-    // NEON against 3.70 ms with AMX, DeepFilterNet3 0.30 against 0.66 and Silero VAD 0.029
-    // against 0.042, and the output is bit-identical (both accumulate in the same order).
-    false
-}
-
-#[cfg(all(target_os = "ios", feature = "apple-amx-ios"))]
-fn has_amx() -> bool {
-    // iPhone12,1 is the one branded "iPhone 11", with Apple A13 bionic, first CPU featuring amx
-    IPHONE_MODEL_MAJOR.map(|it| it >= 12).unwrap_or(false)
 }
 
 #[inline]
@@ -301,15 +289,5 @@ pub fn plug(ops: &mut Ops) {
         ops.mul_by_scalar_f16 = Box::new(|| arm64fp16_mul_by_scalar_f16_32n::ew());
     } else {
         log::info!("No native fp16 support");
-    }
-    #[cfg(any(target_os = "macos", all(target_os = "ios", feature = "apple-amx-ios")))]
-    {
-        if has_amx() {
-            log::info!("AMX optimisation activated");
-            ops.mmm_f32 = Box::new(|_, _, _| apple_amx::apple_amx_mmm_f32_32x32::mmm());
-            ops.mmv_f32 = Box::new(|_, _| apple_amx::apple_amx_mmm_f32_32x1::mmm());
-        } else {
-            log::info!("No AMX optimisation");
-        }
     }
 }
