@@ -1,13 +1,8 @@
-//! Resampling.
-//!
-//! * [`resample_resampy`]: offline, arbitrary ratio. A line-for-line port of
-//!   `resampy.resample` (the `kaiser_best`/`kaiser_fast` band-limited sinc
-//!   interpolators). librosa 0.9 uses it by default, so this is what Microsoft's
-//!   `dnsmos_local.py` runs when it converts 48 kHz clips to 16 kHz; matching
-//!   it keeps DNSMOS scores comparable with published numbers.
-//! * [`Decimator`] / [`Interpolator`]: streaming integer-ratio polyphase FIR
-//!   resamplers with exact integer group delay, used to run models whose
-//!   native rate is 48 kHz / M inside the 48 kHz engine.
+//! Offline resampling: [`resample_resampy`], arbitrary ratio. A line-for-line
+//! port of `resampy.resample` (the `kaiser_best`/`kaiser_fast` band-limited
+//! sinc interpolators). librosa 0.9 uses it by default, so this is what
+//! Microsoft's `dnsmos_local.py` runs when it converts 48 kHz clips to 16 kHz;
+//! matching it keeps DNSMOS scores comparable with published numbers.
 
 use std::f64::consts::PI;
 
@@ -168,140 +163,6 @@ pub fn resample_f32(x: &[f32], sr_orig: u32, sr_new: u32, filter: ResampyFilter)
         .collect()
 }
 
-/// Kaiser-windowed sinc low-pass, odd length (integer group delay),
-/// normalized to unit DC gain.
-fn lowpass_taps(num_taps: usize, cutoff: f64, beta: f64) -> Vec<f32> {
-    assert!(num_taps % 2 == 1);
-    let center = (num_taps / 2) as f64;
-    let i0_beta = bessel_i0(beta);
-    let mut taps: Vec<f64> = (0..num_taps)
-        .map(|k| {
-            let t = k as f64 - center;
-            let x = 2.0 * cutoff * t;
-            let sinc = if x == 0.0 {
-                1.0
-            } else {
-                (PI * x).sin() / (PI * x)
-            };
-            let r = t / center;
-            let w = bessel_i0(beta * (1.0 - r * r).max(0.0).sqrt()) / i0_beta;
-            2.0 * cutoff * sinc * w
-        })
-        .collect();
-    let sum: f64 = taps.iter().sum();
-    for t in taps.iter_mut() {
-        *t /= sum;
-    }
-    taps.into_iter().map(|t| t as f32).collect()
-}
-
-fn default_taps(factor: usize) -> Vec<f32> {
-    // Pass band to ~0.45 of the low-rate band, ~80 dB stop band.
-    lowpass_taps(48 * factor + 1, 0.46 / factor as f64, 8.0)
-}
-
-/// Streaming decimator by an integer factor (anti-alias FIR + keep every
-/// `factor`-th sample, phase 0). Group delay `(taps - 1) / 2` input samples.
-pub struct Decimator {
-    factor: usize,
-    taps: Vec<f32>,
-    buf: Vec<f32>,
-}
-
-impl Decimator {
-    pub fn new(factor: usize) -> Self {
-        assert!(factor >= 1);
-        let taps = default_taps(factor);
-        let buf = vec![0.0; taps.len() - 1];
-        Self { factor, taps, buf }
-    }
-
-    /// Group delay in input (high-rate) samples.
-    pub fn delay(&self) -> usize {
-        (self.taps.len() - 1) / 2
-    }
-
-    /// `input.len()` must be a multiple of `factor`; writes `input.len() / factor` samples.
-    pub fn process(&mut self, input: &[f32], output: &mut [f32]) {
-        debug_assert_eq!(input.len() % self.factor, 0);
-        debug_assert_eq!(output.len(), input.len() / self.factor);
-        let hist = self.taps.len() - 1;
-        self.buf.extend_from_slice(input);
-        for (j, out) in output.iter_mut().enumerate() {
-            // y[j] = sum_k h[k] x[j*M - k], newest sample at buf[hist + j*M]
-            let newest = hist + j * self.factor;
-            let mut acc = 0.0f32;
-            for (k, &h) in self.taps.iter().enumerate() {
-                acc += h * self.buf[newest - k];
-            }
-            *out = acc;
-        }
-        let drop = self.buf.len() - hist;
-        self.buf.drain(..drop);
-    }
-
-    pub fn reset(&mut self) {
-        let hist = self.taps.len() - 1;
-        self.buf.clear();
-        self.buf.resize(hist, 0.0);
-    }
-}
-
-/// Streaming interpolator by an integer factor (zero stuffing + FIR, gain
-/// compensated). Group delay `(taps - 1) / 2` output (high-rate) samples.
-pub struct Interpolator {
-    factor: usize,
-    taps: Vec<f32>,
-    hist: Vec<f32>,
-}
-
-impl Interpolator {
-    pub fn new(factor: usize) -> Self {
-        assert!(factor >= 1);
-        let taps = default_taps(factor);
-        let len = taps.len().div_ceil(factor);
-        Self {
-            factor,
-            taps,
-            hist: vec![0.0; len],
-        }
-    }
-
-    /// Group delay in output (high-rate) samples.
-    pub fn delay(&self) -> usize {
-        (self.taps.len() - 1) / 2
-    }
-
-    /// Writes `input.len() * factor` samples.
-    pub fn process(&mut self, input: &[f32], output: &mut [f32]) {
-        debug_assert_eq!(output.len(), input.len() * self.factor);
-        let m = self.factor;
-        let len = self.hist.len();
-        for (j, &x) in input.iter().enumerate() {
-            self.hist.rotate_right(1);
-            self.hist[0] = x;
-            for r in 0..m {
-                // v[jM + r] = M * sum_i h[r + iM] * e[j - i]
-                let mut acc = 0.0f32;
-                let mut i = 0;
-                while i < len {
-                    let k = r + i * m;
-                    if k >= self.taps.len() {
-                        break;
-                    }
-                    acc += self.taps[k] * self.hist[i];
-                    i += 1;
-                }
-                output[j * m + r] = acc * m as f32;
-            }
-        }
-    }
-
-    pub fn reset(&mut self) {
-        self.hist.iter_mut().for_each(|v| *v = 0.0);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,28 +178,5 @@ mod tests {
             err = err.max((v - (i as f64 * 0.03).sin()).abs());
         }
         assert!(err < 1e-3, "err {err}");
-    }
-
-    #[test]
-    fn decimator_interpolator_round_trip_delay() {
-        let m = 3;
-        let mut d = Decimator::new(m);
-        let mut u = Interpolator::new(m);
-        let n = 48_000;
-        let x: Vec<f32> = (0..n)
-            .map(|i| (2.0 * std::f32::consts::PI * 300.0 * i as f32 / 48_000.0).sin())
-            .collect();
-        let mut y = vec![0.0f32; n];
-        let mut low = vec![0.0f32; 160];
-        for (xc, yc) in x.chunks(480).zip(y.chunks_mut(480)) {
-            d.process(xc, &mut low);
-            u.process(&low, yc);
-        }
-        let delay = d.delay() + u.delay();
-        let mut err = 0.0f32;
-        for i in 2000..n {
-            err = err.max((y[i] - x[i - delay]).abs());
-        }
-        assert!(err < 2e-3, "err {err}");
     }
 }
