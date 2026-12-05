@@ -559,7 +559,7 @@ impl Drop for VoiceClient {
 /// sender (`e2ee`, the per-participant key provider of [`FrameKeys`]), the
 /// keys the call's MLS group hands in through [`VoiceClient::set_e2ee_key`]:
 /// the same 32 bytes the web client gives its `FluxKeyProvider`
-/// (src/lib/e2ee/livekit-keys.ts) and iOS its key provider, so all derive the
+/// (src/lib/e2ee/livekit-keys.ts), so both derive the
 /// same AES key (PBKDF2 with LiveKit's default salt). Nothing else in the
 /// audio path changes: frame encryption sits between the Opus encoder and
 /// the packetizer, after all of flux-audio's processing, and decryption

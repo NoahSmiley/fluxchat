@@ -563,48 +563,36 @@ impl Drop for StreamClient {
 }
 
 fn platform_targets() -> Result<Vec<StreamTarget>, VoiceError> {
-    #[cfg(any(target_os = "macos", windows))]
-    {
-        let list = flux_stream::platform::list_targets().map_err(stream_error)?;
-        Ok(list
-            .into_iter()
-            .map(|t| StreamTarget {
-                id: t.id,
-                kind: match t.kind {
-                    TargetKind::Display => "display",
-                    TargetKind::Window => "window",
-                    TargetKind::Application => "application",
-                },
-                name: t.name,
-                app_name: t.app_name,
-                width: t.width,
-                height: t.height,
-                refresh_hz: t.refresh_hz,
-            })
-            .collect())
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    Err(VoiceError::Stream(
-        "no screen capture on this platform".into(),
-    ))
+    let list = flux_stream::platform::list_targets().map_err(stream_error)?;
+    Ok(list
+        .into_iter()
+        .map(|t| StreamTarget {
+            id: t.id,
+            kind: match t.kind {
+                TargetKind::Display => "display",
+                TargetKind::Window => "window",
+                TargetKind::Application => "application",
+            },
+            name: t.name,
+            app_name: t.app_name,
+            width: t.width,
+            height: t.height,
+            refresh_hz: t.refresh_hz,
+        })
+        .collect())
 }
 
 fn platform_caps() -> Vec<StreamCaps> {
-    #[cfg(any(target_os = "macos", windows))]
-    {
-        flux_stream::platform::encoder_caps()
-            .into_iter()
-            .map(|c| StreamCaps {
-                codec: codec_name(c.codec),
-                max_width: c.max_width,
-                max_height: c.max_height,
-                max_fps: c.max_fps,
-                name: c.name,
-            })
-            .collect()
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    Vec::new()
+    flux_stream::platform::encoder_caps()
+        .into_iter()
+        .map(|c| StreamCaps {
+            codec: codec_name(c.codec),
+            max_width: c.max_width,
+            max_height: c.max_height,
+            max_fps: c.max_fps,
+            name: c.name,
+        })
+        .collect()
 }
 
 fn stream_error(e: flux_stream::StreamError) -> VoiceError {
@@ -1091,7 +1079,7 @@ impl Inner {
             Some(_) => Err(flux_stream::StreamError::Platform(
                 "the synthetic source runs on macOS".into(),
             )),
-            None => start_platform_capture(
+            None => flux_stream::platform::start_capture(
                 &CaptureConfig {
                     target_id: req.target_id,
                     max_size: Some(size),
@@ -1351,26 +1339,6 @@ async fn check_codec(inner: std::sync::Weak<Inner>, s: Arc<Session>) {
         });
         return;
     }
-}
-
-#[cfg(any(target_os = "macos", windows))]
-fn start_platform_capture(
-    config: &CaptureConfig,
-    frames: flux_stream::FrameSink,
-    audio: Option<flux_stream::AudioSink>,
-) -> flux_stream::Result<Box<dyn flux_stream::Capturer>> {
-    flux_stream::platform::start_capture(config, frames, audio)
-}
-
-#[cfg(not(any(target_os = "macos", windows)))]
-fn start_platform_capture(
-    _: &CaptureConfig,
-    _: flux_stream::FrameSink,
-    _: Option<flux_stream::AudioSink>,
-) -> flux_stream::Result<Box<dyn flux_stream::Capturer>> {
-    Err(flux_stream::StreamError::Platform(
-        "no screen capture on this platform".into(),
-    ))
 }
 
 async fn run_events(
