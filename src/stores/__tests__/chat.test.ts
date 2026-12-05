@@ -49,7 +49,7 @@ vi.mock("../voice/store.js", () => ({ useVoiceStore: { getState: () => voice } }
 import * as api from "@/lib/api/index.js";
 import { gateway } from "@/lib/ws.js";
 import { useAuthStore } from "@/stores/auth.js";
-import { useChatStore } from "@/stores/chat/index.js";
+import { useChatStore, prefetchServers } from "@/stores/chat/index.js";
 import { channelSnapshots, serverSnapshots } from "@/stores/chat/snapshots.js";
 import { useNotifStore } from "@/stores/notifications.js";
 import { useDMStore } from "@/stores/dm/store.js";
@@ -229,6 +229,24 @@ describe("selectChannel", () => {
     expect(useChatStore.getState().messages.map((m) => m.id)).toEqual(["m1"]);
   });
 
+  it("asks for the page before switching the view, and for reactions before showing the messages", async () => {
+    const order: string[] = [];
+    mockedApi.getMessages.mockImplementationOnce(async () => {
+      order.push(`messages asked, showing ${useChatStore.getState().activeChannelId}`);
+      return { items: [message({ id: "m1" })], hasMore: false, cursor: null };
+    });
+    mockedApi.getReactions.mockImplementationOnce(async () => {
+      order.push(`reactions asked, ${useChatStore.getState().messages.length} messages shown`);
+      return [];
+    });
+    useChatStore.setState({ activeChannelId: null, messages: [] });
+
+    await useChatStore.getState().selectChannel("ch1");
+
+    expect(order).toEqual(["messages asked, showing null", "reactions asked, 0 messages shown"]);
+    expect(useChatStore.getState().messages.map((m) => m.id)).toEqual(["m1"]);
+  });
+
   it("keeps what the snapshot shows when the refetch brings it back unchanged", async () => {
     const shown = [message({ id: "m1" }), message({ id: "m2", content: "before" })];
     const shownReactions = { m1: [{ emoji: "👍", userIds: ["u2"] }] };
@@ -295,6 +313,54 @@ describe("server view", () => {
     expect(useChatStore.getState()).toMatchObject({ activeServerId: "s1", activeChannelId: "ch1", channels });
     expect(useChatStore.getState().messages.map((m) => m.id)).toEqual(["m1"]);
     expect(mockedGateway.send).toHaveBeenCalledWith({ type: "join_channel", channelId: "ch1" });
+  });
+
+  it("selectServer asks for the first channel's messages once, before the channel list renders", async () => {
+    mockedApi.getChannels.mockResolvedValue([channel({ id: "t1" }), channel({ id: "t2" })]);
+    mockedApi.getServerMembers.mockResolvedValue([]);
+    mockedApi.getCustomEmojis.mockResolvedValue([]);
+    let channelsShownWhenAsked: number | null = null;
+    mockedApi.getMessages.mockImplementation(async () => {
+      channelsShownWhenAsked ??= useChatStore.getState().channels.length;
+      return { items: [], hasMore: false, cursor: null };
+    });
+    useChatStore.setState({ activeServerId: null, activeChannelId: null, channels: [] });
+
+    await useChatStore.getState().selectServer("s1");
+
+    expect(mockedApi.getMessages).toHaveBeenCalledTimes(1);
+    expect(mockedApi.getMessages).toHaveBeenCalledWith("t1");
+    expect(channelsShownWhenAsked).toBe(0);
+    expect(useChatStore.getState().activeChannelId).toBe("t1");
+  });
+
+  it("loadServers takes the list asked for at startup with the same token", async () => {
+    mockedApi.getStoredToken.mockReturnValue("token-a");
+    mockedApi.getServers.mockResolvedValueOnce([{ id: "s1", name: "Flux", ownerId: "u1", createdAt: "", role: "owner" }]);
+    prefetchServers();
+    expect(mockedApi.getServers).toHaveBeenCalledTimes(1);
+
+    await useChatStore.getState().loadServers();
+    expect(mockedApi.getServers).toHaveBeenCalledTimes(1);
+    expect(useChatStore.getState().servers.map((s) => s.id)).toEqual(["s1"]);
+
+    // Taken once: the next load asks again.
+    mockedApi.getServers.mockResolvedValueOnce([]);
+    await useChatStore.getState().loadServers();
+    expect(mockedApi.getServers).toHaveBeenCalledTimes(2);
+    mockedApi.getStoredToken.mockReturnValue(null);
+  });
+
+  it("loadServers asks again when the token changed since startup", async () => {
+    mockedApi.getStoredToken.mockReturnValue("token-a");
+    mockedApi.getServers.mockResolvedValueOnce([{ id: "old", name: "Flux", ownerId: "u1", createdAt: "", role: "member" }]);
+    prefetchServers();
+    mockedApi.getStoredToken.mockReturnValue("token-b");
+    mockedApi.getServers.mockResolvedValueOnce([{ id: "s1", name: "Flux", ownerId: "u1", createdAt: "", role: "owner" }]);
+
+    await useChatStore.getState().loadServers();
+    expect(useChatStore.getState().servers.map((s) => s.id)).toEqual(["s1"]);
+    mockedApi.getStoredToken.mockReturnValue(null);
   });
 
   it("selectServer joins every text channel and opens the first one", async () => {

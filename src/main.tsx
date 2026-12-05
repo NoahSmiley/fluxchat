@@ -5,6 +5,7 @@ import { App } from "./App.js";
 import { PopoutApp } from "./PopoutApp.js";
 import { isPopout } from "./lib/broadcast.js";
 import { initThemeApplicator } from "./lib/applyTheme.js";
+import { prefetchServers } from "./stores/chat/index.js";
 // Inter, bundled (never fetched): weight and optical-size axes, so display sizes get the tighter cut.
 import "@fontsource-variable/inter/opsz.css";
 // Global styles
@@ -44,6 +45,8 @@ import "./components/music/styles/music-queue.css";
 import "./components/music/styles/soundboard-panel.css";
 import "./components/music/styles/soundboard-tab.css";
 initThemeApplicator();
+// The main window's first screen needs the server list; ask for it alongside the session check.
+if (!isPopout()) prefetchServers();
 
 // Prevent mouse back/forward buttons from navigating in the webview
 window.addEventListener("mouseup", (e) => {

@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { Message, Reaction } from "@/types/shared.js";
+import type { Channel, CustomEmoji, MemberWithUser, Message, PaginatedResponse, Reaction, ServerWithRole } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
 import { gateway } from "@/lib/ws.js";
 import { dbg } from "@/lib/debug.js";
@@ -26,6 +26,21 @@ function mergeSearchResults(a: Message[], b: Message[]): Message[] {
   const byId = new Map([...a, ...b].map((m) => [m.id, m]));
   return [...byId.values()].sort((x, y) => y.createdAt.localeCompare(x.createdAt));
 }
+
+let serversAtStart: { token: string; servers: Promise<ServerWithRole[] | null> } | null = null;
+
+/**
+ * Asks for the server list as the app starts (src/main.tsx), alongside the session check
+ * (src/stores/auth.ts) rather than after it and the first render. The first loadServers takes it
+ * if it was asked for with the token still in use; a failure (no session) leaves it to loadServers.
+ */
+export function prefetchServers() {
+  const token = api.getStoredToken();
+  if (token) serversAtStart = { token, servers: api.getServers().catch(() => null) };
+}
+
+/** A channel's first page already on its way (selectServer asks before rendering the channel list). */
+let firstPage: { channelId: string; page: Promise<PaginatedResponse<Message>> } | null = null;
 
 /** A server gone from the list (left or deleted), and closed if it was the open one. */
 export function withoutServer(s: ChatState, serverId: string): Partial<ChatState> {
@@ -60,8 +75,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
   roomInvites: [],
 
   loadServers: async () => {
+    const early = serversAtStart;
+    serversAtStart = null;
     try {
-      set({ servers: await api.getServers() });
+      const servers = early && early.token === api.getStoredToken() ? await early.servers : null;
+      set({ servers: servers ?? await api.getServers() });
     } catch (e) {
       dbg("chat", "Failed to load servers", e);
     }
@@ -88,12 +106,36 @@ export const useChatStore = create<ChatState>((set, get) => ({
     });
     if (cached?.activeChannelId) gateway.send({ type: "join_channel", channelId: cached.activeChannelId });
 
-    const [channels, members, customEmojis] = await Promise.all([
-      api.getChannels(serverId),
-      api.getServerMembers(serverId),
-      api.getCustomEmojis(serverId).catch(() => []),
-    ]);
-    if (get().activeServerId !== serverId) return;
+    const channelList = api.getChannels(serverId);
+    // The first channel opens as soon as the channel list is in: its page is asked for then, not
+    // after the members and custom emoji (much larger, and slower) or the rendering below.
+    if (!cached?.activeChannelId) {
+      channelList.then((list) => {
+        const first = list.find((c) => c.type === "text");
+        if (!first || get().activeServerId !== serverId) return;
+        gateway.send({ type: "join_channel", channelId: first.id });
+        const page = api.getMessages(first.id);
+        page.catch(() => {});
+        firstPage = { channelId: first.id, page };
+      }, () => {});
+    }
+    let lists: [Channel[], MemberWithUser[], CustomEmoji[]];
+    try {
+      lists = await Promise.all([
+        channelList,
+        api.getServerMembers(serverId),
+        api.getCustomEmojis(serverId).catch(() => []),
+      ]);
+    } catch (e) {
+      firstPage = null;
+      throw e;
+    }
+    const [channels, members, customEmojis] = lists;
+    if (get().activeServerId !== serverId) {
+      firstPage = null;
+      return;
+    }
+    const firstText = cached?.activeChannelId ? undefined : channels.find((c) => c.type === "text");
     // Back from the DMs the snapshot is on screen: unchanged lists keep their objects.
     set((s) => ({
       channels: reuseIfSame(channels, s.channels),
@@ -105,16 +147,23 @@ export const useChatStore = create<ChatState>((set, get) => ({
     for (const channel of channels) {
       if (channel.type === "text") gateway.send({ type: "join_channel", channelId: channel.id });
     }
-    if (!cached?.activeChannelId) {
-      const firstText = channels.find((c) => c.type === "text");
-      if (firstText) get().selectChannel(firstText.id);
-    }
+    if (firstText) get().selectChannel(firstText.id);
   },
 
   selectChannel: async (channelId) => {
     const current = get();
     if (current.activeChannelId === channelId) return;
+    const early = firstPage?.channelId === channelId ? firstPage.page : null;
+    firstPage = null;
     if (current.activeChannelId) snapshotChannel(current.activeChannelId, current);
+
+    // Subscribed first, then the page is asked for, both before the view switches over (which
+    // renders): nothing sent in between is missed.
+    gateway.send({ type: "join_channel", channelId });
+    const pending = current.channels.find((c) => c.id === channelId)?.type === "text"
+      ? (early ?? api.getMessages(channelId))
+      : null;
+    pending?.catch(() => {});
 
     get().markChannelRead(channelId);
     const cached = channelSnapshots.get(channelId);
@@ -127,19 +176,21 @@ export const useChatStore = create<ChatState>((set, get) => ({
       loadingMessages: false,
       ...CLEARED_SEARCH,
     });
-    gateway.send({ type: "join_channel", channelId });
 
-    if (get().channels.find((c) => c.id === channelId)?.type !== "text") return;
+    if (!pending) return;
     try {
-      const page = await api.getMessages(channelId);
+      const page = await pending;
       if (get().activeChannelId !== channelId) return;
+      // Reactions are asked for before the messages render.
+      const reactionsPending = page.items.length > 0 ? api.getReactions(page.items.map((m) => m.id)) : null;
+      reactionsPending?.catch(() => {});
       // Coming back to a channel its snapshot is on screen: messages that haven't changed keep
       // their objects, so their rows don't render again.
       set((s) => ({ messages: reuseMessages(page.items, s.messages), hasMoreMessages: page.hasMore, messageCursor: page.cursor, loadingMessages: false }));
       snapshotChannel(channelId, get());
-      if (page.items.length === 0) return;
+      if (!reactionsPending) return;
 
-      const reactions = groupReactions(await api.getReactions(page.items.map((m) => m.id)));
+      const reactions = groupReactions(await reactionsPending);
       if (get().activeChannelId !== channelId) return;
       set((s) => ({ reactions: reuseReactions(reactions, s.reactions) }));
       snapshotChannel(channelId, get());
@@ -150,6 +201,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   leaveServerView: () => {
+    firstPage = null;
     const state = get();
     if (!state.activeServerId && !state.activeChannelId) return;
     if (state.activeChannelId) snapshotChannel(state.activeChannelId, state);
