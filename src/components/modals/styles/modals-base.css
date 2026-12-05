@@ -1,8 +1,0 @@
-/* ── Legacy modal ──
-   Only src/components/chat/MessageList.tsx (the delete-message confirmation) still uses these.
-   Delete this block when it moves to the Dialog primitive. */
-.modal { background: var(--bg-tertiary); padding: var(--space-6); border-radius: var(--radius-lg); box-shadow: var(--shadow-modal); width: 400px; max-width: 90vw; }
-.modal h3 { margin-bottom: var(--space-4); }
-.modal input { width: 100%; margin-bottom: var(--space-4); }
-
-/* ── Loading screen (src/App.tsx) ── */

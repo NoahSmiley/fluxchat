@@ -285,16 +285,19 @@
 
 /* Custom emojis (server settings) */
 .emoji-upload-drop {
-  display: inline-flex;
+  display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  gap: var(--space-1);
+  width: 64px;
+  height: 64px;
   flex-shrink: 0;
   padding: 0;
+  text-align: center;
   color: var(--text-muted);
   background: var(--bg-input);
-  border: 1px solid var(--border);
+  border: 1px dashed var(--border);
   border-radius: var(--radius-md);
   cursor: pointer;
   overflow: hidden;
@@ -302,7 +305,7 @@
 }
 .emoji-upload-drop:hover {
   color: var(--text-primary);
-  border-color: color-mix(in srgb, var(--text-primary) 16%, var(--border));
+  border-color: var(--accent-line);
 }
 .emoji-upload-drop svg {
   width: var(--icon-dense);
@@ -312,6 +315,7 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
+  border-radius: var(--radius-sm);
 }
 .emoji-upload-name {
   width: 180px;
@@ -362,29 +366,6 @@
   font-variant-numeric: tabular-nums;
   color: var(--text-primary);
 }
-.sound-editor-length[data-over] {
-  color: var(--danger);
-}
 .sound-editor-max {
   color: var(--text-muted);
 }
-
-.trim-waveform-wrapper {
-  position: relative;
-  width: 100%;
-  height: 64px;
-  overflow: hidden;
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  cursor: ew-resize;
-}
-.trim-waveform-canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
-/* ── Used outside settings, kept here until their owners move them ──
-   .server-sidebar-settings: the settings button in src/components/sidebar/ServerSidebar.tsx.
-   .update-toast: src/components/UpdateToast.tsx. */

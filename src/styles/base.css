@@ -9,8 +9,6 @@
   -webkit-user-select: none;
 }
 
-.hidden { display: none !important; }
-
 /* ── Tokens ──
    docs/DESIGN.md is the spec. The first block is the theme API (the 14 variables in
    src/lib/themes.ts, which presets and custom themes set on <html>); everything after it derives
@@ -301,33 +299,9 @@ svg.lucide { stroke-width: 1.75; }
   text-shadow: none !important;
 }
 
-/* Kill all blur effects */
-[data-theme="minimal"] .modal {
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-}
-
-/* Flatten modal backgrounds — solid, no transparency */
-[data-theme="minimal"] .modal {
-  background: var(--bg-tertiary) !important;
-}
-
 /* Compact spacing — settings */
 [data-theme="minimal"] .settings-row {
   padding: 6px 0 !important;
-}
-
-/* Compact spacing — modals */
-[data-theme="minimal"] .modal {
-  padding: 16px !important;
-}
-[data-theme="minimal"] .modal h3 {
-  margin-bottom: 12px !important;
-}
-
-/* Compact spacing — messages */
-[data-theme="minimal"] .message {
-  padding: 4px 40px 4px 12px !important;
 }
 
 /* Compact spacing — sidebar */

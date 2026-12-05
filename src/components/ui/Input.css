@@ -46,7 +46,7 @@
   height: var(--icon-dense);
 }
 
-/* The bare <input> inside; global field styles (layout-grid.css) must not reach it. */
+/* The bare <input> inside: the wrapper draws the field. */
 .ui-input .ui-input-field {
   flex: 1;
   min-width: 0;

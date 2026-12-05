@@ -123,10 +123,3 @@
   flex: 1;
   min-width: 0;
 }
-
-/* Not a voice style: the app-wide .loading-spinner (App, LoginPage, EmojiSearch, modals) turns
-   with this. It stays until those move to the Spinner primitive. */
-@keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
