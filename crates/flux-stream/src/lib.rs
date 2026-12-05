@@ -17,6 +17,9 @@ pub mod synthetic;
 pub mod mac;
 #[cfg(target_os = "macos")]
 pub use mac as platform;
+/// A software AV1 encoder for measurements on Macs (the stream harness only).
+#[cfg(all(target_os = "macos", feature = "soft-av1"))]
+pub mod soft_av1;
 
 #[cfg(windows)]
 pub mod windows;

@@ -733,6 +733,9 @@ fn start_native_viewer(
     rt.spawn(async move {
         let _room = room;
         while let Some(ev) = events.recv().await {
+            if let RoomEvent::E2eeStateChanged { participant, state } = &ev {
+                eprintln!("[viewer-e2ee] {} {state:?}", participant.identity());
+            }
             if let RoomEvent::TrackSubscribed {
                 track: RemoteTrack::Video(track),
                 publication,
