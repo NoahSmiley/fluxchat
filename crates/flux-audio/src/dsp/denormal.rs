@@ -6,7 +6,6 @@
 //! restores the previous mode on drop so it never leaks into other code.
 
 pub struct FlushDenormals {
-    #[allow(dead_code)]
     saved: u64,
 }
 

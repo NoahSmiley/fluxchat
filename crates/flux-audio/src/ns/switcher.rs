@@ -64,11 +64,6 @@ impl SuppressorSlot {
         self.active.model()
     }
 
-    /// The model being switched to, if a switch is in progress.
-    pub fn pending_model(&self) -> Option<NsModel> {
-        self.pending.as_ref().map(|p| p.ns.model())
-    }
-
     pub fn is_switching(&self) -> bool {
         self.pending.is_some()
     }
@@ -76,14 +71,6 @@ impl SuppressorSlot {
     /// Latency of the model currently heard.
     pub fn latency_samples(&self) -> usize {
         self.active.latency_samples()
-    }
-
-    pub fn speech_probability(&self) -> Option<f32> {
-        self.active.speech_probability()
-    }
-
-    pub fn set_crossfade(&mut self, config: CrossfadeConfig) {
-        self.config = config;
     }
 
     /// Starts switching to `ns`. A switch already in progress is abandoned
@@ -141,13 +128,5 @@ impl SuppressorSlot {
             let old = std::mem::replace(&mut self.active, pending.ns);
             self.retire(old);
         }
-    }
-
-    /// Resets the active model (and drops any pending switch).
-    pub fn reset(&mut self) {
-        if let Some(p) = self.pending.take() {
-            self.retire(p.ns);
-        }
-        self.active.reset();
     }
 }

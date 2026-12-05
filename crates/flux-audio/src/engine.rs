@@ -157,8 +157,6 @@ pub struct CaptureStats {
 enum Command {
     Install(Box<dyn NoiseSuppressor>),
     SetVad(VadConfig),
-    SetLimiter(Option<LimiterConfig>),
-    SetCrossfade(CrossfadeConfig),
     SetStreamDelay(i32),
     SetFront(Front),
     #[cfg(feature = "webrtc-apm")]
@@ -225,7 +223,6 @@ struct StatsInner {
     model: AtomicU32,
     switching: AtomicBool,
     latency_samples: AtomicU32,
-    frames: AtomicU64,
     render_frames: AtomicU64,
     render_dropped_samples: AtomicU64,
     /// Echo statistics; NaN (or `i32::MIN` for the delay) when unknown.
@@ -262,7 +259,6 @@ pub struct StatsSnapshot {
     pub model: NsModel,
     pub switching: bool,
     pub latency_samples: usize,
-    pub frames: u64,
     pub render_frames: u64,
     pub render_dropped_samples: u64,
     pub echo: EchoSnapshot,
@@ -282,7 +278,6 @@ impl EngineStats {
             model: NsModel::ALL[s.model.load(Ordering::Relaxed) as usize % NsModel::ALL.len()],
             switching: s.switching.load(Ordering::Relaxed),
             latency_samples: s.latency_samples.load(Ordering::Relaxed) as usize,
-            frames: s.frames.load(Ordering::Relaxed),
             render_frames: s.render_frames.load(Ordering::Relaxed),
             render_dropped_samples: s.render_dropped_samples.load(Ordering::Relaxed),
             echo: EchoSnapshot {
@@ -347,19 +342,9 @@ impl EngineController {
         self.send(Command::Install(ns))
     }
 
-    pub fn set_ns_options(&mut self, opts: NsOptions) {
-        self.ns_options = opts;
-    }
-
     pub fn set_echo_cancellation(&mut self, on: bool) -> Result<(), EngineError> {
         self.echo_cancellation = on;
         let front = build_front(self.high_pass, on, self.stream_delay_ms)?;
-        self.send(Command::SetFront(front))
-    }
-
-    pub fn set_high_pass(&mut self, on: bool) -> Result<(), EngineError> {
-        self.high_pass = on;
-        let front = build_front(on, self.echo_cancellation, self.stream_delay_ms)?;
         self.send(Command::SetFront(front))
     }
 
@@ -380,14 +365,6 @@ impl EngineController {
 
     pub fn set_vad(&mut self, vad: VadConfig) -> Result<(), EngineError> {
         self.send(Command::SetVad(vad))
-    }
-
-    pub fn set_limiter(&mut self, limiter: Option<LimiterConfig>) -> Result<(), EngineError> {
-        self.send(Command::SetLimiter(limiter))
-    }
-
-    pub fn set_crossfade(&mut self, crossfade: CrossfadeConfig) -> Result<(), EngineError> {
-        self.send(Command::SetCrossfade(crossfade))
     }
 
     pub fn set_stream_delay_ms(&mut self, ms: i32) -> Result<(), EngineError> {
@@ -544,20 +521,6 @@ impl VoiceEngine {
         self.detector.backend()
     }
 
-    /// Switches model synchronously: builds it on this thread (can take
-    /// hundreds of ms), then warms up and crossfades during the next frames.
-    /// Real-time callers should use [`EngineController::set_noise_model`].
-    pub fn set_noise_model(&mut self, model: NsModel, opts: &NsOptions) -> Result<(), EngineError> {
-        let ns = build_realtime(model, opts)?;
-        self.ns.install(ns);
-        Ok(())
-    }
-
-    /// Installs a prebuilt suppressor (warm-up + crossfade).
-    pub fn install_suppressor(&mut self, ns: Box<dyn NoiseSuppressor>) {
-        self.ns.install(ns);
-    }
-
     /// Feeds one far-end frame directly (single-threaded use, e.g. tests
     /// and offline processing). Must precede the capture frame it echoes in.
     pub fn push_render(&mut self, frame: &Frame) {
@@ -607,13 +570,6 @@ impl VoiceEngine {
             match cmd {
                 Command::Install(ns) => self.ns.install(ns),
                 Command::SetVad(v) => self.detector.set_config(v),
-                Command::SetLimiter(l) => {
-                    let old = std::mem::replace(&mut self.limiter, l.map(Limiter::new));
-                    if let Some(old) = old {
-                        self.dispose(Box::new(old));
-                    }
-                }
-                Command::SetCrossfade(c) => self.ns.set_crossfade(c),
                 Command::SetStreamDelay(ms) => {
                     self.stream_delay_ms = ms;
                     #[cfg(feature = "webrtc-apm")]
@@ -756,7 +712,6 @@ impl VoiceEngine {
         s.switching.store(st.switching, Ordering::Relaxed);
         s.latency_samples
             .store(st.latency_samples as u32, Ordering::Relaxed);
-        s.frames.fetch_add(1, Ordering::Relaxed);
     }
 }
 

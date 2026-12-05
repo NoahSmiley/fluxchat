@@ -46,8 +46,6 @@ struct FluxApmStats {
   int32_t delay_ms;
   int32_t has_residual_echo_likelihood;
   double residual_echo_likelihood;
-  int32_t has_divergent_filter_fraction;
-  double divergent_filter_fraction;
 };
 
 struct FluxApm {
@@ -130,10 +128,6 @@ void flux_apm_stats(FluxApm* h, FluxApmStats* out) {
   if (st.residual_echo_likelihood) {
     out->has_residual_echo_likelihood = 1;
     out->residual_echo_likelihood = *st.residual_echo_likelihood;
-  }
-  if (st.divergent_filter_fraction) {
-    out->has_divergent_filter_fraction = 1;
-    out->divergent_filter_fraction = *st.divergent_filter_fraction;
   }
 }
 

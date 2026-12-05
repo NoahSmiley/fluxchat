@@ -12,9 +12,7 @@ pub struct DeepFilter {
     df: SendCell<DfTract>,
     noisy: Array2<f32>,
     enhanced: Array2<f32>,
-    attenuation_limit_db: Option<f32>,
     latency: usize,
-    errors: u64,
 }
 
 impl DeepFilter {
@@ -45,9 +43,7 @@ impl DeepFilter {
             df: SendCell(df),
             noisy: Array2::zeros((1, FRAME_SIZE)),
             enhanced: Array2::zeros((1, FRAME_SIZE)),
-            attenuation_limit_db,
             latency,
-            errors: 0,
         })
     }
 }
@@ -66,21 +62,14 @@ impl NoiseSuppressor for DeepFilter {
             .as_slice_mut()
             .expect("contiguous")
             .copy_from_slice(frame);
-        match self
+        // On an error the frame passes through unprocessed.
+        if self
             .df
             .0
             .process(self.noisy.view(), self.enhanced.view_mut())
+            .is_ok()
         {
-            Ok(_lsnr) => {
-                frame.copy_from_slice(self.enhanced.as_slice().expect("contiguous"));
-            }
-            Err(_) => self.errors += 1,
-        }
-    }
-
-    fn reset(&mut self) {
-        if let Ok(fresh) = Self::new(self.attenuation_limit_db) {
-            *self = fresh;
+            frame.copy_from_slice(self.enhanced.as_slice().expect("contiguous"));
         }
     }
 }

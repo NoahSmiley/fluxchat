@@ -261,21 +261,6 @@ impl Silero {
         })
     }
 
-    pub fn probability(&self) -> f32 {
-        self.probability
-    }
-
-    /// Clears the recurrent state and buffers.
-    pub fn reset(&mut self) {
-        let _ = self.state.0.reset_op_states();
-        if let Ok(z) = Tensor::zero::<f32>(&STATE) {
-            self.rnn = z;
-        }
-        self.input.fill(0.0);
-        self.pending.clear();
-        self.decimator = Decimator::new();
-        self.probability = 0.0;
-    }
 }
 
 #[cfg(test)]

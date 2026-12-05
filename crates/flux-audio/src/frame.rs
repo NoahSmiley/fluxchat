@@ -15,11 +15,6 @@ pub const FRAME_MS: f32 = 10.0;
 /// One 10 ms mono frame.
 pub type Frame = [f32; FRAME_SIZE];
 
-/// Converts a sample count at 48 kHz to milliseconds.
-pub fn samples_to_ms(samples: usize) -> f32 {
-    samples as f32 * 1000.0 / SAMPLE_RATE as f32
-}
-
 /// Replaces NaN/inf with silence and clamps runaway values. Device drivers
 /// and decoders occasionally emit garbage; neural models must never see it.
 #[inline]
@@ -65,11 +60,6 @@ impl FrameAssembler {
             buf: [0.0; FRAME_SIZE],
             filled: 0,
         }
-    }
-
-    /// Samples waiting for the next complete frame.
-    pub fn pending(&self) -> usize {
-        self.filled
     }
 
     /// Appends `samples`, calling `on_frame` for every frame completed.

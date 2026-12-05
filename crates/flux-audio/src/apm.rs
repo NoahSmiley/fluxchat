@@ -55,8 +55,6 @@ struct FfiStats {
     delay_ms: i32,
     has_residual_echo_likelihood: i32,
     residual_echo_likelihood: f64,
-    has_divergent_filter_fraction: i32,
-    divergent_filter_fraction: f64,
 }
 
 #[repr(C)]
@@ -138,14 +136,12 @@ pub struct EchoStats {
     pub echo_return_loss_enhancement_db: Option<f64>,
     pub delay_ms: Option<i32>,
     pub residual_echo_likelihood: Option<f64>,
-    pub divergent_filter_fraction: Option<f64>,
 }
 
 pub struct Apm {
     ptr: NonNull<FfiApm>,
     config: ApmConfig,
     stream_delay_ms: i32,
-    errors: u64,
 }
 
 // SAFETY: webrtc::AudioProcessing is internally synchronized and may be used
@@ -174,7 +170,6 @@ impl Apm {
             ptr,
             config,
             stream_delay_ms: 0,
-            errors: 0,
         }
     }
 
@@ -190,24 +185,20 @@ impl Apm {
     }
 
     /// Processes one capture frame in place (float, full precision). On an
-    /// APM error the frame keeps whatever the APM left and the error is
-    /// counted; WebRTC only fails on invalid stream configuration.
+    /// APM error the frame keeps whatever the APM left; WebRTC only fails on
+    /// invalid stream configuration.
     pub fn process_capture(&mut self, frame: &mut Frame) {
         unsafe {
             if self.config.echo_cancellation {
                 flux_apm_set_stream_delay_ms(self.ptr.as_ptr(), self.stream_delay_ms);
             }
-            if flux_apm_process_capture(self.ptr.as_ptr(), frame.as_mut_ptr()) != 0 {
-                self.errors += 1;
-            }
+            flux_apm_process_capture(self.ptr.as_ptr(), frame.as_mut_ptr());
         }
     }
 
     /// Feeds one far-end (playback) frame to the echo canceller.
     pub fn process_render(&mut self, frame: &Frame) {
-        if unsafe { flux_apm_analyze_render(self.ptr.as_ptr(), frame.as_ptr()) } != 0 {
-            self.errors += 1;
-        }
+        unsafe { flux_apm_analyze_render(self.ptr.as_ptr(), frame.as_ptr()) };
     }
 
     pub fn echo_stats(&mut self) -> EchoStats {
@@ -219,13 +210,7 @@ impl Apm {
             delay_ms: (s.has_delay_ms != 0).then_some(s.delay_ms),
             residual_echo_likelihood: (s.has_residual_echo_likelihood != 0)
                 .then_some(s.residual_echo_likelihood),
-            divergent_filter_fraction: (s.has_divergent_filter_fraction != 0)
-                .then_some(s.divergent_filter_fraction),
         }
-    }
-
-    pub fn error_count(&self) -> u64 {
-        self.errors
     }
 }
 

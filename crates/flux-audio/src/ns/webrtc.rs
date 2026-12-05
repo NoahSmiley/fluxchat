@@ -36,8 +36,4 @@ impl NoiseSuppressor for WebRtcNs {
     fn process_frame(&mut self, frame: &mut Frame) {
         self.apm.process_capture(frame);
     }
-
-    fn reset(&mut self) {
-        *self = Self::new();
-    }
 }

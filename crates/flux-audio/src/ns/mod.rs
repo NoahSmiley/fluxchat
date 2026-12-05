@@ -39,14 +39,6 @@ pub trait NoiseSuppressor: Send {
 
     /// Denoises one frame in place.
     fn process_frame(&mut self, frame: &mut Frame);
-
-    /// Speech probability for the last frame, when the model estimates one.
-    fn speech_probability(&self) -> Option<f32> {
-        None
-    }
-
-    /// Clears all streaming state. May allocate; not for the audio thread.
-    fn reset(&mut self);
 }
 
 /// The noise suppression models known to the engine.
@@ -78,7 +70,6 @@ pub enum Weights {
     File {
         file: &'static str,
         bytes: u64,
-        sha256: &'static str,
         origin: &'static str,
     },
 }
@@ -87,7 +78,6 @@ pub enum Weights {
 #[derive(Clone, Copy, Debug)]
 pub struct ModelInfo {
     pub id: &'static str,
-    pub name: &'static str,
     pub code_license: &'static str,
     pub weights_license: &'static str,
     pub weights: Weights,
@@ -174,7 +164,6 @@ impl NsModel {
         match self {
             NsModel::Off => ModelInfo {
                 id: "off",
-                name: "Off",
                 code_license: "-",
                 weights_license: "-",
                 weights: Weights::None,
@@ -185,7 +174,6 @@ impl NsModel {
             },
             NsModel::WebRtc => ModelInfo {
                 id: "webrtc",
-                name: "WebRTC NS (classic)",
                 code_license: "BSD-3-Clause (WebRTC), Apache-2.0 (LiveKit bindings)",
                 weights_license: "-",
                 weights: Weights::None,
@@ -196,7 +184,6 @@ impl NsModel {
             },
             NsModel::RnNoise => ModelInfo {
                 id: "rnnoise",
-                name: "RNNoise (nnnoiseless)",
                 code_license: "BSD-3-Clause",
                 weights_license: "BSD-3-Clause",
                 weights: Weights::Embedded {
@@ -210,7 +197,6 @@ impl NsModel {
             },
             NsModel::DeepFilterNet3 => ModelInfo {
                 id: "deepfilternet3",
-                name: "DeepFilterNet3",
                 code_license: "MIT OR Apache-2.0",
                 weights_license: "MIT OR Apache-2.0",
                 weights: Weights::Embedded {
@@ -224,13 +210,11 @@ impl NsModel {
             },
             NsModel::DpdfNet2 => ModelInfo {
                 id: "dpdfnet2",
-                name: "DPDFNet-2 48 kHz",
                 code_license: "Apache-2.0",
                 weights_license: "Apache-2.0",
                 weights: Weights::File {
                     file: "dpdfnet/dpdfnet2_48khz_hr.onnx",
                     bytes: 10_493_337,
-                    sha256: "7f0575a5cec0ba4ffd8f8bd657e06d007e4ccdd955d76faab922b9d3291dc14b",
                     origin: "huggingface.co/Ceva-IP/DPDFNet (onnx/)",
                 },
                 native_sample_rate: 48_000,
@@ -240,13 +224,11 @@ impl NsModel {
             },
             NsModel::DpdfNet8 => ModelInfo {
                 id: "dpdfnet8",
-                name: "DPDFNet-8 48 kHz",
                 code_license: "Apache-2.0",
                 weights_license: "Apache-2.0",
                 weights: Weights::File {
                     file: "dpdfnet/dpdfnet8_48khz_hr.onnx",
                     bytes: 14_857_107,
-                    sha256: "7b3afbb260a08fe9af3d16e3bda992971be1e7e951d1dee7c2d235f5c43f5631",
                     origin: "huggingface.co/Ceva-IP/DPDFNet (onnx/)",
                 },
                 native_sample_rate: 48_000,
@@ -339,7 +321,6 @@ impl NoiseSuppressor for Passthrough {
         0
     }
     fn process_frame(&mut self, _frame: &mut Frame) {}
-    fn reset(&mut self) {}
 }
 
 fn build_webrtc() -> Result<Box<dyn NoiseSuppressor>, NsError> {

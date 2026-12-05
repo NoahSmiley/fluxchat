@@ -42,7 +42,6 @@ pub struct DpdfNet {
     spec_in: Vec<f32>,
     fft_scratch: Vec<Complex32>,
     ifft_scratch: Vec<Complex32>,
-    errors: u64,
 }
 
 fn load_err(e: impl ToString) -> NsError {
@@ -140,7 +139,6 @@ impl DpdfNet {
             time: vec![0.0; WIN],
             spec: vec![Complex32::new(0.0, 0.0); BINS],
             spec_in: vec![0.0; BINS * 2],
-            errors: 0,
         })
     }
 
@@ -188,7 +186,6 @@ impl NoiseSuppressor for DpdfNet {
             .process_with_scratch(&mut self.time, &mut self.spec, &mut self.fft_scratch)
             .is_err()
         {
-            self.errors += 1;
             return;
         }
         for (k, c) in self.spec.iter().enumerate() {
@@ -197,7 +194,6 @@ impl NoiseSuppressor for DpdfNet {
         }
         if self.infer().is_err() {
             // Keep the stream going with an untouched spectrum.
-            self.errors += 1;
             if self.rnn_state.len() != self.init_state.len() {
                 self.rnn_state = self.init_state.clone();
             }
@@ -205,13 +201,9 @@ impl NoiseSuppressor for DpdfNet {
         // Synthesis: irfft / N, window, overlap-add.
         self.spec[0].im = 0.0;
         self.spec[BINS - 1].im = 0.0;
-        if self
+        let _ = self
             .ifft
-            .process_with_scratch(&mut self.spec, &mut self.time, &mut self.ifft_scratch)
-            .is_err()
-        {
-            self.errors += 1;
-        }
+            .process_with_scratch(&mut self.spec, &mut self.time, &mut self.ifft_scratch);
         let norm = 1.0 / WIN as f32;
         for ((o, &t), &w) in self.ola.iter_mut().zip(&self.time).zip(&self.window) {
             *o += t * w * norm;
@@ -219,11 +211,5 @@ impl NoiseSuppressor for DpdfNet {
         frame.copy_from_slice(&self.ola[..FRAME_SIZE]);
         self.ola.copy_within(FRAME_SIZE.., 0);
         self.ola[FRAME_SIZE..].iter_mut().for_each(|v| *v = 0.0);
-    }
-
-    fn reset(&mut self) {
-        self.rnn_state = self.init_state.clone();
-        self.input.iter_mut().for_each(|v| *v = 0.0);
-        self.ola.iter_mut().for_each(|v| *v = 0.0);
     }
 }

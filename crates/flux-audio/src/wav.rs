@@ -64,18 +64,3 @@ pub fn write_mono_i16(path: &Path, samples: &[f32], sample_rate: u32) -> Result<
     }
     w.finalize()
 }
-
-/// Writes mono 32-bit float.
-pub fn write_mono_f32(path: &Path, samples: &[f32], sample_rate: u32) -> Result<(), hound::Error> {
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate,
-        bits_per_sample: 32,
-        sample_format: hound::SampleFormat::Float,
-    };
-    let mut w = hound::WavWriter::create(path, spec)?;
-    for &s in samples {
-        w.write_sample(s)?;
-    }
-    w.finalize()
-}

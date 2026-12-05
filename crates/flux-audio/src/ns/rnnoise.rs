@@ -9,7 +9,6 @@ use crate::frame::{Frame, FRAME_SIZE};
 pub struct RnNoise {
     state: Box<DenoiseState<'static>>,
     input: Frame,
-    vad: f32,
 }
 
 impl RnNoise {
@@ -18,7 +17,6 @@ impl RnNoise {
         Self {
             state: DenoiseState::new(),
             input: [0.0; FRAME_SIZE],
-            vad: 0.0,
         }
     }
 }
@@ -36,17 +34,9 @@ impl NoiseSuppressor for RnNoise {
         for (dst, &src) in self.input.iter_mut().zip(frame.iter()) {
             *dst = src * 32768.0;
         }
-        self.vad = self.state.process_frame(&mut frame[..], &self.input);
+        self.state.process_frame(&mut frame[..], &self.input);
         for s in frame.iter_mut() {
             *s *= 1.0 / 32768.0;
         }
-    }
-
-    fn speech_probability(&self) -> Option<f32> {
-        Some(self.vad)
-    }
-
-    fn reset(&mut self) {
-        *self = Self::new();
     }
 }

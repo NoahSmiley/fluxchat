@@ -34,8 +34,6 @@ pub struct Limiter {
     release_coef: f32,
     envelope: f32,
     last_gain: f32,
-    /// Lowest gain applied in the last frame (1.0 = untouched).
-    pub last_min_gain: f32,
 }
 
 impl Limiter {
@@ -47,7 +45,6 @@ impl Limiter {
             release_coef,
             envelope: 0.0,
             last_gain: 1.0,
-            last_min_gain: 1.0,
         }
     }
 
@@ -75,7 +72,6 @@ impl Limiter {
                 env[i] = env[i + 1];
             }
         }
-        let mut min_gain = 1.0f32;
         let mut g_prev = self.last_gain;
         for (i, chunk) in frame.chunks_exact_mut(SUB_FRAME_LEN).enumerate() {
             let g_target = if env[i] > self.ceiling {
@@ -83,7 +79,6 @@ impl Limiter {
             } else {
                 1.0
             };
-            min_gain = min_gain.min(g_target);
             let step = (g_target - g_prev) / SUB_FRAME_LEN as f32;
             for (j, s) in chunk.iter_mut().enumerate() {
                 let g = g_prev + step * (j + 1) as f32;
@@ -92,13 +87,6 @@ impl Limiter {
             g_prev = g_target;
         }
         self.last_gain = g_prev;
-        self.last_min_gain = min_gain;
-    }
-
-    pub fn reset(&mut self) {
-        self.envelope = 0.0;
-        self.last_gain = 1.0;
-        self.last_min_gain = 1.0;
     }
 }
 

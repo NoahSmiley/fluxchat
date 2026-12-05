@@ -202,10 +202,6 @@ impl SpeechDetector {
         self.probability
     }
 
-    pub fn probability(&self) -> f32 {
-        self.probability
-    }
-
     pub fn is_active(&self) -> bool {
         self.active
     }

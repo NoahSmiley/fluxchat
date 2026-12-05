@@ -51,11 +51,6 @@ impl Biquad {
             self.z2 = 0.0;
         }
     }
-
-    pub fn reset(&mut self) {
-        self.z1 = 0.0;
-        self.z2 = 0.0;
-    }
 }
 
 /// 4th-order Butterworth high-pass (two cascaded sections), the usual voice
@@ -79,12 +74,6 @@ impl HighPass {
     pub fn process(&mut self, buf: &mut [f32]) {
         for s in self.sections.iter_mut() {
             s.process(buf);
-        }
-    }
-
-    pub fn reset(&mut self) {
-        for s in self.sections.iter_mut() {
-            s.reset();
         }
     }
 }

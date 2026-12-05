@@ -87,7 +87,6 @@ fn frame_assembler_reassembles_arbitrary_chunks() {
     }
     assert_eq!(out.len(), input.len() / FRAME_SIZE * FRAME_SIZE);
     assert_eq!(&out[..], &input[..out.len()]);
-    assert_eq!(asm.pending(), input.len() % FRAME_SIZE);
 }
 
 // --------------------------------------------------------------- switching
@@ -123,7 +122,6 @@ impl NoiseSuppressor for GainDelay {
         }
         self.line.drain(..FRAME_SIZE);
     }
-    fn reset(&mut self) {}
 }
 
 fn switch_max_step(fade_frames: usize) -> (f32, f32) {
