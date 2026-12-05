@@ -42,7 +42,6 @@ export default defineConfig({
       "@": resolve(__dirname, "./src"),
     },
   },
-  assetsInclude: ["**/*.onnx"],
   optimizeDeps: {
     exclude: ["onnxruntime-web"],
     // Scan only the app's own entry. By default Vite crawls every HTML file under the project,

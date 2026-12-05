@@ -1,5 +1,5 @@
 // Copies the files @ricky0123/vad-web fetches at runtime into public/, which Vite serves from the
-// site root (src/lib/vadProcessor.ts points baseAssetPath and onnxWASMBasePath at "/"). Copying on
+// site root (src/stores/voice/mic.ts points baseAssetPath and onnxWASMBasePath at "/"). Copying on
 // install keeps them in step with the installed packages, so the copies are gitignored.
 import { copyFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -18,9 +18,8 @@ try {
 
   const assets = [
     join(vadDist, "vad.worklet.bundle.min.js"),
-    // vad-web loads one of the two Silero models, chosen by its `model` option.
+    // The Silero model vad-web loads by default; mic.ts does not pick the other (v5).
     join(vadDist, "silero_vad_legacy.onnx"),
-    join(vadDist, "silero_vad_v5.onnx"),
     fromVad.resolve("onnxruntime-web/ort-wasm-simd-threaded.wasm"),
     fromVad.resolve("onnxruntime-web/ort-wasm-simd-threaded.mjs"),
   ];

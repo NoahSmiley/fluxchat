@@ -6,7 +6,6 @@
     "src/lib/e2ee/pkg/**"
   ],
   "ignoreDependencies": [
-    "onnxruntime-web",
     "@playwright/test"
   ]
 }
