@@ -53,8 +53,8 @@ fn platform_error(what: &str, e: &NSError) -> StreamError {
     StreamError::Platform(format!("{what}: {}", e.localizedDescription()))
 }
 
-/// The current shareable content (blocks up to 5 s for ScreenCaptureKit's answer).
-fn shareable_content() -> Result<Retained<SCShareableContent>> {
+/// The current shareable content (blocks up to `timeout` for ScreenCaptureKit's answer).
+pub(super) fn shareable_content(timeout: Duration) -> Result<Retained<SCShareableContent>> {
     let (tx, rx) =
         mpsc::channel::<std::result::Result<SendBox<Retained<SCShareableContent>>, StreamError>>();
     let tx = Mutex::new(Some(tx));
@@ -79,7 +79,7 @@ fn shareable_content() -> Result<Retained<SCShareableContent>> {
             true, true, &block,
         )
     };
-    match rx.recv_timeout(Duration::from_secs(5)) {
+    match rx.recv_timeout(timeout) {
         Ok(r) => r.map(|b| b.0),
         Err(_) => Err(StreamError::Platform(
             "ScreenCaptureKit did not list the shareable content".into(),
@@ -142,7 +142,7 @@ fn display_at(displays: &[DisplayInfo], x: f64, y: f64) -> Option<&DisplayInfo> 
 }
 
 pub fn list_targets() -> Result<Vec<CaptureTarget>> {
-    let content = shareable_content()?;
+    let content = shareable_content(Duration::from_secs(5))?;
     let me = std::process::id() as i32;
     let mut out = Vec::new();
     // SAFETY: property reads on objects ScreenCaptureKit handed us.
@@ -526,10 +526,68 @@ fn repeat_loop(shared: Arc<Shared>) {
     }
 }
 
-enum Target {
+/// A target id (`display:<id>`, `window:<id>`, `app:<pid>`) found in the shareable content. An
+/// application is captured on the main display.
+pub(super) enum Target {
     Display(Retained<SCDisplay>),
     Window(Retained<SCWindow>),
     App(Retained<SCDisplay>, Retained<SCRunningApplication>),
+}
+
+impl Target {
+    pub(super) fn find(content: &SCShareableContent, id: &str) -> Option<Target> {
+        let (kind, value) = id.split_once(':')?;
+        // SAFETY: property reads on objects ScreenCaptureKit handed us.
+        unsafe {
+            let displays = content.displays();
+            Some(match kind {
+                "display" => {
+                    let want: u32 = value.parse().ok()?;
+                    Target::Display(displays.iter().find(|d| d.displayID() == want)?)
+                }
+                "window" => {
+                    let want: u32 = value.parse().ok()?;
+                    Target::Window(content.windows().iter().find(|w| w.windowID() == want)?)
+                }
+                "app" => {
+                    let pid: i32 = value.parse().ok()?;
+                    let app = content
+                        .applications()
+                        .iter()
+                        .find(|a| a.processID() == pid)?;
+                    let main = CGMainDisplayID();
+                    let d = displays.iter().find(|d| d.displayID() == main);
+                    Target::App(d.or_else(|| displays.iter().next())?, app)
+                }
+                _ => return None,
+            })
+        }
+    }
+
+    pub(super) fn filter(&self) -> Retained<SCContentFilter> {
+        let none = NSArray::new();
+        // SAFETY: initializers taking objects ScreenCaptureKit handed us.
+        unsafe {
+            match self {
+                Target::Display(d) => SCContentFilter::initWithDisplay_excludingWindows(
+                    SCContentFilter::alloc(),
+                    d,
+                    &none,
+                ),
+                Target::Window(w) => {
+                    SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), w)
+                }
+                Target::App(d, app) => {
+                    SCContentFilter::initWithDisplay_includingApplications_exceptingWindows(
+                        SCContentFilter::alloc(),
+                        d,
+                        &NSArray::from_retained_slice(std::slice::from_ref(app)),
+                        &none,
+                    )
+                }
+            }
+        }
+    }
 }
 
 pub fn start_capture(
@@ -537,59 +595,22 @@ pub fn start_capture(
     frames: FrameSink,
     audio: Option<AudioSink>,
 ) -> Result<Box<dyn Capturer>> {
-    let content = shareable_content()?;
-    let (kind, id) = config
-        .target_id
-        .split_once(':')
+    let content = shareable_content(Duration::from_secs(5))?;
+    let target = Target::find(&content, &config.target_id)
         .ok_or_else(|| StreamError::TargetNotFound(config.target_id.clone()))?;
-    let not_found = || StreamError::TargetNotFound(config.target_id.clone());
-    // SAFETY: property reads and initializers on objects ScreenCaptureKit handed us.
-    let (filter, native, refresh) = unsafe {
-        let displays: Vec<Retained<SCDisplay>> = content.displays().iter().collect();
-        let infos: Vec<DisplayInfo> = displays.iter().map(|d| display_info(d)).collect();
-        let main = CGMainDisplayID();
-        let main_index = infos.iter().position(|d| d.id == main).unwrap_or(0);
-        let target = match kind {
-            "display" => {
-                let want: u32 = id.parse().map_err(|_| not_found())?;
-                let i = infos
-                    .iter()
-                    .position(|d| d.id == want)
-                    .ok_or_else(not_found)?;
-                Target::Display(displays[i].clone())
-            }
-            "window" => {
-                let want: u32 = id.parse().map_err(|_| not_found())?;
-                let w = content
-                    .windows()
-                    .iter()
-                    .find(|w| w.windowID() == want)
-                    .ok_or_else(not_found)?;
-                Target::Window(w)
-            }
-            "app" => {
-                let pid: i32 = id.parse().map_err(|_| not_found())?;
-                let app = content
-                    .applications()
-                    .iter()
-                    .find(|a| a.processID() == pid)
-                    .ok_or_else(not_found)?;
-                let d = displays.get(main_index).ok_or_else(not_found)?.clone();
-                Target::App(d, app)
-            }
-            _ => return Err(not_found()),
-        };
-        match target {
-            Target::Display(d) => {
-                let info = display_info(&d);
-                let filter = SCContentFilter::initWithDisplay_excludingWindows(
-                    SCContentFilter::alloc(),
-                    &d,
-                    &NSArray::new(),
-                );
-                (filter, (info.pixel_w, info.pixel_h), info.refresh_hz)
+    // SAFETY: property reads on objects ScreenCaptureKit handed us.
+    let (native, refresh) = unsafe {
+        match &target {
+            Target::Display(d) | Target::App(d, _) => {
+                let info = display_info(d);
+                ((info.pixel_w, info.pixel_h), info.refresh_hz)
             }
             Target::Window(w) => {
+                let infos: Vec<DisplayInfo> = content
+                    .displays()
+                    .iter()
+                    .map(|d| display_info(&d))
+                    .collect();
                 let f = w.frame();
                 let info = display_at(
                     &infos,
@@ -597,28 +618,14 @@ pub fn start_capture(
                     f.origin.y + f.size.height / 2.0,
                 );
                 let (scale, hz) = info.map_or((2.0, 60), |d| (d.scale, d.refresh_hz));
-                let filter =
-                    SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &w);
                 (
-                    filter,
                     (even(f.size.width * scale), even(f.size.height * scale)),
                     hz,
                 )
             }
-            Target::App(d, app) => {
-                let info = display_info(&d);
-                let apps = NSArray::from_retained_slice(&[app]);
-                let filter =
-                    SCContentFilter::initWithDisplay_includingApplications_exceptingWindows(
-                        SCContentFilter::alloc(),
-                        &d,
-                        &apps,
-                        &NSArray::new(),
-                    );
-                (filter, (info.pixel_w, info.pixel_h), info.refresh_hz)
-            }
         }
     };
+    let filter = target.filter();
     let (width, height) = fit(native.0, native.1, config.max_size);
     let fps = config.fps.unwrap_or(refresh).clamp(1, 240);
     let want_audio = config.audio && audio.is_some();
