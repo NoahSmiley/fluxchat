@@ -465,13 +465,6 @@ impl VoiceClient {
         .await
     }
 
-    /// Starts the audio runtime ahead of a call (it also starts on join).
-    pub async fn start_audio(&self) -> Result<(), VoiceError> {
-        let inner = self.inner.clone();
-        self.blocking(move || inner.ensure_audio().map(|_| ()))
-            .await
-    }
-
     pub fn shutdown(&mut self) {
         let inner = self.inner.clone();
         if let Some(rt) = self.runtime.take() {

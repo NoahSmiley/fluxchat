@@ -323,10 +323,6 @@ impl AudioRuntime {
         }
     }
 
-    pub fn loopback_enabled(&self) -> bool {
-        self.loopback.lock().is_some()
-    }
-
     /// Copies every frame as sent into `tx` (48 kHz mono), for measurement.
     pub fn set_tap(&self, tx: Option<Producer<f32>>) {
         self.capture_cmd(CaptureCmd::Tap(tx));

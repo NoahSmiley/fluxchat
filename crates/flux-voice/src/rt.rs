@@ -5,8 +5,6 @@
 //!
 //! * macOS: the Mach time-constraint policy (what Core Audio's own I/O
 //!   threads use), with the worker's period and CPU budget;
-//! * Linux: `SCHED_FIFO` at the highest priority but one, when the process
-//!   may (rtkit or `RLIMIT_RTPRIO`); otherwise the thread stays as it is;
 //! * Windows: MMCSS "Pro Audio" (the multimedia class scheduler's audio
 //!   task), falling back to time-critical priority.
 
@@ -69,26 +67,6 @@ mod imp {
     }
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
-mod imp {
-    use super::RtParams;
-
-    pub fn promote(_: RtParams) -> &'static str {
-        // SAFETY: plain pthread calls on the calling thread.
-        unsafe {
-            let max = libc::sched_get_priority_max(libc::SCHED_FIFO);
-            let param = libc::sched_param {
-                sched_priority: (max - 1).max(1),
-            };
-            if libc::pthread_setschedparam(libc::pthread_self(), libc::SCHED_FIFO, &param) == 0 {
-                "SCHED_FIFO"
-            } else {
-                "normal (no real-time permission)"
-            }
-        }
-    }
-}
-
 #[cfg(windows)]
 mod imp {
     use super::RtParams;
@@ -112,13 +90,6 @@ mod imp {
             SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
         }
         "time-critical priority"
-    }
-}
-
-#[cfg(not(any(unix, windows)))]
-mod imp {
-    pub fn promote(_: super::RtParams) -> &'static str {
-        "normal"
     }
 }
 

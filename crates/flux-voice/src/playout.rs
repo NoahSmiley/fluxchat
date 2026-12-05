@@ -193,7 +193,6 @@ pub struct PlayoutStats {
     /// Average (adaptive) target of the remote sources, in microseconds.
     pub target_us: AtomicU32,
     pub drift_ppm: AtomicI32,
-    pub active_sources: AtomicU32,
     /// Level of what is played, dBFS (f32 bits).
     pub output_dbfs: AtomicU32,
     /// Total samples (48 kHz) that went to the echo reference.
@@ -1064,7 +1063,6 @@ impl Playout {
         let mut remote_err = 0.0f64;
         let mut remote_n = 0u32;
         let mut loop_err = None;
-        let mut active = 0;
         let mut pulled_n = 0u32;
         let (mut fill_sum, mut target_sum) = (0.0f64, 0.0f64);
         for slot in self.slots.iter_mut() {
@@ -1085,7 +1083,6 @@ impl Playout {
                     .lift
                     .max((self.render_pull + ms_to_samples(TARGET_MARGIN_MS)) as f32);
             }
-            active += 1;
             let before = slot.stretch.stats;
             slot.plan.resume_fill = slot.targeter.target;
             slot.stretch
@@ -1167,7 +1164,6 @@ impl Playout {
                 }
             }
         }
-        stats.active_sources.store(active, Ordering::Relaxed);
         stats.pulled_sources.store(pulled_n, Ordering::Relaxed);
         if remote_n + pulled_n > 0 {
             let n = (remote_n + pulled_n) as f64;

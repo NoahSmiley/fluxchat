@@ -112,8 +112,8 @@ SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─
 
 - **Threads.** The OS audio threads run the device callbacks, which only copy samples through lock-free
   rings and wake a worker: no locks, no allocation, no processing. Two workers run at real-time
-  priority (the Mach time-constraint policy on macOS, `SCHED_FIFO` where Linux allows it, MMCSS "Pro
-  Audio" on Windows): the capture thread runs the flux-audio engine and hands each 10 ms frame straight
+  priority (the Mach time-constraint policy on macOS, MMCSS "Pro Audio" on Windows): the capture
+  thread runs the flux-audio engine and hands each 10 ms frame straight
   to the LiveKit source (no queue: the microphone's clock paces the stream), and the playout thread
   mixes. A device thread owns the cpal streams (10 ms buffers where the device allows): it switches
   devices mid-call, falls back to the system default when a chosen device disappears (and back when it

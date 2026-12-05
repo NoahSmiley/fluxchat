@@ -12,7 +12,7 @@ use parking_lot::Mutex;
 
 use crate::backend::{
     ActiveStream, AudioBackend, AudioError, DeviceInfo, DeviceList, FaultCallback, InputHandler,
-    OpenStream, OutputHandler, StreamFault, StreamFormat,
+    OpenStream, OutputHandler, StreamFormat,
 };
 
 pub const SIM_INPUT: &str = "sim:mic";
@@ -64,7 +64,6 @@ struct SimState {
     input_started: Option<Instant>,
     recording: Recording,
     record: bool,
-    faults: Vec<(bool, FaultCallback)>,
 }
 
 #[derive(Clone)]
@@ -120,21 +119,6 @@ impl SimBackend {
         let mut st = self.state.lock();
         st.record = false;
         std::mem::take(&mut st.recording)
-    }
-
-    /// Reports `fault` on the open input or output stream, as a driver would.
-    pub fn inject_fault(&self, output: bool, fault: StreamFault) {
-        let faults: Vec<FaultCallback> = self
-            .state
-            .lock()
-            .faults
-            .iter()
-            .filter(|(o, _)| *o == output)
-            .map(|(_, f)| f.clone())
-            .collect();
-        if let Some(f) = faults.last() {
-            f(fault);
-        }
     }
 }
 
@@ -222,7 +206,7 @@ impl AudioBackend for SimBackend {
         &self,
         device: Option<&str>,
         make: &mut dyn FnMut(&StreamFormat) -> InputHandler,
-        on_fault: FaultCallback,
+        _on_fault: FaultCallback,
     ) -> Result<OpenStream, AudioError> {
         if device.is_some_and(|d| d != SIM_INPUT) {
             return Err(AudioError::NoDevice("input"));
@@ -237,7 +221,6 @@ impl AudioBackend for SimBackend {
             buffer_frames: Some(block as u32),
         };
         let mut handler = make(&format);
-        self.state.lock().faults.push((false, on_fault));
         let state = self.state.clone();
         let ch = c.input_channels as usize;
         let mut buf = vec![0.0f32; block * ch];
@@ -289,7 +272,7 @@ impl AudioBackend for SimBackend {
         &self,
         device: Option<&str>,
         make: &mut dyn FnMut(&StreamFormat) -> OutputHandler,
-        on_fault: FaultCallback,
+        _on_fault: FaultCallback,
     ) -> Result<OpenStream, AudioError> {
         if device.is_some_and(|d| d != SIM_OUTPUT) {
             return Err(AudioError::NoDevice("output"));
@@ -304,7 +287,6 @@ impl AudioBackend for SimBackend {
             buffer_frames: Some(block as u32),
         };
         let mut handler = make(&format);
-        self.state.lock().faults.push((true, on_fault));
         let state = self.state.clone();
         let ch = c.output_channels as usize;
         let mut buf = vec![0.0f32; block * ch];
