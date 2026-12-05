@@ -11,7 +11,8 @@ import { EmojiGlyph, EmojiSection, cellId } from "./EmojiGrid.js";
 import { buildSections, loadRecents, recordRecent, searchSections, GRID_COLUMNS, type PickerCell } from "./emojiPickerData.js";
 
 /** Sections rendered at once on open; the rest render as they scroll near. */
-const EAGER_SECTIONS = 3;
+/** Rows of emoji rendered as the picker opens: over twice what it shows; the rest as they scroll near. */
+const EAGER_ROWS = 24;
 
 interface EmojiPickerProps {
   onSelect: (emoji: string) => void;
@@ -78,6 +79,15 @@ export default function EmojiPicker({ onSelect, onClose, placement, anchor }: Em
       }
     }
     return out;
+  }, [sections]);
+  /** Rows of emoji above each section. */
+  const rowsBefore = useMemo(() => {
+    let total = 0;
+    return sections.map((section) => {
+      const before = total;
+      total += Math.ceil(section.cells.length / GRID_COLUMNS);
+      return before;
+    });
   }, [sections]);
   const positions = useMemo(() => {
     const map = new Map<string, { row: number; col: number }>();
@@ -231,7 +241,7 @@ export default function EmojiPicker({ onSelect, onClose, placement, anchor }: Em
                 pickerId={pickerId}
                 activeKey={activeKey}
                 scrollRef={scrollRef}
-                eager={searching || i < EAGER_SECTIONS}
+                eagerRows={searching ? Infinity : Math.max(0, EAGER_ROWS - rowsBefore[i])}
                 sectionRef={(el) => {
                   if (el) sectionEls.current.set(section.id, el);
                   else sectionEls.current.delete(section.id);

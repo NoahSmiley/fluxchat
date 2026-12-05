@@ -43,7 +43,7 @@ const Cell = memo(function Cell({ cell, id, active, onPick, onHover, onMenu }: {
   );
 });
 
-/** Renders a section's cells only once it scrolls near the viewport; ~1,900 images at once is slow. */
+/** Renders cells only once they scroll near the viewport; ~1,900 images at once is slow. */
 function useNearViewport(ref: RefObject<HTMLElement | null>, root: RefObject<HTMLElement | null>, eager: boolean) {
   const [near, setNear] = useState(eager);
   useEffect(() => {
@@ -62,44 +62,79 @@ function useNearViewport(ref: RefObject<HTMLElement | null>, root: RefObject<HTM
   return near;
 }
 
-export function EmojiSection({ section, pickerId, activeKey, scrollRef, eager, sectionRef, onPick, onHover, onMenu }: {
+/** A section's cells are rendered in blocks of this many rows, each when it comes near the viewport. */
+const CHUNK_ROWS = 6;
+
+/** One block of a section's grid: placeholder rows until it scrolls near, then its cells. */
+function GridChunk({ cells, sectionId, pickerId, activeKey, scrollRef, eager, onPick, onHover, onMenu }: {
+  cells: PickerCell[];
+  sectionId: string;
+  pickerId: string;
+  activeKey: string | null;
+  scrollRef: RefObject<HTMLDivElement | null>;
+  eager: boolean;
+  onPick: (cell: PickerCell) => void;
+  onHover: (cell: PickerCell) => void;
+  onMenu: (e: MouseEvent, cell: PickerCell) => void;
+}) {
+  const gridRef = useRef<HTMLDivElement>(null);
+  const near = useNearViewport(gridRef, scrollRef, eager);
+  const rows = Math.ceil(cells.length / GRID_COLUMNS);
+  return (
+    <div ref={gridRef} className="ep-grid" style={near ? undefined : { height: rows * CELL_SIZE }}>
+      {near && cells.map((cell) => (
+        <Cell
+          key={cell.key}
+          cell={cell}
+          id={cellId(pickerId, `${sectionId}-${cell.key}`)}
+          active={activeKey === `${sectionId}-${cell.key}`}
+          onPick={onPick}
+          onHover={onHover}
+          onMenu={onMenu}
+        />
+      ))}
+    </div>
+  );
+}
+
+export function EmojiSection({ section, pickerId, activeKey, scrollRef, eagerRows, sectionRef, onPick, onHover, onMenu }: {
   section: PickerSection;
   pickerId: string;
   activeKey: string | null;
   scrollRef: RefObject<HTMLDivElement | null>;
-  /** Render at once (the first sections, search results). */
-  eager: boolean;
+  /** How many of its first rows render at once (what the picker shows as it opens; all for search results). */
+  eagerRows: number;
   sectionRef: (el: HTMLElement | null) => void;
   onPick: (cell: PickerCell) => void;
   onHover: (sectionId: string, cell: PickerCell) => void;
   onMenu: (e: MouseEvent, cell: PickerCell) => void;
 }) {
-  const gridRef = useRef<HTMLDivElement>(null);
   const sectionId = section.id;
   const hover = useCallback((cell: PickerCell) => onHover(sectionId, cell), [onHover, sectionId]);
-  const near = useNearViewport(gridRef, scrollRef, eager);
-  const rows = Math.ceil(section.cells.length / GRID_COLUMNS);
+  // Blocks stack with no gap, so the grid reads as one.
+  const chunk = CHUNK_ROWS * GRID_COLUMNS;
+  const chunks: PickerCell[][] = [];
+  for (let i = 0; i < section.cells.length; i += chunk) chunks.push(section.cells.slice(i, i + chunk));
 
   return (
     <section ref={sectionRef} className="ep-section" role="group" data-section={section.id} aria-label={section.title}>
       <h3 className="ep-section-title">{section.title}</h3>
       {section.cells.length === 0 ? (
         section.empty && <p className="ep-empty">{section.empty}</p>
-      ) : (
-        <div ref={gridRef} className="ep-grid" style={near ? undefined : { height: rows * CELL_SIZE }}>
-          {near && section.cells.map((cell) => (
-            <Cell
-              key={cell.key}
-              cell={cell}
-              id={cellId(pickerId, `${section.id}-${cell.key}`)}
-              active={activeKey === `${section.id}-${cell.key}`}
-              onPick={onPick}
-              onHover={hover}
-              onMenu={onMenu}
-            />
-          ))}
-        </div>
-      )}
+      ) : chunks.map((cells, i) => (
+        <GridChunk
+          key={i}
+          cells={cells}
+          sectionId={sectionId}
+          pickerId={pickerId}
+          activeKey={activeKey}
+          scrollRef={scrollRef}
+          eager={i * CHUNK_ROWS < eagerRows}
+          onPick={onPick}
+          onHover={hover}
+          onMenu={onMenu}
+        />
+      ))}
     </section>
   );
 }
