@@ -1,6 +1,6 @@
 import { Popover } from "@/components/ui/index.js";
 import { isNativeVoice } from "@/stores/voice/native.js";
-import { useCallQuality, type CallQuality, type QualityGrade } from "./callQuality.js";
+import { useCallQuality, useNativePlayout, type CallQuality, type QualityGrade } from "./callQuality.js";
 
 const GRADE_LABELS: Record<QualityGrade, string> = {
   good: "Good",
@@ -31,7 +31,8 @@ function Row({ label, value }: { label: string; value: string | null }) {
 }
 
 function Details({ quality }: { quality: CallQuality }) {
-  const { rttMs, lossPercent, jitterMs, playout, reconnecting } = quality;
+  const { rttMs, lossPercent, jitterMs, reconnecting } = quality;
+  const playout = useNativePlayout();
   return (
     <div className="call-quality-details">
       <div className="call-quality-head">

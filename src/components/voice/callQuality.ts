@@ -31,8 +31,6 @@ export interface CallQuality {
   lossPercent: number | null;
   /** Jitter the server measures on our microphone, ms. */
   jitterMs: number | null;
-  /** The native engine's playout figures (desktop app only). */
-  playout: Playout | null;
 }
 
 const POLL_MS = 2000;
@@ -109,12 +107,18 @@ async function sample(room: Room | null, withMicrophone: boolean): Promise<Trans
 
 const UNKNOWN: TransportFigures = { rttMs: null, lossPercent: null, jitterMs: null };
 
-/** The connection figures for the call we are in, refreshed every 2 s. */
+const sameFigures = (a: TransportFigures, b: TransportFigures) =>
+  a.rttMs === b.rttMs && a.lossPercent === b.lossPercent && a.jitterMs === b.jitterMs;
+
+/**
+ * The connection figures for the call we are in, refreshed every 2 s. A poll that measures what
+ * the last one did changes nothing, so the readout re-renders only when its figures move.
+ */
 export function useCallQuality(): CallQuality {
   const native = isNativeVoice();
   const room = useVoiceStore((s) => (native ? s.screenRoom : s.room));
   const connected = useVoiceStore((s) => !!s.connectedChannelId);
-  const nativeStats = useNativeVoiceStore((s) => (native ? s.stats : null));
+  const nativeReconnecting = useNativeVoiceStore((s) => native && s.stats?.connection === "reconnecting");
   const [figures, setFigures] = useState<TransportFigures>(UNKNOWN);
   const [roomReconnecting, setRoomReconnecting] = useState(false);
 
@@ -124,7 +128,7 @@ export function useCallQuality(): CallQuality {
     const poll = async () => {
       const next = await sample(room, !native);
       if (cancelled) return;
-      setFigures(next);
+      setFigures((current) => (sameFigures(current, next) ? current : next));
       setRoomReconnecting(!native && !!room && String(room.state).toLowerCase().includes("reconnecting"));
     };
     void poll();
@@ -135,19 +139,27 @@ export function useCallQuality(): CallQuality {
     };
   }, [room, connected, native]);
 
-  const reconnecting = native ? nativeStats?.connection === "reconnecting" : roomReconnecting;
-  const playout: Playout | null = nativeStats
-    ? {
-        bufferMs: nativeStats.playoutBufferMs,
-        targetMs: nativeStats.playoutTargetMs,
-        underruns: nativeStats.playoutUnderruns,
-        concealedMs: nativeStats.playoutConcealedMs,
-      }
-    : null;
+  const reconnecting = native ? nativeReconnecting : roomReconnecting;
   return {
     ...figures,
     grade: reconnecting ? "poor" : gradeOf(figures.rttMs, figures.lossPercent),
     reconnecting,
-    playout,
   };
+}
+
+/**
+ * The native engine's playout figures (desktop app only), for the readout's details: they change
+ * with every stats snapshot, so only the open details follow them.
+ */
+export function useNativePlayout(): Playout | null {
+  const native = isNativeVoice();
+  const stats = useNativeVoiceStore((s) => (native ? s.stats : null));
+  return stats
+    ? {
+        bufferMs: stats.playoutBufferMs,
+        targetMs: stats.playoutTargetMs,
+        underruns: stats.playoutUnderruns,
+        concealedMs: stats.playoutConcealedMs,
+      }
+    : null;
 }

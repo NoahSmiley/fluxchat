@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { ConnectionState, ParticipantEvent, RoomEvent, Track, type Room } from "livekit-client";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { isNativeVoice, useNativeVoiceStore, type NativeStats } from "@/stores/voice/native.js";
@@ -102,24 +102,46 @@ function nativeQuality(stats: NativeStats | null, newUnderruns: boolean): Connec
   return stats.playoutTargetMs > STEADY_JITTER_MS ? "good" : "excellent";
 }
 
-function useNativeReading(enabled: boolean): ConnectionReading | null {
-  const stats = useNativeVoiceStore((s) => (enabled ? s.stats : null));
-  const lastUnderruns = useRef<number | null>(null);
-  const [newUnderruns, setNewUnderruns] = useState(false);
-
-  useEffect(() => {
-    if (!stats) return;
-    const previous = lastUnderruns.current;
-    lastUnderruns.current = stats.playoutUnderruns;
-    setNewUnderruns(previous !== null && stats.playoutUnderruns > previous);
-  }, [stats]);
-
-  if (!enabled) return null;
+function nativeReading(stats: NativeStats | null, newUnderruns: boolean): ConnectionReading {
   const quality = nativeQuality(stats, newUnderruns);
   const detail = stats
     ? `Connection ${QUALITY_LABELS[quality].toLowerCase()}, jitter buffer ${Math.round(stats.playoutTargetMs)} ms`
     : "Measuring the connection";
   return { quality, reconnecting: stats?.connection === "reconnecting", detail };
+}
+
+const sameReading = (a: ConnectionReading, b: ConnectionReading) =>
+  a.quality === b.quality && a.reconnecting === b.reconnecting && a.detail === b.detail;
+
+/**
+ * The engine's reading, followed from its stats (2 Hz in a call) outside React: the panel
+ * re-renders when what it shows changes, not on every snapshot.
+ */
+function useNativeReading(enabled: boolean): ConnectionReading | null {
+  const [reading, setReading] = useState<ConnectionReading>(() => nativeReading(useNativeVoiceStore.getState().stats, false));
+
+  useEffect(() => {
+    if (!enabled) return;
+    let lastUnderruns: number | null = null;
+    let shown: ConnectionReading | null = null;
+    const follow = (stats: NativeStats | null) => {
+      let newUnderruns = false;
+      if (stats) {
+        newUnderruns = lastUnderruns !== null && stats.playoutUnderruns > lastUnderruns;
+        lastUnderruns = stats.playoutUnderruns;
+      }
+      const next = nativeReading(stats, newUnderruns);
+      if (shown && sameReading(shown, next)) return;
+      shown = next;
+      setReading((current) => (sameReading(current, next) ? current : next));
+    };
+    follow(useNativeVoiceStore.getState().stats);
+    return useNativeVoiceStore.subscribe((s, prev) => {
+      if (s.stats !== prev.stats) follow(s.stats);
+    });
+  }, [enabled]);
+
+  return enabled ? reading : null;
 }
 
 /** The live connection's quality and, where measured, its round trip; null when not in voice. */
