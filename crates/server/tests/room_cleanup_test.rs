@@ -147,7 +147,10 @@ async fn cleanup_deletes_room_and_broadcasts() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(indexed, 0, "the room's messages should leave the search index");
+    assert_eq!(
+        indexed, 0,
+        "the room's messages should leave the search index"
+    );
 
     // Check for room_deleted broadcast
     let msgs = drain_messages(&mut ws).await;

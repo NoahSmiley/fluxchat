@@ -222,7 +222,10 @@ async fn deleting_a_channel_takes_its_messages_out_of_search() {
     let category = uuid::Uuid::new_v4().to_string();
     let child = uuid::Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
-    for (id, kind, parent) in [(&category, "category", None), (&child, "text", Some(&category))] {
+    for (id, kind, parent) in [
+        (&category, "category", None),
+        (&child, "text", Some(&category)),
+    ] {
         sqlx::query(
             "INSERT INTO channels (id, server_id, name, type, parent_id, position, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)",
         )
@@ -248,7 +251,9 @@ async fn deleting_a_channel_takes_its_messages_out_of_search() {
     assert!(!indexed(&pool, &gone).await);
     assert!(indexed(&pool, &kept).await);
     let res = server
-        .get(&format!("/api/servers/{server_id}/messages/search?q=needle"))
+        .get(&format!(
+            "/api/servers/{server_id}/messages/search?q=needle"
+        ))
         .authorization_bearer(&token)
         .await;
     res.assert_status_ok();
@@ -277,6 +282,36 @@ async fn search_skips_index_rows_of_messages_that_are_gone() {
         let items = res.json::<serde_json::Value>()["items"].clone();
         assert_eq!(items.as_array().unwrap().len(), 1, "{path}");
         assert_eq!(items[0]["content"], "needle here");
+    }
+}
+
+/// The `_` in a username is no wildcard: mentions of rob_003 aren't mentions of robx003.
+#[tokio::test]
+async fn mentions_filter_takes_underscores_literally() {
+    let (server, pool, user_id, token, server_id, channel_id) = setup_with_channel().await;
+    insert_message(&pool, &channel_id, &user_id, "ping @rob_003").await;
+    insert_message(&pool, &channel_id, &user_id, "ping @robx003").await;
+    insert_message(&pool, &channel_id, &user_id, "100% sure, @robx003").await;
+
+    for (username, expected) in [
+        ("rob_003", vec!["ping @rob_003"]),
+        ("robx003", vec!["100% sure, @robx003", "ping @robx003"]),
+        ("%", vec![]),
+    ] {
+        let res = server
+            .get(&format!("/api/servers/{server_id}/messages/search"))
+            .add_query_param("mentions_username", username)
+            .authorization_bearer(&token)
+            .await;
+        res.assert_status_ok();
+        let mut contents: Vec<String> = res.json::<serde_json::Value>()["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["content"].as_str().unwrap().to_string())
+            .collect();
+        contents.sort();
+        assert_eq!(contents, expected, "mentions:{username}");
     }
 }
 
