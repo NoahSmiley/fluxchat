@@ -98,10 +98,10 @@ fn server_events() {
             participants: vec![VoiceParticipant {
                 user_id: s("u1"),
                 username: s("al"),
-                drink_count: 2
+                drink_count: 0
             }],
         }),
-        json!({"type": "voice_state", "channelId": "v1", "participants": [{"userId": "u1", "username": "al", "drinkCount": 2}]})
+        json!({"type": "voice_state", "channelId": "v1", "participants": [{"userId": "u1", "username": "al", "drinkCount": 0}]})
     );
     assert_eq!(
         encode(ServerEvent::VoiceJoinLeave {
@@ -491,10 +491,6 @@ fn client_events() {
     assert!(matches!(
         decode(json!({"type": "update_activity", "activity": null})),
         ClientEvent::UpdateActivity { activity: None }
-    ));
-    assert!(matches!(
-        decode(json!({"type": "voice_drink_update", "channelId": "v1", "drinkCount": 4})),
-        ClientEvent::VoiceDrinkUpdate { channel_id, drink_count } if channel_id == "v1" && drink_count == 4
     ));
     assert!(
         matches!(decode(json!({"type": "update_status", "status": "dnd"})), ClientEvent::UpdateStatus { status } if status == "dnd")

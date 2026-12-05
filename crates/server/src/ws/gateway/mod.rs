@@ -46,7 +46,6 @@ struct Participant {
     /// When they joined, as a gateway-wide sequence number: rooms list people
     /// in join order and pass to whoever has been in longest.
     joined: u64,
-    drink_count: i32,
     exit_sound_url: Option<String>,
 }
 
