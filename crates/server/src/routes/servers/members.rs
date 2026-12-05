@@ -31,7 +31,7 @@ pub async fn list_members(
     membership::require_member(&state.db, &user.id, &server_id).await?;
     let members = sqlx::query_as(
         r#"SELECT m.user_id, m.server_id, m.role, m.joined_at, u.username, u.image,
-                  u.banner_css, u.banner_pattern_seed
+                  u.banner_css
            FROM memberships m
            JOIN "user" u ON u.id = m.user_id
            WHERE m.server_id = ?"#,

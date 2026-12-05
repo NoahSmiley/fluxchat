@@ -36,7 +36,7 @@ const SERVER_ID = "fx-server";
 const NOW = "2026-03-01T12:00:00Z";
 
 const member = (userId: string, username: string, role: MemberWithUser["role"] = "member"): MemberWithUser => ({
-  userId, serverId: SERVER_ID, role, joinedAt: NOW, username, image: null, bannerCss: null, bannerPatternSeed: null,
+  userId, serverId: SERVER_ID, role, joinedAt: NOW, username, image: null, bannerCss: null,
 });
 
 const MEMBERS: MemberWithUser[] = [

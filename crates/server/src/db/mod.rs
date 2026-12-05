@@ -10,7 +10,6 @@ use std::path::Path;
 const UPGRADES: &[&str] = &[
     r#"ALTER TABLE "user" ADD COLUMN public_key TEXT"#,
     r#"ALTER TABLE "user" ADD COLUMN banner_css TEXT"#,
-    r#"ALTER TABLE "user" ADD COLUMN banner_pattern_seed INTEGER"#,
     r#"CREATE UNIQUE INDEX IF NOT EXISTS idx_account_user_provider ON "account"(userId, providerId)"#,
     r#"ALTER TABLE "session_queue" ADD COLUMN source TEXT NOT NULL DEFAULT 'spotify'"#,
     r#"ALTER TABLE "memberships" ADD COLUMN role_updated_at TEXT"#,
@@ -42,6 +41,9 @@ const UPGRADES: &[&str] = &[
     r#"ALTER TABLE "user" DROP COLUMN ring_spin"#,
     r#"ALTER TABLE "user" DROP COLUMN ring_pattern_seed"#,
     r#"ALTER TABLE "user" DROP COLUMN steam_id"#,
+    // The seed of the old preset "doppler" headers, which no account had left
+    // when they were removed: headers are uploaded images now.
+    r#"ALTER TABLE "user" DROP COLUMN banner_pattern_seed"#,
 ];
 
 /// Opens (creating if needed) the database at `path` and brings its schema up to date.

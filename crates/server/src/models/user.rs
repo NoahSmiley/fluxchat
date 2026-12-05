@@ -10,7 +10,6 @@ pub struct MemberWithUser {
     pub username: String,
     pub image: Option<String>,
     pub banner_css: Option<String>,
-    pub banner_pattern_seed: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]

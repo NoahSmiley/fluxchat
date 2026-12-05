@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { AudioLines, MessageSquare, UserPen } from "lucide-react";
 import type { MemberWithUser, ActivityInfo, PresenceStatus } from "@/types/shared.js";
-import { bannerBackground } from "@/lib/avatarColor.js";
+import { bannerBackground } from "@/lib/banner.js";
 import { Avatar, Badge, Button, Select, type SelectOption } from "@/components/ui/index.js";
 import { useChatStore } from "@/stores/chat/index.js";
 
@@ -61,7 +61,7 @@ export const UserCard = memo(function UserCard({ member, activity, isOnline, sta
   onEditProfile?: () => void;
   isSelf: boolean;
 }) {
-  const banner = bannerBackground(member.bannerCss, member.bannerPatternSeed);
+  const banner = bannerBackground(member.bannerCss);
   const effectiveStatus = status ?? (isOnline ? "online" : "offline");
   // Only you see that you're invisible; everyone else sees you offline.
   const shownStatus: PresenceStatus = effectiveStatus === "invisible" && !isSelf ? "offline" : effectiveStatus;

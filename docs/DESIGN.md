@@ -195,7 +195,7 @@ Rules for screens:
   accent, so hovers are grey on dark themes and still visible on a light custom theme. `applyTheme`
   no longer sets them.
 - **Initials avatars are graphite**, not a color per person: cyan is the only color, and identity is
-  not one of its jobs. `avatarColor()` remains only for banner fallbacks.
+  not one of its jobs. Profile headers are uploaded images only (`bannerBackground` in `src/lib/banner.ts`).
 - **Speaking levels are real.** The web voice path publishes each speaker's smoothed level
   (`src/stores/voice/levels.ts`, on a -40 to -6 dBFS scale, never below 0.15 while speaking). The
   native engine reports who is speaking but not how loud, so those rings sit at a steady 0.5 until

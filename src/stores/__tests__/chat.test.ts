@@ -420,7 +420,7 @@ describe("presence and member events", () => {
     useChatStore.setState({
       members: [{
         userId: "u2", serverId: "s1", role: "member", joinedAt: "", username: "bob", image: "a.png",
-        bannerCss: "header.png", bannerPatternSeed: null,
+        bannerCss: "header.png",
       }],
     });
 

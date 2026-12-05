@@ -14,7 +14,6 @@ CREATE TABLE IF NOT EXISTS "user" (
     updatedAt TEXT NOT NULL,
     public_key TEXT,
     banner_css TEXT,
-    banner_pattern_seed INTEGER,
     status TEXT NOT NULL DEFAULT 'online',
     intro_sound_attachment_id TEXT,
     exit_sound_attachment_id TEXT

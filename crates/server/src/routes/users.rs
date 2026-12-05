@@ -21,7 +21,6 @@ pub struct Profile {
     email: String,
     image: Option<String>,
     banner_css: Option<String>,
-    banner_pattern_seed: Option<i64>,
     status: String,
     intro_sound_url: Option<String>,
     exit_sound_url: Option<String>,
@@ -172,7 +171,7 @@ fn username_taken() -> AppError {
 
 async fn fetch_profile(db: &SqlitePool, user_id: &str) -> sqlx::Result<Option<Profile>> {
     sqlx::query_as(&format!(
-        r#"SELECT u.id, u.username, u.email, u.image, u.banner_css, u.banner_pattern_seed,
+        r#"SELECT u.id, u.username, u.email, u.image, u.banner_css,
                   u.status, {SOUND_URL_COLUMNS}
            FROM "user" u
            {SOUND_URL_JOINS}

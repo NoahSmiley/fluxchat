@@ -47,7 +47,6 @@ export function handleMemberJoined(event: WSServerEventOf<"member_joined">) {
         joinedAt: new Date().toISOString(),
         // Someone new has no header yet.
         bannerCss: null,
-        bannerPatternSeed: null,
       }],
     }));
   }

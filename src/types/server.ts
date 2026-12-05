@@ -17,7 +17,6 @@ export interface MemberWithUser {
   username: string;
   image: string | null;
   bannerCss: string | null;
-  bannerPatternSeed: number | null;
 }
 
 export type MemberRole = "owner" | "admin" | "member";

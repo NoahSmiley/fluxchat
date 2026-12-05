@@ -19,7 +19,7 @@ export const SELF: SessionUser = {
 function member(userId: string, username: string, role: MemberWithUser["role"] = "member"): MemberWithUser {
   return {
     userId, serverId: SERVER_ID, role, joinedAt: "2025-06-01T12:00:00Z", username, image: null,
-    bannerCss: null, bannerPatternSeed: null,
+    bannerCss: null,
   };
 }
 

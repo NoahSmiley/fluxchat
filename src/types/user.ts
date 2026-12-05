@@ -19,7 +19,6 @@ export interface SessionUser {
   introSoundUrl?: string | null;
   exitSoundUrl?: string | null;
   bannerCss?: string | null;
-  bannerPatternSeed?: number | null;
 }
 
 /** Response of PATCH /users/me. */

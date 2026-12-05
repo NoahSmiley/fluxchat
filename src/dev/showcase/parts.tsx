@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import samplePhoto from "../assets/sample-photo.jpg";
 
 /** One primitive's block: an 11px section label, a title, and rows of specimens. */
 export function Section({ id, title, note, children }: { id: string; title: string; note?: ReactNode; children: ReactNode }) {
@@ -34,4 +35,4 @@ export function Item({ caption, children }: { caption?: string; children: ReactN
 }
 
 /** A local photo, so the showcase never fetches anything. */
-export const SAMPLE_PHOTO = "/banners/wyrm_manuscript.jpg";
+export const SAMPLE_PHOTO = samplePhoto;

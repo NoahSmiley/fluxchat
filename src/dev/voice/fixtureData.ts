@@ -2,12 +2,13 @@ import type { Room } from "livekit-client";
 import type { Channel, ListeningSession, MemberWithUser, QueueItem, SoundboardSound, SpotifyTrack } from "@/types/shared.js";
 import type { VoiceUser } from "@/stores/voice/types.js";
 import type { SpotifyPlayerState } from "@/stores/spotify/types.js";
+import samplePhoto from "../assets/sample-photo.jpg";
 
 /** Fixture data for the voice fixture page (dev only). Nothing here reaches a server. */
 
 export const SERVER_ID = "srv-fixture";
 export const LOCAL_ID = "noah";
-export const PHOTO = "/banners/wyrm_manuscript.jpg";
+export const PHOTO = samplePhoto;
 
 export const CHANNEL: Channel = {
   id: "vc-fixture", serverId: SERVER_ID, name: "Lounge", type: "voice", bitrate: null, parentId: null,
@@ -35,7 +36,7 @@ export function members(): MemberWithUser[] {
   return NAMES.map(([userId, username]) => ({
     userId, username, serverId: SERVER_ID, role: "member", joinedAt: "",
     image: userId === LOCAL_ID || userId === "lena" ? PHOTO : null,
-    bannerCss: null, bannerPatternSeed: null,
+    bannerCss: null,
   }) as MemberWithUser);
 }
 
