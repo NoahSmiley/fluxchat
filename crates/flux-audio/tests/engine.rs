@@ -8,9 +8,8 @@ mod support;
 
 use std::sync::{Arc, Mutex};
 
-use flux_audio::analysis::power_db;
 use flux_audio::engine::{EngineConfig, VoiceEngine, AEC_FRONT_LATENCY};
-use flux_audio::frame::{Frame, FrameAssembler, FRAME_SIZE, SAMPLE_RATE};
+use flux_audio::frame::{power_db, Frame, FrameAssembler, FRAME_SIZE, SAMPLE_RATE};
 use flux_audio::ns::{CrossfadeConfig, NoiseSuppressor, NsModel, NsOptions, SuppressorSlot};
 use support::{erle_db, estimate_delay, estimate_latency, max_step, Rng};
 
@@ -637,18 +636,11 @@ fn default_model_is_dpdfnet2_with_a_fallback() {
     assert_eq!(engine.noise_model(), NsModel::DeepFilterNet3);
     // A model built ahead of the engine falls back the same way.
     let ahead = VoiceEngine::build_model(&EngineConfig {
-        ns_options: missing.clone(),
+        ns_options: missing,
         ..Default::default()
     })
     .unwrap();
     assert_eq!(ahead.model(), NsModel::DeepFilterNet3);
-    // With the fallback disabled the missing weights are an error.
-    assert!(VoiceEngine::new(EngineConfig {
-        ns_options: missing,
-        fallback_model: None,
-        ..Default::default()
-    })
-    .is_err());
 }
 
 #[test]

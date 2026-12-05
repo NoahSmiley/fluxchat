@@ -17,7 +17,6 @@
 //!
 //! Everything here is independent of Tauri.
 
-pub mod analysis;
 pub mod apm;
 pub mod dsp;
 pub mod engine;
