@@ -130,14 +130,12 @@ fn read_og_object(meta: &mut PageMeta, key: &str, content: &str) {
     };
     let content = content.trim();
     match prop {
-        "" | ":url" => {
-            // `og:image:url` restates `og:image`.
-            if !content.is_empty() && list.last().is_none_or(|o| o.url != content) {
-                list.push(OgObject {
-                    url: content.to_string(),
-                    ..OgObject::default()
-                });
-            }
+        // `og:image:url` restates `og:image`.
+        "" | ":url" if !content.is_empty() && list.last().is_none_or(|o| o.url != content) => {
+            list.push(OgObject {
+                url: content.to_string(),
+                ..OgObject::default()
+            });
         }
         // The https address of the object just given.
         ":secure_url" => match list.last_mut() {
