@@ -10,7 +10,7 @@ import {
   viewerSrc, type CardLayout,
 } from "./layout.js";
 
-function viewImage(media: EmbedMedia, alt: string) {
+export function viewImage(media: EmbedMedia, alt: string) {
   openImage({ src: viewerSrc(media), original: media.url, width: media.width, height: media.height, alt });
 }
 

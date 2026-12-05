@@ -1,5 +1,6 @@
 import type { Embed, EmbedField, EmbedMedia, EmbedPlayer } from "@/types/shared.js";
 import { API_BASE } from "@/lib/serverUrl.js";
+import { daysAgo, formatClock } from "../time.js";
 
 /**
  * How an embed is laid out, decided from its data alone, so every size is known before anything
@@ -229,11 +230,9 @@ export function replacesLink(layout: EmbedLayout): boolean {
 export function footerTime(iso: string, now: Date = new Date(), locale?: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  const clock = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(date);
-  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const days = Math.round((day(now) - day(date)) / 86_400_000);
-  if (days === 0) return `Today at ${clock}`;
-  if (days === 1) return `Yesterday at ${clock}`;
+  const days = daysAgo(date, now);
+  if (days === 0) return `Today at ${formatClock(date, locale)}`;
+  if (days === 1) return `Yesterday at ${formatClock(date, locale)}`;
   return new Intl.DateTimeFormat(locale, { dateStyle: "short" }).format(date);
 }
 
