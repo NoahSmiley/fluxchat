@@ -1,5 +1,5 @@
-//! GPU frames: [`Surface`] (the contract's `platform_surface::Surface` on Windows), NV12 in a
-//! pool that keeps capture and conversion from allocating per frame.
+//! GPU frames: [`Surface`] (the contract's `Surface` on Windows), NV12 in a pool that keeps
+//! capture and conversion from allocating per frame.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};

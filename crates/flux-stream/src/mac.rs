@@ -1,14 +1,5 @@
-//! macOS backend: ScreenCaptureKit capture and VideoToolbox encoding (docs/STREAMING.md).
-//!
-//! * [`capture`]: `SCStream` per target, NV12 IOSurfaces at the display's rate, zero-hertz
-//!   repeats of a still screen, app audio without Flux's own.
-//! * [`encoder`]: `VTCompressionSession` in low-latency mode, Annex B / OBU output.
-//! * [`surface`]: the retained `CVPixelBuffer` a [`crate::Frame`] carries, and an IOSurface
-//!   pool for the synthetic source.
-//! * [`thumbnails`]: still pictures of targets for the Go Live picker (`SCScreenshotManager`).
-//!
-//! The C frameworks are called through `ffi`; ScreenCaptureKit through objc2. Unsafe code
-//! stays in those modules, each call commented with what it relies on.
+//! macOS backend: ScreenCaptureKit capture and VideoToolbox encoding (docs/STREAMING.md). The C
+//! frameworks are called through `ffi`, ScreenCaptureKit through objc2.
 
 pub mod capture;
 mod cf;

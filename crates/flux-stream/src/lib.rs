@@ -6,8 +6,9 @@
 //! `cargo check --target x86_64-pc-windows-msvc -p flux-stream`.
 //!
 //! The contract below is shared by every platform. A backend lives in `mac` or `windows` and is
-//! reached through [`platform`]; [`synthetic`] is a GPU-free source for tests and the latency
-//! harness.
+//! reached through [`platform`] (`list_targets`, `start_capture`, `encoder_caps`,
+//! `create_encoder`, and its GPU frame, [`Surface`]); [`synthetic`] is a GPU-free source for the
+//! latency harness.
 
 use std::time::Duration;
 
@@ -21,12 +22,16 @@ pub use clock::now_us;
 #[cfg(target_os = "macos")]
 pub mod mac;
 #[cfg(target_os = "macos")]
-pub use mac as platform;
+pub use mac::{self as platform, Surface};
 
 #[cfg(windows)]
 pub mod windows;
 #[cfg(windows)]
-pub use self::windows as platform;
+pub use self::windows::{self as platform, Surface};
+
+/// Hosts without a backend only run the synthetic source.
+#[cfg(not(any(target_os = "macos", windows)))]
+pub struct Surface;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StreamError {
@@ -92,7 +97,7 @@ pub struct Frame {
     pub timestamp_us: i64,
     /// A repeat of the previous frame (zero-hertz keepalive), not new content.
     pub repeated: bool,
-    pub surface: platform_surface::Surface,
+    pub surface: Surface,
 }
 
 /// Interleaved 32-bit float stereo at 48 kHz.
@@ -192,25 +197,4 @@ pub struct EncoderStats {
     /// Mean and worst time in the encoder over the last second.
     pub encode_us_mean: u32,
     pub encode_us_max: u32,
-}
-
-/// Each backend provides these (see `mac.rs` / `windows.rs`):
-///
-/// ```ignore
-/// pub fn list_targets() -> Result<Vec<CaptureTarget>>;
-/// pub fn start_capture(config: &CaptureConfig, frames: FrameSink, audio: Option<AudioSink>)
-///     -> Result<Box<dyn Capturer>>;
-/// pub fn encoder_caps() -> Vec<EncoderCaps>;
-/// pub fn create_encoder(config: &EncoderConfig, out: EncodedSink) -> Result<Box<dyn Encoder>>;
-/// ```
-///
-/// and a `platform_surface::Surface` type (below) holding its GPU handle.
-pub mod platform_surface {
-    #[cfg(target_os = "macos")]
-    pub use crate::mac::Surface;
-    #[cfg(windows)]
-    pub use crate::windows::Surface;
-    /// Hosts without a backend only run the synthetic source.
-    #[cfg(not(any(target_os = "macos", windows)))]
-    pub struct Surface;
 }

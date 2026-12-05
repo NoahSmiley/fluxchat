@@ -8,10 +8,6 @@ description = "Screen capture and hardware encoding for Flux streams (docs/STREA
 thiserror = "2"
 log = "0.4"
 
-# Platform backends add their own dependencies under target-specific tables:
-# [target.'cfg(target_os = "macos")'.dependencies] for ScreenCaptureKit / VideoToolbox,
-# [target.'cfg(windows)'.dependencies] for Windows.Graphics.Capture / Media Foundation / NVENC.
-
 # Windows backend (src/windows.rs): Windows.Graphics.Capture and DXGI Desktop Duplication,
 # GDI and WIC for the picker's thumbnails, the D3D11 video processor, WASAPI process loopback,
 # Media Foundation hardware MFTs, and NVENC (nvEncodeAPI64.dll, loaded at run time; no SDK
