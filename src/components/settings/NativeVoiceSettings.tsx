@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import {
-  nativeVoice, useNativeVoiceStore, type NativeDevice, type NativeModel, type NativeStats,
+  nativeVoice, useNativeVoiceStore, type NativeDevice, type NativeModel,
 } from "@/stores/voice/native.js";
 import { dbg } from "@/lib/debug.js";
 import { Button, Select, type SelectOption } from "@/components/ui/index.js";
@@ -99,7 +99,6 @@ export function NoiseModelRow() {
 /** Plays the processed microphone back (in or out of a call) to compare noise models. */
 export function MicTest() {
   const running = useNativeVoiceStore((s) => s.micTest);
-  const stats = useNativeVoiceStore((s) => s.stats);
   const [error, setError] = useState<string | null>(null);
   const models = useNativeModels();
 
@@ -122,7 +121,6 @@ export function MicTest() {
     }
   }
 
-  const live = running && stats?.micTest ? stats : null;
   return (
     <SettingsRow
       label={running ? "Playing your microphone back" : "Hear yourself"}
@@ -131,7 +129,7 @@ export function MicTest() {
       below={(running || error) && (
         <>
           {error && <SettingsError>{error}</SettingsError>}
-          {running && <MicTestReadout stats={live} modelName={models.find((m) => m.id === live?.model)?.name ?? live?.model} />}
+          {running && <MicTestReadout models={models} />}
         </>
       )}
     >
@@ -142,8 +140,13 @@ export function MicTest() {
   );
 }
 
-/** The mic test's instruments: input and processed levels, and what the model costs on this computer. */
-function MicTestReadout({ stats, modelName }: { stats: NativeStats | null; modelName?: string }) {
+/**
+ * The mic test's instruments: input and processed levels, and what the model costs on this
+ * computer. It follows the engine's stats (10 Hz in the test) itself, so the row around it doesn't.
+ */
+function MicTestReadout({ models }: { models: NativeModel[] }) {
+  const stats = useNativeVoiceStore((s) => (s.micTest && s.stats?.micTest ? s.stats : null));
+  const modelName = models.find((m) => m.id === stats?.model)?.name ?? stats?.model;
   return (
     <div className="mic-test">
       <div className="level-meters">
