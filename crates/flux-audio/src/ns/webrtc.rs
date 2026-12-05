@@ -33,6 +33,10 @@ impl NoiseSuppressor for WebRtcNs {
         LATENCY
     }
 
+    fn restart(&mut self) {
+        *self = Self::new();
+    }
+
     fn process_frame(&mut self, frame: &mut Frame) {
         self.apm.process_capture(frame);
     }

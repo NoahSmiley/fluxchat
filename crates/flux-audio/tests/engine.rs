@@ -1,15 +1,20 @@
-//! End-to-end tests for flux-audio: framing, model switching, numerical
-//! safety, latency reporting and echo cancellation.
+//! End-to-end tests for flux-audio: framing, model switching and warm
+//! starts, numerical safety, latency reporting and echo cancellation.
 //!
 //! The DPDFNet-2 cases need its weights (see `scripts/fetch-dpdfnet.sh`) in
-//! `$FLUX_AUDIO_MODELS_DIR`; without them that model is skipped.
+//! `$FLUX_AUDIO_MODELS_DIR`; without them that model is skipped. The
+//! start-of-call level is also checked on real noisy speech when
+//! `$FLUX_AUDIO_SPEECH_DIR` holds 16-bit mono 48 kHz WAV clips (the DNS5
+//! headset set).
 
 mod support;
 
 use flux_audio::analysis::power_db;
 use flux_audio::engine::{EngineConfig, VoiceEngine, AEC_FRONT_LATENCY};
 use flux_audio::frame::{Frame, FrameAssembler, FRAME_SIZE, SAMPLE_RATE};
-use flux_audio::ns::{CrossfadeConfig, NoiseSuppressor, NsModel, NsOptions, SuppressorSlot};
+use flux_audio::ns::{
+    CrossfadeConfig, NoiseSuppressor, NsModel, NsOptions, StandIn, SuppressorSlot,
+};
 use support::{erle_db, estimate_delay, estimate_latency, max_step, Rng};
 
 fn opts() -> NsOptions {
@@ -166,18 +171,24 @@ fn engine_switches_between_all_models_mid_stream() {
     })
     .unwrap();
     let mut controller = engine.controller().unwrap();
-    let input = noisy_speech(2.0 + models.len() as f32 * 0.6, 21);
+    // Each switch waits for the incoming model to settle (up to 3 s).
+    let input = noisy_speech(2.0 + models.len() as f32 * 3.6, 21);
     let mut out = Vec::new();
     let mut pending = models.clone();
     let mut seen = Vec::new();
-    for (k, chunk) in input.chunks_exact(FRAME_SIZE).enumerate() {
-        if k > 0 && k % 60 == 0 {
+    let mut since_switch = 0;
+    let mut switching = false;
+    for chunk in input.chunks_exact(FRAME_SIZE) {
+        since_switch += 1;
+        if since_switch >= 60 && !switching {
             if let Some(m) = pending.pop() {
                 controller.install_suppressor(m.build(&opts()).unwrap()).unwrap();
+                since_switch = 0;
             }
         }
         let mut f: Frame = chunk.try_into().unwrap();
         let st = engine.process_capture(&mut f);
+        switching = st.switching;
         if !st.switching && seen.last() != Some(&st.model) {
             seen.push(st.model);
         }
@@ -193,6 +204,287 @@ fn engine_switches_between_all_models_mid_stream() {
     // No clicks: no step much larger than the input's own steps.
     let step = max_step(&out);
     assert!(step < max_step(&input) * 2.0 + 0.05, "max step {step}");
+}
+
+// ------------------------------------------------------------ warm starts
+
+/// The models that start too quiet and need a warm-up (built only when
+/// their weights are here).
+fn settling_models() -> Vec<NsModel> {
+    [NsModel::DpdfNet2, NsModel::DeepFilterNet3]
+        .into_iter()
+        .filter(|m| m.is_available(&opts()))
+        .collect()
+}
+
+fn run_engine(engine: &mut VoiceEngine, input: &[f32]) -> Vec<f32> {
+    let mut out = Vec::with_capacity(input.len());
+    for chunk in input.chunks_exact(FRAME_SIZE) {
+        let mut f: Frame = chunk.try_into().unwrap();
+        engine.process_capture(&mut f);
+        out.extend_from_slice(&f);
+    }
+    out
+}
+
+fn run_slot(slot: &mut SuppressorSlot, input: &[f32]) -> Vec<f32> {
+    let mut out = Vec::with_capacity(input.len());
+    for chunk in input.chunks_exact(FRAME_SIZE) {
+        let mut f: Frame = chunk.try_into().unwrap();
+        slot.process(&mut f);
+        out.extend_from_slice(&f);
+    }
+    out
+}
+
+const WINDOW: usize = SAMPLE_RATE as usize / 10;
+
+/// Level of `out` against `reference` (dB) in each 100 ms window of the
+/// first `seconds` of input where the reference holds speech (within 15 dB
+/// of its loudest window); both outputs `latency` samples late.
+fn speech_level_vs(
+    out: &[f32],
+    reference: &[f32],
+    latency: usize,
+    seconds: f32,
+) -> Vec<(usize, f32)> {
+    let levels: Vec<f32> = reference[latency..]
+        .chunks_exact(WINDOW)
+        .map(power_db)
+        .collect();
+    let loud = levels.iter().copied().fold(f32::MIN, f32::max);
+    let n = ((seconds * 10.0) as usize).min(levels.len());
+    (0..n)
+        .filter(|&k| levels[k] >= loud - 15.0)
+        .map(|k| {
+            let w = &out[latency + k * WINDOW..latency + (k + 1) * WINDOW];
+            (k, power_db(w) - levels[k])
+        })
+        .collect()
+}
+
+fn bit_identical(a: &[f32], b: &[f32]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+}
+
+fn start_config(m: NsModel) -> EngineConfig {
+    EngineConfig {
+        echo_cancellation: false,
+        auto_gain: false,
+        limiter: None,
+        noise_model: m,
+        ..Default::default()
+    }
+}
+
+/// A call starts with the speech at its steady level: the stand-in carries
+/// it while the model warms up. (The synthetic speech here hardly shows the
+/// models' quiet start, which real speech does: see the next test. This one
+/// guards the stand-in's level wherever the tests run.)
+#[test]
+fn a_call_starts_at_the_steady_speech_level() {
+    let input = noisy_speech(6.0, 31);
+    for m in settling_models() {
+        // Steady state: an engine that has heard the same audio before.
+        let mut settled = VoiceEngine::new(start_config(m)).unwrap();
+        let latency = settled.latency_samples();
+        run_engine(&mut settled, &input);
+        let steady = run_engine(&mut settled, &input);
+        let start = run_engine(&mut VoiceEngine::new(start_config(m)).unwrap(), &input);
+        let windows = speech_level_vs(&start, &steady, latency, 3.0);
+        assert!(windows.len() >= 10, "{m}: {} speech windows", windows.len());
+        for &(k, d) in &windows {
+            assert!(
+                (-2.0..=6.0).contains(&d),
+                "{m}: speech {d:+.1} dB from its steady level at {} ms",
+                k * 100
+            );
+        }
+    }
+}
+
+/// The same on real noisy speech (`$FLUX_AUDIO_SPEECH_DIR`, e.g. the DNS5
+/// headset clips; skipped without), where the model on its own loses the
+/// first words: the first speech of every clip, and its first second, are
+/// no quieter than their steady level. (They can be louder: the stand-in
+/// lets more noise through, a crying baby, say, until the model takes over.)
+#[test]
+fn a_call_starts_at_the_steady_speech_level_on_real_speech() {
+    let clips = support::speech_clips();
+    if clips.is_empty() {
+        return;
+    }
+    // Every sixth clip keeps the test short.
+    let clips: Vec<_> = clips.into_iter().step_by(6).collect();
+    for m in settling_models() {
+        let mut alone_worst = 0.0f32;
+        for (name, clip) in &clips {
+            let first_3s = &clip[..(3.2 * SAMPLE_RATE as f32) as usize];
+            let first_6s = &clip[..clip.len().min(6 * SAMPLE_RATE as usize)];
+            let mut settled = VoiceEngine::new(start_config(m)).unwrap();
+            let latency = settled.latency_samples();
+            run_engine(&mut settled, first_6s);
+            let steady = run_engine(&mut settled, first_3s);
+            let start = run_engine(&mut VoiceEngine::new(start_config(m)).unwrap(), first_3s);
+            let windows = speech_level_vs(&start, &steady, latency, 3.0);
+            let Some(&(k, first)) = windows.first() else {
+                continue;
+            };
+            assert!(
+                first >= -2.0,
+                "{m}, {name}: first speech (at {} ms) {first:+.1} dB from its steady level",
+                k * 100
+            );
+            let second: Vec<f32> = windows.iter().filter(|w| w.0 < 10).map(|w| w.1).collect();
+            if !second.is_empty() {
+                let mean = 10.0
+                    * (second.iter().map(|d| 10f32.powf(d / 10.0)).sum::<f32>()
+                        / second.len() as f32)
+                        .log10();
+                assert!(
+                    mean >= -2.0,
+                    "{m}, {name}: first second's speech {mean:+.1} dB from its steady level"
+                );
+            }
+            // What the stand-in covers: the model heard from the first frame.
+            let mut alone = m.build(&opts()).unwrap();
+            run_suppressor(alone.as_mut(), first_6s);
+            let alone_steady = run_suppressor(alone.as_mut(), first_3s);
+            let alone_start = run_suppressor(m.build(&opts()).unwrap().as_mut(), first_3s);
+            let worst = speech_level_vs(&alone_start, &alone_steady, latency, 1.0)
+                .iter()
+                .map(|w| w.1)
+                .fold(0.0, f32::min);
+            alone_worst = alone_worst.min(worst);
+        }
+        assert!(
+            alone_worst < -10.0,
+            "{m} alone: worst start window {alone_worst:+.1} dB (the stand-in covers nothing)"
+        );
+    }
+}
+
+/// Once heard, a model that warmed up behind the stand-in sounds exactly as
+/// it would have had it been heard from the first frame.
+#[test]
+fn a_warmed_up_model_is_heard_bit_identical() {
+    let input = noisy_speech(5.0, 33);
+    let cfg = CrossfadeConfig::default();
+    for m in settling_models() {
+        let reference = run_suppressor(m.build(&opts()).unwrap().as_mut(), &input);
+        let ns = m.build(&opts()).unwrap();
+        let settle = ns.settle_frames();
+        assert!(settle > cfg.warmup_frames, "{m}: settles in {settle} frames");
+        let stand_in = Box::new(StandIn::new(ns.as_ref()));
+        assert_eq!(stand_in.latency_samples(), ns.latency_samples());
+        let mut slot = SuppressorSlot::warming(ns, stand_in, cfg);
+        // Reported as the model, and not as a switch.
+        assert_eq!(slot.active_model(), m);
+        assert!(!slot.is_switching());
+        let out = run_slot(&mut slot, &input);
+        let from = (settle + cfg.fade_frames) * FRAME_SIZE;
+        assert!(bit_identical(&out[from..], &reference[from..]), "{m}");
+        assert!(!bit_identical(&out[..from], &reference[..from]), "{m}");
+    }
+}
+
+/// A model kept from one stream for the next starts the next exactly as a
+/// newly built one would: nothing of the last stream carries over.
+#[test]
+fn a_kept_model_starts_like_a_new_one() {
+    let earlier = noisy_speech(2.0, 35);
+    let input = noisy_speech(4.0, 36);
+    for m in available() {
+        let config = || EngineConfig {
+            echo_cancellation: false,
+            noise_model: m,
+            ..Default::default()
+        };
+        let mut first = VoiceEngine::new(config()).unwrap();
+        run_engine(&mut first, &earlier);
+        let kept = first.into_suppressor();
+        assert_eq!(kept.model(), m);
+        let mut again = VoiceEngine::with_suppressor(config(), kept);
+        let out = run_engine(&mut again, &input);
+        let fresh = run_engine(&mut VoiceEngine::new(config()).unwrap(), &input);
+        assert!(bit_identical(&out, &fresh), "{m}");
+    }
+}
+
+/// A switch keeps the current model heard until the new one has settled,
+/// then hands over to exactly what the new model alone would output.
+#[test]
+fn a_switch_hands_over_a_settled_model() {
+    let input = noisy_speech(5.0, 37);
+    let at = 50;
+    let cfg = CrossfadeConfig::default();
+    for m in settling_models() {
+        let mut incoming = Some(m.build(&opts()).unwrap());
+        let settle = incoming.as_ref().unwrap().settle_frames();
+        let mut slot = SuppressorSlot::new(Box::new(GainDelay::new(1.0, 0)), cfg);
+        let mut out = Vec::new();
+        for (k, chunk) in input.chunks_exact(FRAME_SIZE).enumerate() {
+            if k == at {
+                slot.install(incoming.take().unwrap());
+            }
+            let mut f: Frame = chunk.try_into().unwrap();
+            slot.process(&mut f);
+            out.extend_from_slice(&f);
+            // Until the frame that ends the crossfade.
+            let switching = (at..at + settle + cfg.fade_frames - 1).contains(&k);
+            assert_eq!(slot.is_switching(), switching, "{m}, frame {k}");
+        }
+        assert_eq!(slot.active_model(), m);
+        let reference = run_suppressor(
+            m.build(&opts()).unwrap().as_mut(),
+            &input[at * FRAME_SIZE..],
+        );
+        let from = (settle + cfg.fade_frames) * FRAME_SIZE;
+        assert!(
+            bit_identical(&out[at * FRAME_SIZE + from..], &reference[from..]),
+            "{m}"
+        );
+    }
+}
+
+/// A model that cannot keep up goes at once: the stand-in fades in over
+/// the crossfade, and the new model takes over from it once settled.
+#[test]
+fn a_model_too_slow_is_replaced_at_once() {
+    let input = noisy_speech(5.0, 39);
+    let at = 50;
+    let cfg = CrossfadeConfig::default();
+    for m in settling_models() {
+        let mut slot = SuppressorSlot::new(Box::new(GainDelay::new(1.0, 0)), cfg);
+        let mut settle = 0;
+        let mut out = Vec::new();
+        for (k, chunk) in input.chunks_exact(FRAME_SIZE).enumerate() {
+            if k == at {
+                let ns = m.build(&opts()).unwrap();
+                settle = ns.settle_frames();
+                let stand_in = Box::new(StandIn::new(ns.as_ref()));
+                slot.replace(ns, stand_in);
+            }
+            let mut f: Frame = chunk.try_into().unwrap();
+            slot.process(&mut f);
+            out.extend_from_slice(&f);
+            // Only the fade-out of the old model counts as a switch.
+            let switching = (at..at + cfg.fade_frames - 1).contains(&k);
+            assert_eq!(slot.is_switching(), switching, "{m}, frame {k}");
+            if k >= at {
+                assert_eq!(slot.active_model(), m);
+            }
+        }
+        let reference = run_suppressor(
+            m.build(&opts()).unwrap().as_mut(),
+            &input[at * FRAME_SIZE..],
+        );
+        let from = (settle + cfg.fade_frames) * FRAME_SIZE;
+        assert!(
+            bit_identical(&out[at * FRAME_SIZE + from..], &reference[from..]),
+            "{m}"
+        );
+    }
 }
 
 // ------------------------------------------------------ numerical safety

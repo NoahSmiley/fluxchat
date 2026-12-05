@@ -159,6 +159,27 @@ SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─
   to DeepFilterNet3 for the session and settings say so in plain words. A model the user picks is
   never replaced. Settings list DPDFNet-2 (default), DeepFilterNet3 (light), RNNoise, WebRTC and Off,
   each with its delay and processing cost; switches crossfade without clicks.
+- **Warm starts.** A neural model that has not heard the stream yet starts far too quiet: until its
+  recurrent state and running feature normalization have settled it takes speech for noise. On the
+  DNS5 headset clips a new DPDFNet-2 is 14 to 26 dB under its steady speech level in the first 300 ms
+  (60 dB on some clips until 500 ms) and DeepFilterNet3 18 to 32 dB, so the first words of a call
+  were lost. Now, at the start of a call or the mic test, RNNoise (at its steady level from its first
+  frame, delayed to the model's latency) is heard while the model runs on the same input in the
+  background, and the output crossfades to the model once it has settled: after 2 s for DPDFNet-2,
+  3 s for DeepFilterNet3 (`ns/standin.rs`, `ns/switcher.rs`). The first words keep their level (the
+  first speech of every clip at most 1 dB under its steady level); until the model takes over,
+  RNNoise lets more noise through (between words about -60 dBFS against DPDFNet-2's -90, median).
+  Because the model heard every frame from the start, its output from then on is bit-identical to
+  what it would have been had it been heard all along. Starting a model from a saved or kept state,
+  or from a normalization estimated on the first frames, was measured and rejected: none became
+  bit-identical (still up to -70 dBFS apart after a minute), and a state from another recording
+  left some clips 60 to 90 dB too quiet for seconds. A switch keeps the current model heard until
+  the new one has settled; a model too slow for the computer is replaced by the stand-in at once.
+- **The model stays loaded.** After a call or the mic test the engine hands its noise model back,
+  reset to its built state (DPDFNet-2 holds 15 MB, DeepFilterNet3 11 MB), and the next call or mic
+  test starts with it instead of building another, so later joins skip the build: with DPDFNet-2 a
+  second call joins in about 210 ms instead of 590 (simulated devices, local LiveKit), the time a
+  join takes with no noise model at all. Choosing another model or leaving the app frees it.
 - **The web client's side.** In the desktop app the voice store gets tokens from the server, hands the
   voice-room token to `voice_join`, and joins only the screen room itself. Participants, speaking
   indicators and disconnects come from the engine's `voice-event` stream; mute, deafen, volumes,

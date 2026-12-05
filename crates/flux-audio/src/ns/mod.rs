@@ -16,9 +16,11 @@ use crate::frame::Frame;
 mod deepfilter;
 mod dpdfnet;
 mod rnnoise;
+mod standin;
 mod switcher;
 mod webrtc;
 
+pub use standin::StandIn;
 pub use switcher::{CrossfadeConfig, SuppressorSlot};
 
 /// A streaming noise suppressor on 48 kHz mono 10 ms frames.
@@ -32,6 +34,19 @@ pub trait NoiseSuppressor: Send {
 
     /// Denoises one frame in place.
     fn process_frame(&mut self, frame: &mut Frame);
+
+    /// Frames a freshly built instance needs to run on a stream before its
+    /// output reaches its steady level; 0 when it starts there. Until then
+    /// the engine plays something else: the model it replaces, or a
+    /// [`StandIn`] when the stream starts with it ([`SuppressorSlot`]).
+    fn settle_frames(&self) -> usize {
+        0
+    }
+
+    /// Puts the model back into the state it was built in, for another
+    /// stream (a model kept from the last call): nothing of the last stream
+    /// is heard or carried over. Runs off the audio thread; may allocate.
+    fn restart(&mut self) {}
 }
 
 /// The noise suppression models known to the engine.
@@ -238,10 +253,12 @@ impl NoiseSuppressor for Passthrough {
 /// intermediate tensors in `TValue::Var(Rc<Tensor>)`, which makes them
 /// `!Send` even though nothing is shared: every `Rc` clone they create is
 /// stored inside the same object and dropped by it, and none is handed out
-/// (callers only get copies of the audio). Moving the whole object to the
-/// audio thread therefore moves every handle at once, which is sound; what
-/// would be unsound is using it from two threads at the same time, which
-/// `&mut` access through the owning suppressor rules out.
+/// (callers only get copies of the audio). A clone of such a state shares
+/// those `Rc`s, so it is kept in the same suppressor as the original
+/// (`DeepFilter`'s built copy). Moving the whole suppressor to the audio
+/// thread therefore moves every handle at once, which is sound; what would
+/// be unsound is using it from two threads at the same time, which `&mut`
+/// access through the owning suppressor rules out.
 pub(crate) struct SendCell<T>(pub T);
 
 // SAFETY: see the type docs; the wrapped value is only accessed through

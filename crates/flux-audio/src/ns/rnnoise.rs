@@ -30,6 +30,10 @@ impl NoiseSuppressor for RnNoise {
         RNNOISE_LATENCY
     }
 
+    fn restart(&mut self) {
+        *self = Self::new();
+    }
+
     fn process_frame(&mut self, frame: &mut Frame) {
         for (dst, &src) in self.input.iter_mut().zip(frame.iter()) {
             *dst = src * 32768.0;

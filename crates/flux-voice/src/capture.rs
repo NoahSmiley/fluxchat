@@ -466,11 +466,16 @@ fn send(source: &NativeAudioSource, pcm: &[i16; FRAME_SIZE]) -> bool {
     matches!(fut.as_mut().poll(&mut cx), Poll::Ready(Ok(())))
 }
 
-/// Runs the capture thread until the command channel closes.
-pub fn run(engine: VoiceEngine, shared: Arc<CaptureShared>, commands: Receiver<CaptureCmd>) {
+/// Runs the capture thread until the command channel closes, then hands
+/// the engine back (its noise model is kept for the next call).
+pub fn run(
+    engine: VoiceEngine,
+    shared: Arc<CaptureShared>,
+    commands: Receiver<CaptureCmd>,
+) -> VoiceEngine {
     // 10 ms frames; DPDFNet-2 takes about 2.4 ms of each on an M4 Pro, a
-    // model switch (two models crossfading) up to twice that, and slower
-    // computers more.
+    // model switch (two models running while the new one warms up, up to
+    // 3 s) up to twice that, and slower computers more.
     let got = crate::rt::promote_current_thread(crate::rt::RtParams {
         period: Duration::from_millis(10),
         computation: Duration::from_millis(8),
@@ -520,7 +525,7 @@ pub fn run(engine: VoiceEngine, shared: Arc<CaptureShared>, commands: Receiver<C
                     p.tap_ungated = tap;
                 }
                 Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => return,
+                Err(TryRecvError::Disconnected) => return p.engine,
             }
         }
         let mut worked = false;

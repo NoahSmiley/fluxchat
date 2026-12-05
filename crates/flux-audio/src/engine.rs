@@ -36,7 +36,9 @@ use crate::dsp::biquad::HighPass;
 use crate::dsp::denormal::FlushDenormals;
 use crate::dsp::limiter::{Limiter, LimiterConfig};
 use crate::frame::{sanitize, Frame, FRAME_SIZE, SAMPLE_RATE};
-use crate::ns::{CrossfadeConfig, NoiseSuppressor, NsError, NsModel, NsOptions, SuppressorSlot};
+use crate::ns::{
+    CrossfadeConfig, NoiseSuppressor, NsError, NsModel, NsOptions, StandIn, SuppressorSlot,
+};
 use crate::vad::{SpeechDetector, VadConfig};
 
 /// Latency of the AEC3 front end: the APM's 48 kHz three-band filter bank
@@ -126,6 +128,7 @@ pub struct CaptureStats {
 
 enum Command {
     Install(Box<dyn NoiseSuppressor>),
+    Replace(Box<dyn NoiseSuppressor>, Box<dyn NoiseSuppressor>),
     SetVad(VadConfig),
     SetStreamDelay(i32),
     SetFront(Front),
@@ -278,10 +281,17 @@ impl EngineController {
         self.tx.push(cmd).map_err(|_| EngineError::QueueFull)
     }
 
-    /// Hands a prebuilt suppressor to the engine, which warms it up and
-    /// crossfades to it.
+    /// Hands a prebuilt suppressor to the engine, which warms it up while
+    /// the current one plays and crossfades to it once it has settled.
     pub fn install_suppressor(&mut self, ns: Box<dyn NoiseSuppressor>) -> Result<(), EngineError> {
         self.send(Command::Install(ns))
+    }
+
+    /// As [`Self::install_suppressor`], for a current model that cannot keep
+    /// up: it goes at once, and a [`StandIn`] plays while `ns` warms up.
+    pub fn replace_suppressor(&mut self, ns: Box<dyn NoiseSuppressor>) -> Result<(), EngineError> {
+        let stand_in = Box::new(StandIn::new(ns.as_ref()));
+        self.send(Command::Replace(ns, stand_in))
     }
 
     pub fn set_echo_cancellation(&mut self, on: bool) -> Result<(), EngineError> {
@@ -337,7 +347,6 @@ impl VoiceEngine {
     /// Builds the engine and its initial model (blocking; do it before the
     /// audio stream starts or on a control thread).
     pub fn new(config: EngineConfig) -> Result<Self, EngineError> {
-        let front = build_front(config.echo_cancellation, config.stream_delay_ms);
         let ns = match config.noise_model.build(&config.ns_options) {
             Ok(ns) => ns,
             Err(e) => match config.fallback_model.filter(|&m| m != config.noise_model) {
@@ -352,6 +361,25 @@ impl VoiceEngine {
                 None => return Err(e.into()),
             },
         };
+        Ok(Self::with_suppressor(config, ns))
+    }
+
+    /// Builds the engine around a noise model built earlier, in its built
+    /// state (one the last call kept: [`VoiceEngine::into_suppressor`]), so
+    /// the stream starts without building it again. `config.noise_model` is
+    /// not consulted.
+    ///
+    /// Either way a model that needs time to settle on the stream is not
+    /// heard at first: a [`StandIn`] is, while the model warms up on the same
+    /// input, and the output crossfades to the model once it has settled.
+    pub fn with_suppressor(config: EngineConfig, ns: Box<dyn NoiseSuppressor>) -> Self {
+        let front = build_front(config.echo_cancellation, config.stream_delay_ms);
+        let ns = if ns.settle_frames() > 0 {
+            let stand_in = Box::new(StandIn::new(ns.as_ref()));
+            SuppressorSlot::warming(ns, stand_in, config.crossfade)
+        } else {
+            SuppressorSlot::new(ns, config.crossfade)
+        };
         let render_cap = (config.render_queue_ms.max(20) as usize * SAMPLE_RATE as usize / 1000)
             .max(FRAME_SIZE * 2);
         let (render_tx, render_rx) = RingBuffer::new(render_cap);
@@ -361,7 +389,7 @@ impl VoiceEngine {
         let engine = Self {
             front,
             agc: build_agc(config.auto_gain),
-            ns: SuppressorSlot::new(ns, config.crossfade),
+            ns,
             limiter: config.limiter.map(Limiter::new),
             detector: SpeechDetector::new(config.vad),
             stream_delay_ms: config.stream_delay_ms,
@@ -376,7 +404,17 @@ impl VoiceEngine {
             echo_countdown: ECHO_STATS_INTERVAL,
         };
         engine.publish_static();
-        Ok(engine)
+        engine
+    }
+
+    /// The engine's noise model, put back into its built state for another
+    /// stream: the one being switched to when a switch is under way,
+    /// otherwise the one heard. Run it off the audio thread (the model may
+    /// allocate as it restarts; the rest of the engine is freed here).
+    pub fn into_suppressor(self) -> Box<dyn NoiseSuppressor> {
+        let mut ns = self.ns.into_model();
+        ns.restart();
+        ns
     }
 
     /// The playback-side handle (available once).
@@ -466,6 +504,7 @@ impl VoiceEngine {
         while let Ok(cmd) = self.cmd_rx.pop() {
             match cmd {
                 Command::Install(ns) => self.ns.install(ns),
+                Command::Replace(ns, stand_in) => self.ns.replace(ns, stand_in),
                 Command::SetVad(v) => self.detector.set_config(v),
                 Command::SetStreamDelay(ms) => {
                     self.stream_delay_ms = ms;

@@ -23,6 +23,14 @@ use crate::frame::{Frame, FRAME_SIZE};
 
 const WIN: usize = 960;
 const BINS: usize = WIN / 2 + 1;
+/// Frames a fresh model needs before its output reaches its steady level
+/// (2 s). It starts by taking speech for noise: the running feature
+/// normalization in the state it carries begins at the training data's
+/// averages and its recurrent layers at zero. On the DNS5 headset clips its
+/// speech is 14 to 26 dB under its steady level in the first 300 ms (60 dB
+/// on some clips until 500 ms); from 2 s on every 100 ms window of 35 of the
+/// 38 clips is within 2 dB of it.
+const SETTLE_FRAMES: usize = 200;
 
 type Plan = TypedSimplePlan<TypedModel>;
 type State = TypedSimpleState<TypedModel, Plan>;
@@ -170,6 +178,16 @@ impl NoiseSuppressor for DpdfNet {
 
     fn latency_samples(&self) -> usize {
         DPDFNET_LATENCY
+    }
+
+    fn settle_frames(&self) -> usize {
+        SETTLE_FRAMES
+    }
+
+    fn restart(&mut self) {
+        self.rnn_state = self.init_state.clone();
+        self.input.iter_mut().for_each(|v| *v = 0.0);
+        self.ola.iter_mut().for_each(|v| *v = 0.0);
     }
 
     fn process_frame(&mut self, frame: &mut Frame) {

@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::thread::{JoinHandle, Thread};
 use std::time::{Duration, Instant};
 
-use flux_audio::ns::NsOptions;
+use flux_audio::ns::{NoiseSuppressor, NsOptions};
 use flux_audio::{EngineConfig, EngineController, EngineStats, NsModel, VadConfig, VoiceEngine};
 use livekit::webrtc::audio_source::native::NativeAudioSource;
 use parking_lot::Mutex;
@@ -113,7 +113,7 @@ pub struct AudioRuntime {
     vad_backend: &'static str,
     pub(crate) capture: Arc<CaptureShared>,
     capture_tx: Mutex<Option<Sender<CaptureCmd>>>,
-    capture_thread: Mutex<Option<JoinHandle<()>>>,
+    capture_thread: Mutex<Option<JoinHandle<VoiceEngine>>>,
     pub(crate) playout: Arc<PlayoutShared>,
     playout_thread: Mutex<Option<JoinHandle<()>>>,
     device_tx: Sender<DeviceCmd>,
@@ -126,21 +126,28 @@ pub struct AudioRuntime {
 }
 
 impl AudioRuntime {
-    /// Builds the engine (the noise model can take a few hundred ms), then
-    /// starts the threads and opens the devices. Call off the UI thread.
+    /// Builds the engine, then starts the threads and opens the devices.
+    /// Building the noise model can take a few hundred ms; `kept`, a model
+    /// a previous runtime handed back from [`AudioRuntime::shutdown`], is
+    /// used instead when given. Call off the UI thread.
     pub fn start(
         backend: Arc<dyn AudioBackend>,
         config: &AudioConfig,
         notify: DeviceNotify,
+        kept: Option<Box<dyn NoiseSuppressor>>,
     ) -> Result<Arc<Self>, VoiceError> {
-        let mut engine = VoiceEngine::new(EngineConfig {
+        let engine_config = EngineConfig {
             echo_cancellation: config.echo_cancellation,
             auto_gain: config.auto_gain,
             noise_model: config.noise_model,
             ns_options: config.ns_options.clone(),
             vad: config.vad,
             ..Default::default()
-        })?;
+        };
+        let mut engine = match kept {
+            Some(ns) => VoiceEngine::with_suppressor(engine_config, ns),
+            None => VoiceEngine::new(engine_config)?,
+        };
         let controller = engine.controller().expect("fresh engine");
         let render_sink = engine.render_sink().expect("fresh engine");
         let engine_stats = engine.stats();
@@ -256,11 +263,21 @@ impl AudioRuntime {
     }
 
     /// Builds the model on the calling thread (up to a few hundred ms), then
-    /// hands it to the engine, which warms it up and crossfades to it.
+    /// hands it to the engine, which warms it up while the current model
+    /// plays and crossfades to it once it has settled.
     pub fn set_noise_model(&self, model: NsModel) -> Result<(), VoiceError> {
         let opts = self.ns_options.lock().clone();
         let ns = model.build(&opts).map_err(flux_audio::EngineError::from)?;
         self.controller.lock().install_suppressor(ns)?;
+        Ok(())
+    }
+
+    /// As [`Self::set_noise_model`], when the current model cannot keep up:
+    /// it stops at once and a light stand-in plays while `model` warms up.
+    pub fn replace_noise_model(&self, model: NsModel) -> Result<(), VoiceError> {
+        let opts = self.ns_options.lock().clone();
+        let ns = model.build(&opts).map_err(flux_audio::EngineError::from)?;
+        self.controller.lock().replace_suppressor(ns)?;
         Ok(())
     }
 
@@ -371,17 +388,21 @@ impl AudioRuntime {
         self.status.lock().clone()
     }
 
-    /// Stops the devices and the threads (the engine is freed on the
-    /// capture thread as it exits).
-    pub fn shutdown(&self) {
+    /// Stops the devices and the threads. Returns the engine's noise model,
+    /// back in its built state, for the next runtime (the first call after
+    /// the runtime stopped; `None` after that).
+    pub fn shutdown(&self) -> Option<Box<dyn NoiseSuppressor>> {
         let _ = self.device_tx.send(DeviceCmd::Shutdown);
         if let Some(t) = self.device_thread.lock().take() {
             let _ = t.join();
         }
         self.capture_tx.lock().take();
+        let mut model = None;
         if let Some(t) = self.capture_thread.lock().take() {
             t.thread().unpark();
-            let _ = t.join();
+            if let Ok(engine) = t.join() {
+                model = Some(engine.into_suppressor());
+            }
         }
         self.playout.stop_worker();
         if let Some(t) = self.playout_thread.lock().take() {
@@ -391,6 +412,7 @@ impl AudioRuntime {
                 webrtc_sys::flux::release_playout_clock();
             }
         }
+        model
     }
 }
 

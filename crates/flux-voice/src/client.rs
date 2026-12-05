@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
-use flux_audio::ns::NsOptions;
+use flux_audio::ns::{NoiseSuppressor, NsOptions};
 use flux_audio::NsModel;
 use futures_util::StreamExt;
 use livekit::e2ee::{E2eeOptions, EncryptionType};
@@ -221,6 +221,11 @@ struct Inner {
     settings: Mutex<VoiceSettings>,
     ns_options: Mutex<NsOptions>,
     audio: Mutex<Option<Arc<AudioRuntime>>>,
+    /// The noise model the last audio runtime ran, back in its built state:
+    /// kept for the rest of the session so the next call or mic test starts
+    /// without building it again (DPDFNet-2: about 0.5 s). Dropped when the
+    /// model setting or the models directory changes.
+    kept_model: Mutex<Option<Box<dyn NoiseSuppressor>>>,
     /// Held while the audio runtime starts or stops (slow, blocking).
     audio_lifecycle: Mutex<()>,
     call: Mutex<Option<Arc<Call>>>,
@@ -261,6 +266,7 @@ impl VoiceClient {
             settings: Mutex::new(config.settings),
             ns_options: Mutex::new(config.ns_options),
             audio: Mutex::new(None),
+            kept_model: Mutex::new(None),
             audio_lifecycle: Mutex::new(()),
             call: Mutex::new(None),
             op: tokio::sync::Mutex::new(()),
@@ -311,6 +317,8 @@ impl VoiceClient {
         if let Some(a) = self.inner.audio() {
             a.set_ns_options(opts.clone());
         }
+        // A kept model may have been loaded from the old directory.
+        self.inner.kept_model.lock().take();
         *self.inner.ns_options.lock() = opts;
     }
 
@@ -717,6 +725,14 @@ impl Inner {
         let mut config = settings.audio_config(self.playout);
         config.noise_model = self.effective_model(&settings);
         config.ns_options = self.ns_options.lock().clone();
+        // The model the last runtime ran, if it is the one this one needs:
+        // the model setting's, or the light model when the setting's weights
+        // are missing (what the engine would build).
+        let kept = self.kept_model.lock().take().filter(|m| {
+            m.model() == config.noise_model
+                || (m.model() == flux_audio::engine::fallback_model()
+                    && !config.noise_model.is_available(&config.ns_options))
+        });
         let weak = Arc::downgrade(self);
         let notify: DeviceNotify = Arc::new(move |notice| {
             if let Some(me) = weak.upgrade() {
@@ -724,7 +740,7 @@ impl Inner {
                 me.emit(VoiceEvent::Devices { devices, status });
             }
         });
-        let rt = AudioRuntime::start(self.backend.clone(), &config, notify)?;
+        let rt = AudioRuntime::start(self.backend.clone(), &config, notify, kept)?;
         log::info!(
             "voice engine: {} noise model, {} speech detector",
             rt.engine_stats().snapshot().model,
@@ -779,7 +795,7 @@ impl Inner {
         log::warn!("{msg}");
         let me = self.clone();
         self.rt
-            .spawn_blocking(move || match audio.set_noise_model(light) {
+            .spawn_blocking(move || match audio.replace_noise_model(light) {
                 Ok(()) => me.emit(VoiceEvent::Model {
                     model: light.id().to_string(),
                     error: None,
@@ -805,7 +821,7 @@ impl Inner {
         }
         let rt = self.audio.lock().take();
         if let Some(rt) = rt {
-            rt.shutdown();
+            *self.kept_model.lock() = rt.shutdown();
             self.emit(VoiceEvent::Stats {
                 stats: Box::new(self.stats()),
             });
@@ -826,6 +842,10 @@ impl Inner {
             *self.fallback.lock() = None;
         }
         let model_after = self.effective_model(&after);
+        if model_after != model_before {
+            // The next runtime runs another model.
+            self.kept_model.lock().take();
+        }
         let Some(audio) = self.audio() else {
             return Ok(after);
         };
@@ -952,7 +972,8 @@ impl Inner {
             error: None,
         });
 
-        // The engine builds while the room connects.
+        // The engine starts while the room connects. The first call builds
+        // the noise model (about 0.5 s for DPDFNet-2); later ones reuse it.
         let me = self.clone();
         let audio_start = self.rt.spawn_blocking(move || me.ensure_audio());
         let e2ee = self.e2ee.lock().options();
@@ -1680,6 +1701,79 @@ async fn ticker(inner: Weak<Inner>, wake: Arc<tokio::sync::Notify>) {
 mod tests {
     use super::*;
     use crate::sim::{SimBackend, SimConfig};
+
+    /// Stands for DeepFilterNet3 and counts the frames it processes.
+    struct Counting(Arc<AtomicU64>);
+
+    impl NoiseSuppressor for Counting {
+        fn model(&self) -> NsModel {
+            NsModel::DeepFilterNet3
+        }
+        fn latency_samples(&self) -> usize {
+            0
+        }
+        fn process_frame(&mut self, _frame: &mut flux_audio::frame::Frame) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn client_with(model: &str) -> VoiceClient {
+        VoiceClient::new(ClientConfig {
+            backend: Arc::new(SimBackend::new(SimConfig::default())),
+            settings: VoiceSettings {
+                noise_model: model.into(),
+                noise_model_manual: true,
+                ..VoiceSettings::default()
+            },
+            ns_options: NsOptions::default(),
+            playout: PlayoutConfig::default(),
+            events: Arc::new(|_| {}),
+        })
+        .unwrap()
+    }
+
+    /// The noise model outlives the audio runtime: the next run (a call or
+    /// the mic test) runs the same instance instead of building another,
+    /// and choosing another model drops it.
+    #[test]
+    fn the_noise_model_stays_loaded_between_runs() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let kept = |c: &VoiceClient| c.inner.kept_model.lock().as_ref().map(|m| m.model());
+
+        // A real model: built by the first run, kept after it.
+        let client = client_with("deepfilternet3");
+        assert_eq!(kept(&client), None);
+        rt.block_on(client.set_mic_test(true)).unwrap();
+        assert_eq!(kept(&client), None, "in use");
+        rt.block_on(client.set_mic_test(false)).unwrap();
+        assert_eq!(kept(&client), Some(NsModel::DeepFilterNet3));
+
+        // The kept instance is the one the next run processes with.
+        let frames = Arc::new(AtomicU64::new(0));
+        *client.inner.kept_model.lock() = Some(Box::new(Counting(frames.clone())));
+        rt.block_on(client.set_mic_test(true)).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let during = frames.load(Ordering::Relaxed);
+        assert!(during >= 10, "{during} frames through the kept model");
+        rt.block_on(client.set_mic_test(false)).unwrap();
+        assert_eq!(kept(&client), Some(NsModel::DeepFilterNet3));
+        rt.block_on(client.set_mic_test(true)).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(frames.load(Ordering::Relaxed) >= during + 10, "kept again");
+        rt.block_on(client.set_mic_test(false)).unwrap();
+
+        // Choosing another model drops it.
+        rt.block_on(client.configure(SettingsPatch {
+            noise_model: Some("rnnoise".into()),
+            noise_model_manual: Some(true),
+            ..Default::default()
+        }))
+        .unwrap();
+        assert_eq!(kept(&client), None);
+    }
 
     /// The ticker sleeps while nothing runs, wakes when the audio runtime
     /// starts (stats at the mic test's 10 Hz) and goes back to sleep after.
