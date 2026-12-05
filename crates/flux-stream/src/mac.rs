@@ -81,7 +81,6 @@ fn hardware_encoders() -> Vec<(Codec, String)> {
             let codec = match codec_type {
                 kCMVideoCodecType_H264 => Codec::H264,
                 kCMVideoCodecType_HEVC => Codec::Hevc,
-                kCMVideoCodecType_AV1 => Codec::Av1,
                 _ => continue,
             };
             if hw && !out.iter().any(|(c, _)| *c == codec) {

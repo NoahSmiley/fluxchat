@@ -1,6 +1,6 @@
 //! VideoToolbox hardware encoding: one `VTCompressionSession` per stream resolution, in
 //! low-latency mode (frame-level rate control, no reordering, one frame in, one access unit
-//! out), producing Annex B for H.264 and HEVC and OBU temporal units for AV1.
+//! out), producing Annex B. H.264 and HEVC only: no Apple chip encodes AV1 in hardware.
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -66,7 +66,7 @@ impl VtEncoder {
             stats: Mutex::default(),
             scratch: Mutex::new(Vec::new()),
         }));
-        // VideoToolbox's low-latency rate control for H.264 (and AV1), not for HEVC. Measured on
+        // VideoToolbox's low-latency rate control for H.264, not for HEVC. Measured on
         // an M4 Pro (examples/vt_bench.rs), the normal mode with speed priority encodes HEVC twice
         // as fast: 4.9 against 8.4 ms per 2560x1440 frame (low-latency HEVC is at its limit at
         // 120 fps), 9.2 against 19.4 ms at 3456x2234, where low-latency HEVC manages 60 fps only
@@ -126,16 +126,14 @@ impl VtEncoder {
                 cf::boolean(false),
             );
             set(kVTCompressionPropertyKey_MaxFrameDelayCount, zero.as_ptr());
-            let profile = match c.codec {
-                // Constrained High: CABAC and 8x8 transforms, no B-frames; what the
-                // low-latency H.264 encoder supports besides Constrained Baseline.
-                Codec::H264 => Some(kVTProfileLevel_H264_ConstrainedHigh_AutoLevel),
-                Codec::Hevc => Some(kVTProfileLevel_HEVC_Main_AutoLevel),
-                Codec::Av1 => None,
+            // Constrained High: CABAC and 8x8 transforms, no B-frames; what the low-latency
+            // H.264 encoder supports besides Constrained Baseline.
+            let profile = if c.codec == Codec::H264 {
+                kVTProfileLevel_H264_ConstrainedHigh_AutoLevel
+            } else {
+                kVTProfileLevel_HEVC_Main_AutoLevel
             };
-            if let Some(p) = profile {
-                set(kVTCompressionPropertyKey_ProfileLevel, p);
-            }
+            set(kVTCompressionPropertyKey_ProfileLevel, profile);
             if c.codec == Codec::H264 {
                 set(
                     kVTCompressionPropertyKey_H264EntropyMode,
@@ -221,10 +219,12 @@ fn create_session(
             true,
         );
     }
+    let no_encoder =
+        || StreamError::NoHardwareEncoder(config.codec, config.width, config.height, config.fps);
     let codec = match config.codec {
         Codec::H264 => kCMVideoCodecType_H264,
         Codec::Hevc => kCMVideoCodecType_HEVC,
-        Codec::Av1 => kCMVideoCodecType_AV1,
+        Codec::Av1 => return Err(no_encoder()),
     };
     let mut session = std::ptr::null_mut();
     // SAFETY: valid arguments; the session comes back +1.
@@ -243,12 +243,7 @@ fn create_session(
         )
     };
     if r != 0 || session.is_null() {
-        return Err(StreamError::NoHardwareEncoder(
-            config.codec,
-            config.width,
-            config.height,
-            config.fps,
-        ));
+        return Err(no_encoder());
     }
     Ok(session)
 }
@@ -406,9 +401,8 @@ extern "C" fn output_callback(
 
 const START_CODE: [u8; 4] = [0, 0, 0, 1];
 
-/// Reads one encoded sample: its bytes as Annex B (H.264, HEVC; parameter sets in front of
-/// every keyframe) or as an OBU temporal unit (AV1; the sequence header in front of every
-/// keyframe), whether it is a keyframe, and its size.
+/// Reads one encoded sample (H.264, or HEVC): its bytes as Annex B (parameter sets in front of
+/// every keyframe), whether it is a keyframe, and its size.
 ///
 /// # Safety
 /// `sbuf` must be a valid, ready sample buffer.
@@ -434,58 +428,43 @@ unsafe fn access_unit(
         return None;
     }
     let mut out = Vec::with_capacity(len + 256);
-    match codec {
-        Codec::H264 | Codec::Hevc => {
-            let get = if codec == Codec::H264 {
-                CMVideoFormatDescriptionGetH264ParameterSetAtIndex
-            } else {
-                CMVideoFormatDescriptionGetHEVCParameterSetAtIndex
-            };
-            let (mut count, mut nal_len) = (0usize, 0i32);
+    let get = if codec == Codec::H264 {
+        CMVideoFormatDescriptionGetH264ParameterSetAtIndex
+    } else {
+        CMVideoFormatDescriptionGetHEVCParameterSetAtIndex
+    };
+    let (mut count, mut nal_len) = (0usize, 0i32);
+    if get(
+        desc,
+        0,
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+        &mut count,
+        &mut nal_len,
+    ) != 0
+    {
+        return None;
+    }
+    if keyframe {
+        for i in 0..count {
+            let (mut p, mut n) = (std::ptr::null(), 0usize);
             if get(
                 desc,
-                0,
+                i,
+                &mut p,
+                &mut n,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
-                &mut count,
-                &mut nal_len,
-            ) != 0
+            ) == 0
+                && !p.is_null()
             {
-                return None;
-            }
-            if keyframe {
-                for i in 0..count {
-                    let (mut p, mut n) = (std::ptr::null(), 0usize);
-                    if get(
-                        desc,
-                        i,
-                        &mut p,
-                        &mut n,
-                        std::ptr::null_mut(),
-                        std::ptr::null_mut(),
-                    ) == 0
-                        && !p.is_null()
-                    {
-                        out.extend_from_slice(&START_CODE);
-                        out.extend_from_slice(std::slice::from_raw_parts(p, n));
-                    }
-                }
-            }
-            if !avcc_to_annexb(raw, nal_len.clamp(1, 4) as usize, &mut out) {
-                return None;
+                out.extend_from_slice(&START_CODE);
+                out.extend_from_slice(std::slice::from_raw_parts(p, n));
             }
         }
-        Codec::Av1 => {
-            // VideoToolbox's AV1 samples are already a temporal unit of OBUs with sizes; the
-            // sequence header lives in the format description's av1C box (configOBUs after
-            // its 4-byte header). Untested: no Apple chip so far encodes AV1 in hardware.
-            if keyframe {
-                if let Some(config) = av1_config_obus(desc) {
-                    out.extend_from_slice(&config);
-                }
-            }
-            out.extend_from_slice(raw);
-        }
+    }
+    if !avcc_to_annexb(raw, nal_len.clamp(1, 4) as usize, &mut out) {
+        return None;
     }
     Some((
         out,
@@ -523,27 +502,6 @@ pub(crate) fn avcc_to_annexb(raw: &[u8], nal_len: usize, out: &mut Vec<u8>) -> b
         i += n;
     }
     i == raw.len()
-}
-
-unsafe fn av1_config_obus(desc: CMFormatDescriptionRef) -> Option<Vec<u8>> {
-    // kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms -> { "av1C": data }
-    extern "C" {
-        static kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms: CFStringRef;
-    }
-    let atoms = CMFormatDescriptionGetExtension(
-        desc,
-        kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms,
-    );
-    if atoms.is_null() {
-        return None;
-    }
-    let data = CFDictionaryGetValue(atoms, cf::string("av1C").as_ptr());
-    if data.is_null() {
-        return None;
-    }
-    let n = CFDataGetLength(data) as usize;
-    let bytes = std::slice::from_raw_parts(CFDataGetBytePtr(data), n);
-    (n > 4).then(|| bytes[4..].to_vec())
 }
 
 #[cfg(test)]
