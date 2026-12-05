@@ -9,8 +9,7 @@ import { useDMStore } from "@/stores/dm/store.js";
 import { useNotifStore } from "@/stores/notifications.js";
 // Join/leave cues and soundboard playback belong to the voice store.
 import { handleSoundboardPlay, handleVoiceJoinLeave } from "@/stores/voice/gateway-sounds.js";
-import { useChatStore } from "./store.js";
-import { channelSnapshots, updateSnapshotMessages } from "./snapshots.js";
+import { channelSnapshots, updateSnapshotMessages, useChatStore } from "./store.js";
 import { voiceStore } from "./voice.js";
 
 const { getState: get, setState: set } = useChatStore;

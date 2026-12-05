@@ -3,7 +3,7 @@ import type { ReactionsByMessage } from "./types.js";
 
 /**
  * Keeping what's already shown when a refetch brings the same data back. Views are restored from
- * snapshots and then refreshed from the server (snapshots.ts); handing React the very same objects
+ * snapshots and then refreshed from the server (store.ts); handing React the very same objects
  * for what didn't change means rows memoized on them (ChannelMessage, the sidebar) stay put instead
  * of rendering again with identical content.
  */
@@ -30,27 +30,14 @@ export function reuseIfSame<T>(next: T, prev: T): T {
 
 /** `next`, with `prev`'s object for each message that hasn't changed (and `prev` itself if none did). */
 export function reuseMessages(next: Message[], prev: Message[]): Message[] {
-  if (prev.length === 0) return next;
   const shown = new Map(prev.map((m) => [m.id, m]));
-  let unchanged = next.length === prev.length;
-  const out = next.map((m, i) => {
-    const old = shown.get(m.id);
-    const kept = old !== undefined && sameJson(old, m) ? old : m;
-    if (kept !== prev[i]) unchanged = false;
-    return kept;
-  });
-  return unchanged ? prev : out;
+  const out = next.map((m) => reuseIfSame(m, shown.get(m.id) ?? m));
+  return out.length === prev.length && out.every((m, i) => m === prev[i]) ? prev : out;
 }
 
 /** `next`, with `prev`'s reaction list for each message whose reactions haven't changed. */
 export function reuseReactions(next: ReactionsByMessage, prev: ReactionsByMessage): ReactionsByMessage {
-  const ids = Object.keys(next);
-  let unchanged = ids.length === Object.keys(prev).length;
-  const out: ReactionsByMessage = {};
-  for (const id of ids) {
-    const old = prev[id];
-    out[id] = old !== undefined && sameJson(old, next[id]) ? old : next[id];
-    if (out[id] !== old) unchanged = false;
-  }
-  return unchanged ? prev : out;
+  const out = Object.fromEntries(Object.entries(next).map(([id, groups]) => [id, reuseIfSame(groups, prev[id] ?? groups)]));
+  const ids = Object.keys(out);
+  return ids.length === Object.keys(prev).length && ids.every((id) => out[id] === prev[id]) ? prev : out;
 }

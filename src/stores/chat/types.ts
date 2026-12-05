@@ -20,21 +20,6 @@ export interface SearchFilters {
   after?: string;
 }
 
-interface RoomKnock {
-  channelId: string;
-  userId: string;
-  username: string;
-  timestamp: number;
-}
-
-interface RoomInvite {
-  channelId: string;
-  channelName: string;
-  inviterUsername: string;
-  serverId: string;
-  timestamp: number;
-}
-
 export interface ChatState {
   servers: ServerWithRole[];
   channels: Channel[];
@@ -61,8 +46,9 @@ export interface ChatState {
   mentionCounts: Record<string, number>;
   typingUsers: Record<string, Set<string>>;
   customEmojis: CustomEmoji[];
-  roomKnocks: RoomKnock[];
-  roomInvites: RoomInvite[];
+  /** Toasts for a room you run being knocked on, and for an invite to one; each goes after 15 s. */
+  roomKnocks: { channelId: string; userId: string; username: string; timestamp: number }[];
+  roomInvites: { channelId: string; channelName: string; inviterUsername: string; serverId: string; timestamp: number }[];
 
   loadServers: () => Promise<void>;
   selectServer: (serverId: string) => Promise<void>;

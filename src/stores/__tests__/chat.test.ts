@@ -50,7 +50,7 @@ import * as api from "@/lib/api/index.js";
 import { gateway } from "@/lib/ws.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore, prefetchServers } from "@/stores/chat/index.js";
-import { channelSnapshots, serverSnapshots } from "@/stores/chat/snapshots.js";
+import { channelSnapshots, serverSnapshots } from "@/stores/chat/store.js";
 import { useNotifStore } from "@/stores/notifications.js";
 import { useDMStore } from "@/stores/dm/store.js";
 
@@ -409,7 +409,7 @@ describe("message events", () => {
   });
 
   it("marks other channels unread, counts mentions, and adds to what they show when opened", () => {
-    channelSnapshots.set("ch2", { messages: [], reactions: {}, hasMore: false, cursor: null });
+    channelSnapshots.set("ch2", { messages: [], reactions: {}, hasMoreMessages: false, messageCursor: null });
 
     dispatch({ type: "message", message: message({ id: "m1", channelId: "ch2", content: "hey @alice" }) });
 
@@ -434,7 +434,7 @@ describe("message events", () => {
   });
 
   it("applies edits to the open channel, search results and snapshots", () => {
-    channelSnapshots.set("ch2", { messages: [message({ id: "m9", channelId: "ch2" })], reactions: {}, hasMore: false, cursor: null });
+    channelSnapshots.set("ch2", { messages: [message({ id: "m9", channelId: "ch2" })], reactions: {}, hasMoreMessages: false, messageCursor: null });
     useChatStore.setState({ messages: [message({ id: "m1" })], searchResults: [message({ id: "m1" })] });
 
     dispatch({ type: "message_edit", messageId: "m1", content: "new", editedAt: "later" });
@@ -447,7 +447,7 @@ describe("message events", () => {
 
   it("puts embeds on their message when they arrive, and drops them when it's edited", () => {
     const embed = { url: "https://a.example", kind: "link" as const, title: "A" };
-    channelSnapshots.set("ch2", { messages: [message({ id: "m9", channelId: "ch2" })], reactions: {}, hasMore: false, cursor: null });
+    channelSnapshots.set("ch2", { messages: [message({ id: "m9", channelId: "ch2" })], reactions: {}, hasMoreMessages: false, messageCursor: null });
     useChatStore.setState({ messages: [message({ id: "m1" })], searchResults: [message({ id: "m1" })] });
 
     dispatch({ type: "message_embeds", messageId: "m1", channelId: "ch1", embeds: [embed] });
@@ -467,7 +467,7 @@ describe("message events", () => {
   });
 
   it("removes deleted messages everywhere", () => {
-    channelSnapshots.set("ch2", { messages: [message({ id: "m9", channelId: "ch2" })], reactions: {}, hasMore: false, cursor: null });
+    channelSnapshots.set("ch2", { messages: [message({ id: "m9", channelId: "ch2" })], reactions: {}, hasMoreMessages: false, messageCursor: null });
     useChatStore.setState({ messages: [message({ id: "m1" }), message({ id: "m2" })] });
 
     dispatch({ type: "message_delete", messageId: "m1", channelId: "ch1" });
