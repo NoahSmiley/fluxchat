@@ -94,9 +94,14 @@ pub fn hold(app: &AppHandle, push_to_talk: bool, down: bool) {
     voice.0.set_muted(if push_to_talk { !down } else { down });
 }
 
+/// Lists the devices on the blocking pool: synchronous commands run on the UI thread, and the
+/// system's device enumeration takes a millisecond or two there (about 30 ms the first time on
+/// a Mac).
 #[tauri::command]
-pub fn voice_devices(voice: State<'_, Voice>) -> DeviceList {
-    voice.0.devices()
+pub async fn voice_devices(app: AppHandle) -> Result<DeviceList, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Voice>().0.devices())
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

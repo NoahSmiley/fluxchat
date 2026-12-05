@@ -74,9 +74,17 @@ const KNOWN_APPS: &[KnownApp] = &[
     listening("spotify", "Spotify"),
 ];
 
-/// The first known app found among the running processes.
+/// The first known app found among the running processes. The scan runs on the blocking pool:
+/// synchronous commands run on the UI thread, which it held for about 4 ms (770 processes on a
+/// Mac) every 15 s in voice.
 #[tauri::command]
-pub fn detect_activity() -> Option<DetectedActivity> {
+pub async fn detect_activity() -> Result<Option<DetectedActivity>, String> {
+    tauri::async_runtime::spawn_blocking(scan)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn scan() -> Option<DetectedActivity> {
     let mut system = System::new();
     system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
     system
