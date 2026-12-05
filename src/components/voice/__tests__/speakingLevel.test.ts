@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useVoiceStore } from "@/stores/voice/index.js";
-import { clearSpeakingLevels, setSpeakingLevels } from "@/stores/voice/levels.js";
 import { speakingLevelOf } from "../speakingLevel.js";
 import { trackLevel, wakeLevels } from "@/components/ui/avatarLevel.js";
 
@@ -8,14 +7,12 @@ const base = useVoiceStore.getState();
 
 afterEach(() => {
   useVoiceStore.setState(base, true);
-  clearSpeakingLevels();
   vi.unstubAllGlobals();
 });
 
 describe("speaking rings and muting", () => {
   it("switch off at once when you mute, even while you're still flagged as speaking", () => {
     useVoiceStore.setState({ localIdentity: "me", isMuted: false, speakingUserIds: new Set(["me"]), participants: [] });
-    setSpeakingLevels([["me", 0.3]]);
     expect(speakingLevelOf("me")()).toBeGreaterThan(0);
 
     useVoiceStore.setState({ isMuted: true });
@@ -82,12 +79,8 @@ describe("speaking rings and muting", () => {
     expect(frames).toHaveLength(1);
     drain();
     expect(frames).toHaveLength(0);
-    // Flagged as speaking without a measured level: half strength, 0.55 + 0.45 * 0.625.
+    // Speaking: half strength, 0.55 + 0.45 * 0.625.
     expect(el.style.opacity).toBe("0.831");
-
-    setSpeakingLevels([["bob", 0.3]]);
-    expect(frames).toHaveLength(1);
-    drain();
     stop();
   });
 });

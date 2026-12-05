@@ -21,7 +21,6 @@ import {
 interface State {
   connectedChannelId: string | null;
   isDeafened: boolean;
-  room: Room | null;
   screenRoom: Room | null;
   screenSharers: { participantId: string }[];
 }
@@ -32,8 +31,7 @@ function setup(overrides: Partial<State> = {}) {
   const state: State = {
     connectedChannelId: "ch1",
     isDeafened: false,
-    room: room as unknown as Room,
-    screenRoom: null,
+    screenRoom: room as unknown as Room,
     screenSharers: [],
     ...overrides,
   };

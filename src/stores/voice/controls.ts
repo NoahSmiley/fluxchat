@@ -1,5 +1,6 @@
 import { playDeafenSound, playMuteSound, playUndeafenSound, playUnmuteSound } from "@/lib/sounds.js";
 import { hasPushToTalk } from "@/stores/keybinds.js";
+import { useGoLiveStore } from "./native-stream.js";
 import { activeSession, refreshParticipants } from "./session.js";
 import type { VoiceStore } from "./types.js";
 
@@ -56,4 +57,13 @@ export function toggleDeafen(store: VoiceStore) {
   refreshParticipants(store);
   if (deafened) playDeafenSound();
   else playUndeafenSound();
+}
+
+/** Screen share is the native stream: starting it opens the Go Live picker. */
+export async function toggleScreenShare(store: VoiceStore) {
+  const { connectedChannelId, isScreenSharing } = store.getState();
+  if (!connectedChannelId) return;
+  const goLive = useGoLiveStore.getState();
+  if (isScreenSharing || goLive.live || goLive.starting) await goLive.stop();
+  else goLive.openPicker();
 }

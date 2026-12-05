@@ -41,14 +41,8 @@ const shown = new Map<string, number>();
 let published = new Set<string>();
 let settleTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** The room our watching is told to: the screen room, or the call when it carries screen share. */
-function watchingRoom(): Room | null {
-  const state = boundStore?.getState();
-  return state?.screenRoom ?? state?.room ?? null;
-}
-
 async function publish(members: Set<string>): Promise<void> {
-  const room = watchingRoom();
+  const room = boundStore?.getState().screenRoom;
   if (!room || room.state !== ConnectionState.Connected) return;
   try {
     await room.localParticipant.setAttributes({ [WATCHING_ATTRIBUTE]: formatWatching(members) });
@@ -83,8 +77,8 @@ export function noteFullView(identity: string, localIdentity: string, delta: 1 |
 }
 
 /**
- * Follows who watches our stream in `room` (the one carrying screen share), with a cue as
- * people start and stop while we stream; and tells the room what we watch once it connects.
+ * Follows who watches our stream in the screen room, with a cue as people start and stop while
+ * we stream; and tells the room what we watch once it connects.
  */
 export function bindWatching(room: Room, store: VoiceStore) {
   boundStore = store;

@@ -12,7 +12,7 @@ import { isPopout } from "@/lib/broadcast.js";
  * below: hardware capture and encoding); the webview only watches.
  */
 
-/** Native voice runs in the desktop app's main window; pop-outs and browsers use the web path. */
+/** Voice runs natively in the desktop app's main window; pop-outs only watch streams. */
 export function isNativeVoice(): boolean {
   return isTauri && !isPopout();
 }

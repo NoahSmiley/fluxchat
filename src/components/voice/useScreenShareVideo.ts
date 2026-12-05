@@ -1,5 +1,5 @@
 import { useEffect, useState, type RefObject } from "react";
-import { RoomEvent, Track, type RemoteTrackPublication, type Room, type TrackPublication } from "livekit-client";
+import { RoomEvent, Track, type RemoteTrackPublication, type Room } from "livekit-client";
 import { noteFullView } from "@/stores/voice/watching.js";
 import { applyViewQuality, shownSize, type StreamView, type ViewQuality } from "./viewQuality.js";
 
@@ -52,18 +52,16 @@ export function useScreenShareVideo(
   identity: string,
   view: StreamView,
   quality: ViewQuality = "auto",
-): TrackPublication | null {
-  const [publication, setPublication] = useState<TrackPublication | null>(null);
+): RemoteTrackPublication | null {
+  const [publication, setPublication] = useState<RemoteTrackPublication | null>(null);
 
   useEffect(() => {
     const video = videoRef.current;
     if (!room || !video) return;
-    const isLocal = identity === room.localParticipant.identity;
     let shown: Track | undefined;
 
     const show = () => {
-      const participant = isLocal ? room.localParticipant : room.remoteParticipants.get(identity);
-      const next = participant?.getTrackPublication(Track.Source.ScreenShare);
+      const next = room.remoteParticipants.get(identity)?.getTrackPublication(Track.Source.ScreenShare);
       const track = next?.track;
       if (!next || !track || track === shown) return;
       shown?.detach(video);
@@ -93,7 +91,6 @@ export function useScreenShareVideo(
     return () => noteFullView(identity, local, -1);
   }, [view, room, identity]);
 
-  const remote = publication && room && identity !== room.localParticipant.identity ? publication as RemoteTrackPublication : null;
-  useLayerRequest(videoRef, remote, view, quality);
+  useLayerRequest(videoRef, publication, view, quality);
   return publication;
 }

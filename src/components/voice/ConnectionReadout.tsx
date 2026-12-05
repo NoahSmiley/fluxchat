@@ -1,5 +1,4 @@
 import { Popover } from "@/components/ui/index.js";
-import { isNativeVoice } from "@/stores/voice/native.js";
 import { useCallQuality, useNativePlayout, type CallQuality, type QualityGrade } from "./callQuality.js";
 
 const GRADE_LABELS: Record<QualityGrade, string> = {
@@ -10,7 +9,6 @@ const GRADE_LABELS: Record<QualityGrade, string> = {
 };
 
 const ms = (v: number) => `${Math.round(v)} ms`;
-const percent = (v: number) => `${v.toFixed(1)}%`;
 
 /** Three bars, filled to the grade: all three when good, one (in danger) when poor. */
 function SignalBars({ grade }: { grade: QualityGrade }) {
@@ -31,7 +29,7 @@ function Row({ label, value }: { label: string; value: string | null }) {
 }
 
 function Details({ quality }: { quality: CallQuality }) {
-  const { rttMs, lossPercent, jitterMs, reconnecting } = quality;
+  const { rttMs, reconnecting } = quality;
   const playout = useNativePlayout();
   return (
     <div className="call-quality-details">
@@ -43,8 +41,8 @@ function Details({ quality }: { quality: CallQuality }) {
       </div>
       <dl>
         <Row label="Round trip" value={rttMs === null ? null : ms(rttMs)} />
-        <Row label="Packet loss" value={lossPercent === null ? null : percent(lossPercent)} />
-        <Row label="Jitter" value={jitterMs === null ? null : ms(jitterMs)} />
+        <Row label="Packet loss" value={null} />
+        <Row label="Jitter" value={null} />
         {playout && (
           <>
             <Row label="Playout buffer" value={`${ms(playout.bufferMs)} (target ${ms(playout.targetMs)})`} />
@@ -54,22 +52,17 @@ function Details({ quality }: { quality: CallQuality }) {
         )}
       </dl>
       <p className="call-quality-note">
-        {isNativeVoice()
-          ? "Round trip to the voice server, measured every 2 seconds. The voice engine reports its playout buffer; it does not report loss."
-          : "Your microphone's path to the voice server, as the server reports it, every 2 seconds."}
+        Round trip to the voice server, measured every 2 seconds. The voice engine reports its playout buffer; it does not report loss.
       </p>
     </div>
   );
 }
 
-/** The call's connection in the header: signal bars, round trip and loss, with details on click. */
+/** The call's connection in the header: signal bars and the round trip, with details on click. */
 export function ConnectionReadout() {
   const quality = useCallQuality();
-  const { rttMs, lossPercent, grade, reconnecting } = quality;
-  const figures = reconnecting
-    ? ["Reconnecting"]
-    : [rttMs !== null ? ms(rttMs) : null, lossPercent !== null ? `${percent(lossPercent)} loss` : null].filter((f) => f !== null);
-  const summary = figures.length > 0 ? figures : [GRADE_LABELS[grade]];
+  const { rttMs, grade, reconnecting } = quality;
+  const summary = reconnecting ? "Reconnecting" : rttMs !== null ? ms(rttMs) : GRADE_LABELS[grade];
 
   return (
     <Popover
@@ -77,9 +70,9 @@ export function ConnectionReadout() {
       align="end"
       aria-label="Connection details"
       trigger={
-        <button type="button" className="call-quality" data-grade={grade} aria-label={`Connection: ${summary.join(", ")}. Show details`}>
+        <button type="button" className="call-quality" data-grade={grade} aria-label={`Connection: ${summary}. Show details`}>
           <SignalBars grade={grade} />
-          {summary.map((figure) => <span key={figure} className="call-quality-figure">{figure}</span>)}
+          <span className="call-quality-figure">{summary}</span>
         </button>
       }
     >

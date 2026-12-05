@@ -16,7 +16,7 @@ vi.mock("@/stores/auth.js", () => ({ useAuthStore: { getState: () => ({ user: { 
 vi.mock("@/stores/spotify/store.js", () => ({ useSpotifyStore: { getState: () => ({ leaveSession: vi.fn() }) } }));
 
 import { useVoiceStore } from "@/stores/voice/index.js";
-import { syncParticipants, syncScreenSharers } from "@/stores/voice/participants.js";
+import { syncScreenSharers } from "@/stores/voice/participants.js";
 
 const initialState = useVoiceStore.getState();
 const handleGatewayEvent = mocks.gatewayOn.mock.calls[0][0] as (event: WSServerEvent) => void;
@@ -27,8 +27,14 @@ function voiceState(channelId: string, userIds: string[]) {
 
 function connectedRoom() {
   const room = new FakeRoom();
-  useVoiceStore.setState({ room: room as unknown as Room, connectedChannelId: "ch1", localIdentity: "me" });
+  useVoiceStore.setState({ screenRoom: room as unknown as Room, connectedChannelId: "ch1", localIdentity: "me" });
   return room;
+}
+
+function share(room: FakeRoom, identity: string) {
+  const participant = room.remoteParticipants.get(identity) ?? room.addRemote(identity);
+  participant.videoTrackPublications.set(`TR_${identity}`, { source: "screen_share", isEncrypted: true });
+  syncScreenSharers(useVoiceStore);
 }
 
 beforeEach(() => {
@@ -65,60 +71,23 @@ describe("voice_state from the gateway", () => {
     expect(useVoiceStore.getState().channelParticipants.ch1.map((p) => p.userId)).toEqual(["bob", "me"]);
   });
 
-  it("renames someone everywhere they are listed, tiles included", () => {
+  it("renames someone everywhere they are listed, their stream included", () => {
     const room = connectedRoom();
-    room.addRemote("dave");
+    share(room, "dave-stream");
     voiceState("ch1", ["me", "dave"]);
     voiceState("ch2", ["erin"]);
-    syncParticipants(useVoiceStore);
 
     handleGatewayEvent({ type: "profile_update", userId: "dave", username: "evosity" });
 
     const state = useVoiceStore.getState();
     expect(state.channelParticipants.ch1.find((p) => p.userId === "dave")?.username).toBe("evosity");
     expect(state.channelParticipants.ch2).toEqual([{ userId: "erin", username: "erin" }]);
-    // The LiveKit name is still the old one; the tile shows the new one, and keeps it.
-    expect(state.participants.find((p) => p.userId === "dave")?.username).toBe("evosity");
-    syncParticipants(useVoiceStore);
-    expect(useVoiceStore.getState().participants.find((p) => p.userId === "dave")?.username).toBe("evosity");
-  });
-});
-
-describe("participants", () => {
-  it("lists us first, then remote participants with mute and deafen state", () => {
-    const room = connectedRoom();
-    const bob = room.addRemote("bob");
-    bob.isMicrophoneEnabled = false;
-    bob.metadata = JSON.stringify({ deafened: true });
-    room.addRemote("carol").metadata = "not json";
-    useVoiceStore.setState({ isMuted: true });
-    syncParticipants(useVoiceStore);
-
-    expect(useVoiceStore.getState().participants).toEqual([
-      { userId: "me", username: "Me", isMuted: true, isDeafened: false },
-      { userId: "bob", username: "bob", isMuted: true, isDeafened: true },
-      { userId: "carol", username: "carol", isMuted: false, isDeafened: false },
-    ]);
-  });
-});
-
-describe("participants from a pop-out viewer", () => {
-  it("are left out", () => {
-    const room = connectedRoom();
-    room.addRemote("me-viewer").permissions = { canPublish: false };
-    syncParticipants(useVoiceStore);
-
-    expect(useVoiceStore.getState().participants.map((p) => p.userId)).toEqual(["me"]);
+    // The LiveKit name is still the old one; the stream shows the new one.
+    expect(state.screenSharers).toEqual([{ participantId: "dave", identity: "dave-stream", username: "evosity" }]);
   });
 });
 
 describe("screen sharers", () => {
-  function share(room: FakeRoom, identity: string) {
-    const participant = room.remoteParticipants.get(identity) ?? room.addRemote(identity);
-    participant.videoTrackPublications.set(`TR_${identity}`, { source: "screen_share", isEncrypted: true });
-    syncScreenSharers(useVoiceStore);
-  }
-
   it("pins the first sharer and keeps the pin while it is live", () => {
     const room = connectedRoom();
     share(room, "bob");

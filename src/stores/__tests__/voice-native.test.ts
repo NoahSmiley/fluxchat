@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { FakeRoom, installMediaFakes } from "./voice-fakes.js";
+import { FakeAudioContext, FakeCallE2EE, FakeGain, FakeNode, FakeRoom, installMediaFakes } from "./voice-fakes.js";
 
 const mocks = vi.hoisted(() => ({
   getVoiceToken: vi.fn(),
-  send: vi.fn(),
+  send: vi.fn((_event: { type: string; channelId?: string; action?: string }) => {}),
+  gatewayHandlers: [] as ((event: object) => void)[],
+  connectHandlers: [] as (() => void)[],
   playPresenceSound: vi.fn(),
   invoke: vi.fn(async (_command: string, _args?: unknown): Promise<unknown> => undefined),
   listeners: [] as ((event: { payload: unknown }) => void)[],
@@ -19,7 +21,13 @@ vi.mock("@tauri-apps/api/event", () => ({
   }),
 }));
 vi.mock("@/lib/api/index.js", () => ({ getVoiceToken: mocks.getVoiceToken }));
-vi.mock("@/lib/ws.js", () => ({ gateway: { send: mocks.send, on: vi.fn(), onConnect: vi.fn() } }));
+vi.mock("@/lib/ws.js", () => ({
+  gateway: {
+    send: mocks.send,
+    on: (handler: (event: object) => void) => mocks.gatewayHandlers.push(handler),
+    onConnect: (handler: () => void) => mocks.connectHandlers.push(handler),
+  },
+}));
 vi.mock("@/lib/broadcast.js", () => ({ broadcastState: vi.fn(), onCommand: vi.fn(), isPopout: () => false }));
 vi.mock("@/lib/debug.js", () => ({ dbg: vi.fn() }));
 vi.mock("@/lib/e2ee/call.js", async () => (await import("./voice-fakes.js")).fakeE2EEModules.call());
@@ -46,20 +54,40 @@ vi.mock("@/stores/chat/store.js", () => ({
     getState: () => ({
       activeServerId: "srv",
       activeChannelId: "ch1",
-      channels: [{ id: "ch1", type: "voice", serverId: "srv", bitrate: 96_000 }],
+      channels: [{ id: "ch1", type: "voice", serverId: "srv", bitrate: 96_000 }, { id: "ch2", type: "voice", serverId: "srv", bitrate: null }],
       selectChannel: vi.fn(),
     }),
   },
 }));
-vi.mock("@ricky0123/vad-web", () => ({ MicVAD: { new: vi.fn() } }));
 
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useNativeVoiceStore } from "@/stores/voice/native.js";
+import { useKeybindsStore } from "@/stores/keybinds.js";
+
+class FakeWorker {
+  static created: FakeWorker[] = [];
+  terminate = vi.fn();
+  constructor() {
+    FakeWorker.created.push(this);
+  }
+}
 
 const initialState = useVoiceStore.getState();
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const calls = (command: string) => mocks.invoke.mock.calls.filter(([c]) => c === command).map(([, args]) => args);
 const emit = (payload: unknown) => mocks.listeners.forEach((listener) => listener({ payload }));
+const voiceStateUpdates = () => mocks.send.mock.calls
+  .map(([event]) => event)
+  .filter((event) => event.type === "voice_state_update")
+  .map((event) => `${event.action}:${event.channelId}`);
+
+/** The playback graph's master gain: the node feeding the remote-audio context's destination. */
+function masterGain(): FakeGain {
+  const ctx = FakeAudioContext.created[0];
+  let node: FakeNode = ctx.sources[0];
+  while (![...node.outputs].includes(ctx.destination)) node = [...node.outputs][0];
+  return node as FakeGain;
+}
 
 const participants = (bob: { muted?: boolean; deafened?: boolean } = {}) => ({
   type: "participants",
@@ -69,17 +97,20 @@ const participants = (bob: { muted?: boolean; deafened?: boolean } = {}) => ({
   ],
 });
 
-async function join() {
-  await useVoiceStore.getState().joinVoiceChannel("ch1");
+async function join(channelId = "ch1") {
+  await useVoiceStore.getState().joinVoiceChannel(channelId);
   await flush();
 }
 
 beforeEach(async () => {
   vi.clearAllMocks();
   installMediaFakes();
-  vi.stubGlobal("Worker", class { terminate = vi.fn(); });
+  vi.stubGlobal("Worker", FakeWorker);
+  FakeWorker.created = [];
   FakeRoom.created = [];
   FakeRoom.onCreate = null;
+  FakeCallE2EE.created = [];
+  useKeybindsStore.getState().clearKeybind("push-to-talk");
   mocks.getVoiceToken.mockResolvedValue({ token: "voice-t", url: "wss://lk", screenToken: "screen-t", screenUrl: "wss://lk" });
   mocks.invoke.mockImplementation(async (command: string) => {
     if (command === "voice_join") return { identity: "me", name: "Me" };
@@ -103,11 +134,10 @@ describe("native voice in the desktop app", () => {
     expect(calls("voice_join")).toEqual([{
       request: { url: "wss://lk", token: "voice-t", bitrate: 96_000, dtx: false, muted: false, deafened: false, volumes: {} },
     }]);
-    // The webview carries no voice: its only room is the screen room, and it publishes no mic.
+    // The webview carries no voice: its only room is the screen room.
     expect(FakeRoom.created).toHaveLength(1);
     const [screenRoom] = FakeRoom.created;
     expect(screenRoom.connect).toHaveBeenCalledWith("wss://lk", "screen-t");
-    expect(screenRoom.localParticipant.setMicrophoneEnabled).not.toHaveBeenCalled();
     expect(useVoiceStore.getState()).toMatchObject({
       room: null,
       screenRoom,
@@ -120,10 +150,8 @@ describe("native voice in the desktop app", () => {
   });
 
   it("starts muted under push-to-talk", async () => {
-    const { useKeybindsStore } = await import("@/stores/keybinds.js");
     useKeybindsStore.getState().setKeybind("push-to-talk", "KeyV", "V");
     await join();
-    useKeybindsStore.getState().clearKeybind("push-to-talk");
 
     expect(calls("voice_join")[0]).toMatchObject({ request: { muted: true } });
     expect(useVoiceStore.getState().isMuted).toBe(true);
@@ -182,6 +210,9 @@ describe("native voice in the desktop app", () => {
     expect(FakeRoom.created[0].disconnect).toHaveBeenCalled();
     expect(useVoiceStore.getState()).toMatchObject({ connectedChannelId: null, localIdentity: null, participants: [] });
     expect(mocks.playPresenceSound).toHaveBeenLastCalledWith("leave", undefined);
+    expect(voiceStateUpdates()).toEqual(["join:ch1", "leave:ch1"]);
+    expect(FakeAudioContext.created.every((ctx) => ctx.state === "closed")).toBe(true);
+    await vi.waitFor(() => expect(FakeWorker.created[0].terminate).toHaveBeenCalled());
   });
 
   it("treats the engine losing the call as leaving, without the leave cue", async () => {
@@ -231,5 +262,139 @@ describe("native voice in the desktop app", () => {
   it("shows why the default model was replaced", () => {
     emit({ type: "model", model: "deepfilternet3", error: null, fallback: "Using DeepFilterNet3: this computer is too slow for DPDFNet-2" });
     expect(useNativeVoiceStore.getState().modelFallback).toBe("Using DeepFilterNet3: this computer is too slow for DPDFNet-2");
+  });
+
+  it("applies a channel's new bitrate to the call", async () => {
+    await join();
+    useVoiceStore.getState().applyBitrate(64_000);
+    await vi.waitFor(() => expect(calls("voice_set_bitrate")).toEqual([{ bitrate: 64_000 }]));
+  });
+});
+
+describe("switching calls", () => {
+  it("drops the previous call when switching and moves the announcement", async () => {
+    await join("ch1");
+    await join("ch2");
+
+    expect(calls("voice_leave")).toHaveLength(1);
+    expect(FakeRoom.created[0].disconnect).toHaveBeenCalled();
+    expect(useVoiceStore.getState().connectedChannelId).toBe("ch2");
+    expect(voiceStateUpdates()).toEqual(["join:ch1", "leave:ch1", "join:ch2"]);
+    expect(useVoiceStore.getState().channelParticipants.ch1).toEqual([]);
+  });
+
+  it("leaves the previous channel when a switch fails", async () => {
+    await join("ch1");
+    mocks.getVoiceToken.mockRejectedValueOnce(new Error("Forbidden"));
+    await join("ch2");
+
+    expect(useVoiceStore.getState()).toMatchObject({ connectedChannelId: null, connectionError: "Forbidden" });
+    expect(voiceStateUpdates()).toEqual(["join:ch1", "leave:ch1"]);
+  });
+
+  it("abandons a join that is left while the token is in flight", async () => {
+    let resolve!: (tokens: object) => void;
+    mocks.getVoiceToken.mockReturnValue(new Promise((r) => { resolve = r; }));
+    const joining = useVoiceStore.getState().joinVoiceChannel("ch1");
+    useVoiceStore.getState().leaveVoiceChannel();
+    resolve({ token: "t", url: "wss://lk", screenToken: null, screenUrl: null });
+    await joining;
+
+    expect(calls("voice_join")).toEqual([]);
+    expect(useVoiceStore.getState()).toMatchObject({ connectedChannelId: null, connecting: false });
+    expect(voiceStateUpdates()).toEqual([]);
+  });
+
+  it("drops a join the engine finishes after another one started", async () => {
+    let finish!: (joined: object) => void;
+    const first = new Promise((r) => { finish = r; });
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command !== "voice_join") return undefined;
+      return calls("voice_join").length === 1 ? first : { identity: "me", name: "Me" };
+    });
+    const joining = useVoiceStore.getState().joinVoiceChannel("ch1");
+    await vi.waitFor(() => expect(calls("voice_join")).toHaveLength(1));
+    await join("ch2");
+    finish({ identity: "me", name: "Me" });
+    await joining;
+
+    expect(useVoiceStore.getState().connectedChannelId).toBe("ch2");
+    expect(voiceStateUpdates()).toEqual(["join:ch2"]);
+    expect(FakeRoom.created).toHaveLength(1);
+  });
+});
+
+describe("encryption", () => {
+  const gatewayEvent = (event: object) => mocks.gatewayHandlers.forEach((handler) => handler(event));
+
+  it("joins the call's group after telling the gateway it speaks the protocol", async () => {
+    await join();
+
+    expect(mocks.send).toHaveBeenCalledWith({ type: "voice_state_update", channelId: "ch1", action: "join", e2ee: 1 });
+    expect(FakeCallE2EE.created.map((call) => call.options)).toMatchObject([{ channelId: "ch1", selfUserId: "me" }]);
+    expect(useVoiceStore.getState().e2ee?.state).toBe("securing");
+  });
+
+  it("hands the gateway's e2ee events to the call", async () => {
+    await join();
+    gatewayEvent({ type: "e2ee_execute", channelId: "ch1", epoch: 3 });
+    gatewayEvent({ type: "voice_state", channelId: "ch1", participants: [{ userId: "me", username: "Me" }] });
+
+    expect(FakeCallE2EE.created[0].handled).toEqual([{ type: "e2ee_execute", channelId: "ch1", epoch: 3 }]);
+  });
+
+  it("rejoins the group as a newcomer after a gateway reconnect", async () => {
+    await join();
+    mocks.connectHandlers.forEach((handler) => handler());
+    await flush();
+
+    expect(voiceStateUpdates()).toEqual(["join:ch1", "join:ch1"]);
+    expect(FakeCallE2EE.created).toHaveLength(2);
+    expect(FakeCallE2EE.created[0].disposed).toBe(true);
+  });
+
+  it("drops the call's encryption on leaving", async () => {
+    await join();
+    useVoiceStore.getState().leaveVoiceChannel();
+
+    expect(FakeCallE2EE.created[0].disposed).toBe(true);
+    expect(useVoiceStore.getState().e2ee).toBeNull();
+  });
+});
+
+describe("deafen", () => {
+  it("keeps a user muted who was muted before deafening", async () => {
+    await join();
+    const { toggleMute, toggleDeafen } = useVoiceStore.getState();
+    toggleMute();
+    toggleDeafen();
+    toggleDeafen();
+    expect(useVoiceStore.getState().isMuted).toBe(true);
+  });
+
+  it("stays muted under push-to-talk, which can't unmute while deafened", async () => {
+    await join();
+    useKeybindsStore.getState().setKeybind("push-to-talk", "KeyV", "V");
+    const { toggleDeafen, setMuted } = useVoiceStore.getState();
+    toggleDeafen();
+    setMuted(false, true);
+    expect(useVoiceStore.getState().isMuted).toBe(true);
+    toggleDeafen();
+    expect(useVoiceStore.getState().isMuted).toBe(true);
+  });
+
+  it("silences screen share audio, and follows speaker volume except while deafened", async () => {
+    await join();
+    const room = FakeRoom.created[0];
+    room.subscribe(room.addRemote("bob-stream"), "TR_bob_audio");
+    const { updateAudioSetting, toggleDeafen } = useVoiceStore.getState();
+    updateAudioSetting("speakerVolume", 0.5);
+    expect(masterGain().gain.value).toBe(0.5);
+    toggleDeafen();
+    expect(masterGain().gain.value).toBe(0);
+    updateAudioSetting("speakerVolume", 0.8);
+    expect(masterGain().gain.value).toBe(0);
+    toggleDeafen();
+    expect(masterGain().gain.value).toBe(0.8);
   });
 });

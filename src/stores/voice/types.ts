@@ -5,11 +5,11 @@ import type { E2EEStatus } from "@/lib/e2ee/call.js";
 import type { NewDeviceKey } from "@/lib/e2ee/known-keys.js";
 
 export interface AudioSettings {
-  /** In the desktop app a native device id, in a browser a media device id; "" is the default. */
+  /** The native engine's device id; "" is the default. */
   audioInputDeviceId: string;
   audioOutputDeviceId: string;
   dtx: boolean;
-  /** The browser's own noise suppression (web client only). */
+  /** Kept in stored settings; the native engine doesn't use it (nor `adaptiveBitrate`). */
   noiseSuppression: boolean;
   /** The desktop app's noise model (see `voice_models`); DPDFNet-2 unless the user picked one. */
   noiseModel: string;
@@ -56,44 +56,22 @@ export interface ScreenShareInfo {
   /** The member sharing (their user id): pins, tiles, names and avatars key on it. */
   participantId: string;
   /**
-   * Who publishes the stream in the screen room: the member themselves (a browser share) or
-   * `<userId>-stream` (the desktop app's native stream). The video is looked up by this.
+   * Who publishes the stream in the screen room: `<userId>-stream` (the desktop app's native
+   * stream), or the member themselves. The video is looked up by this.
    */
   identity: string;
   username: string;
 }
 
-export type ScreenShareQuality = "1080p144" | "1080p60" | "1080p30" | "720p60" | "720p30" | "480p30" | "Lossless";
-
-export interface ScreenSharePreset {
-  width: number;
-  height: number;
-  frameRate: number;
-  maxBitrate: number;
-  degradationPreference: RTCDegradationPreference;
-  contentHint: "detail" | "motion" | "text";
-}
-
-// Every preset publishes H.264 with a single layer (L1T1): browsers handle H.264 temporal layers poorly.
-export const SCREEN_SHARE_PRESETS: Record<ScreenShareQuality, ScreenSharePreset> = {
-  "1080p144": { width: 1920, height: 1080, frameRate: 144, maxBitrate: 12_000_000, degradationPreference: "balanced", contentHint: "motion" },
-  "1080p60":  { width: 1920, height: 1080, frameRate: 60,  maxBitrate: 6_000_000,  degradationPreference: "balanced", contentHint: "motion" },
-  "1080p30":  { width: 1920, height: 1080, frameRate: 30,  maxBitrate: 4_000_000,  degradationPreference: "balanced", contentHint: "detail" },
-  "720p60":   { width: 1280, height: 720,  frameRate: 60,  maxBitrate: 4_000_000,  degradationPreference: "balanced", contentHint: "motion" },
-  "720p30":   { width: 1280, height: 720,  frameRate: 30,  maxBitrate: 2_500_000,  degradationPreference: "balanced", contentHint: "detail" },
-  "480p30":   { width: 854,  height: 480,  frameRate: 30,  maxBitrate: 1_500_000,  degradationPreference: "balanced", contentHint: "detail" },
-  "Lossless": { width: 1920, height: 1080, frameRate: 240, maxBitrate: 20_000_000, degradationPreference: "maintain-resolution", contentHint: "detail" },
-};
-
 export type FloatingCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 
 export interface VoiceState {
-  /** The voice room, in a browser. In the desktop app voice runs natively and this stays null. */
+  /** Always null: voice runs in the native engine, not in a webview room. */
   room: Room | null;
   /** The screen room: screen share video and its audio (null only with an older server). */
   screenRoom: Room | null;
   connectedChannelId: string | null;
-  /** Our identity in the voice room while connected. */
+  /** Our identity in the call while connected. */
   localIdentity: string | null;
   connecting: boolean;
   connectionError: string | null;
@@ -114,7 +92,6 @@ export interface VoiceState {
   screenSharers: ScreenShareInfo[];
   pinnedScreenShare: string | null;
   theatreMode: boolean;
-  screenShareQuality: ScreenShareQuality;
   floatingCorner: FloatingCorner;
   /** The user closed the picture-in-picture stream. */
   floatingDismissed: boolean;
@@ -140,14 +117,14 @@ export interface VoiceState {
   updateAudioSetting: <K extends keyof AudioSettings>(key: K, value: AudioSettings[K]) => void;
   /** Picks the desktop app's noise model (a manual choice, never replaced automatically). */
   setNoiseModel: (model: string) => void;
-  /** Applies a new channel bitrate (the adaptive bitrate ceiling) to the live connection. */
+  /** Applies a new channel bitrate to the live connection. */
   applyBitrate: (bitrate: number) => void;
 
-  toggleScreenShare: (displaySurface?: "monitor" | "window") => Promise<void>;
+  /** Opens the Go Live picker, or stops our stream. */
+  toggleScreenShare: () => Promise<void>;
   pinScreenShare: (participantId: string) => void;
   unpinScreenShare: () => void;
   toggleTheatreMode: () => void;
-  setScreenShareQuality: (quality: ScreenShareQuality) => void;
   setFloatingCorner: (corner: FloatingCorner) => void;
   dismissFloating: () => void;
   setFloatingSize: (size: { width: number; height: number }) => void;

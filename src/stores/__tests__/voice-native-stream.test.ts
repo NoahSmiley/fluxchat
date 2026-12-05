@@ -57,7 +57,6 @@ vi.mock("@/stores/chat/store.js", () => ({
     }),
   },
 }));
-vi.mock("@ricky0123/vad-web", () => ({ MicVAD: { new: vi.fn() } }));
 
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useGoLiveStore } from "@/stores/voice/native-stream.js";
@@ -199,14 +198,6 @@ describe("frame keys for native streams", () => {
 });
 
 describe("going live", () => {
-  it("opens the picker instead of the browser's share dialog", async () => {
-    await join();
-    await useVoiceStore.getState().toggleScreenShare();
-    await flush();
-    expect(useGoLiveStore.getState()).toMatchObject({ pickerOpen: true, targets: [MACBOOK, EDITOR], caps: CAPS });
-    expect(screenRoom().localParticipant.setScreenShareEnabled).not.toHaveBeenCalled();
-  });
-
   it("starts the stream with its own token, after its key, at the codec every viewer decodes", async () => {
     await join();
     keys().setOwnKey("screen", 4, KEY);

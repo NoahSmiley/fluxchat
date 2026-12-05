@@ -1,7 +1,7 @@
 /**
  * Who is who in a call's screen room (docs/STREAMING.md, "Rooms and identities").
  *
- * - `<userId>`: the member's webview (or browser), watching, and publishing a browser share.
+ * - `<userId>`: the member's webview, watching (a browser share, from older clients, came from it).
  * - `<userId>-stream`: the desktop app's native stream publisher. It publishes and never watches.
  * - `<userId>-viewer`: a screen share pop-out window. It watches and never publishes.
  *

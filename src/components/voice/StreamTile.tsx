@@ -1,7 +1,6 @@
 import { useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { ArrowUpRight, Gauge, Maximize2, Minimize2, Pin, PinOff } from "lucide-react";
-import type { RemoteTrackPublication } from "livekit-client";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useGoLiveStore } from "@/stores/voice/native-stream.js";
 import { Badge, DropdownMenu, IconButton } from "@/components/ui/index.js";
@@ -108,34 +107,32 @@ function OwnStreamTile({ isPinned, participantId }: { isPinned: boolean; partici
 
 /**
  * A shared screen. The pinned one is large, with its measured resolution, frame rate and codec
- * and its controls on hover; the others are thumbnails that pin on click. Our own native stream
- * shows a local preview instead of video.
+ * and its controls on hover; the others are thumbnails that pin on click. Our own stream (always
+ * the native one) shows a local preview instead of video.
  */
 export function StreamTile({ participantId, identity, username, isPinned }: StreamTileProps) {
   const isLocal = useVoiceStore((s) => s.localIdentity === participantId);
-  if (isLocal && identity !== participantId) return <OwnStreamTile isPinned={isPinned} participantId={participantId} />;
-  return <VideoStreamTile participantId={participantId} identity={identity} username={username} isPinned={isPinned} isLocal={isLocal} />;
+  if (isLocal) return <OwnStreamTile isPinned={isPinned} participantId={participantId} />;
+  return <VideoStreamTile participantId={participantId} identity={identity} username={username} isPinned={isPinned} />;
 }
 
-function VideoStreamTile({ participantId, identity, username, isPinned, isLocal }: StreamTileProps & { isLocal: boolean }) {
+function VideoStreamTile({ participantId, identity, username, isPinned }: StreamTileProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [quality, setQuality] = useState<ViewQuality>(() => loadViewQuality(participantId));
   const { room, pinScreenShare, toggleTheatreMode } = useVoiceStore(useShallow((s) => ({
-    room: s.screenRoom ?? s.room,
+    room: s.screenRoom,
     pinScreenShare: s.pinScreenShare,
     toggleTheatreMode: s.toggleTheatreMode,
   })));
   const publication = useScreenShareVideo(videoRef, room, identity, isPinned ? "full" : "preview", quality);
-  const remote = !isLocal && publication ? publication as RemoteTrackPublication : null;
-  const stats = useVideoStats(videoRef, isPinned, remote?.track ?? null);
-  const name = isLocal ? "You" : username;
-  const layered = !!remote && hasLayers(remote);
+  const stats = useVideoStats(videoRef, isPinned, publication?.track ?? null);
+  const layered = !!publication && hasLayers(publication);
 
   if (!isPinned) {
     return (
-      <button type="button" className="stream-tile stream-tile-thumb" onClick={() => pinScreenShare(participantId)} aria-label={isLocal ? "Show your screen" : `Show ${username}'s screen`}>
+      <button type="button" className="stream-tile stream-tile-thumb" onClick={() => pinScreenShare(participantId)} aria-label={`Show ${username}'s screen`}>
         <video ref={videoRef} autoPlay playsInline muted className="stream-tile-video" />
-        <span className="stream-chip stream-tile-label">{name}</span>
+        <span className="stream-chip stream-tile-label">{username}</span>
         <span className="stream-tile-pin" aria-hidden="true"><Pin /></span>
       </button>
     );
@@ -147,7 +144,7 @@ function VideoStreamTile({ participantId, identity, username, isPinned, isLocal 
       <div className="stream-tile-top">
         <span className="stream-chip">
           <Badge tone="danger" variant="solid">Live</Badge>
-          <span className="stream-tile-label">{name}</span>
+          <span className="stream-tile-label">{username}</span>
         </span>
         <div className="stream-chip stream-tile-actions">
           {stats && (

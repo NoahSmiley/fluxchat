@@ -1,18 +1,11 @@
-import { setSpeakingLevels } from "@/stores/voice/levels.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 
 /**
- * Feeds the real speaking-level path (stores/voice/levels.ts and `speakingUserIds`) the way the
- * speaking monitor does, every 50 ms: either fixed levels, or simulated speech for some people.
- * Demo input only; the rings just follow whatever level they are given.
+ * Feeds `speakingUserIds` the way the native engine does, every 50 ms: either fixed speakers, or
+ * simulated speech for some people. Demo input only; a level above 0 means speaking.
  */
 
 const POLL_MS = 50;
-
-/** levels.ts takes raw RMS and maps -40..-6 dBFS to 0..1; this is its inverse. */
-function rawFor(level: number): number {
-  return 10 ** ((level * 34 - 40) / 20);
-}
 
 interface Talker {
   talking: boolean;
@@ -42,7 +35,6 @@ function tick() {
     const level = simulated(t, now);
     if (level > 0) levels.push([id, level]);
   }
-  setSpeakingLevels(levels.map(([id, level]) => [id, rawFor(level)] as const));
   const speaking = new Set(levels.map(([id]) => id));
   const current = useVoiceStore.getState().speakingUserIds;
   if (speaking.size !== current.size || [...speaking].some((id) => !current.has(id))) {
@@ -54,7 +46,7 @@ function ensureRunning() {
   if (!timer) timer = setInterval(tick, POLL_MS);
 }
 
-/** Holds these people at these levels (0..1); everyone else is silent. */
+/** Holds these people speaking (a level above 0); everyone else is silent. */
 export function setFixedLevels(levels: Record<string, number>) {
   fixed = { ...levels };
   talkers = new Map();
