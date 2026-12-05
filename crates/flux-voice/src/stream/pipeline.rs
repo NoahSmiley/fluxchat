@@ -70,8 +70,7 @@ enum StartGate {
         /// Empty access units the pass-through had taken when the stream started.
         seen: u32,
     },
-    /// Primed: the first keyframe goes with the next capture (once the rate the pass-through
-    /// sent back has been applied).
+    /// Primed: the next capture is the first keyframe.
     Primed,
     Open,
 }
@@ -88,26 +87,37 @@ impl StartGate {
         }
     }
 
+    /// Notes the pass-through taking an empty access unit with a rate. Called before the rate
+    /// requests are read: the pass-through hands its rate to the source before it notes the
+    /// unit, so the rate is read in the same pass and the first keyframe is encoded at it.
+    fn poll(&mut self) {
+        if let StartGate::Waiting {
+            since: Some(since),
+            seen,
+        } = *self
+        {
+            let (count, sending) = webrtc_sys::flux::primed_state();
+            if count != seen && sending {
+                log::info!(
+                    "stream: pass-through up {} ms after the first capture",
+                    since.elapsed().as_millis()
+                );
+                *self = StartGate::Primed;
+            }
+        }
+    }
+
     /// Whether a capture may be encoded now; while not, it hands in an empty access unit (at
     /// the stream's `size`) in its place.
     fn ready(&mut self, shared: &Shared, size: (u32, u32), timestamp_us: i64) -> bool {
-        let (since, seen) = match self {
+        let since = match self {
             StartGate::Open => return true,
             StartGate::Primed => {
                 *self = StartGate::Open;
                 return true;
             }
-            StartGate::Waiting { since, seen } => (*since.get_or_insert_with(Instant::now), *seen),
+            StartGate::Waiting { since, .. } => *since.get_or_insert_with(Instant::now),
         };
-        let (count, sending) = webrtc_sys::flux::primed_state();
-        if count != seen && sending {
-            log::info!(
-                "stream: pass-through up {} ms after the first capture",
-                since.elapsed().as_millis()
-            );
-            *self = StartGate::Primed;
-            return false;
-        }
         if since.elapsed() >= START_WAIT {
             log::warn!("stream: no pass-through after {START_WAIT:?}; sending anyway");
             *self = StartGate::Open;
@@ -613,6 +623,7 @@ fn encode_layers_loop(
 
         // 2. The network's allocation per layer, and keyframes viewers ask for.
         let now = Instant::now();
+        gate.poll();
         if let Some(rc) = shared.video.take_rate_control_request() {
             let bps = rc.target_bitrate_bps;
             if c.first_target_bps.load(Ordering::Relaxed) == 0 && bps > 0 {
@@ -872,6 +883,7 @@ fn encode_loop(
 
         // 2. Requests from WebRTC: the network's rate, keyframes for viewers.
         let now = Instant::now();
+        gate.poll();
         let mut change = Change::None;
         if let Some(rc) = shared.video.take_rate_control_request() {
             let bps = rc.target_bitrate_bps;
