@@ -10,13 +10,13 @@ const press = (el: Element) => act(() => {
 });
 
 /** A text field driving a popover, the way search and autocomplete use it. */
-function FieldHarness({ onOpenChange, anchorInside }: { onOpenChange: (open: boolean) => void; anchorInside: boolean }) {
+function FieldHarness({ onOpenChange, anchorInside, open = true }: { onOpenChange: (open: boolean) => void; anchorInside: boolean; open?: boolean }) {
   const [field, setField] = useState<HTMLInputElement | null>(null);
   return (
     <>
       <input ref={setField} aria-label="Search" />
       <button>Elsewhere</button>
-      {field && (
+      {field && open && (
         <Popover open anchor={field} anchorInside={anchorInside} autoFocus="none" onOpenChange={onOpenChange} aria-label="Suggestions">
           <div>Suggestions</div>
         </Popover>
@@ -27,7 +27,7 @@ function FieldHarness({ onOpenChange, anchorInside }: { onOpenChange: (open: boo
 
 describe("Popover options for fields that drive it", () => {
   it("autoFocus none leaves focus in the field", () => {
-    render(<FieldHarness onOpenChange={() => {}} anchorInside />);
+    render(<FieldHarness onOpenChange={() => {}} anchorInside open={false} />);
     const field = document.querySelector("input")!;
     act(() => field.focus());
     act(() => root.render(<FieldHarness onOpenChange={() => {}} anchorInside />));

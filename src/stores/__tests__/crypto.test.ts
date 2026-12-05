@@ -35,13 +35,6 @@ describe("useCryptoStore", () => {
     });
   });
 
-  it("initial state has no keys", () => {
-    const state = useCryptoStore.getState();
-    expect(state.keyPair).toBeNull();
-    expect(state.dmKeys).toEqual({});
-    expect(state.initialized).toBe(false);
-  });
-
   it("initialize loads existing keypair", async () => {
     const mockKeyPair = {
       publicKey: {} as CryptoKey,

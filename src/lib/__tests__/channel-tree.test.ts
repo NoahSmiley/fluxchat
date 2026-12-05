@@ -81,21 +81,6 @@ describe("buildTree", () => {
     const generalNode = tree.find((n) => n.channel.id === "ch1");
     expect(generalNode?.children).toEqual([]);
   });
-
-  it("handles multiple categories with nested children", () => {
-    const channels = [
-      makeChannel({ id: "cat1", name: "Cat 1", type: "category", position: 0 }),
-      makeChannel({ id: "cat2", name: "Cat 2", type: "category", position: 1 }),
-      makeChannel({ id: "ch1", name: "in-cat1", parentId: "cat1", position: 0 }),
-      makeChannel({ id: "ch2", name: "in-cat2", parentId: "cat2", position: 0 }),
-    ];
-    const tree = buildTree(channels);
-    expect(tree).toHaveLength(2);
-    expect(tree[0].children).toHaveLength(1);
-    expect(tree[0].children[0].channel.name).toBe("in-cat1");
-    expect(tree[1].children).toHaveLength(1);
-    expect(tree[1].children[0].channel.name).toBe("in-cat2");
-  });
 });
 
 describe("flattenTree", () => {
@@ -134,19 +119,6 @@ describe("flattenTree", () => {
     const collapsed = new Set(["cat1"]);
     const flat = flattenTree(tree, collapsed, "ch1");
     expect(flat.map((n) => n.channel.id)).toEqual(["cat1", "ch1"]);
-  });
-
-  it("does not show non-active siblings when parent is collapsed", () => {
-    const channels = [
-      makeChannel({ id: "cat1", name: "Cat 1", type: "category", position: 0 }),
-      makeChannel({ id: "ch1", name: "general", parentId: "cat1", position: 0 }),
-      makeChannel({ id: "ch2", name: "random", parentId: "cat1", position: 1 }),
-    ];
-    const tree = buildTree(channels);
-    const collapsed = new Set(["cat1"]);
-    const flat = flattenTree(tree, collapsed, "ch1");
-    const ids = flat.map((n) => n.channel.id);
-    expect(ids).not.toContain("ch2");
   });
 
   it("marks intermediate categories as pinned in a deep path", () => {

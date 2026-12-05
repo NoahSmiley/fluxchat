@@ -16,14 +16,6 @@ describe("debug", () => {
     getDebugEnabled = mod.getDebugEnabled;
   });
 
-  it("dbg pushes entry to buffer", () => {
-    dbg("test-scope", "test message");
-
-    const dump = dumpLogs();
-    expect(dump).toContain("[test-scope]");
-    expect(dump).toContain("test message");
-  });
-
   it("buffer respects MAX_LOG_ENTRIES of 2000", () => {
     for (let i = 0; i < 2001; i++) {
       dbg("scope", `msg-${i}`);

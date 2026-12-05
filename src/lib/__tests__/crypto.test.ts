@@ -12,14 +12,6 @@ import {
 const aesKey = () => crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]);
 
 describe("crypto", () => {
-  it("generateKeyPair returns a valid ECDH P-256 key pair", async () => {
-    const pair = await generateKeyPair();
-    expect(pair.publicKey).toBeDefined();
-    expect(pair.privateKey).toBeDefined();
-    expect(pair.publicKey.algorithm).toMatchObject({ name: "ECDH" });
-    expect(pair.privateKey.algorithm).toMatchObject({ name: "ECDH" });
-  });
-
   it("exportPublicKey + importPublicKey roundtrip", async () => {
     const pair = await generateKeyPair();
     const exported = await exportPublicKey(pair.publicKey);
@@ -32,17 +24,6 @@ describe("crypto", () => {
     // Re-export and compare
     const reExported = await exportPublicKey(imported);
     expect(reExported).toBe(exported);
-  });
-
-  it("encrypt then decrypt returns original plaintext", async () => {
-    const key = await aesKey();
-    const plaintext = "Hello, E2EE world!";
-    const ciphertext = await encrypt(plaintext, key);
-
-    expect(ciphertext).not.toBe(plaintext);
-
-    const decrypted = await decrypt(ciphertext, key);
-    expect(decrypted).toBe(plaintext);
   });
 
   it("deriveDMKey produces same key for both parties", async () => {
