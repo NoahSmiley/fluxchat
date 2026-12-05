@@ -122,6 +122,15 @@ void RequestSimulcastKeyframe(int index);
 // or the first frames before it took over): layer `layer` (-1: a single-layer
 // stream) needs a keyframe now, not after any spacing between keyframes.
 void RequestUrgentKeyframe(int layer);
+// The pass-through took an empty access unit, with a rate above zero when
+// `sending`. A pre-encoded sender's first encoder is a real one (frames reaching
+// it are dropped) until its encoder selector moves it onto the pass-through,
+// which happens once WebRTC has a rate for the stream and takes effect with the
+// next frame; frames reaching an encoder without a rate are dropped too. So the
+// capture side hands in empty access units ("priming": nothing is sent for
+// them, and the pass-through forwards its rate with each) until one reaches the
+// pass-through with a rate, and only then its first keyframe.
+void NotePrimed(bool sending);
 
 }  // namespace flux
 }  // namespace livekit_ffi
@@ -186,6 +195,9 @@ void flux_set_video_start_bitrate(uint32_t kbps);
 void flux_set_video_max_bitrate(uint32_t kbps);
 // Keyframes the pass-through needs at once (RequestUrgentKeyframe), as bits.
 uint32_t flux_take_urgent_keyframes();
+// Empty access units the pass-through took so far (NotePrimed), shifted left by
+// one, with bit 0 set when it had a rate above zero for the latest.
+uint32_t flux_primed_state();
 
 // NetEq waits after a concealment until the buffer holds this percentage of
 // its target delay before decoding again (50 = libwebrtc's own rule).

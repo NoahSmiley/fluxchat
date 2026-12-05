@@ -8,6 +8,11 @@ description = "Screen capture and hardware encoding for Flux streams (docs/STREA
 thiserror = "2"
 log = "0.4"
 
+[features]
+# A software AV1 encoder (rav1e) the stream harness can publish with on Macs, which have no
+# hardware AV1 encoder (FLUX_STREAM_SOFT_AV1=1). Measurements only: never in the app.
+soft-av1 = ["dep:rav1e"]
+
 # Platform backends add their own dependencies under target-specific tables:
 # [target.'cfg(target_os = "macos")'.dependencies] for ScreenCaptureKit / VideoToolbox,
 # [target.'cfg(windows)'.dependencies] for Windows.Graphics.Capture / Media Foundation / NVENC.
@@ -100,3 +105,5 @@ objc2-screen-capture-kit = { version = "0.3.2", default-features = false, featur
     "objc2-core-graphics",
     "objc2-core-media",
 ] }
+# The software AV1 encoder for measurements (feature soft-av1, src/soft_av1.rs).
+rav1e = { version = "0.8.1", optional = true, default-features = false, features = ["threading", "asm"] }

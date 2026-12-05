@@ -334,6 +334,10 @@ std::atomic<uint32_t> g_video_max_kbps{0};
 // for a single-layer stream, bit 1 + i for simulcast layer i.
 std::atomic<uint32_t> g_urgent_keyframes{0};
 
+// Empty access units the pass-through took and whether it had a rate for the
+// latest (NotePrimed): count << 1 | sending.
+std::atomic<uint32_t> g_primed_state{0};
+
 // Field trials set from Rust at run time (flux_set_field_trial).
 std::mutex g_trials_mu;
 std::map<std::string, std::string, std::less<>> g_trials;
@@ -987,6 +991,13 @@ void RequestUrgentKeyframe(int layer) {
   g_urgent_keyframes.fetch_or(layer < 0 ? 1u : (2u << layer));
 }
 
+void NotePrimed(bool sending) {
+  uint32_t old = g_primed_state.load();
+  while (!g_primed_state.compare_exchange_weak(
+      old, (((old >> 1) + 1) << 1) | (sending ? 1u : 0u))) {
+  }
+}
+
 void ApplyVideoStartBitrate(webrtc::SessionDescriptionInterface* desc) {
   const uint32_t kbps = g_video_start_kbps.load();
   const uint32_t max_kbps = g_video_max_kbps.load();
@@ -1168,6 +1179,10 @@ void flux_set_video_max_bitrate(uint32_t kbps) {
 
 uint32_t flux_take_urgent_keyframes() {
   return g_urgent_keyframes.exchange(0);
+}
+
+uint32_t flux_primed_state() {
+  return g_primed_state.load();
 }
 
 void flux_set_field_trial(const char* key, const char* value) {

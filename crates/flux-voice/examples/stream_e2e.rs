@@ -294,6 +294,12 @@ fn summarize(
         .filter(|f| f.0 >= skip)
         .map(|f| f.1)
         .collect();
+    let mut start: Vec<i64> = seen
+        .frames
+        .iter()
+        .filter(|f| f.0 < skip)
+        .map(|f| f.1)
+        .collect();
     let mut numbers: Vec<u32> = seen.frames.iter().map(|f| f.0).collect();
     numbers.sort_unstable();
     numbers.dedup();
@@ -350,6 +356,13 @@ fn summarize(
             "p95": percentile(&mut steady, 0.95),
             "p99": percentile(&mut steady, 0.99),
             "max": percentile(&mut steady, 1.0),
+        },
+        // The first two seconds alone (the first keyframes on a slow link).
+        "startLatencyMs": {
+            "p50": percentile(&mut start, 0.5),
+            "p95": percentile(&mut start, 0.95),
+            "p99": percentile(&mut start, 0.99),
+            "max": percentile(&mut start, 1.0),
         },
         "sizes": sizes,
         "quality": quality(&seen.samples, capture),
@@ -720,6 +733,9 @@ fn start_native_viewer(
     rt.spawn(async move {
         let _room = room;
         while let Some(ev) = events.recv().await {
+            if let RoomEvent::E2eeStateChanged { participant, state } = &ev {
+                eprintln!("[viewer-e2ee] {} {state:?}", participant.identity());
+            }
             if let RoomEvent::TrackSubscribed {
                 track: RemoteTrack::Video(track),
                 publication,

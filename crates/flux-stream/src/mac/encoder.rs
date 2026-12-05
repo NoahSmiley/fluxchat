@@ -249,7 +249,7 @@ impl VtEncoder {
                 let q = cf::number_i64(qp as i64);
                 set_named(s, "MaxAllowedFrameQP", q.as_ptr());
             }
-            if let Some(qp) = knob("FLUX_STREAM_VT_MINQP") {
+            if let Some(qp) = min_qp(&c, self.low_latency) {
                 let q = cf::number_i64(qp as i64);
                 set_named(s, "MinAllowedFrameQP", q.as_ptr());
             }
@@ -281,6 +281,28 @@ impl VtEncoder {
 
     pub fn config(&self) -> &EncoderConfig {
         &self.config
+    }
+}
+
+/// The quality ceiling (lowest QP a frame may use): 20 for HEVC in the normal mode, none
+/// otherwise; `FLUX_STREAM_VT_MINQP` overrides it (0: none), for measurements.
+///
+/// The normal mode's rate control gives a keyframe at a high target whatever the window
+/// allows: 641 to 731 KB at 30 Mbps for 2560x1440 (vt_bench, a keyframe every half second),
+/// 671 to 730 KB at 35 Mbps for 3456x2234, against 33 KB for the frames between. Each is a burst
+/// that every frame behind it waits for when a viewer joins. A tighter data rate limit does not
+/// bound a single frame (a second pair of one frame interval still let 457 to 609 KB through),
+/// and a ceiling set for the keyframe alone stays in force for the frames after it. With the
+/// ceiling at 20 the same keyframes are 453 to 564 KB and 575 to 626 KB, and below about 10
+/// Mbps at 2560x1440, where frames never reach QP 20, nothing changes. It also stops the frames
+/// between keyframes at that quality (33 to 19 KB at 30 Mbps): the stream harness's decoded
+/// picture measured 46.5 to 47.1 dB PSNR against 47.2 to 49.6 without, all well past the point
+/// where a difference shows.
+fn min_qp(config: &EncoderConfig, low_latency: bool) -> Option<u32> {
+    match knob("FLUX_STREAM_VT_MINQP") {
+        Some(qp) if qp > 0.0 => Some(qp as u32),
+        Some(_) => None,
+        None => (!low_latency && config.codec == Codec::Hevc).then_some(20),
     }
 }
 

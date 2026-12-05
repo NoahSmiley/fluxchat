@@ -58,6 +58,17 @@ join get a picture ("zero hertz").
   Mbps the next seconds) while spending only what the content needs below it. H.264 is no
   faster in that mode and overshoots a low target two to four times, so it keeps the
   low-latency rate control (2x over a second), which holds the target by dropping frames.
+- HEVC in that mode gets a quality ceiling (VideoToolbox's `MinAllowedFrameQP` at 20). Its rate
+  control gives a keyframe at a high target whatever the data rate limit allows: 641 to 731 KB
+  at 30 Mbps for 2560 x 1440 (a keyframe every half second), against 33 KB for the frames
+  between, each one a burst every frame behind it waits for when a viewer joins. With the
+  ceiling: 453 to 564 KB (3456 x 2234 at 35 Mbps: 575 to 626 against 671 to 730), and nothing
+  changes below about 10 Mbps at 2560 x 1440, where frames never reach QP 20. A second, one-frame
+  data rate window does not bound a frame (457 to 609 KB still came through), and a ceiling set
+  for the keyframe alone stays in force for the frames after it. The ceiling also holds the frames
+  between keyframes at that quality (33 to 19 KB at 30 Mbps): the harness's decoded picture
+  measured 46.5 to 47.1 dB PSNR against 47.2 to 49.6 without, all well past where a difference
+  shows. `FLUX_STREAM_VT_MINQP` overrides it (0: none).
 - Keyframes only when asked (a viewer joins or loses packets) plus a long safety interval; a
   keyframe carries its parameter sets (SPS/PPS/VPS, or the AV1 sequence header). Viewers' requests
   are served at most every 250 ms (viewers joining together get one keyframe, not one each);
@@ -71,7 +82,8 @@ join get a picture ("zero hertz").
   are three in a second or drops two seconds running. It steps back up once the estimate has
   held 1.15x the bigger rung's floor for 2 s. The encoder's speed counts as throughput: a rung
   is too big only when frames are lost to the encoder being full.
-- Software encoding is never used for screen share in the desktop app.
+- Software encoding is never used for screen share in the desktop app (the harness's software
+  AV1 encoder, below, exists only in its `harness` build).
 
 ## Quality
 
@@ -102,6 +114,25 @@ or the uplink carries only the lower ones) is not encoded at all. The server giv
 the layer their connection takes. Without `layers` the single-layer path (with its resolution
 ladder) is unchanged.
 
+All layers share one engine, so when they would take more than 90% of a frame interval the
+largest steps down a size: H.264 at 3456 x 2234 is the engine's whole capacity alone, so a
+three-layer H.264 stream of that display is 2228 x 1440, 1670 x 1080 and 1114 x 720. A top
+layer that stepped down gets its own size's bitrate (18 Mbps), not the display's (34.8): H.264's
+low-latency rate control spends its whole target, and a new viewer gets the top layer until the
+server has measured each layer (it reports a screen share's layer bitrates every 4 s). At 34.8
+Mbps a viewer on a 6 Mbps link took six times its link, decoded one frame in 20 s, and the
+server never moved it down (three runs of three). At 18 Mbps it moved that viewer down in every
+run, to 1670 x 1080 (306 to 834 frames in 20 s; longest freeze 5.4 to 7.0 s, 6.4 to 14.5 s
+frozen in all).
+
+How fast it finds out is the server's congestion control: LiveKit's default for subscribers
+(estimates from the viewer's REMB, congestion called from their downward trend or from repeated
+retransmission requests over 2 to 3 s) took 5 to 14 s here. With
+`rtc.congestion_control.use_send_side_bwe: true` (estimates from transport-wide feedback) the
+same viewer was moved down in every run with a longest freeze of 3.9 to 4.6 s (44 to 47 fps),
+and with the old 34.8 Mbps top layer in 4.0 to 4.7 s. That changes congestion control for every subscription, voice and
+browser streams included, which this harness does not cover, so `livekit.yaml` keeps the default.
+
 ## Codec choice
 
 Every client reports what it can decode in hardware (AV1, HEVC, H.264). The streamer uses the
@@ -109,13 +140,36 @@ best codec that it can encode in hardware and every current viewer can decode: H
 If a viewer joins who can't decode the current codec, the stream switches (a new keyframe in the
 new codec), never leaving a viewer with a black tile.
 
-Not AV1, although encoders and viewers support it: streams are end-to-end encrypted, and LiveKit
-finds keyframes by reading the payload. H.264 and HEVC keep their NAL headers in the clear; an AV1
-frame is encrypted whole, so the server never sees a keyframe, never starts forwarding to a
-viewer, and keeps asking the streamer for one ("sending PLI for layer lock"). Measured Windows
-(NVENC AV1) to a Mac viewer: no frames forwarded, about 1.5 keyframe requests a second, and the
-encoder stepping down a size under the stream of keyframes. `STREAMABLE` in `codec-choice.ts`
-leaves it out.
+Not AV1, although encoders and viewers support it: no viewer can decrypt an end-to-end encrypted
+AV1 stream. `STREAMABLE` in `codec-choice.ts` leaves it out. There are two problems, and only the
+first has a fix:
+
+- The server. LiveKit finds keyframes by reading the payload. H.264 and HEVC keep their NAL
+  headers in the clear; an AV1 frame is encrypted whole, so the server never sees a keyframe,
+  never starts forwarding, and keeps asking the streamer for one ("sending PLI for layer lock").
+  Measured Windows (NVENC AV1) to a Mac viewer: no frames forwarded, about 1.5 keyframe requests a
+  second. Given the dependency descriptor header extension (sent in the clear), LiveKit 1.9.11
+  forwards AV1 by that instead (`videolayerselector.DependencyDescriptor`): libwebrtc offers it
+  with the field trial `WebRTC-DependencyDescriptorAdvertised`, LiveKit answers it for video, and
+  the pass-through already writes one per frame (an L1T1 structure on keyframes). In the harness
+  (encrypted AV1, 640x360 at 30) the server then forwarded every frame to both viewers (1,061
+  packets, 103 frames each in 8 s) where without it the viewers' tracks never started.
+- The viewers. livekit-client's E2EE worker (2.17, the webview's and the browser's) refuses AV1:
+  every frame fails with "av1 is not yet supported for end to end encryption". And WebRTC
+  packetizes AV1 by its OBUs, which on an encrypted frame are noise: the frame that reaches the
+  viewer is not the one that was encrypted (the worker read key indexes 30, 76, 213 from the
+  trailer, where 0 was sent), so the native frame cryptor fails too (`DecryptionFailed`, nothing
+  decoded, a keyframe request a second). The same stream unencrypted decodes in full at both
+  viewers (214 of 214 frames). Fixing this needs AV1-aware frame encryption in libwebrtc's and
+  livekit-client's cryptors (OBU headers left in the clear), not something Flux can do.
+
+To check again (a Mac has no AV1 encoder, so the harness has a software one, rav1e, built with
+its `harness` feature):
+
+```
+FLUX_STREAM_SOFT_AV1=1 FLUX_HARNESS_TRIALS="WebRTC-DependencyDescriptorAdvertised=Enabled" \
+  stream_e2e --codec av1 --size 640x360@30 --native-viewer --browser --chromium <shell>
+```
 
 How it is reported (`src/stores/voice/decode-caps.ts`, `codec-choice.ts`): every screen room member
 (the webview and the pop-out) sets the participant attribute `flux.decode` (`"hevc,h264"`). A
@@ -152,7 +206,25 @@ or with a 0-100 ms one).
   pacer's padding goes out on the media stream; a lost padding packet is a gap nothing can
   repair, and every viewer holds all later frames until it asks for a keyframe after 3 s.
 - LiveKit asks the publisher to resend a lost packet 20 ms after the gap at the earliest; frames
-  waiting for it are late by about that (p95 about 50 ms at 2% loss at 1440p60).
+  waiting for it are late by about that (p95 about 50 ms at 2% loss at 1440p60). Nothing in
+  LiveKit's configuration changes that: the server's NACK queue (`nack.NackQueueParamsDefault`
+  in LiveKit's mediatransportutil: 20 ms before the first request and between tries, then 1.25x
+  the round trip per try, 5 tries) is compiled in, and `livekit.yaml` sets only the size of the
+  packet buffers retransmissions come from. Forward error correction is no way around it either:
+  LiveKit 1.9.11 registers a fixed list of video codecs (VP8, VP9, H.264, AV1, H.265, each with
+  RTX) and RED only for Opus, so video RED, ULPFEC and FlexFEC are never negotiated, whatever
+  `enabled_codecs` lists, and the server could not forward them.
+- Random loss alone does not lower the rate. libwebrtc's loss-based estimator (v2) puts loss above
+  5% down to the rate: past it, its instant upper bound is 100 kbps over (loss - 0.05), and the
+  loss it accepts as the link's own shrinks towards 5% as the rate grows, so 5% random loss
+  crossed it whenever a window came out a little higher and the estimate fell (harness, 5%
+  random uplink loss: from 34.8 to between 5.2 and 13.9 Mbps at 3456 x 2234@60, from 33.6 to
+  between 12.4 and 20.8 at 1440p120, in nine runs of ten). With both offsets at 10%
+  (`WebRTC-Bwe-LossBasedBweV2`, `FLUX_STREAM_LOSS_BWE` overrides it) ten runs of the same held the
+  full rate throughout, and a real bottleneck still sets it (the delay signal, and loss over
+  10%): an 8 Mbps uplink holds 8.1 to 8.9 Mbps either way, and a 4 Mbps one 1.7 to 3.5. Like the
+  other trials here it is set for the whole process (`StreamClient::new`), so the voice
+  connection's estimator gets it too.
 
 ## Start of stream
 
@@ -162,6 +234,18 @@ or with a 0-100 ms one).
   its video bitrate plus 0.5 Mbps) on every answer while it runs.
 - It starts at a third of its bitrate: the first probes (3x and 6x the start) find what the link
   carries within about 100 ms, and the first keyframes on a slow link are a third the size.
+- The first keyframe is encoded once WebRTC can send it. A pre-encoded sender starts on a real
+  encoder (which drops what it is given) and moves onto the pass-through once WebRTC has a rate
+  for it, with the frame after that; so every start encoded a keyframe that went nowhere, and
+  the frame after it found the chain broken and asked for another at once (two frames dropped
+  inside WebRTC). Now each capture hands in an empty access unit until the pass-through has
+  taken one with a rate (it sends nothing for it, and hands its rate back), 27 to 49 ms after the
+  first capture, and the next capture is the first keyframe, encoded at the network's first
+  target: one keyframe fewer per start, nothing dropped, the first one 105 KB instead of an
+  unsent 207 KB and a sent 130 KB (1440p60 HEVC; H.264 100 instead of 182 and 129). The first
+  second is no faster for it on a slow link: what a viewer waits for there is the keyframe its
+  own subscription asks for 100 to 250 ms in (190 to 260 KB, a quarter second at 8 Mbps), which
+  comes either way. `FLUX_STREAM_PRIME=0` starts without it, for measurements.
 - An ICE route change resets the estimator to the lower of the start and its current estimate
   (`WebRTC-Bwe-SafeResetOnRouteChange`), not back above a slow link.
 - The congestion window lowers the encoder's target instead of dropping frames before it
@@ -178,9 +262,13 @@ source. Changes to the pipeline are judged by these numbers.
 `crates/flux-voice/examples/stream_e2e.rs` (`--features harness`) also simulates the network in
 webrtc-sys (`FLUX_NET_SIM`): random or bursty (Gilbert-Elliott) loss on the publisher's uplink
 or the native viewer's downlink, and bottleneck links with a tail-drop queue (`--uplink-kbps`,
-`--downlink-kbps`); it reports freezes (gaps of 100 ms and more), the viewers' receive stats, and
-per-layer encoder figures with `--layers`. `crates/flux-stream/examples/vt_bench.rs` measures
-VideoToolbox alone in real time (mode, frames in flight, a falling target).
+`--downlink-kbps`); it reports freezes (gaps of 100 ms and more), latency over the first two
+seconds on its own (`startLatencyMs`), the viewers' receive stats and the native viewer's
+decryption state, and per-layer encoder figures with `--layers`. With `FLUX_STREAM_SOFT_AV1=1` it
+publishes AV1 from a software encoder (rav1e, `flux-stream`'s `soft-av1` feature, which the
+`harness` feature turns on; a fixed quantizer, so it does not follow the network's rate).
+`crates/flux-stream/examples/vt_bench.rs` measures VideoToolbox alone in real time (mode, frames
+in flight, a falling target, keyframe sizes with `--key-every`).
 
 Measured on an M4 Pro against LiveKit 1.9.11 on the same machine, synthetic source, end-to-end
 encrypted, before and after the loss, start-of-stream and encoder work (native viewer):
@@ -195,6 +283,19 @@ encrypted, before and after the loss, start-of-stream and encoder work (native v
 | 1440p120 H.264, clean | 960x540, 66 lost | 2560x1440, 115 fps, p50 11 ms |
 | 1440p60 HEVC, 8 Mbps uplink | 41 fps, 271 lost, p95 738 ms, four rung changes | 2560x1440, 59 fps, 0 lost, steady p95 25 ms |
 | Source 3456x2234@60 HEVC, 45 Mbps uplink | - | 3456x2234, 59 fps, 0 lost, p50 17 ms |
+
+And before and after the loss estimator, keyframe, stream start and layer plan work (same setup;
+each row two to five runs):
+
+| | before | after |
+| --- | --- | --- |
+| 5% random uplink loss, Source 3456x2234@60 HEVC, estimate | fell to 13.9 and 8.7 Mbps, for 6 and 17 s | 34.8 Mbps throughout |
+| 5% random uplink loss, 1440p120 HEVC / H.264, estimate | fell to 15.6 / 12.4 Mbps | 33.6 Mbps throughout |
+| 8 Mbps uplink, 1440p60 HEVC, estimate | 8.1 to 8.6 Mbps | 8.2 to 8.8 Mbps |
+| HEVC keyframe at 30 Mbps, 2560x1440 (vt_bench) | 641 to 731 KB | 453 to 564 KB |
+| Stream start, 1440p60 HEVC | three keyframes (207 KB encoded and dropped), two frames dropped in WebRTC | two keyframes (first 105 KB), none dropped |
+| Source H.264, three layers, a viewer capped at 6 Mbps | 1 frame decoded in 20 s, three runs of three | moved to 1670x1080 in every run, 306 to 834 frames |
+| Encrypted AV1 (software, 640x360@30) | nothing forwarded | forwarded with the dependency descriptor; neither viewer can decrypt it |
 
 ## Rooms and identities
 

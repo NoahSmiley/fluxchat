@@ -388,6 +388,18 @@ fn apply_transport_trials() {
     // (p95 latency 1 s, 159 frames lost); with it, no frame lost and steady p95 25 ms.
     let reset = std::env::var("FLUX_STREAM_ROUTE_RESET").unwrap_or_else(|_| "Enabled".into());
     webrtc_sys::flux::set_field_trial("WebRTC-Bwe-SafeResetOnRouteChange", &reset);
+    // The loss-based estimator (v2) blames loss above 5% on the rate: past it, the instant
+    // upper bound is 100 kbps over (loss - 0.05) and the loss it accepts as the link's own
+    // shrinks towards 5% as the rate grows. Random loss of 5% crosses that whenever a window
+    // comes out a little higher, and the estimate fell: 34.8 to 5.2 Mbps at 3456x2234@60 and
+    // 33.6 to 15.8 at 1440p120 (harness, 5% random uplink loss). With both offsets at 10% the
+    // same runs hold the full rate throughout, while a real bottleneck still sets it (the delay
+    // signal, and loss over 10%): an 8 Mbps uplink holds 8.1 to 8.9 Mbps either way.
+    // `FLUX_STREAM_LOSS_BWE` overrides it, for measurements.
+    let loss = std::env::var("FLUX_STREAM_LOSS_BWE").unwrap_or_else(|_| {
+        "Enabled:true,InherentLossUpperBoundOffset:0.1,InstantUpperBoundLossOffset:0.1".into()
+    });
+    webrtc_sys::flux::set_field_trial("WebRTC-Bwe-LossBasedBweV2", &loss);
 }
 
 impl StreamClient {
@@ -660,6 +672,14 @@ fn ns_per_pixel(caps: &[StreamCaps], codec: Codec) -> Option<f64> {
 /// the stream itself), or none for `layers` 0 or 1, fitted to the encoder: all layers share
 /// one engine, so when they would take more than 90% of a frame interval (`ns_per_pixel`)
 /// the largest steps down a rung (H.264 at 3456 x 2234 is the engine's whole capacity alone).
+///
+/// A top layer that stepped down gets the bitrate of its own size, not the display's: H.264's
+/// low-latency rate control spends its whole target, so a 2228 x 1440 top layer at the 34.8
+/// Mbps meant for 3456 x 2234 sent about 35 Mbps. A new viewer starts on the top layer until the
+/// server has measured each layer (seconds), so a viewer on a 6 Mbps link took six times its
+/// link, decoded nothing, and the server's estimate for it never fell far enough to move it
+/// down (harness: 1 frame in 20 s, three runs of three). At its own 18 Mbps the server moved
+/// that viewer to a lower layer in every run.
 fn layer_configs(
     size: (u32, u32),
     fps: u32,
@@ -670,7 +690,13 @@ fn layer_configs(
     let budget_ns = 0.9 * 1e9 / fps.max(1) as f64;
     let sizes = rungs(size.0, size.1);
     for top in &sizes {
-        let l = layers_under(*top, fps, bps, layers);
+        // A smaller top layer gets its own size's bitrate, not the display's.
+        let top_bps = if *top == size {
+            bps
+        } else {
+            bps.min(StreamPreset::Source.bitrate(top.0, top.1, fps))
+        };
+        let l = layers_under(*top, fps, top_bps, layers);
         let ns: f64 = l
             .iter()
             .map(|c| c.width as f64 * c.height as f64 * ns_per_pixel.unwrap_or(0.0))
@@ -746,7 +772,8 @@ fn video_options(codec: Codec, bps: u64, fps: u32, layers: &[LayerConfig]) -> Tr
         },
         video_encoder: VideoEncoderBackend::PreEncoded,
         video_encoding: Some(VideoEncoding {
-            max_bitrate: bps,
+            // With layers, the largest one's ceiling (under the stream's when it is smaller).
+            max_bitrate: layers.last().map_or(bps, |l| l.max_bps),
             max_framerate: fps as f64,
         }),
         // One layer from the hardware encoder (resolution steps happen in the encoder), or
@@ -1630,6 +1657,14 @@ mod tests {
         // down (H.264 in low-latency mode, about 2 ns per pixel).
         let l = layer_configs((3456, 2234), 60, 34_000_000, 3, Some(2.0));
         assert_eq!((l[2].width, l[2].height), (2228, 1440));
+        // ... and its bitrate is its own size's, not the display's.
+        assert_eq!(l[2].max_bps, StreamPreset::Source.bitrate(2228, 1440, 60));
+        assert!(l[2].max_bps < 20_000_000 && l[1].max_bps < l[2].max_bps);
+        let options = video_options(Codec::H264, 34_000_000, 60, &l);
+        assert_eq!(
+            options.video_encoding.map(|e| e.max_bitrate),
+            Some(l[2].max_bps)
+        );
     }
 
     #[test]

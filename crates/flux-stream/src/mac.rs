@@ -47,6 +47,10 @@ pub fn screen_capture_allowed() -> bool {
 }
 
 pub fn create_encoder(config: &EncoderConfig, out: EncodedSink) -> Result<Box<dyn Encoder>> {
+    #[cfg(feature = "soft-av1")]
+    if config.codec == Codec::Av1 && crate::soft_av1::enabled() {
+        return Ok(Box::new(crate::soft_av1::SoftAv1Encoder::new(config, out)?));
+    }
     let caps = encoder_caps();
     let Some(cap) = caps.iter().find(|c| c.codec == config.codec) else {
         return Err(StreamError::NoHardwareEncoder(
@@ -78,7 +82,13 @@ pub fn create_encoder(config: &EncoderConfig, out: EncodedSink) -> Result<Box<dy
 /// takes and the frame rate it sustains there (measured once per process, about a second).
 pub fn encoder_caps() -> Vec<EncoderCaps> {
     static CAPS: OnceLock<Vec<EncoderCaps>> = OnceLock::new();
-    CAPS.get_or_init(probe_caps).clone()
+    #[allow(unused_mut)]
+    let mut caps = CAPS.get_or_init(probe_caps).clone();
+    #[cfg(feature = "soft-av1")]
+    if crate::soft_av1::enabled() && !caps.iter().any(|c| c.codec == Codec::Av1) {
+        caps.push(crate::soft_av1::caps());
+    }
+    caps
 }
 
 /// Hardware encoders VideoToolbox lists: (codec, display name).

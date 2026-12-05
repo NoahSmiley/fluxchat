@@ -42,7 +42,7 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_
 
 [features]
 # Measurement switches for the stream harness (examples/stream_e2e.rs): never in the app.
-harness = []
+harness = ["flux-stream/soft-av1"]
 
 [[example]]
 name = "stream_e2e"
