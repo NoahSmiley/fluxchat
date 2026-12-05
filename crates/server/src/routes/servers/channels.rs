@@ -319,11 +319,7 @@ pub async fn delete_channel(
         return Err(AppError::Status(StatusCode::FORBIDDEN));
     }
 
-    sqlx::query("DELETE FROM channels WHERE id = ? AND server_id = ?")
-        .bind(&channel_id)
-        .bind(&server_id)
-        .execute(&state.db)
-        .await?;
+    crate::db::delete_channel(&state.db, &channel.id).await?;
 
     if channel.channel_type == "voice" {
         // Occupied voice channels can be deleted: drop their participants and

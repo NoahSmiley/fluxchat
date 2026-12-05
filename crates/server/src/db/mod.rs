@@ -52,6 +52,17 @@ const UPGRADES: &[&str] = &[
     r#"CREATE INDEX IF NOT EXISTS idx_custom_emojis_server_time ON custom_emojis(server_id, created_at)"#,
 ];
 
+/// One-time repairs of existing data, applied in order after UPGRADES. Unlike those they are not
+/// idempotent by failing, and some are too slow to repeat at every start, so `PRAGMA
+/// user_version` counts the ones a database has had: each runs once (over nothing, in a new
+/// database). Append only.
+const REPAIRS: &[&str] = &[
+    // Deleted channels left their messages in the search index, which no foreign key reaches
+    // (delete_channel now removes them). Search never showed them, but they took space and
+    // time. About a second at 500,000 messages.
+    "DELETE FROM messages_fts WHERE message_id NOT IN (SELECT id FROM messages)",
+];
+
 /// Opens (creating if needed) the database at `path` and brings its schema up to date.
 pub async fn connect(path: &str) -> sqlx::Result<SqlitePool> {
     if let Some(parent) = Path::new(path).parent() {
@@ -89,7 +100,58 @@ pub async fn migrate(pool: &SqlitePool) -> sqlx::Result<()> {
             Ok(_) => {}
         }
     }
+
+    let done: i64 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(pool)
+        .await?;
+    for (number, repair) in REPAIRS
+        .iter()
+        .enumerate()
+        .skip(usize::try_from(done).unwrap_or(0))
+    {
+        // The repair and its count commit together: a failed one runs again at the next start.
+        let mut tx = pool.begin().await?;
+        let fixed = sqlx::query(repair).execute(&mut *tx).await?.rows_affected();
+        sqlx::query(&format!("PRAGMA user_version = {}", number + 1))
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        tracing::info!("Data repair {} ({repair}): {fixed} rows", number + 1);
+    }
     Ok(())
+}
+
+/// Deletes a channel with what it holds: the channels under it (a category's) and the messages
+/// of each go by cascade. Their rows in the search index, which no foreign key reaches, go in the
+/// same transaction. Finding those reads the whole index (half a second at 500,000 messages), so
+/// it is skipped for channels without messages, as rooms almost always are.
+pub async fn delete_channel(pool: &SqlitePool, channel_id: &str) -> sqlx::Result<()> {
+    const DOOMED: &str = "WITH RECURSIVE doomed(id) AS (
+        SELECT ?1 UNION SELECT c.id FROM channels c JOIN doomed ON c.parent_id = doomed.id
+    )";
+    // Immediate: the check and the deletes see the same messages, and a reading transaction
+    // can't fail to start writing.
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let has_messages: bool = sqlx::query_scalar(&format!(
+        "{DOOMED} SELECT EXISTS(SELECT 1 FROM messages WHERE channel_id IN (SELECT id FROM doomed))"
+    ))
+    .bind(channel_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if has_messages {
+        sqlx::query(&format!(
+            "{DOOMED} DELETE FROM messages_fts WHERE message_id IN
+                (SELECT id FROM messages WHERE channel_id IN (SELECT id FROM doomed))"
+        ))
+        .bind(channel_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query("DELETE FROM channels WHERE id = ?")
+        .bind(channel_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await
 }
 
 /// Whether an upgrade failed only because the database already has it: the

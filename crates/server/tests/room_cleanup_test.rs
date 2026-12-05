@@ -102,6 +102,19 @@ async fn cleanup_deletes_room_and_broadcasts() {
     let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
     let room_id = common::create_room(&pool, &server_id, "Doomed Room", &user_id).await;
+    // A message in the room, indexed for search as sent messages are.
+    sqlx::query(
+        "INSERT INTO messages (id, channel_id, sender_id, content, created_at) VALUES ('m1', ?, ?, 'hi', '')",
+    )
+    .bind(&room_id)
+    .bind(&user_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO messages_fts (message_id, plaintext) VALUES ('m1', 'hi')")
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let mut ws = ws_connect(&base, &token).await;
     drain_messages(&mut ws).await;
@@ -129,6 +142,12 @@ async fn cleanup_deletes_room_and_broadcasts() {
         !room_exists(&pool, &room_id).await,
         "Non-persistent empty room should be auto-deleted after cleanup delay"
     );
+    // ...with its messages, out of the search index too.
+    let indexed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages_fts")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(indexed, 0, "the room's messages should leave the search index");
 
     // Check for room_deleted broadcast
     let msgs = drain_messages(&mut ws).await;

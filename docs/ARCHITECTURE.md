@@ -22,10 +22,12 @@ signs the tokens that admit them to a room.
   the gateway, pending Spotify PKCE verifiers and a YouTube stream URL cache.
 - **Storage.** A single SQLite file in WAL mode. `src/db/schema.sql` creates every table and index with
   `IF NOT EXISTS` on each start, and `src/db/mod.rs` follows with the changes made since (`ALTER TABLE`,
-  new indexes, dropped tables), each safe to repeat. Messages are indexed by channel, by sender and by
+  new indexes, dropped tables), each safe to repeat, then with one-time repairs of existing data, which
+  `PRAGMA user_version` counts so each runs once. Messages are indexed by channel, by sender and by
   time, so history pages and server search start at their cursor or at the newest match however long the
-  history, and by FTS5 for text. Uploaded files live on disk under `UPLOAD_DIR`, referenced from the
-  `attachments` table.
+  history, and by FTS5 for text (`messages_fts`, which no foreign key reaches: deleting a message or a
+  channel removes its rows there by hand). Uploaded files live on disk under `UPLOAD_DIR`, referenced from
+  the `attachments` table.
 - **Routes.** `src/routes/` holds one module per area (servers and channels, rooms, messages and search,
   DMs, users, keys, voice, files and link previews, Spotify, YouTube, soundboard, emoji, SSO). Every
   handler that needs a user takes the `AuthUser` extractor (`src/middleware/auth.rs`), which accepts the
