@@ -13,6 +13,7 @@ import type { E2EEClientEvent, E2EEServerEvent } from "@/types/shared.js";
 import { dbg } from "@/lib/debug.js";
 import { CallMember, type E2eeMember, type E2eePurpose } from "./pkg/flux_e2ee.js";
 import { loadE2ee } from "./wasm";
+import { fromBase64, toBase64 } from "./base64.js";
 
 export type FramePurpose = E2eePurpose;
 
@@ -284,19 +285,6 @@ export class CallE2EE {
   private log(msg: string, err?: unknown): void {
     dbg("E2EE", `${this.opts.channelId}: ${msg}`, err instanceof Error ? err.message : err);
   }
-}
-
-function toBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(binary);
-}
-
-function fromBase64(b64: string): Uint8Array {
-  const binary = atob(b64);
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
-  return out;
 }
 
 /** For proposed key packages: anything undecodable becomes empty and is rejected by the core. */

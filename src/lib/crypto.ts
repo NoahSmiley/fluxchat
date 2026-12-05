@@ -2,6 +2,7 @@
 // from the ECDH secret of the two identities via HKDF-SHA256. Messages are AES-256-GCM
 // with the 12-byte IV prepended, base64-encoded. Every parameter here is part of the stored
 // and wire format: changing one makes existing messages unreadable.
+import { settle } from "./e2ee/db.js";
 
 const ECDH = { name: "ECDH", namedCurve: "P-256" };
 const AES_256_GCM = { name: "AES-GCM", length: 256 };
@@ -10,13 +11,6 @@ const IV_BYTES = 12;
 const DB_NAME = "flux-crypto";
 const STORE_NAME = "keys";
 const IDENTITY_KEY = "identity";
-
-function settle<T>(req: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
 
 async function withKeyStore<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const open = indexedDB.open(DB_NAME, 1);

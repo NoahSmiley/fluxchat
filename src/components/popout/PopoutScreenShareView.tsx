@@ -3,7 +3,8 @@ import { Room, RoomEvent, Track, type RemoteTrack, type RemoteTrackPublication }
 import { Maximize, Minimize } from "lucide-react";
 import { onStateUpdate, sendCommand } from "@/lib/broadcast.js";
 import { FluxKeyProvider } from "@/lib/e2ee/livekit-keys.js";
-import { encryptedRoom, fromBase64 } from "@/stores/voice/e2ee.js";
+import { encryptedRoom } from "@/stores/voice/e2ee.js";
+import { fromBase64 } from "@/lib/e2ee/base64.js";
 import { reportDecoders } from "@/stores/voice/decode-caps.js";
 import { playScreenShareAtOnce } from "@/stores/voice/playout.js";
 import * as api from "@/lib/api/index.js";

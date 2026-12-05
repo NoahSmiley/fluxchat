@@ -1,6 +1,6 @@
 import type { WSServerEventOf } from "@/types/shared.js";
 import { useAuthStore } from "@/stores/auth.js";
-import { useChatStore } from "./store.js";
+import { useChatStore, withoutServer } from "./store.js";
 
 export function handlePresence({ userId, status }: WSServerEventOf<"presence">) {
   // The server masks invisible users as "offline" to everyone, including the user
@@ -67,16 +67,7 @@ export function handleServerUpdated({ serverId, name }: WSServerEventOf<"server_
 }
 
 export function handleServerDeleted({ serverId }: WSServerEventOf<"server_deleted">) {
-  useChatStore.setState((s) => ({
-    servers: s.servers.filter((sv) => sv.id !== serverId),
-    ...(s.activeServerId === serverId && {
-      activeServerId: null,
-      activeChannelId: null,
-      channels: [],
-      messages: [],
-      members: [],
-    }),
-  }));
+  useChatStore.setState((s) => withoutServer(s, serverId));
 }
 
 export function handleMemberRoleUpdated({ serverId, userId, role }: WSServerEventOf<"member_role_updated">) {

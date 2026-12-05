@@ -26,6 +26,14 @@ function mergeSearchResults(a: Message[], b: Message[]): Message[] {
   return [...byId.values()].sort((x, y) => y.createdAt.localeCompare(x.createdAt));
 }
 
+/** A server gone from the list (left or deleted), and closed if it was the open one. */
+export function withoutServer(s: ChatState, serverId: string): Partial<ChatState> {
+  return {
+    servers: s.servers.filter((sv) => sv.id !== serverId),
+    ...(s.activeServerId === serverId && { activeServerId: null, activeChannelId: null, channels: [], messages: [], members: [] }),
+  };
+}
+
 export const useChatStore = create<ChatState>((set, get) => ({
   servers: [],
   channels: [],
@@ -225,16 +233,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   leaveServer: async (serverId) => {
     await api.leaveServer(serverId);
-    set((s) => ({
-      servers: s.servers.filter((sv) => sv.id !== serverId),
-      ...(s.activeServerId === serverId && {
-        activeServerId: null,
-        activeChannelId: null,
-        channels: [],
-        messages: [],
-        members: [],
-      }),
-    }));
+    set((s) => withoutServer(s, serverId));
   },
 
   addReaction: (messageId, emoji) => {
