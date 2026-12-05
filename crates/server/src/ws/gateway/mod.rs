@@ -329,13 +329,10 @@ impl GatewayState {
         self.room_passes.write().await.remove(channel_id);
         self.e2ee.channel_cleared(channel_id);
         crate::db::delete_channel(db, channel_id).await?;
-        self.broadcast_all(
-            &ServerEvent::RoomDeleted {
-                channel_id: channel_id.to_string(),
-                server_id,
-            },
-            None,
-        )
+        self.broadcast_all(&ServerEvent::RoomDeleted {
+            channel_id: channel_id.to_string(),
+            server_id,
+        })
         .await;
         Ok(())
     }

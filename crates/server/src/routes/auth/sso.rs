@@ -154,16 +154,13 @@ pub async fn sso_poll(
     if let Some(server) = new_membership {
         state
             .gateway
-            .broadcast_all(
-                &ServerEvent::MemberJoined {
-                    server_id: server.id().to_string(),
-                    user_id: user.id.clone(),
-                    username: user.username.clone(),
-                    image: None,
-                    role: server.role().to_string(),
-                },
-                None,
-            )
+            .broadcast_all(&ServerEvent::MemberJoined {
+                server_id: server.id().to_string(),
+                user_id: user.id.clone(),
+                username: user.username.clone(),
+                image: None,
+                role: server.role().to_string(),
+            })
             .await;
     }
 

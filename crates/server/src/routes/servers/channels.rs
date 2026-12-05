@@ -193,12 +193,9 @@ pub async fn create_channel(
 
     state
         .gateway
-        .broadcast_all(
-            &ServerEvent::RoomCreated {
-                channel: channel.clone(),
-            },
-            None,
-        )
+        .broadcast_all(&ServerEvent::RoomCreated {
+            channel: channel.clone(),
+        })
         .await;
     if body.is_room {
         // Its opener joins right away, which cancels this; a room nobody ever joins closes.
@@ -275,14 +272,11 @@ pub async fn update_channel(
 
     state
         .gateway
-        .broadcast_all(
-            &ServerEvent::ChannelUpdate {
-                channel_id: updated.id.clone(),
-                name: (updated.name != channel.name).then(|| updated.name.clone()),
-                bitrate: updated.bitrate,
-            },
-            None,
-        )
+        .broadcast_all(&ServerEvent::ChannelUpdate {
+            channel_id: updated.id.clone(),
+            name: (updated.name != channel.name).then(|| updated.name.clone()),
+            bitrate: updated.bitrate,
+        })
         .await;
 
     if updated.is_locked != channel.is_locked {
@@ -291,14 +285,11 @@ pub async fn update_channel(
         }
         state
             .gateway
-            .broadcast_all(
-                &ServerEvent::RoomLockToggled {
-                    channel_id: updated.id.clone(),
-                    server_id: updated.server_id.clone(),
-                    is_locked: updated.is_locked == 1,
-                },
-                None,
-            )
+            .broadcast_all(&ServerEvent::RoomLockToggled {
+                channel_id: updated.id.clone(),
+                server_id: updated.server_id.clone(),
+                is_locked: updated.is_locked == 1,
+            })
             .await;
     }
 
@@ -329,13 +320,10 @@ pub async fn delete_channel(
 
     state
         .gateway
-        .broadcast_all(
-            &ServerEvent::RoomDeleted {
-                channel_id,
-                server_id,
-            },
-            None,
-        )
+        .broadcast_all(&ServerEvent::RoomDeleted {
+            channel_id,
+            server_id,
+        })
         .await;
     Ok(StatusCode::NO_CONTENT)
 }

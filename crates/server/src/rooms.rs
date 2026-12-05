@@ -164,15 +164,12 @@ pub async fn hand_over(state: &AppState, channel_id: &str, leaver_id: &str) -> s
         .await?;
     state
         .gateway
-        .broadcast_all(
-            &ServerEvent::RoomCreatorChanged {
-                channel_id: channel_id.to_string(),
-                server_id,
-                creator_id: next.user_id,
-                creator_username: next.username,
-            },
-            None,
-        )
+        .broadcast_all(&ServerEvent::RoomCreatorChanged {
+            channel_id: channel_id.to_string(),
+            server_id,
+            creator_id: next.user_id,
+            creator_username: next.username,
+        })
         .await;
     Ok(())
 }

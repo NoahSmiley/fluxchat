@@ -34,7 +34,7 @@ pub(super) async fn connect(state: &AppState, conn: &Connection, outbox: Outbox)
             user_id: user.id.clone(),
             status: status.clone(),
         };
-        gateway.broadcast_all(&presence, None).await;
+        gateway.broadcast_all(&presence).await;
     }
 
     for (channel_id, participants) in gateway.voice_states().await {
@@ -101,6 +101,6 @@ pub(super) async fn disconnect(state: &AppState, conn: &Connection) {
             user_id: user_id.clone(),
             activity: gateway.activity_of(user_id).await,
         };
-        gateway.broadcast_all(&activity, None).await;
+        gateway.broadcast_all(&activity).await;
     }
 }

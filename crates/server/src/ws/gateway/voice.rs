@@ -131,7 +131,8 @@ impl GatewayState {
         if let Some(left) = &left {
             self.e2ee.voice_left(&left.channel_id, &user_id, client_id);
         }
-        self.e2ee.voice_joined(channel_id, &user_id, client_id, outbox);
+        self.e2ee
+            .voice_joined(channel_id, &user_id, client_id, outbox);
         left
     }
 

@@ -14,7 +14,7 @@ pub(super) async fn update_activity(
         user_id: conn.user.id.clone(),
         activity,
     };
-    state.gateway.broadcast_all(&event, None).await;
+    state.gateway.broadcast_all(&event).await;
 }
 
 /// Changes the user's status, on all of their connections, and remembers it for their next one.
@@ -41,7 +41,7 @@ pub(super) async fn update_status(state: &AppState, conn: &Connection, status: S
         user_id: conn.user.id.clone(),
         status: public_status.to_string(),
     };
-    state.gateway.broadcast_all(&event, None).await;
+    state.gateway.broadcast_all(&event).await;
     // The user's own windows and devices see the real status, invisible included.
     let own = ServerEvent::Presence {
         user_id: conn.user.id.clone(),

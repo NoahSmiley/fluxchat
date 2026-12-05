@@ -252,16 +252,13 @@ pub async fn update_me(
     }
     state
         .gateway
-        .broadcast_all(
-            &ServerEvent::ProfileUpdate {
-                user_id: user.id,
-                username: changes.username.map(str::to_string),
-                image: pictures
-                    .image
-                    .map(|image| profile_images::public(public_url, image)),
-            },
-            None,
-        )
+        .broadcast_all(&ServerEvent::ProfileUpdate {
+            user_id: user.id,
+            username: changes.username.map(str::to_string),
+            image: pictures
+                .image
+                .map(|image| profile_images::public(public_url, image)),
+        })
         .await;
 
     Ok(Json(profile))

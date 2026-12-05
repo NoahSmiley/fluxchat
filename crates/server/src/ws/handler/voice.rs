@@ -99,7 +99,7 @@ async fn join(state: &AppState, conn: &Connection, channel_id: &str) -> sqlx::Re
         channel_id: channel_id.to_string(),
         participants,
     };
-    state.gateway.broadcast_all(&voice_state, None).await;
+    state.gateway.broadcast_all(&voice_state).await;
     let joined = ServerEvent::VoiceJoinLeave {
         channel_id: channel_id.to_string(),
         user_id: conn.user.id.clone(),
@@ -107,7 +107,7 @@ async fn join(state: &AppState, conn: &Connection, channel_id: &str) -> sqlx::Re
         action: "join".to_string(),
         sound_url: intro_sound_url,
     };
-    state.gateway.broadcast_all(&joined, None).await;
+    state.gateway.broadcast_all(&joined).await;
     Ok(())
 }
 
@@ -183,12 +183,12 @@ pub(super) async fn announce_leave(state: &AppState, user: &AuthUser, left: Left
         action: "leave".to_string(),
         sound_url: left.exit_sound_url,
     };
-    state.gateway.broadcast_all(&event, None).await;
+    state.gateway.broadcast_all(&event).await;
     let voice_state = ServerEvent::VoiceState {
         channel_id: left.channel_id,
         participants,
     };
-    state.gateway.broadcast_all(&voice_state, None).await;
+    state.gateway.broadcast_all(&voice_state).await;
 }
 
 /// Plays a soundboard sound for everyone. The sender must be in that voice channel.
@@ -222,7 +222,7 @@ pub(super) async fn play_sound(
         volume,
         username: conn.user.username.clone(),
     };
-    state.gateway.broadcast_all(&event, None).await;
+    state.gateway.broadcast_all(&event).await;
     Ok(())
 }
 

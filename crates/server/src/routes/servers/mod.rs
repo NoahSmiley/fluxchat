@@ -72,13 +72,10 @@ pub async fn update_server(
 
     state
         .gateway
-        .broadcast_all(
-            &ServerEvent::ServerUpdated {
-                server_id,
-                name: server.name.clone(),
-            },
-            None,
-        )
+        .broadcast_all(&ServerEvent::ServerUpdated {
+            server_id,
+            name: server.name.clone(),
+        })
         .await;
     Ok(Json(server))
 }
@@ -104,13 +101,10 @@ pub async fn leave_server(
 
     state
         .gateway
-        .broadcast_all(
-            &ServerEvent::MemberLeft {
-                server_id,
-                user_id: user.id,
-            },
-            None,
-        )
+        .broadcast_all(&ServerEvent::MemberLeft {
+            server_id,
+            user_id: user.id,
+        })
         .await;
     Ok(StatusCode::NO_CONTENT)
 }

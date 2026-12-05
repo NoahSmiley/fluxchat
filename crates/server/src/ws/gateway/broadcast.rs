@@ -63,12 +63,10 @@ impl GatewayState {
         true
     }
 
-    pub async fn broadcast_all(&self, event: &ServerEvent, exclude: Option<ClientId>) {
+    pub async fn broadcast_all(&self, event: &ServerEvent) {
         let Some(text) = encode(event) else { return };
-        for (id, client) in self.clients.read().await.iter() {
-            if Some(*id) != exclude {
-                client.outbox.send(text.clone());
-            }
+        for client in self.clients.read().await.values() {
+            client.outbox.send(text.clone());
         }
     }
 
