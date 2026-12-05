@@ -125,25 +125,38 @@ pub struct AudioRuntime {
     pulls_remote: bool,
 }
 
+/// The engine a runtime with `config` runs.
+fn engine_config(config: &AudioConfig) -> EngineConfig {
+    EngineConfig {
+        echo_cancellation: config.echo_cancellation,
+        auto_gain: config.auto_gain,
+        noise_model: config.noise_model,
+        ns_options: config.ns_options.clone(),
+        vad: config.vad,
+        ..Default::default()
+    }
+}
+
+/// Builds the noise model a runtime started with `config` would build (the
+/// light model when the chosen one's weights are missing), to hand to
+/// [`AudioRuntime::start`] as `kept`. Blocking: up to a few hundred ms.
+pub fn build_noise_model(config: &AudioConfig) -> Result<Box<dyn NoiseSuppressor>, VoiceError> {
+    Ok(VoiceEngine::build_model(&engine_config(config))?)
+}
+
 impl AudioRuntime {
     /// Builds the engine, then starts the threads and opens the devices.
     /// Building the noise model can take a few hundred ms; `kept`, a model
-    /// a previous runtime handed back from [`AudioRuntime::shutdown`], is
-    /// used instead when given. Call off the UI thread.
+    /// built ahead ([`build_noise_model`]) or one a previous runtime handed
+    /// back from [`AudioRuntime::shutdown`], is used instead when given. Call
+    /// off the UI thread.
     pub fn start(
         backend: Arc<dyn AudioBackend>,
         config: &AudioConfig,
         notify: DeviceNotify,
         kept: Option<Box<dyn NoiseSuppressor>>,
     ) -> Result<Arc<Self>, VoiceError> {
-        let engine_config = EngineConfig {
-            echo_cancellation: config.echo_cancellation,
-            auto_gain: config.auto_gain,
-            noise_model: config.noise_model,
-            ns_options: config.ns_options.clone(),
-            vad: config.vad,
-            ..Default::default()
-        };
+        let engine_config = engine_config(config);
         let mut engine = match kept {
             Some(ns) => VoiceEngine::with_suppressor(engine_config, ns),
             None => VoiceEngine::new(engine_config)?,
@@ -273,7 +286,8 @@ impl AudioRuntime {
     }
 
     /// As [`Self::set_noise_model`], when the current model cannot keep up:
-    /// it stops at once and a light stand-in plays while `model` warms up.
+    /// `model` is heard after the shortest warm-up (200 ms) instead of once
+    /// it has settled, so the two do not run side by side for seconds.
     pub fn replace_noise_model(&self, model: NsModel) -> Result<(), VoiceError> {
         let opts = self.ns_options.lock().clone();
         let ns = model.build(&opts).map_err(flux_audio::EngineError::from)?;

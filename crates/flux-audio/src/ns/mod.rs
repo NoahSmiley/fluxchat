@@ -16,11 +16,9 @@ use crate::frame::Frame;
 mod deepfilter;
 mod dpdfnet;
 mod rnnoise;
-mod standin;
 mod switcher;
 mod webrtc;
 
-pub use standin::StandIn;
 pub use switcher::{CrossfadeConfig, SuppressorSlot};
 
 /// A streaming noise suppressor on 48 kHz mono 10 ms frames.
@@ -36,9 +34,12 @@ pub trait NoiseSuppressor: Send {
     fn process_frame(&mut self, frame: &mut Frame);
 
     /// Frames a freshly built instance needs to run on a stream before its
-    /// output reaches its steady level; 0 when it starts there. Until then
-    /// the engine plays something else: the model it replaces, or a
-    /// [`StandIn`] when the stream starts with it ([`SuppressorSlot`]).
+    /// output reaches its steady level; 0 when it starts there. A switch to
+    /// it keeps the model it replaces heard until then
+    /// ([`SuppressorSlot::install`]). A model the stream starts with (a
+    /// call, the mic test) is heard from its first frame: it removes noise
+    /// from the start, and its speech is quieter than its steady level at
+    /// first.
     fn settle_frames(&self) -> usize {
         0
     }

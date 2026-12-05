@@ -20,13 +20,13 @@ use livekit::prelude::*;
 use livekit::webrtc::audio_source::native::NativeAudioSource;
 use livekit::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
 use livekit::webrtc::audio_stream::native::NativeAudioStream;
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use rtrb::Producer;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::JoinHandle;
 
-use crate::audio::{AudioRuntime, DeviceNotice, DeviceNotify};
+use crate::audio::{AudioConfig, AudioRuntime, DeviceNotice, DeviceNotify};
 use crate::backend::{AudioBackend, DeviceList};
 use crate::e2ee::{self, EncryptionState, FrameKeys};
 use crate::events::{ConnectionState, EchoStats, EventSink, Participant, VoiceEvent, VoiceStats};
@@ -221,11 +221,17 @@ struct Inner {
     settings: Mutex<VoiceSettings>,
     ns_options: Mutex<NsOptions>,
     audio: Mutex<Option<Arc<AudioRuntime>>>,
-    /// The noise model the last audio runtime ran, back in its built state:
-    /// kept for the rest of the session so the next call or mic test starts
-    /// without building it again (DPDFNet-2: about 0.5 s). Dropped when the
-    /// model setting or the models directory changes.
+    /// The noise model the next audio runtime starts with, in its built
+    /// state: built ahead ([`VoiceClient::prepare_noise_model`]) or the one
+    /// the last runtime ran, kept for the rest of the session so a call or
+    /// the mic test starts without building it (DPDFNet-2: about 0.5 s).
+    /// Dropped when the model setting or the models directory changes.
     kept_model: Mutex<Option<Box<dyn NoiseSuppressor>>>,
+    /// Building the noise model ahead of the next runtime; `prepared` wakes
+    /// a runtime start waiting for that build. Taken before `kept_model` and
+    /// the settings when held with them.
+    prepare: Mutex<Prepare>,
+    prepared: Condvar,
     /// Held while the audio runtime starts or stops (slow, blocking).
     audio_lifecycle: Mutex<()>,
     call: Mutex<Option<Arc<Call>>>,
@@ -244,6 +250,27 @@ struct Inner {
     /// it sleeps instead of waking 20 times a second.
     ticker_wake: Arc<tokio::sync::Notify>,
     rt: tokio::runtime::Handle,
+}
+
+/// The noise model built ahead of the next audio runtime.
+#[derive(Default)]
+struct Prepare {
+    /// Keep the model the settings call for built while no runtime runs.
+    on: bool,
+    /// The model being built in the background, and the generation it was
+    /// asked for in.
+    building: Option<(NsModel, u64)>,
+    /// Counts changes of the model setting and of the models directory: a
+    /// build asked for before the latest is not kept.
+    generation: u64,
+}
+
+/// Whether a built `model` is what a runtime that wants `wanted` builds:
+/// that model, or the light one when `wanted`'s weights are missing (the
+/// engine falls back to it).
+fn fits(model: NsModel, wanted: NsModel, opts: &NsOptions) -> bool {
+    model == wanted
+        || (model == flux_audio::engine::fallback_model() && !wanted.is_available(opts))
 }
 
 pub struct VoiceClient {
@@ -267,6 +294,8 @@ impl VoiceClient {
             ns_options: Mutex::new(config.ns_options),
             audio: Mutex::new(None),
             kept_model: Mutex::new(None),
+            prepare: Mutex::new(Prepare::default()),
+            prepared: Condvar::new(),
             audio_lifecycle: Mutex::new(()),
             call: Mutex::new(None),
             op: tokio::sync::Mutex::new(()),
@@ -317,14 +346,31 @@ impl VoiceClient {
         if let Some(a) = self.inner.audio() {
             a.set_ns_options(opts.clone());
         }
-        // A kept model may have been loaded from the old directory.
-        self.inner.kept_model.lock().take();
         *self.inner.ns_options.lock() = opts;
+        // A kept model may have been loaded from the old directory.
+        self.inner.forget_model();
+    }
+
+    /// Builds the noise model the settings call for in the background, off
+    /// the calling, UI and audio threads, and keeps it, so the next call or
+    /// mic test starts without building it (DPDFNet-2: about 0.5 s); from
+    /// then on a change of model or models directory builds the new one the
+    /// same way. Returns at once. Nothing is built while a call or the mic
+    /// test runs (the engine has its model and hands it back after) or when
+    /// the model is built or being built already.
+    ///
+    /// The desktop app calls it once the web client has sent the user's
+    /// settings, as it starts.
+    pub fn prepare_noise_model(&self) {
+        self.inner.prepare.lock().on = true;
+        self.inner.prepare_model();
     }
 
     /// Applies a settings change, live if audio is running. Switching the
     /// noise model builds it first (up to a few hundred ms) and resolves
-    /// once the engine has it; the crossfade follows.
+    /// once the engine has it; the crossfade follows. With no call or mic
+    /// test running, a new model is built in the background instead when
+    /// [`Self::prepare_noise_model`] asked for that.
     pub async fn configure(&self, patch: SettingsPatch) -> Result<VoiceSettings, VoiceError> {
         let inner = self.inner.clone();
         self.blocking(move || inner.configure(patch)).await
@@ -715,24 +761,38 @@ impl Inner {
         }
     }
 
+    /// What an audio runtime started now runs with.
+    fn audio_config(&self) -> AudioConfig {
+        let settings = self.settings.lock().clone();
+        let mut config = settings.audio_config(self.playout);
+        config.noise_model = self.effective_model(&settings);
+        config.ns_options = self.ns_options.lock().clone();
+        config
+    }
+
     /// Starts the audio runtime if it is not running. Blocking.
     fn ensure_audio(self: &Arc<Self>) -> Result<Arc<AudioRuntime>, VoiceError> {
         let _guard = self.audio_lifecycle.lock();
         if let Some(a) = self.audio() {
             return Ok(a);
         }
-        let settings = self.settings.lock().clone();
-        let mut config = settings.audio_config(self.playout);
-        config.noise_model = self.effective_model(&settings);
-        config.ns_options = self.ns_options.lock().clone();
-        // The model the last runtime ran, if it is the one this one needs:
-        // the model setting's, or the light model when the setting's weights
-        // are missing (what the engine would build).
-        let kept = self.kept_model.lock().take().filter(|m| {
-            m.model() == config.noise_model
-                || (m.model() == flux_audio::engine::fallback_model()
-                    && !config.noise_model.is_available(&config.ns_options))
-        });
+        // A model being built ahead for these settings is waited for: the
+        // rest of its build, rather than a second one.
+        {
+            let mut p = self.prepare.lock();
+            while p.building.is_some_and(|(_, generation)| generation == p.generation) {
+                self.prepared.wait(&mut p);
+            }
+        }
+        let config = self.audio_config();
+        // The model built ahead or kept from the last runtime, if it is the
+        // one this runtime needs: the model setting's, or the light model
+        // when the setting's weights are missing (what the engine builds).
+        let kept = self
+            .kept_model
+            .lock()
+            .take()
+            .filter(|m| fits(m.model(), config.noise_model, &config.ns_options));
         let weak = Arc::downgrade(self);
         let notify: DeviceNotify = Arc::new(move |notice| {
             if let Some(me) = weak.upgrade() {
@@ -814,17 +874,140 @@ impl Inner {
 
     /// Stops the audio runtime when neither a call nor the mic test needs
     /// it. Blocking.
-    fn release_audio(&self) {
-        let _guard = self.audio_lifecycle.lock();
-        if self.call.lock().is_some() || self.mic_test.load(Ordering::Relaxed) {
+    fn release_audio(self: &Arc<Self>) {
+        {
+            let _guard = self.audio_lifecycle.lock();
+            if self.call.lock().is_some() || self.mic_test.load(Ordering::Relaxed) {
+                return;
+            }
+            let rt = self.audio.lock().take();
+            if let Some(rt) = rt {
+                let model = rt.shutdown();
+                let replaced = std::mem::replace(&mut *self.kept_model.lock(), model);
+                drop(replaced);
+                self.emit(VoiceEvent::Stats {
+                    stats: Box::new(self.stats()),
+                });
+            }
+        }
+        // No model came back (no runtime, or one that failed), or one the
+        // settings no longer call for: build the one they do.
+        self.prepare_model();
+    }
+
+    /// Drops the kept model (the next runtime runs another one, or loads it
+    /// from another directory), and a build of it under way is not kept
+    /// either; with [`VoiceClient::prepare_noise_model`] on, builds the one
+    /// the settings call for now.
+    fn forget_model(self: &Arc<Self>) {
+        {
+            let mut p = self.prepare.lock();
+            p.generation += 1;
+            // A runtime start waiting for that build goes on without it.
+            self.prepared.notify_all();
+        }
+        let old = self.kept_model.lock().take();
+        drop(old);
+        self.prepare_model();
+    }
+
+    /// With [`VoiceClient::prepare_noise_model`] on, builds the model the
+    /// settings call for on a thread of its own and keeps it for the next
+    /// runtime, unless a runtime is running, starting or stopping (it has the
+    /// model, and hands it back when it stops) or the model is kept or being
+    /// built already.
+    fn prepare_model(self: &Arc<Self>) {
+        if !self.prepare.lock().on {
             return;
         }
-        let rt = self.audio.lock().take();
-        if let Some(rt) = rt {
-            *self.kept_model.lock() = rt.shutdown();
-            self.emit(VoiceEvent::Stats {
-                stats: Box::new(self.stats()),
+        let Some(_lifecycle) = self.audio_lifecycle.try_lock() else {
+            return;
+        };
+        if self.audio().is_some() {
+            return;
+        }
+        let (config, generation, unfit) = {
+            let mut p = self.prepare.lock();
+            // A build under way checks again when it ends.
+            if p.building.is_some() {
+                return;
+            }
+            // Read under the lock: a change of model after it bumps the
+            // generation, and this build is not kept.
+            let config = self.audio_config();
+            let mut kept = self.kept_model.lock();
+            if kept
+                .as_ref()
+                .is_some_and(|m| fits(m.model(), config.noise_model, &config.ns_options))
+            {
+                return;
+            }
+            p.building = Some((config.noise_model, p.generation));
+            (config, p.generation, kept.take())
+        };
+        drop(unfit);
+        let model = config.noise_model;
+        let me = Arc::downgrade(self);
+        let spawned = std::thread::Builder::new()
+            .name("flux-voice-model".into())
+            .spawn(move || {
+                let t = Instant::now();
+                let built = std::panic::catch_unwind(|| crate::audio::build_noise_model(&config));
+                let built = match built {
+                    Ok(Ok(ns)) => {
+                        log::info!(
+                            "voice engine: {} built ahead in {} ms",
+                            ns.model(),
+                            t.elapsed().as_millis()
+                        );
+                        Some(ns)
+                    }
+                    Ok(Err(e)) => {
+                        log::warn!("building {model} ahead failed: {e}");
+                        None
+                    }
+                    Err(_) => {
+                        log::warn!("building {model} ahead panicked");
+                        None
+                    }
+                };
+                match me.upgrade() {
+                    Some(me) => me.prepared_model(generation, built),
+                    None => drop(built),
+                }
             });
+        if let Err(e) = spawned {
+            log::warn!("cannot start building {model} ahead: {e}");
+            self.prepared_model(generation, None);
+        }
+    }
+
+    /// A build ahead ended: keeps its model if the settings still call for
+    /// it, wakes a runtime start waiting for it, and builds again when they
+    /// changed meanwhile.
+    fn prepared_model(self: &Arc<Self>, generation: u64, built: Option<Box<dyn NoiseSuppressor>>) {
+        let (stale, unused) = {
+            let mut p = self.prepare.lock();
+            p.building = None;
+            let stale = p.generation != generation;
+            let unused = if stale {
+                built
+            } else {
+                let mut kept = self.kept_model.lock();
+                // A runtime that ran meanwhile may have handed one back.
+                if kept.is_none() {
+                    *kept = built;
+                    None
+                } else {
+                    built
+                }
+            };
+            self.prepared.notify_all();
+            (stale, unused)
+        };
+        drop(unused);
+        if stale {
+            self.prepare_model();
         }
     }
 
@@ -843,8 +1026,9 @@ impl Inner {
         }
         let model_after = self.effective_model(&after);
         if model_after != model_before {
-            // The next runtime runs another model.
-            self.kept_model.lock().take();
+            // The next runtime runs another model (built now, ahead of it,
+            // when no runtime runs and that was asked for).
+            self.forget_model();
         }
         let Some(audio) = self.audio() else {
             return Ok(after);
@@ -1773,6 +1957,101 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(kept(&client), None);
+    }
+
+    /// Waits until no model is being built ahead.
+    fn wait_for_prepare(c: &VoiceClient) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while c.inner.prepare.lock().building.is_some() {
+            assert!(Instant::now() < deadline, "the build ahead never ended");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Once asked (at launch), the client builds the settings' model before
+    /// any run needs it, the first run takes it, and a change of model
+    /// before the next run builds the new one.
+    #[test]
+    fn the_noise_model_is_built_ahead_once_asked() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let kept = |c: &VoiceClient| c.inner.kept_model.lock().as_ref().map(|m| m.model());
+        let client = client_with("deepfilternet3");
+        rt.block_on(client.configure(SettingsPatch {
+            mic_volume: Some(0.9),
+            ..Default::default()
+        }))
+        .unwrap();
+        // Nothing is built until asked.
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(kept(&client), None);
+
+        client.prepare_noise_model();
+        wait_for_prepare(&client);
+        assert_eq!(kept(&client), Some(NsModel::DeepFilterNet3));
+        // Asking again builds nothing more.
+        client.prepare_noise_model();
+        assert!(client.inner.prepare.lock().building.is_none());
+
+        rt.block_on(client.set_mic_test(true)).unwrap();
+        assert_eq!(kept(&client), None, "in use");
+        assert_eq!(
+            client.stats().model,
+            NsModel::DeepFilterNet3.id(),
+            "the run's model"
+        );
+        rt.block_on(client.set_mic_test(false)).unwrap();
+        assert_eq!(kept(&client), Some(NsModel::DeepFilterNet3));
+
+        rt.block_on(client.configure(SettingsPatch {
+            noise_model: Some("rnnoise".into()),
+            noise_model_manual: Some(true),
+            ..Default::default()
+        }))
+        .unwrap();
+        wait_for_prepare(&client);
+        assert_eq!(kept(&client), Some(NsModel::RnNoise));
+    }
+
+    /// A run that starts while its model is being built ahead waits for
+    /// that build and runs its model rather than building another; a build
+    /// the settings moved away from meanwhile is not kept.
+    #[test]
+    fn a_run_waits_for_the_model_being_built_ahead() {
+        let client = client_with("deepfilternet3");
+        let inner = client.inner.clone();
+        // A build ahead under way, as `prepare_model` marks one.
+        let mark = |inner: &Inner| {
+            let mut p = inner.prepare.lock();
+            p.building = Some((NsModel::DeepFilterNet3, p.generation));
+            p.generation
+        };
+
+        let generation = mark(&inner);
+        let frames = Arc::new(AtomicU64::new(0));
+        std::thread::scope(|s| {
+            let start = s.spawn(|| inner.set_mic_test(true));
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!start.is_finished(), "the run waits for the build");
+            assert!(inner.audio().is_none());
+            inner.prepared_model(generation, Some(Box::new(Counting(frames.clone()))));
+            start.join().unwrap().unwrap();
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            frames.load(Ordering::Relaxed) >= 10,
+            "the run processes with the model built ahead"
+        );
+        inner.set_mic_test(false).unwrap();
+
+        // The settings change while a build is under way: its model goes.
+        inner.kept_model.lock().take();
+        let generation = mark(&inner);
+        inner.forget_model();
+        inner.prepared_model(generation, Some(Box::new(Counting(frames.clone()))));
+        assert!(inner.kept_model.lock().is_none());
     }
 
     /// The ticker sleeps while nothing runs, wakes when the audio runtime
