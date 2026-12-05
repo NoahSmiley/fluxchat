@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from "react";
+import { useEffect } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { useAuthStore } from "./stores/auth.js";
 import { prefetchEmojiFavorites } from "./lib/emojiCache.js";
@@ -7,13 +7,6 @@ import { MainLayout } from "./layouts/MainLayout.js";
 import { Titlebar } from "./components/Titlebar.js";
 import { UpdateToast } from "./components/UpdateToast.js";
 import { Spinner } from "./components/ui/index.js";
-
-/** Every UI primitive in every state, for checking visuals. Dev builds only; tree-shaken from production. */
-const UIShowcase = import.meta.env.DEV ? lazy(() => import("./dev/UIShowcase.js")) : null;
-/** The shell (rail, sidebar, rooms, voice panel, toasts) from fixture data. Dev builds only. */
-const ShellFixture = import.meta.env.DEV ? lazy(() => import("./layouts/ShellFixture.js")) : null;
-/** The real chat components on local fixture data, every chat state. Dev builds only. */
-const ChatFixture = import.meta.env.DEV ? lazy(() => import("./dev/ChatFixture.js")) : null;
 
 export function App() {
   const signedIn = useAuthStore((s) => !!s.user);
@@ -45,9 +38,6 @@ export function App() {
       <div className="app-body">
         <Routes>
           <Route path="/login" element={signedIn ? <Navigate to="/" /> : <LoginPage />} />
-          {UIShowcase && <Route path="/__ui" element={<Suspense><UIShowcase /></Suspense>} />}
-          {ShellFixture && <Route path="/__shell" element={<Suspense><ShellFixture /></Suspense>} />}
-          {ChatFixture && <Route path="/__chat" element={<Suspense><ChatFixture /></Suspense>} />}
           <Route path="/*" element={signedIn ? <MainLayout /> : <Navigate to="/login" />} />
         </Routes>
         <UpdateToast />
