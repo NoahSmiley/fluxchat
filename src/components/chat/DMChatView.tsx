@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { Lock, Search, TriangleAlert, X } from "lucide-react";
 import type { DMMessage } from "@/types/shared.js";
@@ -11,14 +11,13 @@ import { Avatar, Button, ContextMenu, IconButton, Spinner, type AvatarStatus } f
 import { ConversationHeader, SearchResultsBar } from "./ChatHeader.js";
 import { Composer } from "./Composer.js";
 import { ReplyBar } from "./ComposerParts.js";
-import { MessageRow } from "./MessageRow.js";
+import { DirectMessage } from "./DirectMessage.js";
 import { MessageToolbar } from "./MessageToolbar.js";
-import { MessageEmbeds } from "./embeds/MessageEmbeds.js";
 import { ImageViewer } from "./ImageViewer.js";
 import { ChannelStart, DayDivider } from "./ListMarkers.js";
 import { messageMenuEntries, type MessageCapabilities } from "./messageActions.js";
 import { buildListItems } from "./messageGroups.js";
-import { composeReply, renderMessage } from "./renderMessage.js";
+import { composeReply, renderMessageCached } from "./renderMessage.js";
 import { useScrollAnchor } from "./useScrollAnchor.js";
 import { useChatUi } from "./chatUiStore.js";
 
@@ -120,10 +119,13 @@ export function DMChatView() {
   const imageOf = (senderId: string) => (senderId === self?.id ? self?.image : other?.image);
   const memberNames = useMemo(() => new Set([self?.username, other?.username].filter((n): n is string => !!n)), [self?.username, other?.username]);
 
-  const rendered = useMemo(() => {
-    const ctx = { customEmojis, apiBase: API_BASE, memberNames, selfUsername: self?.username };
-    return new Map(list.map((msg) => [msg.id, renderMessage(textOf(msg), ctx)]));
-  }, [list, customEmojis, memberNames, self?.username, textOf]);
+  // Each message is rendered once (renderMessageCached): a new message, a page of older ones or a
+  // late decryption renders only those.
+  const renderCtx = useMemo(() => ({ customEmojis, apiBase: API_BASE, memberNames, selfUsername: self?.username }), [customEmojis, memberNames, self?.username]);
+  const rendered = useMemo(
+    () => new Map(list.map((msg) => [msg.id, renderMessageCached(msg, textOf(msg), renderCtx)])),
+    [list, textOf, renderCtx],
+  );
 
   const items = useMemo(() => buildListItems(list, {
     grouped: !searching,
@@ -153,6 +155,24 @@ export function DMChatView() {
 
   const byId = useMemo(() => new Map(list.map((m) => [m.id, m])), [list]);
   const menuMsg = menu ? byId.get(menu.id) : undefined;
+
+  // Rows are memoized (DirectMessage): their callbacks never change and reach the latest state here.
+  const latest = useRef({ byId, reply_ });
+  useLayoutEffect(() => {
+    latest.current = { byId, reply_ };
+  });
+  const onRowContextMenu = useCallback((e: MouseEvent<HTMLDivElement>, id: string) => {
+    e.preventDefault();
+    setMenu({ id, x: e.clientX, y: e.clientY, link: (e.target as HTMLElement).closest("a")?.href ?? null });
+  }, []);
+  const onRowKeyDown = useCallback((e: KeyboardEvent<HTMLDivElement>, id: string) => {
+    if (e.key === "Escape") focusComposer();
+    else if (e.key.toLowerCase() === "r" && e.currentTarget.matches(":focus-visible")) {
+      e.preventDefault();
+      const msg = latest.current.byId.get(id);
+      if (msg) latest.current.reply_(msg);
+    }
+  }, [focusComposer]);
 
   return (
     <div className="chat-view">
@@ -200,24 +220,17 @@ export function DMChatView() {
               const body = rendered.get(msg.id)!;
               const own = msg.senderId === self?.id;
               return (
-                <MessageRow
+                <DirectMessage
                   key={item.key}
-                  id={msg.id}
+                  message={msg}
+                  body={body}
                   head={item.head}
                   authorName={nameOf(msg.senderId)}
                   authorImage={imageOf(msg.senderId)}
-                  createdAt={msg.createdAt}
-                  html={body.html}
-                  emojiOnly={body.emojiOnly}
-                  linkOnly={body.linkOnly}
-                  reply={body.reply}
                   replyAuthorImage={body.reply ? imageOf(body.reply.author === self?.username ? self.id : other?.id ?? "") : null}
-                  mentionsMe={body.mentionsMe && !own}
                   own={own}
                   active={menu?.id === msg.id}
                   focusTarget={msg.id === list[list.length - 1]?.id}
-                  // DMs are end-to-end encrypted, so the server can't unfurl them: each link is asked for.
-                  extras={body.urls.length > 0 && <MessageEmbeds links={body.urls} />}
                   toolbar={(menu?.id ?? hoverId) === msg.id ? (
                     <MessageToolbar
                       caps={caps(msg)}
@@ -232,17 +245,8 @@ export function DMChatView() {
                     />
                   ) : undefined}
                   onHover={setHoverId}
-                  onContextMenu={(e: MouseEvent<HTMLDivElement>, id) => {
-                    e.preventDefault();
-                    setMenu({ id, x: e.clientX, y: e.clientY, link: (e.target as HTMLElement).closest("a")?.href ?? null });
-                  }}
-                  onKeyDown={(e: KeyboardEvent<HTMLDivElement>) => {
-                    if (e.key === "Escape") focusComposer();
-                    else if (e.key.toLowerCase() === "r" && e.currentTarget.matches(":focus-visible")) {
-                      e.preventDefault();
-                      reply_(msg);
-                    }
-                  }}
+                  onContextMenu={onRowContextMenu}
+                  onKeyDown={onRowKeyDown}
                 />
               );
             })}

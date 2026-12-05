@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 
 /** The meters' range: -60 dBFS (silence, for a microphone) to 0 dBFS (full scale). */
 const FLOOR_DB = -60;
@@ -61,8 +61,8 @@ export function LevelMeter({ label, dbfs }: { label: string; dbfs: number | unde
   );
 }
 
-/** The dBFS scale under a stack of LevelMeters, on the same columns. */
-export function MeterScale() {
+/** The dBFS scale under a stack of LevelMeters, on the same columns. Static: the meters' updates skip it. */
+export const MeterScale = memo(function MeterScale() {
   return (
     <div className="level-meter level-meter-scale" aria-hidden="true">
       <span />
@@ -76,4 +76,4 @@ export function MeterScale() {
       <span />
     </div>
   );
-}
+});

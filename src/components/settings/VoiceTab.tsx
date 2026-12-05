@@ -121,15 +121,22 @@ function GateMeter({ probability, open }: { probability: number; open: boolean }
   );
 }
 
+/** The gate meter on the engine's stats (2 Hz in a call, 10 Hz in the mic test); the row around it doesn't follow them. */
+function LiveGateMeter() {
+  const { probability, open } = useNativeVoiceStore(useShallow((s) => ({
+    probability: s.stats?.speechProbability ?? 0, open: !!s.stats?.gateOpen,
+  })));
+  return <GateMeter probability={probability} open={open} />;
+}
+
 function SensitivityRow() {
   const { native } = useVoiceSettingsEnv();
   const { sensitivity, updateAudioSetting, inCall } = useVoiceStore(useShallow((s) => ({
     sensitivity: s.audioSettings.sensitivity, updateAudioSetting: s.updateAudioSetting, inCall: !!s.connectedChannelId,
   })));
-  const { stats, micTest } = useNativeVoiceStore(useShallow((s) => ({ stats: s.stats, micTest: s.micTest })));
-  const id = useId();
   // Live only while the engine runs: in a call or during the mic test.
-  const live = native && stats?.running && (inCall || (micTest && stats.micTest)) ? stats : null;
+  const live = useNativeVoiceStore((s) => !!(native && s.stats?.running && (inCall || (s.micTest && s.stats.micTest))));
+  const id = useId();
 
   return (
     <SettingsRow
@@ -154,7 +161,7 @@ function SensitivityRow() {
           showValue
           formatValue={(v) => `${Math.round(v * 100)}%`}
         />
-        {live && <GateMeter probability={live.speechProbability} open={live.gateOpen} />}
+        {live && <LiveGateMeter />}
       </div>
     </SettingsRow>
   );

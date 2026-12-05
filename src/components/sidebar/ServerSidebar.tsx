@@ -1,4 +1,4 @@
-import { useMemo, useState, type DragEvent, type MouseEvent, type ReactNode, type WheelEvent } from "react";
+import { memo, useCallback, useMemo, useState, type DragEvent, type ReactNode, type WheelEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { MessagesSquare, Settings } from "lucide-react";
 import type { MemberWithUser, PresenceStatus } from "@/types/shared.js";
@@ -50,7 +50,8 @@ function RailItem({ label, active, side, onClick, children }: {
   );
 }
 
-function RailMember({ member, status, isSelf, isOnline, room, speaking, selected, side, onOpen, onCard }: {
+/** Memoized, with callbacks that take the member's id: a presence change re-renders that member alone. */
+const RailMember = memo(function RailMember({ member, status, isSelf, isOnline, room, speaking, selected, side, onOpen, onCard }: {
   member: MemberWithUser;
   status: PresenceStatus;
   isSelf: boolean;
@@ -61,8 +62,8 @@ function RailMember({ member, status, isSelf, isOnline, room, speaking, selected
   speaking: boolean;
   selected: boolean;
   side: Side;
-  onOpen: (e: MouseEvent<HTMLButtonElement>) => void;
-  onCard: (e: MouseEvent<HTMLButtonElement>) => void;
+  onOpen: (userId: string, anchor: HTMLElement) => void;
+  onCard: (userId: string, anchor: HTMLElement) => void;
 }) {
   // Offline members are dimmed instead of dotted; only you see that you're invisible.
   const shown: PresenceStatus = status === "invisible" && !isSelf ? "offline" : status;
@@ -89,8 +90,11 @@ function RailMember({ member, status, isSelf, isOnline, room, speaking, selected
           data-selected={selected || undefined}
           draggable={!isSelf}
           onDragStart={isSelf ? undefined : startDrag}
-          onClick={onOpen}
-          onContextMenu={onCard}
+          onClick={(e) => onOpen(member.userId, e.currentTarget)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            onCard(member.userId, e.currentTarget);
+          }}
         >
           <Avatar
             name={member.username}
@@ -104,7 +108,7 @@ function RailMember({ member, status, isSelf, isOnline, room, speaking, selected
       </Tooltip>
     </div>
   );
-}
+});
 
 /**
  * The rail: the Flux mark (home), direct messages, everyone on the server with their presence (and
@@ -137,17 +141,21 @@ export function ServerSidebar() {
   const cardMember = card && members.find((m) => m.userId === card.userId);
   const homeServer = servers[0];
 
-  const openCard = (userId: string, anchor: HTMLElement) => {
+  const openCard = useCallback((userId: string, anchor: HTMLElement) => {
     setCard({ userId, anchor });
     setCardOpen(true);
-  };
+  }, []);
 
-  const openDM = (userId: string) => {
+  const openDM = useCallback((userId: string) => {
     setCardOpen(false);
     const dms = useDMStore.getState();
     dms.showDMs();
     dms.openDM(userId);
-  };
+  }, []);
+  // Clicking yourself opens your card; anyone else, a conversation with them.
+  const openMember = useCallback((userId: string, anchor: HTMLElement) => (
+    userId === selfId ? openCard(userId, anchor) : openDM(userId)
+  ), [selfId, openCard, openDM]);
 
   // A vertical wheel scrolls the bar sideways when the rail runs along the top or bottom.
   const scrollSideways = (e: WheelEvent<HTMLDivElement>) => {
@@ -188,11 +196,8 @@ export function ServerSidebar() {
               speaking={inYourRoom.has(m.userId)}
               selected={cardOpen && card?.userId === m.userId}
               side={side}
-              onOpen={(e) => (isSelf ? openCard(m.userId, e.currentTarget) : openDM(m.userId))}
-              onCard={(e) => {
-                e.preventDefault();
-                openCard(m.userId, e.currentTarget);
-              }}
+              onOpen={openMember}
+              onCard={openCard}
             />
           );
         })}

@@ -1,24 +1,24 @@
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { ArrowDown, MessageSquareText } from "lucide-react";
 import { Button } from "@/components/ui/index.js";
 
 /** A hairline across the list with the day: "Today", "Yesterday", "Monday, November 30". */
-export function DayDivider({ label }: { label: string }) {
+export const DayDivider = memo(function DayDivider({ label }: { label: string }) {
   return (
     <div className="msg-divider" role="separator" aria-label={label}>
       <span className="msg-divider-label">{label}</span>
     </div>
   );
-}
+});
 
 /** Where the messages you haven't seen begin. */
-export function UnreadDivider() {
+export const UnreadDivider = memo(function UnreadDivider() {
   return (
     <div className="msg-divider msg-divider-unread" role="separator" aria-label="New messages">
       <span className="msg-divider-label">New</span>
     </div>
   );
-}
+});
 
 /** The top of a channel's history: what it is, before the first message. */
 export function ChannelStart({ icon, title, description }: { icon: ReactNode; title: ReactNode; description?: ReactNode }) {

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { trackLevel } from "./avatarLevel.js";
+import { trackLevel, wakeLevels } from "./avatarLevel.js";
 import "./Avatar.css";
 
 export type AvatarStatus = "online" | "idle" | "dnd" | "offline" | "invisible";
@@ -45,7 +45,10 @@ export function Avatar({ name, src, size = 32, status, level, decorative = false
   const ringRef = useRef<HTMLSpanElement>(null);
   const levelRef = useRef(level);
   useLayoutEffect(() => {
+    if (levelRef.current === level) return;
     levelRef.current = level;
+    // The ring loop sleeps while nothing moves (avatarLevel.ts): a new level must wake it.
+    wakeLevels();
   });
 
   const hasRing = level !== undefined;

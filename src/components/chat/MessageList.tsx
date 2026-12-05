@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { CornerDownRight, Paperclip } from "lucide-react";
 import type { Message } from "@/types/shared.js";
@@ -7,19 +7,15 @@ import { useChatStore } from "@/stores/chat/index.js";
 import { useUIStore } from "@/stores/ui.js";
 import { API_BASE } from "@/lib/serverUrl.js";
 import { ContextMenu, IconButton, Spinner, TooltipBubble, isMac } from "@/components/ui/index.js";
-import { MessageRow } from "./MessageRow.js";
+import { ChannelMessage, NO_REACTIONS } from "./ChannelMessage.js";
 import { MessageToolbar } from "./MessageToolbar.js";
-import { MessageEditor } from "./MessageEditor.js";
-import { MessageAttachments } from "./MessageAttachments.js";
-import { MessageEmbeds } from "./embeds/MessageEmbeds.js";
 import { RemoveEmbedsDialog } from "./RemoveEmbedsDialog.js";
 import { ImageViewer } from "./ImageViewer.js";
-import { Reactions } from "./Reactions.js";
 import { DayDivider, JumpToPresent, TextChannelStart, UnreadDivider } from "./ListMarkers.js";
 import { DeleteMessageDialog, type DeleteTarget } from "./DeleteMessageDialog.js";
 import { messageMenuEntries, shortcutFor, type MessageCapabilities } from "./messageActions.js";
 import { buildListItems, firstUnreadAfter } from "./messageGroups.js";
-import { renderMessage, type RenderedMessage } from "./renderMessage.js";
+import { renderMessageCached, type RenderedMessage } from "./renderMessage.js";
 import { useScrollAnchor } from "./useScrollAnchor.js";
 import { lastSeen, useChatUi } from "./chatUiStore.js";
 import { useEmojiTooltip } from "./useEmojiTooltip.js";
@@ -84,11 +80,13 @@ export function MessageList() {
   const selfUsername = self?.username;
   const selfId = self?.id;
 
-  // Rendering (twemoji, regexes) is the expensive part; keep it out of hover and keystroke renders.
-  const rendered = useMemo(() => {
-    const ctx = { customEmojis, apiBase: API_BASE, memberNames, selfUsername };
-    return new Map(list.map((msg): [string, RenderedMessage] => [msg.id, renderMessage(msg.content, ctx)]));
-  }, [list, customEmojis, memberNames, selfUsername]);
+  // Rendering (twemoji, regexes) is the expensive part; keep it out of hover and keystroke renders,
+  // and render each message once: a new message or an older page renders only those.
+  const renderCtx = useMemo(() => ({ customEmojis, apiBase: API_BASE, memberNames, selfUsername }), [customEmojis, memberNames, selfUsername]);
+  const rendered = useMemo(
+    () => new Map(list.map((msg): [string, RenderedMessage] => [msg.id, renderMessageCached(msg, msg.content, renderCtx)])),
+    [list, renderCtx],
+  );
 
   const nameOf = useCallback((userId: string) => (
     membersById.get(userId)?.username ?? (userId === selfId ? (selfUsername ?? "You") : userId.slice(0, 8))
@@ -297,14 +295,14 @@ export function MessageList() {
     if (shortcut === "copy" && window.getSelection()?.toString()) return;
     if (shortcut) {
       e.preventDefault();
-      act(id, shortcut, null);
+      latest.current.act(id, shortcut, null);
       return;
     }
     // Typing on a message you clicked goes to the composer.
     if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) focusComposer();
-  }, [act, focusComposer]);
+  }, [focusComposer]);
 
-  const onReplyClick = useCallback((id: string) => {
+  const replyClick = useCallback((id: string) => {
     const msg = byId.get(id);
     const reply = msg && rendered.get(id)?.reply;
     if (!msg || !reply) return;
@@ -322,6 +320,22 @@ export function MessageList() {
       }
     }
   }, [byId, rendered, messages, membersByName, flash]);
+
+  // Rows are memoized (ChannelMessage), so they get callbacks that never change, which call the
+  // latest `act` and `replyClick`: those change with every message that arrives or loads.
+  const latest = useRef({ act, replyClick });
+  useLayoutEffect(() => {
+    latest.current = { act, replyClick };
+  });
+  const onReplyClick = useCallback((id: string) => latest.current.replyClick(id), []);
+  const onAddReaction = useCallback((id: string, el: HTMLElement) => latest.current.act(id, "react", el), []);
+  const onToggleReaction = useCallback((id: string, emoji: string, reacted: boolean) => (
+    reacted ? removeReaction(id, emoji) : addReaction(id, emoji)
+  ), [addReaction, removeReaction]);
+  const onSaveEdit = useCallback((id: string, text: string) => {
+    editMessage(id, text);
+    stopEditing();
+  }, [editMessage, stopEditing]);
 
   const toolbarFor = overlay?.messageId ?? hoverId ?? keyboardId;
 
@@ -379,66 +393,29 @@ export function MessageList() {
             const msg = item.message;
             const body = rendered.get(msg.id)!;
             const own = msg.senderId === selfId;
-            const sender = membersById.get(msg.senderId);
             const editing = editingId === msg.id;
-            const groupReactions = reactions[msg.id] ?? [];
-            const caps = capsFor(msg);
             const showToolbar = toolbarFor === msg.id && !editing;
-            const hasBody = !!msg.content.trim() || !!body.reply;
             return (
-              <MessageRow
+              <ChannelMessage
                 key={item.key}
-                id={msg.id}
+                message={msg}
+                body={body}
                 head={item.head}
                 authorName={nameOf(msg.senderId)}
-                authorImage={sender?.image ?? (own ? self?.image : null)}
-                createdAt={msg.createdAt}
-                editedAt={msg.editedAt}
-                html={hasBody ? body.html : ""}
-                emojiOnly={body.emojiOnly}
-                linkOnly={body.linkOnly}
-                reply={body.reply}
+                authorImage={membersById.get(msg.senderId)?.image ?? (own ? self?.image : null)}
                 replyAuthorImage={body.reply ? membersByName.get(body.reply.author)?.image : null}
-                mentionsMe={body.mentionsMe}
                 own={own}
+                searching={searching}
                 channelLabel={searching ? (channelNames.get(msg.channelId) ?? "unknown") : null}
                 active={overlay?.messageId === msg.id}
                 flash={flashId === msg.id}
                 fresh={!searching && new Date(msg.createdAt).getTime() > view.shownAt}
                 focusTarget={msg.id === rovingId}
-                editor={editing ? (
-                  <MessageEditor
-                    initialText={msg.content}
-                    onSave={(text) => {
-                      editMessage(msg.id, text);
-                      stopEditing();
-                    }}
-                    onCancel={stopEditing}
-                  />
-                ) : undefined}
-                extras={(
-                  <>
-                    {msg.attachments && msg.attachments.length > 0 && <MessageAttachments attachments={msg.attachments} />}
-                    {(body.urls.length > 0 || !!msg.embeds?.length) && (
-                      <MessageEmbeds
-                        links={body.urls}
-                        embeds={msg.embeds}
-                        suppressed={msg.suppressEmbeds}
-                        onRemove={own && !searching ? (skip) => removeEmbeds(msg.id, skip) : undefined}
-                      />
-                    )}
-                    {groupReactions.length > 0 && (
-                      <Reactions
-                        reactions={groupReactions}
-                        customEmojis={customEmojis}
-                        selfId={selfId}
-                        nameOf={nameOf}
-                        onToggle={(emoji, reacted) => (reacted ? removeReaction(msg.id, emoji) : addReaction(msg.id, emoji))}
-                        onAdd={caps.canReact ? (el) => act(msg.id, "react", el) : undefined}
-                      />
-                    )}
-                  </>
-                )}
+                editing={editing}
+                reactions={reactions[msg.id] ?? NO_REACTIONS}
+                customEmojis={customEmojis}
+                selfId={selfId}
+                nameOf={nameOf}
                 toolbar={showToolbar ? (
                   searching ? (
                     <div className="msg-toolbar" role="toolbar" aria-label="Result actions">
@@ -455,7 +432,7 @@ export function MessageList() {
                     </div>
                   ) : (
                     <MessageToolbar
-                      caps={caps}
+                      caps={capsFor(msg)}
                       menuOpen={overlay?.kind === "menu" && overlay.messageId === msg.id}
                       onReact={(el) => act(msg.id, "react", el)}
                       onReply={() => act(msg.id, "reply")}
@@ -472,6 +449,11 @@ export function MessageList() {
                 onKeyDown={onRowKeyDown}
                 onFocusChange={onRowFocusChange}
                 onReplyClick={onReplyClick}
+                onToggleReaction={onToggleReaction}
+                onAddReaction={onAddReaction}
+                onRemoveEmbeds={removeEmbeds}
+                onSaveEdit={onSaveEdit}
+                onCancelEdit={stopEditing}
               />
             );
           })}
