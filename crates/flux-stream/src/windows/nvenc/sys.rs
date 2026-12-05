@@ -184,7 +184,6 @@ pub type _NV_ENC_NUM_REF_FRAMES = ::core::ffi::c_int;
 pub use self::_NV_ENC_NUM_REF_FRAMES as NV_ENC_NUM_REF_FRAMES;
 pub const NV_ENC_CAPS_WIDTH_MAX: _NV_ENC_CAPS = 16;
 pub const NV_ENC_CAPS_HEIGHT_MAX: _NV_ENC_CAPS = 17;
-pub const NV_ENC_CAPS_SUPPORT_INTRA_REFRESH: _NV_ENC_CAPS = 25;
 pub type _NV_ENC_CAPS = ::core::ffi::c_int;
 pub use self::_NV_ENC_CAPS as NV_ENC_CAPS;
 pub type _NV_ENC_HEVC_CUSIZE = ::core::ffi::c_int;
@@ -662,13 +661,6 @@ impl _NV_ENC_CONFIG_H264 {
         }
     }
     #[inline]
-    pub fn set_enableIntraRefresh(&mut self, val: u32) {
-        unsafe {
-            let val: u32 = ::core::mem::transmute(val);
-            self._bitfield_1.set(10usize, 1u8, val as u64)
-        }
-    }
-    #[inline]
     pub fn set_repeatSPSPPS(&mut self, val: u32) {
         unsafe {
             let val: u32 = ::core::mem::transmute(val);
@@ -781,13 +773,6 @@ impl _NV_ENC_CONFIG_HEVC {
         unsafe {
             let val: u32 = ::core::mem::transmute(val);
             self._bitfield_1.set(7usize, 1u8, val as u64)
-        }
-    }
-    #[inline]
-    pub fn set_enableIntraRefresh(&mut self, val: u32) {
-        unsafe {
-            let val: u32 = ::core::mem::transmute(val);
-            self._bitfield_1.set(8usize, 1u8, val as u64)
         }
     }
     #[inline]
@@ -979,13 +964,6 @@ impl _NV_ENC_CONFIG_AV1 {
         unsafe {
             let val: u32 = ::core::mem::transmute(val);
             self._bitfield_1.set(5usize, 1u8, val as u64)
-        }
-    }
-    #[inline]
-    pub fn set_enableIntraRefresh(&mut self, val: u32) {
-        unsafe {
-            let val: u32 = ::core::mem::transmute(val);
-            self._bitfield_1.set(6usize, 1u8, val as u64)
         }
     }
     #[inline]

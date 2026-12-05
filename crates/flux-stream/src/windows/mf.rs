@@ -54,9 +54,9 @@ use windows::Win32::System::Variant::{VARIANT, VT_BOOL, VT_UI4};
 use super::bitstream::Normalizer;
 use super::device::{Ctx, Gpu};
 use super::input::InputStage;
-use crate::stats::StatsWindow;
 use super::texture::Surface;
 use super::thread::{Com, Mmcss};
+use crate::stats::StatsWindow;
 use crate::{
     Codec, EncodedFrame, EncodedSink, Encoder, EncoderConfig, EncoderStats, Frame, Result,
     StreamError,

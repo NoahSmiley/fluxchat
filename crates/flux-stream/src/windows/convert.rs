@@ -1,6 +1,6 @@
 //! Scaling and colour conversion on the GPU with the D3D11 video processor (fixed-function
-//! hardware on every GPU): desktop BGRA (or NV12) in, NV12 (BT.709, limited range) or BGRA out,
-//! any size, rotation for Desktop Duplication's rotated monitors, letterboxed when the aspect
+//! hardware on every GPU): desktop BGRA (or NV12) in, NV12 (BT.709, limited range) out, any
+//! size, rotation for Desktop Duplication's rotated monitors, letterboxed when the aspect
 //! differs.
 
 use std::mem::ManuallyDrop;
@@ -74,16 +74,15 @@ pub(crate) struct Converter {
 }
 
 impl Converter {
-    /// A converter from `in_format` textures of `input` size into `output`-sized textures of
-    /// `out_format`.
+    /// A converter from `in_format` textures of `input` size into `output`-sized NV12 textures.
     pub(crate) fn new(
         gpu: &Arc<Gpu>,
         input: (u32, u32),
         in_format: SurfaceFormat,
         output: (u32, u32),
-        out_format: SurfaceFormat,
         fps: u32,
     ) -> Result<Self> {
+        let out_format = SurfaceFormat::Nv12;
         let rate = DXGI_RATIONAL {
             Numerator: fps.max(1),
             Denominator: 1,

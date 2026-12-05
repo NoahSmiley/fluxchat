@@ -71,7 +71,8 @@ struct Monitor {
     target: CaptureTarget,
 }
 
-pub(crate) fn list_targets() -> Result<Vec<CaptureTarget>> {
+/// Monitors, then visible top-level windows (not Flux's own).
+pub fn list_targets() -> Result<Vec<CaptureTarget>> {
     let monitors = monitors();
     let mut out: Vec<CaptureTarget> = monitors.iter().map(|m| m.target.clone()).collect();
     out.extend(windows(&monitors).into_iter().map(|(_, _, t)| t));

@@ -159,33 +159,10 @@ pub struct EncodedFrame {
 /// A running capture. Frames and audio arrive on the backend's own threads.
 pub trait Capturer: Send {
     fn stop(&mut self);
-    /// What the capture has done so far. Backends that don't count return the default.
-    fn stats(&self) -> CaptureStats {
-        CaptureStats::default()
-    }
     /// Delivers the last frame again now (as `repeated`), for a keyframe a viewer asked for
     /// while the screen is still. Backends that keep no last frame may ignore it (the next
     /// change, or the zero-hertz repeat, then carries the keyframe).
     fn request_repeat(&mut self) {}
-}
-
-/// Counters and diagnostics for a running capture: where frames went, so the harness can tell
-/// frames lost to capture from frames lost later (docs/STREAMING.md, "Measured, not assumed").
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct CaptureStats {
-    /// New frames handed to the frame sink.
-    pub frames_delivered: u64,
-    /// Zero-hertz repeats of the last frame handed to the sink.
-    pub frames_repeated: u64,
-    /// Frames the system produced that never reached the sink (lost to capture).
-    pub frames_dropped: u64,
-    /// Frames left out on purpose to hold `CaptureConfig::fps` below the display's rate.
-    pub frames_skipped: u64,
-    /// Audio chunks handed to the audio sink.
-    pub audio_chunks: u64,
-    /// How the capture runs and anything degraded, one line each (which capture API, whether
-    /// Flux's own audio is excluded).
-    pub notes: Vec<String>,
 }
 
 pub type FrameSink = Box<dyn FnMut(Frame) + Send>;

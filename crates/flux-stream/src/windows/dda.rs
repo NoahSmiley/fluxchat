@@ -28,11 +28,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::capture::{Next, Source, SourceFrame};
-use crate::clock;
 use super::convert::Rotation;
 use super::device::{Ctx, Gpu};
 use super::texture::{create_texture, texture_desc};
-use crate::{Result, StreamError};
+use crate::{clock, Result, StreamError};
 
 /// How often a new desktop image is looked for while none is ready.
 const POLL: Duration = Duration::from_millis(1);
@@ -55,12 +54,7 @@ pub(crate) struct DdaSource {
 impl DdaSource {
     /// Duplicates the output named `device` (`\\.\DISPLAY1`). It must be driven by the shared
     /// device's adapter: Desktop Duplication can't cross GPUs.
-    pub(crate) fn open(
-        gpu: &Arc<Gpu>,
-        device: &str,
-        cursor: bool,
-        notes: &mut Vec<String>,
-    ) -> Result<Self> {
+    pub(crate) fn open(gpu: &Arc<Gpu>, device: &str, cursor: bool) -> Result<Self> {
         let mut index = 0;
         let output = loop {
             // SAFETY: enumeration on the live adapter; ends with DXGI_ERROR_NOT_FOUND.
@@ -91,9 +85,6 @@ impl DdaSource {
             pointer: (0, 0),
         };
         source.duplicate()?;
-        notes.push(
-            "capture: DXGI Desktop Duplication (Windows.Graphics.Capture unavailable)".into(),
-        );
         Ok(source)
     }
 

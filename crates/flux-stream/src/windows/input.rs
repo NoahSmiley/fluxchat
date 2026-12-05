@@ -1,6 +1,5 @@
-//! What the encoders share on their input side: turning any [`Surface`] into an NV12 texture of
-//! the session's size (on the GPU, only when it isn't one already), and handing a sink between
-//! sessions.
+//! What the encoders share on their input side: scaling a [`Surface`] to the session's size (on
+//! the GPU, only when it isn't that size already), and handing a sink between sessions.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -19,7 +18,7 @@ pub(crate) struct InputStage {
     size: (u32, u32),
     fps: u32,
     pool: Option<Arc<TexturePool>>,
-    converter: Option<(Converter, (u32, u32), SurfaceFormat)>,
+    converter: Option<Converter>,
 }
 
 impl InputStage {
@@ -33,19 +32,14 @@ impl InputStage {
         }
     }
 
-    /// The frame as NV12 at the session's size: the frame's own surface when it already is
-    /// (the usual case: capture produces NV12 at the stream size), else a GPU-scaled copy.
+    /// The frame at the session's size: the frame's own surface when it already is (the usual
+    /// case: capture produces the stream size), else a GPU-scaled copy.
     pub(crate) fn prepare(&mut self, surface: &Surface) -> Result<Surface> {
-        if surface.format() == SurfaceFormat::Nv12 && surface.size() == self.size {
+        if surface.size() == self.size {
             return Ok(surface.clone());
         }
         if self.pool.is_none() {
-            self.pool = Some(TexturePool::new(
-                &self.gpu,
-                self.size,
-                SurfaceFormat::Nv12,
-                POOL_SIZE,
-            )?);
+            self.pool = Some(TexturePool::new(&self.gpu, self.size, POOL_SIZE)?);
         }
         let out = self
             .pool
@@ -53,23 +47,21 @@ impl InputStage {
             .expect("set above")
             .take()?
             .ok_or_else(|| StreamError::Platform("encoder input pool exhausted".into()))?;
-        let (in_size, in_format) = (surface.size(), surface.format());
+        let in_size = surface.size();
         if self
             .converter
             .as_ref()
-            .is_none_or(|(_, s, f)| *s != in_size || *f != in_format)
+            .is_none_or(|c| c.input_size() != in_size)
         {
-            let c = Converter::new(
+            self.converter = Some(Converter::new(
                 &self.gpu,
                 in_size,
-                in_format,
-                self.size,
                 SurfaceFormat::Nv12,
+                self.size,
                 self.fps,
-            )?;
-            self.converter = Some((c, in_size, in_format));
+            )?);
         }
-        let (converter, _, _) = self.converter.as_mut().expect("set above");
+        let converter = self.converter.as_mut().expect("set above");
         let whole = RECT {
             left: 0,
             top: 0,

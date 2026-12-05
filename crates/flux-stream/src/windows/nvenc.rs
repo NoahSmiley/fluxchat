@@ -1,7 +1,7 @@
 //! NVENC driven directly through the NVIDIA Video Codec SDK API (12.0), loaded at run time from
 //! the driver's `nvEncodeAPI64.dll`, on the shared D3D11 device: ultra-low-latency tuning, CBR
 //! with a short VBV, no B-frames, infinite GOP with IDR on demand (plus a time-based safety
-//! keyframe), optional intra refresh, live bitrate and frame-rate changes through
+//! keyframe), live bitrate and frame-rate changes through
 //! `nvEncReconfigureEncoder`. Needs driver 522.25 or later (API 12.0); AV1 needs an RTX 40-series
 //! (Ada) or newer GPU.
 //!
@@ -30,10 +30,9 @@ use super::bitstream::Normalizer;
 use super::device::Gpu;
 use super::input::InputStage;
 use super::preset::{preset, Preset};
-use crate::stats::StatsWindow;
 use super::texture::Surface;
 use super::thread::{Com, Mmcss};
-use super::EncoderOptions;
+use crate::stats::StatsWindow;
 use crate::{
     Codec, ContentMode, EncodedFrame, EncodedSink, Encoder, EncoderConfig, EncoderStats, Frame,
     Result, StreamError,
@@ -374,28 +373,18 @@ enum Msg {
 }
 
 impl NvencEncoder {
-    pub(crate) fn new(
-        gpu: &Arc<Gpu>,
-        config: &EncoderConfig,
-        options: &EncoderOptions,
-        out: EncodedSink,
-    ) -> Result<Self> {
+    pub(crate) fn new(gpu: &Arc<Gpu>, config: &EncoderConfig, out: EncodedSink) -> Result<Self> {
         let (tx, rx) = mpsc::channel::<Msg>();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<()>>();
         let shared = Arc::new(Shared::default());
         let name = format!("NVIDIA NVENC {}", codec_name(config.codec));
-        let (gpu, config, intra_refresh, thread_shared) = (
-            gpu.clone(),
-            config.clone(),
-            options.intra_refresh,
-            shared.clone(),
-        );
+        let (gpu, config, thread_shared) = (gpu.clone(), config.clone(), shared.clone());
         let thread = std::thread::Builder::new()
             .name("flux-encode-nvenc".into())
             .spawn(move || {
                 let _com = Com::init();
                 let _mmcss = Mmcss::join("Capture");
-                match Session::open(&gpu, &config, intra_refresh) {
+                match Session::open(&gpu, &config) {
                     Ok(session) => {
                         let _ = ready_tx.send(Ok(()));
                         session.run(rx, out, &thread_shared);
@@ -525,7 +514,7 @@ struct Session {
 }
 
 impl Session {
-    fn open(gpu: &Arc<Gpu>, cfg: &EncoderConfig, intra_refresh: bool) -> Result<Self> {
+    fn open(gpu: &Arc<Gpu>, cfg: &EncoderConfig) -> Result<Self> {
         let raw = RawSession::open(gpu)?;
         let codec = cfg.codec;
         if !raw.supports(codec) {
@@ -540,11 +529,6 @@ impl Session {
                 codec, cfg.width, cfg.height, cfg.fps,
             ));
         }
-        let intra_refresh = intra_refresh
-            && raw
-                .cap(codec, NV_ENC_CAPS_SUPPORT_INTRA_REFRESH)
-                .unwrap_or(0)
-                != 0;
 
         let preset = match preset(codec, cfg.mode, cfg.width, cfg.height, cfg.fps) {
             Preset::P2 => PRESET_P2,
@@ -575,7 +559,7 @@ impl Session {
         )?;
         let mut config = Box::new(preset_config.presetCfg);
         config.version = CONFIG_VER;
-        configure(&mut config, cfg, intra_refresh);
+        configure(&mut config, cfg);
 
         let mut init = NV_ENC_INITIALIZE_PARAMS {
             version: INITIALIZE_PARAMS_VER,
@@ -950,14 +934,12 @@ fn set_rate(config: &mut NV_ENC_CONFIG, bitrate: u64, fps: u32, mode: ContentMod
     rc.vbvInitialDelay = vbv;
 }
 
-fn configure(config: &mut NV_ENC_CONFIG, cfg: &EncoderConfig, intra_refresh: bool) {
+fn configure(config: &mut NV_ENC_CONFIG, cfg: &EncoderConfig) {
     config.gopLength = NVENC_INFINITE_GOPLENGTH;
     config.frameIntervalP = 1; // no B-frames
     config.rcParams.rateControlMode = NV_ENC_PARAMS_RC_CBR;
     config.rcParams.set_enableLookahead(0);
     set_rate(config, cfg.bitrate_bps, cfg.fps, cfg.mode);
-    let refresh_period = cfg.fps.max(1) * 2;
-    let refresh_count = (cfg.fps / 2).max(1);
     // SAFETY: the union arm written matches the codec this config is for.
     unsafe {
         match cfg.codec {
@@ -973,11 +955,6 @@ fn configure(config: &mut NV_ENC_CONFIG, cfg: &EncoderConfig, intra_refresh: boo
                 h.sliceModeData = 0;
                 h.chromaFormatIDC = 1;
                 bt709(&mut h.h264VUIParameters);
-                if intra_refresh {
-                    h.set_enableIntraRefresh(1);
-                    h.intraRefreshPeriod = refresh_period;
-                    h.intraRefreshCnt = refresh_count;
-                }
             }
             Codec::Hevc => {
                 config.profileGUID = HEVC_PROFILE_MAIN;
@@ -992,11 +969,6 @@ fn configure(config: &mut NV_ENC_CONFIG, cfg: &EncoderConfig, intra_refresh: boo
                 h.set_chromaFormatIDC(1);
                 h.set_pixelBitDepthMinus8(0);
                 bt709(&mut h.hevcVUIParameters);
-                if intra_refresh {
-                    h.set_enableIntraRefresh(1);
-                    h.intraRefreshPeriod = refresh_period;
-                    h.intraRefreshCnt = refresh_count;
-                }
             }
             Codec::Av1 => {
                 config.profileGUID = AV1_PROFILE_MAIN;
@@ -1013,11 +985,6 @@ fn configure(config: &mut NV_ENC_CONFIG, cfg: &EncoderConfig, intra_refresh: boo
                 a.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709;
                 a.matrixCoefficients = NV_ENC_VUI_MATRIX_COEFFS_BT709;
                 a.colorRange = 0;
-                if intra_refresh {
-                    a.set_enableIntraRefresh(1);
-                    a.intraRefreshPeriod = refresh_period;
-                    a.intraRefreshCnt = refresh_count;
-                }
             }
         }
     }

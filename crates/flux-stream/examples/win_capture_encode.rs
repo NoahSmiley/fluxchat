@@ -12,7 +12,6 @@
 //! cargo run --release -p flux-stream --example win_capture_encode
 //! cargo run --release -p flux-stream --example win_capture_encode -- --seconds 20 --display 2
 //! cargo run --release -p flux-stream --example win_capture_encode -- --max 1920x1080 --fps 60 --audio
-//! cargo run --release -p flux-stream --example win_capture_encode -- --backend mf --codec hevc
 //! ```
 //!
 //! Or build it on a Mac with cargo-xwin and copy the .exe over (no Rust needed on the PC):
@@ -33,10 +32,7 @@
 //!   --max WxH          scale down to fit (default: native size)
 //!   --mbps N           bitrate (default from the quality table: 6 / 12 / 20 / 30 / 40 Mbps)
 //!   --codec C          h264, hevc or av1 (default: every codec the GPU encodes)
-//!   --backend B        auto, nvenc or mf (default auto: NVENC on NVIDIA, else Media Foundation)
 //!   --detail           detail mode (text) instead of motion mode
-//!   --intra-refresh    NVENC intra refresh
-//!   --dda              force DXGI Desktop Duplication instead of Windows.Graphics.Capture
 //!   --no-cursor        leave the cursor out
 //!   --audio            also capture the stream's audio into audio.wav (first codec's run)
 //!   --out DIR          where files go (default .\stream-test)
@@ -71,10 +67,7 @@ mod win {
     use std::sync::{Arc, Mutex, PoisonError};
     use std::time::{Duration, Instant};
 
-    use flux_stream::platform::{
-        adapter_name, create_encoder_with, encoder_caps, list_targets, start_capture_with,
-        CaptureOptions, EncoderBackend, EncoderOptions,
-    };
+    use flux_stream::platform::{create_encoder, encoder_caps, list_targets, start_capture};
     use flux_stream::{
         now_us, AudioChunk, CaptureConfig, CaptureTarget, Codec, ContentMode, EncodedFrame,
         Encoder, EncoderConfig, Frame, TargetKind,
@@ -93,10 +86,7 @@ mod win {
         max: Option<(u32, u32)>,
         mbps: Option<f64>,
         codec: Option<Codec>,
-        backend: EncoderBackend,
         detail: bool,
-        intra_refresh: bool,
-        dda: bool,
         cursor: bool,
         audio: bool,
         out: PathBuf,
@@ -112,10 +102,7 @@ mod win {
             max: None,
             mbps: None,
             codec: None,
-            backend: EncoderBackend::Auto,
             detail: false,
-            intra_refresh: false,
-            dda: false,
             cursor: true,
             audio: false,
             out: PathBuf::from("stream-test"),
@@ -146,18 +133,8 @@ mod win {
                         other => return Err(format!("--codec: unknown {other}")),
                     })
                 }
-                "--backend" => {
-                    a.backend = match value()?.to_ascii_lowercase().as_str() {
-                        "auto" => EncoderBackend::Auto,
-                        "nvenc" => EncoderBackend::Nvenc,
-                        "mf" => EncoderBackend::MediaFoundation,
-                        other => return Err(format!("--backend: unknown {other}")),
-                    }
-                }
                 "--out" => a.out = PathBuf::from(value()?),
                 "--detail" => a.detail = true,
-                "--intra-refresh" => a.intra_refresh = true,
-                "--dda" => a.dda = true,
                 "--no-cursor" => a.cursor = false,
                 "--audio" => a.audio = true,
                 "--list" => a.list_only = true,
@@ -179,7 +156,6 @@ mod win {
         let args = parse_args()?;
         std::fs::create_dir_all(&args.out).map_err(|e| format!("{}: {e}", args.out.display()))?;
 
-        println!("GPU: {}", adapter_name().map_err(|e| e.to_string())?);
         let targets = list_targets().map_err(|e| e.to_string())?;
         let displays: Vec<&CaptureTarget> = targets
             .iter()
@@ -248,9 +224,7 @@ mod win {
             None => caps.iter().map(|c| c.codec).collect(),
         };
         if codecs.is_empty() {
-            return Err(
-                "no hardware encoder to test (try --codec h264 --backend mf for the error)".into(),
-            );
+            return Err("no hardware encoder to test (try --codec h264 for the error)".into());
         }
         println!(
             "\nCapturing \"{}\" for {} s per codec.",
@@ -346,10 +320,6 @@ mod win {
         }));
 
         // Frames: the encoder is made on the first frame, at the size capture actually produces.
-        let options = EncoderOptions {
-            backend: args.backend,
-            intra_refresh: args.intra_refresh,
-        };
         let (mode, mbps, out_path) = (
             if args.detail {
                 ContentMode::Detail
@@ -395,7 +365,7 @@ mod win {
                 }
                 let sink_output = frame_output.clone();
                 let sink = Box::new(move |f: EncodedFrame| on_encoded(&sink_output, f));
-                match create_encoder_with(&config, &options, sink) {
+                match create_encoder(&config, sink) {
                     Ok(e) => {
                         p.encoder = Some(e);
                         p.config = Some(config);
@@ -435,12 +405,7 @@ mod win {
             cursor: args.cursor,
             audio: with_audio,
         };
-        let capture_options = CaptureOptions {
-            force_desktop_duplication: args.dda,
-            ..CaptureOptions::default()
-        };
-        let mut capturer = start_capture_with(&config, &capture_options, on_frame, on_audio)
-            .map_err(|e| e.to_string())?;
+        let mut capturer = start_capture(&config, on_frame, on_audio).map_err(|e| e.to_string())?;
 
         // A requested keyframe a third of the way in; the bitrate halved at the halfway mark and
         // restored at three quarters (both without resetting the encoder).
@@ -479,7 +444,6 @@ mod win {
         capturer.stop();
         // Let the last frames come out of the encoder.
         std::thread::sleep(Duration::from_millis(300));
-        let capture_stats = capturer.stats();
         let mut p = pipeline.lock().unwrap_or_else(PoisonError::into_inner);
         let encoder = p
             .encoder
@@ -501,7 +465,6 @@ mod win {
             w.lock().unwrap_or_else(PoisonError::into_inner).finish()?;
         }
 
-        let secs = total.as_secs_f64();
         let span_s = (out.last_ts - out.first_ts.unwrap_or(out.last_ts)) as f64 / 1e6;
         println!(
             "\n{codec:?} via {name}: {}x{} at {} fps target, {:.1} Mbps",
@@ -509,14 +472,6 @@ mod win {
             cfg.height,
             cfg.fps,
             cfg.bitrate_bps as f64 / 1e6
-        );
-        println!(
-            "  capture: {} new frames ({:.1} fps), {} repeats, {} dropped, {} skipped for the fps cap",
-            capture_stats.frames_delivered,
-            capture_stats.frames_delivered as f64 / secs,
-            capture_stats.frames_repeated,
-            capture_stats.frames_dropped,
-            capture_stats.frames_skipped
         );
         println!(
             "  encode:  {} in, {} out, {} dropped",
@@ -547,15 +502,8 @@ mod win {
                 path.display()
             );
         }
-        for note in &capture_stats.notes {
-            println!("  note: {note}");
-        }
         if with_audio {
-            println!(
-                "  audio: {} chunks -> {}",
-                capture_stats.audio_chunks,
-                args.out.join("audio.wav").display()
-            );
+            println!("  audio -> {}", args.out.join("audio.wav").display());
         }
         Ok(())
     }

@@ -1,8 +1,7 @@
 //! Stream audio with WASAPI process loopback (Windows 10 2004+): for a display, everything
 //! playing except Flux's own process tree (so voice chat never goes out with the stream); for a
 //! window, only that window's process tree. Delivered as 48 kHz interleaved stereo f32 with
-//! timestamps on the crate's clock. Older Windows falls back to the whole system mix, noted in
-//! the capture's stats.
+//! timestamps on the crate's clock. Older Windows falls back to the whole system mix.
 
 use std::mem::{size_of, ManuallyDrop};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,10 +32,9 @@ use windows::Win32::System::Com::{CoCreateInstance, BLOB, CLSCTX_ALL};
 use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcessId, WaitForSingleObject};
 use windows::Win32::System::Variant::VT_BLOB;
 
-use crate::clock;
 use super::device::Ctx;
 use super::thread::{Com, Mmcss};
-use crate::{now_us, AudioChunk, AudioSink, CaptureStats, Result, StreamError};
+use crate::{clock, now_us, AudioChunk, AudioSink, Result, StreamError};
 
 const RATE: u32 = 48_000;
 const CHANNELS: u16 = 2;
@@ -65,11 +63,7 @@ impl Drop for AudioCapture {
 
 /// Starts the audio thread. `window_pid`: capture only that process tree (a window share);
 /// `None`: everything except Flux (a display share).
-pub(crate) fn start(
-    window_pid: Option<u32>,
-    sink: AudioSink,
-    stats: Arc<Mutex<CaptureStats>>,
-) -> Result<AudioCapture> {
+pub(crate) fn start(window_pid: Option<u32>, sink: AudioSink) -> Result<AudioCapture> {
     let stop = Arc::new(AtomicBool::new(false));
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<()>>();
     let thread_stop = stop.clone();
@@ -85,9 +79,8 @@ pub(crate) fn start(
                     return;
                 }
             };
-            note(&stats, stream.note.clone());
             let _ = ready_tx.send(Ok(()));
-            stream.run(sink, &thread_stop, &stats, window_pid);
+            stream.run(sink, &thread_stop, window_pid);
         })
         .map_err(|e| StreamError::Platform(format!("audio thread: {e}")))?;
     match ready_rx.recv() {
@@ -105,13 +98,6 @@ pub(crate) fn start(
     }
 }
 
-fn note(stats: &Mutex<CaptureStats>, line: String) {
-    let mut s = stats.lock().unwrap_or_else(PoisonError::into_inner);
-    if !s.notes.contains(&line) {
-        s.notes.push(line);
-    }
-}
-
 #[derive(Clone, Copy, PartialEq)]
 enum SampleFormat {
     F32,
@@ -125,7 +111,6 @@ struct Stream {
     format: SampleFormat,
     /// System loopback may not signal its event (older Windows): poll as well.
     poll: Duration,
-    note: String,
 }
 
 impl Stream {
@@ -145,25 +130,15 @@ impl Stream {
                 || activate_process_loopback(pid, include),
                 Duration::from_millis(100),
             ) {
-                Ok(mut s) => {
-                    s.note = if include {
-                        "audio: the shared window's app only (process loopback)".into()
-                    } else {
-                        "audio: everything playing except Flux (process loopback)".into()
-                    };
-                    return Ok(s);
-                }
+                Ok(s) => return Ok(s),
                 Err(e) => errors.push(format!("process loopback: {e}")),
             }
         }
         // Before Windows 10 2004 there is no process loopback: the system mix, Flux included.
-        let mut s = Self::with_client(system_loopback, Duration::from_millis(10)).map_err(|e| {
+        Self::with_client(system_loopback, Duration::from_millis(10)).map_err(|e| {
             errors.push(format!("system loopback: {e}"));
             StreamError::Platform(errors.join("; "))
-        })?;
-        s.note = "audio: the whole system mix, Flux's own audio included (process loopback needs Windows 10 2004)"
-            .into();
-        Ok(s)
+        })
     }
 
     /// Initialises a client from `make` for 48 kHz stereo: 32-bit float, or 16-bit PCM (on a
@@ -209,7 +184,6 @@ impl Stream {
                         event,
                         format,
                         poll,
-                        note: String::new(),
                     });
                 }
                 Err(e) => last = Some(e),
@@ -221,28 +195,22 @@ impl Stream {
         )))
     }
 
-    fn run(
-        self,
-        mut sink: AudioSink,
-        stop: &AtomicBool,
-        stats: &Mutex<CaptureStats>,
-        window_pid: Option<u32>,
-    ) {
+    fn run(self, mut sink: AudioSink, stop: &AtomicBool, window_pid: Option<u32>) {
         let mut stream = self;
         // SAFETY: starts the initialised client.
         if let Err(e) = unsafe { stream.client.Start() } {
-            note(stats, format!("audio: start failed ({e})"));
+            log::warn!("stream audio: start failed ({e})");
             return;
         }
         while !stop.load(Ordering::SeqCst) {
             // Woken by the event, or by the poll interval (system loopback on older Windows may
             // never signal). SAFETY: the event handle is live for the stream's lifetime.
             let _ = unsafe { WaitForSingleObject(stream.event, stream.poll.as_millis() as u32) };
-            match stream.drain(&mut sink, stats) {
+            match stream.drain(&mut sink) {
                 Ok(()) => {}
                 Err(e) => {
                     // Device change or the audio service restarting: reopen and carry on.
-                    note(stats, format!("audio: reopened after an error ({e})"));
+                    log::warn!("stream audio: reopening after an error ({e})");
                     std::thread::sleep(Duration::from_millis(200));
                     match Stream::open(window_pid) {
                         Ok(s) => {
@@ -251,18 +219,14 @@ impl Stream {
                                 stream = s;
                             }
                         }
-                        Err(e) => note(stats, format!("audio: reopen failed ({e})")),
+                        Err(e) => log::warn!("stream audio: reopening failed ({e})"),
                     }
                 }
             }
         }
     }
 
-    fn drain(
-        &self,
-        sink: &mut AudioSink,
-        stats: &Mutex<CaptureStats>,
-    ) -> windows::core::Result<()> {
+    fn drain(&self, sink: &mut AudioSink) -> windows::core::Result<()> {
         loop {
             // SAFETY: plain query on the started capture client.
             let packet = unsafe { self.capture.GetNextPacketSize()? };
@@ -303,10 +267,6 @@ impl Stream {
             } else {
                 now_us() - i64::from(frames) * 1_000_000 / i64::from(RATE)
             };
-            stats
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .audio_chunks += 1;
             sink(AudioChunk {
                 timestamp_us,
                 samples,

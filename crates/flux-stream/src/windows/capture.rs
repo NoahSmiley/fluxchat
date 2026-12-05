@@ -1,10 +1,10 @@
 //! The capture thread: pulls frames from Windows.Graphics.Capture (or Desktop Duplication),
-//! converts and scales them on the GPU into pooled NV12 (or BGRA) textures, holds the frame
-//! rate, repeats the last frame at a low rate while the screen is still, and hands frames to the
-//! sink. Runs on its own thread under MMCSS ("Capture"); audio has its own thread.
+//! converts and scales them on the GPU into pooled NV12 textures, holds the frame rate, repeats
+//! the last frame at a low rate while the screen is still, and hands frames to the sink. Runs on
+//! its own thread under MMCSS ("Capture"); audio has its own thread.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex, PoisonError};
+use std::sync::{mpsc, Arc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -20,32 +20,11 @@ use super::targets::{self, Resolved};
 use super::texture::{texture_desc, Surface, SurfaceFormat, TexturePool};
 use super::thread::{Com, Mmcss, Signal, WAKE_STOP};
 use super::wgc::{self, WgcSource};
-use crate::{
-    now_us, AudioSink, CaptureConfig, CaptureStats, Capturer, Frame, FrameSink, Result, StreamError,
-};
+use crate::{now_us, AudioSink, CaptureConfig, Capturer, Frame, FrameSink, Result, StreamError};
 
-/// Windows-specific capture settings beyond [`CaptureConfig`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct CaptureOptions {
-    /// What the frames are converted to. NV12 (default) is what every hardware encoder takes.
-    pub format: SurfaceFormat,
-    /// While nothing on screen changes, the last frame is sent again this often ("zero hertz")
-    /// so viewers who join, or lose packets, get a picture.
-    pub repeat_interval: Duration,
-    /// Use Desktop Duplication even where Windows.Graphics.Capture works (monitors only; for
-    /// testing the fallback).
-    pub force_desktop_duplication: bool,
-}
-
-impl Default for CaptureOptions {
-    fn default() -> Self {
-        Self {
-            format: SurfaceFormat::Nv12,
-            repeat_interval: Duration::from_millis(200),
-            force_desktop_duplication: false,
-        }
-    }
-}
+/// While nothing on screen changes, the last frame is sent again this often ("zero hertz") so
+/// viewers who join, or lose packets, get a picture.
+const REPEAT_INTERVAL: Duration = Duration::from_millis(200);
 
 /// Textures in flight downstream (encoder queue, the encoder itself, the held last frame) before
 /// a new frame counts as dropped rather than overwrite one still in use.
@@ -76,7 +55,6 @@ pub(crate) trait Source {
 struct Shared {
     stop: AtomicBool,
     signal: Arc<Signal>,
-    stats: Arc<Mutex<CaptureStats>>,
 }
 
 pub(crate) struct WinCapturer {
@@ -96,14 +74,6 @@ impl Capturer for WinCapturer {
             let _ = thread.join();
         }
     }
-
-    fn stats(&self) -> CaptureStats {
-        self.shared
-            .stats
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
 }
 
 impl Drop for WinCapturer {
@@ -112,9 +82,8 @@ impl Drop for WinCapturer {
     }
 }
 
-pub(crate) fn start(
+pub fn start_capture(
     config: &CaptureConfig,
-    options: &CaptureOptions,
     frames: FrameSink,
     audio_sink: Option<AudioSink>,
 ) -> Result<Box<dyn Capturer>> {
@@ -123,7 +92,6 @@ pub(crate) fn start(
     let shared = Arc::new(Shared {
         stop: AtomicBool::new(false),
         signal: Arc::new(Signal::default()),
-        stats: Arc::new(Mutex::new(CaptureStats::default())),
     });
 
     // Audio target: a window's own process tree; for a display, everything but Flux.
@@ -135,14 +103,13 @@ pub(crate) fn start(
     let want_audio = config.audio;
     let (ready_tx, ready_rx) = mpsc::channel::<Result<()>>();
     let config = config.clone();
-    let options = options.clone();
     let thread_shared = shared.clone();
     let thread = std::thread::Builder::new()
         .name("flux-capture".into())
         .spawn(move || {
             let _com = Com::init();
             let _mmcss = Mmcss::join("Capture");
-            match Session::open(&gpu, &target, &config, &options, &thread_shared) {
+            match Session::open(&gpu, &target, &config, &thread_shared) {
                 Ok(session) => {
                     let _ = ready_tx.send(Ok(()));
                     session.run(frames, &thread_shared);
@@ -164,24 +131,17 @@ pub(crate) fn start(
     }
 
     let mut capturer = WinCapturer {
-        shared: shared.clone(),
+        shared,
         thread: Some(thread),
         audio: None,
     };
     if let (true, Some(sink)) = (want_audio, audio_sink) {
-        match audio::start(audio_pid, sink, shared.stats.clone()) {
+        match audio::start(audio_pid, sink) {
             Ok(a) => capturer.audio = Some(a),
-            Err(e) => push_note(&shared.stats, format!("audio: unavailable ({e})")),
+            Err(e) => log::warn!("stream audio unavailable: {e}"),
         }
     }
     Ok(Box::new(capturer))
-}
-
-fn push_note(stats: &Mutex<CaptureStats>, note: String) {
-    let mut s = stats.lock().unwrap_or_else(PoisonError::into_inner);
-    if !s.notes.contains(&note) {
-        s.notes.push(note);
-    }
 }
 
 /// Everything the capture thread owns.
@@ -190,12 +150,10 @@ struct Session {
     source: Box<dyn Source>,
     converter: Option<Converter>,
     pool: Arc<TexturePool>,
-    format: SurfaceFormat,
     out_size: (u32, u32),
     fps: u32,
     /// The display's rate is the most the source produces; below it frames are thinned out.
     thin: bool,
-    repeat_interval: Duration,
 }
 
 impl Session {
@@ -203,22 +161,19 @@ impl Session {
         gpu: &Arc<Gpu>,
         target: &Resolved,
         config: &CaptureConfig,
-        options: &CaptureOptions,
         shared: &Shared,
     ) -> Result<Self> {
         let refresh = target.info().refresh_hz.max(1);
         let fps = config.fps.unwrap_or(refresh).clamp(1, refresh);
         let thin = fps < refresh;
         let min_interval = Some(system_interval(fps, refresh));
-        let mut notes = Vec::new();
 
-        let use_dda = matches!(target, Resolved::Monitor { .. })
-            && (options.force_desktop_duplication || !wgc::supported());
+        let use_dda = matches!(target, Resolved::Monitor { .. }) && !wgc::supported();
         let (source, native): (Box<dyn Source>, (u32, u32)) = if use_dda {
             let Resolved::Monitor { device, .. } = target else {
                 unreachable!()
             };
-            let s = DdaSource::open(gpu, device, config.cursor, &mut notes)?;
+            let s = DdaSource::open(gpu, device, config.cursor)?;
             let size = s.native_size();
             (Box::new(s), size)
         } else {
@@ -228,7 +183,6 @@ impl Session {
                 config.cursor,
                 min_interval,
                 shared.signal.clone(),
-                &mut notes,
             ) {
                 Ok(s) => {
                     let size = s.native_size();
@@ -237,8 +191,8 @@ impl Session {
                 // WGC present but failing for a monitor: Desktop Duplication can still do it.
                 Err(e) if !matches!(e, StreamError::PermissionDenied) => match target {
                     Resolved::Monitor { device, .. } => {
-                        notes.push(format!("capture: Windows.Graphics.Capture failed ({e})"));
-                        let s = DdaSource::open(gpu, device, config.cursor, &mut notes)?;
+                        log::warn!("Windows.Graphics.Capture failed ({e}); Desktop Duplication");
+                        let s = DdaSource::open(gpu, device, config.cursor)?;
                         let size = s.native_size();
                         (Box::new(s), size)
                     }
@@ -249,24 +203,15 @@ impl Session {
         };
 
         let out_size = output_size(native, config.max_size);
-        let pool = TexturePool::new(gpu, out_size, options.format, POOL_SIZE)?;
-        notes.push(format!(
-            "capture: {}x{} -> {}x{} {:?} at up to {fps} fps on {}",
-            native.0, native.1, out_size.0, out_size.1, options.format, gpu.adapter_name
-        ));
-        for note in notes {
-            push_note(&shared.stats, note);
-        }
+        let pool = TexturePool::new(gpu, out_size, POOL_SIZE)?;
         Ok(Self {
             gpu: gpu.clone(),
             source,
             converter: None,
             pool,
-            format: options.format,
             out_size,
             fps,
             thin,
-            repeat_interval: options.repeat_interval.max(Duration::from_millis(10)),
         })
     }
 
@@ -284,12 +229,11 @@ impl Session {
         // Timestamps handed to the sink only ever increase (a repeat is stamped with the time it
         // is sent; a late-delivered frame may carry an earlier presentation time).
         let mut last_ts = i64::MIN;
-        let stats = shared.stats.clone();
         let (width, height) = self.out_size;
 
         while !shared.stop.load(Ordering::SeqCst) {
             let mut wait = if last.is_some() {
-                self.repeat_interval.saturating_sub(last_sent.elapsed())
+                REPEAT_INTERVAL.saturating_sub(last_sent.elapsed())
             } else {
                 Duration::from_millis(100)
             };
@@ -299,63 +243,39 @@ impl Session {
             }
             let wait = wait.max(Duration::from_millis(1));
 
+            // A frame that can't be converted (every pooled texture still held downstream, a
+            // GPU error) is dropped.
             let mut converted: Option<(Surface, i64)> = None;
-            let mut failure: Option<StreamError> = None;
             let next = {
                 let gpu = &self.gpu;
                 let pool = &self.pool;
                 let converter = &mut self.converter;
-                let (format, out_size, fps) = (self.format, self.out_size, self.fps);
-                let mut deliver = |frame: SourceFrame<'_>| match convert(
-                    gpu, pool, converter, &frame, format, out_size, fps,
-                ) {
-                    Ok(Some(surface)) => converted = Some((surface, frame.timestamp_us)),
-                    Ok(None) => {
-                        failure = Some(StreamError::Platform("frame pool exhausted".into()))
+                let (out_size, fps) = (self.out_size, self.fps);
+                let mut deliver = |frame: SourceFrame<'_>| {
+                    if let Ok(Some(surface)) = convert(gpu, pool, converter, &frame, out_size, fps)
+                    {
+                        converted = Some((surface, frame.timestamp_us));
                     }
-                    Err(e) => failure = Some(e),
                 };
                 self.source.next(wait, &mut deliver)
             };
 
-            let mut s = stats.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(e) = failure {
-                s.frames_dropped += 1;
-                let note = format!("capture: dropped a frame ({e})");
-                if !s.notes.contains(&note) {
-                    s.notes.push(note);
-                }
-            }
             match next {
                 Ok(Next::Frame | Next::Timeout) => {}
-                Ok(Next::Closed) => {
-                    s.notes.push("capture: the target went away".into());
-                    break;
-                }
+                Ok(Next::Closed) => break,
                 Err(e) => {
-                    s.frames_dropped += 1;
-                    let note = format!("capture: {e}");
-                    if !s.notes.contains(&note) {
-                        s.notes.push(note);
-                    }
                     if !self.gpu.alive() {
-                        s.notes.push(
-                            "capture: the GPU device was lost (driver reset); restart the capture"
-                                .into(),
-                        );
+                        log::warn!("screen capture stopped: the GPU device was lost ({e})");
                         break;
                     }
-                    drop(s);
                     // A failing source shouldn't spin.
                     std::thread::sleep(Duration::from_millis(5));
                     continue;
                 }
             }
             if let Some(frame) = converted {
-                // Superseded before its slot came: left out to hold the frame rate.
-                if pending.replace(frame).is_some() {
-                    s.frames_skipped += 1;
-                }
+                // A frame superseded before its slot came is left out to hold the frame rate.
+                pending = Some(frame);
             }
 
             let now = now_us();
@@ -372,8 +292,6 @@ impl Session {
                     }
                     let ts = ts.max(last_ts.saturating_add(1));
                     last_ts = ts;
-                    s.frames_delivered += 1;
-                    drop(s);
                     last = Some(surface.clone());
                     last_sent = Instant::now();
                     sink(Frame {
@@ -387,12 +305,10 @@ impl Session {
                 }
             }
             // Nothing new: repeat the last frame at the zero-hertz rate.
-            if pending.is_none() && last_sent.elapsed() >= self.repeat_interval {
+            if pending.is_none() && last_sent.elapsed() >= REPEAT_INTERVAL {
                 if let Some(surface) = last.clone() {
                     let ts = now.max(last_ts.saturating_add(1));
                     last_ts = ts;
-                    s.frames_repeated += 1;
-                    drop(s);
                     last_sent = Instant::now();
                     sink(Frame {
                         width,
@@ -407,14 +323,13 @@ impl Session {
     }
 }
 
-/// Converts one source frame into a pooled surface. `Ok(None)` when every pooled texture is
-/// still held downstream.
+/// Converts one source frame into a pooled NV12 surface. `Ok(None)` when every pooled texture
+/// is still held downstream.
 fn convert(
     gpu: &Arc<Gpu>,
     pool: &Arc<TexturePool>,
     converter: &mut Option<Converter>,
     frame: &SourceFrame<'_>,
-    format: SurfaceFormat,
     out_size: (u32, u32),
     fps: u32,
 ) -> Result<Option<Surface>> {
@@ -429,7 +344,6 @@ fn convert(
             input,
             SurfaceFormat::Bgra,
             out_size,
-            format,
             fps,
         )?);
     }
