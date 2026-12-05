@@ -6,19 +6,18 @@ import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useUIStore } from "@/stores/ui.js";
 import { API_BASE } from "@/lib/serverUrl.js";
-import { Button, ContextMenu, Dialog, IconButton, Spinner, TooltipBubble, isMac } from "@/components/ui/index.js";
+import { Avatar, Button, ContextMenu, Dialog, IconButton, Spinner, TooltipBubble, isMac } from "@/components/ui/index.js";
 import { MessageRow, NO_REACTIONS } from "./MessageRow.js";
 import { MessageToolbar } from "./MessageToolbar.js";
 import { ImageViewer } from "./ImageViewer.js";
 import { ChannelStart, Divider, JumpToPresent } from "./ListMarkers.js";
-import { DeleteMessageDialog, type DeleteTarget } from "./DeleteMessageDialog.js";
 import { messageMenuEntries, shortcutFor, type MessageCapabilities } from "./messageActions.js";
 import { buildListItems, firstUnreadAfter } from "./messageGroups.js";
-import { renderMessageCached, type RenderedMessage } from "./renderMessage.js";
+import { renderMessageCached, snippetOf, type RenderedMessage } from "./renderMessage.js";
 import { useScrollAnchor } from "./useScrollAnchor.js";
 import { lastSeen, useChatUi } from "./chatUiStore.js";
 import { useEmojiTooltip } from "./useEmojiTooltip.js";
-import { formatClock } from "./time.js";
+import { formatClock, formatShortDateTime } from "./time.js";
 
 const EmojiPicker = lazy(() => import("@/components/EmojiPicker.js"));
 
@@ -180,7 +179,7 @@ export function MessageList() {
   /** The row focused from the keyboard: it shows its toolbar, so Tab reaches the actions. */
   const [keyboardId, setKeyboardId] = useState<string | null>(null);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
-  const [deleting, setDeleting] = useState<DeleteTarget | null>(null);
+  const [deleting, setDeleting] = useState<{ message: Message; authorName: string; authorImage?: string | null } | null>(null);
   const [removingEmbeds, setRemovingEmbeds] = useState<string | null>(null);
   const removeEmbeds = useCallback((id: string, skipConfirm: boolean) => {
     if (skipConfirm) suppressEmbeds(id);
@@ -246,11 +245,7 @@ export function MessageList() {
         return;
       case "delete":
         if (!caps.canDelete) return;
-        setDeleting({
-          id, content: msg.content, createdAt: msg.createdAt, authorName: nameOf(msg.senderId),
-          authorImage: membersById.get(msg.senderId)?.image ?? (msg.senderId === selfId ? self?.image : null),
-          attachmentCount: msg.attachments?.length ?? 0,
-        });
+        setDeleting({ message: msg, authorName: nameOf(msg.senderId), authorImage: membersById.get(msg.senderId)?.image ?? (msg.senderId === selfId ? self?.image : null) });
     }
   }, [byId, capsFor, activeChannelId, startReply, nameOf, startEditing, membersById, selfId, self?.image]);
 
@@ -349,6 +344,8 @@ export function MessageList() {
 
   const showStart = !searching && !hasMoreMessages && !!activeChannelId;
   const overlayMsg = overlay ? byId.get(overlay.messageId) : undefined;
+  const deletePreview = deleting ? snippetOf(deleting.message.content, 240) : "";
+  const deleteAttachments = deleting?.message.attachments?.length ?? 0;
 
   return (
     <div className="msg-pane">
@@ -548,14 +545,44 @@ export function MessageList() {
 
       <ImageViewer />
 
-      <DeleteMessageDialog
-        target={deleting}
-        onCancel={() => setDeleting(null)}
-        onConfirm={(id) => {
-          deleteMessage(id);
-          setDeleting(null);
-        }}
-      />
+      <Dialog
+        open={!!deleting}
+        onClose={() => setDeleting(null)}
+        size="sm"
+        title="Delete message"
+        description="It will be removed for everyone. This can't be undone."
+        footer={(
+          <>
+            <Button variant="secondary" onClick={() => setDeleting(null)}>Cancel</Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                if (deleting) deleteMessage(deleting.message.id);
+                setDeleting(null);
+              }}
+            >
+              Delete
+            </Button>
+          </>
+        )}
+      >
+        {/* The message itself, so you can see it's the right one. */}
+        {deleting && (
+          <div className="delete-preview">
+            <Avatar name={deleting.authorName} src={deleting.authorImage} size={32} decorative />
+            <div className="delete-preview-text">
+              <div className="delete-preview-header">
+                <span className="delete-preview-author">{deleting.authorName}</span>
+                <time className="delete-preview-time" dateTime={deleting.message.createdAt}>{formatShortDateTime(deleting.message.createdAt)}</time>
+              </div>
+              {deletePreview && <p className="delete-preview-body">{deletePreview}</p>}
+              {deleteAttachments > 0 && (
+                <p className="delete-preview-meta">{deleteAttachments} {deleteAttachments === 1 ? "attachment" : "attachments"}</p>
+              )}
+            </div>
+          </div>
+        )}
+      </Dialog>
     </div>
   );
 }
