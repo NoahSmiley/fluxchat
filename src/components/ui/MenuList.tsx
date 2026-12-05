@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { Check, ChevronRight } from "lucide-react";
-import { focusWithoutScroll } from "./internal/focus.js";
+import { focusWithoutScroll, mergeRefs } from "./internal/focus.js";
 import { rectOf, type Rect } from "./internal/position.js";
 import { formatShortcut } from "./shortcut.js";
 
@@ -172,11 +172,7 @@ export function MenuList({
   return (
     <div
       {...rest}
-      ref={(el) => {
-        rootRef.current = el;
-        if (typeof listRef === "function") listRef(el);
-        else if (listRef) listRef.current = el;
-      }}
+      ref={mergeRefs(rootRef, listRef)}
       id={id}
       role="menu"
       tabIndex={-1}

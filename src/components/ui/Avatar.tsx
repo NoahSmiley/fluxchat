@@ -29,7 +29,6 @@ export interface AvatarProps {
   /** Beside a visible name: hide from screen readers instead of announcing the name again. */
   decorative?: boolean;
   className?: string;
-  title?: string;
 }
 
 /** Up to two initials: "noah" is N, "Tim Smiley" is TS. */
@@ -42,7 +41,7 @@ function initials(name: string): string {
 }
 
 /** A person: their photo or initials, an optional presence dot, and a ring while they speak. */
-export function Avatar({ name, src, size = 32, status, level, decorative = false, className, title }: AvatarProps) {
+export function Avatar({ name, src, size = 32, status, level, decorative = false, className }: AvatarProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const ringRef = useRef<HTMLSpanElement>(null);
   const levelRef = useRef(level);
@@ -77,7 +76,6 @@ export function Avatar({ name, src, size = 32, status, level, decorative = false
       role={decorative ? undefined : "img"}
       aria-label={decorative ? undefined : label}
       aria-hidden={decorative || undefined}
-      title={title}
     >
       <span className="ui-avatar-face">
         {showPhoto ? (

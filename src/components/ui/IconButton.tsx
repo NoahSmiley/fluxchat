@@ -24,36 +24,30 @@ export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonEle
   /** Shown in the tooltip after the label, e.g. "Mod+Shift+M". */
   shortcut?: string;
   tooltipSide?: Side;
-  /** Set false to drop the tooltip (only where the label is visible right beside the button). */
-  tooltip?: boolean;
   /** Showcase only: render a state (hover, active, focus) without the pointer. */
   "data-force"?: string;
 }
 
 /** A square button with only an icon. It always has a tooltip naming it. */
 export function IconButton({
-  label, icon, size = "md", variant = "ghost", pressed, pressedTone, shortcut, tooltipSide = "top", tooltip = true,
+  label, icon, size = "md", variant = "ghost", pressed, pressedTone, shortcut, tooltipSide = "top",
   type = "button", className, ...rest
 }: IconButtonProps) {
-  const button = (
-    <button
-      {...rest}
-      type={type}
-      aria-label={label}
-      aria-pressed={pressed}
-      aria-keyshortcuts={shortcut}
-      className={`ui-icon-btn ${className ?? ""}`}
-      data-size={size}
-      data-variant={variant}
-      data-pressed-tone={pressedTone === "danger" ? "danger" : undefined}
-    >
-      {icon}
-    </button>
-  );
-  if (!tooltip) return button;
   return (
     <Tooltip content={label} shortcut={shortcut} side={tooltipSide} describe={false}>
-      {button}
+      <button
+        {...rest}
+        type={type}
+        aria-label={label}
+        aria-pressed={pressed}
+        aria-keyshortcuts={shortcut}
+        className={`ui-icon-btn ${className ?? ""}`}
+        data-size={size}
+        data-variant={variant}
+        data-pressed-tone={pressedTone === "danger" ? "danger" : undefined}
+      >
+        {icon}
+      </button>
     </Tooltip>
   );
 }

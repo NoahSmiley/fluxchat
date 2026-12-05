@@ -36,10 +36,6 @@
   outline: 2px solid var(--accent-line);
   outline-offset: 2px;
 }
-.ui-select:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
 
 .ui-select-icon {
   display: inline-flex;

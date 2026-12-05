@@ -20,6 +20,7 @@
   background: var(--bg-input);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
+  white-space: nowrap;
   cursor: pointer;
   transition: border-color var(--dur-1) var(--ease-out);
 }

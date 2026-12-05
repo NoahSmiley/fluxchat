@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { Avatar, Badge, Kbd, Slider, Spinner, type AvatarStatus } from "@/components/ui/index.js";
+import { Avatar, Badge, Slider, Spinner, type AvatarStatus } from "@/components/ui/index.js";
 import { Item, Row, SAMPLE_PHOTO, Section } from "./parts.js";
 
 const SIZES = [20, 24, 32, 40, 52, 72, 80];
@@ -99,11 +99,6 @@ export function BadgeSection() {
         <Item caption="danger 99+"><Badge count={240} tone="danger" /></Item>
         <Item caption="soft"><Badge count={7} variant="soft" tone="accent" /></Item>
       </Row>
-      <Row label="Dots">
-        <Item caption="accent"><Badge dot tone="accent" /></Item>
-        <Item caption="mention"><Badge dot tone="mention" /></Item>
-        <Item caption="neutral"><Badge dot /></Item>
-      </Row>
     </Section>
   );
 }
@@ -112,11 +107,8 @@ export function KbdSection() {
   return (
     <Section id="kbd" title="Kbd and Spinner" note="Shortcuts are written once (Mod+K) and named per platform: ⌘ on macOS, Ctrl elsewhere.">
       <Row label="Kbd">
-        <Item caption="single"><Kbd>Esc</Kbd></Item>
-        <Item caption="Mod+K"><Kbd shortcut="Mod+K" /></Item>
-        <Item caption="Mod+Shift+M"><Kbd shortcut="Mod+Shift+M" /></Item>
-        <Item caption="Alt+ArrowUp"><Kbd shortcut="Alt+ArrowUp" /></Item>
-        <Item caption="in text"><span className="type-sm sc-muted">Press <Kbd>Enter</Kbd> to send, <Kbd shortcut="Shift+Enter" /> for a new line</span></Item>
+        <Item caption="single"><kbd>Esc</kbd></Item>
+        <Item caption="in text"><span className="type-sm sc-muted">Press <kbd>Enter</kbd> to send</span></Item>
       </Row>
       <Row label="Spinner">
         <Item caption="16"><Spinner /></Item>

@@ -22,11 +22,9 @@ export interface SelectProps<T extends string> {
   placeholder?: string;
   /** sm 28px, md 32px tall. */
   size?: "sm" | "md";
-  disabled?: boolean;
   /** The trigger's width: a CSS length, or "auto" to fit the chosen label. Default 100%. */
   width?: number | string;
   "aria-label"?: string;
-  "aria-labelledby"?: string;
   id?: string;
   className?: string;
   /** Showcase only: render a state (hover, focus) without the pointer. */
@@ -40,8 +38,8 @@ const TYPEAHEAD_RESET_MS = 600;
  * through the options, Enter or Space picks, Escape closes, and typing jumps to a label.
  */
 export function Select<T extends string>({
-  value, onChange, options, placeholder = "Select", size = "md", disabled = false, width, id, className,
-  "aria-label": ariaLabel, "aria-labelledby": ariaLabelledBy, "data-force": force,
+  value, onChange, options, placeholder = "Select", size = "md", width, id, className, "aria-label": ariaLabel,
+  "data-force": force,
 }: SelectProps<T>) {
   const listId = useId();
   const [open, setOpen] = useState(false);
@@ -123,8 +121,6 @@ export function Select<T extends string>({
         aria-controls={listId}
         aria-activedescendant={open && active >= 0 ? `${listId}-${active}` : undefined}
         aria-label={ariaLabel}
-        aria-labelledby={ariaLabelledBy}
-        disabled={disabled}
         className={`ui-select ${className ?? ""}`}
         data-size={size}
         data-placeholder={!selected || undefined}

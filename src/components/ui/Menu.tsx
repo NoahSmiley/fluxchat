@@ -11,8 +11,6 @@ import { isMenuItem, MenuList, type MenuEntry } from "./MenuList.js";
 import "./Menu.css";
 
 export { MenuList, type MenuEntry } from "./MenuList.js";
-/** The entry type ContextMenu has always taken. */
-export type ContextMenuEntry = MenuEntry;
 
 interface FloatingMenuProps {
   entries: MenuEntry[];
@@ -160,11 +158,10 @@ interface TriggerProps {
  * A menu that opens from a button (a "more" IconButton). The trigger gets aria-haspopup and
  * aria-expanded; ArrowDown/ArrowUp or Enter on it opens the menu with the first item focused.
  */
-export function DropdownMenu({ trigger, items, side = "bottom", align = "start", "aria-label": ariaLabel }: {
+export function DropdownMenu({ trigger, items, align = "start", "aria-label": ariaLabel }: {
   /** One element that accepts a ref and onClick (a Button or IconButton). */
   trigger: ReactElement;
   items: MenuEntry[];
-  side?: Side;
   align?: Align;
   "aria-label"?: string;
 }) {
@@ -202,7 +199,7 @@ export function DropdownMenu({ trigger, items, side = "bottom", align = "start",
           id={id}
           entries={items}
           anchor={rectOf(anchorEl)}
-          side={side}
+          side="bottom"
           align={align}
           onClose={close}
           autoFocus={open.focusFirst ? "first" : "list"}

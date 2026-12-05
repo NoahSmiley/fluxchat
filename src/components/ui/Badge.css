@@ -36,18 +36,11 @@
   border-radius: var(--radius-pill);
 }
 
-.ui-badge[data-kind="dot"] {
-  width: 8px;
-  height: 8px;
-  border-radius: var(--radius-pill);
-  background: var(--badge-color);
-}
-
 .ui-badge[data-variant="soft"] {
   color: var(--badge-color);
   background: color-mix(in srgb, var(--badge-color) 14%, transparent);
 }
-.ui-badge[data-variant="solid"]:not([data-kind="dot"]) {
+.ui-badge[data-variant="solid"] {
   color: var(--badge-on);
   background: var(--badge-color);
 }
@@ -57,7 +50,7 @@
   color: var(--text-secondary);
   background: var(--bg-modifier-active);
 }
-.ui-badge[data-tone="neutral"][data-variant="solid"]:not([data-kind="dot"]) {
+.ui-badge[data-tone="neutral"][data-variant="solid"] {
   color: var(--text-primary);
   background: var(--bg-hover);
 }

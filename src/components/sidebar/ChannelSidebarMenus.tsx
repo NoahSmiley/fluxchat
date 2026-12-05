@@ -7,7 +7,7 @@ import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useNotifStore, type ChannelNotifSetting, type CategoryNotifSetting } from "@/stores/notifications.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
-import { ContextMenu, MenuList, Popover, type ContextMenuEntry } from "@/components/ui/index.js";
+import { ContextMenu, MenuList, Popover, type MenuEntry } from "@/components/ui/index.js";
 import { PersonVolume } from "@/components/voice/PersonVolume.js";
 import { ChannelSettingsModal, DeleteChannelDialog, deleteChannel } from "@/components/modals/ChannelSettingsModal.js";
 import { CreateChannelModal } from "@/components/modals/CreateChannelModal.js";
@@ -43,7 +43,7 @@ function muteSubmenu(muted: boolean, mentionsMuted: boolean, actions: {
   unmute: () => void;
   toggleMentions: () => void;
   close: () => void;
-}): ContextMenuEntry[] {
+}): MenuEntry[] {
   return [
     ...MUTE_DURATIONS.map(([minutes, label]) => ({
       label,
@@ -67,7 +67,7 @@ function useChannelMenuItems(channel: Channel, isOwnerOrAdmin: boolean, collapse
   if (channel.type === "category") {
     const muted = notif.isCategoryMuted(channel.id);
     const setting = notif.categorySettings[channel.id] ?? "all";
-    const items: ContextMenuEntry[] = [
+    const items: MenuEntry[] = [
       { label: collapsed.has(channel.id) ? "Expand" : "Collapse", onClick: then(() => onToggleCollapse(channel.id)) },
       { type: "separator" },
       {
@@ -100,7 +100,7 @@ function useChannelMenuItems(channel: Channel, isOwnerOrAdmin: boolean, collapse
 
   const muted = notif.isChannelMuted(channel.id);
   const setting = notif.channelSettings[channel.id] ?? "default";
-  const items: ContextMenuEntry[] = [
+  const items: MenuEntry[] = [
     ...(isUnread ? [
       { label: "Mark as read", onClick: then(() => useChatStore.getState().markChannelRead(channel.id)) },
       { type: "separator" } as const,
@@ -143,7 +143,7 @@ function ChannelMenu({ overlay, isOwnerOrAdmin, collapsed, onToggleCollapse, ope
   return <ContextMenu x={overlay.x} y={overlay.y} onClose={() => open(null)} items={items} />;
 }
 
-function roomMenuItems(room: Channel, serverId: string, actions: { rename: () => void; close: () => void }): ContextMenuEntry[] {
+function roomMenuItems(room: Channel, serverId: string, actions: { rename: () => void; close: () => void }): MenuEntry[] {
   const { close } = actions;
   const bitrate = room.bitrate ?? DEFAULT_ROOM_BITRATE;
   const setBitrate = (bps: number) => {
@@ -194,7 +194,7 @@ function SidebarMenu({ overlay, serverId, isOwnerOrAdmin, open }: {
   const hasUnread = useChatStore((s) => s.unreadChannels.size > 0 || Object.keys(s.mentionCounts).length > 0);
   const canOpenRoom = useOpenRoomBlock() === null;
   const close = () => open(null);
-  const items: ContextMenuEntry[] = [
+  const items: MenuEntry[] = [
     ...(isOwnerOrAdmin ? [{ label: "Create channel", onClick: () => open({ kind: "create" }) }] : []),
     ...(canOpenRoom ? [{ label: "Create room", onClick: () => { close(); createRoom(serverId); } }] : []),
   ];
@@ -247,7 +247,7 @@ export function ChannelSidebarMenus({
       return <SidebarMenu overlay={overlay} serverId={serverId} isOwnerOrAdmin={isOwnerOrAdmin} open={open} />;
     case "roomMenu": {
       const { room } = overlay;
-      const items: ContextMenuEntry[] = [{
+      const items: MenuEntry[] = [{
         label: collapsedRooms.has(room.id) ? "Show people" : "Show faces only",
         onClick: () => { onToggleRoomCollapse(room.id); close(); },
       }];
@@ -258,7 +258,7 @@ export function ChannelSidebarMenus({
     }
     case "userMenu": {
       const otherRooms = rooms.filter((r) => r.id !== overlay.roomId && (channelParticipants[r.id]?.length ?? 0) > 0);
-      const moves: ContextMenuEntry[] = !isOwnerOrAdmin
+      const moves: MenuEntry[] = !isOwnerOrAdmin
         ? []
         : otherRooms.length > 0
           ? [
@@ -285,7 +285,7 @@ function PersonMenu({ overlay, adjustable, moves, onClose }: {
   overlay: Extract<SidebarOverlay, { kind: "userMenu" }>;
   /** Someone other than you. */
   adjustable: boolean;
-  moves: ContextMenuEntry[];
+  moves: MenuEntry[];
   onClose: () => void;
 }) {
   const { connectedChannelId, volume, setParticipantVolume } = useVoiceStore(useShallow((s) => ({

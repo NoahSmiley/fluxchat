@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { X } from "lucide-react";
 import { useKeybindsStore, type KeybindAction, type KeybindEntry } from "@/stores/keybinds.js";
-import { IconButton, Kbd } from "@/components/ui/index.js";
+import { IconButton } from "@/components/ui/index.js";
 import { SettingsRow, SettingsSection } from "./SettingsSection.js";
 
 const ACTIONS: Record<KeybindAction, { label: string; description: string }> = {
@@ -35,7 +35,7 @@ function KeybindField({ entry }: { entry: KeybindEntry }) {
         {isRecording ? (
           <span className="keybind-prompt">Press keys</span>
         ) : entry.label ? (
-          <Kbd>{entry.label}</Kbd>
+          <kbd>{entry.label}</kbd>
         ) : (
           <span className="keybind-unset">Not set</span>
         )}

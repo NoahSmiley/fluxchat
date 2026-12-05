@@ -113,10 +113,6 @@ export function ToggleSection() {
         <Item caption="Disabled on"><Toggle checked onChange={() => {}} disabled aria-label="Disabled on" /></Item>
         <Item caption="Live"><Toggle checked={on} onChange={setOn} aria-label="Live toggle" /></Item>
       </Row>
-      <Row label="sm">
-        <Item caption="Off"><Toggle size="sm" checked={false} onChange={() => {}} aria-label="Small off" /></Item>
-        <Item caption="On"><Toggle size="sm" checked onChange={() => {}} aria-label="Small on" /></Item>
-      </Row>
     </Section>
   );
 }
@@ -188,7 +184,6 @@ export function SelectSection() {
         <Item caption="Placeholder"><Select value={device} onChange={setDevice} options={DEVICES} placeholder="Choose a microphone" width={220} aria-label="Microphone" /></Item>
         <Item caption="Hover"><Select value="opus" onChange={() => {}} options={CODECS} width={220} data-force="hover" aria-label="Hover" /></Item>
         <Item caption="Focus"><Select value="opus" onChange={() => {}} options={CODECS} width={220} data-force="focus" aria-label="Focus" /></Item>
-        <Item caption="Disabled"><Select value="opus" onChange={() => {}} options={CODECS} width={220} disabled aria-label="Disabled" /></Item>
         <Item caption="sm"><Select value="usb" onChange={() => {}} options={DEVICES} size="sm" width={200} aria-label="Small" /></Item>
       </Row>
       <Row label="Open">
@@ -254,9 +249,6 @@ export function SegmentedSection() {
               { value: "bottom", label: "", icon: <PanelBottom />, "aria-label": "Bottom" },
             ]}
           />
-        </Item>
-        <Item caption="Disabled">
-          <SegmentedControl aria-label="Disabled" size="sm" disabled value="a" onChange={() => {}} options={[{ value: "a", label: "On" }, { value: "b", label: "Off" }]} />
         </Item>
         <Item caption="fullWidth">
           <div className="sc-w-320">
