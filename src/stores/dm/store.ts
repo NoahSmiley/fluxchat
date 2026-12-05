@@ -35,17 +35,11 @@ export interface DMState {
   clearDMSearch: () => void;
 }
 
-interface DMSnapshot {
-  messages: DMMessage[];
-  hasMore: boolean;
-  cursor: string | null;
-}
-
 /** Last-seen messages per conversation, so switching back renders before the refetch lands. */
-export const dmSnapshots = new Map<string, DMSnapshot>();
+export const dmSnapshots = new Map<string, Pick<DMState, "dmMessages" | "dmHasMore" | "dmCursor">>();
 
-function snapshotDM(dmChannelId: string, state: DMState) {
-  dmSnapshots.set(dmChannelId, { messages: state.dmMessages, hasMore: state.dmHasMore, cursor: state.dmCursor });
+function snapshotDM(dmChannelId: string, { dmMessages, dmHasMore, dmCursor }: DMState) {
+  dmSnapshots.set(dmChannelId, { dmMessages, dmHasMore, dmCursor });
 }
 
 /** The conversation key, or null when it can't be derived (decryption then yields a placeholder). */
@@ -116,14 +110,7 @@ export const useDMStore = create<DMState>((set, get) => ({
     }
 
     const cached = dmSnapshots.get(dmChannelId);
-    set({
-      showingDMs: true,
-      activeDMChannelId: dmChannelId,
-      dmMessages: cached?.messages ?? [],
-      dmHasMore: cached?.hasMore ?? false,
-      dmCursor: cached?.cursor ?? null,
-      loadingDMMessages: !cached,
-    });
+    set({ showingDMs: true, activeDMChannelId: dmChannelId, dmMessages: [], dmHasMore: false, dmCursor: null, ...cached, loadingDMMessages: !cached });
     gateway.send({ type: "join_dm", dmChannelId });
 
     try {

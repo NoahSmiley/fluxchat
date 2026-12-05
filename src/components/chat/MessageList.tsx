@@ -1,25 +1,23 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { CornerDownRight, Paperclip } from "lucide-react";
+import { CornerDownRight, MessageSquareText, Paperclip } from "lucide-react";
 import type { Message } from "@/types/shared.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useUIStore } from "@/stores/ui.js";
 import { API_BASE } from "@/lib/serverUrl.js";
-import { ContextMenu, IconButton, Spinner, TooltipBubble, isMac } from "@/components/ui/index.js";
-import { ChannelMessage, NO_REACTIONS } from "./ChannelMessage.js";
+import { Avatar, Button, ContextMenu, Dialog, IconButton, Spinner, TooltipBubble, isMac } from "@/components/ui/index.js";
+import { MessageRow, NO_REACTIONS } from "./MessageRow.js";
 import { MessageToolbar } from "./MessageToolbar.js";
-import { RemoveEmbedsDialog } from "./RemoveEmbedsDialog.js";
 import { ImageViewer } from "./ImageViewer.js";
-import { DayDivider, JumpToPresent, TextChannelStart, UnreadDivider } from "./ListMarkers.js";
-import { DeleteMessageDialog, type DeleteTarget } from "./DeleteMessageDialog.js";
+import { ChannelStart, Divider, JumpToPresent } from "./ListMarkers.js";
 import { messageMenuEntries, shortcutFor, type MessageCapabilities } from "./messageActions.js";
 import { buildListItems, firstUnreadAfter } from "./messageGroups.js";
-import { renderMessageCached, type RenderedMessage } from "./renderMessage.js";
+import { renderMessageCached, snippetOf, type RenderedMessage } from "./renderMessage.js";
 import { useScrollAnchor } from "./useScrollAnchor.js";
 import { lastSeen, useChatUi } from "./chatUiStore.js";
 import { useEmojiTooltip } from "./useEmojiTooltip.js";
-import { formatClock } from "./time.js";
+import { formatClock, formatShortDateTime } from "./time.js";
 
 const EmojiPicker = lazy(() => import("@/components/EmojiPicker.js"));
 
@@ -54,21 +52,17 @@ function rowElement(scroller: HTMLElement | null, id: string): HTMLElement | nul
 }
 
 export function MessageList() {
-  const {
-    messages, searchResults, members, channels, reactions, customEmojis, activeChannelId, hasMoreMessages, loadingMessages,
-    loadMoreMessages, addReaction, removeReaction, editMessage, deleteMessage, suppressEmbeds, uploadFile, selectChannel,
-  } = useChatStore(useShallow((s) => ({
-    messages: s.messages, searchResults: s.searchResults, members: s.members, channels: s.channels,
-    reactions: s.reactions, customEmojis: s.customEmojis, activeChannelId: s.activeChannelId,
-    hasMoreMessages: s.hasMoreMessages, loadingMessages: s.loadingMessages, loadMoreMessages: s.loadMoreMessages,
-    addReaction: s.addReaction, removeReaction: s.removeReaction, editMessage: s.editMessage,
-    deleteMessage: s.deleteMessage, suppressEmbeds: s.suppressEmbeds, uploadFile: s.uploadFile, selectChannel: s.selectChannel,
-  })));
+  const { messages, searchResults, members, channels, reactions, customEmojis, activeChannelId, hasMoreMessages, loadingMessages } =
+    useChatStore(useShallow((s) => ({
+      messages: s.messages, searchResults: s.searchResults, members: s.members, channels: s.channels, reactions: s.reactions,
+      customEmojis: s.customEmojis, activeChannelId: s.activeChannelId, hasMoreMessages: s.hasMoreMessages, loadingMessages: s.loadingMessages,
+    })));
+  // The stores' actions never change, so they are read where they're used.
+  const { loadMoreMessages, addReaction, removeReaction, editMessage, deleteMessage, suppressEmbeds, uploadFile, selectChannel } = useChatStore.getState();
+  const { startEditing, stopEditing, startReply, focusComposer } = useChatUi.getState();
+  const editingId = useChatUi((s) => s.editingId);
   const self = useAuthStore((s) => s.user);
   const highlightOwnMessages = useUIStore((s) => s.highlightOwnMessages);
-  const { editingId, startEditing, stopEditing, startReply, focusComposer } = useChatUi(useShallow((s) => ({
-    editingId: s.editingId, startEditing: s.startEditing, stopEditing: s.stopEditing, startReply: s.startReply, focusComposer: s.focusComposer,
-  })));
 
   const searching = searchResults !== null;
   const list = searchResults ?? messages;
@@ -185,7 +179,7 @@ export function MessageList() {
   /** The row focused from the keyboard: it shows its toolbar, so Tab reaches the actions. */
   const [keyboardId, setKeyboardId] = useState<string | null>(null);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
-  const [deleting, setDeleting] = useState<DeleteTarget | null>(null);
+  const [deleting, setDeleting] = useState<{ message: Message; authorName: string; authorImage?: string | null } | null>(null);
   const [removingEmbeds, setRemovingEmbeds] = useState<string | null>(null);
   const removeEmbeds = useCallback((id: string, skipConfirm: boolean) => {
     if (skipConfirm) suppressEmbeds(id);
@@ -251,11 +245,7 @@ export function MessageList() {
         return;
       case "delete":
         if (!caps.canDelete) return;
-        setDeleting({
-          id, content: msg.content, createdAt: msg.createdAt, authorName: nameOf(msg.senderId),
-          authorImage: membersById.get(msg.senderId)?.image ?? (msg.senderId === selfId ? self?.image : null),
-          attachmentCount: msg.attachments?.length ?? 0,
-        });
+        setDeleting({ message: msg, authorName: nameOf(msg.senderId), authorImage: membersById.get(msg.senderId)?.image ?? (msg.senderId === selfId ? self?.image : null) });
     }
   }, [byId, capsFor, activeChannelId, startReply, nameOf, startEditing, membersById, selfId, self?.image]);
 
@@ -321,7 +311,7 @@ export function MessageList() {
     }
   }, [byId, rendered, messages, membersByName, flash]);
 
-  // Rows are memoized (ChannelMessage), so they get callbacks that never change, which call the
+  // Rows are memoized (MessageRow), so they get callbacks that never change, which call the
   // latest `act` and `replyClick`: those change with every message that arrives or loads.
   const latest = useRef({ act, replyClick });
   useLayoutEffect(() => {
@@ -354,6 +344,8 @@ export function MessageList() {
 
   const showStart = !searching && !hasMoreMessages && !!activeChannelId;
   const overlayMsg = overlay ? byId.get(overlay.messageId) : undefined;
+  const deletePreview = deleting ? snippetOf(deleting.message.content, 240) : "";
+  const deleteAttachments = deleting?.message.attachments?.length ?? 0;
 
   return (
     <div className="msg-pane">
@@ -384,19 +376,21 @@ export function MessageList() {
         onDrop={handleDrop}
       >
         <div ref={contentRef} className="msg-content">
-          {showStart && <TextChannelStart name={channelName} />}
+          {showStart && (
+            <ChannelStart icon={<MessageSquareText />} title={<>Welcome to {channelName}</>} description={<>This is the start of the {channelName} channel.</>} />
+          )}
           {loadingMessages && <div className="msg-loading"><Spinner size={16} label="Loading older messages" /></div>}
           {searching && list.length === 0 && <p className="msg-empty">No messages match.</p>}
           {items.map((item) => {
-            if (item.kind === "day") return <DayDivider key={item.key} label={item.label} />;
-            if (item.kind === "unread") return <UnreadDivider key={item.key} />;
+            if (item.kind === "day") return <Divider key={item.key} label={item.label} />;
+            if (item.kind === "unread") return <Divider key={item.key} label="New" unread />;
             const msg = item.message;
             const body = rendered.get(msg.id)!;
             const own = msg.senderId === selfId;
             const editing = editingId === msg.id;
             const showToolbar = toolbarFor === msg.id && !editing;
             return (
-              <ChannelMessage
+              <MessageRow
                 key={item.key}
                 message={msg}
                 body={body}
@@ -404,8 +398,8 @@ export function MessageList() {
                 authorName={nameOf(msg.senderId)}
                 authorImage={membersById.get(msg.senderId)?.image ?? (own ? self?.image : null)}
                 replyAuthorImage={body.reply ? membersByName.get(body.reply.author)?.image : null}
+                mentionsMe={body.mentionsMe}
                 own={own}
-                searching={searching}
                 channelLabel={searching ? (channelNames.get(msg.channelId) ?? "unknown") : null}
                 active={overlay?.messageId === msg.id}
                 flash={flashId === msg.id}
@@ -526,25 +520,69 @@ export function MessageList() {
         </Suspense>
       )}
 
-      <RemoveEmbedsDialog
+      {/* Shift-clicking the remove control skips this. */}
+      <Dialog
         open={removingEmbeds !== null}
-        onCancel={() => setRemovingEmbeds(null)}
-        onConfirm={() => {
-          if (removingEmbeds) suppressEmbeds(removingEmbeds);
-          setRemovingEmbeds(null);
-        }}
+        onClose={() => setRemovingEmbeds(null)}
+        size="sm"
+        title="Remove embeds"
+        description="The previews of this message's links will be removed for everyone. Hold Shift when you click the remove button to skip this."
+        footer={(
+          <>
+            <Button variant="secondary" onClick={() => setRemovingEmbeds(null)}>Cancel</Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                if (removingEmbeds) suppressEmbeds(removingEmbeds);
+                setRemovingEmbeds(null);
+              }}
+            >
+              Remove embeds
+            </Button>
+          </>
+        )}
       />
 
       <ImageViewer />
 
-      <DeleteMessageDialog
-        target={deleting}
-        onCancel={() => setDeleting(null)}
-        onConfirm={(id) => {
-          deleteMessage(id);
-          setDeleting(null);
-        }}
-      />
+      <Dialog
+        open={!!deleting}
+        onClose={() => setDeleting(null)}
+        size="sm"
+        title="Delete message"
+        description="It will be removed for everyone. This can't be undone."
+        footer={(
+          <>
+            <Button variant="secondary" onClick={() => setDeleting(null)}>Cancel</Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                if (deleting) deleteMessage(deleting.message.id);
+                setDeleting(null);
+              }}
+            >
+              Delete
+            </Button>
+          </>
+        )}
+      >
+        {/* The message itself, so you can see it's the right one. */}
+        {deleting && (
+          <div className="delete-preview">
+            <Avatar name={deleting.authorName} src={deleting.authorImage} size={32} decorative />
+            <div className="delete-preview-text">
+              <div className="delete-preview-header">
+                <span className="delete-preview-author">{deleting.authorName}</span>
+                <time className="delete-preview-time" dateTime={deleting.message.createdAt}>{formatShortDateTime(deleting.message.createdAt)}</time>
+              </div>
+              {deletePreview && <p className="delete-preview-body">{deletePreview}</p>}
+              {deleteAttachments > 0 && (
+                <p className="delete-preview-meta">{deleteAttachments} {deleteAttachments === 1 ? "attachment" : "attachments"}</p>
+              )}
+            </div>
+          </div>
+        )}
+      </Dialog>
     </div>
   );
 }

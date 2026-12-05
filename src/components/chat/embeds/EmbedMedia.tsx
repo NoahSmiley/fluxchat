@@ -70,16 +70,18 @@ function useAutoplay(ref: React.RefObject<HTMLVideoElement | null>, enabled: boo
 }
 
 /**
- * A GIF from Tenor or Giphy: a silent looping video that plays while it's on screen (on hover
- * when reduced motion is on), with a small GIF mark.
+ * A video file with the browser's controls, its still frame showing until it plays; or, with
+ * `gif`, a GIF from Tenor or Giphy: a silent loop that plays while it's on screen (on hover when
+ * reduced motion is on), with a small GIF mark.
  */
-export function GifVideo({ media, size, label, className = "" }: { media: EmbedMedia; size: Size; label: string; className?: string }) {
+export function EmbedVideo({ media, size, gif, label, className = "" }: { media: EmbedMedia; size: Size; gif?: boolean; label?: string; className?: string }) {
   const ref = useRef<HTMLVideoElement>(null);
   const [state, setState] = useState<LoadState>("loading");
-  useAutoplay(ref, state !== "failed");
+  useAutoplay(ref, !!gif && state !== "failed");
+  const loaded = () => setState("loaded");
   return (
-    <span className={`embed-media embed-gifv ${className}`} style={state === "failed" ? undefined : boxStyle(size)} data-state={state}>
-      {state === "failed" ? <Unavailable label="GIF unavailable" /> : (
+    <span className={`embed-media ${gif ? "embed-gifv" : "embed-file-video"} ${className}`} style={state === "failed" ? undefined : boxStyle(size)} data-state={state}>
+      {state === "failed" ? <Unavailable label={gif ? "GIF unavailable" : "Video unavailable"} /> : (
         <video
           ref={ref}
           src={mediaSrc(media)}
@@ -87,39 +89,19 @@ export function GifVideo({ media, size, label, className = "" }: { media: EmbedM
           width={size.width}
           height={size.height}
           aria-label={label}
-          muted
-          loop
+          muted={gif}
+          loop={gif}
+          controls={!gif}
           playsInline
           preload="metadata"
-          disablePictureInPicture
-          onLoadedData={() => setState("loaded")}
+          disablePictureInPicture={gif}
+          onLoadedData={gif ? loaded : undefined}
+          onLoadedMetadata={gif ? undefined : loaded}
           onError={() => setState("failed")}
-          onMouseEnter={(e) => e.currentTarget.paused && e.currentTarget.play().catch(() => {})}
+          onMouseEnter={gif ? (e) => e.currentTarget.paused && e.currentTarget.play().catch(() => {}) : undefined}
         />
       )}
-      <span className="embed-gifv-mark" aria-hidden="true">GIF</span>
-    </span>
-  );
-}
-
-/** A video file with the browser's controls, its still frame showing until it plays. */
-export function FileVideo({ media, size, className = "" }: { media: EmbedMedia; size: Size; className?: string }) {
-  const [state, setState] = useState<LoadState>("loading");
-  return (
-    <span className={`embed-media embed-file-video ${className}`} style={state === "failed" ? undefined : boxStyle(size)} data-state={state}>
-      {state === "failed" ? <Unavailable label="Video unavailable" /> : (
-        <video
-          src={mediaSrc(media)}
-          poster={media.poster ? imageSrc(media.poster, coverWidth(media.poster, size)) : undefined}
-          width={size.width}
-          height={size.height}
-          controls
-          playsInline
-          preload="metadata"
-          onLoadedMetadata={() => setState("loaded")}
-          onError={() => setState("failed")}
-        />
-      )}
+      {gif && <span className="embed-gifv-mark" aria-hidden="true">GIF</span>}
     </span>
   );
 }

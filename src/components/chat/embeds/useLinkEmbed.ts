@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useReducer } from "react";
 import type { Embed } from "@/types/shared.js";
 import { getLinkPreview } from "@/lib/api/index.js";
 
@@ -28,25 +28,21 @@ function load(url: string): Promise<Embed | null> {
   return request;
 }
 
-/** The embed for `url`: undefined while loading, null when it shows nothing. Off when `skip`. */
-export function useLinkEmbed(url: string, skip: boolean): Embed | null | undefined {
-  const [embed, setEmbed] = useState<{ url: string; value: Embed | null } | null>(
-    () => (cache.has(url) ? { url, value: cache.get(url) ?? null } : null),
-  );
+/** The embed for `url`: undefined while loading, null when it shows nothing. */
+export function useLinkEmbed(url: string): Embed | null | undefined {
+  const [, loaded] = useReducer((n: number) => n + 1, 0);
   const known = cache.has(url);
 
   useEffect(() => {
-    if (skip || known) return;
+    if (known) return;
     let cancelled = false;
-    load(url).then((value) => {
-      if (!cancelled) setEmbed({ url, value });
+    load(url).then(() => {
+      if (!cancelled) loaded();
     });
     return () => {
       cancelled = true;
     };
-  }, [url, skip, known]);
+  }, [url, known]);
 
-  if (skip) return undefined;
-  if (cache.has(url)) return cache.get(url) ?? null;
-  return embed?.url === url ? embed.value : undefined;
+  return known ? cache.get(url) ?? null : undefined;
 }

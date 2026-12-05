@@ -1,18 +1,21 @@
 import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
-import { Star, StarOff } from "lucide-react";
+import { Apple, Car, Clock, Flag, Heart, Leaf, Lightbulb, Search, Smile, Star, StarOff, Volleyball, type LucideIcon } from "lucide-react";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useAuthStore } from "@/stores/auth.js";
 import * as api from "@/lib/api/index.js";
-import { favoritesCache } from "@/lib/emojiCache.js";
-import { ContextMenu, Popover } from "./ui/index.js";
-import { EmojiPickerTabs } from "./EmojiPickerTabs.js";
-import { EmojiSearchField } from "./EmojiSearch.js";
+import { prefetchEmojiFavorites, useEmojiFavorites } from "@/lib/emojiCache.js";
+import { Avatar, ContextMenu, Input, Popover, Tooltip } from "./ui/index.js";
 import { EmojiGlyph, EmojiSection, cellId } from "./EmojiGrid.js";
 import { buildSections, loadRecents, recordRecent, searchSections, GRID_COLUMNS, type PickerCell } from "./emojiPickerData.js";
 
-/** Sections rendered at once on open; the rest render as they scroll near. */
 /** Rows of emoji rendered as the picker opens: over twice what it shows; the rest as they scroll near. */
 const EAGER_ROWS = 24;
+
+/** The jump bar's icons; custom emoji sections show their uploader. */
+const CATEGORY_ICONS: Record<string, LucideIcon> = {
+  recent: Clock, favorites: Star, people: Smile, nature: Leaf, foods: Apple, activity: Volleyball,
+  places: Car, objects: Lightbulb, symbols: Heart, flags: Flag,
+};
 
 interface EmojiPickerProps {
   onSelect: (emoji: string) => void;
@@ -36,14 +39,13 @@ interface NavCell {
 export default function EmojiPicker({ onSelect, onClose, placement, anchor }: EmojiPickerProps) {
   const customEmojis = useChatStore((s) => s.customEmojis);
   const selfId = useAuthStore((s) => s.user?.id);
+  const { standard: standardFavorites, customIds: customFavoriteIds } = useEmojiFavorites();
   const pickerId = useId().replace(/:/g, "");
   const gridId = `${pickerId}-grid`;
 
   const [marker, setMarker] = useState<HTMLSpanElement | null>(null);
   const [search, setSearch] = useState("");
   const query = useDeferredValue(search.trim());
-  const [standardFavorites, setStandardFavorites] = useState(() => favoritesCache.standard ?? new Set<string>());
-  const [customFavoriteIds, setCustomFavoriteIds] = useState(() => favoritesCache.customIds ?? new Set<string>());
   const [recents] = useState(loadRecents);
   const [active, setActive] = useState<{ row: number; col: number } | null>(null);
   const [visibleSection, setVisibleSection] = useState<string | null>(null);
@@ -52,15 +54,7 @@ export default function EmojiPicker({ onSelect, onClose, placement, anchor }: Em
   const scrollRef = useRef<HTMLDivElement>(null);
   const sectionEls = useRef(new Map<string, HTMLElement>());
 
-  useEffect(() => {
-    api.getEmojiFavorites()
-      .then((favorites) => {
-        favoritesCache.set(favorites);
-        setStandardFavorites(new Set(favorites.standard));
-        setCustomFavoriteIds(new Set(favorites.customIds));
-      })
-      .catch(() => {});
-  }, []);
+  useEffect(() => prefetchEmojiFavorites(), []);
 
   const searching = query.length > 0;
   const sections = useMemo(
@@ -70,30 +64,23 @@ export default function EmojiPicker({ onSelect, onClose, placement, anchor }: Em
     [searching, query, customEmojis, standardFavorites, customFavoriteIds, recents, selfId],
   );
 
-  // Rows of cells across sections (each section starts a row), for the arrow keys.
-  const rows = useMemo(() => {
-    const out: NavCell[][] = [];
+  // Rows of cells across sections (each section starts a row) for the arrow keys, the rows above
+  // each section, and each cell's place.
+  const { rows, rowsBefore, positions } = useMemo(() => {
+    const rows: NavCell[][] = [];
+    const rowsBefore: number[] = [];
+    const positions = new Map<string, { row: number; col: number }>();
     for (const section of sections) {
+      rowsBefore.push(rows.length);
       for (let i = 0; i < section.cells.length; i += GRID_COLUMNS) {
-        out.push(section.cells.slice(i, i + GRID_COLUMNS).map((cell) => ({ sectionId: section.id, cell })));
+        rows.push(section.cells.slice(i, i + GRID_COLUMNS).map((cell, col) => {
+          positions.set(`${section.id}-${cell.key}`, { row: rows.length, col });
+          return { sectionId: section.id, cell };
+        }));
       }
     }
-    return out;
+    return { rows, rowsBefore, positions };
   }, [sections]);
-  /** Rows of emoji above each section. */
-  const rowsBefore = useMemo(() => {
-    let total = 0;
-    return sections.map((section) => {
-      const before = total;
-      total += Math.ceil(section.cells.length / GRID_COLUMNS);
-      return before;
-    });
-  }, [sections]);
-  const positions = useMemo(() => {
-    const map = new Map<string, { row: number; col: number }>();
-    rows.forEach((row, r) => row.forEach((nav, c) => map.set(`${nav.sectionId}-${nav.cell.key}`, { row: r, col: c })));
-    return map;
-  }, [rows]);
 
   // A new search highlights its best match, so Enter picks it.
   useEffect(() => {
@@ -122,22 +109,13 @@ export default function EmojiPicker({ onSelect, onClose, placement, anchor }: Em
   }, [customFavoriteIds, standardFavorites]);
 
   async function toggleFavorite(cell: PickerCell, favorite: boolean) {
-    if (cell.custom) {
-      const id = cell.custom.id;
-      await (favorite ? api.removeCustomFavorite(id) : api.addCustomFavorite(id));
-      const next = new Set(customFavoriteIds);
-      if (favorite) next.delete(id);
-      else next.add(id);
-      setCustomFavoriteIds(next);
-      favoritesCache.set({ standard: [...standardFavorites], customIds: [...next] });
-    } else {
-      await (favorite ? api.removeStandardFavorite(cell.value) : api.addStandardFavorite(cell.value));
-      const next = new Set(standardFavorites);
-      if (favorite) next.delete(cell.value);
-      else next.add(cell.value);
-      setStandardFavorites(next);
-      favoritesCache.set({ standard: [...next], customIds: [...customFavoriteIds] });
-    }
+    const key = cell.custom?.id ?? cell.value;
+    if (cell.custom) await (favorite ? api.removeCustomFavorite(key) : api.addCustomFavorite(key));
+    else await (favorite ? api.removeStandardFavorite(key) : api.addStandardFavorite(key));
+    const next = new Set(cell.custom ? useEmojiFavorites.getState().customIds : useEmojiFavorites.getState().standard);
+    if (favorite) next.delete(key);
+    else next.add(key);
+    useEmojiFavorites.setState(cell.custom ? { customIds: next } : { standard: next });
   }
 
   // Keep the highlighted cell in view (scrolling its section in first if it hasn't rendered yet).
@@ -207,7 +185,7 @@ export default function EmojiPicker({ onSelect, onClose, placement, anchor }: Em
   }
 
   const anchorEl = anchor ?? marker?.parentElement ?? null;
-  const shownSection = searching ? "results" : (visibleSection ?? sections[0]?.id ?? null);
+  const shownSection = visibleSection ?? sections[0]?.id ?? null;
 
   return (
     <>
@@ -225,14 +203,45 @@ export default function EmojiPicker({ onSelect, onClose, placement, anchor }: Em
         aria-label="Emoji picker"
       >
         <div className="ep">
-          <EmojiSearchField
-            value={search}
-            onChange={setSearch}
-            onKeyDown={onKeyDown}
-            gridId={gridId}
-            activeId={activeDomId}
-          />
-          {!searching && <EmojiPickerTabs sections={sections} activeId={shownSection} onJump={jumpTo} />}
+          {/* Focus stays here while the arrow keys move through the grid (aria-activedescendant names the highlighted emoji). */}
+          <div className="ep-search">
+            <Input
+              size="sm"
+              icon={<Search />}
+              placeholder="Search emoji"
+              aria-label="Search emoji"
+              role="combobox"
+              aria-expanded
+              aria-controls={gridId}
+              aria-activedescendant={activeDomId ?? undefined}
+              autoComplete="off"
+              spellCheck={false}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={onKeyDown}
+            />
+          </div>
+          {!searching && (
+            <nav className="ep-jump" aria-label="Emoji categories">
+              {sections.map((section) => {
+                const Icon = CATEGORY_ICONS[section.id] ?? Smile;
+                return (
+                  <Tooltip key={section.id} content={section.title} side="bottom" describe={false}>
+                    <button
+                      type="button"
+                      className="ep-jump-btn"
+                      tabIndex={-1}
+                      aria-label={section.title}
+                      aria-current={shownSection === section.id || undefined}
+                      onClick={() => jumpTo(section.id)}
+                    >
+                      {section.uploader ? <Avatar name={section.uploader.name} src={section.uploader.image} size={16} decorative /> : <Icon />}
+                    </button>
+                  </Tooltip>
+                );
+              })}
+            </nav>
+          )}
           <div ref={scrollRef} id={gridId} className="ep-scroll" role="listbox" aria-label="Emoji" onScroll={onScroll}>
             {sections.map((section, i) => (
               <EmojiSection

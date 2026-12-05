@@ -1,39 +1,221 @@
-import type { ActivityInfo } from "@/types/shared.js";
+import type { ActivityInfo, Channel, Message, WSServerEventOf } from "@/types/shared.js";
 import { gateway } from "@/lib/ws.js";
 import { dbg } from "@/lib/debug.js";
+import { isUserMentioned } from "@/lib/mention.js";
+import { playMessageSound, showDesktopNotification, shouldNotifyChannel } from "@/lib/notifications.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useCryptoStore } from "@/stores/crypto.js";
-import { useChatStore } from "./store.js";
-import { voiceStore } from "./voice.js";
-import {
-  handleMessage,
-  handleTyping,
-  handleMessageEdit,
-  handleMessageEmbeds,
-  handleMessageDelete,
-  handleReactionAdd,
-  handleReactionRemove,
-} from "./events-messages.js";
-import {
-  handlePresence,
-  handleActivityUpdate,
-  handleMemberJoined,
-  handleMemberLeft,
-  handleServerUpdated,
-  handleMemberRoleUpdated,
-  handleProfileUpdate,
-} from "./events-members.js";
-import { handleChannelUpdate, handleRoomCreated, handleRoomCreatorChanged, handleRoomDeleted, handleRoomLockToggled } from "./events-channels.js";
-import {
-  handleRoomKnock,
-  handleRoomKnockAccepted,
-  handleRoomInvite,
-  handleRoomForceMove,
-  handleSoundboardPlay,
-  handleVoiceJoinLeave,
-} from "./events-voice.js";
+import { useDMStore } from "@/stores/dm/store.js";
+import { useNotifStore } from "@/stores/notifications.js";
+// Join/leave cues and soundboard playback belong to the voice store.
+import { handleSoundboardPlay, handleVoiceJoinLeave } from "@/stores/voice/gateway-sounds.js";
+import { channelSnapshots, updateSnapshotMessages, useChatStore } from "./store.js";
+
+const { getState: get, setState: set } = useChatStore;
+
+let voiceModule: Promise<typeof import("@/stores/voice/store.js")> | undefined;
+
+/** Loaded on demand so the chat store doesn't pull in the voice stack (LiveKit, audio pipeline) at import time. */
+async function voiceStore() {
+  voiceModule ??= import("@/stores/voice/store.js");
+  return (await voiceModule).useVoiceStore.getState();
+}
 
 const ACTIVITY_POLL_MS = 15_000;
+const TOAST_TTL_MS = 15_000;
+
+// ── Messages ──
+
+function handleMessage({ message, attachments }: WSServerEventOf<"message">) {
+  const msg: Message = attachments?.length ? { ...message, attachments } : message;
+  const state = get();
+  const self = useAuthStore.getState().user;
+  const isFromSelf = msg.senderId === self?.id;
+  const channel = state.channels.find((c) => c.id === msg.channelId);
+
+  if (msg.channelId === state.activeChannelId) {
+    set((s) => ({ messages: [...s.messages, msg] }));
+  } else if (!isFromSelf) {
+    trackUnread(msg, channel?.parentId ?? null, self?.username);
+    const snapshot = channelSnapshots.get(msg.channelId);
+    if (snapshot) snapshot.messages = [...snapshot.messages, msg];
+  }
+
+  if (isFromSelf || (msg.channelId === state.activeChannelId && document.hasFocus())) return;
+  if (shouldNotifyChannel(msg.channelId, msg.content, channel?.parentId, self?.username)) {
+    playMessageSound();
+    showDesktopNotification(state.members.find((m) => m.userId === msg.senderId)?.username ?? "Someone", msg.content);
+  }
+}
+
+/** Unread dot unless the channel/category is muted; mention badge unless mentions are muted too. */
+function trackUnread(msg: Message, parentId: string | null, selfUsername: string | undefined) {
+  const notif = useNotifStore.getState();
+  const muted = notif.isChannelMuted(msg.channelId) || (!!parentId && notif.isCategoryMuted(parentId));
+  const mentionMuted = notif.isChannelMentionMuted(msg.channelId) || (!!parentId && notif.isCategoryMentionMuted(parentId));
+  const countMention = !!selfUsername && isUserMentioned(msg.content, selfUsername) && !mentionMuted;
+  if (muted && !countMention) return;
+  set((s) => ({
+    ...(!muted && { unreadChannels: new Set(s.unreadChannels).add(msg.channelId) }),
+    ...(countMention && { mentionCounts: { ...s.mentionCounts, [msg.channelId]: (s.mentionCounts[msg.channelId] ?? 0) + 1 } }),
+  }));
+}
+
+/** Applies `update` to every list that shows the message: the channel, search results, snapshots. */
+function updateLists(messageId: string, update: (messages: Message[]) => Message[]) {
+  set((s) => {
+    const inMessages = s.messages.some((m) => m.id === messageId);
+    const inSearch = s.searchResults?.some((m) => m.id === messageId) ?? false;
+    if (!inMessages && !inSearch) return s;
+    return {
+      ...(inMessages && { messages: update(s.messages) }),
+      ...(inSearch && s.searchResults && { searchResults: update(s.searchResults) }),
+    };
+  });
+  updateSnapshotMessages(update);
+}
+
+function updateMessage(messageId: string, change: (m: Message) => Message) {
+  updateLists(messageId, (messages) => messages.map((m) => (m.id === messageId ? change(m) : m)));
+}
+
+export function handleMessageEmbeds({ messageId, embeds, suppressEmbeds }: WSServerEventOf<"message_embeds">) {
+  updateMessage(messageId, (m) => ({ ...m, embeds, suppressEmbeds: suppressEmbeds || m.suppressEmbeds || undefined }));
+}
+
+/** Adds or takes away `userId`'s `emoji` on a message; a reaction nobody is left in goes. */
+function react(messageId: string, emoji: string, userId: string, add: boolean) {
+  set((s) => {
+    const groups = s.reactions[messageId] ?? [];
+    const group = groups.find((g) => g.emoji === emoji);
+    if (!!group?.userIds.includes(userId) === add) return s;
+    const userIds = add ? [...(group?.userIds ?? []), userId] : group!.userIds.filter((id) => id !== userId);
+    const next = group ? groups.map((g) => (g === group ? { ...g, userIds } : g)) : [...groups, { emoji, userIds }];
+    return { reactions: { ...s.reactions, [messageId]: next.filter((g) => g.userIds.length > 0) } };
+  });
+}
+
+function handleTyping({ channelId, userId, active }: WSServerEventOf<"typing">) {
+  set((s) => {
+    const typers = s.typingUsers[channelId];
+    if ((typers?.has(userId) ?? false) === active) return s;
+    const next = new Set(typers);
+    if (active) next.add(userId);
+    else next.delete(userId);
+    return { typingUsers: { ...s.typingUsers, [channelId]: next } };
+  });
+}
+
+// ── People ──
+
+function handlePresence({ userId, status }: WSServerEventOf<"presence">) {
+  // The server masks invisible users as "offline" to everyone, including the user
+  // themselves; ignore that echo so our own invisible status survives.
+  if (status === "offline" && userId === useAuthStore.getState().user?.id) return;
+
+  set((s) => {
+    const wasOnline = s.onlineUsers.has(userId);
+    if (status === "offline" ? !wasOnline : wasOnline && s.userStatuses[userId] === status) return s;
+
+    const onlineUsers = new Set(s.onlineUsers);
+    const userStatuses = { ...s.userStatuses };
+    if (status === "offline") {
+      onlineUsers.delete(userId);
+      delete userStatuses[userId];
+    } else {
+      onlineUsers.add(userId);
+      userStatuses[userId] = status;
+    }
+    return { onlineUsers, userStatuses };
+  });
+}
+
+function handleActivityUpdate({ userId, activity }: WSServerEventOf<"activity_update">) {
+  set((s) => {
+    const userActivities = { ...s.userActivities };
+    if (activity) userActivities[userId] = activity;
+    else delete userActivities[userId];
+    return { userActivities };
+  });
+}
+
+function handleMemberJoined({ type: _type, ...member }: WSServerEventOf<"member_joined">) {
+  const { activeServerId, members } = get();
+  if (member.serverId !== activeServerId || members.some((m) => m.userId === member.userId)) return;
+  // Someone new has no header yet.
+  set((s) => ({ members: [...s.members, { ...member, joinedAt: new Date().toISOString(), bannerCss: null }] }));
+}
+
+function handleMemberRoleUpdated({ serverId, userId, role }: WSServerEventOf<"member_role_updated">) {
+  const isSelf = userId === useAuthStore.getState().user?.id;
+  set((s) => ({
+    members: s.members.map((m) => (m.userId === userId && m.serverId === serverId ? { ...m, role } : m)),
+    servers: isSelf ? s.servers.map((sv) => (sv.id === serverId ? { ...sv, role } : sv)) : s.servers,
+  }));
+}
+
+/**
+ * Someone's profile changed: everywhere that shows them takes it at once (calls follow in
+ * src/stores/voice/events.ts). Absent JSON keys mean "unchanged", so spreading only overwrites
+ * what the server sent.
+ */
+function handleProfileUpdate({ type: _type, userId, ...changes }: WSServerEventOf<"profile_update">) {
+  set((s) => ({ members: s.members.map((m) => (m.userId === userId ? { ...m, ...changes } : m)) }));
+  // Yourself: your own profile, also when it changed on another device or by signing in again.
+  const self = useAuthStore.getState().user;
+  if (self?.id === userId) useAuthStore.setState({ user: { ...self, ...changes } });
+  // Direct messages name the other person from the conversation list.
+  useDMStore.setState((s) => ({
+    dmChannels: s.dmChannels.map((dm) => (dm.otherUser.id === userId ? { ...dm, otherUser: { ...dm.otherUser, ...changes } } : dm)),
+  }));
+}
+
+// ── Channels and rooms ──
+
+function patchChannel(channelId: string, patch: Partial<Channel>) {
+  set((s) => ({ channels: s.channels.map((c) => (c.id === channelId ? { ...c, ...patch } : c)) }));
+}
+
+function handleChannelUpdate({ channelId, name, bitrate }: WSServerEventOf<"channel_update">) {
+  patchChannel(channelId, { ...(name != null && { name }), bitrate });
+  if (bitrate == null) return;
+  voiceStore().then((voice) => {
+    if (voice.connectedChannelId === channelId) voice.applyBitrate(bitrate);
+  });
+}
+
+function handleRoomDeleted({ channelId, serverId }: WSServerEventOf<"room_deleted">) {
+  const { activeServerId, activeChannelId, channels, selectChannel } = get();
+  if (serverId !== activeServerId) return;
+
+  const wasActive = activeChannelId === channelId;
+  set({
+    channels: channels.filter((c) => c.id !== channelId),
+    ...(wasActive && { activeChannelId: null, messages: [], reactions: {} }),
+  });
+  if (wasActive) {
+    const fallback = channels.find((c) => c.type === "text");
+    if (fallback) selectChannel(fallback.id);
+  }
+
+  voiceStore().then((voice) => {
+    if (voice.connectedChannelId === channelId) voice.leaveVoiceChannel();
+  });
+}
+
+function handleRoomKnock({ channelId, userId, username }: WSServerEventOf<"room_knock">) {
+  const timestamp = Date.now();
+  set((s) => ({ roomKnocks: [...s.roomKnocks, { channelId, userId, username, timestamp }] }));
+  setTimeout(() => get().dismissKnock(timestamp), TOAST_TTL_MS);
+}
+
+function handleRoomInvite({ channelId, channelName, inviterUsername, serverId }: WSServerEventOf<"room_invite">) {
+  const timestamp = Date.now();
+  set((s) => ({ roomInvites: [...s.roomInvites, { channelId, channelName, inviterUsername, serverId, timestamp }] }));
+  setTimeout(() => get().dismissRoomInvite(timestamp), TOAST_TTL_MS);
+}
+
+// ── The connection ──
 
 let activityPoll: ReturnType<typeof setInterval> | null = null;
 let lastActivityName: string | null = null;
@@ -62,13 +244,13 @@ function stopActivityPolling() {
 gateway.onConnect(() => {
   // Presence is re-sent by the server after (re)connect; start from just ourselves.
   const user = useAuthStore.getState().user;
-  useChatStore.setState({
+  set({
     onlineUsers: new Set(user ? [user.id] : []),
     userStatuses: user ? { [user.id]: user.status ?? "online" } : {},
     userActivities: {},
   });
 
-  const { channels, activeChannelId } = useChatStore.getState();
+  const { channels, activeChannelId } = get();
   const textChannels = channels.filter((c) => c.type === "text");
   if (textChannels.length > 0) {
     for (const channel of textChannels) gateway.send({ type: "join_channel", channelId: channel.id });
@@ -90,30 +272,36 @@ gateway.on((event) => {
   switch (event.type) {
     case "message": return handleMessage(event);
     case "typing": return handleTyping(event);
-    case "message_edit": return handleMessageEdit(event);
+    // The old embeds were for the old text; the server sends new ones (until then, links are asked for).
+    case "message_edit": return updateMessage(event.messageId, (m) => ({ ...m, content: event.content, editedAt: event.editedAt, embeds: undefined }));
     case "message_embeds": return handleMessageEmbeds(event);
-    case "message_delete": return handleMessageDelete(event);
-    case "reaction_add": return handleReactionAdd(event);
-    case "reaction_remove": return handleReactionRemove(event);
+    case "message_delete": return updateLists(event.messageId, (messages) => messages.filter((m) => m.id !== event.messageId));
+    case "reaction_add": return react(event.messageId, event.emoji, event.userId, true);
+    case "reaction_remove": return react(event.messageId, event.emoji, event.userId, false);
 
     case "presence": return handlePresence(event);
     case "activity_update": return handleActivityUpdate(event);
     case "member_joined": return handleMemberJoined(event);
-    case "member_left": return handleMemberLeft(event);
+    case "member_left":
+      if (event.serverId === get().activeServerId) set((s) => ({ members: s.members.filter((m) => m.userId !== event.userId) }));
+      return;
     case "member_role_updated": return handleMemberRoleUpdated(event);
     case "profile_update": return handleProfileUpdate(event);
-    case "server_updated": return handleServerUpdated(event);
+    case "server_updated": return set((s) => ({ servers: s.servers.map((sv) => (sv.id === event.serverId ? { ...sv, name: event.name } : sv)) }));
 
     case "channel_update": return handleChannelUpdate(event);
-    case "room_created": return handleRoomCreated(event);
+    case "room_created":
+      if (event.channel.serverId !== get().activeServerId) return;
+      return set((s) => (s.channels.some((c) => c.id === event.channel.id) ? s : { channels: [...s.channels, event.channel] }));
     case "room_deleted": return handleRoomDeleted(event);
-    case "room_lock_toggled": return handleRoomLockToggled(event);
-    case "room_creator_changed": return handleRoomCreatorChanged(event);
+    case "room_lock_toggled": return patchChannel(event.channelId, { isLocked: event.isLocked });
+    // The room's runner left; it now belongs to whoever has been in it longest.
+    case "room_creator_changed": return patchChannel(event.channelId, { creatorId: event.creatorId });
 
     case "room_knock": return handleRoomKnock(event);
-    case "room_knock_accepted": return handleRoomKnockAccepted(event);
+    case "room_knock_accepted": return void voiceStore().then((voice) => voice.joinVoiceChannel(event.channelId));
     case "room_invite": return handleRoomInvite(event);
-    case "room_force_move": return handleRoomForceMove(event);
+    case "room_force_move": return void voiceStore().then((voice) => voice.joinVoiceChannel(event.targetChannelId));
     case "soundboard_play": return handleSoundboardPlay(event);
     case "voice_join_leave": return handleVoiceJoinLeave(event);
 

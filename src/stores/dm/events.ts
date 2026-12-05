@@ -12,8 +12,8 @@ async function receiveDM(message: DMMessage) {
     useDMStore.setState((s) => (s.activeDMChannelId === message.dmChannelId ? { dmMessages: [...s.dmMessages, message] } : s));
   } else {
     const snapshot = dmSnapshots.get(message.dmChannelId);
-    if (snapshot) snapshot.messages = [...snapshot.messages, message];
-    else dmSnapshots.set(message.dmChannelId, { messages: [message], hasMore: true, cursor: null });
+    if (snapshot) snapshot.dmMessages = [...snapshot.dmMessages, message];
+    else dmSnapshots.set(message.dmChannelId, { dmMessages: [message], dmHasMore: true, dmCursor: null });
   }
 
   let dm = dmChannels.find((d) => d.id === message.dmChannelId);

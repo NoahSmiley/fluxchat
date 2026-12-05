@@ -10,14 +10,13 @@ import { API_BASE } from "@/lib/serverUrl.js";
 import { Avatar, Button, ContextMenu, IconButton, Spinner, type AvatarStatus } from "@/components/ui/index.js";
 import { ConversationHeader, SearchResultsBar } from "./ChatHeader.js";
 import { Composer } from "./Composer.js";
-import { ReplyBar } from "./ComposerParts.js";
-import { DirectMessage } from "./DirectMessage.js";
+import { MessageRow } from "./MessageRow.js";
 import { MessageToolbar } from "./MessageToolbar.js";
 import { ImageViewer } from "./ImageViewer.js";
-import { ChannelStart, DayDivider } from "./ListMarkers.js";
+import { ChannelStart, Divider } from "./ListMarkers.js";
 import { messageMenuEntries, type MessageCapabilities } from "./messageActions.js";
 import { buildListItems } from "./messageGroups.js";
-import { composeReply, renderMessageCached } from "./renderMessage.js";
+import { renderMessageCached } from "./renderMessage.js";
 import { useScrollAnchor } from "./useScrollAnchor.js";
 import { useChatUi } from "./chatUiStore.js";
 
@@ -81,36 +80,26 @@ function DMSearch({ active, onSearch, onClear }: { active: boolean; onSearch: (q
 }
 
 export function DMChatView() {
-  const {
-    dmMessages, sendDM, loadMoreDMMessages, dmHasMore, loadingDMMessages, dmChannels, activeDMChannelId, decrypted,
-    searchDMMessages, dmSearchResults, dmSearchQuery, clearDMSearch, dmError, clearDmError, retryEncryptionSetup,
-  } = useDMStore(useShallow((s) => ({
-    dmMessages: s.dmMessages, sendDM: s.sendDM, loadMoreDMMessages: s.loadMoreDMMessages,
-    dmHasMore: s.dmHasMore, loadingDMMessages: s.loadingDMMessages, dmChannels: s.dmChannels,
-    activeDMChannelId: s.activeDMChannelId, decrypted: s.decrypted,
-    searchDMMessages: s.searchDMMessages, dmSearchResults: s.dmSearchResults,
-    dmSearchQuery: s.dmSearchQuery, clearDMSearch: s.clearDMSearch,
-    dmError: s.dmError, clearDmError: s.clearDmError, retryEncryptionSetup: s.retryEncryptionSetup,
-  })));
+  const { dmMessages, dmHasMore, loadingDMMessages, dmChannels, activeDMChannelId, decrypted, dmSearchResults, dmSearchQuery, dmError } =
+    useDMStore(useShallow((s) => ({
+      dmMessages: s.dmMessages, dmHasMore: s.dmHasMore, loadingDMMessages: s.loadingDMMessages, dmChannels: s.dmChannels,
+      activeDMChannelId: s.activeDMChannelId, decrypted: s.decrypted, dmSearchResults: s.dmSearchResults,
+      dmSearchQuery: s.dmSearchQuery, dmError: s.dmError,
+    })));
+  // The stores' actions never change, so they are read where they're used.
+  const { sendDM, loadMoreDMMessages, searchDMMessages, clearDMSearch, clearDmError, retryEncryptionSetup } = useDMStore.getState();
   const { onlineUsers, userStatuses, customEmojis } = useChatStore(useShallow((s) => ({
     onlineUsers: s.onlineUsers, userStatuses: s.userStatuses, customEmojis: s.customEmojis,
   })));
   const self = useAuthStore((s) => s.user);
-  const { spellcheck, setSpellcheck, showSendButton, setShowSendButton, highlightOwnMessages } = useUIStore(useShallow((s) => ({
-    spellcheck: s.spellcheck, setSpellcheck: s.setSpellcheck, showSendButton: s.showSendButton,
-    setShowSendButton: s.setShowSendButton, highlightOwnMessages: s.highlightOwnMessages,
-  })));
-  const { reply, replyPing, focusTick, startReply, cancelReply, setReplyPing, focusComposer } = useChatUi(useShallow((s) => ({
-    reply: s.reply, replyPing: s.replyPing, focusTick: s.focusTick, startReply: s.startReply,
-    cancelReply: s.cancelReply, setReplyPing: s.setReplyPing, focusComposer: s.focusComposer,
-  })));
+  const highlightOwnMessages = useUIStore((s) => s.highlightOwnMessages);
+  const { startReply, focusComposer } = useChatUi.getState();
 
   const dm = dmChannels.find((d) => d.id === activeDMChannelId);
   const other = dm?.otherUser;
   const otherStatus = (other && (userStatuses[other.id] ?? (onlineUsers.has(other.id) ? "online" : "offline"))) || "offline";
   const searching = dmSearchResults !== null;
   const list = dmSearchResults ?? dmMessages;
-  const replying = reply && reply.channelId === activeDMChannelId ? reply : null;
 
   const textOf = useCallback((msg: DMMessage) => decrypted[msg.id] ?? undecryptedText(msg.ciphertext), [decrypted]);
   const nameOf = useCallback((senderId: string) => (
@@ -156,7 +145,7 @@ export function DMChatView() {
   const byId = useMemo(() => new Map(list.map((m) => [m.id, m])), [list]);
   const menuMsg = menu ? byId.get(menu.id) : undefined;
 
-  // Rows are memoized (DirectMessage): their callbacks never change and reach the latest state here.
+  // Rows are memoized (MessageRow): their callbacks never change and reach the latest state here.
   const latest = useRef({ byId, reply_ });
   useLayoutEffect(() => {
     latest.current = { byId, reply_ };
@@ -214,13 +203,13 @@ export function DMChatView() {
             {loadingDMMessages && <div className="msg-loading"><Spinner size={16} label="Loading older messages" /></div>}
             {searching && list.length === 0 && <p className="msg-empty">No messages match.</p>}
             {items.map((item) => {
-              if (item.kind === "day") return <DayDivider key={item.key} label={item.label} />;
+              if (item.kind === "day") return <Divider key={item.key} label={item.label} />;
               if (item.kind !== "message") return null;
               const msg = item.message;
               const body = rendered.get(msg.id)!;
               const own = msg.senderId === self?.id;
               return (
-                <DirectMessage
+                <MessageRow
                   key={item.key}
                   message={msg}
                   body={body}
@@ -228,6 +217,7 @@ export function DMChatView() {
                   authorName={nameOf(msg.senderId)}
                   authorImage={imageOf(msg.senderId)}
                   replyAuthorImage={body.reply ? imageOf(body.reply.author === self?.username ? self.id : other?.id ?? "") : null}
+                  mentionsMe={body.mentionsMe && !own}
                   own={own}
                   active={menu?.id === msg.id}
                   focusTarget={msg.id === list[list.length - 1]?.id}
@@ -235,9 +225,7 @@ export function DMChatView() {
                     <MessageToolbar
                       caps={caps(msg)}
                       menuOpen={menu?.id === msg.id}
-                      onReact={() => {}}
                       onReply={() => reply_(msg)}
-                      onEdit={() => {}}
                       onMore={(el) => {
                         const rect = el.getBoundingClientRect();
                         setMenu({ id: msg.id, x: rect.right, y: rect.bottom + 4, link: null });
@@ -267,25 +255,10 @@ export function DMChatView() {
         draftKey={activeDMChannelId}
         placeholder={other ? `Message @${other.username}` : "Message"}
         onSend={async (text) => {
-          const content = replying ? composeReply(replying.author, replying.content, text, replyPing, memberNames) : text;
-          await sendDM(content);
+          await sendDM(text);
           if (useDMStore.getState().dmError) return false;
-          if (replying) cancelReply();
         }}
-        customEmojis={customEmojis}
-        onEscape={() => {
-          if (!replying) return false;
-          cancelReply();
-          return true;
-        }}
-        focusTick={focusTick}
-        top={replying && (
-          <ReplyBar author={replying.author} content={replying.content} ping={replyPing} onPingChange={setReplyPing} onCancel={cancelReply} />
-        )}
-        spellcheck={spellcheck}
-        showSendButton={showSendButton}
-        onSpellcheckChange={setSpellcheck}
-        onShowSendButtonChange={setShowSendButton}
+        memberNames={memberNames}
       />
 
       {menu && menuMsg && (
@@ -295,11 +268,8 @@ export function DMChatView() {
           aria-label="Message actions"
           onClose={() => setMenu(null)}
           items={messageMenuEntries(caps(menuMsg, menu.link), {
-            react: () => {},
             reply: () => reply_(menuMsg),
-            edit: () => {},
             copyText: () => { navigator.clipboard.writeText(textOf(menuMsg)).catch(() => {}); },
-            remove: () => {},
           })}
         />
       )}

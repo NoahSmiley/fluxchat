@@ -1,6 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AtSign, ClipboardPaste, Paperclip, SendHorizontal, Smile } from "lucide-react";
-import type { CustomEmoji, PresenceStatus } from "@/types/shared.js";
+import { useShallow } from "zustand/react/shallow";
+import { AtSign, ClipboardPaste, Paperclip, SendHorizontal, Smile, X } from "lucide-react";
+import type { PresenceStatus } from "@/types/shared.js";
+import { useChatStore } from "@/stores/chat/index.js";
+import { useUIStore } from "@/stores/ui.js";
 import { Avatar, ContextMenu, IconButton, Popover, type AvatarStatus } from "@/components/ui/index.js";
 import {
   getCharOffset, getDivPlainText, getTextBeforeCursor, insertLineBreak, setCursorAtOffset, setEditableText, twemojifyKeepingCaret,
@@ -8,6 +11,8 @@ import {
 import { EmojiGlyph } from "@/components/EmojiGrid.js";
 import { emojiSuggestions, findTrigger, type Trigger } from "./autocomplete.js";
 import { SuggestionList, type Suggestion } from "./SuggestionList.js";
+import { useChatUi } from "./chatUiStore.js";
+import { composeReply, snippetOf } from "./renderMessage.js";
 
 const EmojiPicker = lazy(() => import("@/components/EmojiPicker.js"));
 
@@ -27,10 +32,10 @@ export interface Mentionable {
 const drafts = new Map<string, string>();
 
 export interface ComposerProps {
-  /** The conversation; switching it saves the draft and loads that conversation's. */
+  /** The conversation (a reply to one of its messages shows above the field); switching it saves the draft and loads that conversation's. */
   draftKey: string | null;
   placeholder: string;
-  /** Send the text. Return false to keep the draft (the send failed). */
+  /** Send the text (with the quote of the message being replied to). Return false to keep the draft (the send failed). */
   onSend: (text: string) => boolean | void | Promise<boolean | void>;
   /** Attachments are waiting, so an empty message can still be sent. */
   hasAttachments?: boolean;
@@ -38,33 +43,19 @@ export interface ComposerProps {
   onAttach?: (files: File[]) => void;
   /** People to @mention. Omit to turn mentions off. */
   mentionables?: Mentionable[];
-  customEmojis: CustomEmoji[];
+  /** The conversation's people, so a quote of a reply quotes only the reply (renderMessage's parseReply). */
+  memberNames: Set<string>;
   onTyping?: () => void;
   onStopTyping?: () => void;
   /** ArrowUp in an empty composer: edit your last message. Return true if it did. */
   onEditLast?: () => boolean;
-  /** Escape in the composer (cancel a reply). Return true if it did something. */
-  onEscape?: () => boolean;
-  /** Above the field, inside the composer: a reply bar, upload chips. */
+  /** Above the field, inside the composer, under the reply bar: upload chips. */
   top?: ReactNode;
   /** The line above the composer: who is typing. */
   status?: ReactNode;
-  /** Bump to move focus into the field. */
-  focusTick?: number;
-  spellcheck: boolean;
-  showSendButton: boolean;
-  onSpellcheckChange: (on: boolean) => void;
-  onShowSendButtonChange: (on: boolean) => void;
 }
 
 type Option = Suggestion & { value: string };
-/** A box on screen (the composer's top edge), where suggestions open. */
-interface Rect {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-}
 
 const SPECIAL: { special: "everyone" | "here"; description: string }[] = [
   { special: "everyone", description: "Everyone in the server" },
@@ -77,9 +68,15 @@ const SPECIAL: { special: "everyone" | "here"; description: string }[] = [
  * the field, driven by the arrow keys while focus stays in the text.
  */
 export function Composer({
-  draftKey, placeholder, onSend, hasAttachments = false, onAttach, mentionables, customEmojis, onTyping, onStopTyping,
-  onEditLast, onEscape, top, status, focusTick, spellcheck, showSendButton, onSpellcheckChange, onShowSendButtonChange,
+  draftKey, placeholder, onSend, hasAttachments = false, onAttach, mentionables, memberNames, onTyping, onStopTyping, onEditLast, top, status,
 }: ComposerProps) {
+  const customEmojis = useChatStore((s) => s.customEmojis);
+  const { spellcheck, showSendButton } = useUIStore(useShallow((s) => ({ spellcheck: s.spellcheck, showSendButton: s.showSendButton })));
+  const { reply, replyPing, focusTick } = useChatUi(useShallow((s) => ({ reply: s.reply, replyPing: s.replyPing, focusTick: s.focusTick })));
+  // The stores' actions never change, so they are read where they're used.
+  const { setSpellcheck, setShowSendButton } = useUIStore.getState();
+  const { cancelReply, setReplyPing } = useChatUi.getState();
+  const replying = reply?.channelId === draftKey ? reply : null;
   const listId = useId().replace(/:/g, "");
   const shellRef = useRef<HTMLDivElement>(null);
   const fieldRef = useRef<HTMLDivElement>(null);
@@ -88,7 +85,8 @@ export function Composer({
   /** Caret saved on blur, so emoji picked in the picker land where you left off. */
   const caretRef = useRef<number | null>(null);
   const [empty, setEmpty] = useState(true);
-  const [trigger, setTrigger] = useState<{ trigger: Trigger; anchor: Rect } | null>(null);
+  /** What's being completed, and where its suggestions open: the composer's top edge. */
+  const [trigger, setTrigger] = useState<{ trigger: Trigger; anchor: Pick<DOMRect, "left" | "top" | "right" | "bottom"> } | null>(null);
   const [active, setActive] = useState(0);
   const [pickerAnchor, setPickerAnchor] = useState<HTMLElement | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
@@ -228,13 +226,14 @@ export function Composer({
     if ((!text.trim() && !hasAttachments) || sending) return;
     setSending(true);
     try {
-      const result = await onSend(text);
+      const result = await onSend(replying ? composeReply(replying.author, replying.content, text, replyPing, memberNames) : text);
       if (result === false) return;
       field?.replaceChildren();
       sync("");
       if (draftKey) drafts.delete(draftKey);
       setTrigger(null);
       onStopTyping?.();
+      if (replying) cancelReply();
     } finally {
       setSending(false);
     }
@@ -270,8 +269,9 @@ export function Composer({
       e.preventDefault();
       return;
     }
-    if (e.key === "Escape" && onEscape?.()) {
+    if (e.key === "Escape" && replying) {
       e.preventDefault();
+      cancelReply();
     }
   }
 
@@ -319,6 +319,22 @@ export function Composer({
           }
         }}
       >
+        {replying && (
+          <div className="composer-bar composer-reply">
+            <span className="composer-bar-text">
+              Replying to <strong>{replying.author}</strong>
+              <span className="composer-reply-snippet">{snippetOf(replying.content, 80)}</span>
+            </span>
+            <IconButton
+              label={replyPing ? `Mentioning ${replying.author}` : `Not mentioning ${replying.author}`}
+              icon={<AtSign />}
+              size="sm"
+              pressed={replyPing}
+              onClick={() => setReplyPing(!replyPing)}
+            />
+            <IconButton label="Cancel reply" shortcut="Escape" icon={<X />} size="sm" onClick={cancelReply} />
+          </div>
+        )}
         {top}
         <div className="composer-row">
           {onAttach && (
@@ -443,8 +459,8 @@ export function Composer({
           items={[
             { label: "Paste", icon: <ClipboardPaste />, shortcut: "Mod+V", onClick: pasteFromMenu },
             { type: "separator" },
-            { label: "Spellcheck", checked: spellcheck, onClick: () => onSpellcheckChange(!spellcheck), keepOpen: true },
-            { label: "Show send button", checked: showSendButton, onClick: () => onShowSendButtonChange(!showSendButton), keepOpen: true },
+            { label: "Spellcheck", checked: spellcheck, onClick: () => setSpellcheck(!spellcheck), keepOpen: true },
+            { label: "Show send button", checked: showSendButton, onClick: () => setShowSendButton(!showSendButton), keepOpen: true },
           ]}
         />
       )}

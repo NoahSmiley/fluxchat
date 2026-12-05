@@ -1,34 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { authState, chatState } = vi.hoisted(() => ({
-  authState: { user: { id: "u1" } as { id: string } | null },
-  chatState: { userStatuses: {} as Record<string, string> },
-}));
+const { chatState } = vi.hoisted(() => ({ chatState: { userStatuses: {} as Record<string, string> } }));
 
-vi.mock("@/stores/auth.js", () => ({ useAuthStore: { getState: () => authState } }));
+vi.mock("@/stores/auth.js", () => ({ useAuthStore: { getState: () => ({ user: { id: "u1" } }) } }));
 vi.mock("@/stores/chat/store.js", () => ({ useChatStore: { getState: () => chatState } }));
 
-const audioContexts: MockAudioContext[] = [];
-class MockAudioContext {
-  createOscillator = vi.fn(() => ({
-    type: "",
-    frequency: { value: 0 },
-    connect: vi.fn(),
-    start: vi.fn(),
-    stop: vi.fn(),
-  }));
-  createGain = vi.fn(() => ({
-    connect: vi.fn(),
-    gain: { value: 0, setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn() },
-  }));
-  destination = {};
-  currentTime = 0;
-  close = vi.fn();
+// The Web Audio stand-in from src/test/setup.ts, counting the chimes.
+const chimes = vi.fn();
+vi.stubGlobal("AudioContext", class extends AudioContext {
   constructor() {
-    audioContexts.push(this);
+    super();
+    chimes();
   }
-}
-vi.stubGlobal("AudioContext", MockAudioContext);
+});
 
 const NotificationMock = Object.assign(vi.fn(), {
   permission: "granted" as NotificationPermission,
@@ -48,68 +32,32 @@ describe("notifications", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
-    audioContexts.length = 0;
     NotificationMock.permission = "granted";
-    authState.user = { id: "u1" };
     chatState.userStatuses = {};
   });
 
-  it("playMessageSound creates AudioContext and oscillators", () => {
+  it("chimes, unless sound is turned off or you are on do not disturb", () => {
     playMessageSound();
+    expect(chimes).toHaveBeenCalledTimes(1);
 
-    expect(audioContexts).toHaveLength(1);
-    expect(audioContexts[0].createOscillator).toHaveBeenCalled();
-    expect(audioContexts[0].createGain).toHaveBeenCalled();
-  });
-
-  it("playMessageSound skips when sound is disabled", () => {
     localStorage.setItem("flux-sound-enabled", "false");
-
     playMessageSound();
-
-    expect(audioContexts).toHaveLength(0);
-  });
-
-  it("playMessageSound skips when user is DND", () => {
+    localStorage.clear();
     chatState.userStatuses = { u1: "dnd" };
-
     playMessageSound();
-
-    expect(audioContexts).toHaveLength(0);
+    expect(chimes).toHaveBeenCalledTimes(1);
   });
 
-  it("showDesktopNotification creates Notification", () => {
-    showDesktopNotification("Alice", "Hello there!");
-
-    expect(NotificationMock).toHaveBeenCalledWith("Alice", {
-      body: "Hello there!",
-      silent: true,
-    });
-  });
-
-  it("showDesktopNotification skips when notifications disabled", () => {
-    localStorage.setItem("flux-notifications-enabled", "false");
-
-    showDesktopNotification("Alice", "Hello!");
-
-    expect(NotificationMock).not.toHaveBeenCalled();
-  });
-
-  it("showDesktopNotification skips when user is DND", () => {
-    chatState.userStatuses = { u1: "dnd" };
-
-    showDesktopNotification("Alice", "Hello!");
-
-    expect(NotificationMock).not.toHaveBeenCalled();
-  });
-
-  it("showDesktopNotification truncates text longer than 100 chars", () => {
+  it("shows a silent notification cut to 100 characters, unless turned off or on do not disturb", () => {
     showDesktopNotification("Bob", "A".repeat(150));
+    expect(NotificationMock).toHaveBeenCalledWith("Bob", { body: "A".repeat(100) + "...", silent: true });
 
-    expect(NotificationMock).toHaveBeenCalledWith("Bob", {
-      body: "A".repeat(100) + "...",
-      silent: true,
-    });
+    localStorage.setItem("flux-notifications-enabled", "false");
+    showDesktopNotification("Alice", "Hello!");
+    localStorage.clear();
+    chatState.userStatuses = { u1: "dnd" };
+    showDesktopNotification("Alice", "Hello!");
+    expect(NotificationMock).toHaveBeenCalledTimes(1);
   });
 
   it("requestNotificationPermission asks when permission is undecided", () => {

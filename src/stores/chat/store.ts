@@ -1,14 +1,27 @@
 import { create } from "zustand";
-import type { Channel, CustomEmoji, MemberWithUser, Message, PaginatedResponse, Reaction, ServerWithRole } from "@/types/shared.js";
+import type { Message, PaginatedResponse, Reaction, ServerWithRole } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
 import { gateway } from "@/lib/ws.js";
 import { dbg } from "@/lib/debug.js";
 import { useAuthStore } from "@/stores/auth.js";
 import type { ChatState, ReactionsByMessage } from "./types.js";
-import { channelSnapshots, serverSnapshots, snapshotChannel, snapshotServer } from "./snapshots.js";
 import { reuseIfSame, reuseMessages, reuseReactions } from "./reuse.js";
 
 const CLEARED_SEARCH = { searchQuery: "", searchFilters: {}, searchResults: null } satisfies Partial<ChatState>;
+
+// Views are restored from these snapshots on navigation, so switching channels or
+// returning from DMs renders immediately while fresh data loads in the background.
+export const channelSnapshots = new Map<string, Pick<ChatState, "messages" | "reactions" | "hasMoreMessages" | "messageCursor">>();
+export const serverSnapshots = new Map<string, Pick<ChatState, "channels" | "members" | "activeChannelId">>();
+
+function snapshotChannel(channelId: string, { messages, reactions, hasMoreMessages, messageCursor }: ChatState) {
+  channelSnapshots.set(channelId, { messages, reactions, hasMoreMessages, messageCursor });
+}
+
+/** Applies `update` to every snapshotted channel's message list. */
+export function updateSnapshotMessages(update: (messages: Message[]) => Message[]) {
+  for (const snapshot of channelSnapshots.values()) snapshot.messages = update(snapshot.messages);
+}
 
 function groupReactions(rows: Reaction[]): ReactionsByMessage {
   const grouped: ReactionsByMessage = {};
@@ -19,12 +32,6 @@ function groupReactions(rows: Reaction[]): ReactionsByMessage {
     else groups.push({ emoji, userIds: [userId] });
   }
   return grouped;
-}
-
-/** Newest first, without duplicates. */
-function mergeSearchResults(a: Message[], b: Message[]): Message[] {
-  const byId = new Map([...a, ...b].map((m) => [m.id, m]));
-  return [...byId.values()].sort((x, y) => y.createdAt.localeCompare(x.createdAt));
 }
 
 let serversAtStart: { token: string; servers: Promise<ServerWithRole[] | null> } | null = null;
@@ -41,14 +48,6 @@ export function prefetchServers() {
 
 /** A channel's first page already on its way (selectServer asks before rendering the channel list). */
 let firstPage: { channelId: string; page: Promise<PaginatedResponse<Message>> } | null = null;
-
-/** A server gone from the list (left), and closed if it was the open one. */
-export function withoutServer(s: ChatState, serverId: string): Partial<ChatState> {
-  return {
-    servers: s.servers.filter((sv) => sv.id !== serverId),
-    ...(s.activeServerId === serverId && { activeServerId: null, activeChannelId: null, channels: [], messages: [], members: [] }),
-  };
-}
 
 export const useChatStore = create<ChatState>((set, get) => ({
   servers: [],
@@ -92,18 +91,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
     const cached = serverSnapshots.get(serverId);
     const cachedChannel = cached?.activeChannelId ? channelSnapshots.get(cached.activeChannelId) : undefined;
-    set({
-      activeServerId: serverId,
-      ...CLEARED_SEARCH,
-      ...(cached && { channels: cached.channels, members: cached.members, activeChannelId: cached.activeChannelId }),
-      ...(cachedChannel && {
-        messages: cachedChannel.messages,
-        reactions: cachedChannel.reactions,
-        hasMoreMessages: cachedChannel.hasMore,
-        messageCursor: cachedChannel.cursor,
-        loadingMessages: false,
-      }),
-    });
+    set({ activeServerId: serverId, ...CLEARED_SEARCH, ...cached, ...(cachedChannel && { ...cachedChannel, loadingMessages: false }) });
     if (cached?.activeChannelId) gateway.send({ type: "join_channel", channelId: cached.activeChannelId });
 
     const channelList = api.getChannels(serverId);
@@ -119,18 +107,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
         firstPage = { channelId: first.id, page };
       }, () => {});
     }
-    let lists: [Channel[], MemberWithUser[], CustomEmoji[]];
-    try {
-      lists = await Promise.all([
-        channelList,
-        api.getServerMembers(serverId),
-        api.getCustomEmojis(serverId).catch(() => []),
-      ]);
-    } catch (e) {
+    const [channels, members, customEmojis] = await Promise.all([
+      channelList,
+      api.getServerMembers(serverId),
+      api.getCustomEmojis(serverId).catch(() => []),
+    ]).catch((e) => {
       firstPage = null;
       throw e;
-    }
-    const [channels, members, customEmojis] = lists;
+    });
     if (get().activeServerId !== serverId) {
       firstPage = null;
       return;
@@ -166,13 +150,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
     pending?.catch(() => {});
 
     get().markChannelRead(channelId);
-    const cached = channelSnapshots.get(channelId);
     set({
       activeChannelId: channelId,
-      messages: cached?.messages ?? [],
-      reactions: cached?.reactions ?? {},
-      hasMoreMessages: cached?.hasMore ?? false,
-      messageCursor: cached?.cursor ?? null,
+      messages: [],
+      reactions: {},
+      hasMoreMessages: false,
+      messageCursor: null,
+      ...channelSnapshots.get(channelId),
       loadingMessages: false,
       ...CLEARED_SEARCH,
     });
@@ -203,17 +187,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
   leaveServerView: () => {
     firstPage = null;
     const state = get();
-    if (!state.activeServerId && !state.activeChannelId) return;
-    if (state.activeChannelId) snapshotChannel(state.activeChannelId, state);
-    if (state.activeServerId) snapshotServer(state.activeServerId, state);
-    set({
-      activeServerId: null,
-      activeChannelId: null,
-      channels: [],
-      messages: [],
-      reactions: {},
-      ...CLEARED_SEARCH,
-    });
+    const { activeServerId, activeChannelId, channels, members } = state;
+    if (!activeServerId && !activeChannelId) return;
+    if (activeChannelId) snapshotChannel(activeChannelId, state);
+    if (activeServerId) serverSnapshots.set(activeServerId, { channels, members, activeChannelId });
+    set({ activeServerId: null, activeChannelId: null, channels: [], messages: [], reactions: {}, ...CLEARED_SEARCH });
   },
 
   loadMoreMessages: async () => {
@@ -259,18 +237,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
     if (pendingAttachments.length > 0) set({ pendingAttachments: [], uploadProgress: {} });
   },
 
-  editMessage: (messageId, newContent) => {
-    if (!newContent.trim()) return;
-    gateway.send({ type: "edit_message", messageId, content: newContent });
-  },
-
-  deleteMessage: (messageId) => {
-    gateway.send({ type: "delete_message", messageId });
-  },
-
-  suppressEmbeds: (messageId) => {
-    gateway.send({ type: "suppress_embeds", messageId });
-  },
+  // The editor only saves text that isn't blank.
+  editMessage: (messageId, content) => gateway.send({ type: "edit_message", messageId, content }),
+  deleteMessage: (messageId) => gateway.send({ type: "delete_message", messageId }),
+  suppressEmbeds: (messageId) => gateway.send({ type: "suppress_embeds", messageId }),
+  addReaction: (messageId, emoji) => gateway.send({ type: "add_reaction", messageId, emoji }),
+  removeReaction: (messageId, emoji) => gateway.send({ type: "remove_reaction", messageId, emoji }),
 
   uploadFile: async (file) => {
     const name = file.name;
@@ -291,47 +263,31 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
   },
 
-  removePendingAttachment: (id) => {
-    set((s) => ({ pendingAttachments: s.pendingAttachments.filter((a) => a.id !== id) }));
-  },
+  removePendingAttachment: (id) => set((s) => ({ pendingAttachments: s.pendingAttachments.filter((a) => a.id !== id) })),
 
   updateServer: async (serverId, name) => {
     const updated = await api.updateServer(serverId, { name });
     set((s) => ({ servers: s.servers.map((sv) => (sv.id === serverId ? { ...sv, name: updated.name } : sv)) }));
   },
 
+  /** Gone from the list, and closed if it was the open one. */
   leaveServer: async (serverId) => {
     await api.leaveServer(serverId);
-    set((s) => withoutServer(s, serverId));
-  },
-
-  addReaction: (messageId, emoji) => {
-    gateway.send({ type: "add_reaction", messageId, emoji });
-  },
-
-  removeReaction: (messageId, emoji) => {
-    gateway.send({ type: "remove_reaction", messageId, emoji });
+    set((s) => ({
+      servers: s.servers.filter((sv) => sv.id !== serverId),
+      ...(s.activeServerId === serverId && { activeServerId: null, activeChannelId: null, channels: [], messages: [], members: [] }),
+    }));
   },
 
   searchMessages: async (query, filters = {}) => {
     const { activeServerId } = get();
-    if (!activeServerId) return;
-    const hasFilters = !!(filters.fromUserId || filters.inChannelId || filters.has || filters.mentionsUserId
-      || filters.before || filters.on || filters.after);
-    if (!query.trim() && !hasFilters) return;
+    // The display names (fromUsername and the like) are only ever set with their ids.
+    if (!activeServerId || (!query.trim() && !Object.values(filters).some(Boolean))) return;
 
     set({ searchQuery: query, searchFilters: filters });
+    const { fromUserId: senderId, inChannelId: channelId, has, mentionsUsername, before, on, after } = filters;
     try {
-      const result = await api.searchServerMessages(activeServerId, {
-        q: query.trim() || undefined,
-        senderId: filters.fromUserId,
-        channelId: filters.inChannelId,
-        has: filters.has,
-        mentionsUsername: filters.mentionsUsername,
-        before: filters.before,
-        on: filters.on,
-        after: filters.after,
-      });
+      const result = await api.searchServerMessages(activeServerId, { q: query.trim() || undefined, senderId, channelId, has, mentionsUsername, before, on, after });
       set({ searchResults: result.items });
     } catch (e) {
       dbg("chat", "Search failed", e);
@@ -350,7 +306,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
         api.searchServerMessages(activeServerId, { senderId: userId }),
         api.searchServerMessages(activeServerId, { q: username }),
       ]);
-      set({ searchResults: mergeSearchResults(sent.items, mentioning.items) });
+      // Newest first, without duplicates.
+      const byId = new Map([...sent.items, ...mentioning.items].map((m) => [m.id, m]));
+      set({ searchResults: [...byId.values()].sort((x, y) => y.createdAt.localeCompare(x.createdAt)) });
     } catch (e) {
       dbg("chat", "User activity search failed", e);
       set({ searchResults: [] });
@@ -382,11 +340,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
     });
   },
 
-  dismissKnock: (timestamp) => {
-    set((s) => ({ roomKnocks: s.roomKnocks.filter((k) => k.timestamp !== timestamp) }));
-  },
-
-  dismissRoomInvite: (timestamp) => {
-    set((s) => ({ roomInvites: s.roomInvites.filter((i) => i.timestamp !== timestamp) }));
-  },
+  dismissKnock: (timestamp) => set((s) => ({ roomKnocks: s.roomKnocks.filter((k) => k.timestamp !== timestamp) })),
+  dismissRoomInvite: (timestamp) => set((s) => ({ roomInvites: s.roomInvites.filter((i) => i.timestamp !== timestamp) })),
 }));

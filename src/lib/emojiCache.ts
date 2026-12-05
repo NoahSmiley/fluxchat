@@ -1,19 +1,12 @@
-import type { EmojiFavorites } from "@/types/shared.js";
+import { create } from "zustand";
 import { getEmojiFavorites } from "./api/index.js";
 import { dbg } from "./debug.js";
 
 /** The user's emoji favorites, kept between picker opens so the picker can render them immediately. */
-export const favoritesCache = {
-  standard: null as Set<string> | null,
-  customIds: null as Set<string> | null,
-  set(favorites: EmojiFavorites) {
-    this.standard = new Set(favorites.standard);
-    this.customIds = new Set(favorites.customIds);
-  },
-};
+export const useEmojiFavorites = create(() => ({ standard: new Set<string>(), customIds: new Set<string>() }));
 
 export function prefetchEmojiFavorites(): void {
   getEmojiFavorites()
-    .then((favorites) => favoritesCache.set(favorites))
+    .then((favorites) => useEmojiFavorites.setState({ standard: new Set(favorites.standard), customIds: new Set(favorites.customIds) }))
     .catch((err) => dbg("emoji", "Failed to prefetch favorites", err));
 }

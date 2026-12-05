@@ -1,5 +1,5 @@
 import type { CustomEmoji } from "@/types/shared.js";
-import { isEmojiOnly, renderMessageContent } from "@/lib/emoji.js";
+import { escapeHtml, isEmojiOnly, renderMessageContent } from "@/lib/emoji.js";
 import { embedLinks, findLinks } from "@/lib/links.js";
 import { isUserMentioned } from "@/lib/mention.js";
 
@@ -38,10 +38,6 @@ export interface RenderedMessage {
   /** The text is a single link and nothing else: a media embed can stand in for it. */
   linkOnly: boolean;
   mentionsMe: boolean;
-}
-
-function escapeHtml(text: string): string {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
 /** Splits off a reply quote. A ping names the author with @; without one, only a known member counts. */
@@ -136,24 +132,20 @@ function renderBody(body: string, ctx: RenderContext): string {
   return markSelfMentions(html, ctx.selfUsername);
 }
 
-/** Links outside code. */
-function urlsOf(body: string): string[] {
-  return embedLinks(body.replace(FENCE, " ").replace(INLINE_CODE, " "));
-}
-
 function isLinkOnly(body: string): boolean {
   const text = body.trim();
   const links = findLinks(text);
-  return links.length === 1 && !links[0].suppressed && links[0].url === text;
+  return links.length === 1 && links[0].url === text;
 }
 
 export function renderMessage(content: string, ctx: RenderContext): RenderedMessage {
   const { reply, body } = parseReply(content, ctx.memberNames);
   return {
     reply,
-    html: renderBody(body, ctx),
+    // Attachment-only messages carry a single space (sendMessage): no empty line for it.
+    html: content.trim() ? renderBody(body, ctx) : "",
     emojiOnly: isEmojiOnly(body, ctx.customEmojis),
-    urls: urlsOf(body),
+    urls: embedLinks(body.replace(FENCE, " ").replace(INLINE_CODE, " ")),
     linkOnly: isLinkOnly(body),
     // The quote's text doesn't count; a reply that pings you does.
     mentionsMe: !!ctx.selfUsername && (isUserMentioned(body, ctx.selfUsername)

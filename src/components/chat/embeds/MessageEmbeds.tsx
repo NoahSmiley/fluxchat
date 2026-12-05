@@ -2,31 +2,20 @@ import { memo, useMemo } from "react";
 import { X } from "lucide-react";
 import type { Embed } from "@/types/shared.js";
 import { IconButton } from "@/components/ui/index.js";
-import { openImage } from "../ImageViewer.js";
-import { EmbedCard } from "./EmbedCard.js";
-import { FileVideo, GifVideo, SizedImage } from "./EmbedMedia.js";
-import { layoutEmbed, replacesLink, viewerSrc, type EmbedLayout } from "./layout.js";
+import { EmbedCard, viewImage } from "./EmbedCard.js";
+import { EmbedVideo, SizedImage } from "./EmbedMedia.js";
+import { layoutEmbed, replacesLink, type EmbedLayout } from "./layout.js";
 import { useLinkEmbed } from "./useLinkEmbed.js";
 import "./embeds.css";
 
 function EmbedView({ layout }: { layout: EmbedLayout }) {
   switch (layout.kind) {
-    case "image": {
-      const { media, size } = layout;
-      return (
-        <SizedImage
-          className="embed-bare"
-          media={media}
-          size={size}
-          alt="Image"
-          onOpen={() => openImage({ src: viewerSrc(media), original: media.url, width: media.width, height: media.height, alt: "Image" })}
-        />
-      );
-    }
+    case "image":
+      return <SizedImage className="embed-bare" media={layout.media} size={layout.size} alt="Image" onOpen={() => viewImage(layout.media, "Image")} />;
     case "gifv":
-      return <GifVideo className="embed-bare" media={layout.media} size={layout.size} label={layout.embed.title ?? "GIF"} />;
+      return <EmbedVideo className="embed-bare" media={layout.media} size={layout.size} gif label={layout.embed.title ?? "GIF"} />;
     case "video":
-      return <FileVideo className="embed-bare" media={layout.media} size={layout.size} />;
+      return <EmbedVideo className="embed-bare" media={layout.media} size={layout.size} />;
     case "card":
       return <EmbedCard layout={layout} />;
   }
@@ -53,7 +42,7 @@ function Slot({ layout, onRemove }: { layout: EmbedLayout; onRemove?: (skipConfi
 
 /** A link the server hasn't unfurled for this message: asks for it. */
 function FetchedEmbed({ url, onRemove }: { url: string; onRemove?: (skipConfirm: boolean) => void }) {
-  const embed = useLinkEmbed(url, false);
+  const embed = useLinkEmbed(url);
   const layout = useMemo(() => (embed ? layoutEmbed(embed) : null), [embed]);
   return layout ? <Slot layout={layout} onRemove={onRemove} /> : null;
 }
@@ -70,23 +59,13 @@ export interface MessageEmbedsProps {
 
 /** A message's embeds, in link order: cards, images, GIFs, videos and players. */
 export const MessageEmbeds = memo(function MessageEmbeds({ links, embeds, suppressed, onRemove }: MessageEmbedsProps) {
-  const layouts = useMemo(
-    () => (embeds ?? []).map(layoutEmbed).filter((l): l is EmbedLayout => l !== null),
-    [embeds],
-  );
-  if (suppressed) return null;
-  if (embeds) {
-    if (layouts.length === 0) return null;
-    return (
-      <div className="msg-embeds">
-        {layouts.map((layout, i) => <Slot key={`${layout.embed.url}-${i}`} layout={layout} onRemove={onRemove} />)}
-      </div>
-    );
-  }
-  if (links.length === 0) return null;
+  const layouts = useMemo(() => (embeds ?? []).map(layoutEmbed).filter((l): l is EmbedLayout => l !== null), [embeds]);
+  if (suppressed || (embeds ? layouts : links).length === 0) return null;
   return (
     <div className="msg-embeds">
-      {links.map((url) => <FetchedEmbed key={url} url={url} onRemove={onRemove} />)}
+      {embeds
+        ? layouts.map((layout, i) => <Slot key={`${layout.embed.url}-${i}`} layout={layout} onRemove={onRemove} />)
+        : links.map((url) => <FetchedEmbed key={url} url={url} onRemove={onRemove} />)}
     </div>
   );
 });

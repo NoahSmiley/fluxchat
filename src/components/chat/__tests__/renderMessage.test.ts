@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { composeReply, parseReply, renderMessage, snippetOf } from "../renderMessage.js";
+import { isUserMentioned } from "@/lib/mention.js";
+import { composeReply, parseReply, renderMessage, renderMessageCached, snippetOf } from "../renderMessage.js";
 import { findTrigger, emojiSuggestions } from "../autocomplete.js";
 import { monthGrid } from "../SearchDatePicker.js";
 import { formatReactors } from "../Reactions.js";
-import { messageMenuEntries, shortcutFor } from "../messageActions.js";
+import { messageMenuEntries, shortcutFor, type MessageCapabilities } from "../messageActions.js";
 
 const ctx = { customEmojis: [], apiBase: "/api", memberNames: new Set(["noah", "tim"]), selfUsername: "noah" };
 
@@ -27,10 +28,16 @@ describe("renderMessage", () => {
     expect(html).toContain('<span class="mention" data-self="">@everyone</span>');
     expect(html).toContain('<span class="mention">@tim</span>');
     expect(mentionsMe).toBe(true);
+    expect(renderMessage("@here", ctx).mentionsMe).toBe(true);
+    expect(renderMessage("@noahx and a@noah", ctx).mentionsMe).toBe(false);
   });
 
   it("renders quote lines as a quote", () => {
     expect(renderMessage("> said this\nreply", ctx).html).toContain('<blockquote class="msg-quote">said this</blockquote>');
+  });
+
+  it("draws nothing for the blank text of an attachment-only message", () => {
+    expect(renderMessage(" ", ctx).html).toBe("");
   });
 
   it("collects links outside code only", () => {
@@ -45,6 +52,14 @@ describe("renderMessage", () => {
     expect(renderMessage("<https://tenor.com/view/x>", ctx).linkOnly).toBe(false);
     expect(renderMessage("https://tenor.com/view/x.", ctx).linkOnly).toBe(false);
   });
+
+  it("renders a message again only when its text or context changes", () => {
+    const message = {};
+    const first = renderMessageCached(message, "hi", ctx);
+    expect(renderMessageCached(message, "hi", ctx)).toBe(first);
+    // A DM's text arrives decrypted later, on the same message.
+    expect(renderMessageCached(message, "decrypted", ctx).html).toContain("decrypted");
+  });
 });
 
 describe("replies", () => {
@@ -58,9 +73,8 @@ describe("replies", () => {
 
   it("defuses mentions inside the quote, so only the ping counts", () => {
     const text = composeReply("tim", "@everyone game night", "ok", false, ctx.memberNames);
-    const rendered = renderMessage(text, ctx);
-    expect(rendered.mentionsMe).toBe(false);
-    expect(rendered.reply?.ping).toBe(false);
+    expect(isUserMentioned(text, "noah")).toBe(false);
+    expect(renderMessage(text, ctx).reply?.ping).toBe(false);
   });
 
   it("counts a reply that pings you as a mention", () => {
@@ -82,6 +96,7 @@ describe("autocomplete", () => {
     expect(findTrigger("hi @ma")).toEqual({ kind: "mention", query: "ma", start: 3 });
     expect(findTrigger("nice :fi")).toEqual({ kind: "emoji", query: "fi", start: 5 });
     expect(findTrigger("note: x")).toBeNull();
+    expect(findTrigger("a :f")).toBeNull();
     expect(findTrigger("a@b")).toBeNull();
   });
 
@@ -105,12 +120,13 @@ describe("small helpers", () => {
 
   it("builds the message menu in groups, danger last", () => {
     const noop = () => {};
-    const entries = messageMenuEntries(
-      { canReact: true, canReply: true, canEdit: true, canDelete: true, hasText: true, link: "https://a.dev" },
-      { react: noop, reply: noop, edit: noop, copyText: noop, remove: noop },
-    );
-    const labels = entries.map((e) => ("label" in e ? e.label : "type" in e ? e.type : ""));
-    expect(labels).toEqual(["Add reaction", "Reply", "Edit message", "separator", "Copy text", "Copy link", "Open link", "separator", "Delete message"]);
+    const labels = (caps: MessageCapabilities) => messageMenuEntries(caps, { react: noop, reply: noop, edit: noop, copyText: noop, remove: noop })
+      .map((e) => ("label" in e ? e.label : "type" in e ? e.type : ""));
+    expect(labels({ canReact: true, canReply: true, canEdit: true, canDelete: true, hasText: true, link: "https://a.dev" }))
+      .toEqual(["Add reaction", "Reply", "Edit message", "separator", "Copy text", "Copy link", "Open link", "separator", "Delete message"]);
+    // Someone else's message: no editing or deleting.
+    expect(labels({ canReact: true, canReply: true, canEdit: false, canDelete: false, hasText: true }))
+      .toEqual(["Add reaction", "Reply", "separator", "Copy text"]);
   });
 
   it("maps keys on a focused message to actions", () => {
@@ -123,5 +139,6 @@ describe("small helpers", () => {
     expect(shortcutFor(key("c", { metaKey: true }), true)).toBe("copy");
     expect(shortcutFor(key("c", { ctrlKey: true }), true)).toBeNull();
     expect(shortcutFor(key("x"), true)).toBeNull();
+    expect(shortcutFor(key("r", { metaKey: true }), true)).toBeNull();
   });
 });

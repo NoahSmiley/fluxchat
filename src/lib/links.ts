@@ -40,10 +40,10 @@ function trimLink(raw: string): string {
   }
 }
 
-function isWebUrl(raw: string): boolean {
+/** A link starts with http(s)://, so it is a web link if it parses: those schemes need a host. */
+function parses(url: string): boolean {
   try {
-    const url = new URL(raw);
-    return (url.protocol === "http:" || url.protocol === "https:") && url.hostname.length > 0;
+    return !!new URL(url);
   } catch {
     return false;
   }
@@ -63,8 +63,7 @@ export function findLinks(text: string): FoundLink[] {
     const url = trimLink(stop < 0 ? rest : rest.slice(0, stop));
     const end = start + url.length;
     from = Math.max(end, start + 1);
-    if (!isWebUrl(url)) continue;
-    links.push({ url, start, end, suppressed: text[start - 1] === "<" && text[end] === ">" });
+    if (parses(url)) links.push({ url, start, end, suppressed: text[start - 1] === "<" && text[end] === ">" });
   }
 }
 

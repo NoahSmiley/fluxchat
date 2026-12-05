@@ -22,21 +22,16 @@ export function playMessageSound() {
     const gain = ctx.createGain();
     gain.connect(ctx.destination);
     gain.gain.value = 0.08;
-
-    const low = ctx.createOscillator();
-    low.type = "sine";
-    low.frequency.value = 800;
-    low.connect(gain);
-    low.start();
-    low.stop(ctx.currentTime + 0.08);
-
-    const high = ctx.createOscillator();
-    high.type = "sine";
-    high.frequency.value = 1000;
-    high.connect(gain);
-    high.start(ctx.currentTime + 0.08);
-    high.stop(ctx.currentTime + 0.12);
-
+    // Sine tones (the oscillator's default): 800 Hz, then 1000 Hz.
+    const tone = (frequency: number, start: number, stop: number) => {
+      const osc = ctx.createOscillator();
+      osc.frequency.value = frequency;
+      osc.connect(gain);
+      osc.start(ctx.currentTime + start);
+      osc.stop(ctx.currentTime + stop);
+    };
+    tone(800, 0, 0.08);
+    tone(1000, 0.08, 0.12);
     gain.gain.setValueAtTime(0.08, ctx.currentTime + 0.1);
     gain.gain.linearRampToValueAtTime(0, ctx.currentTime + 0.15);
     setTimeout(() => ctx.close(), 300);
@@ -48,16 +43,13 @@ export function playMessageSound() {
 export function showDesktopNotification(title: string, text: string) {
   if (!desktopNotificationsEnabled() || isDoNotDisturb()) return;
   const body = text.length > 100 ? text.slice(0, 100) + "..." : text;
-
   if (isTauri) {
     import("@tauri-apps/plugin-notification")
       .then(async ({ isPermissionGranted, sendNotification }) => {
         if (await isPermissionGranted()) sendNotification({ title, body });
       })
       .catch((e) => dbg("notif", "Desktop notification failed", e));
-    return;
-  }
-  if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+  } else if (typeof Notification !== "undefined" && Notification.permission === "granted") {
     new Notification(title, { body, silent: true });
   }
 }
@@ -69,9 +61,7 @@ export function requestNotificationPermission() {
         if (!(await isPermissionGranted())) await requestPermission();
       })
       .catch((e) => dbg("notif", "Notification permission request failed", e));
-    return;
-  }
-  if (typeof Notification !== "undefined" && Notification.permission === "default") {
+  } else if (typeof Notification !== "undefined" && Notification.permission === "default") {
     Notification.requestPermission();
   }
 }

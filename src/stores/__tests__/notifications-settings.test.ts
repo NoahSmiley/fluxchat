@@ -1,192 +1,81 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import { useNotifStore } from "@/stores/notifications.js";
 
-describe("useNotifStore", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    // Reset store to clean initial state
-    useNotifStore.setState({
-      channelSettings: {},
-      categorySettings: {},
-      mutedChannels: {},
-      mutedCategories: {},
-      mutedMentionChannels: {},
-      mutedMentionCategories: {},
-      defaultChannelSetting: "only_mentions",
-    });
+const INITIAL = useNotifStore.getState();
+const store = () => useNotifStore.getState();
+
+beforeEach(() => {
+  useNotifStore.setState({
+    channelSettings: {},
+    categorySettings: {},
+    mutedChannels: {},
+    mutedCategories: {},
+    mutedMentionChannels: {},
+    mutedMentionCategories: {},
+    defaultChannelSetting: "only_mentions",
+  });
+});
+
+describe("notification settings", () => {
+  it("default to mentions only", () => {
+    expect(INITIAL.defaultChannelSetting).toBe("only_mentions");
   });
 
-  // ── Default values ──
+  it("take the channel's setting, else its category's, else the default", () => {
+    store().setChannelSetting("ch1", "none");
+    store().setChannelSetting("ch2", "default");
+    store().setCategorySetting("cat1", "all");
+    store().setCategorySetting("cat2", "none");
 
-  describe("default values", () => {
-    it("defaultChannelSetting defaults to only_mentions", () => {
-      expect(useNotifStore.getState().defaultChannelSetting).toBe("only_mentions");
-    });
-
-    it("channelSettings defaults to empty object", () => {
-      expect(useNotifStore.getState().channelSettings).toEqual({});
-    });
-
-    it("categorySettings defaults to empty object", () => {
-      expect(useNotifStore.getState().categorySettings).toEqual({});
-    });
-
-    it("mutedChannels defaults to empty object", () => {
-      expect(useNotifStore.getState().mutedChannels).toEqual({});
-    });
-
-    it("mutedCategories defaults to empty object", () => {
-      expect(useNotifStore.getState().mutedCategories).toEqual({});
-    });
-
-    it("mutedMentionChannels defaults to empty object", () => {
-      expect(useNotifStore.getState().mutedMentionChannels).toEqual({});
-    });
-
-    it("mutedMentionCategories defaults to empty object", () => {
-      expect(useNotifStore.getState().mutedMentionCategories).toEqual({});
-    });
+    expect(store().getEffectiveChannelSetting("ch1", "cat1")).toBe("none");
+    expect(store().getEffectiveChannelSetting("ch2", "cat1")).toBe("all");
+    expect(store().getEffectiveChannelSetting("ch3", "cat2")).toBe("none");
+    expect(store().getEffectiveChannelSetting("ch2", "cat-unset")).toBe("only_mentions");
+    store().setDefaultChannelSetting("all");
+    expect(store().getEffectiveChannelSetting("ch2", null)).toBe("all");
   });
 
-  // ── setChannelSetting / channelSettings ──
+  it("mute until a time or until turned back on, each channel and category on its own", () => {
+    store().muteChannel("ch1", -1);
+    store().muteChannel("ch2", Date.now() + 60_000);
+    store().muteChannel("ch3", Date.now() - 60_000);
+    store().muteCategory("cat1", -1);
+    store().muteCategory("cat2", Date.now() + 60_000);
+    store().unmuteChannel("ch2");
+    store().unmuteCategory("cat1");
 
-  describe("setChannelSetting", () => {
-    it("sets a channel notification level", () => {
-      useNotifStore.getState().setChannelSetting("ch1", "all");
-      expect(useNotifStore.getState().channelSettings["ch1"]).toBe("all");
-    });
-
-    it("overwrites an existing channel setting", () => {
-      useNotifStore.getState().setChannelSetting("ch1", "all");
-      useNotifStore.getState().setChannelSetting("ch1", "none");
-      expect(useNotifStore.getState().channelSettings["ch1"]).toBe("none");
-    });
-
-    it("preserves other channel settings", () => {
-      useNotifStore.getState().setChannelSetting("ch1", "all");
-      useNotifStore.getState().setChannelSetting("ch2", "none");
-      expect(useNotifStore.getState().channelSettings["ch1"]).toBe("all");
-      expect(useNotifStore.getState().channelSettings["ch2"]).toBe("none");
-    });
-
-    it("supports the default value", () => {
-      useNotifStore.getState().setChannelSetting("ch1", "default");
-      expect(useNotifStore.getState().channelSettings["ch1"]).toBe("default");
-    });
+    expect(["ch1", "ch2", "ch3", "ch4"].map(store().isChannelMuted)).toEqual([true, false, false, false]);
+    expect(["cat1", "cat2"].map(store().isCategoryMuted)).toEqual([false, true]);
   });
 
-  // ── setCategorySetting / categorySettings ──
+  it("mute mention badges per channel and category", () => {
+    store().setMuteChannelMentions("ch1", true);
+    store().setMuteChannelMentions("ch2", true);
+    store().setMuteChannelMentions("ch2", false);
+    store().setMuteCategoryMentions("cat1", true);
+    store().setMuteCategoryMentions("cat2", false);
 
-  describe("setCategorySetting", () => {
-    it("sets a category notification level", () => {
-      useNotifStore.getState().setCategorySetting("cat1", "all");
-      expect(useNotifStore.getState().categorySettings["cat1"]).toBe("all");
-    });
-
-    it("overwrites an existing category setting", () => {
-      useNotifStore.getState().setCategorySetting("cat1", "all");
-      useNotifStore.getState().setCategorySetting("cat1", "only_mentions");
-      expect(useNotifStore.getState().categorySettings["cat1"]).toBe("only_mentions");
-    });
-
-    it("preserves other category settings", () => {
-      useNotifStore.getState().setCategorySetting("cat1", "all");
-      useNotifStore.getState().setCategorySetting("cat2", "none");
-      expect(useNotifStore.getState().categorySettings["cat1"]).toBe("all");
-      expect(useNotifStore.getState().categorySettings["cat2"]).toBe("none");
-    });
+    expect(["ch1", "ch2", "ch3"].map(store().isChannelMentionMuted)).toEqual([true, false, false]);
+    expect(["cat1", "cat2", "cat3"].map(store().isCategoryMentionMuted)).toEqual([true, false, false]);
   });
 
-  // ── setDefaultChannelSetting ──
+  it("persist under flux-notif-prefs", () => {
+    store().setChannelSetting("ch1", "all");
+    store().setCategorySetting("cat1", "none");
+    store().muteChannel("ch2", -1);
+    store().muteCategory("cat2", -1);
+    store().setMuteChannelMentions("ch3", true);
+    store().setMuteCategoryMentions("cat3", true);
+    store().setDefaultChannelSetting("all");
 
-  describe("setDefaultChannelSetting", () => {
-    it("changes the global default", () => {
-      useNotifStore.getState().setDefaultChannelSetting("all");
-      expect(useNotifStore.getState().defaultChannelSetting).toBe("all");
-    });
-
-    it("can set to none", () => {
-      useNotifStore.getState().setDefaultChannelSetting("none");
-      expect(useNotifStore.getState().defaultChannelSetting).toBe("none");
-    });
-  });
-
-  // ── muteChannel / unmuteChannel / isChannelMuted ──
-
-  describe("channel muting", () => {
-    it("muteChannel with indefinite duration", () => {
-      useNotifStore.getState().muteChannel("ch1", -1);
-      expect(useNotifStore.getState().isChannelMuted("ch1")).toBe(true);
-    });
-
-    it("muteChannel with future timestamp", () => {
-      const future = Date.now() + 60_000; // 1 minute from now
-      useNotifStore.getState().muteChannel("ch1", future);
-      expect(useNotifStore.getState().isChannelMuted("ch1")).toBe(true);
-    });
-
-    it("muteChannel with past timestamp is not muted", () => {
-      const past = Date.now() - 60_000; // 1 minute ago
-      useNotifStore.getState().muteChannel("ch1", past);
-      expect(useNotifStore.getState().isChannelMuted("ch1")).toBe(false);
-    });
-
-    it("isChannelMuted returns false for unknown channel", () => {
-      expect(useNotifStore.getState().isChannelMuted("unknown")).toBe(false);
-    });
-
-    it("unmuteChannel removes the mute", () => {
-      useNotifStore.getState().muteChannel("ch1", -1);
-      expect(useNotifStore.getState().isChannelMuted("ch1")).toBe(true);
-      useNotifStore.getState().unmuteChannel("ch1");
-      expect(useNotifStore.getState().isChannelMuted("ch1")).toBe(false);
-    });
-
-    it("unmuteChannel preserves other muted channels", () => {
-      useNotifStore.getState().muteChannel("ch1", -1);
-      useNotifStore.getState().muteChannel("ch2", -1);
-      useNotifStore.getState().unmuteChannel("ch1");
-      expect(useNotifStore.getState().isChannelMuted("ch1")).toBe(false);
-      expect(useNotifStore.getState().isChannelMuted("ch2")).toBe(true);
-    });
-  });
-
-  // ── muteCategory / unmuteCategory / isCategoryMuted ──
-
-  describe("category muting", () => {
-    it("muteCategory with indefinite duration", () => {
-      useNotifStore.getState().muteCategory("cat1", -1);
-      expect(useNotifStore.getState().isCategoryMuted("cat1")).toBe(true);
-    });
-
-    it("muteCategory with future timestamp", () => {
-      const future = Date.now() + 60_000;
-      useNotifStore.getState().muteCategory("cat1", future);
-      expect(useNotifStore.getState().isCategoryMuted("cat1")).toBe(true);
-    });
-
-    it("muteCategory with past timestamp is not muted", () => {
-      const past = Date.now() - 60_000;
-      useNotifStore.getState().muteCategory("cat1", past);
-      expect(useNotifStore.getState().isCategoryMuted("cat1")).toBe(false);
-    });
-
-    it("isCategoryMuted returns false for unknown category", () => {
-      expect(useNotifStore.getState().isCategoryMuted("unknown")).toBe(false);
-    });
-
-    it("unmuteCategory removes the mute", () => {
-      useNotifStore.getState().muteCategory("cat1", -1);
-      useNotifStore.getState().unmuteCategory("cat1");
-      expect(useNotifStore.getState().isCategoryMuted("cat1")).toBe(false);
-    });
-
-    it("unmuteCategory preserves other muted categories", () => {
-      useNotifStore.getState().muteCategory("cat1", -1);
-      useNotifStore.getState().muteCategory("cat2", -1);
-      useNotifStore.getState().unmuteCategory("cat1");
-      expect(useNotifStore.getState().isCategoryMuted("cat1")).toBe(false);
-      expect(useNotifStore.getState().isCategoryMuted("cat2")).toBe(true);
+    expect(JSON.parse(localStorage.getItem("flux-notif-prefs")!).state).toEqual({
+      channelSettings: { ch1: "all" },
+      categorySettings: { cat1: "none" },
+      mutedChannels: { ch2: -1 },
+      mutedCategories: { cat2: -1 },
+      mutedMentionChannels: { ch3: true },
+      mutedMentionCategories: { cat3: true },
+      defaultChannelSetting: "all",
     });
   });
 });

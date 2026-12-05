@@ -2,9 +2,7 @@ import type { CustomEmoji } from "@/types/shared.js";
 import { searchSections, type PickerCell } from "@/components/emojiPickerData.js";
 
 /** What the text before the caret is asking to complete: "@ali" or ":smi". */
-export type Trigger =
-  | { kind: "mention"; query: string; start: number }
-  | { kind: "emoji"; query: string; start: number };
+export type Trigger = { kind: "mention" | "emoji"; query: string; start: number };
 
 const MENTION_TRIGGER = /(^|\s)@([A-Za-z0-9_-]*)$/;
 /** Emoji need two characters, so a colon in prose ("note: x") doesn't open the list. */

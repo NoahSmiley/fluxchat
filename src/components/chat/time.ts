@@ -29,14 +29,16 @@ export function dayKey(date: Date | string): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-function startOfDay(date: Date): number {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+/** Calendar days from `date` back to `now`: 0 today, 1 yesterday. */
+export function daysAgo(date: Date, now: Date): number {
+  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  return Math.round((startOfDay(now) - startOfDay(date)) / DAY_MS);
 }
 
 /** "Today", "Yesterday", "Monday, November 30", or "November 30, 2025" in another year. */
 export function formatDayLabel(date: Date | string, now: Date = new Date(), locale?: string): string {
   const d = new Date(date);
-  const days = Math.round((startOfDay(now) - startOfDay(d)) / DAY_MS);
+  const days = daysAgo(d, now);
   if (days === 0) return "Today";
   if (days === 1) return "Yesterday";
   const sameYear = d.getFullYear() === now.getFullYear();

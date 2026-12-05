@@ -1,53 +1,299 @@
-import type { Attachment, DMMessage, Embed, Message } from "./message.js";
-import type { Channel, VoiceParticipant } from "./channel.js";
-import type { MemberRole } from "./server.js";
-import type { ActivityInfo, PresenceStatus, QueueItem } from "./user.js";
+export interface Server {
+  id: string;
+  name: string;
+  ownerId: string;
+  createdAt: string;
+}
 
-export type {
-  Server,
-  ServerWithRole,
-  MemberWithUser,
-  MemberRole,
-  UpdateServerRequest,
-  SoundboardSound,
-  CustomEmoji,
-  EmojiFavorites,
-} from "./server.js";
+export interface ServerWithRole extends Server {
+  role: MemberRole;
+}
 
-export type {
-  Channel,
-  ChannelType,
-  VoiceParticipant,
-  CreateChannelRequest,
-  ReorderItem,
-  UpdateChannelRequest,
-} from "./channel.js";
+export interface MemberWithUser {
+  userId: string;
+  serverId: string;
+  role: MemberRole;
+  joinedAt: string;
+  username: string;
+  /** Avatar and profile header: URLs of files the server keeps (src/lib/profileImages.ts). */
+  image: string | null;
+  bannerCss: string | null;
+}
 
-export type {
-  Attachment,
-  Embed,
-  EmbedField,
-  EmbedMedia,
-  EmbedPlayer,
-  Message,
-  Reaction,
-  DMChannel,
-  DMMessage,
-  PaginatedResponse,
-} from "./message.js";
+export type MemberRole = "owner" | "admin" | "member";
 
-export type {
-  ActivityInfo,
-  PresenceStatus,
-  SessionUser,
-  UserProfile,
-  ProfileUpdate,
-  SpotifyAccount,
-  ListeningSession,
-  QueueItem,
-  SpotifyTrack,
-  YouTubeTrack,
-} from "./user.js";
+export interface UpdateServerRequest {
+  name?: string;
+}
+
+export interface SoundboardSound {
+  id: string;
+  serverId: string;
+  name: string;
+  emoji: string | null;
+  audioAttachmentId: string;
+  audioFilename: string;
+  volume: number;
+  createdBy: string;
+  creatorUsername: string;
+  createdAt: string;
+  favorited: boolean;
+}
+
+export interface CustomEmoji {
+  id: string;
+  serverId: string;
+  name: string;
+  attachmentId: string;
+  filename: string;
+  uploaderId: string;
+  uploaderUsername: string;
+  uploaderImage: string | null;
+  createdAt: string;
+}
+
+export interface EmojiFavorites {
+  /** Native Unicode emoji. */
+  standard: string[];
+  customIds: string[];
+}
+
+export interface Channel {
+  id: string;
+  serverId: string;
+  name: string;
+  type: ChannelType;
+  bitrate: number | null;
+  parentId: string | null;
+  position: number;
+  isRoom: boolean;
+  creatorId: string | null;
+  isLocked: boolean;
+  createdAt: string;
+}
+
+export type ChannelType = "text" | "voice" | "category";
+
+export interface VoiceParticipant {
+  userId: string;
+  username: string;
+}
+
+export interface CreateChannelRequest {
+  name: string;
+  type: ChannelType;
+  bitrate?: number;
+  parentId?: string;
+  isRoom?: boolean;
+}
+
+export interface ReorderItem {
+  id: string;
+  parentId: string | null;
+  position: number;
+}
+
+export interface UpdateChannelRequest {
+  name?: string;
+  bitrate?: number | null;
+  isLocked?: boolean;
+}
+
+export interface Attachment {
+  id: string;
+  filename: string;
+  contentType: string;
+  size: number;
+}
+
+/**
+ * What a link shows (the server's `embeds::model`). Text is plain text; media are served by the
+ * server's media proxy (`/api/embed-media/{id}`) with their pixel size.
+ */
+type EmbedKind = "link" | "article" | "image" | "video" | "gifv" | "rich";
+
+export interface EmbedMedia {
+  /** The proxy's id for it. */
+  id: string;
+  /** Where it came from, for "Open original". */
+  url: string;
+  width?: number;
+  height?: number;
+  contentType?: string;
+  /** A video's still frame. */
+  poster?: EmbedMedia;
+}
+
+export interface EmbedPlayer {
+  kind: "youtube" | "vimeo" | "spotify" | "soundcloud";
+  /** The iframe's address on the provider's embed host. */
+  src: string;
+  width: number;
+  height: number;
+}
+
+export interface EmbedField {
+  name: string;
+  value: string;
+  inline: boolean;
+}
+
+export interface Embed {
+  /** The link as posted. */
+  url: string;
+  kind: EmbedKind;
+  provider?: { name: string; url?: string; icon?: EmbedMedia };
+  author?: { name: string; url?: string; icon?: EmbedMedia };
+  title?: string;
+  /** Where the title links, when not `url`. */
+  titleUrl?: string;
+  description?: string;
+  /** `#rrggbb`, for the card's edge. */
+  color?: string;
+  /** Small, beside the text. */
+  thumbnail?: EmbedMedia;
+  /** Large, under the text; several make a grid. */
+  images?: EmbedMedia[];
+  video?: EmbedMedia;
+  player?: EmbedPlayer;
+  fields?: EmbedField[];
+  footer?: { text: string; icon?: EmbedMedia };
+  /** RFC 3339. */
+  timestamp?: string;
+}
+
+export interface Message {
+  id: string;
+  channelId: string;
+  senderId: string;
+  content: string;
+  createdAt: string;
+  editedAt?: string;
+  attachments?: Attachment[];
+  /** Its links' embeds, once the server has unfurled them; absent until then. */
+  embeds?: Embed[];
+  /** The author removed the embeds. */
+  suppressEmbeds?: boolean;
+}
+
+export interface Reaction {
+  id: string;
+  messageId: string;
+  userId: string;
+  emoji: string;
+  createdAt: string;
+}
+
+export interface DMChannel {
+  id: string;
+  otherUser: { id: string; username: string; image: string | null };
+  createdAt: string;
+}
+
+/** `ciphertext` is base64 of a 12-byte AES-GCM IV plus the sealed text (DMs from before E2EE hold base64 plaintext). */
+export interface DMMessage {
+  id: string;
+  dmChannelId: string;
+  senderId: string;
+  ciphertext: string;
+  mlsEpoch: number;
+  createdAt: string;
+}
+
+export interface PaginatedResponse<T> {
+  items: T[];
+  cursor: string | null;
+  hasMore: boolean;
+}
+
+export interface ActivityInfo {
+  name: string;
+  activityType: "playing" | "listening";
+  artist?: string;
+  albumArt?: string;
+  durationMs?: number;
+  progressMs?: number;
+}
+
+export type PresenceStatus = "online" | "idle" | "dnd" | "invisible" | "offline";
+
+/**
+ * The signed-in user. The session endpoint sends every field; sign-in answers (SSO, test sign-up) only
+ * the first four, which is why the rest are optional, and the app reads the session after signing in.
+ */
+export interface SessionUser {
+  id: string;
+  email: string;
+  username: string;
+  image?: string | null;
+  status?: PresenceStatus;
+  introSoundUrl?: string | null;
+  exitSoundUrl?: string | null;
+  bannerCss?: string | null;
+}
+
+/** Response of PATCH /users/me. */
+export type UserProfile = Required<SessionUser>;
+
+/**
+ * Body of PATCH /users/me; `null` clears a field. Pictures go up as data: URLs, and the server keeps
+ * them as files: the answer and everything after give their URLs.
+ */
+export interface ProfileUpdate {
+  username?: string;
+  image?: string | null;
+  introSoundAttachmentId?: string | null;
+  exitSoundAttachmentId?: string | null;
+  /** A data: URL of the cropped header image. */
+  bannerCss?: string | null;
+}
+
+export interface SpotifyAccount {
+  linked: boolean;
+  displayName?: string;
+}
+
+export interface ListeningSession {
+  id: string;
+  voiceChannelId: string;
+  hostUserId: string;
+  currentTrackUri?: string;
+  currentTrackPositionMs: number;
+  isPlaying: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface QueueItem {
+  id: string;
+  sessionId: string;
+  trackUri: string;
+  trackName: string;
+  trackArtist: string;
+  trackAlbum?: string;
+  trackImageUrl?: string;
+  trackDurationMs: number;
+  addedByUserId: string;
+  position: number;
+  createdAt: string;
+  source: string;
+}
+
+export interface SpotifyTrack {
+  uri: string;
+  name: string;
+  artists: { name: string }[];
+  album: { name: string; images: { url: string; width: number; height: number }[] };
+  duration_ms: number;
+}
+
+export interface YouTubeTrack {
+  id: string;
+  title: string;
+  channel: string;
+  thumbnail: string;
+  durationMs: number;
+}
 
 // End-to-end encrypted calls (docs/E2EE.md). Binary values are standard base64; `epoch` is
 // the MLS epoch. Only a current voice participant of `channelId` may send these.
