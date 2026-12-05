@@ -31,6 +31,14 @@ const UPGRADES: &[&str] = &[
     // The per-server voice key, replaced by MLS for calls (docs/E2EE.md). No
     // table references it, so dropping it cannot trip a foreign key.
     r#"DROP TABLE IF EXISTS "server_keys""#,
+    // The roadmap, the image gallery and the email allow-list, whose routes
+    // and screens are gone. The gallery's images and subscriptions go before
+    // the sets they reference.
+    r#"DROP TABLE IF EXISTS "roadmap_items""#,
+    r#"DROP TABLE IF EXISTS "gallery_set_images""#,
+    r#"DROP TABLE IF EXISTS "gallery_subscriptions""#,
+    r#"DROP TABLE IF EXISTS "gallery_sets""#,
+    r#"DROP TABLE IF EXISTS "email_whitelist""#,
 ];
 
 /// Opens (creating if needed) the database at `path` and brings its schema up to date.
