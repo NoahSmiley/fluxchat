@@ -337,7 +337,16 @@ pub(super) async fn delete_message(
     Ok(())
 }
 
-pub(super) async fn typing(state: &AppState, conn: &Connection, channel_id: String, active: bool) {
+/// Typing shows only from members of the channel's server.
+pub(super) async fn typing(
+    state: &AppState,
+    conn: &Connection,
+    channel_id: String,
+    active: bool,
+) -> sqlx::Result<()> {
+    if membership::can_access_channel(&state.db, &conn.user.id, &channel_id).await? != Some(true) {
+        return Ok(());
+    }
     let event = ServerEvent::Typing {
         channel_id: channel_id.clone(),
         user_id: conn.user.id.clone(),
@@ -347,6 +356,7 @@ pub(super) async fn typing(state: &AppState, conn: &Connection, channel_id: Stri
         .gateway
         .broadcast_channel(&channel_id, &event, Some(conn.id))
         .await;
+    Ok(())
 }
 
 pub(super) async fn add_reaction(
@@ -358,6 +368,10 @@ pub(super) async fn add_reaction(
     let Some((_, channel_id)) = message_origin(&state.db, &message_id).await? else {
         return Ok(());
     };
+    if membership::can_access_channel(&state.db, &conn.user.id, &channel_id).await? != Some(true) {
+        send_error(state, conn, "Not a member of this server").await;
+        return Ok(());
+    }
     let added = sqlx::query(
         "INSERT INTO reactions (id, message_id, user_id, emoji, created_at)
          SELECT ?1, ?2, ?3, ?4, ?5

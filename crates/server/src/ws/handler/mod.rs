@@ -140,10 +140,7 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
                 .await;
             Ok(())
         }
-        ClientEvent::JoinDm { dm_channel_id } => {
-            state.gateway.subscribe_dm(conn.id, &dm_channel_id).await;
-            Ok(())
-        }
+        ClientEvent::JoinDm { dm_channel_id } => dm::join_dm(state, conn, dm_channel_id).await,
         ClientEvent::LeaveDm { dm_channel_id } => {
             state.gateway.unsubscribe_dm(conn.id, &dm_channel_id).await;
             Ok(())
@@ -164,12 +161,10 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
             chat::suppress_embeds(state, conn, message_id).await
         }
         ClientEvent::TypingStart { channel_id } => {
-            chat::typing(state, conn, channel_id, true).await;
-            Ok(())
+            chat::typing(state, conn, channel_id, true).await
         }
         ClientEvent::TypingStop { channel_id } => {
-            chat::typing(state, conn, channel_id, false).await;
-            Ok(())
+            chat::typing(state, conn, channel_id, false).await
         }
         ClientEvent::AddReaction { message_id, emoji } => {
             chat::add_reaction(state, conn, message_id, emoji).await

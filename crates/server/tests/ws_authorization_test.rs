@@ -8,7 +8,9 @@ use serde_json::json;
 struct World {
     base: String,
     pool: sqlx::SqlitePool,
+    server_id: String,
     channel_id: String,
+    member_id: String,
     member_token: String,
     outsider_token: String,
 }
@@ -24,10 +26,146 @@ async fn world() -> World {
     World {
         base,
         pool,
+        server_id,
         channel_id,
+        member_id,
         member_token,
         outsider_token,
     }
+}
+
+/// The member's connection, subscribed to the channel, with what connecting sent read.
+async fn member_in_channel(w: &World) -> common::ws_helpers::WsStream {
+    let mut member = ws_connect(&w.base, &w.member_token).await;
+    send_json(
+        &mut member,
+        &json!({"type": "join_channel", "channelId": w.channel_id}),
+    )
+    .await;
+    drain_messages(&mut member).await;
+    member
+}
+
+#[tokio::test]
+async fn outsiders_cannot_subscribe_to_a_dm() {
+    let w = world().await;
+    let (friend_id, friend_token) = common::create_test_user(&w.pool, "friend").await;
+    let dm_id = uuid::Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO dm_channels (id, user1_id, user2_id, created_at) VALUES (?, ?, ?, ?)")
+        .bind(&dm_id)
+        .bind(&w.member_id)
+        .bind(&friend_id)
+        .bind(chrono::Utc::now().to_rfc3339())
+        .execute(&w.pool)
+        .await
+        .unwrap();
+
+    let mut friend = ws_connect(&w.base, &friend_token).await;
+    let mut outsider = ws_connect(&w.base, &w.outsider_token).await;
+    for ws in [&mut friend, &mut outsider] {
+        send_json(ws, &json!({"type": "join_dm", "dmChannelId": dm_id})).await;
+        drain_messages(ws).await;
+    }
+    let mut member = ws_connect(&w.base, &w.member_token).await;
+    drain_messages(&mut member).await;
+    send_json(
+        &mut member,
+        &json!({"type": "send_dm", "dmChannelId": dm_id, "ciphertext": "sealed", "mlsEpoch": 0}),
+    )
+    .await;
+
+    assert!(drain_messages(&mut friend)
+        .await
+        .iter()
+        .any(|m| m["type"] == "dm_message"));
+    assert!(!drain_messages(&mut outsider)
+        .await
+        .iter()
+        .any(|m| m["type"] == "dm_message"));
+}
+
+#[tokio::test]
+async fn outsiders_cannot_type_in_a_channel() {
+    let w = world().await;
+    let mut member = member_in_channel(&w).await;
+    let mut outsider = ws_connect(&w.base, &w.outsider_token).await;
+    drain_messages(&mut outsider).await;
+
+    send_json(
+        &mut outsider,
+        &json!({"type": "typing_start", "channelId": w.channel_id}),
+    )
+    .await;
+
+    assert!(!drain_messages(&mut member)
+        .await
+        .iter()
+        .any(|m| m["type"] == "typing"));
+}
+
+#[tokio::test]
+async fn outsiders_cannot_react_in_a_channel() {
+    let w = world().await;
+    let message_id = uuid::Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO messages (id, channel_id, sender_id, content, created_at) VALUES (?, ?, ?, 'hi', ?)",
+    )
+    .bind(&message_id)
+    .bind(&w.channel_id)
+    .bind(&w.member_id)
+    .bind(chrono::Utc::now().to_rfc3339())
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    let mut member = member_in_channel(&w).await;
+    let mut outsider = ws_connect(&w.base, &w.outsider_token).await;
+    drain_messages(&mut outsider).await;
+
+    send_json(
+        &mut outsider,
+        &json!({"type": "add_reaction", "messageId": message_id, "emoji": "👎"}),
+    )
+    .await;
+
+    assert!(drain_messages(&mut outsider)
+        .await
+        .iter()
+        .any(|m| m["type"] == "error" && m["message"] == "Not a member of this server"));
+    assert!(!drain_messages(&mut member)
+        .await
+        .iter()
+        .any(|m| m["type"] == "reaction_add"));
+    let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM reactions")
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, 0);
+}
+
+#[tokio::test]
+async fn outsiders_cannot_knock_on_a_room() {
+    let w = world().await;
+    let room_id = common::create_room(&w.pool, &w.server_id, "Quiet", &w.member_id).await;
+    sqlx::query("UPDATE channels SET is_locked = 1 WHERE id = ?")
+        .bind(&room_id)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let mut member = ws_connect(&w.base, &w.member_token).await;
+    let mut outsider = ws_connect(&w.base, &w.outsider_token).await;
+    drain_messages(&mut member).await;
+    drain_messages(&mut outsider).await;
+
+    send_json(
+        &mut outsider,
+        &json!({"type": "room_knock", "channelId": room_id}),
+    )
+    .await;
+
+    assert!(!drain_messages(&mut member)
+        .await
+        .iter()
+        .any(|m| m["type"] == "room_knock"));
 }
 
 #[tokio::test]

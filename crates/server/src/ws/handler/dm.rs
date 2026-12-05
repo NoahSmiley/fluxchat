@@ -4,6 +4,21 @@ use crate::routes::dms::dm_participants;
 use crate::ws::events::ServerEvent;
 use crate::AppState;
 
+/// Subscribes to a conversation's messages, if the user is one of its two people.
+pub(super) async fn join_dm(
+    state: &AppState,
+    conn: &Connection,
+    dm_channel_id: String,
+) -> sqlx::Result<()> {
+    let Some((user1, user2)) = dm_participants(&state.db, &dm_channel_id).await? else {
+        return Ok(());
+    };
+    if conn.user.id == user1 || conn.user.id == user2 {
+        state.gateway.subscribe_dm(conn.id, &dm_channel_id).await;
+    }
+    Ok(())
+}
+
 /// Stores an encrypted DM and delivers it to the connections that have the
 /// conversation open. If none of the recipient's connections do, it is sent to
 /// all of them instead.
