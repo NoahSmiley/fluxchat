@@ -6,7 +6,11 @@ pub use message::*;
 pub use server::*;
 pub use user::*;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use sqlx::{sqlite::SqliteRow, FromRow, SqlitePool};
+
+/// Messages in a page.
+const PAGE_SIZE: usize = 50;
 
 /// A page of a time-ordered list, oldest item first. `cursor` is the oldest
 /// item's timestamp; pass it back to fetch the page before this one.
@@ -18,23 +22,45 @@ pub struct PaginatedResponse<T> {
     pub has_more: bool,
 }
 
-impl<T> PaginatedResponse<T> {
-    /// Builds a page from up to `limit + 1` rows fetched newest first; the
-    /// extra row only signals that older items exist.
-    pub fn from_newest_first(
-        mut rows: Vec<T>,
-        limit: i64,
+/// Which page to fetch: the newest, or the one before `cursor`.
+#[derive(Deserialize)]
+pub struct PageQuery {
+    pub cursor: Option<String>,
+}
+
+impl<T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin> PaginatedResponse<T> {
+    /// The page of `table`'s rows whose `column` is `id`, before `cursor` or the newest.
+    pub async fn load(
+        db: &SqlitePool,
+        (table, column, id): (&str, &str, &str),
+        cursor: Option<&str>,
         created_at: impl Fn(&T) -> &str,
-    ) -> Self {
-        let limit = usize::try_from(limit).unwrap_or(0);
-        let has_more = rows.len() > limit;
-        rows.truncate(limit);
+    ) -> sqlx::Result<Self> {
+        // Two statements, not `? IS NULL OR created_at < ?`: with the OR, SQLite can't start at
+        // the cursor in the (column, created_at) index and reads every newer row first.
+        let before = if cursor.is_some() {
+            " AND created_at < ?"
+        } else {
+            ""
+        };
+        let sql = format!(
+            "SELECT * FROM {table} WHERE {column} = ?{before} ORDER BY created_at DESC LIMIT {}",
+            PAGE_SIZE + 1
+        );
+        let mut query = sqlx::query_as(&sql).bind(id);
+        if let Some(cursor) = cursor {
+            query = query.bind(cursor);
+        }
+        let mut rows: Vec<T> = query.fetch_all(db).await?;
+        // The extra row only says that there are older ones.
+        let has_more = rows.len() > PAGE_SIZE;
+        rows.truncate(PAGE_SIZE);
         rows.reverse();
-        Self {
+        Ok(Self {
             cursor: rows.first().map(|row| created_at(row).to_string()),
             items: rows,
             has_more,
-        }
+        })
     }
 }
 

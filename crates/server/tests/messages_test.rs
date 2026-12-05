@@ -70,15 +70,17 @@ async fn messages_come_in_pages_to_members_only() {
     assert!(contents(&body).is_empty());
     assert_eq!(body["hasMore"], false);
 
-    for i in 0..5 {
-        let at = format!("2026-01-0{}T00:00:00Z", i + 1);
+    // Pages of 50.
+    for i in 0..52 {
+        let at = format!("2026-01-01T00:00:{i:02}Z");
         message_at(&pool, &channel_id, &user_id, &format!("msg {i}"), &at).await;
     }
-    let body = get(&server, &token, &format!("{path}?limit=3")).await;
-    assert_eq!(contents(&body), ["msg 2", "msg 3", "msg 4"]);
+    let body = get(&server, &token, &path).await;
+    let newest: Vec<String> = (2..52).map(|i| format!("msg {i}")).collect();
+    assert_eq!(contents(&body), newest);
     assert_eq!(body["hasMore"], true);
     // The cursor leads to the older messages, oldest first.
-    let older = format!("{path}?limit=3&cursor={}", body["cursor"].as_str().unwrap());
+    let older = format!("{path}?cursor={}", body["cursor"].as_str().unwrap());
     let body = get(&server, &token, &older).await;
     assert_eq!(contents(&body), ["msg 0", "msg 1"]);
     assert_eq!(body["hasMore"], false);
@@ -92,38 +94,20 @@ async fn messages_come_in_pages_to_members_only() {
 }
 
 #[tokio::test]
-async fn search_messages_fts() {
-    let (server, pool, user_id, token, _, channel_id) = setup().await;
-    message(&pool, &channel_id, &user_id, "hello world").await;
-    message(&pool, &channel_id, &user_id, "goodbye world").await;
-    message(&pool, &channel_id, &user_id, "testing 123").await;
-
-    let path = format!("/api/channels/{channel_id}/messages/search?q=hello");
-    assert_eq!(
-        contents(&get(&server, &token, &path).await),
-        ["hello world"]
-    );
-}
-
-#[tokio::test]
 async fn search_matches_words_with_apostrophes() {
     let (server, pool, user_id, token, server_id, channel_id) = setup().await;
     message(&pool, &channel_id, &user_id, "I don't know").await;
     message(&pool, &channel_id, &user_id, "unrelated").await;
 
-    for path in [
-        format!("/api/channels/{channel_id}/messages/search?q=don't"),
-        format!("/api/servers/{server_id}/messages/search?q=don't"),
-    ] {
-        assert_eq!(
-            contents(&get(&server, &token, &path).await),
-            ["I don't know"],
-            "{path}"
-        );
-    }
+    let search = format!("/api/servers/{server_id}/messages/search");
+    let path = format!("{search}?q=don't");
+    assert_eq!(
+        contents(&get(&server, &token, &path).await),
+        ["I don't know"]
+    );
 
     // Terms with nothing searchable in them are dropped rather than sent to FTS.
-    let path = format!("/api/channels/{channel_id}/messages/search?q=%27+%21%21");
+    let path = format!("{search}?q=%27+%21%21&has=link");
     assert!(contents(&get(&server, &token, &path).await).is_empty());
 }
 
@@ -182,16 +166,11 @@ async fn search_skips_index_rows_of_messages_that_are_gone() {
         .await
         .unwrap();
 
-    for path in [
-        format!("/api/channels/{channel_id}/messages/search?q=needle"),
-        format!("/api/servers/{server_id}/messages/search?q=needle"),
-    ] {
-        assert_eq!(
-            contents(&get(&server, &token, &path).await),
-            ["needle here"],
-            "{path}"
-        );
-    }
+    let path = format!("/api/servers/{server_id}/messages/search?q=needle");
+    assert_eq!(
+        contents(&get(&server, &token, &path).await),
+        ["needle here"]
+    );
 }
 
 /// The `_` in a username is no wildcard: mentions of rob_003 aren't mentions of robx003.
