@@ -1,11 +1,6 @@
 import type { CustomEmoji } from "@/types/shared.js";
 import { emojiData, nativeToId } from "@/lib/emoji.js";
 
-/** Sentence case for emoji-mart's names: "Grinning Face" reads "Grinning face". */
-function emojiDisplayName(name: string): string {
-  return name ? name[0].toUpperCase() + name.slice(1).toLowerCase() : name;
-}
-
 /** The picker's grid: 10 cells of 32px per row. Keyboard navigation moves by this many. */
 export const GRID_COLUMNS = 10;
 export const CELL_SIZE = 32;
@@ -48,21 +43,13 @@ export interface PickerSection {
 function standardCell(native: string): PickerCell | null {
   const id = nativeToId.get(native);
   if (!id) return null;
-  const entry = emojiData.emojis[id];
-  return { key: `s:${native}`, value: native, native, shortcode: `:${id}:`, name: emojiDisplayName(entry?.name ?? id) };
+  // Sentence case for emoji-mart's names: "Grinning Face" reads "Grinning face".
+  const name = emojiData.emojis[id]?.name ?? id;
+  return { key: `s:${native}`, value: native, native, shortcode: `:${id}:`, name: name[0].toUpperCase() + name.slice(1).toLowerCase() };
 }
 
 function customCell(emoji: CustomEmoji): PickerCell {
   return { key: `c:${emoji.id}`, value: `:${emoji.name}:`, custom: emoji, shortcode: `:${emoji.name}:`, name: emoji.name };
-}
-
-/** A picked value back to its cell (recents hold values). */
-function cellFor(value: string, customByName: Map<string, CustomEmoji>): PickerCell | null {
-  if (value.startsWith(":") && value.endsWith(":")) {
-    const custom = customByName.get(value.slice(1, -1));
-    return custom ? customCell(custom) : null;
-  }
-  return standardCell(value);
 }
 
 // ── Recents: kept on this device ──
@@ -88,21 +75,7 @@ export function recordRecent(value: string) {
   }
 }
 
-/** Custom emoji grouped by uploader, with the current user's first. */
-function uploaderGroups(customEmojis: CustomEmoji[], selfId: string | undefined) {
-  const groups = new Map<string, { id: string; name: string; image: string | null; emojis: CustomEmoji[] }>();
-  for (const emoji of customEmojis) {
-    const group = groups.get(emoji.uploaderId);
-    if (group) group.emojis.push(emoji);
-    else groups.set(emoji.uploaderId, { id: emoji.uploaderId, name: emoji.uploaderUsername, image: emoji.uploaderImage, emojis: [emoji] });
-  }
-  const list = [...groups.values()];
-  const mine = list.findIndex((g) => g.id === selfId);
-  if (mine > 0) list.unshift(...list.splice(mine, 1));
-  return list;
-}
-
-/** Recents, favorites, the standard categories, then custom emoji by uploader. */
+/** Recents, favorites, the standard categories, then custom emoji by uploader (yours first). */
 export function buildSections({ customEmojis, standardFavorites, customFavoriteIds, recents, selfId }: {
   customEmojis: CustomEmoji[];
   standardFavorites: Set<string>;
@@ -114,7 +87,12 @@ export function buildSections({ customEmojis, standardFavorites, customFavoriteI
   const customById = new Map(customEmojis.map((e) => [e.id, e]));
   const sections: PickerSection[] = [];
 
-  const recentCells = recents.map((v) => cellFor(v, customByName)).filter((c): c is PickerCell => !!c);
+  // Recents hold picked values: a native character, or ":name:" for a custom emoji.
+  const recentCells = recents.map((v) => {
+    if (!v.startsWith(":") || !v.endsWith(":")) return standardCell(v);
+    const custom = customByName.get(v.slice(1, -1));
+    return custom ? customCell(custom) : null;
+  }).filter((c): c is PickerCell => !!c);
   if (recentCells.length > 0) sections.push({ id: "recent", title: "Recently used", cells: recentCells });
 
   sections.push({
@@ -138,13 +116,18 @@ export function buildSections({ customEmojis, standardFavorites, customFavoriteI
     });
   }
 
-  for (const group of uploaderGroups(customEmojis, selfId)) {
-    sections.push({
-      id: `custom-${group.id}`,
-      title: group.id === selfId ? "Your emoji" : `${group.name}'s emoji`,
-      cells: group.emojis.map(customCell),
-      uploader: { name: group.name, image: group.image },
-    });
+  const byUploader = new Map<string, CustomEmoji[]>();
+  for (const emoji of customEmojis) {
+    const group = byUploader.get(emoji.uploaderId);
+    if (group) group.push(emoji);
+    else byUploader.set(emoji.uploaderId, [emoji]);
+  }
+  const groups = [...byUploader.values()];
+  const mine = groups.findIndex((g) => g[0].uploaderId === selfId);
+  if (mine > 0) groups.unshift(...groups.splice(mine, 1));
+  for (const emojis of groups) {
+    const { uploaderId, uploaderUsername: name, uploaderImage: image } = emojis[0];
+    sections.push({ id: `custom-${uploaderId}`, title: uploaderId === selfId ? "Your emoji" : `${name}'s emoji`, cells: emojis.map(customCell), uploader: { name, image } });
   }
   return sections;
 }

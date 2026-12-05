@@ -38,7 +38,7 @@ function walk(root: Node, visit: (node: Node, adds: string, before: string) => b
   return text;
 }
 
-function plainText(root: Node): string {
+export function getDivPlainText(root: Node): string {
   return walk(root, () => {});
 }
 
@@ -99,15 +99,11 @@ export function setCursorAtOffset(root: HTMLElement, charOffset: number): void {
   }
 }
 
-export function getDivPlainText(div: HTMLElement): string {
-  return plainText(div);
-}
-
 /** Text between the start of `div` and the caret (for @mention and :emoji detection). */
 export function getTextBeforeCursor(div: HTMLElement): string {
   const selection = window.getSelection();
   if (!selection || selection.rangeCount === 0 || !div.contains(selection.anchorNode)) return "";
-  return plainText(div).slice(0, getCharOffset(div, selection.getRangeAt(0)));
+  return getDivPlainText(div).slice(0, getCharOffset(div, selection.getRangeAt(0)));
 }
 
 /** Re-renders typed emoji as twemoji images without moving the caret. */
@@ -138,7 +134,7 @@ export function insertLineBreak(div: HTMLDivElement) {
   const selection = window.getSelection();
   if (!selection || selection.rangeCount === 0 || !div.contains(selection.anchorNode)) return;
   const offset = getCharOffset(div, selection.getRangeAt(0));
-  const text = plainText(div);
+  const text = getDivPlainText(div);
   const selected = selection.toString().length;
   const next = `${text.slice(0, offset)}\n${text.slice(offset + selected)}`;
   setEditableText(div, next, offset + 1);
