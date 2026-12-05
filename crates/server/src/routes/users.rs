@@ -7,11 +7,9 @@ use std::sync::Arc;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::models::{SOUND_URL_COLUMNS, SOUND_URL_JOINS};
+use crate::profile_images::{self, Picture};
 use crate::ws::events::ServerEvent;
 use crate::AppState;
-
-/// Avatars and banners are stored inline as data URLs.
-const MAX_IMAGE_LEN: usize = 5_000_000;
 
 #[derive(Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
@@ -60,10 +58,18 @@ fn nullable_text(value: &Option<Value>) -> Option<Option<&str>> {
 #[derive(Default)]
 struct ProfileChanges<'a> {
     username: Option<&'a str>,
-    image: Option<Option<&'a str>>,
-    banner_css: Option<Option<&'a str>>,
+    /// Avatar and header: data URLs from the client, kept as files once everything checks out.
+    image: Option<Picture>,
+    banner_css: Option<Picture>,
     intro_sound_attachment_id: Option<Option<&'a str>>,
     exit_sound_attachment_id: Option<Option<&'a str>>,
+}
+
+/// The pictures of a profile update, stored: the paths for the user's row, `None` to clear.
+#[derive(Default)]
+struct StoredPictures {
+    image: Option<Option<String>>,
+    banner_css: Option<Option<String>>,
 }
 
 impl<'a> ProfileChanges<'a> {
@@ -90,17 +96,15 @@ impl<'a> ProfileChanges<'a> {
         }
 
         if let Some(image) = nullable_text(&body.image) {
-            if image.is_some_and(|i| i.len() > MAX_IMAGE_LEN) {
-                return Err(AppError::bad_request("Image too large (max ~4MB)"));
-            }
-            changes.image = Some(image);
+            let picture = Picture::parse(image, "Image too large (max ~4MB)")
+                .map_err(AppError::bad_request)?;
+            changes.image = Some(picture);
         }
 
         if let Some(banner) = nullable_text(&body.banner_css) {
-            if banner.is_some_and(|b| b.len() > MAX_IMAGE_LEN) {
-                return Err(AppError::bad_request("Banner image too large (max ~4MB)"));
-            }
-            changes.banner_css = Some(banner);
+            let picture = Picture::parse(banner, "Banner image too large (max ~4MB)")
+                .map_err(AppError::bad_request)?;
+            changes.banner_css = Some(picture);
         }
 
         changes.intro_sound_attachment_id =
@@ -119,7 +123,24 @@ impl<'a> ProfileChanges<'a> {
             && self.exit_sound_attachment_id.is_none()
     }
 
-    async fn apply(&self, db: &SqlitePool, user_id: &str) -> sqlx::Result<()> {
+    /// Keeps the new avatar and header as files, once every field has checked out.
+    async fn store_pictures(&mut self, upload_dir: &str) -> AppResult<StoredPictures> {
+        let mut stored = StoredPictures::default();
+        if let Some(picture) = self.image.take() {
+            stored.image = Some(picture.store(upload_dir).await?);
+        }
+        if let Some(picture) = self.banner_css.take() {
+            stored.banner_css = Some(picture.store(upload_dir).await?);
+        }
+        Ok(stored)
+    }
+
+    async fn apply(
+        &self,
+        db: &SqlitePool,
+        user_id: &str,
+        pictures: &StoredPictures,
+    ) -> sqlx::Result<()> {
         let mut sql = QueryBuilder::<Sqlite>::new(r#"UPDATE "user" SET updatedAt = "#);
         sql.push_bind(chrono::Utc::now().to_rfc3339());
         if let Some(username) = self.username {
@@ -127,8 +148,11 @@ impl<'a> ProfileChanges<'a> {
             sql.push(", name = ").push_bind(username);
         }
         let nullable_columns = [
-            ("image", self.image),
-            ("banner_css", self.banner_css),
+            ("image", pictures.image.as_ref().map(Option::as_deref)),
+            (
+                "banner_css",
+                pictures.banner_css.as_ref().map(Option::as_deref),
+            ),
             ("intro_sound_attachment_id", self.intro_sound_attachment_id),
             ("exit_sound_attachment_id", self.exit_sound_attachment_id),
         ];
@@ -169,8 +193,13 @@ fn username_taken() -> AppError {
     AppError::new(StatusCode::CONFLICT, "Username already taken")
 }
 
-async fn fetch_profile(db: &SqlitePool, user_id: &str) -> sqlx::Result<Option<Profile>> {
-    sqlx::query_as(&format!(
+/// The user's profile, with the avatar and header as URLs on `public_url`.
+async fn fetch_profile(
+    db: &SqlitePool,
+    public_url: &str,
+    user_id: &str,
+) -> sqlx::Result<Option<Profile>> {
+    let profile: Option<Profile> = sqlx::query_as(&format!(
         r#"SELECT u.id, u.username, u.email, u.image, u.banner_css,
                   u.status, {SOUND_URL_COLUMNS}
            FROM "user" u
@@ -179,21 +208,28 @@ async fn fetch_profile(db: &SqlitePool, user_id: &str) -> sqlx::Result<Option<Pr
     ))
     .bind(user_id)
     .fetch_optional(db)
-    .await
+    .await?;
+    Ok(profile.map(|profile| Profile {
+        image: profile_images::public(public_url, profile.image),
+        banner_css: profile_images::public(public_url, profile.banner_css),
+        ..profile
+    }))
 }
 
-/// PATCH /api/users/me
+/// PATCH /api/users/me. Avatars and headers come as data URLs and are kept as files; the answer
+/// and the profile_update event give their URLs.
 pub async fn update_me(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Json(body): Json<UpdateUserRequest>,
 ) -> AppResult<Json<Profile>> {
-    let changes = ProfileChanges::validate(&state.db, &user.id, &body).await?;
+    let mut changes = ProfileChanges::validate(&state.db, &user.id, &body).await?;
     if changes.is_empty() {
         return Err(AppError::bad_request("No fields to update"));
     }
+    let pictures = changes.store_pictures(&state.config.upload_dir).await?;
     changes
-        .apply(&state.db, &user.id)
+        .apply(&state.db, &user.id, &pictures)
         .await
         .map_err(|e| match e {
             // Someone else claimed the username between the check and the update.
@@ -201,12 +237,15 @@ pub async fn update_me(
             e => e.into(),
         })?;
 
-    let profile = fetch_profile(&state.db, &user.id).await?.ok_or_else(|| {
-        AppError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to fetch updated profile",
-        )
-    })?;
+    let public_url = &state.config.public_url;
+    let profile = fetch_profile(&state.db, public_url, &user.id)
+        .await?
+        .ok_or_else(|| {
+            AppError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to fetch updated profile",
+            )
+        })?;
 
     if let Some(username) = changes.username {
         state.gateway.rename_user(&user.id, username).await;
@@ -217,7 +256,9 @@ pub async fn update_me(
             &ServerEvent::ProfileUpdate {
                 user_id: user.id,
                 username: changes.username.map(str::to_string),
-                image: changes.image.map(|image| image.map(str::to_string)),
+                image: pictures
+                    .image
+                    .map(|image| profile_images::public(public_url, image)),
             },
             None,
         )

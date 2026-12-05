@@ -27,7 +27,10 @@ export interface SessionUser {
 /** Response of PATCH /users/me. */
 export type UserProfile = Required<SessionUser>;
 
-/** Body of PATCH /users/me; `null` clears a field. */
+/**
+ * Body of PATCH /users/me; `null` clears a field. Pictures go up as data: URLs, and the server keeps
+ * them as files: the answer and everything after give their URLs.
+ */
 export interface ProfileUpdate {
   username?: string;
   image?: string | null;

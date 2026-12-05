@@ -24,6 +24,12 @@ describe("Avatar", () => {
     expect(container.querySelector(".ui-avatar-status")?.getAttribute("data-status")).toBe("dnd");
   });
 
+  it("loads an avatar the server keeps from the server this app talks to", () => {
+    const name = `${"5e".repeat(32)}.gif`;
+    render(<Avatar name="noah" src={`https://flux.athion.me/api/profile-images/${name}`} />);
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(`/api/profile-images/${name}`);
+  });
+
   it("falls back to initials when the photo fails, and reads invisible as offline", () => {
     render(<Avatar name="noah" src="/missing.png" status="invisible" />);
     act(() => {

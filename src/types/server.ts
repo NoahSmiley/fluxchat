@@ -15,6 +15,7 @@ export interface MemberWithUser {
   role: MemberRole;
   joinedAt: string;
   username: string;
+  /** Avatar and profile header: URLs of files the server keeps (src/lib/profileImages.ts). */
   image: string | null;
   bannerCss: string | null;
 }

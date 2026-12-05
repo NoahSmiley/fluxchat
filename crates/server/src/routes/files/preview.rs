@@ -159,8 +159,8 @@ async fn stream_video(
     Ok(response)
 }
 
-/// Proxied media is never a document: no sniffing, no script, no framing.
-fn harden(headers: &mut HeaderMap) {
+/// Proxied media (and profile images) are never a document: no sniffing, no script, no framing.
+pub(super) fn harden(headers: &mut HeaderMap) {
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),

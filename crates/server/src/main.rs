@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 use tower_http::set_header::SetResponseHeaderLayer;
 
-use flux_server::{config::Config, db, routes, AppState};
+use flux_server::{config::Config, db, profile_images, routes, AppState};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -22,6 +22,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db = db::connect(&config.database_path)
         .await
         .map_err(|e| format!("opening database {}: {e}", config.database_path))?;
+    // Avatars and headers from before they were files, once (crate::profile_images).
+    profile_images::migrate(&db, &config.upload_dir)
+        .await
+        .map_err(|e| format!("moving avatars and headers into files: {e}"))?;
     tracing::info!("Database ready at {}", config.database_path);
 
     // Room cleanup timers live in memory, so rooms left over from the previous

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { avatarUrl } from "@/lib/profileImages.js";
 import { trackLevel, wakeLevels } from "./avatarLevel.js";
 import "./Avatar.css";
 
@@ -14,6 +15,7 @@ const STATUS_LABELS: Record<Exclude<AvatarStatus, "invisible">, string> = {
 export interface AvatarProps {
   /** Whose avatar: the accessible name, and the initials when there is no photo. */
   name: string;
+  /** The photo. An avatar the server keeps (src/lib/profileImages.ts) loads from the server this app talks to. */
   src?: string | null;
   /** Diameter in px. Common sizes: 20, 24, 32, 40, 80. */
   size?: number;
@@ -62,7 +64,8 @@ export function Avatar({ name, src, size = 32, status, level, decorative = false
     return trackLevel(el, read, Math.min(Math.max(size * 0.075, 2), 4.5));
   }, [hasRing, size]);
 
-  const showPhoto = !!src && failedSrc !== src;
+  const photo = avatarUrl(src);
+  const showPhoto = !!photo && failedSrc !== photo;
   const dot = status === "invisible" ? "offline" : (status ?? null);
   const text = initials(name);
   const label = dot ? `${name}, ${STATUS_LABELS[dot]}` : name;
@@ -78,7 +81,7 @@ export function Avatar({ name, src, size = 32, status, level, decorative = false
     >
       <span className="ui-avatar-face">
         {showPhoto ? (
-          <img src={src} alt="" draggable={false} onError={() => setFailedSrc(src)} />
+          <img src={photo} alt="" draggable={false} onError={() => setFailedSrc(photo)} />
         ) : (
           <span className="ui-avatar-initials" data-count={text.length} aria-hidden="true">{text}</span>
         )}

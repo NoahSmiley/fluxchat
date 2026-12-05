@@ -199,6 +199,13 @@ them to the channel's subscribers. Loading history, search and everything else g
 - **Attachments** are uploaded as multipart to `POST /api/upload`, written under `UPLOAD_DIR`, and served
   from `GET /api/files/{id}/{filename}`. Serving needs no session: the random attachment ID acts as the
   capability.
+- **Avatars and profile headers** come as data URLs in `PATCH /api/users/me` and are kept as files
+  (`crates/server/src/profile_images.rs`): PNG, JPEG, GIF or WebP by their bytes, once per content,
+  named by SHA-256 under `UPLOAD_DIR/profile-images`, served from `GET /api/profile-images/{name}`
+  without a session and cached for good. The user's `image` and `banner_css` hold the path; every
+  answer and gateway event gives it as an absolute URL on `PUBLIC_URL` (desktop 0.6.0 puts `image`
+  straight into `<img src>`). The server moves the data URLs an older database holds into files at
+  startup.
 - **Link embeds** (`crates/server/src/embeds/`) are fetched by the server, from public addresses only, and cached in
   `link_previews`. Their images go through the server's media proxy, `GET /api/embed-media/{id}?w=`:
   each is fetched once and kept under `UPLOAD_DIR/embed-media`, and served at the width it is shown,

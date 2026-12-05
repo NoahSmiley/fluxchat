@@ -65,7 +65,7 @@ pub enum ServerEvent {
         user_id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         username: Option<String>,
-        /// `Some(None)` clears the avatar.
+        /// The new avatar's URL (crate::profile_images); `Some(None)` clears the avatar.
         #[serde(skip_serializing_if = "Option::is_none")]
         image: Option<Option<String>>,
     },

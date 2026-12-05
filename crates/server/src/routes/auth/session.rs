@@ -11,6 +11,7 @@ use std::sync::Arc;
 use crate::auth;
 use crate::error::AppResult;
 use crate::models::{SOUND_URL_COLUMNS, SOUND_URL_JOINS};
+use crate::profile_images;
 use crate::AppState;
 
 /// POST /api/auth/sign-out
@@ -67,7 +68,12 @@ pub async fn get_session(
     .bind(token)
     .fetch_optional(&state.db)
     .await?
-    .filter(|user| !auth::is_expired(&user.expires_at));
+    .filter(|user| !auth::is_expired(&user.expires_at))
+    .map(|user| CurrentUser {
+        image: profile_images::public(&state.config.public_url, user.image),
+        banner_css: profile_images::public(&state.config.public_url, user.banner_css),
+        ..user
+    });
 
     Ok(Json(user.map(|user| json!({ "user": user }))))
 }

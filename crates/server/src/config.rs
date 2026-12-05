@@ -5,6 +5,10 @@ use std::str::FromStr;
 pub struct Config {
     pub host: String,
     pub port: u16,
+    /// The address clients reach the server at, without a trailing slash: avatar and header
+    /// URLs are absolute on it (`PUBLIC_URL`; `http://localhost:<port>` when unset, for
+    /// development).
+    pub public_url: String,
     pub database_path: String,
     /// Only used to gate `/api/auth/test-signup`, which is enabled when the
     /// secret starts with "e2e-" or "test-".
@@ -50,6 +54,7 @@ impl Default for Config {
         Self {
             host: "0.0.0.0".into(),
             port: 3001,
+            public_url: "http://localhost:3001".into(),
             database_path: "./flux.db".into(),
             auth_secret: String::new(),
             livekit_api_key: String::new(),
@@ -73,9 +78,14 @@ impl Default for Config {
 impl Config {
     pub fn from_env() -> Result<Self, String> {
         let defaults = Self::default();
+        let port = parsed("PORT", defaults.port);
         Ok(Self {
             host: string("HOST", defaults.host),
-            port: parsed("PORT", defaults.port),
+            port,
+            public_url: non_empty("PUBLIC_URL").map_or_else(
+                || format!("http://localhost:{port}"),
+                |url| url.trim().trim_end_matches('/').to_string(),
+            ),
             database_path: string("DATABASE_PATH", defaults.database_path),
             auth_secret: env::var("BETTER_AUTH_SECRET")
                 .map_err(|_| "BETTER_AUTH_SECRET must be set".to_string())?,

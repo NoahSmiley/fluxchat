@@ -174,7 +174,7 @@ pub async fn sso_poll(
             id: user.id,
             email,
             username: user.username,
-            image: user.image,
+            image: crate::profile_images::public(&state.config.public_url, user.image),
         },
         token,
     };

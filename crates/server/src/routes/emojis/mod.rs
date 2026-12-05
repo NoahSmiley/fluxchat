@@ -16,6 +16,7 @@ use std::sync::Arc;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::membership;
+use crate::profile_images;
 use crate::AppState;
 
 const MAX_EMOJI_NAME_LENGTH: usize = 32;
@@ -43,6 +44,16 @@ pub struct CustomEmoji {
     created_at: String,
 }
 
+impl CustomEmoji {
+    /// The uploader's avatar as a URL on `public_url`.
+    fn with_public_image(self, public_url: &str) -> Self {
+        Self {
+            uploader_image: profile_images::public(public_url, self.uploader_image),
+            ..self
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateEmojiRequest {
@@ -57,13 +68,19 @@ pub async fn list_emojis(
     Path(server_id): Path<String>,
 ) -> AppResult<Json<Vec<CustomEmoji>>> {
     membership::require_member(&state.db, &user.id, &server_id).await?;
-    let emojis = sqlx::query_as(&format!(
+    let emojis: Vec<CustomEmoji> = sqlx::query_as(&format!(
         "{SELECT_EMOJI} WHERE ce.server_id = ? ORDER BY ce.created_at ASC"
     ))
     .bind(&server_id)
     .fetch_all(&state.db)
     .await?;
-    Ok(Json(emojis))
+    let public_url = &state.config.public_url;
+    Ok(Json(
+        emojis
+            .into_iter()
+            .map(|emoji| emoji.with_public_image(public_url))
+            .collect(),
+    ))
 }
 
 /// POST /api/servers/{serverId}/emojis. The image must be one of the caller's uploads.
@@ -129,12 +146,15 @@ pub async fn create_emoji(
         return Err(AppError::new(StatusCode::INTERNAL_SERVER_ERROR, message));
     }
 
-    let emoji = sqlx::query_as(&format!("{SELECT_EMOJI} WHERE ce.id = ?"))
+    let emoji = sqlx::query_as::<_, CustomEmoji>(&format!("{SELECT_EMOJI} WHERE ce.id = ?"))
         .bind(&id)
         .fetch_optional(&state.db)
         .await?
         .ok_or(AppError::Status(StatusCode::INTERNAL_SERVER_ERROR))?;
-    Ok((StatusCode::CREATED, Json(emoji)))
+    Ok((
+        StatusCode::CREATED,
+        Json(emoji.with_public_image(&state.config.public_url)),
+    ))
 }
 
 /// DELETE /api/servers/{serverId}/emojis/{emojiId}

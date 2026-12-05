@@ -7,6 +7,7 @@ pub mod embeds;
 pub mod error;
 pub mod membership;
 pub mod models;
+pub mod profile_images;
 pub mod rooms;
 pub mod routes;
 pub mod ws;
