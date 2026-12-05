@@ -128,7 +128,7 @@ export function SortableChannelItem({
         >
           <button
             type="button"
-            className="channel-row-main channel-item"
+            className="channel-row-main"
             aria-current={isActive ? "page" : undefined}
             aria-label={`${channel.name}${isUnread ? ", unread" : ""}${mentionCount > 0 ? `, ${mentionCount} mentions` : ""}${isMuted ? ", muted" : ""}`}
             onClick={onSelect}

@@ -11,7 +11,7 @@ export function getGatewayUrl(): string {
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     return url.toString();
   }
-  // The Tauri dev build talks to the backend directly; the browser (and e2e tests) use the Vite proxy.
+  // The Tauri dev build talks to the backend directly; the browser uses the Vite proxy.
   if (import.meta.env.DEV && isTauri) {
     return `ws://127.0.0.1:${import.meta.env.VITE_API_PORT || "3001"}/gateway`;
   }

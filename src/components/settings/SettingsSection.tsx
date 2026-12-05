@@ -27,12 +27,11 @@ export interface SettingsRowProps {
   below?: ReactNode;
   /** Top-align the control (a tall description beside a short control). */
   alignTop?: boolean;
-  className?: string;
 }
 
-export function SettingsRow({ label, description, htmlFor, children, below, alignTop, className }: SettingsRowProps) {
+export function SettingsRow({ label, description, htmlFor, children, below, alignTop }: SettingsRowProps) {
   return (
-    <div className={`settings-row ${className ?? ""}`} data-align={alignTop ? "top" : undefined}>
+    <div className="settings-row" data-align={alignTop ? "top" : undefined}>
       <div className="settings-row-info">
         {htmlFor
           ? <label htmlFor={htmlFor} className="settings-row-label">{label}</label>

@@ -214,7 +214,6 @@ export default function EmojiPicker({ onSelect, onClose, placement, anchor }: Em
         offset={8}
         flush
         autoFocus="first"
-        className="emoji-picker-panel"
         aria-label="Emoji picker"
       >
         <div className="ep">

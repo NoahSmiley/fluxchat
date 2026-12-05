@@ -138,7 +138,7 @@ export function SearchFilterDropdown({ ref, id, mode, selectedIndex, onActive, q
   }
 
   return (
-    <div className="search-popover-body search-filter-dropdown">
+    <div className="search-popover-body">
       {items.length === 0 ? (
         <>
           <div className="suggest-label">{label}</div>

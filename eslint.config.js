@@ -5,7 +5,7 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
-  globalIgnores([".claude", "target", "dist", "crates", "ios", "src-tauri", "scripts", "public", "playwright-report", "test-results", "src/lib/e2ee/pkg"]),
+  globalIgnores([".claude", "target", "dist", "crates", "ios", "src-tauri", "scripts", "public", "src/lib/e2ee/pkg"]),
   {
     files: ["**/*.{ts,tsx}"],
     extends: [js.configs.recommended, tseslint.configs.recommended],
@@ -18,7 +18,7 @@ export default defineConfig(
     },
   },
   {
-    files: ["*.config.ts", "e2e/**"],
+    files: ["*.config.ts"],
     languageOptions: { globals: globals.node },
   },
 );

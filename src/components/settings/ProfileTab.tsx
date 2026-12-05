@@ -60,7 +60,7 @@ function UsernameRow({ username, saving, error, onSave }: {
   }
   return (
     <SettingsRow label="Username" htmlFor={id} description="2 to 32 characters" below={error && <SettingsError>{error}</SettingsError>}>
-      <div ref={editRef} className="settings-actions profile-field-edit">
+      <div ref={editRef} className="settings-actions">
         <Input
           id={id}
           className="settings-field"

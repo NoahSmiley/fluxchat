@@ -158,7 +158,7 @@ export function DMChatView() {
     <div className="chat-view">
       <ConversationHeader
         icon={other ? <Avatar name={other.username} src={other.image} size={24} status={otherStatus as AvatarStatus} decorative /> : null}
-        title={<span className="dm-chat-title">{other?.username}</span>}
+        title={<span>{other?.username}</span>}
         topic={STATUS_LABELS[otherStatus]}
         actions={<DMSearch active={searching} onSearch={searchDMMessages} onClear={clearDMSearch} />}
       />
