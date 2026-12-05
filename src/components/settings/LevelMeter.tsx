@@ -51,9 +51,10 @@ export function LevelMeter({ label, dbfs }: { label: string; dbfs: number | unde
         aria-valuenow={Math.round(Math.max(dbfs ?? FLOOR_DB, FLOOR_DB))}
         aria-valuetext={`${formatDb(dbfs)} dBFS`}
       >
-        <div className="level-meter-fill" style={{ width: `${(fraction(dbfs ?? FLOOR_DB) * 100).toFixed(1)}%` }} />
+        {/* Scaled and moved, never sized or placed: the compositor runs them without a layout. */}
+        <div className="level-meter-fill" style={{ transform: `scaleX(${fraction(dbfs ?? FLOOR_DB).toFixed(3)})` }} />
         {peak !== undefined && peak > FLOOR_DB && (
-          <div className="level-meter-peak" style={{ left: `${(fraction(peak) * 100).toFixed(1)}%` }} />
+          <div className="level-meter-peak" style={{ transform: `translateX(${(fraction(peak) * 100).toFixed(1)}%)` }} />
         )}
       </div>
       <span className="level-meter-value">{formatDb(dbfs)} dB</span>
