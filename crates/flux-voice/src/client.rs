@@ -4,7 +4,7 @@
 //! The client owns a small Tokio runtime for LiveKit (signalling, room
 //! events, one task per remote audio track) and a 20 Hz ticker for speaking
 //! indicators and stats. The audio runtime runs while a call or the mic test
-//! needs it.
+//! needs it, and the ticker only while the audio runtime does.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -235,6 +235,9 @@ struct Inner {
     fallback: Mutex<Option<String>>,
     /// Frame keys and the send index for the next or current call.
     e2ee: Mutex<FrameKeys>,
+    /// Wakes the ticker when the audio runtime starts: with nothing running
+    /// it sleeps instead of waking 20 times a second.
+    ticker_wake: Arc<tokio::sync::Notify>,
     rt: tokio::runtime::Handle,
 }
 
@@ -267,9 +270,10 @@ impl VoiceClient {
             gains: Mutex::new(HashMap::new()),
             fallback: Mutex::new(None),
             e2ee: Mutex::new(FrameKeys::default()),
+            ticker_wake: Arc::new(tokio::sync::Notify::new()),
             rt: runtime.handle().clone(),
         });
-        runtime.spawn(ticker(Arc::downgrade(&inner)));
+        runtime.spawn(ticker(Arc::downgrade(&inner), inner.ticker_wake.clone()));
         Ok(Self {
             inner,
             runtime: Some(runtime),
@@ -746,6 +750,7 @@ impl Inner {
             });
         }
         *self.audio.lock() = Some(rt.clone());
+        self.ticker_wake.notify_one();
         Ok(rt)
     }
 
@@ -1590,8 +1595,10 @@ async fn run_events(inner: Weak<Inner>, call: Arc<Call>, mut events: UnboundedRe
 }
 
 /// Speaking indicators (20 Hz) and stats (10 Hz during the mic test, 2 Hz
-/// in calls).
-async fn ticker(inner: Weak<Inner>) {
+/// in calls). While neither a call nor the mic test runs there is nothing to
+/// watch: after a last tick (which reports that nobody speaks any more) it
+/// sleeps until the audio runtime starts again.
+async fn ticker(inner: Weak<Inner>, wake: Arc<tokio::sync::Notify>) {
     let mut interval = tokio::time::interval(Duration::from_millis(50));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut tracker = SpeakingTracker::default();
@@ -1659,5 +1666,65 @@ async fn ticker(inner: Weak<Inner>) {
                 stats: Box::new(inner.stats()),
             });
         }
+        if audio.is_none() && call.is_none() {
+            // `ensure_audio` stores the runtime before it notifies, and a
+            // notification that comes before this wait is kept for it.
+            drop(inner);
+            wake.notified().await;
+            interval.reset_immediately();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sim::{SimBackend, SimConfig};
+
+    /// The ticker sleeps while nothing runs, wakes when the audio runtime
+    /// starts (stats at the mic test's 10 Hz) and goes back to sleep after.
+    #[test]
+    fn the_ticker_runs_only_while_audio_does() {
+        let stats = Arc::new(AtomicU64::new(0));
+        let client = VoiceClient::new(ClientConfig {
+            backend: Arc::new(SimBackend::new(SimConfig::default())),
+            settings: VoiceSettings {
+                noise_model: "off".into(),
+                noise_model_manual: true,
+                ..VoiceSettings::default()
+            },
+            ns_options: NsOptions::default(),
+            playout: PlayoutConfig::default(),
+            events: {
+                let stats = stats.clone();
+                Arc::new(move |e| {
+                    if matches!(e, VoiceEvent::Stats { .. }) {
+                        stats.fetch_add(1, Ordering::Relaxed);
+                    }
+                })
+            },
+        })
+        .unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(stats.load(Ordering::Relaxed), 0);
+        rt.block_on(client.set_mic_test(true)).unwrap();
+        std::thread::sleep(Duration::from_millis(700));
+        let during = stats.load(Ordering::Relaxed);
+        assert!(during >= 4, "{during} stats in 700 ms of mic test");
+        rt.block_on(client.set_mic_test(false)).unwrap();
+        // The runtime's last stats, then nothing.
+        std::thread::sleep(Duration::from_millis(100));
+        let after = stats.load(Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(stats.load(Ordering::Relaxed), after);
+        // And it wakes again.
+        rt.block_on(client.set_mic_test(true)).unwrap();
+        std::thread::sleep(Duration::from_millis(700));
+        assert!(stats.load(Ordering::Relaxed) >= after + 4);
+        rt.block_on(client.set_mic_test(false)).unwrap();
     }
 }

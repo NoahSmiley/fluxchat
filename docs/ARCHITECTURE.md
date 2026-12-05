@@ -119,7 +119,8 @@ SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─
   devices mid-call, falls back to the system default when a chosen device disappears (and back when it
   returns), follows the default device when none is chosen, and keeps AEC3's delay hint at the measured
   latencies. A small Tokio runtime runs LiveKit (signalling, room events, one task per remote track)
-  and a 20 Hz ticker for speaking indicators and stats.
+  and a 20 Hz ticker for speaking indicators and stats, which sleeps while neither a call nor the mic
+  test runs, so the idle app is not woken.
 - **Playout.** The playout thread renders just in time: it wakes a couple of milliseconds before each
   output callback is due (the lead, raised automatically if a callback ever finds nothing rendered, up
   to 30 ms of read-ahead) and renders what that callback takes plus 1 ms. Remote audio arrives in 10 ms
