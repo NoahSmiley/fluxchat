@@ -85,7 +85,7 @@ process (relaunch) and notification plugins, plus these commands:
 | `detect_activity` | Matches running processes against known games and Spotify; the client polls it every 15 seconds while in a voice room and publishes the result as the user's activity |
 | `start_oauth_listener` | Receives the Spotify OAuth redirect on `127.0.0.1:29170` and forwards it to the server's callback |
 | `start_global_key_listen`, `stop_global_key_listen` | Windows only: low-level keyboard/mouse hook for push-to-talk and push-to-mute while Flux is unfocused; each press mutes or unmutes the native voice engine directly, then is reported as `global-key-down` / `global-key-up` |
-| `voice_*` | The native voice engine (next section): `voice_join`, `voice_leave`, `voice_set_muted`, `voice_set_deafened`, `voice_set_participant_volume`, `voice_set_bitrate`, `voice_configure` (devices, noise model, echo cancellation, gain control, gating, volumes), `voice_devices`, `voice_models`, `voice_mic_test`, `voice_stats`, `voice_receive_stats`; everything it reports arrives as `voice-event` events |
+| `voice_*` | The native voice engine (next section): `voice_join`, `voice_leave`, `voice_set_muted`, `voice_set_deafened`, `voice_set_participant_volume`, `voice_set_bitrate`, `voice_configure` (devices, noise model, echo cancellation, gain control, gating, volumes), `voice_devices`, `voice_models`, `voice_mic_test`; everything it reports arrives as `voice-event` events |
 
 `capabilities/default.json` grants the main and popout windows only what the client uses: window
 controls, zoom, opening URLs, relaunching and notifications. The webview sends
@@ -193,14 +193,11 @@ SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─
   voice-room token to `voice_join`, and joins only the screen room itself. Participants, speaking
   indicators and disconnects come from the engine's `voice-event` stream; mute, deafen, volumes,
   bitrate and audio settings go to it as commands. Browsers keep the livekit-client voice path.
-- **Verification.** `cargo run --release -p flux-voice --example voice_e2e` runs two native clients
-  through a LiveKit server with simulated, real-time devices (one fed WAV clips, one recording) and
-  reports mouth-to-ear latency, shortfalls and concealment, NetEq's concealment, what the
-  microphone's Opus stream negotiated, and with `--gating` what the gate kept. One scenario delays
-  3 % of the remote blocks by 5-30 ms to exercise the concealment.
-  `examples/voice_publish.rs` with `interop/browser-receive.mjs` checks that a livekit-client receiver
-  in Chromium hears the native client, and `examples/device_check.rs` runs the mic test on the real
-  devices at zero volume and prints what the device and worker threads did.
+- **Verification.** `cargo test -p flux-audio` and `-p flux-voice` cover the capture chain and the
+  playout. The end-to-end harnesses the measurements here came from (two native clients through a
+  LiveKit server with simulated real-time devices, a Chromium receiver, the mic test on the real
+  devices) were removed once the work was done; `git log --grep 'native measurement examples'`
+  finds them.
 
 ## Realtime gateway (`crates/server/src/ws`)
 
