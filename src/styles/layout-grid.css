@@ -1,6 +1,6 @@
 /* ── App layout ──
    The rail (a column at the left or right edge, or a bar along the top or bottom), the sidebar
-   column and the main view. AppLayout sets data-rail and --sidebar-width (0px when hidden). */
+   column and the main view. MainLayout sets data-rail and --sidebar-width (0px when hidden). */
 :root {
   --rail-size: 56px;
   --rail-bar-size: 48px;
