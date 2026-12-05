@@ -25,6 +25,7 @@
 //! it alone receives them. The gateway reports every voice join and leave
 //! here, so the relay's view of who is in each call is the gateway's.
 
+use axum::extract::ws::Utf8Bytes;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -140,7 +141,7 @@ impl E2eeRelay {
         channel_id: &str,
         user_id: &str,
         client_id: ClientId,
-        tx: mpsc::UnboundedSender<String>,
+        tx: mpsc::UnboundedSender<Utf8Bytes>,
     ) {
         self.with_call(channel_id, true, |call| {
             call.joined(channel_id, user_id, Conn { client_id, tx })
@@ -234,7 +235,7 @@ struct Conn {
     client_id: ClientId,
     /// The connection's outgoing queue, so the relay sends without taking
     /// the gateway's locks.
-    tx: mpsc::UnboundedSender<String>,
+    tx: mpsc::UnboundedSender<Utf8Bytes>,
 }
 
 /// A key package waiting to be added, with the connection it came from: only
@@ -331,7 +332,7 @@ impl Call {
         match serde_json::to_string(event) {
             // Fails only when the connection is already closing.
             Ok(text) => {
-                let _ = conn.tx.send(text);
+                let _ = conn.tx.send(text.into());
             }
             Err(e) => tracing::error!("Serializing {event:?}: {e}"),
         }
@@ -601,7 +602,7 @@ mod tests {
 
     struct Client {
         id: ClientId,
-        rx: mpsc::UnboundedReceiver<String>,
+        rx: mpsc::UnboundedReceiver<Utf8Bytes>,
     }
 
     impl Client {

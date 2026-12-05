@@ -20,14 +20,18 @@ signs the tokens that admit them to a room.
 - **Stack.** Axum 0.8 on Tokio, SQLx over a bundled SQLite build (bundled so FTS5 is always present).
   Shared state is one `AppState`: the connection pool, the config read from the environment at startup,
   the gateway, pending Spotify PKCE verifiers and a YouTube stream URL cache.
-- **Storage.** A single SQLite file in WAL mode. `src/db/schema.sql` creates every table with
-  `IF NOT EXISTS` on each start, and `src/db/mod.rs` follows with additive `ALTER TABLE` migrations.
-  Uploaded files live on disk under `UPLOAD_DIR`, referenced from the `attachments` table.
+- **Storage.** A single SQLite file in WAL mode. `src/db/schema.sql` creates every table and index with
+  `IF NOT EXISTS` on each start, and `src/db/mod.rs` follows with the changes made since (`ALTER TABLE`,
+  new indexes, dropped tables), each safe to repeat. Messages are indexed by channel, by sender and by
+  time, so history pages and server search start at their cursor or at the newest match however long the
+  history, and by FTS5 for text. Uploaded files live on disk under `UPLOAD_DIR`, referenced from the
+  `attachments` table.
 - **Routes.** `src/routes/` holds one module per area (servers and channels, rooms, messages and search,
   DMs, users, keys, voice, files and link previews, Spotify, YouTube, soundboard, emoji, SSO). Every
   handler that needs a user takes the `AuthUser` extractor (`src/middleware/auth.rs`), which accepts the
   session token as `Authorization: Bearer`, or as the `better-auth.session_token` cookie (the name dates
-  from the Better Auth days). CORS mirrors the request origin, with credentials.
+  from the Better Auth days). CORS mirrors the request origin, with credentials. JSON answers go out
+  brotli-compressed to clients that ask for it, as the desktop webviews do over TLS (`src/routes/mod.rs`).
 - **Startup.** Rooms are deleted on boot, because their cleanup timers only live in memory, and the
   server logs whether `yt-dlp` is available.
 
@@ -285,8 +289,9 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
 ## Deployment and releases
 
 - **Server.** `Dockerfile` builds a slim image containing `flux-server` and `yt-dlp`, and
-  `docker-compose.yml` runs it next to LiveKit with settings from `.env`. The README lists the ports and
-  required variables.
+  `docker-compose.yml` runs it next to LiveKit with settings from `.env`. The image's dependency layer
+  stays cached until a manifest changes; both containers keep at most five 10 MB log files and have
+  health checks. The README lists the ports and required variables.
 - **Desktop app.** Pushing a `v*` tag runs `.github/workflows/release.yml`. It builds the Windows NSIS
   installer and the macOS DMG, signs the updater artifacts with the minisign key whose public half is in
   `tauri.conf.json`, and publishes a GitHub release with `latest.json`. Beta and RC tags become

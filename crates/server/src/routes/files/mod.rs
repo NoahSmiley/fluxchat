@@ -29,6 +29,11 @@ pub struct UploadResponse {
     size: u64,
 }
 
+/// How much of a file each read takes when it is served. Every read is a trip
+/// to Tokio's blocking pool; at ReaderStream's default of 4 KB a 50 MB file took
+/// 12,800 of them.
+const READ_CHUNK: usize = 256 * 1024;
+
 /// Uploads are stored as `<id>.<ext>`, with the extension taken from the
 /// original filename when it looks like one.
 fn stored_path(upload_dir: &str, id: &str, filename: &str) -> PathBuf {
@@ -169,7 +174,7 @@ pub async fn serve_file(
                 "public, max-age=31536000, immutable".to_string(),
             ),
         ],
-        Body::from_stream(ReaderStream::new(file)),
+        Body::from_stream(ReaderStream::with_capacity(file, READ_CHUNK)),
     )
         .into_response())
 }

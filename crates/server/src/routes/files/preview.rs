@@ -87,7 +87,7 @@ pub async fn embed_media(
             (header::CONTENT_TYPE, content_type),
             (header::CACHE_CONTROL, "public, max-age=86400".to_string()),
         ],
-        Body::from_stream(ReaderStream::new(file)),
+        Body::from_stream(ReaderStream::with_capacity(file, super::READ_CHUNK)),
     )
         .into_response();
     harden(response.headers_mut());

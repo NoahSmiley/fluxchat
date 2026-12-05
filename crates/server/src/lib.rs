@@ -14,7 +14,13 @@ pub mod ws;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::RwLock;
+use tokio::sync::{RwLock, Semaphore};
+
+/// How many message searches may run at once. A search for a single letter or a
+/// very common word reads most of the full-text index (over a second at 500,000
+/// messages) and holds one of the pool's five connections meanwhile; uncapped, five
+/// of them stalled every other request, sign-ins and sends included.
+pub const SEARCHES_AT_ONCE: usize = 2;
 
 use config::Config;
 use e2ee::E2eeTiming;
@@ -33,6 +39,8 @@ pub struct AppState {
     pub spotify_auth_pending: RwLock<HashMap<String, (String, String)>>,
     /// Resolved YouTube audio stream URLs by video id, with when they were resolved.
     pub youtube_url_cache: RwLock<HashMap<String, (String, Instant)>>,
+    /// Message searches in progress, at most [`SEARCHES_AT_ONCE`]; the rest wait their turn.
+    pub search_slots: Semaphore,
 }
 
 impl AppState {
@@ -58,6 +66,7 @@ impl AppState {
             http,
             spotify_auth_pending: RwLock::default(),
             youtube_url_cache: RwLock::default(),
+            search_slots: Semaphore::new(SEARCHES_AT_ONCE),
         })
     }
 }

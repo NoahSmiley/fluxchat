@@ -321,3 +321,49 @@ async fn leave_channel_unsubscribes() {
     let has_msg = msgs.iter().any(|m| m["type"] == "message");
     assert!(!has_msg, "Bob should not receive messages after leaving");
 }
+
+/// The search index follows edits and deletes: one row with the current text, none once deleted.
+#[tokio::test]
+async fn edit_and_delete_keep_the_search_index_in_step() {
+    let (base, pool) = start_server().await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
+    let server_id = common::create_test_server(&pool, &user_id, "TestServer").await;
+    let channel_id = common::create_text_channel(&pool, &server_id, "test-channel").await;
+    let indexed = |id: String| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, String>("SELECT plaintext FROM messages_fts WHERE message_id = ?")
+                .bind(id)
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+        }
+    };
+
+    let mut ws = ws_connect(&base, &token).await;
+    drain_messages(&mut ws).await;
+    send_json(&mut ws, &json!({"type": "join_channel", "channelId": channel_id})).await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    send_json(
+        &mut ws,
+        &json!({"type": "send_message", "channelId": channel_id, "content": "original words"}),
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let msgs = drain_messages(&mut ws).await;
+    let sent = msgs.iter().find(|m| m["type"] == "message").expect("message event");
+    let msg_id = sent["message"]["id"].as_str().unwrap().to_string();
+    assert_eq!(indexed(msg_id.clone()).await, ["original words"]);
+
+    send_json(
+        &mut ws,
+        &json!({"type": "edit_message", "messageId": msg_id, "content": "edited words"}),
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(indexed(msg_id.clone()).await, ["edited words"]);
+
+    send_json(&mut ws, &json!({"type": "delete_message", "messageId": msg_id})).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(indexed(msg_id).await.is_empty());
+}

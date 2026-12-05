@@ -8,13 +8,13 @@ mod voice;
 
 use axum::{
     extract::{
-        ws::{Message, WebSocket},
+        ws::{Message, Utf8Bytes, WebSocket},
         Query, State, WebSocketUpgrade,
     },
     http::HeaderMap,
     response::IntoResponse,
 };
-use futures::{SinkExt, StreamExt};
+use futures::{stream::SplitSink, SinkExt, StreamExt};
 use serde::Deserialize;
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -25,6 +25,11 @@ use crate::ws::gateway::ClientId;
 use crate::AppState;
 
 pub use voice::remove_from_voice;
+
+/// How much of a client's socket is read at a time, allocated up front for every
+/// connection. Client events are small (hundreds of bytes, a few KB for call
+/// keys) and larger ones are read in more steps; tungstenite's default is 128 KB.
+const READ_BUFFER: usize = 16 * 1024;
 
 /// An authenticated gateway connection.
 #[derive(Clone)]
@@ -56,11 +61,12 @@ pub async fn ws_handler(
         Some(token) => auth::authenticate(&state.db, token).await.ok(),
         None => None,
     };
-    ws.on_upgrade(move |socket| async move {
-        if let Some(user) = user {
-            run(socket, state, user).await;
-        }
-    })
+    ws.read_buffer_size(READ_BUFFER)
+        .on_upgrade(move |socket| async move {
+            if let Some(user) = user {
+                run(socket, state, user).await;
+            }
+        })
 }
 
 async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser) {
@@ -68,17 +74,11 @@ async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser) {
         id: state.gateway.next_client_id(),
         user,
     };
-    let (mut sink, mut stream) = socket.split();
-    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    let (sink, mut stream) = socket.split();
+    let (tx, rx) = mpsc::unbounded_channel::<Utf8Bytes>();
     lifecycle::connect(&state, &conn, tx).await;
 
-    let mut send_task = tokio::spawn(async move {
-        while let Some(text) = rx.recv().await {
-            if sink.send(Message::Text(text.into())).await.is_err() {
-                break;
-            }
-        }
-    });
+    let mut send_task = tokio::spawn(write_events(sink, rx));
     let mut recv_task = tokio::spawn({
         let state = state.clone();
         let conn = conn.clone();
@@ -103,6 +103,29 @@ async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser) {
         _ = &mut recv_task => send_task.abort(),
     }
     lifecycle::disconnect(&state, &conn).await;
+}
+
+/// Writes the connection's queued events to its socket. What is already queued
+/// goes out in one write: a burst (the presence list on connect, typing) costs one
+/// flush rather than one per event.
+async fn write_events(
+    mut sink: SplitSink<WebSocket, Message>,
+    mut rx: mpsc::UnboundedReceiver<Utf8Bytes>,
+) {
+    while let Some(mut text) = rx.recv().await {
+        loop {
+            if sink.feed(Message::Text(text)).await.is_err() {
+                return;
+            }
+            match rx.try_recv() {
+                Ok(next) => text = next,
+                Err(_) => break,
+            }
+        }
+        if sink.flush().await.is_err() {
+            return;
+        }
+    }
 }
 
 async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) {

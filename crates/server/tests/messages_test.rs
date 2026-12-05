@@ -114,7 +114,25 @@ async fn list_messages_with_pagination() {
     let items = body["items"].as_array().unwrap();
     assert_eq!(items.len(), 3);
     assert_eq!(body["hasMore"], true);
-    assert!(body["cursor"].as_str().is_some());
+    let cursor = body["cursor"].as_str().unwrap();
+
+    // The cursor leads to the older messages, oldest first.
+    let res = server
+        .get(&format!("/api/channels/{}/messages", channel_id))
+        .add_query_param("limit", 3)
+        .add_query_param("cursor", cursor)
+        .authorization_bearer(&token)
+        .await;
+    res.assert_status_ok();
+    let body: serde_json::Value = res.json();
+    let contents: Vec<&str> = body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["content"].as_str().unwrap())
+        .collect();
+    assert_eq!(contents, ["msg 0", "msg 1"]);
+    assert_eq!(body["hasMore"], false);
 }
 
 #[tokio::test]

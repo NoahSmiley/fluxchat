@@ -1,10 +1,13 @@
+use axum::extract::ws::Utf8Bytes;
 use std::collections::HashSet;
 
 use super::{ClientId, GatewayState};
 use crate::ws::events::ServerEvent;
 
-fn encode(event: &ServerEvent) -> Option<String> {
+/// The event as JSON, made once; each recipient's queue gets a reference to it.
+fn encode(event: &ServerEvent) -> Option<Utf8Bytes> {
     serde_json::to_string(event)
+        .map(Utf8Bytes::from)
         .inspect_err(|e| tracing::error!("Serializing {event:?}: {e}"))
         .ok()
 }

@@ -66,6 +66,7 @@ pub async fn search_messages(
         return Ok(Json(SearchResults { items: Vec::new() }));
     }
 
+    let _slot = state.search_slots.acquire().await?;
     let items = sqlx::query_as(
         "SELECT m.* FROM messages m
          JOIN (SELECT message_id, rank FROM messages_fts WHERE messages_fts MATCH ?) fts
@@ -105,6 +106,9 @@ pub async fn search_server_messages(
         ));
     }
 
+    // A broad search holds a connection for a second or more: at most
+    // SEARCHES_AT_ONCE of them run, so the pool always has room for the rest.
+    let _slot = state.search_slots.acquire().await?;
     let mut sql = QueryBuilder::<Sqlite>::new(
         "SELECT m.id, m.channel_id, m.sender_id, m.content, m.created_at, m.edited_at, m.embeds, m.suppress_embeds
          FROM messages m
@@ -146,8 +150,17 @@ pub async fn search_server_messages(
             .push_bind(day)
             .push(", '+1 day')");
     }
-    sql.push(" ORDER BY m.created_at DESC LIMIT ")
-        .push_bind(MAX_RESULTS);
+    // Newest first. The order comes from an index (sender, channel or time), so SQLite stops at
+    // the limit, except with a mentions: filter: a mention is rare and LIKE can't use an index,
+    // so reading the table in order and sorting the few matches beats going through
+    // idx_messages_time a row at a time (58 against 112 ms at 500,000 messages). The unary +
+    // keeps SQLite from ordering by that index.
+    let order = if query.mentions_username.is_some() {
+        " ORDER BY +m.created_at DESC LIMIT "
+    } else {
+        " ORDER BY m.created_at DESC LIMIT "
+    };
+    sql.push(order).push_bind(MAX_RESULTS);
 
     let messages = sql.build_query_as::<Message>().fetch_all(&state.db).await?;
     Ok(Json(SearchResults {

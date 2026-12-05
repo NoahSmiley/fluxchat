@@ -22,6 +22,19 @@ services:
       SPOTIFY_REDIRECT_URI: ${SPOTIFY_REDIRECT_URI:-http://127.0.0.1:3001/api/spotify/callback}
     depends_on:
       - livekit
+    # Docker keeps container logs without limit by default; keep five files of 10 MB.
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    healthcheck:
+      # The session probe answers without a token and without touching the database.
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3001/api/auth/get-session"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
 
   livekit:
     image: livekit/livekit-server
@@ -36,6 +49,13 @@ services:
     environment:
       # Replaces the development keys in livekit.yaml with the pair the server signs tokens with.
       LIVEKIT_KEYS: "${LIVEKIT_API_KEY:?required}: ${LIVEKIT_API_SECRET:?required}"
+    logging: *logging
+    healthcheck:
+      # LiveKit answers "OK" on its HTTP port. The image is Alpine, whose BusyBox has wget.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7880"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
 volumes:
   flux-data:

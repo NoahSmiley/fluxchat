@@ -116,7 +116,25 @@ async fn list_dm_messages_paginated() {
 
     res.assert_status_ok();
     let body: serde_json::Value = res.json();
-    assert_eq!(body["items"].as_array().unwrap().len(), 3);
+    let items = body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3);
+
+    // Before the newest message: the two older ones, oldest first.
+    let res = server
+        .get(&format!("/api/dms/{}/messages", dm_channel_id))
+        .add_query_param("cursor", items[2]["createdAt"].as_str().unwrap())
+        .authorization_bearer(&user1_token)
+        .await;
+    res.assert_status_ok();
+    let body: serde_json::Value = res.json();
+    let ciphertexts: Vec<&str> = body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["ciphertext"].as_str().unwrap())
+        .collect();
+    assert_eq!(ciphertexts, ["encrypted msg 0", "encrypted msg 1"]);
+    assert_eq!(body["hasMore"], false);
 }
 
 #[tokio::test]

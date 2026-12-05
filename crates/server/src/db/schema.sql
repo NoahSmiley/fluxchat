@@ -82,6 +82,10 @@ CREATE TABLE IF NOT EXISTS "messages" (
     suppress_embeds INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_messages_channel_time ON messages(channel_id, created_at);
+-- Server search returns the newest matches: one sender's (from:), and for filters
+-- without an index of their own (has:, before:, after:) the newest messages overall.
+CREATE INDEX IF NOT EXISTS idx_messages_sender_time ON messages(sender_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_messages_time ON messages(created_at);
 
 CREATE TABLE IF NOT EXISTS "memberships" (
     user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
@@ -185,6 +189,9 @@ CREATE TABLE IF NOT EXISTS "custom_emojis" (
     UNIQUE(server_id, name)
 );
 CREATE INDEX IF NOT EXISTS idx_custom_emojis_server ON custom_emojis(server_id);
+-- The server's emoji list comes out in upload order straight from this index. Sorted
+-- instead, its rows (each with the uploader's avatar) spilled to temporary files.
+CREATE INDEX IF NOT EXISTS idx_custom_emojis_server_time ON custom_emojis(server_id, created_at);
 
 CREATE TABLE IF NOT EXISTS "standard_emoji_favorites" (
     user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
