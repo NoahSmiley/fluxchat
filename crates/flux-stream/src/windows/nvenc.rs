@@ -13,9 +13,8 @@ mod sys;
 
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{c_void, CStr};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use windows::core::{Interface, GUID};
@@ -28,15 +27,10 @@ use windows::Win32::System::LibraryLoader::{
 use self::sys::*;
 use super::bitstream::Normalizer;
 use super::device::Gpu;
-use super::input::InputStage;
 use super::preset::{preset, Preset};
+use super::session::{trim, EncoderThread, InputStage, Msg, Pending, Shared};
 use super::texture::Surface;
-use super::thread::{Com, Mmcss};
-use crate::stats::StatsWindow;
-use crate::{
-    Codec, ContentMode, EncodedFrame, EncodedSink, Encoder, EncoderConfig, EncoderStats, Frame,
-    Result, StreamError,
-};
+use crate::{Codec, ContentMode, EncodedFrame, EncodedSink, EncoderConfig, Result, StreamError};
 
 // The header's GUIDs (bindgen can't translate `static const GUID`), copied from nvEncodeAPI.h
 // 12.0.
@@ -345,147 +339,24 @@ impl Drop for RawSession {
     }
 }
 
-pub(crate) struct NvencEncoder {
-    tx: Sender<Msg>,
-    thread: Option<JoinHandle<()>>,
-    shared: Arc<Shared>,
-    name: String,
-}
-
-#[derive(Default)]
-struct Shared {
-    stats: Mutex<StatsWindow>,
-    failed: Mutex<Option<String>>,
-}
-
-enum Msg {
-    Frame {
-        surface: Surface,
-        timestamp_us: i64,
-        keyframe: bool,
-        submitted: Instant,
-    },
-    Rate {
-        bitrate: u64,
-        fps: u32,
-    },
-    Stop,
-}
-
-impl NvencEncoder {
-    pub(crate) fn new(gpu: &Arc<Gpu>, config: &EncoderConfig, out: EncodedSink) -> Result<Self> {
-        let (tx, rx) = mpsc::channel::<Msg>();
-        let (ready_tx, ready_rx) = mpsc::channel::<Result<()>>();
-        let shared = Arc::new(Shared::default());
-        let name = format!("NVIDIA NVENC {}", codec_name(config.codec));
-        let (gpu, config, thread_shared) = (gpu.clone(), config.clone(), shared.clone());
-        let thread = std::thread::Builder::new()
-            .name("flux-encode-nvenc".into())
-            .spawn(move || {
-                let _com = Com::init();
-                let _mmcss = Mmcss::join("Capture");
-                match Session::open(&gpu, &config) {
-                    Ok(session) => {
-                        let _ = ready_tx.send(Ok(()));
-                        session.run(rx, out, &thread_shared);
-                    }
-                    Err(e) => {
-                        let _ = ready_tx.send(Err(e));
-                    }
-                }
-            })
-            .map_err(|e| StreamError::Platform(format!("encoder thread: {e}")))?;
-        match ready_rx.recv() {
-            Ok(Ok(())) => Ok(Self {
-                tx,
-                thread: Some(thread),
-                shared,
-                name,
-            }),
-            Ok(Err(e)) => {
-                let _ = thread.join();
-                Err(e)
-            }
-            Err(_) => {
-                let _ = thread.join();
-                Err(StreamError::Platform(
-                    "encoder thread exited during setup".into(),
-                ))
-            }
-        }
-    }
-}
-
-pub(crate) fn codec_name(codec: Codec) -> &'static str {
-    match codec {
+/// A session on its own thread (MMCSS "Capture").
+pub(crate) fn open(
+    gpu: &Arc<Gpu>,
+    config: &EncoderConfig,
+    out: EncodedSink,
+) -> Result<EncoderThread> {
+    let codec = match config.codec {
         Codec::H264 => "H.264",
         Codec::Hevc => "HEVC",
         Codec::Av1 => "AV1",
-    }
-}
-
-impl Encoder for NvencEncoder {
-    fn encode(&mut self, frame: &Frame, force_keyframe: bool) -> Result<()> {
-        if let Some(e) = self
-            .shared
-            .failed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-        {
-            return Err(StreamError::Platform(e));
-        }
-        self.shared
-            .stats
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .frame_in();
-        self.tx
-            .send(Msg::Frame {
-                surface: frame.surface.clone(),
-                timestamp_us: frame.timestamp_us,
-                keyframe: force_keyframe,
-                submitted: Instant::now(),
-            })
-            .map_err(|_| StreamError::Platform("encoder stopped".into()))
-    }
-
-    fn set_rate(&mut self, bitrate_bps: u64, fps: u32) -> Result<()> {
-        self.tx
-            .send(Msg::Rate {
-                bitrate: bitrate_bps,
-                fps: fps.max(1),
-            })
-            .map_err(|_| StreamError::Platform("encoder stopped".into()))
-    }
-
-    fn stats(&self) -> EncoderStats {
-        self.shared
-            .stats
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .snapshot(Instant::now())
-    }
-
-    fn name(&self) -> String {
-        self.name.clone()
-    }
-}
-
-impl Drop for NvencEncoder {
-    fn drop(&mut self) {
-        let _ = self.tx.send(Msg::Stop);
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
-    }
-}
-
-struct Pending {
-    surface: Surface,
-    timestamp_us: i64,
-    keyframe: bool,
-    submitted: Instant,
+    };
+    let name = format!("NVIDIA NVENC {codec}");
+    let (gpu, config) = (gpu.clone(), config.clone());
+    EncoderThread::start(
+        "flux-encode-nvenc",
+        move |_| Ok((Session::open(&gpu, &config)?, name)),
+        move |session: Session, rx, shared| session.run(rx, out, shared),
+    )
 }
 
 struct Registered {
@@ -624,25 +495,15 @@ impl Session {
     /// Applies one message; frames go to `queue`. Returns false on `Stop`.
     fn handle(&mut self, msg: Msg, queue: &mut VecDeque<Pending>) -> bool {
         match msg {
-            Msg::Frame {
-                surface,
-                timestamp_us,
-                keyframe,
-                submitted,
-            } => {
-                queue.push_back(Pending {
-                    surface,
-                    timestamp_us,
-                    keyframe,
-                    submitted,
-                });
-            }
+            Msg::Frame(p) => queue.push_back(p),
             Msg::Rate { bitrate, fps } => {
                 // A refused change leaves the session running at its previous rate; the next
                 // estimate from the network tries again.
                 let _ = self.reconfigure(bitrate, fps);
             }
             Msg::Stop => return false,
+            // Media Foundation's.
+            Msg::Event { .. } | Msg::PumpFailed(_) => {}
         }
         true
     }
@@ -669,20 +530,7 @@ impl Session {
             if !running {
                 break;
             }
-            while queue.len() > QUEUE_MAX {
-                let dropped = queue.pop_front().expect("non-empty");
-                // A keyframe request must survive its frame being dropped.
-                if dropped.keyframe {
-                    if let Some(next) = queue.front_mut() {
-                        next.keyframe = true;
-                    }
-                }
-                shared
-                    .stats
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .dropped(1);
-            }
+            trim(&mut queue, QUEUE_MAX, shared);
             let Some(Pending {
                 surface,
                 timestamp_us,
@@ -700,11 +548,7 @@ impl Session {
                         .duration_since(submitted)
                         .as_micros()
                         .min(u128::from(u32::MAX)) as u32;
-                    shared
-                        .stats
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .frame_out(now, encode_us);
+                    shared.stats().frame_out(now, encode_us);
                     sink(EncodedFrame {
                         codec: self.codec,
                         data,
@@ -715,24 +559,15 @@ impl Session {
                         encode_us,
                     });
                 }
-                Ok(None) => shared
-                    .stats
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .dropped(1),
+                Ok(None) => shared.stats().dropped(1),
                 Err(e) => {
-                    shared
-                        .stats
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .dropped(1);
+                    shared.stats().dropped(1);
                     consecutive_failures += 1;
                     // A lost device, or a session that fails every frame, is reported to the
                     // caller (which can open another, e.g. Media Foundation) instead of going
                     // dark.
                     if !self.gpu.alive() || consecutive_failures >= MAX_CONSECUTIVE_FAILURES {
-                        *shared.failed.lock().unwrap_or_else(PoisonError::into_inner) =
-                            Some(e.to_string());
+                        shared.fail(e.to_string());
                         break;
                     }
                 }

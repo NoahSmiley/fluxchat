@@ -1,8 +1,10 @@
-//! Per-thread setup for the backend's own threads: COM (multithreaded apartment, which WinRT
-//! capture, WASAPI and Media Foundation all accept from any thread) and MMCSS scheduling, plus
-//! a small wake-up signal.
+//! The backend's own threads: started with COM (multithreaded apartment, which WinRT capture,
+//! WASAPI and Media Foundation all accept from any thread) and MMCSS scheduling, plus a small
+//! wake-up signal.
 
+use std::sync::mpsc;
 use std::sync::{Condvar, Mutex, Once, PoisonError};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use windows::core::HSTRING;
@@ -14,6 +16,49 @@ use windows::Win32::System::Threading::{
     AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, AvSetMmThreadPriority,
     AVRT_PRIORITY_HIGH,
 };
+
+use crate::{Result, StreamError};
+
+/// Starts thread `name` (COM, MMCSS `task`), which runs `open` and, once that succeeds, `run`
+/// with what it opened. Returns when `open` is done: with its error (the thread has then ended),
+/// or the thread and what `open` reported. `what` names the thread in errors.
+pub(crate) fn start_thread<T, R: Send + 'static>(
+    name: &str,
+    what: &str,
+    task: &'static str,
+    open: impl FnOnce() -> Result<(T, R)> + Send + 'static,
+    run: impl FnOnce(T) + Send + 'static,
+) -> Result<(JoinHandle<()>, R)> {
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let thread = std::thread::Builder::new()
+        .name(name.into())
+        .spawn(move || {
+            let _com = Com::init();
+            let _mmcss = Mmcss::join(task);
+            match open() {
+                Ok((opened, report)) => {
+                    let _ = ready_tx.send(Ok(report));
+                    run(opened);
+                }
+                Err(e) => {
+                    let _ = ready_tx.send(Err(e));
+                }
+            }
+        })
+        .map_err(|e| StreamError::Platform(format!("{what} thread: {e}")))?;
+    let opened = ready_rx.recv().unwrap_or_else(|_| {
+        Err(StreamError::Platform(format!(
+            "{what} thread exited during setup"
+        )))
+    });
+    match opened {
+        Ok(report) => Ok((thread, report)),
+        Err(e) => {
+            let _ = thread.join();
+            Err(e)
+        }
+    }
+}
 
 /// COM initialised on this thread for as long as the guard lives.
 pub(crate) struct Com {
@@ -53,10 +98,10 @@ impl Drop for Com {
 /// The thread registered with MMCSS under a task from the registry's
 /// `SystemProfile\Tasks` ("Capture", "Games", "Audio"), at high priority within it. Without
 /// MMCSS (a service, or the task missing) the thread simply runs at normal priority.
-pub(crate) struct Mmcss(Option<HANDLE>);
+struct Mmcss(Option<HANDLE>);
 
 impl Mmcss {
-    pub(crate) fn join(task: &str) -> Self {
+    fn join(task: &str) -> Self {
         let mut index = 0u32;
         // SAFETY: valid task name and out-pointer; the handle is released in Drop.
         let handle =

@@ -14,9 +14,8 @@
 
 use std::collections::VecDeque;
 use std::mem::ManuallyDrop;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::JoinHandle;
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::Arc;
 use std::time::Instant;
 
 use windows::core::{implement, Interface, Ref, GUID, HRESULT, PWSTR};
@@ -53,14 +52,9 @@ use windows::Win32::System::Variant::{VARIANT, VT_BOOL, VT_UI4};
 
 use super::bitstream::Normalizer;
 use super::device::{Ctx, Gpu};
-use super::input::InputStage;
+use super::session::{trim, EncoderThread, InputStage, Msg, Pending, Shared};
 use super::texture::Surface;
-use super::thread::{Com, Mmcss};
-use crate::stats::StatsWindow;
-use crate::{
-    Codec, EncodedFrame, EncodedSink, Encoder, EncoderConfig, EncoderStats, Frame, Result,
-    StreamError,
-};
+use crate::{Codec, EncodedFrame, EncodedSink, EncoderConfig, Result, StreamError};
 
 /// Frames waiting for the encoder to ask for input. Beyond this the oldest is dropped (and
 /// counted): queueing more would only add latency.
@@ -69,138 +63,24 @@ const QUEUE_MAX: usize = 3;
 /// second at 60 fps), so the caller can open another session rather than stream nothing.
 const MAX_CONSECUTIVE_FAILURES: u32 = 30;
 
-pub(crate) struct MfEncoder {
-    tx: Sender<Msg>,
-    thread: Option<JoinHandle<()>>,
-    shared: Arc<Shared>,
-    name: String,
-}
-
-#[derive(Default)]
-struct Shared {
-    stats: Mutex<StatsWindow>,
-    failed: Mutex<Option<String>>,
-}
-
-enum Msg {
-    Frame {
-        surface: Surface,
-        timestamp_us: i64,
-        keyframe: bool,
-        submitted: Instant,
-    },
-    Event {
-        kind: i32,
-        status: HRESULT,
-    },
-    PumpFailed(HRESULT),
-    Rate {
-        bitrate: u64,
-        fps: u32,
-    },
-    Stop,
-}
-
-impl MfEncoder {
-    pub(crate) fn new(gpu: &Arc<Gpu>, config: &EncoderConfig, out: EncodedSink) -> Result<Self> {
-        let (tx, rx) = mpsc::channel::<Msg>();
-        let (ready_tx, ready_rx) = mpsc::channel::<Result<String>>();
-        let shared = Arc::new(Shared::default());
-        let (gpu, config, pump_tx, thread_shared) =
-            (gpu.clone(), config.clone(), tx.clone(), shared.clone());
-        let thread = std::thread::Builder::new()
-            .name("flux-encode-mf".into())
-            .spawn(move || {
-                let _com = Com::init();
-                let _mmcss = Mmcss::join("Capture");
-                let _mf = MfRuntime::start();
-                match Session::open(&gpu, &config, pump_tx) {
-                    Ok(session) => {
-                        let _ = ready_tx.send(Ok(session.name.clone()));
-                        session.run(rx, out, &thread_shared);
-                    }
-                    Err(e) => {
-                        let _ = ready_tx.send(Err(e));
-                    }
-                }
-            })
-            .map_err(|e| StreamError::Platform(format!("encoder thread: {e}")))?;
-        match ready_rx.recv() {
-            Ok(Ok(name)) => Ok(Self {
-                tx,
-                thread: Some(thread),
-                shared,
-                name,
-            }),
-            Ok(Err(e)) => {
-                let _ = thread.join();
-                Err(e)
-            }
-            Err(_) => {
-                let _ = thread.join();
-                Err(StreamError::Platform(
-                    "encoder thread exited during setup".into(),
-                ))
-            }
-        }
-    }
-}
-
-impl Encoder for MfEncoder {
-    fn encode(&mut self, frame: &Frame, force_keyframe: bool) -> Result<()> {
-        if let Some(e) = self
-            .shared
-            .failed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-        {
-            return Err(StreamError::Platform(e));
-        }
-        self.shared
-            .stats
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .frame_in();
-        self.tx
-            .send(Msg::Frame {
-                surface: frame.surface.clone(),
-                timestamp_us: frame.timestamp_us,
-                keyframe: force_keyframe,
-                submitted: Instant::now(),
-            })
-            .map_err(|_| StreamError::Platform("encoder stopped".into()))
-    }
-
-    fn set_rate(&mut self, bitrate_bps: u64, fps: u32) -> Result<()> {
-        self.tx
-            .send(Msg::Rate {
-                bitrate: bitrate_bps,
-                fps: fps.max(1),
-            })
-            .map_err(|_| StreamError::Platform("encoder stopped".into()))
-    }
-
-    fn stats(&self) -> EncoderStats {
-        self.shared
-            .stats
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .snapshot(Instant::now())
-    }
-
-    fn name(&self) -> String {
-        self.name.clone()
-    }
-}
-
-impl Drop for MfEncoder {
-    fn drop(&mut self) {
-        let _ = self.tx.send(Msg::Stop);
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
-    }
+/// A session on its own thread (MMCSS "Capture") with Media Foundation started there.
+pub(crate) fn open(
+    gpu: &Arc<Gpu>,
+    config: &EncoderConfig,
+    out: EncodedSink,
+) -> Result<EncoderThread> {
+    let (gpu, config) = (gpu.clone(), config.clone());
+    EncoderThread::start(
+        "flux-encode-mf",
+        move |events| {
+            let mf = MfRuntime::start();
+            let session = Session::open(&gpu, &config, events)?;
+            let name = session.name.clone();
+            Ok(((session, mf), name))
+        },
+        // The session goes before Media Foundation shuts down.
+        move |(session, _mf): (Session, MfRuntime), rx, shared| session.run(rx, out, shared),
+    )
 }
 
 /// MFStartup / MFShutdown for the encoder thread (reference counted by Media Foundation).
@@ -283,13 +163,6 @@ struct InFlight {
     submitted: Instant,
     /// Holds the texture so nothing reuses it while the encoder reads it.
     _surface: Surface,
-}
-
-struct Pending {
-    surface: Surface,
-    timestamp_us: i64,
-    keyframe: bool,
-    submitted: Instant,
 }
 
 enum Submitted {
@@ -656,38 +529,13 @@ impl Session {
         let mut in_flight: VecDeque<InFlight> = VecDeque::new();
         let mut last_sample_time = i64::MIN;
         let mut consecutive_failures = 0u32;
-        let fail = |msg: String| {
-            *shared.failed.lock().unwrap_or_else(PoisonError::into_inner) = Some(msg);
-        };
+        let fail = |msg: String| shared.fail(msg);
 
         while let Ok(msg) = rx.recv() {
             match msg {
-                Msg::Frame {
-                    surface,
-                    timestamp_us,
-                    keyframe,
-                    submitted,
-                } => {
-                    queue.push_back(Pending {
-                        surface,
-                        timestamp_us,
-                        keyframe,
-                        submitted,
-                    });
-                    while queue.len() > QUEUE_MAX {
-                        let dropped = queue.pop_front().expect("non-empty");
-                        // A keyframe request must survive its frame being dropped.
-                        if dropped.keyframe {
-                            if let Some(next) = queue.front_mut() {
-                                next.keyframe = true;
-                            }
-                        }
-                        shared
-                            .stats
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .dropped(1);
-                    }
+                Msg::Frame(p) => {
+                    queue.push_back(p);
+                    trim(&mut queue, QUEUE_MAX, shared);
                 }
                 Msg::Event { kind, status } => {
                     if status.is_err() {
@@ -738,11 +586,7 @@ impl Session {
                         queue.push_front(p);
                     }
                     Err(e) => {
-                        shared
-                            .stats
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .dropped(1);
+                        shared.stats().dropped(1);
                         consecutive_failures += 1;
                         // A lost device, or a session that fails every frame, is reported to
                         // the caller (which can open another) instead of going dark.
@@ -866,13 +710,7 @@ impl Session {
         let matched = match in_flight.iter().position(|f| f.sample_time == time) {
             Some(skipped) => {
                 in_flight.drain(..skipped);
-                if skipped > 0 {
-                    shared
-                        .stats
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .dropped(skipped as u64);
-                }
+                shared.stats().dropped(skipped as u64);
                 in_flight.pop_front()
             }
             None => in_flight.pop_front(),
@@ -891,11 +729,7 @@ impl Session {
         if au.keyframe {
             self.last_keyframe = Some(now);
         }
-        shared
-            .stats
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .frame_out(now, encode_us);
+        shared.stats().frame_out(now, encode_us);
         sink(EncodedFrame {
             codec: self.config.codec,
             data: au.data,

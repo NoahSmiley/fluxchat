@@ -13,11 +13,11 @@ mod convert;
 mod dda;
 mod device;
 mod geometry;
-mod input;
 mod mf;
 mod nvenc;
 mod preset;
 mod probe;
+mod session;
 mod targets;
 mod texture;
 mod thread;
@@ -43,8 +43,8 @@ pub fn create_encoder(config: &EncoderConfig, out: EncodedSink) -> Result<Box<dy
     if gpu.vendor_id == device::VENDOR_NVIDIA && nvenc::available(&gpu, config.codec) {
         // The sink moves into whichever session opens; NVENC is tried with a relay so that a
         // refusal can fall through to Media Foundation.
-        let relay = input::SinkRelay::new(out);
-        match nvenc::NvencEncoder::new(&gpu, config, relay.sink()) {
+        let relay = session::SinkRelay::new(out);
+        match nvenc::open(&gpu, config, relay.sink()) {
             Ok(e) => return Ok(Box::new(e)),
             Err(e) => {
                 log::info!(
@@ -53,13 +53,9 @@ pub fn create_encoder(config: &EncoderConfig, out: EncodedSink) -> Result<Box<dy
                     config.width,
                     config.height
                 );
-                return Ok(Box::new(mf::MfEncoder::new(
-                    &gpu,
-                    config,
-                    relay.into_sink(),
-                )?));
+                return Ok(Box::new(mf::open(&gpu, config, relay.into_sink())?));
             }
         }
     }
-    Ok(Box::new(mf::MfEncoder::new(&gpu, config, out)?))
+    Ok(Box::new(mf::open(&gpu, config, out)?))
 }

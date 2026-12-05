@@ -33,7 +33,7 @@ use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcessId, WaitF
 use windows::Win32::System::Variant::VT_BLOB;
 
 use super::device::Ctx;
-use super::thread::{Com, Mmcss};
+use super::thread::start_thread;
 use crate::{clock, now_us, AudioChunk, AudioSink, Result, StreamError};
 
 const RATE: u32 = 48_000;
@@ -65,37 +65,18 @@ impl Drop for AudioCapture {
 /// `None`: everything except Flux (a display share).
 pub(crate) fn start(window_pid: Option<u32>, sink: AudioSink) -> Result<AudioCapture> {
     let stop = Arc::new(AtomicBool::new(false));
-    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<()>>();
     let thread_stop = stop.clone();
-    let thread = std::thread::Builder::new()
-        .name("flux-capture-audio".into())
-        .spawn(move || {
-            let _com = Com::init();
-            let _mmcss = Mmcss::join("Audio");
-            let stream = match Stream::open(window_pid) {
-                Ok(s) => s,
-                Err(e) => {
-                    let _ = ready_tx.send(Err(e));
-                    return;
-                }
-            };
-            let _ = ready_tx.send(Ok(()));
-            stream.run(sink, &thread_stop, window_pid);
-        })
-        .map_err(|e| StreamError::Platform(format!("audio thread: {e}")))?;
-    match ready_rx.recv() {
-        Ok(Ok(())) => Ok(AudioCapture {
-            stop,
-            thread: Some(thread),
-        }),
-        Ok(Err(e)) => {
-            let _ = thread.join();
-            Err(e)
-        }
-        Err(_) => Err(StreamError::Platform(
-            "audio thread exited during setup".into(),
-        )),
-    }
+    let (thread, ()) = start_thread(
+        "flux-capture-audio",
+        "audio",
+        "Audio",
+        move || Ok((Stream::open(window_pid)?, ())),
+        move |stream: Stream| stream.run(sink, &thread_stop, window_pid),
+    )?;
+    Ok(AudioCapture {
+        stop,
+        thread: Some(thread),
+    })
 }
 
 #[derive(Clone, Copy, PartialEq)]

@@ -4,7 +4,7 @@
 //! its own thread under MMCSS ("Capture"); audio has its own thread.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -18,7 +18,7 @@ use super::device::{gpu, Gpu};
 use super::geometry::{output_size, system_interval};
 use super::targets::{self, Resolved};
 use super::texture::{texture_desc, Surface, SurfaceFormat, TexturePool};
-use super::thread::{Com, Mmcss, Signal, WAKE_STOP};
+use super::thread::{start_thread, Signal, WAKE_STOP};
 use super::wgc::{self, WgcSource};
 use crate::{now_us, AudioSink, CaptureConfig, Capturer, Frame, FrameSink, Result, StreamError};
 
@@ -100,42 +100,25 @@ pub fn start_capture(
         Resolved::Monitor { .. } => None,
     };
 
-    let want_audio = config.audio;
-    let (ready_tx, ready_rx) = mpsc::channel::<Result<()>>();
-    let config = config.clone();
-    let thread_shared = shared.clone();
-    let thread = std::thread::Builder::new()
-        .name("flux-capture".into())
-        .spawn(move || {
-            let _com = Com::init();
-            let _mmcss = Mmcss::join("Capture");
-            match Session::open(&gpu, &target, &config, &thread_shared) {
-                Ok(session) => {
-                    let _ = ready_tx.send(Ok(()));
-                    session.run(frames, &thread_shared);
-                }
-                Err(e) => {
-                    let _ = ready_tx.send(Err(e));
-                }
-            }
-        })
-        .map_err(|e| StreamError::Platform(format!("capture thread: {e}")))?;
-    let opened = ready_rx.recv().unwrap_or_else(|_| {
-        Err(StreamError::Platform(
-            "capture thread exited during setup".into(),
-        ))
-    });
-    if let Err(e) = opened {
-        let _ = thread.join();
-        return Err(e);
-    }
-
+    let (thread_config, thread_shared) = (config.clone(), shared.clone());
+    let (thread, ()) = start_thread(
+        "flux-capture",
+        "capture",
+        "Capture",
+        move || {
+            Ok((
+                Session::open(&gpu, &target, &thread_config, thread_shared)?,
+                (),
+            ))
+        },
+        move |session: Session| session.run(frames),
+    )?;
     let mut capturer = WinCapturer {
         shared,
         thread: Some(thread),
         audio: None,
     };
-    if let (true, Some(sink)) = (want_audio, audio_sink) {
+    if let (true, Some(sink)) = (config.audio, audio_sink) {
         match audio::start(audio_pid, sink) {
             Ok(a) => capturer.audio = Some(a),
             Err(e) => log::warn!("stream audio unavailable: {e}"),
@@ -146,6 +129,7 @@ pub fn start_capture(
 
 /// Everything the capture thread owns.
 struct Session {
+    shared: Arc<Shared>,
     gpu: Arc<Gpu>,
     source: Box<dyn Source>,
     converter: Option<Converter>,
@@ -161,7 +145,7 @@ impl Session {
         gpu: &Arc<Gpu>,
         target: &Resolved,
         config: &CaptureConfig,
-        shared: &Shared,
+        shared: Arc<Shared>,
     ) -> Result<Self> {
         let refresh = target.info().refresh_hz.max(1);
         let fps = config.fps.unwrap_or(refresh).clamp(1, refresh);
@@ -205,6 +189,7 @@ impl Session {
         let out_size = output_size(native, config.max_size);
         let pool = TexturePool::new(gpu, out_size, POOL_SIZE)?;
         Ok(Self {
+            shared,
             gpu: gpu.clone(),
             source,
             converter: None,
@@ -219,7 +204,7 @@ impl Session {
     /// Below the display's rate, a frame that comes before its slot waits as `pending` and goes
     /// out when the slot opens, unless a newer one replaces it first; so the last change on
     /// screen always reaches the stream, however short the burst that made it.
-    fn run(mut self, mut sink: FrameSink, shared: &Shared) {
+    fn run(mut self, mut sink: FrameSink) {
         let interval_us = 1_000_000 / i64::from(self.fps);
         // When the next new frame may go out (only while thinning to the fps cap).
         let mut next_due_us: Option<i64> = None;
@@ -231,7 +216,7 @@ impl Session {
         let mut last_ts = i64::MIN;
         let (width, height) = self.out_size;
 
-        while !shared.stop.load(Ordering::SeqCst) {
+        while !self.shared.stop.load(Ordering::SeqCst) {
             let mut wait = if last.is_some() {
                 REPEAT_INTERVAL.saturating_sub(last_sent.elapsed())
             } else {
