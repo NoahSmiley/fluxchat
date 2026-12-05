@@ -193,7 +193,7 @@ export async function getLinkPreview(url: string): Promise<Embed | null> {
 export const getSpotifyAuthInfo = () => get<SpotifyAccount>("/spotify/auth-info");
 
 export const initSpotifyAuth = (codeVerifier: string) =>
-  post<{ state: string; redirectUri: string }>("/spotify/init-auth", { codeVerifier });
+  post<{ state: string }>("/spotify/init-auth", { codeVerifier });
 
 export const getSpotifyToken = () => get<{ accessToken: string }>("/spotify/token");
 

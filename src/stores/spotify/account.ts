@@ -1,16 +1,16 @@
+import { invoke } from "@tauri-apps/api/core";
 import * as api from "@/lib/api/index.js";
 import { API_BASE } from "@/lib/serverUrl.js";
 import { dbg } from "@/lib/debug.js";
+import { openExternal } from "@/lib/tauri.js";
 import { initializeSDK } from "./player.js";
 import type { SpotifyStore } from "./types.js";
 
 const SCOPES = ["streaming", "user-read-email", "user-read-private", "user-modify-playback-state", "user-read-playback-state"];
 const LINK_POLL_MS = 2000;
 const LINK_TIMEOUT_MS = 300_000;
-/** The desktop app catches the OAuth redirect on a local listener instead of the backend. */
-const DESKTOP_REDIRECT_URI = "http://127.0.0.1:29170/callback";
-
-const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+/** The desktop app catches the OAuth redirect on a local listener (src-tauri/src/oauth.rs). */
+const REDIRECT_URI = "http://127.0.0.1:29170/callback";
 
 function randomVerifier(length: number): string {
   const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
@@ -20,19 +20,6 @@ function randomVerifier(length: number): string {
 async function codeChallenge(verifier: string): Promise<string> {
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
   return btoa(String.fromCharCode(...new Uint8Array(hash))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-async function openExternal(url: string) {
-  if (isTauri) {
-    try {
-      const { open } = await import("@tauri-apps/plugin-shell");
-      await open(url);
-      return;
-    } catch (e) {
-      dbg("spotify", "Opening the system browser failed", e);
-    }
-  }
-  window.open(url, "_blank");
 }
 
 /**
@@ -50,21 +37,15 @@ export async function startOAuthFlow(store: SpotifyStore) {
   try {
     const verifier = randomVerifier(64);
     const challenge = await codeChallenge(verifier);
-    const { state, redirectUri: backendRedirectUri } = await api.initSpotifyAuth(verifier);
-
-    let redirectUri = backendRedirectUri;
-    if (isTauri) {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const serverUrl = API_BASE.startsWith("/") ? "http://127.0.0.1:3001" : API_BASE.replace(/\/api$/, "");
-      invoke("start_oauth_listener", { serverUrl }).catch((e) => dbg("spotify", "OAuth listener failed to start", e));
-      redirectUri = DESKTOP_REDIRECT_URI;
-    }
+    const { state } = await api.initSpotifyAuth(verifier);
+    const serverUrl = API_BASE.startsWith("/") ? "http://127.0.0.1:3001" : API_BASE.replace(/\/api$/, "");
+    invoke("start_oauth_listener", { serverUrl }).catch((e) => dbg("spotify", "OAuth listener failed to start", e));
 
     const authUrl = new URL("https://accounts.spotify.com/authorize");
     authUrl.search = new URLSearchParams({
       client_id: clientId,
       response_type: "code",
-      redirect_uri: redirectUri,
+      redirect_uri: REDIRECT_URI,
       state,
       scope: SCOPES.join(" "),
       code_challenge_method: "S256",

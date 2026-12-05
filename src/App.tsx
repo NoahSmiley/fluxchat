@@ -4,7 +4,6 @@ import { useAuthStore } from "./stores/auth.js";
 import { prefetchEmojiFavorites } from "./lib/emojiCache.js";
 import { isTauri } from "./lib/tauri.js";
 import { LoginPage } from "./pages/LoginPage.js";
-import { SpotifyCallback } from "./pages/SpotifyCallback.js";
 import { MainLayout } from "./layouts/MainLayout.js";
 import { Titlebar } from "./components/Titlebar.js";
 import { UpdateToast } from "./components/UpdateToast.js";
@@ -47,7 +46,6 @@ export function App() {
       <div className="app-body">
         <Routes>
           <Route path="/login" element={signedIn ? <Navigate to="/" /> : <LoginPage />} />
-          <Route path="/spotify-callback" element={<SpotifyCallback />} />
           {UIShowcase && <Route path="/__ui" element={<Suspense><UIShowcase /></Suspense>} />}
           {ShellFixture && <Route path="/__shell" element={<Suspense><ShellFixture /></Suspense>} />}
           {ChatFixture && <Route path="/__chat" element={<Suspense><ChatFixture /></Suspense>} />}
