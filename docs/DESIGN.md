@@ -81,8 +81,16 @@ labels. No emoji in UI copy, no exclamation marks.
   `--dur-3` 220ms (modals, panels), `--dur-4` 320ms (layout changes). Exits run at about 70% of the
   enter duration.
 - Menus and popovers: fade plus 4px travel from their anchor. Modals: scrim fade, sheet from 0.98
-  scale and 8px down. New messages: 6px rise and fade. Rows joining or leaving a room: height and
-  fade.
+  scale and 8px down. New messages: 6px rise and fade.
+- The sidebar's comings and goings (rooms, the people in them, "Create room", the voice panel)
+  move on the compositor only, transform and opacity, through Glide (`src/lib/glide.ts`): the
+  layout changes at once and each moved piece slides from where it was, all on one 300ms
+  `cubic-bezier(0.4, 0, 0.2, 1)`, so they move as one at the display's rate however busy the app
+  is. Joining, the voice panel slides up from the sidebar's bottom edge and your room rides up
+  from behind it, covering "Create room"; leaving, both slide back down out of the edge and
+  uncover it. Nothing in that swap fades. Elsewhere new pieces fade in rising 8px and leaving ones
+  fade out in place (140ms), showing what they last showed; a room card's surface stretches in
+  three pieces and clips its rows at its edge. Never animate height there.
 - Speaking is the only continuous motion: a ring whose opacity and width follow the measured audio
   level, smoothed, never a canned pulse. Also allowed: typing dots, a loading spinner.
 - `prefers-reduced-motion`: no transforms; fades of 90ms or less.

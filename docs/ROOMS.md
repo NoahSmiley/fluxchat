@@ -13,7 +13,7 @@ show or hide "Create room" (`src/lib/rooms.ts`).
 - Someone alone in a **locked** room doesn't count. They locked it to be left alone, so the rest
   of the server can still open rooms.
 - Splitting off is fine: if you're in a room with company, you can open a new one and move to it.
-- "Create room" is pinned to the foot of the sidebar. It folds away while the rule says no and
+- "Create room" is pinned to the foot of the sidebar. It fades away while the rule says no and
   comes back the moment it says yes. The server refuses (409) a room the rule doesn't allow.
 - Opening a room puts you in it. Rooms are named Room 1, Room 2, and so on, taking the lowest
   free number. Whoever runs a room can rename it.

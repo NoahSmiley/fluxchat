@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { ChevronRight, Lock, LockOpen, Plus } from "lucide-react";
 import type { Channel, MemberWithUser, VoiceParticipant } from "@/types/shared.js";
@@ -10,6 +10,7 @@ import { useChatStore } from "@/stores/chat/index.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { requestCallTab } from "@/stores/voice/call-tab.js";
 import { IconButton } from "@/components/ui/index.js";
+import { GlideSurface } from "@/components/GlideSurface.js";
 import { AnimatedList, type ItemState } from "@/components/AnimatedList.js";
 import type { SidebarOverlay } from "./ChannelSidebarMenus.js";
 import { AnimatedUserRows, CollapsedAvatars, createRoom, RoomRenameInput, ROW_MOTION_MS, toggleRoomLock, useOpenRoomBlock } from "./JoinVoiceHelpers.js";
@@ -53,15 +54,19 @@ interface RoomItemProps {
  * while collapsed. A click anywhere on the card opens the room on its Voice tab (joining it, or
  * knocking when it's locked, if you aren't in it).
  */
-function RoomItem(props: RoomItemProps) {
+function RoomItem(live: RoomItemProps) {
+  // A card on its way out shows what it showed last: leaving a room takes away its accent edge,
+  // your row and everyone's live state at once, and none of that should flash as it fades.
+  const shown = useRef(live);
+  if (live.state !== "exiting") shown.current = live;
+  const props = live.state === "exiting" ? { ...shown.current, state: live.state } : live;
   const { room, participants, state, connected, viewing, collapsed, canManage, mustKnock, renaming } = props;
   const exiting = state === "exiting";
   const count = participants.length;
   const action = connected ? `Open ${room.name}` : mustKnock ? `Knock on ${room.name}` : `Join ${room.name}`;
 
   return (
-    <div className="fold-slot room-slot" data-state={state}>
-      <div className="fold-slot-clip">
+    <div className="glide-slot room-slot" data-state={state} data-glide="">
         <div
           className="room voice-room-group"
           data-connected={connected || undefined}
@@ -88,73 +93,74 @@ function RoomItem(props: RoomItemProps) {
           }}
           onDrop={props.onDropMember}
         >
-          <div className="room-row" data-active={viewing || undefined}>
-            <button
-              type="button"
-              className="room-collapse"
-              aria-expanded={!collapsed}
-              aria-label={collapsed ? `Show who's in ${room.name}` : `Hide who's in ${room.name}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                props.onToggleCollapse();
-              }}
-            >
-              <ChevronRight className="room-collapse-icon" aria-hidden="true" />
-            </button>
-            {renaming ? (
-              <div className="room-row-main">
-                <RoomRenameInput channel={room} serverId={props.serverId} onDone={props.onRenameDone} />
-              </div>
-            ) : (
+          <GlideSurface>
+            <div className="room-row" data-active={viewing || undefined}>
               <button
                 type="button"
-                className="room-row-main"
-                aria-label={`${action}, ${count} ${count === 1 ? "person" : "people"}${room.isLocked ? ", locked" : ""}`}
-                aria-current={viewing ? "page" : undefined}
-              >
-                <span className="room-row-name">{room.name}</span>
-                {/* isLocked arrives from the server as 0 or 1; `0 && …` would render "0". */}
-                {room.isLocked ? <Lock className="room-row-lock" aria-hidden="true" /> : null}
-              </button>
-            )}
-            {collapsed && count > 0 && <CollapsedAvatars participants={participants} members={props.members} />}
-            <span className="room-row-count tabular-nums" aria-hidden="true">{count}</span>
-            {canManage && !renaming && (
-              <IconButton
-                size="sm"
-                label={room.isLocked ? "Unlock room" : "Lock room"}
-                icon={room.isLocked ? <LockOpen /> : <Lock />}
-                className="room-row-action"
+                className="room-collapse"
+                aria-expanded={!collapsed}
+                aria-label={collapsed ? `Show who's in ${room.name}` : `Hide who's in ${room.name}`}
                 onClick={(e) => {
                   e.stopPropagation();
-                  toggleRoomLock(room.id, props.serverId);
+                  props.onToggleCollapse();
                 }}
-              />
-            )}
-          </div>
-          {!collapsed && count > 0 && (
-            <div className="room-people">
-              <AnimatedUserRows
-                participants={participants}
-                members={props.members}
-                roomId={room.id}
-                voiceParticipants={props.voiceParticipants}
-                screenSharerIds={props.screenSharerIds}
-                onUserContextMenu={props.onUserContextMenu}
-              />
+              >
+                <ChevronRight className="room-collapse-icon" aria-hidden="true" />
+              </button>
+              {renaming ? (
+                <div className="room-row-main">
+                  <RoomRenameInput channel={room} serverId={props.serverId} onDone={props.onRenameDone} />
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="room-row-main"
+                  aria-label={`${action}, ${count} ${count === 1 ? "person" : "people"}${room.isLocked ? ", locked" : ""}`}
+                  aria-current={viewing ? "page" : undefined}
+                >
+                  <span className="room-row-name">{room.name}</span>
+                  {/* isLocked arrives from the server as 0 or 1; `0 && …` would render "0". */}
+                  {room.isLocked ? <Lock className="room-row-lock" aria-hidden="true" /> : null}
+                </button>
+              )}
+              {collapsed && count > 0 && <CollapsedAvatars participants={participants} members={props.members} />}
+              <span className="room-row-count tabular-nums" aria-hidden="true">{count}</span>
+              {canManage && !renaming && (
+                <IconButton
+                  size="sm"
+                  label={room.isLocked ? "Unlock room" : "Lock room"}
+                  icon={room.isLocked ? <LockOpen /> : <Lock />}
+                  className="room-row-action"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleRoomLock(room.id, props.serverId);
+                  }}
+                />
+              )}
             </div>
-          )}
+            {!collapsed && count > 0 && (
+              <div className="room-people">
+                <AnimatedUserRows
+                  participants={participants}
+                  members={props.members}
+                  roomId={room.id}
+                  voiceParticipants={props.voiceParticipants}
+                  screenSharerIds={props.screenSharerIds}
+                  onUserContextMenu={props.onUserContextMenu}
+                />
+              </div>
+            )}
+          </GlideSurface>
         </div>
-      </div>
     </div>
   );
 }
 
 /**
- * "Create room" at the foot of the list. It folds away while the room rules say no (someone is
- * alone in a room: you, or someone you could join) and folds back when a room may be opened.
+ * "Create room" at the foot of the list. It fades away while the room rules say no (someone is
+ * alone in a room: you, or someone you could join) and fades back when a room may be opened.
  */
-/** "Create room", pinned to the foot of the sidebar; it folds away while the room rules say no. */
+/** "Create room", pinned to the foot of the sidebar; it fades away while the room rules say no. */
 export function CreateRoomRow({ serverId }: { serverId: string }) {
   const blocked = useOpenRoomBlock() !== null;
   return (
@@ -162,13 +168,11 @@ export function CreateRoomRow({ serverId }: { serverId: string }) {
       items={blocked ? [] : [{ key: "create-room" }]}
       duration={ROW_MOTION_MS}
       renderItem={(_, state) => (
-        <div key="create-room" className="fold-slot" data-state={state}>
-          <div className="fold-slot-clip">
-            <button type="button" className="room-create" onClick={() => createRoom(serverId)} disabled={state === "exiting"}>
-              <Plus className="room-create-icon" aria-hidden="true" />
-              <span>Create room</span>
-            </button>
-          </div>
+        <div key="create-room" className="glide-slot" data-state={state} data-glide="">
+          <button type="button" className="room-create" onClick={() => createRoom(serverId)} disabled={state === "exiting"}>
+            <Plus className="room-create-icon" aria-hidden="true" />
+            <span>Create room</span>
+          </button>
         </div>
       )}
     />
@@ -179,7 +183,7 @@ export function CreateRoomRow({ serverId }: { serverId: string }) {
  * The rooms, as cards docked at the foot of the sidebar: every room someone is in (and the one
  * you're in), with the people in each, who is talking, and their mute and deafen state. Click a
  * room to join it; locked rooms are knocked on. Each card collapses to a row of faces. Rooms and
- * people fold in and out as they come and go.
+ * people glide in and out as they come and go (src/lib/glide.ts).
  */
 export function JoinVoiceSection({ serverId, isOwnerOrAdmin, renamingRoomId, collapsedRooms, onToggleRoomCollapse, onRenameDone, onOverlay }: {
   serverId: string;

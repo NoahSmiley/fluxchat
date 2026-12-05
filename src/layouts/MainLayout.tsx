@@ -5,6 +5,7 @@ import { useDMStore } from "@/stores/dm/index.js";
 import { useUIStore, type SidebarPosition } from "@/stores/ui.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { gateway } from "@/lib/ws.js";
+import { glide } from "@/lib/glide.js";
 import { requestNotificationPermission } from "@/lib/notifications.js";
 import { useKeybindListener } from "@/hooks/useKeybindListener.js";
 import { useIdleDetection } from "@/hooks/useIdleDetection.js";
@@ -109,7 +110,7 @@ export function AppLayout({ position, rail, sidebar, voicePanel, main, sidebarWi
     <div className="app-layout" data-rail={position} data-sidebar={sidebar ? "" : undefined} style={style}>
       <div className="app-rail">{rail}</div>
       {sidebar && (
-        <aside className="app-sidebar">
+        <aside className="app-sidebar" ref={glideSidebar}>
           <div className="app-sidebar-content">{sidebar}</div>
           {voicePanel}
           {onResizeSidebar && <ResizeHandle onResize={onResizeSidebar} onCommit={onCommitSidebar ?? (() => {})} />}
@@ -120,6 +121,9 @@ export function AppLayout({ position, rail, sidebar, voicePanel, main, sidebarWi
     </div>
   );
 }
+
+/** Rooms, people and the voice panel come and go in the sidebar on the compositor (src/lib/glide.ts). */
+const glideSidebar = (el: HTMLElement | null) => (el ? glide(el) : undefined);
 
 /** An empty main view: a title and a line of guidance, centered. */
 export function EmptyState({ title, children }: { title?: string; children?: ReactNode }) {

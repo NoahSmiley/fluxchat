@@ -1,21 +1,22 @@
-import { memo, useMemo } from "react";
+import { memo, useMemo, useRef, type ComponentProps } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Channel, MemberWithUser, VoiceParticipant } from "@/types/shared.js";
 import type { VoiceUser } from "@/stores/voice/types.js";
 import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
+import { GLIDE_MS } from "@/lib/glide.js";
 import { nextRoomName, openRoomBlock, type OpenRoomBlock, type RoomOccupancy } from "@/lib/rooms.js";
 import { playLockSound, playUnlockSound } from "@/lib/sounds.js";
 import { Avatar } from "@/components/ui/index.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
-import { AnimatedList } from "@/components/AnimatedList.js";
+import { AnimatedList, type ItemState } from "@/components/AnimatedList.js";
 import { VoiceUserRow } from "@/components/voice/VoiceUserRow.js";
 
 const LOCK_TOGGLE_DEBOUNCE_MS = 400;
-/** Rows joining or leaving fold in and out over --dur-3. */
-export const ROW_MOTION_MS = 220;
+/** How long a row, card or the voice panel stays after leaving: until its glide out is over. */
+export const ROW_MOTION_MS = GLIDE_MS + 40;
 /** A collapsed room shows this many faces, then a count. */
 const STACK_MAX = 4;
 const lastLockToggle = new Map<string, number>();
@@ -106,7 +107,7 @@ export function CollapsedAvatars({ participants, members }: { participants: Voic
   const shown = participants.slice(0, STACK_MAX);
   const more = participants.length - shown.length;
   return (
-    <span className="room-stack" aria-hidden="true">
+    <span className="room-stack" aria-hidden="true" data-glide="fade">
       {shown.map((p) => (
         <Avatar key={p.userId} name={p.username} src={members.find((m) => m.userId === p.userId)?.image} size={20} decorative />
       ))}
@@ -141,6 +142,20 @@ export function RoomRenameInput({ channel, serverId, onDone }: { channel: Channe
   );
 }
 
+/**
+ * A person's row in a room card. On its way out it shows what it showed last: whoever leaves
+ * takes their live mute and deafen state with them, and their row shouldn't change as it fades.
+ */
+function PersonSlot({ state, row }: { state: ItemState; row: ComponentProps<typeof VoiceUserRow> }) {
+  const shown = useRef(row);
+  if (state !== "exiting") shown.current = row;
+  return (
+    <div className="glide-slot" data-state={state} data-glide="">
+      <VoiceUserRow {...(state === "exiting" ? shown.current : row)} />
+    </div>
+  );
+}
+
 /** Memoized: the room list re-renders on every voice update, and these rows animate. */
 export const AnimatedUserRows = memo(function AnimatedUserRows({
   participants, members, roomId, voiceParticipants, screenSharerIds, onUserContextMenu,
@@ -161,25 +176,25 @@ export const AnimatedUserRows = memo(function AnimatedUserRows({
         const member = members.find((m) => m.userId === p.userId);
         const voiceUser = voiceParticipants?.find((v) => v.userId === p.userId);
         return (
-          <div key={p.userId} className="fold-slot" data-state={state}>
-            <div className="fold-slot-clip">
-              <VoiceUserRow
-                userId={p.userId}
-                username={p.username}
-                image={member?.image}
-                member={member}
-                live={!!voiceParticipants}
-                isMuted={voiceUser?.isMuted}
-                isDeafened={voiceUser?.isDeafened}
-                isStreaming={screenSharerIds.has(p.userId)}
-                onContextMenu={onUserContextMenu && ((e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onUserContextMenu(e, p.userId, p.username, roomId);
-                })}
-              />
-            </div>
-          </div>
+          <PersonSlot
+            key={p.userId}
+            state={state}
+            row={{
+              userId: p.userId,
+              username: p.username,
+              image: member?.image,
+              member,
+              live: !!voiceParticipants,
+              isMuted: voiceUser?.isMuted,
+              isDeafened: voiceUser?.isDeafened,
+              isStreaming: screenSharerIds.has(p.userId),
+              onContextMenu: onUserContextMenu && ((e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onUserContextMenu(e, p.userId, p.username, roomId);
+              }),
+            }}
+          />
         );
       }}
     />

@@ -41,7 +41,7 @@ export function ChannelSidebar() {
             onOverlay={setOverlay}
           />
         </section>
-        <div className="sidebar-foot">
+        <div className="sidebar-foot" data-glide-scope="">
           <JoinVoiceSection
             serverId={serverId}
             isOwnerOrAdmin={isOwnerOrAdmin}

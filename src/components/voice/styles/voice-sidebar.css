@@ -70,9 +70,17 @@
   color: var(--accent);
 }
 
-/* ── The voice panel, at the foot of the sidebar while connected ── */
+/* ── The voice panel, at the foot of the sidebar while connected ──
+   It lies over the sidebar's foot rather than taking room from it: it slides up from below the
+   sidebar's bottom edge (this slot clips it) while the rooms rise with it, kept clear of it by the
+   room at the end of the scroll (--voice-panel-height, sidebar-channels.css). */
 .voice-panel-slot {
-  flex-shrink: 0;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--z-sticky);
+  overflow: hidden;
 }
 
 .voice-panel {

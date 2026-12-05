@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { Headphones, HeadphoneOff, Lock, Mic, MicOff, PhoneOff } from "lucide-react";
 import type { E2EEState } from "@/lib/e2ee/call.js";
@@ -101,11 +101,23 @@ function LiveVoicePanel() {
   const room = useChatStore((s) => s.channels.find((c) => c.id === connectedChannelId));
   if (room) knownRooms.set(room.id, { name: room.name, serverId: room.serverId });
   const live = useConnectionQuality();
-  // While the panel folds away after leaving, it keeps showing what it last showed.
-  const last = useRef<{ known?: { name: string; serverId: string }; reading: ConnectionReading }>({ reading: MEASURING });
-  if (connectedChannelId) last.current.known = knownRooms.get(connectedChannelId);
+  // While the panel slides away after leaving, it keeps showing what it last showed: leaving
+  // resets mute, deafen and encryption, and the panel shouldn't change as it goes.
+  const last = useRef<{
+    known?: { name: string; serverId: string };
+    reading: ConnectionReading;
+    muted: boolean;
+    deafened: boolean;
+    encryption: E2EEState | null;
+  }>({ reading: MEASURING, muted: isMuted, deafened: isDeafened, encryption });
+  if (connectedChannelId) {
+    last.current.known = knownRooms.get(connectedChannelId);
+    last.current.muted = isMuted;
+    last.current.deafened = isDeafened;
+    last.current.encryption = encryption;
+  }
   if (live) last.current.reading = live;
-  const { known, reading } = last.current;
+  const { known, reading, muted, deafened } = last.current;
   const muteShortcut = useKeybindLabel("toggle-mute");
   const deafenShortcut = useKeybindLabel("toggle-deafen");
 
@@ -120,9 +132,9 @@ function LiveVoicePanel() {
     <VoiceStatusPanel
       roomName={known?.name ?? "Room"}
       reading={reading}
-      encryption={encryption}
-      muted={isMuted}
-      deafened={isDeafened}
+      encryption={last.current.encryption}
+      muted={muted}
+      deafened={deafened}
       muteShortcut={muteShortcut}
       deafenShortcut={deafenShortcut}
       onOpenRoom={openRoom}
@@ -133,18 +145,54 @@ function LiveVoicePanel() {
   );
 }
 
-/** Shows the voice panel while connected; it unfolds when you join and folds away when you leave. */
-export function VoiceStatusBar() {
-  const connected = useVoiceStore((s) => !!s.connectedChannelId);
+/**
+ * Makes room at the end of the sidebar's scroll for the voice panel lying over its foot. A list
+ * scrolled to its end stays at its end.
+ */
+function reserveVoicePanel(sidebar: HTMLElement, height: number) {
+  const scroll = sidebar.querySelector<HTMLElement>(".sidebar-scroll");
+  const atEnd = !!scroll && scroll.scrollHeight > scroll.clientHeight
+    && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 2;
+  sidebar.style.setProperty("--voice-panel-height", `${height}px`);
+  if (atEnd) scroll.scrollTop = scroll.scrollHeight;
+}
+
+/**
+ * Where the voice panel docks at the foot of the sidebar. It slides up from the sidebar's bottom
+ * edge when `connected` turns on, the rooms rising with it, and back down when it turns off
+ * (src/lib/glide.ts moves both).
+ */
+export function VoicePanelDock({ connected, children }: { connected: boolean; children: ReactNode }) {
+  const slot = useRef<HTMLDivElement | null>(null);
+
+  // In the same commit as the panel, so the rooms move in the same glide.
+  useLayoutEffect(() => {
+    const el = slot.current;
+    const sidebar = el?.closest<HTMLElement>(".app-sidebar");
+    if (!el || !sidebar) return;
+    const reserve = () => reserveVoicePanel(sidebar, connected ? el.offsetHeight : 0);
+    reserve();
+    if (!connected || typeof ResizeObserver !== "function") return;
+    const resize = new ResizeObserver(reserve);
+    resize.observe(el);
+    return () => resize.disconnect();
+  }, [connected]);
+
   return (
     <AnimatedList
       items={connected ? [{ key: "voice" }] : []}
       duration={ROW_MOTION_MS}
       renderItem={(item, state) => (
-        <div key={item.key} className="fold-slot voice-panel-slot" data-state={state}>
-          <div className="fold-slot-clip"><LiveVoicePanel /></div>
+        <div key={item.key} ref={slot} className="voice-panel-slot" data-state={state}>
+          <div data-glide="panel">{children}</div>
         </div>
       )}
     />
   );
+}
+
+/** The voice panel while connected. */
+export function VoiceStatusBar() {
+  const connected = useVoiceStore((s) => !!s.connectedChannelId);
+  return <VoicePanelDock connected={connected}><LiveVoicePanel /></VoicePanelDock>;
 }

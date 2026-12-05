@@ -6,6 +6,7 @@
   padding-top: var(--space-3);
 }
 .room-list {
+  position: relative;
   display: flex;
   flex-direction: column;
 }
@@ -15,7 +16,11 @@
    (src/lib/rooms.ts). */
 /* Rooms and "Create room" sit at the bottom of the sidebar's one scroll: pushed down when the
    channels leave room, scrolling with them when they don't. */
+/* Isolated, so rooms and "Create room" fading out can sit under what takes their place
+   (src/lib/glide.ts) without going under the sidebar itself. */
 .sidebar-foot {
+  position: relative;
+  isolation: isolate;
   margin-top: auto;
 }
 .room-create {
@@ -52,15 +57,17 @@
 
 .room {
   margin: 0 var(--space-2) var(--space-1-5);
-  padding: var(--space-1);
-  background: var(--bg-tertiary);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  --frame-bg: var(--bg-tertiary);
+  --frame-border: var(--border);
+  --frame-radius: var(--radius-lg);
+
+  position: relative;
+  /* The surface is the GlideSurface inside; the padding includes its 1px border. */
+  padding: calc(var(--space-1) + 1px);
   cursor: pointer;
-  transition: border-color var(--dur-1) var(--ease-out);
 }
 .room[data-connected] {
-  border-color: var(--accent-line);
+  --frame-border: var(--accent-line);
 }
 
 /* The chevron: open shows the people, closed shows their faces in the header. */
@@ -179,12 +186,12 @@
 
 /* Dragging a member from the rail over a room offers to invite them. */
 .room[data-drop-target] {
-  background: var(--accent-soft);
-  outline: 1px solid var(--accent-line);
-  outline-offset: -1px;
+  --frame-bg: color-mix(in srgb, var(--accent) 14%, var(--bg-tertiary));
+  --frame-border: var(--accent-line);
 }
 
 .room-people {
+  position: relative;
   padding: var(--space-0-5) 0 var(--space-1);
 }
 

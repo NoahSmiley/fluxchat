@@ -11,11 +11,9 @@ import { ServerSidebar } from "@/components/sidebar/ServerSidebar.js";
 import { ChannelSidebar } from "@/components/sidebar/ChannelSidebar.js";
 import { DMSidebar } from "@/components/sidebar/DMSidebar.js";
 import { RoomToasts } from "@/components/voice/RoomToasts.js";
-import { VoiceStatusPanel } from "@/components/voice/VoiceStatusBar.js";
-import { ROW_MOTION_MS } from "@/components/sidebar/JoinVoiceHelpers.js";
+import { VoicePanelDock, VoiceStatusPanel } from "@/components/voice/VoiceStatusBar.js";
 import type { ConnectionQuality } from "@/components/sidebar/useConnectionQuality.js";
 import { UpdateToastView } from "@/components/UpdateToast.js";
-import { AnimatedList } from "@/components/AnimatedList.js";
 import { LoginPage } from "@/pages/LoginPage.js";
 import { ToastPortal } from "./Toasts.js";
 import { AppLayout, EmptyState } from "./MainLayout.js";
@@ -234,28 +232,20 @@ function FixtureVoicePanel({ params }: { params: URLSearchParams }) {
     detail: `Connection ${quality}${latencyMs !== null ? `, round trip ${latencyMs} ms` : ""}`,
   };
   return (
-    <AnimatedList
-      items={voice.connectedChannelId ? [{ key: "voice" }] : []}
-      duration={ROW_MOTION_MS}
-      renderItem={(item, state) => (
-        <div key={item.key} className="fold-slot voice-panel-slot" data-state={state}>
-          <div className="fold-slot-clip">
-            <VoiceStatusPanel
-              roomName={CHANNELS.find((c) => c.id === voice.connectedChannelId)?.name ?? "Room 1"}
-              reading={reading}
-              muted={voice.isMuted}
-              deafened={voice.isDeafened}
-              muteShortcut="Mod+Shift+M"
-              deafenShortcut="Mod+Shift+D"
-              onOpenRoom={() => useChatStore.setState({ activeChannelId: voice.connectedChannelId })}
-              onMute={voice.toggleMute}
-              onDeafen={voice.toggleDeafen}
-              onDisconnect={voice.leaveVoiceChannel}
-            />
-          </div>
-        </div>
-      )}
-    />
+    <VoicePanelDock connected={!!voice.connectedChannelId}>
+      <VoiceStatusPanel
+        roomName={CHANNELS.find((c) => c.id === voice.connectedChannelId)?.name ?? "Room 1"}
+        reading={reading}
+        muted={voice.isMuted}
+        deafened={voice.isDeafened}
+        muteShortcut="Mod+Shift+M"
+        deafenShortcut="Mod+Shift+D"
+        onOpenRoom={() => useChatStore.setState({ activeChannelId: voice.connectedChannelId })}
+        onMute={voice.toggleMute}
+        onDeafen={voice.toggleDeafen}
+        onDisconnect={voice.leaveVoiceChannel}
+      />
+    </VoicePanelDock>
   );
 }
 

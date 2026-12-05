@@ -84,6 +84,14 @@
   overflow-y: auto;
 }
 
+/* Room at the end for the voice panel, which lies over the foot of the sidebar (voice-sidebar.css):
+   the rooms rise with it as it slides in instead of the list being cut short under it. */
+.sidebar-scroll::after {
+  content: "";
+  flex: none;
+  height: var(--voice-panel-height, 0px);
+}
+
 .sidebar-section + .sidebar-section {
   margin-top: var(--space-4);
 }
@@ -112,39 +120,61 @@
   color: var(--text-muted);
 }
 
-/* ── Fold: rows that join or leave (rooms, people, the voice panel) open and close in height ── */
-.fold-slot {
-  display: grid;
-  grid-template-rows: 1fr;
+/* ── Glide: rooms, people, "Create room" and the voice panel come and go on the compositor ──
+   src/lib/glide.ts moves them with transforms and fades; nothing here animates layout. */
+.glide-slot {
+  display: flow-root;
 }
-.fold-slot-clip {
-  min-height: 0;
-}
-/* Clip only while moving, so speaking rings and focus rings aren't cut at rest. */
-.fold-slot:is([data-state="entering"], [data-state="exiting"]) > .fold-slot-clip {
-  overflow: hidden;
-}
-/* Entering and exiting rows share one duration and curve. They often move together (a room
-   card arriving as "Create room" folds away), and the stack's height is then the sum of the two:
-   with the same curve it changes in one direction; with different ones (a quick exit, a slow
-   entry) it overshoots and the cards above bob up and back down. The curve starts slowly: a fold
-   usually starts as a call is joined or left, when the app is busiest, and a curve that covers
-   much of the distance in its first frame turns one late frame into a visible jump. */
-.fold-slot[data-state="entering"] {
-  animation: fold-in var(--dur-3) var(--ease-in-out);
-}
-.fold-slot[data-state="exiting"] {
-  animation: fold-out var(--dur-3) var(--ease-in-out) forwards;
+
+/* A surface that stretches as its element changes height: three pieces, so the corners and the
+   border keep their shape while the middle scales (GlideSurface.tsx). The pieces overlap by a pixel
+   so no seam shows between them mid-stretch. It comes first in its element, and the clip after it
+   is positioned, so the contents paint over it. */
+.glide-frame {
+  position: absolute;
+  inset: 0;
   pointer-events: none;
 }
-[data-theme="minimal"] .fold-slot[data-state="exiting"] {
-  display: none;
+.glide-frame > * {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: var(--frame-bg);
+  border: 1px solid var(--frame-border);
+  transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out);
 }
-@keyframes fold-in {
-  from { grid-template-rows: 0fr; opacity: 0; }
+.glide-frame-top {
+  top: 0;
+  height: calc(var(--frame-radius) + 1px);
+  border-bottom: none;
+  border-radius: var(--frame-radius) var(--frame-radius) 0 0;
 }
-@keyframes fold-out {
-  to { grid-template-rows: 0fr; opacity: 0; }
+.glide-frame-mid {
+  top: var(--frame-radius);
+  bottom: var(--frame-radius);
+  border-top: none;
+  border-bottom: none;
+  transform-origin: top;
+}
+.glide-frame-bottom {
+  bottom: 0;
+  height: calc(var(--frame-radius) + 1px);
+  border-top: none;
+  border-radius: 0 0 var(--frame-radius) var(--frame-radius);
+}
+/* The contents' clip. Its bottom edge follows the surface's while it stretches; it reaches far
+   above the element (the padding and the negative margin cancel out), so moving it never cuts
+   the top. It clips only while it moves (glide.ts sets overflow), so speaking and focus rings
+   aren't cut at rest, and it lets clicks through to what's under its reach. */
+.glide-clip {
+  position: relative;
+  margin-top: -100vh;
+  padding-top: 100vh;
+  pointer-events: none;
+}
+.glide-clip-inner {
+  position: relative;
+  pointer-events: auto;
 }
 
 /* ── Direct message conversations ── */
