@@ -1,27 +1,10 @@
-import { describe, it, expect, vi, beforeAll, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { ContextMenu, DropdownMenu, type MenuEntry } from "@/components/ui/Menu.js";
+import { render, setupRender } from "@/test/render.js";
 
-let root: Root;
-let container: HTMLDivElement;
-
-beforeAll(() => {
-  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-});
-
-afterEach(() => {
-  act(() => root.unmount());
-  container.remove();
-  vi.useRealTimers();
-});
-
-function render(node: React.ReactNode) {
-  container = document.createElement("div");
-  document.body.appendChild(container);
-  root = createRoot(container);
-  act(() => root.render(node));
-}
+setupRender();
+afterEach(() => vi.useRealTimers());
 
 function renderMenu(items: MenuEntry[]) {
   const onClose = vi.fn();

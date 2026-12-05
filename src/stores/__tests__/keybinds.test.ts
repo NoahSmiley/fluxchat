@@ -3,15 +3,7 @@ import { useKeybindsStore } from "@/stores/keybinds.js";
 
 describe("useKeybindsStore", () => {
   beforeEach(() => {
-    useKeybindsStore.setState({
-      keybinds: [
-        { action: "push-to-talk", key: null, label: null },
-        { action: "push-to-mute", key: null, label: null },
-        { action: "toggle-mute", key: null, label: null },
-        { action: "toggle-deafen", key: null, label: null },
-      ],
-      recording: null,
-    });
+    useKeybindsStore.setState(useKeybindsStore.getInitialState());
   });
 
   it("setKeybind updates the correct keybind and clears recording", () => {

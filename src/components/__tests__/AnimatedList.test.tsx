@@ -1,20 +1,10 @@
-import { describe, it, expect, vi, beforeAll, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { AnimatedList } from "@/components/AnimatedList.js";
+import { container, render as mount, root, setupRender } from "@/test/render.js";
 
-let root: Root;
-let container: HTMLDivElement;
-
-beforeAll(() => {
-  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-});
-
-afterEach(() => {
-  act(() => root.unmount());
-  container.remove();
-  vi.useRealTimers();
-});
+setupRender();
+afterEach(() => vi.useRealTimers());
 
 const list = (keys: string[]) => (
   <AnimatedList
@@ -24,13 +14,7 @@ const list = (keys: string[]) => (
   />
 );
 
-function render(keys: string[]) {
-  container = document.createElement("div");
-  document.body.appendChild(container);
-  root = createRoot(container);
-  act(() => root.render(list(keys)));
-}
-
+const render = (keys: string[]) => mount(list(keys));
 const rerender = (keys: string[]) => act(() => root.render(list(keys)));
 const shown = () => [...container.querySelectorAll("span")].map((s) => `${s.textContent}:${s.dataset.state}`);
 

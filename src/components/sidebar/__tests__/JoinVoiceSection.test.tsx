@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import type { Channel, MemberWithUser } from "@/types/shared.js";
 
 const mocks = vi.hoisted(() => ({ send: vi.fn() }));
-vi.mock("@/lib/api/index.js", () => ({ inviteToRoom: vi.fn(async () => {}) }));
+vi.mock("@/lib/api/index.js", () => ({ inviteToRoom: vi.fn(async () => {}), moveUserToRoom: vi.fn(async () => {}) }));
 vi.mock("@/lib/ws.js", () => ({ gateway: { on: vi.fn(), onConnect: vi.fn(), send: mocks.send } }));
 
 import { useAuthStore } from "@/stores/auth.js";
@@ -12,6 +12,7 @@ import { useChatStore } from "@/stores/chat/index.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useCallTabRequest } from "@/stores/voice/call-tab.js";
 import { JoinVoiceSection } from "../JoinVoiceSection.js";
+import { ChannelSidebarMenus, type SidebarOverlay } from "../ChannelSidebarMenus.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -26,8 +27,10 @@ const authInitial = useAuthStore.getState();
 
 let container: HTMLDivElement;
 let root: Root;
+let overlay: SidebarOverlay | null = null;
 const selectChannel = vi.fn(async (_id: string) => {});
 const joinVoiceChannel = vi.fn(async (_id: string) => {});
+const setParticipantVolume = vi.fn();
 
 /** The card of a room by its name. */
 const card = (name: string) =>
@@ -45,35 +48,62 @@ function doubleClick(el: Element) {
   el.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, detail: 2 }));
 }
 
-async function render() {
+async function render(admin = false) {
   await act(async () => root.render(
     <JoinVoiceSection
       serverId="srv"
-      isOwnerOrAdmin={false}
+      isOwnerOrAdmin={admin}
       renamingRoomId={null}
       collapsedRooms={new Set()}
       onToggleRoomCollapse={() => {}}
       onRenameDone={() => {}}
-      onOverlay={() => {}}
+      onOverlay={(next) => { overlay = next; }}
+    />,
+  ));
+}
+
+async function rightClick(name: string, admin = false) {
+  await render(admin);
+  await act(async () => {
+    person(name).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 50 }));
+  });
+}
+
+async function showOverlay(admin = false) {
+  await act(async () => root.render(
+    <ChannelSidebarMenus
+      overlay={overlay}
+      open={(next) => { overlay = next; }}
+      serverId="srv"
+      isOwnerOrAdmin={admin}
+      collapsed={new Set()}
+      onToggleCollapse={() => {}}
+      collapsedRooms={new Set()}
+      onToggleRoomCollapse={() => {}}
+      onRenameRoom={() => {}}
     />,
   ));
 }
 
 beforeEach(() => {
+  overlay = null;
   selectChannel.mockClear();
   joinVoiceChannel.mockClear();
+  setParticipantVolume.mockClear();
   mocks.send.mockClear();
   useCallTabRequest.setState({ tab: null });
   useAuthStore.setState({ user: { id: "me" } } as never);
   useChatStore.setState({
     channels: [room("r1", "Room 1"), room("r2", "Room 2"), room("r3", "Locked", { isLocked: true })],
-    members: [member("trevor", "Trevor"), member("carol", "Carol"), member("dave", "Dave")],
+    members: [member("me", "Me"), member("trevor", "Trevor"), member("carol", "Carol"), member("dave", "Dave")],
     activeChannelId: null,
     selectChannel,
   });
   useVoiceStore.setState({
     connectedChannelId: "r1",
     joinVoiceChannel,
+    participantVolumes: { trevor: 0.5 },
+    setParticipantVolume,
     channelParticipants: {
       r1: [{ userId: "me", username: "Me" }, { userId: "trevor", username: "Trevor" }],
       r2: [{ userId: "carol", username: "Carol" }],
@@ -143,5 +173,46 @@ describe("a room's card", () => {
     expect(mocks.send.mock.calls.filter(([e]) => e.type === "room_knock")).toHaveLength(1);
     expect(joinVoiceChannel).not.toHaveBeenCalled();
     expect(useCallTabRequest.getState().tab).toBeNull();
+  });
+});
+
+describe("right-clicking someone in a room", () => {
+  it("offers their volume in the room you're in", async () => {
+    await rightClick("Trevor");
+    expect(overlay).toMatchObject({ kind: "userMenu", userId: "trevor", username: "Trevor", roomId: "r1", x: 40, y: 50 });
+
+    await showOverlay();
+    const slider = document.body.querySelector<HTMLInputElement>('input[aria-label="Volume for Trevor"]');
+    expect(slider).not.toBeNull();
+    expect(document.body.textContent).toContain("50%");
+    // No moving people for a member.
+    expect(document.body.textContent).not.toContain("Move Trevor to");
+
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(slider, "55");
+      slider!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(setParticipantVolume).toHaveBeenCalledWith("trevor", 0.55);
+  });
+
+  it("shows the room's menu for yourself or someone in another room, unless you can move them", async () => {
+    await rightClick("Me");
+    expect(overlay).toMatchObject({ kind: "roomMenu", room: { id: "r1" } });
+    await rightClick("Carol");
+    expect(overlay).toMatchObject({ kind: "roomMenu", room: { id: "r2" } });
+
+    await rightClick("Carol", true);
+    expect(overlay).toMatchObject({ kind: "userMenu", userId: "carol", roomId: "r2" });
+    await showOverlay(true);
+    expect(document.body.querySelector('[aria-label="Volume for Carol"]')).toBeNull();
+    expect(document.body.textContent).toContain("Move Carol to");
+    expect(document.body.textContent).toContain("Room 1");
+  });
+
+  it("gives an admin both: the volume and where to move them", async () => {
+    await rightClick("Trevor", true);
+    await showOverlay(true);
+    expect(document.body.querySelector('[aria-label="Volume for Trevor"]')).not.toBeNull();
+    expect(document.body.textContent).toContain("Move Trevor to");
   });
 });
