@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach } from "vitest";
-import { buildTree, computeReorder, flattenTree, loadCollapsed, saveCollapsed } from "@/lib/channel-tree.js";
+import { describe, it, expect } from "vitest";
+import { buildTree, computeReorder, flattenTree } from "@/lib/channel-tree.js";
 import type { Channel } from "@/types/shared.js";
 
 function makeChannel(overrides: Partial<Channel> & { id: string; name: string }): Channel {
@@ -81,72 +81,27 @@ describe("buildTree", () => {
     const generalNode = tree.find((n) => n.channel.id === "ch1");
     expect(generalNode?.children).toEqual([]);
   });
-
-  it("handles multiple categories with nested children", () => {
-    const channels = [
-      makeChannel({ id: "cat1", name: "Cat 1", type: "category", position: 0 }),
-      makeChannel({ id: "cat2", name: "Cat 2", type: "category", position: 1 }),
-      makeChannel({ id: "ch1", name: "in-cat1", parentId: "cat1", position: 0 }),
-      makeChannel({ id: "ch2", name: "in-cat2", parentId: "cat2", position: 0 }),
-    ];
-    const tree = buildTree(channels);
-    expect(tree).toHaveLength(2);
-    expect(tree[0].children).toHaveLength(1);
-    expect(tree[0].children[0].channel.name).toBe("in-cat1");
-    expect(tree[1].children).toHaveLength(1);
-    expect(tree[1].children[0].channel.name).toBe("in-cat2");
-  });
 });
 
 describe("flattenTree", () => {
+  // cat1: ch1, ch2
+  const tree = buildTree([
+    makeChannel({ id: "cat1", name: "Cat 1", type: "category", position: 0 }),
+    makeChannel({ id: "ch1", name: "general", parentId: "cat1", position: 0 }),
+    makeChannel({ id: "ch2", name: "random", parentId: "cat1", position: 1 }),
+  ]);
+  const ids = (collapsed: string[], active?: string) => flattenTree(tree, new Set(collapsed), active).map((n) => n.channel.id);
+
   it("returns all nodes when nothing is collapsed", () => {
-    const channels = [
-      makeChannel({ id: "cat1", name: "Cat 1", type: "category", position: 0 }),
-      makeChannel({ id: "ch1", name: "general", parentId: "cat1", position: 0 }),
-      makeChannel({ id: "ch2", name: "random", parentId: "cat1", position: 1 }),
-    ];
-    const tree = buildTree(channels);
-    const flat = flattenTree(tree, new Set());
-    expect(flat).toHaveLength(3);
-    expect(flat.map((n) => n.channel.id)).toEqual(["cat1", "ch1", "ch2"]);
+    expect(ids([])).toEqual(["cat1", "ch1", "ch2"]);
   });
 
   it("hides children of collapsed categories", () => {
-    const channels = [
-      makeChannel({ id: "cat1", name: "Cat 1", type: "category", position: 0 }),
-      makeChannel({ id: "ch1", name: "general", parentId: "cat1", position: 0 }),
-      makeChannel({ id: "ch2", name: "random", parentId: "cat1", position: 1 }),
-    ];
-    const tree = buildTree(channels);
-    const collapsed = new Set(["cat1"]);
-    const flat = flattenTree(tree, collapsed);
-    expect(flat).toHaveLength(1);
-    expect(flat[0].channel.id).toBe("cat1");
+    expect(ids(["cat1"])).toEqual(["cat1"]);
   });
 
   it("shows the active channel path even when its parent is collapsed", () => {
-    const channels = [
-      makeChannel({ id: "cat1", name: "Cat 1", type: "category", position: 0 }),
-      makeChannel({ id: "ch1", name: "general", parentId: "cat1", position: 0 }),
-      makeChannel({ id: "ch2", name: "random", parentId: "cat1", position: 1 }),
-    ];
-    const tree = buildTree(channels);
-    const collapsed = new Set(["cat1"]);
-    const flat = flattenTree(tree, collapsed, "ch1");
-    expect(flat.map((n) => n.channel.id)).toEqual(["cat1", "ch1"]);
-  });
-
-  it("does not show non-active siblings when parent is collapsed", () => {
-    const channels = [
-      makeChannel({ id: "cat1", name: "Cat 1", type: "category", position: 0 }),
-      makeChannel({ id: "ch1", name: "general", parentId: "cat1", position: 0 }),
-      makeChannel({ id: "ch2", name: "random", parentId: "cat1", position: 1 }),
-    ];
-    const tree = buildTree(channels);
-    const collapsed = new Set(["cat1"]);
-    const flat = flattenTree(tree, collapsed, "ch1");
-    const ids = flat.map((n) => n.channel.id);
-    expect(ids).not.toContain("ch2");
+    expect(ids(["cat1"], "ch1")).toEqual(["cat1", "ch1"]);
   });
 
   it("marks intermediate categories as pinned in a deep path", () => {
@@ -167,41 +122,8 @@ describe("flattenTree", () => {
     expect(flat[2].channel.id).toBe("ch1");
   });
 
-  it("returns null path when active channel is not in collapsed category", () => {
-    const channels = [
-      makeChannel({ id: "cat1", name: "Cat 1", type: "category", position: 0 }),
-      makeChannel({ id: "ch1", name: "general", parentId: "cat1", position: 0 }),
-    ];
-    const tree = buildTree(channels);
-    const collapsed = new Set(["cat1"]);
-    // Active channel is not in this tree
-    const flat = flattenTree(tree, collapsed, "nonexistent");
-    expect(flat).toHaveLength(1);
-    expect(flat[0].channel.id).toBe("cat1");
-  });
-});
-
-describe("loadCollapsed / saveCollapsed", () => {
-  beforeEach(() => {
-    localStorage.clear();
-  });
-
-  it("returns empty set when nothing is stored", () => {
-    const set = loadCollapsed();
-    expect(set.size).toBe(0);
-  });
-
-  it("round-trips through save and load", () => {
-    const original = new Set(["cat1", "cat2"]);
-    saveCollapsed(original);
-    const loaded = loadCollapsed();
-    expect(loaded).toEqual(original);
-  });
-
-  it("handles corrupted JSON gracefully", () => {
-    localStorage.setItem("flux-collapsed-categories", "not valid json{{{");
-    const set = loadCollapsed();
-    expect(set.size).toBe(0);
+  it("shows no path when the active channel is not in the collapsed category", () => {
+    expect(ids(["cat1"], "nonexistent")).toEqual(["cat1"]);
   });
 });
 

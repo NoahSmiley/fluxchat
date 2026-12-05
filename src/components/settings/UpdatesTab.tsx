@@ -2,7 +2,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useUIStore } from "@/stores/ui.js";
 import { useUpdater, type UpdateStatus } from "@/hooks/useUpdater.js";
 import { Badge, Button } from "@/components/ui/index.js";
-import { SettingsError, SettingsRow, SettingsSection, ToggleRow } from "./SettingsSection.js";
+import { SettingsError, SettingsProgress, SettingsRow, SettingsSection, ToggleRow } from "./SettingsSection.js";
 
 const STATUS_LABELS: Record<UpdateStatus, string> = {
   idle: "Not checked yet",
@@ -41,14 +41,7 @@ export function UpdatesPage({ updater }: { updater: UpdaterView }) {
         description={statusText}
         below={(status === "downloading" || updater.error) && (
           <>
-            {status === "downloading" && (
-              <div className="progress" role="progressbar" aria-label="Downloading the update" aria-valuemin={0} aria-valuemax={100} aria-valuenow={updater.progress}>
-                <div className="progress-track">
-                  <div className="progress-fill" style={{ width: `${updater.progress}%` }} />
-                </div>
-                <span className="progress-value">{updater.progress}%</span>
-              </div>
-            )}
+            {status === "downloading" && <SettingsProgress label="Downloading the update" value={updater.progress} />}
             {updater.error && <SettingsError>{updater.error}</SettingsError>}
           </>
         )}

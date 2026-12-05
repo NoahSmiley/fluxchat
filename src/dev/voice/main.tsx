@@ -2,7 +2,7 @@
 import "./fetchGuard.js";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { applyTheme } from "@/lib/applyTheme.js";
+import { applyTheme } from "@/lib/themes.js";
 // The app's stylesheets, in the app's order (src/main.tsx), so the fixture cascades like the app.
 import "@fontsource-variable/inter/opsz.css";
 import "@/styles/base.css";

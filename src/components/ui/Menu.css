@@ -79,9 +79,6 @@
 .ui-menu-item-label {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .ui-menu-item-shortcut {
@@ -109,10 +106,5 @@
 
 .ui-menu-label {
   padding: var(--space-1-5) var(--space-2) var(--space-0-5);
-  font-size: var(--font-2xs);
-  line-height: var(--leading-2xs);
-  font-weight: var(--weight-semibold);
-  letter-spacing: var(--tracking-2xs);
-  text-transform: uppercase;
   color: var(--text-muted);
 }

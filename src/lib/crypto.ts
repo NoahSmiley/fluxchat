@@ -5,7 +5,6 @@
 import { settle } from "./e2ee/db.js";
 
 const ECDH = { name: "ECDH", namedCurve: "P-256" };
-const AES_256_GCM = { name: "AES-GCM", length: 256 };
 const IV_BYTES = 12;
 
 const DB_NAME = "flux-crypto";
@@ -58,68 +57,31 @@ export async function loadKeyPair(): Promise<CryptoKeyPair | null> {
   };
 }
 
-async function deriveAesKey(myPrivate: CryptoKey, theirPublic: CryptoKey, hkdf: {
-  salt: string;
-  info: string;
-  extractable: boolean;
-  usages: KeyUsage[];
-}): Promise<CryptoKey> {
+/** Both members of a DM derive the same key from their own private key and the other's public key. */
+export async function deriveDMKey(myPrivate: CryptoKey, theirPublic: CryptoKey, dmChannelId: string): Promise<CryptoKey> {
   const secret = await crypto.subtle.deriveBits({ name: "ECDH", public: theirPublic }, myPrivate, 256);
   const hkdfKey = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveKey"]);
   const encoder = new TextEncoder();
   return crypto.subtle.deriveKey(
-    { name: "HKDF", hash: "SHA-256", salt: encoder.encode(hkdf.salt), info: encoder.encode(hkdf.info) },
+    { name: "HKDF", hash: "SHA-256", salt: encoder.encode(dmChannelId), info: encoder.encode("flux-dm") },
     hkdfKey,
-    AES_256_GCM,
-    hkdf.extractable,
-    hkdf.usages,
+    { name: "AES-GCM", length: 256 },
+    true,
+    ["encrypt", "decrypt"],
   );
 }
 
-/** Both members of a DM derive the same key from their own private key and the other's public key. */
-export function deriveDMKey(myPrivate: CryptoKey, theirPublic: CryptoKey, dmChannelId: string): Promise<CryptoKey> {
-  return deriveAesKey(myPrivate, theirPublic, {
-    salt: dmChannelId,
-    info: "flux-dm",
-    extractable: true,
-    usages: ["encrypt", "decrypt"],
-  });
-}
-
-function bufToBase64(buf: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < buf.length; i++) binary += String.fromCharCode(buf[i]);
-  return btoa(binary);
-}
-
-function base64ToBuf(b64: string): Uint8Array<ArrayBuffer> {
-  const binary = atob(b64);
-  const buf = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) buf[i] = binary.charCodeAt(i);
-  return buf;
-}
-
 /** base64(IV || ciphertext) */
-function seal(iv: Uint8Array, ciphertext: ArrayBuffer): string {
-  const out = new Uint8Array(iv.length + ciphertext.byteLength);
-  out.set(iv);
-  out.set(new Uint8Array(ciphertext), iv.length);
-  return bufToBase64(out);
-}
-
-function unseal(sealed: string) {
-  const data = base64ToBuf(sealed);
-  return { iv: data.slice(0, IV_BYTES), ciphertext: data.slice(IV_BYTES) };
-}
-
 export async function encrypt(plaintext: string, key: CryptoKey): Promise<string> {
   const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
-  return seal(iv, await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(plaintext)));
+  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(plaintext));
+  return btoa(Array.from([...iv, ...new Uint8Array(ciphertext)], (byte) => String.fromCharCode(byte)).join(""));
 }
 
 export async function decrypt(sealed: string, key: CryptoKey): Promise<string> {
-  const { iv, ciphertext } = unseal(sealed);
-  return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext));
+  const data = Uint8Array.from(atob(sealed), (char) => char.charCodeAt(0));
+  const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv: data.slice(0, IV_BYTES) }, key, data.slice(IV_BYTES));
+  return new TextDecoder().decode(plaintext);
 }
 
 /** Like decrypt, but returns a placeholder instead of throwing. */

@@ -22,11 +22,9 @@ export interface SelectProps<T extends string> {
   placeholder?: string;
   /** sm 28px, md 32px tall. */
   size?: "sm" | "md";
-  disabled?: boolean;
   /** The trigger's width: a CSS length, or "auto" to fit the chosen label. Default 100%. */
   width?: number | string;
   "aria-label"?: string;
-  "aria-labelledby"?: string;
   id?: string;
   className?: string;
   /** Showcase only: render a state (hover, focus) without the pointer. */
@@ -40,8 +38,8 @@ const TYPEAHEAD_RESET_MS = 600;
  * through the options, Enter or Space picks, Escape closes, and typing jumps to a label.
  */
 export function Select<T extends string>({
-  value, onChange, options, placeholder = "Select", size = "md", disabled = false, width, id, className,
-  "aria-label": ariaLabel, "aria-labelledby": ariaLabelledBy, "data-force": force,
+  value, onChange, options, placeholder = "Select", size = "md", width, id, className, "aria-label": ariaLabel,
+  "data-force": force,
 }: SelectProps<T>) {
   const listId = useId();
   const [open, setOpen] = useState(false);
@@ -123,8 +121,6 @@ export function Select<T extends string>({
         aria-controls={listId}
         aria-activedescendant={open && active >= 0 ? `${listId}-${active}` : undefined}
         aria-label={ariaLabel}
-        aria-labelledby={ariaLabelledBy}
-        disabled={disabled}
         className={`ui-select ${className ?? ""}`}
         data-size={size}
         data-placeholder={!selected || undefined}
@@ -134,7 +130,7 @@ export function Select<T extends string>({
         onKeyDown={onKeyDown}
       >
         {selected?.icon && <span className="ui-select-icon">{selected.icon}</span>}
-        <span className="ui-select-value">{selected?.label ?? placeholder}</span>
+        <span className="ui-select-value truncate">{selected?.label ?? placeholder}</span>
         <ChevronDown className="ui-select-chevron" aria-hidden="true" />
       </button>
       {open && (
@@ -228,7 +224,7 @@ export function SelectOptionList<T extends string>({ id, options, selectedIndex,
     >
       {option.icon && <span className="ui-select-option-icon">{option.icon}</span>}
       <span className="ui-select-option-text">
-        <span className="ui-select-option-label">{option.label}</span>
+        <span className="ui-select-option-label truncate">{option.label}</span>
         {option.description && <span className="ui-select-option-description">{option.description}</span>}
       </span>
       {i === selectedIndex && <Check className="ui-select-option-check" aria-hidden="true" />}

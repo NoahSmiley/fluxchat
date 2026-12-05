@@ -17,8 +17,8 @@ class FluxWebSocket {
   private handlers = new Set<EventHandler>();
   private connectHandlers = new Set<() => void>();
   private reconnectDelay = RECONNECT_BASE_DELAY_MS;
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private reconnectTimer?: ReturnType<typeof setTimeout>;
+  private heartbeatTimer?: ReturnType<typeof setInterval>;
   private shouldReconnect = true;
 
   connect() {
@@ -40,7 +40,7 @@ class FluxWebSocket {
       if (this.ws !== ws) return;
       dbg("ws", "connected");
       this.reconnectDelay = RECONNECT_BASE_DELAY_MS;
-      this.startHeartbeat();
+      this.heartbeatTimer = setInterval(() => this.send({ type: "ping" }), HEARTBEAT_INTERVAL_MS);
       for (const handler of this.connectHandlers) handler();
     };
 
@@ -60,8 +60,11 @@ class FluxWebSocket {
     ws.onclose = (e) => {
       if (this.ws !== ws) return;
       dbg("ws", `closed code=${e.code} reason=${e.reason} clean=${e.wasClean}`);
-      this.stopHeartbeat();
-      if (this.shouldReconnect) this.scheduleReconnect();
+      clearInterval(this.heartbeatTimer);
+      if (!this.shouldReconnect) return;
+      dbg("ws", `reconnecting in ${this.reconnectDelay}ms`);
+      this.reconnectTimer = setTimeout(() => this.connect(), this.reconnectDelay);
+      this.reconnectDelay = Math.min(this.reconnectDelay * 2, RECONNECT_MAX_DELAY_MS);
     };
 
     ws.onerror = (e) => {
@@ -73,8 +76,8 @@ class FluxWebSocket {
 
   disconnect() {
     this.shouldReconnect = false;
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-    this.stopHeartbeat();
+    clearTimeout(this.reconnectTimer);
+    clearInterval(this.heartbeatTimer);
     if (this.ws) {
       // Closing a CONNECTING socket logs a browser error; dropping the reference is enough.
       if (this.ws.readyState === WebSocket.OPEN) this.ws.close();
@@ -99,23 +102,6 @@ class FluxWebSocket {
   onConnect(handler: () => void) {
     this.connectHandlers.add(handler);
     return () => this.connectHandlers.delete(handler);
-  }
-
-  private scheduleReconnect() {
-    dbg("ws", `reconnecting in ${this.reconnectDelay}ms`);
-    this.reconnectTimer = setTimeout(() => this.connect(), this.reconnectDelay);
-    this.reconnectDelay = Math.min(this.reconnectDelay * 2, RECONNECT_MAX_DELAY_MS);
-  }
-
-  private startHeartbeat() {
-    this.heartbeatTimer = setInterval(() => this.send({ type: "ping" }), HEARTBEAT_INTERVAL_MS);
-  }
-
-  private stopHeartbeat() {
-    if (this.heartbeatTimer) {
-      clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = null;
-    }
   }
 }
 

@@ -81,15 +81,8 @@ export const useUIStore = create<UIState>()(
       name: "flux-ui",
       version: PERSIST_VERSION,
       migrate: migratePersistedUI,
-      partialize: (s) => ({
-        sidebarPosition: s.sidebarPosition,
-        highlightOwnMessages: s.highlightOwnMessages,
-        spellcheck: s.spellcheck,
-        showSendButton: s.showSendButton,
-        betaUpdates: s.betaUpdates,
-        activeTheme: s.activeTheme,
-        customThemes: s.customThemes,
-      }),
+      // Everything but the open sheet (the actions are functions, which JSON leaves out).
+      partialize: ({ settingsOpen: _settingsOpen, ...saved }) => saved,
     },
   ),
 );

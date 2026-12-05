@@ -156,20 +156,20 @@ function MicTestReadout({ models }: { models: NativeModel[] }) {
       </div>
       <dl className="readout">
         <div className="readout-cell">
-          <dt>Model</dt>
-          <dd className="readout-text">{modelName ?? "Starting"}</dd>
+          <dt className="type-2xs">Model</dt>
+          <dd className="readout-text truncate">{modelName ?? "Starting"}</dd>
         </div>
         <div className="readout-cell">
-          <dt>Per 10 ms of audio</dt>
-          <dd>{stats ? `${ms(stats.processMs)} ms` : "–"}</dd>
+          <dt className="type-2xs">Per 10 ms of audio</dt>
+          <dd className="truncate">{stats ? `${ms(stats.processMs)} ms` : "–"}</dd>
         </div>
         <div className="readout-cell">
-          <dt>Peak</dt>
-          <dd>{stats ? `${ms(stats.processMaxMs)} ms` : "–"}</dd>
+          <dt className="type-2xs">Peak</dt>
+          <dd className="truncate">{stats ? `${ms(stats.processMaxMs)} ms` : "–"}</dd>
         </div>
         <div className="readout-cell">
-          <dt>Load</dt>
-          <dd>{stats ? `${Math.round(stats.processMs * 10)}%` : "–"}</dd>
+          <dt className="type-2xs">Load</dt>
+          <dd className="truncate">{stats ? `${Math.round(stats.processMs * 10)}%` : "–"}</dd>
         </div>
       </dl>
     </div>

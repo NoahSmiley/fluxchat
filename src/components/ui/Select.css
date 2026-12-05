@@ -36,17 +36,15 @@
   outline: 2px solid var(--accent-line);
   outline-offset: 2px;
 }
-.ui-select:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
 
-.ui-select-icon {
+.ui-select-icon,
+.ui-select-option-icon {
   display: inline-flex;
   flex-shrink: 0;
   color: var(--text-secondary);
 }
-.ui-select-icon svg {
+.ui-select-icon svg,
+.ui-select-option-icon svg {
   width: var(--icon-dense);
   height: var(--icon-dense);
 }
@@ -54,9 +52,6 @@
 .ui-select-value {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .ui-select[data-placeholder] .ui-select-value {
   color: var(--text-muted);
@@ -111,26 +106,11 @@
   color: var(--text-muted);
 }
 
-.ui-select-option-icon {
-  display: inline-flex;
-  flex-shrink: 0;
-  color: var(--text-secondary);
-}
-.ui-select-option-icon svg {
-  width: var(--icon-dense);
-  height: var(--icon-dense);
-}
-
 .ui-select-option-text {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-width: 0;
-}
-.ui-select-option-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .ui-select-option-description {
   font-size: var(--font-xs);

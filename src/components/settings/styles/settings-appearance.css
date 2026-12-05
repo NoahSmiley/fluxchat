@@ -42,12 +42,6 @@
   border-top: none;
 }
 
-.color-field-label {
-  font-size: var(--font-sm);
-  line-height: var(--leading-sm);
-  color: var(--text-secondary);
-}
-
 .color-field-control {
   display: flex;
   align-items: center;

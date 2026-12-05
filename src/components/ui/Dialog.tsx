@@ -8,7 +8,7 @@ import { usePresence } from "./internal/presence.js";
 import "./Dialog.css";
 
 /** sm 400px, md 520px, lg 720px wide; sheet fills the window up to 1000x760 (settings). */
-export type DialogSize = "sm" | "md" | "lg" | "sheet";
+type DialogSize = "sm" | "md" | "lg" | "sheet";
 
 export interface DialogProps {
   /** Keep the Dialog mounted and drive this, so the exit can play: `<Dialog open={!!x} ...>`. */
@@ -22,10 +22,6 @@ export interface DialogProps {
   /** Actions, right-aligned. Put the primary action last (rightmost). */
   footer?: ReactNode;
   size?: DialogSize;
-  closeOnScrim?: boolean;
-  closeOnEscape?: boolean;
-  /** The close (X) button in the header; on by default when there is a title. */
-  showClose?: boolean;
   /** Focused on open. Default: the first control in the body, then the footer, then the dialog. */
   initialFocus?: RefObject<HTMLElement | null>;
   /** Render children straight into the sheet, with no header, body or footer (custom layouts). */
@@ -47,10 +43,10 @@ export function Dialog(props: DialogProps) {
   return <DialogLayer {...shown.current} onClose={props.onClose} closing={closing} rootRef={ref} />;
 }
 
-function DialogLayer({
-  onClose, closing, rootRef, title, description, children, footer, size = "md", closeOnScrim = true,
-  closeOnEscape = true, showClose, initialFocus, bare = false, className, "aria-label": ariaLabel,
-}: DialogProps & { closing: boolean; rootRef: RefObject<HTMLDivElement | null> }) {
+function DialogLayer({ open: _open, onClose, closing, rootRef, initialFocus, ...panel }: DialogProps & {
+  closing: boolean;
+  rootRef: RefObject<HTMLDivElement | null>;
+}) {
   const titleId = useId();
   const descriptionId = useId();
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -59,10 +55,8 @@ function DialogLayer({
   const pressStartedOnScrim = useRef(false);
   const [returnTo] = useState(() => document.activeElement as HTMLElement | null);
   const onCloseRef = useRef(onClose);
-  const settingsRef = useRef({ closeOnEscape });
   useLayoutEffect(() => {
     onCloseRef.current = onClose;
-    settingsRef.current = { closeOnEscape };
   });
 
   // Escape and the focus trap, for as long as the dialog is open (not while it exits).
@@ -71,10 +65,7 @@ function DialogLayer({
     const layer: Layer = {
       contains: (target) => !!layerRef.current?.contains(target),
       node: () => layerRef.current,
-      // Always consumes Escape, so a dialog that ignores it doesn't let it close what's below.
-      onEscape: () => {
-        if (settingsRef.current.closeOnEscape) onCloseRef.current();
-      },
+      onEscape: () => onCloseRef.current(),
     };
     const pop = pushLayer(layer);
 
@@ -148,29 +139,21 @@ function DialogLayer({
           }}
           onClick={(e) => {
             // Only a press that starts and ends on the scrim: not a text selection dragged out of the sheet.
-            if (closeOnScrim && pressStartedOnScrim.current && e.target === e.currentTarget) onClose();
+            if (pressStartedOnScrim.current && e.target === e.currentTarget) onClose();
             pressStartedOnScrim.current = false;
           }}
         />
         <div className="ui-dialog-positioner">
           <DialogPanel
+            {...panel}
             sheetRef={sheetRef}
             state={state}
-            size={size}
-            title={title}
-            description={description}
-            footer={footer}
-            bare={bare}
-            showClose={showClose ?? !!title}
+            showClose={!!panel.title}
             onClose={onClose}
             titleId={titleId}
             descriptionId={descriptionId}
-            className={className}
             role="dialog"
-            aria-label={ariaLabel}
-          >
-            {children}
-          </DialogPanel>
+          />
         </div>
       </div>
     </LayerPortal>
@@ -184,22 +167,14 @@ function DialogLayer({
 export function DialogPanel({
   sheetRef, state = "open", size = "md", title, description, footer, children, bare = false, showClose = true,
   onClose, titleId, descriptionId, className, role, "aria-label": ariaLabel,
-}: {
+}: Omit<DialogProps, "open" | "onClose" | "initialFocus"> & {
   sheetRef?: Ref<HTMLDivElement>;
   state?: "open" | "closed";
-  size?: DialogSize;
-  title?: ReactNode;
-  description?: ReactNode;
-  footer?: ReactNode;
-  children?: ReactNode;
-  bare?: boolean;
   showClose?: boolean;
   onClose?: () => void;
   titleId?: string;
   descriptionId?: string;
-  className?: string;
   role?: "dialog";
-  "aria-label"?: string;
 }) {
   return (
     <div

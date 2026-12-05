@@ -30,18 +30,7 @@
   line-height: var(--leading-md);
   font-weight: var(--weight-semibold);
   color: var(--text-primary);
-  text-align: left;
-  background: transparent;
-  border: none;
   border-radius: var(--radius-md);
-}
-
-.sidebar-header-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .sidebar-header-note {
@@ -187,44 +176,4 @@
   color: var(--text-primary);
   background: var(--bg-modifier-active);
 }
-.dm-row[data-active]::before {
-  content: "";
-  position: absolute;
-  top: 10px;
-  bottom: 10px;
-  left: calc(-1 * var(--space-2));
-  width: 2px;
-  background: var(--accent);
-  border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
-}
 
-.dm-row-main {
-  display: flex;
-  align-items: center;
-  flex: 1;
-  gap: var(--space-2);
-  min-width: 0;
-  height: 100%;
-  padding: 0 var(--space-2);
-  font-size: var(--font-sm);
-  line-height: var(--leading-sm);
-  color: inherit;
-  text-align: left;
-  background: none;
-  border: none;
-  border-radius: inherit;
-  cursor: pointer;
-}
-.dm-row-main:focus-visible {
-  outline-offset: -2px;
-}
-.dm-row[data-active] .dm-row-name {
-  font-weight: var(--weight-medium);
-}
-.dm-row-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}

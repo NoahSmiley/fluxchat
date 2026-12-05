@@ -32,7 +32,6 @@ export interface TooltipProps {
   /** Shown after the text, formatted for the platform: "Mod+K" reads ⌘K on macOS. */
   shortcut?: string;
   delay?: number;
-  disabled?: boolean;
   /**
    * Link the tooltip to the trigger with aria-describedby. Off when the tooltip only repeats the
    * trigger's aria-label (icon buttons), so screen readers don't hear it twice.
@@ -42,8 +41,7 @@ export interface TooltipProps {
 
 /** A label that appears on hover (after a short delay) and on keyboard focus. */
 export function Tooltip({
-  content, children, side = "top", align = "center", shortcut, delay = OPEN_DELAY_MS, disabled = false,
-  describe = true,
+  content, children, side = "top", align = "center", shortcut, delay = OPEN_DELAY_MS, describe = true,
 }: TooltipProps) {
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -86,7 +84,7 @@ export function Tooltip({
 
   const child = Children.only(children) as ReactElement<TriggerProps>;
   const props = child.props;
-  const visible = !disabled && !!content && open;
+  const visible = !!content && open;
   const describedBy = [props["aria-describedby"], visible && describe ? id : undefined].filter(Boolean).join(" ") || undefined;
 
   const trigger = cloneElement(child, {

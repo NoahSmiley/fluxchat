@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { Check, ChevronRight } from "lucide-react";
-import { focusWithoutScroll } from "./internal/focus.js";
+import { focusWithoutScroll, mergeRefs } from "./internal/focus.js";
 import { rectOf, type Rect } from "./internal/position.js";
 import { formatShortcut } from "./shortcut.js";
 
@@ -172,11 +172,7 @@ export function MenuList({
   return (
     <div
       {...rest}
-      ref={(el) => {
-        rootRef.current = el;
-        if (typeof listRef === "function") listRef(el);
-        else if (listRef) listRef.current = el;
-      }}
+      ref={mergeRefs(rootRef, listRef)}
       id={id}
       role="menu"
       tabIndex={-1}
@@ -195,7 +191,7 @@ export function MenuList({
         if (!isMenuItem(entry)) {
           return entry.type === "separator"
             ? <div key={i} role="separator" className="ui-menu-separator" />
-            : <div key={i} role="presentation" className="ui-menu-label">{entry.label}</div>;
+            : <div key={i} role="presentation" className="ui-menu-label type-2xs">{entry.label}</div>;
         }
         const sub = hasSubmenu(entry);
         const open = submenu?.index === i;
@@ -232,7 +228,7 @@ export function MenuList({
                 {entry.checked ? <Check /> : entry.checked === undefined ? entry.icon : null}
               </span>
             )}
-            <span className="ui-menu-item-label">{entry.label}</span>
+            <span className="ui-menu-item-label truncate">{entry.label}</span>
             {entry.shortcut && <span className="ui-menu-item-shortcut">{formatShortcut(entry.shortcut)}</span>}
             {sub && <ChevronRight className="ui-menu-item-chevron" aria-hidden="true" />}
           </div>

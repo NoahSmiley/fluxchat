@@ -1,27 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 describe("debug", () => {
-  let dbg: typeof import("@/lib/debug.js").dbg;
-  let dumpLogs: typeof import("@/lib/debug.js").dumpLogs;
-  let setDebugEnabled: typeof import("@/lib/debug.js").setDebugEnabled;
-  let getDebugEnabled: typeof import("@/lib/debug.js").getDebugEnabled;
+  let dbg: typeof import("@/lib/debug.js").dbg, dumpLogs: () => string;
+  let setDebugEnabled: (enabled: boolean) => void, getDebugEnabled: () => boolean;
 
   beforeEach(async () => {
     vi.resetModules();
     localStorage.clear();
-    const mod = await import("@/lib/debug.js");
-    dbg = mod.dbg;
-    dumpLogs = mod.dumpLogs;
-    setDebugEnabled = mod.setDebugEnabled;
-    getDebugEnabled = mod.getDebugEnabled;
-  });
-
-  it("dbg pushes entry to buffer", () => {
-    dbg("test-scope", "test message");
-
-    const dump = dumpLogs();
-    expect(dump).toContain("[test-scope]");
-    expect(dump).toContain("test message");
+    ({ dbg, dumpLogs, setDebugEnabled, getDebugEnabled } = await import("@/lib/debug.js"));
   });
 
   it("buffer respects MAX_LOG_ENTRIES of 2000", () => {

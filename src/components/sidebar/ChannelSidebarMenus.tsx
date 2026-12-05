@@ -1,4 +1,3 @@
-import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 import type { Channel } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
@@ -7,7 +6,7 @@ import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useNotifStore, type ChannelNotifSetting, type CategoryNotifSetting } from "@/stores/notifications.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
-import { ContextMenu, MenuList, Popover, type ContextMenuEntry } from "@/components/ui/index.js";
+import { ContextMenu, MenuList, Popover, type MenuEntry } from "@/components/ui/index.js";
 import { PersonVolume } from "@/components/voice/PersonVolume.js";
 import { ChannelSettingsModal, DeleteChannelDialog, deleteChannel } from "@/components/modals/ChannelSettingsModal.js";
 import { CreateChannelModal } from "@/components/modals/CreateChannelModal.js";
@@ -43,7 +42,7 @@ function muteSubmenu(muted: boolean, mentionsMuted: boolean, actions: {
   unmute: () => void;
   toggleMentions: () => void;
   close: () => void;
-}): ContextMenuEntry[] {
+}): MenuEntry[] {
   return [
     ...MUTE_DURATIONS.map(([minutes, label]) => ({
       label,
@@ -63,73 +62,45 @@ function useChannelMenuItems(channel: Channel, isOwnerOrAdmin: boolean, collapse
   const isUnread = useChatStore((s) => s.unreadChannels.has(channel.id));
   const close = () => open(null);
   const then = (fn: () => void) => () => { fn(); close(); };
-
-  if (channel.type === "category") {
-    const muted = notif.isCategoryMuted(channel.id);
-    const setting = notif.categorySettings[channel.id] ?? "all";
-    const items: ContextMenuEntry[] = [
-      { label: collapsed.has(channel.id) ? "Expand" : "Collapse", onClick: then(() => onToggleCollapse(channel.id)) },
-      { type: "separator" },
-      {
-        label: "Notification settings",
-        submenu: CATEGORY_NOTIFY_OPTIONS.map(([value, label]) => ({
-          label, checked: setting === value, onClick: then(() => notif.setCategorySetting(channel.id, value)),
-        })),
-      },
-      {
-        label: muted ? "Muted" : "Mute category",
-        onClick: then(() => (muted ? notif.unmuteCategory(channel.id) : notif.muteCategory(channel.id, -1))),
-        submenu: muteSubmenu(muted, notif.isCategoryMentionMuted(channel.id), {
-          mute: (until) => notif.muteCategory(channel.id, until),
-          unmute: () => notif.unmuteCategory(channel.id),
-          toggleMentions: () => notif.setMuteCategoryMentions(channel.id, !notif.isCategoryMentionMuted(channel.id)),
-          close,
-        }),
-      },
-    ];
-    if (isOwnerOrAdmin) {
-      items.push(
-        { type: "separator" },
-        { label: "Create channel", onClick: () => open({ kind: "create", parentId: channel.id }) },
-        { label: "Edit category", onClick: () => open({ kind: "settings", channel }) },
-        { label: "Delete category", danger: true, onClick: () => open({ kind: "delete", channel }) },
-      );
-    }
-    return items;
-  }
-
-  const muted = notif.isChannelMuted(channel.id);
-  const setting = notif.channelSettings[channel.id] ?? "default";
-  const items: ContextMenuEntry[] = [
-    ...(isUnread ? [
-      { label: "Mark as read", onClick: then(() => useChatStore.getState().markChannelRead(channel.id)) },
-      { type: "separator" } as const,
-    ] : []),
+  const { id } = channel;
+  const category = channel.type === "category";
+  const noun = category ? "category" : "channel";
+  // The store keeps a category's settings apart from a channel's; the menu is the same for both.
+  const mute = category ? notif.muteCategory : notif.muteChannel;
+  const unmute = category ? notif.unmuteCategory : notif.unmuteChannel;
+  const mentionsMuted = category ? notif.isCategoryMentionMuted : notif.isChannelMentionMuted;
+  const setMentionsMuted = category ? notif.setMuteCategoryMentions : notif.setMuteChannelMentions;
+  const muted = (category ? notif.isCategoryMuted : notif.isChannelMuted)(id);
+  const notify = category
+    ? CATEGORY_NOTIFY_OPTIONS.map(([value, label]) => ({
+      label, checked: (notif.categorySettings[id] ?? "all") === value, onClick: then(() => notif.setCategorySetting(id, value)),
+    }))
+    : CHANNEL_NOTIFY_OPTIONS.map(([value, label]) => ({
+      label, checked: (notif.channelSettings[id] ?? "default") === value, onClick: then(() => notif.setChannelSetting(id, value)),
+    }));
+  const lead: MenuEntry[] = category
+    ? [{ label: collapsed.has(id) ? "Expand" : "Collapse", onClick: then(() => onToggleCollapse(id)) }, { type: "separator" }]
+    : isUnread ? [{ label: "Mark as read", onClick: then(() => useChatStore.getState().markChannelRead(id)) }, { type: "separator" }] : [];
+  return [
+    ...lead,
+    { label: "Notification settings", submenu: notify },
     {
-      label: "Notification settings",
-      submenu: CHANNEL_NOTIFY_OPTIONS.map(([value, label]) => ({
-        label, checked: setting === value, onClick: then(() => notif.setChannelSetting(channel.id, value)),
-      })),
-    },
-    {
-      label: muted ? "Muted" : "Mute channel",
-      onClick: then(() => (muted ? notif.unmuteChannel(channel.id) : notif.muteChannel(channel.id, -1))),
-      submenu: muteSubmenu(muted, notif.isChannelMentionMuted(channel.id), {
-        mute: (until) => notif.muteChannel(channel.id, until),
-        unmute: () => notif.unmuteChannel(channel.id),
-        toggleMentions: () => notif.setMuteChannelMentions(channel.id, !notif.isChannelMentionMuted(channel.id)),
+      label: muted ? "Muted" : `Mute ${noun}`,
+      onClick: then(() => (muted ? unmute(id) : mute(id, -1))),
+      submenu: muteSubmenu(muted, mentionsMuted(id), {
+        mute: (until) => mute(id, until),
+        unmute: () => unmute(id),
+        toggleMentions: () => setMentionsMuted(id, !mentionsMuted(id)),
         close,
       }),
     },
+    ...(isOwnerOrAdmin ? [
+      { type: "separator" } as const,
+      ...(category ? [{ label: "Create channel", onClick: () => open({ kind: "create", parentId: id }) }] : []),
+      { label: `Edit ${noun}`, onClick: () => open({ kind: "settings", channel }) },
+      { label: `Delete ${noun}`, danger: true, onClick: () => open({ kind: "delete", channel }) },
+    ] : []),
   ];
-  if (isOwnerOrAdmin) {
-    items.push(
-      { type: "separator" },
-      { label: "Edit channel", onClick: () => open({ kind: "settings", channel }) },
-      { label: "Delete channel", danger: true, onClick: () => open({ kind: "delete", channel }) },
-    );
-  }
-  return items;
 }
 
 function ChannelMenu({ overlay, isOwnerOrAdmin, collapsed, onToggleCollapse, open }: {
@@ -143,7 +114,7 @@ function ChannelMenu({ overlay, isOwnerOrAdmin, collapsed, onToggleCollapse, ope
   return <ContextMenu x={overlay.x} y={overlay.y} onClose={() => open(null)} items={items} />;
 }
 
-function roomMenuItems(room: Channel, serverId: string, actions: { rename: () => void; close: () => void }): ContextMenuEntry[] {
+function roomMenuItems(room: Channel, serverId: string, actions: { rename: () => void; close: () => void }): MenuEntry[] {
   const { close } = actions;
   const bitrate = room.bitrate ?? DEFAULT_ROOM_BITRATE;
   const setBitrate = (bps: number) => {
@@ -194,7 +165,7 @@ function SidebarMenu({ overlay, serverId, isOwnerOrAdmin, open }: {
   const hasUnread = useChatStore((s) => s.unreadChannels.size > 0 || Object.keys(s.mentionCounts).length > 0);
   const canOpenRoom = useOpenRoomBlock() === null;
   const close = () => open(null);
-  const items: ContextMenuEntry[] = [
+  const items: MenuEntry[] = [
     ...(isOwnerOrAdmin ? [{ label: "Create channel", onClick: () => open({ kind: "create" }) }] : []),
     ...(canOpenRoom ? [{ label: "Create room", onClick: () => { close(); createRoom(serverId); } }] : []),
   ];
@@ -231,23 +202,21 @@ export function ChannelSidebarMenus({
   const close = () => open(null);
   if (!overlay) return null;
 
+  // The dialogs put themselves on the modal layer (LayerPortal).
   switch (overlay.kind) {
     case "create":
-      return createPortal(<CreateChannelModal serverId={serverId} parentId={overlay.parentId} onClose={close} />, document.body);
+      return <CreateChannelModal serverId={serverId} parentId={overlay.parentId} onClose={close} />;
     case "settings":
-      return createPortal(<ChannelSettingsModal channel={overlay.channel} serverId={serverId} onClose={close} />, document.body);
+      return <ChannelSettingsModal channel={overlay.channel} serverId={serverId} onClose={close} />;
     case "delete":
-      return createPortal(
-        <DeleteChannelDialog channel={overlay.channel} serverId={serverId} onCancel={close} onDeleted={close} />,
-        document.body,
-      );
+      return <DeleteChannelDialog channel={overlay.channel} serverId={serverId} onCancel={close} onDeleted={close} />;
     case "channelMenu":
       return <ChannelMenu overlay={overlay} isOwnerOrAdmin={isOwnerOrAdmin} collapsed={collapsed} onToggleCollapse={onToggleCollapse} open={open} />;
     case "sidebarMenu":
       return <SidebarMenu overlay={overlay} serverId={serverId} isOwnerOrAdmin={isOwnerOrAdmin} open={open} />;
     case "roomMenu": {
       const { room } = overlay;
-      const items: ContextMenuEntry[] = [{
+      const items: MenuEntry[] = [{
         label: collapsedRooms.has(room.id) ? "Show people" : "Show faces only",
         onClick: () => { onToggleRoomCollapse(room.id); close(); },
       }];
@@ -258,7 +227,7 @@ export function ChannelSidebarMenus({
     }
     case "userMenu": {
       const otherRooms = rooms.filter((r) => r.id !== overlay.roomId && (channelParticipants[r.id]?.length ?? 0) > 0);
-      const moves: ContextMenuEntry[] = !isOwnerOrAdmin
+      const moves: MenuEntry[] = !isOwnerOrAdmin
         ? []
         : otherRooms.length > 0
           ? [
@@ -285,7 +254,7 @@ function PersonMenu({ overlay, adjustable, moves, onClose }: {
   overlay: Extract<SidebarOverlay, { kind: "userMenu" }>;
   /** Someone other than you. */
   adjustable: boolean;
-  moves: ContextMenuEntry[];
+  moves: MenuEntry[];
   onClose: () => void;
 }) {
   const { connectedChannelId, volume, setParticipantVolume } = useVoiceStore(useShallow((s) => ({

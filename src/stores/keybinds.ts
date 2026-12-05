@@ -26,33 +26,21 @@ interface KeybindsState {
   stopRecording: () => void;
 }
 
-const DEFAULT_KEYBINDS: KeybindEntry[] = [
-  { action: "push-to-talk", key: null, label: null },
-  { action: "push-to-mute", key: null, label: null },
-  { action: "toggle-mute", key: null, label: null },
-  { action: "toggle-deafen", key: null, label: null },
-];
+const ACTIONS: KeybindAction[] = ["push-to-talk", "push-to-mute", "toggle-mute", "toggle-deafen"];
 
 export const useKeybindsStore = create<KeybindsState>()(
   persist(
     (set) => ({
-      keybinds: [...DEFAULT_KEYBINDS],
+      keybinds: ACTIONS.map((action) => ({ action, key: null, label: null })),
       recording: null,
 
-      setKeybind: (action, key, label) =>
-        set((state) => ({
-          keybinds: state.keybinds.map((kb) =>
-            kb.action === action ? { ...kb, key, label } : kb
-          ),
-          recording: null,
-        })),
-
-      clearKeybind: (action) =>
-        set((state) => ({
-          keybinds: state.keybinds.map((kb) =>
-            kb.action === action ? { ...kb, key: null, label: null } : kb
-          ),
-        })),
+      setKeybind: (action, key, label) => set((state) => ({
+        keybinds: state.keybinds.map((kb) => (kb.action === action ? { ...kb, key, label } : kb)),
+        recording: null,
+      })),
+      clearKeybind: (action) => set((state) => ({
+        keybinds: state.keybinds.map((kb) => (kb.action === action ? { ...kb, key: null, label: null } : kb)),
+      })),
 
       startRecording: (action) => set({ recording: action }),
       stopRecording: () => set({ recording: null }),

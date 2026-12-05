@@ -5,7 +5,7 @@ import * as api from "@/lib/api/index.js";
 import { customEmojiUrl } from "@/lib/emoji.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { Avatar, Button, IconButton, Input, Spinner, Tooltip } from "@/components/ui/index.js";
-import { SettingsError, SettingsRow, SettingsSection } from "./SettingsSection.js";
+import { SettingsError, SettingsProgress, SettingsRow, SettingsSection } from "./SettingsSection.js";
 
 const MAX_EMOJI_BYTES = 256 * 1024;
 const NAME_REGEX = /^[a-zA-Z0-9_]{1,32}$/;
@@ -62,14 +62,7 @@ function UploadRow({ serverId, onUploaded }: { serverId: string; onUploaded: (em
       alignTop
       below={(uploadingNow || error) && (
         <>
-          {uploadingNow && (
-            <div className="progress" role="progressbar" aria-label="Uploading" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}>
-              <div className="progress-track">
-                <div className="progress-fill" style={{ width: `${progress}%` }} />
-              </div>
-              <span className="progress-value">{progress}%</span>
-            </div>
-          )}
+          {uploadingNow && <SettingsProgress label="Uploading" value={progress} />}
           {error && <SettingsError>{error}</SettingsError>}
         </>
       )}
@@ -155,7 +148,7 @@ export function EmojiTab({ server }: { server: ServerWithRole }) {
           emojis.map((emoji) => (
             <div key={emoji.id} className="settings-row emoji-row">
               <img src={customEmojiUrl(emoji)} alt={`:${emoji.name}:`} className="emoji-row-img" />
-              <span className="emoji-row-name">:{emoji.name}:</span>
+              <span className="emoji-row-name truncate">:{emoji.name}:</span>
               <span className="emoji-row-uploader">
                 <Avatar name={emoji.uploaderUsername} src={emoji.uploaderImage} size={16} decorative />
                 {emoji.uploaderUsername}

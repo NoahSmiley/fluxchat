@@ -45,25 +45,20 @@ export function dbg(scope: string, msg: string, data?: unknown) {
   logBuffer.push({ ts: new Date().toISOString(), scope, msg, ...(data !== undefined && { data }) });
   if (logBuffer.length > MAX_LOG_ENTRIES) logBuffer.shift();
 
-  if (!getDebugEnabled()) return;
-  const args: unknown[] = [`%c[${scope}]%c ${msg}`, SCOPE_STYLE, MESSAGE_STYLE];
-  if (data !== undefined) args.push(data);
-  console.log(...args);
+  if (getDebugEnabled()) console.log(`%c[${scope}]%c ${msg}`, SCOPE_STYLE, MESSAGE_STYLE, ...(data === undefined ? [] : [data]));
 }
 
 /** The buffered log as text, for pasting into a bug report. */
 export function dumpLogs(): string {
-  return logBuffer
-    .map((e) => {
-      const line = `[${e.ts}] [${e.scope}] ${e.msg}`;
-      if (e.data === undefined) return line;
-      try {
-        return `${line} ${JSON.stringify(e.data)}`;
-      } catch {
-        return `${line} [unserializable]`;
-      }
-    })
-    .join("\n");
+  return logBuffer.map((e) => {
+    const line = `[${e.ts}] [${e.scope}] ${e.msg}`;
+    if (e.data === undefined) return line;
+    try {
+      return `${line} ${JSON.stringify(e.data)}`;
+    } catch {
+      return `${line} [unserializable]`;
+    }
+  }).join("\n");
 }
 
 window.__fluxDebugLogs = logBuffer;

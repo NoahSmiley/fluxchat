@@ -20,6 +20,7 @@
   background: var(--bg-input);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
+  white-space: nowrap;
   cursor: pointer;
   transition: border-color var(--dur-1) var(--ease-out);
 }
@@ -52,7 +53,8 @@
   border-radius: var(--radius-md);
 }
 
-.level-meters {
+.level-meters,
+.sound-editor {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -142,18 +144,7 @@
   padding-top: var(--space-3);
   border-top: 1px solid var(--border);
 }
-.readout-cell {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0-5);
-  min-width: 0;
-}
 .readout dt {
-  font-size: var(--font-2xs);
-  line-height: var(--leading-2xs);
-  font-weight: var(--weight-semibold);
-  letter-spacing: var(--tracking-2xs);
-  text-transform: uppercase;
   color: var(--text-muted);
   white-space: nowrap;
 }
@@ -162,9 +153,6 @@
   line-height: var(--leading-sm);
   font-variant-numeric: tabular-nums;
   color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 /* Names, not numbers: tabular figures would space out "DPDFNet-2". */
 .readout dd.readout-text {
@@ -265,11 +253,6 @@
   padding: var(--space-2) 0;
   border-bottom: 1px solid var(--border);
 }
-.stat dt {
-  font-size: var(--font-sm);
-  line-height: var(--leading-sm);
-  color: var(--text-secondary);
-}
 .stat dd {
   font-size: var(--font-sm);
   line-height: var(--leading-sm);
@@ -347,9 +330,6 @@
   font-size: var(--font-sm);
   line-height: var(--leading-sm);
   color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .emoji-row-uploader {
   display: inline-flex;
@@ -361,11 +341,6 @@
 }
 
 /* Sound trimming (join and leave sounds, soundboard) */
-.sound-editor {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
 .sound-editor-bar {
   display: flex;
   align-items: center;

@@ -20,7 +20,6 @@ export interface SegmentedControlProps<T extends string> {
   size?: "sm" | "md";
   /** Stretch to the container, segments sharing the width equally. */
   fullWidth?: boolean;
-  disabled?: boolean;
   className?: string;
 }
 
@@ -29,7 +28,7 @@ export interface SegmentedControlProps<T extends string> {
  * choice, and the raised indicator slides to it.
  */
 export function SegmentedControl<T extends string>({
-  value, onChange, options, size = "md", fullWidth = false, disabled = false, className, "aria-label": ariaLabel,
+  value, onChange, options, size = "md", fullWidth = false, className, "aria-label": ariaLabel,
 }: SegmentedControlProps<T>) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [indicator, setIndicator] = useState<{ left: number; width: number } | null>(null);
@@ -55,7 +54,7 @@ export function SegmentedControl<T extends string>({
     if (indicator && !animate) setAnimate(true);
   }, [indicator, animate]);
 
-  const enabled = options.map((o, i) => (o.disabled || disabled ? -1 : i)).filter((i) => i >= 0);
+  const enabled = options.flatMap((o, i) => (o.disabled ? [] : [i]));
 
   function move(e: KeyboardEvent, delta: number | "first" | "last") {
     e.preventDefault();
@@ -74,7 +73,6 @@ export function SegmentedControl<T extends string>({
       ref={rootRef}
       role="radiogroup"
       aria-label={ariaLabel}
-      aria-disabled={disabled || undefined}
       className={`ui-segmented ${className ?? ""}`}
       data-size={size}
       data-full-width={fullWidth || undefined}
@@ -102,7 +100,7 @@ export function SegmentedControl<T extends string>({
             role="radio"
             aria-checked={checked}
             aria-label={option["aria-label"]}
-            disabled={disabled || option.disabled}
+            disabled={option.disabled}
             tabIndex={checked || (selectedIndex < 0 && i === enabled[0]) ? 0 : -1}
             className="ui-segment"
             onClick={() => onChange(option.value)}

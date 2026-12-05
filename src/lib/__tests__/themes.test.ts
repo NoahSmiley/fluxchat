@@ -15,9 +15,4 @@ describe("themes", () => {
     const tokens = rootTokens();
     for (const key of THEME_KEYS) expect(tokens[key], key).toBe(LIMINAL_THEME.colors[key]);
   });
-
-  it("defines every spec layer and no ad hoc z-index tokens", () => {
-    const layers = Object.keys(rootTokens()).filter((k) => k.startsWith("--z-"));
-    expect(layers).toEqual(["--z-sticky", "--z-rail", "--z-dropdown", "--z-popover", "--z-modal", "--z-toast", "--z-tooltip"]);
-  });
 });

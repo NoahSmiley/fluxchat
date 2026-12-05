@@ -10,7 +10,7 @@ export function SettingsSection({ label, children }: { label?: string; children:
   const id = useId();
   return (
     <section className="settings-section" aria-labelledby={label ? id : undefined}>
-      {label && <h2 id={id} className="settings-section-label">{label}</h2>}
+      {label && <h2 id={id} className="settings-section-label type-2xs">{label}</h2>}
       <div className="settings-section-rows">{children}</div>
     </section>
   );
@@ -65,6 +65,18 @@ export function ToggleRow({ label, description, checked, onChange, disabled }: {
 /** An error under a row or a form, read out when it appears. */
 export function SettingsError({ children }: { children: ReactNode }) {
   return <p className="settings-error" role="alert">{children}</p>;
+}
+
+/** A thin bar with the percentage beside it (an update downloading, an emoji uploading). */
+export function SettingsProgress({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="progress" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value}>
+      <div className="progress-track">
+        <div className="progress-fill" style={{ width: `${value}%` }} />
+      </div>
+      <span className="progress-value">{value}%</span>
+    </div>
+  );
 }
 
 /**

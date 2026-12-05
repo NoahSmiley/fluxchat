@@ -52,7 +52,6 @@
      lighten dark themes and darken light ones. On raised surfaces (menus) use --bg-hover. */
   --bg-modifier-hover: color-mix(in srgb, var(--text-primary) 5%, transparent);
   --bg-modifier-active: color-mix(in srgb, var(--text-primary) 8%, transparent);
-  --bg-modifier-selected: var(--accent-soft);
   --scrollbar-thumb: color-mix(in srgb, var(--text-primary) 14%, transparent);
   --scrollbar-thumb-hover: color-mix(in srgb, var(--text-primary) 26%, transparent);
 
@@ -115,7 +114,6 @@
   --dur-1-exit: calc(var(--dur-1) * 0.7);
   --dur-2-exit: calc(var(--dur-2) * 0.7);
   --dur-3-exit: calc(var(--dur-3) * 0.7);
-  --dur-4-exit: calc(var(--dur-4) * 0.7);
   --travel-sm: calc(4px * var(--motion));   /* menus, popovers: from their anchor */
   --travel-md: calc(6px * var(--motion));   /* new messages rise */
   --travel-lg: calc(8px * var(--motion));   /* modal sheets drop in */
@@ -249,6 +247,7 @@ svg.lucide { stroke-width: 1.75; }
 .type-2xl { font-size: var(--font-2xl); line-height: var(--leading-2xl); font-weight: var(--weight-semibold); letter-spacing: var(--tracking-2xl); }
 .type-3xl { font-size: var(--font-3xl); line-height: var(--leading-3xl); font-weight: var(--weight-semibold); letter-spacing: var(--tracking-3xl); }
 .tabular-nums { font-variant-numeric: tabular-nums; }
+.truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ── Scrollbars: hairline thumbs that appear while the container is hovered ── */
 ::-webkit-scrollbar {
@@ -288,9 +287,7 @@ svg.lucide { stroke-width: 1.75; }
 [data-theme="minimal"] *::before,
 [data-theme="minimal"] *::after {
   animation: none !important;
-  animation-duration: 0s !important;
   transition: none !important;
-  transition-duration: 0s !important;
 }
 
 /* Kill shadows, except the hairline that outlines floating layers (see the tokens above) */

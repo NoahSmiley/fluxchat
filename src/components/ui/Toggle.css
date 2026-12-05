@@ -17,11 +17,6 @@
   transition: background-color var(--dur-2) var(--ease-in-out), border-color var(--dur-2) var(--ease-in-out);
 }
 
-.ui-toggle[data-size="sm"] {
-  --tg-w: 26px;
-  --tg-h: 16px;
-}
-
 .ui-toggle-thumb {
   position: absolute;
   /* Inside the 1px border, so the thumb sits --tg-pad from the outer edge. */

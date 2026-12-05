@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { Plus } from "lucide-react";
-import { loadCollapsed, loadCollapsedRooms, saveCollapsed, saveCollapsedRooms } from "@/lib/channel-tree.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { IconButton } from "@/components/ui/index.js";
 import { ChannelSidebarMenus, type SidebarOverlay } from "./ChannelSidebarMenus.js";
@@ -18,8 +17,8 @@ export function ChannelSidebar() {
   });
   const [overlay, setOverlay] = useState<SidebarOverlay | null>(null);
   const [renamingRoomId, setRenamingRoomId] = useState<string | null>(null);
-  const [collapsed, toggleCollapsed] = useToggleSet(loadCollapsed, saveCollapsed);
-  const [collapsedRooms, toggleRoomCollapsed] = useToggleSet(loadCollapsedRooms, saveCollapsedRooms);
+  const [collapsed, toggleCollapsed] = useToggleSet("flux-collapsed-categories");
+  const [collapsedRooms, toggleRoomCollapsed] = useToggleSet("flux-collapsed-rooms");
 
   if (!serverId) return <div className="channel-sidebar" />;
 

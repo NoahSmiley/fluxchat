@@ -160,7 +160,6 @@ function RoomItem(live: RoomItemProps) {
  * "Create room" at the foot of the list. It fades away while the room rules say no (someone is
  * alone in a room: you, or someone you could join) and fades back when a room may be opened.
  */
-/** "Create room", pinned to the foot of the sidebar; it fades away while the room rules say no. */
 export function CreateRoomRow({ serverId }: { serverId: string }) {
   const blocked = useOpenRoomBlock() !== null;
   return (

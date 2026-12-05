@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 export function DialogField({ label, hint, children }: { label: ReactNode; hint?: ReactNode; children: ReactNode }) {
   return (
     <label className="dialog-field">
-      <span className="dialog-field-label">{label}</span>
+      <span className="dialog-field-label type-2xs">{label}</span>
       {children}
       {hint && <span className="dialog-field-hint">{hint}</span>}
     </label>
