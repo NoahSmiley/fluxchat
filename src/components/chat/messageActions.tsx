@@ -1,5 +1,6 @@
 import { Copy, ExternalLink, ImageDown, Image, Link, Pencil, Reply, SmilePlus, Trash2 } from "lucide-react";
 import type { MenuEntry } from "@/components/ui/index.js";
+import { openExternal } from "@/lib/tauri.js";
 
 /**
  * The actions on a message, in one place, so the hover toolbar, its More menu, the right-click
@@ -55,13 +56,13 @@ export function messageMenuEntries(caps: MessageCapabilities, on: MessageActionH
     const link = caps.link;
     copy.push(
       { label: "Copy link", icon: <Link />, onClick: () => navigator.clipboard.writeText(link) },
-      { label: "Open link", icon: <ExternalLink />, onClick: () => window.open(link, "_blank", "noopener") },
+      { label: "Open link", icon: <ExternalLink />, onClick: () => void openExternal(link) },
     );
   }
   if (caps.imageSrc) {
     const src = caps.imageSrc;
     copy.push(
-      { label: "Open image", icon: <Image />, onClick: () => window.open(src, "_blank", "noopener") },
+      { label: "Open image", icon: <Image />, onClick: () => void openExternal(src) },
       { label: "Save image", icon: <ImageDown />, onClick: () => saveImage(src) },
     );
   }

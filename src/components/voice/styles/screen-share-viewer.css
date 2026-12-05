@@ -107,8 +107,9 @@
   white-space: nowrap;
 }
 
-/* Our own native stream: a local picture (the webview doesn't watch our stream). */
-.own-stream-empty {
+/* Our own native stream: a local picture (the webview doesn't watch our stream). The element
+   selector outranks the floating window's later `display: block`, so the icon is centered there too. */
+div.own-stream-empty {
   display: flex;
   align-items: center;
   justify-content: center;

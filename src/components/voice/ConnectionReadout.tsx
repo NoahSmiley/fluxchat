@@ -32,8 +32,6 @@ function Details({ quality }: { quality: CallQuality }) {
       </div>
       <dl>
         <Row label="Round trip" value={rttMs === null ? null : ms(rttMs)} />
-        <Row label="Packet loss" value={null} />
-        <Row label="Jitter" value={null} />
         {playout && (
           <>
             <Row label="Playout buffer" value={`${ms(playout.bufferMs)} (target ${ms(playout.targetMs)})`} />

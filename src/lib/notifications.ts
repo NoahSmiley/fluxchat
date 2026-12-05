@@ -4,10 +4,6 @@ import { useNotifStore } from "@/stores/notifications.js";
 import { dbg } from "./debug.js";
 import { EVERYONE_MENTION_RE, HERE_MENTION_RE, mentionPattern } from "./mention.js";
 
-// Opt-outs from an older settings screen; still honoured for users who set them.
-const soundEnabled = () => localStorage.getItem("flux-sound-enabled") !== "false";
-const desktopNotificationsEnabled = () => localStorage.getItem("flux-notifications-enabled") !== "false";
-
 function isDoNotDisturb(): boolean {
   const userId = useAuthStore.getState().user?.id;
   return !!userId && useChatStore.getState().userStatuses[userId] === "dnd";
@@ -15,7 +11,7 @@ function isDoNotDisturb(): boolean {
 
 /** Short two-tone chime. */
 export function playMessageSound() {
-  if (!soundEnabled() || isDoNotDisturb()) return;
+  if (isDoNotDisturb()) return;
   try {
     const ctx = new AudioContext();
     const gain = ctx.createGain();
@@ -40,7 +36,7 @@ export function playMessageSound() {
 }
 
 export function showDesktopNotification(title: string, text: string) {
-  if (!desktopNotificationsEnabled() || isDoNotDisturb()) return;
+  if (isDoNotDisturb()) return;
   const body = text.length > 100 ? text.slice(0, 100) + "..." : text;
   import("@tauri-apps/plugin-notification")
     .then(async ({ isPermissionGranted, sendNotification }) => {

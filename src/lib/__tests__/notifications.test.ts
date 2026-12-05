@@ -36,25 +36,19 @@ describe("notifications", () => {
     chatState.userStatuses = {};
   });
 
-  it("chimes, unless sound is turned off or you are on do not disturb", () => {
+  it("chimes, unless you are on do not disturb", () => {
     playMessageSound();
     expect(chimes).toHaveBeenCalledTimes(1);
 
-    localStorage.setItem("flux-sound-enabled", "false");
-    playMessageSound();
-    localStorage.clear();
     chatState.userStatuses = { u1: "dnd" };
     playMessageSound();
     expect(chimes).toHaveBeenCalledTimes(1);
   });
 
-  it("shows a notification cut to 100 characters, unless turned off or on do not disturb", async () => {
+  it("shows a notification cut to 100 characters, unless you are on do not disturb", async () => {
     showDesktopNotification("Bob", "A".repeat(150));
     await vi.waitFor(() => expect(plugin.sendNotification).toHaveBeenCalledWith({ title: "Bob", body: "A".repeat(100) + "..." }));
 
-    localStorage.setItem("flux-notifications-enabled", "false");
-    showDesktopNotification("Alice", "Hello!");
-    localStorage.clear();
     chatState.userStatuses = { u1: "dnd" };
     showDesktopNotification("Alice", "Hello!");
     await vi.dynamicImportSettled();
