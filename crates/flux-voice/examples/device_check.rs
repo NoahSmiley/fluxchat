@@ -22,7 +22,7 @@ fn main() {
         .unwrap_or(20);
     let models_dir = std::env::var_os("FLUX_AUDIO_MODELS_DIR").map(Into::into);
     let mut client = VoiceClient::new(ClientConfig {
-        backend: Arc::new(CpalBackend::new()),
+        backend: Arc::new(CpalBackend),
         settings: VoiceSettings::default(),
         ns_options: flux_audio::ns::NsOptions { models_dir },
         playout: PlayoutConfig::default(),

@@ -70,7 +70,7 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
     app.manage(Stream(stream));
     let models_dir = models_dir(app);
     let client = VoiceClient::new(ClientConfig {
-        backend: Arc::new(CpalBackend::new()),
+        backend: Arc::new(CpalBackend),
         settings: VoiceSettings::default(),
         ns_options: flux_audio::ns::NsOptions { models_dir },
         playout: PlayoutConfig::default(),

@@ -144,19 +144,20 @@ impl Drop for SimStream {
     }
 }
 
-fn period(rate: u32, block: usize, skew_ppm: f64) -> Duration {
-    Duration::from_secs_f64(block as f64 / rate as f64 / (1.0 + skew_ppm * 1e-6))
-}
-
-/// Runs `tick` on device-like deadlines until stopped.
-fn spawn_clock(
+/// A stream whose thread runs `tick` on device-like deadlines, `block` frames at `rate` on a clock
+/// `skew_ppm` off, from `play` until the stream is dropped.
+fn clock(
     name: &str,
-    period: Duration,
-    play: Arc<AtomicBool>,
-    stop: Arc<AtomicBool>,
+    rate: u32,
+    block: usize,
+    skew_ppm: f64,
     mut tick: impl FnMut(Instant) + Send + 'static,
-) -> JoinHandle<()> {
-    std::thread::Builder::new()
+) -> Box<SimStream> {
+    let period = Duration::from_secs_f64(block as f64 / rate as f64 / (1.0 + skew_ppm * 1e-6));
+    let play = Arc::new(AtomicBool::new(false));
+    let stop = Arc::new(AtomicBool::new(false));
+    let (playing, stopped) = (play.clone(), stop.clone());
+    let thread = std::thread::Builder::new()
         .name(name.into())
         .spawn(move || {
             crate::rt::promote_current_thread(crate::rt::RtParams {
@@ -165,8 +166,8 @@ fn spawn_clock(
                 constraint: period,
             });
             let mut next: Option<Instant> = None;
-            while !stop.load(Ordering::Relaxed) {
-                if !play.load(Ordering::Relaxed) {
+            while !stopped.load(Ordering::Relaxed) {
+                if !playing.load(Ordering::Relaxed) {
                     std::thread::sleep(Duration::from_millis(1));
                     continue;
                 }
@@ -179,7 +180,12 @@ fn spawn_clock(
                 next = Some(deadline + period);
             }
         })
-        .expect("spawn simulated device")
+        .expect("spawn simulated device");
+    Box::new(SimStream {
+        play,
+        stop,
+        thread: Some(thread),
+    })
 }
 
 impl AudioBackend for SimBackend {
@@ -222,13 +228,11 @@ impl AudioBackend for SimBackend {
         let mut buf = vec![0.0f32; block * ch];
         let block_dur = Duration::from_secs_f64(block as f64 / c.input_rate as f64);
         let latency_us = block_dur.as_micros() as u32;
-        let play = Arc::new(AtomicBool::new(false));
-        let stop = Arc::new(AtomicBool::new(false));
-        let thread = spawn_clock(
+        let stream = clock(
             "sim-mic",
-            period(c.input_rate, block, c.input_skew_ppm),
-            play.clone(),
-            stop.clone(),
+            c.input_rate,
+            block,
+            c.input_skew_ppm,
             move |deadline| {
                 {
                     let mut st = state.lock();
@@ -253,14 +257,7 @@ impl AudioBackend for SimBackend {
                 handler.push(&buf, |s| s, Some(latency_us));
             },
         );
-        Ok(OpenStream {
-            format,
-            stream: Box::new(SimStream {
-                play,
-                stop,
-                thread: Some(thread),
-            }),
-        })
+        Ok(OpenStream { format, stream })
     }
 
     fn open_output(
@@ -285,13 +282,11 @@ impl AudioBackend for SimBackend {
         let state = self.state.clone();
         let ch = c.output_channels as usize;
         let mut buf = vec![0.0f32; block * ch];
-        let play = Arc::new(AtomicBool::new(false));
-        let stop = Arc::new(AtomicBool::new(false));
-        let thread = spawn_clock(
+        let stream = clock(
             "sim-speaker",
-            period(c.output_rate, block, c.output_skew_ppm),
-            play.clone(),
-            stop.clone(),
+            c.output_rate,
+            block,
+            c.output_skew_ppm,
             move |deadline| {
                 handler.render(&mut buf, |s| s, Some(0));
                 let mut st = state.lock();
@@ -305,13 +300,6 @@ impl AudioBackend for SimBackend {
                 }
             },
         );
-        Ok(OpenStream {
-            format,
-            stream: Box::new(SimStream {
-                play,
-                stop,
-                thread: Some(thread),
-            }),
-        })
+        Ok(OpenStream { format, stream })
     }
 }
