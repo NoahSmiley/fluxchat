@@ -79,10 +79,6 @@ function updateMessage(messageId: string, change: (m: Message) => Message) {
   updateLists(messageId, (messages) => messages.map((m) => (m.id === messageId ? change(m) : m)));
 }
 
-export function handleMessageEmbeds({ messageId, embeds, suppressEmbeds }: WSServerEventOf<"message_embeds">) {
-  updateMessage(messageId, (m) => ({ ...m, embeds, suppressEmbeds: suppressEmbeds || m.suppressEmbeds || undefined }));
-}
-
 /** Adds or takes away `userId`'s `emoji` on a message; a reaction nobody is left in goes. */
 function react(messageId: string, emoji: string, userId: string, add: boolean) {
   set((s) => {
@@ -274,7 +270,8 @@ gateway.on((event) => {
     case "typing": return handleTyping(event);
     // The old embeds were for the old text; the server sends new ones (until then, links are asked for).
     case "message_edit": return updateMessage(event.messageId, (m) => ({ ...m, content: event.content, editedAt: event.editedAt, embeds: undefined }));
-    case "message_embeds": return handleMessageEmbeds(event);
+    case "message_embeds":
+      return updateMessage(event.messageId, (m) => ({ ...m, embeds: event.embeds, suppressEmbeds: event.suppressEmbeds || m.suppressEmbeds || undefined }));
     case "message_delete": return updateLists(event.messageId, (messages) => messages.filter((m) => m.id !== event.messageId));
     case "reaction_add": return react(event.messageId, event.emoji, event.userId, true);
     case "reaction_remove": return react(event.messageId, event.emoji, event.userId, false);

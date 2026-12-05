@@ -57,7 +57,7 @@ export const THEME_KEYS = Object.keys(LIMINAL_COLORS) as (keyof ThemeColors)[];
  * Every other token (soft and line tints, hover modifiers, radii) derives from these in
  * src/styles/base.css, so nothing else needs setting here.
  */
-export function applyTheme({ activeTheme, customThemes }: { activeTheme: ActiveTheme; customThemes: CustomTheme[] }) {
+function applyTheme({ activeTheme, customThemes }: { activeTheme: ActiveTheme; customThemes: CustomTheme[] }) {
   const root = document.documentElement;
   root.dataset.theme = activeTheme.type === "preset" ? activeTheme.id : "custom";
   const colors = activeTheme.type === "custom"

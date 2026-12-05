@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useNativeVoiceStore, type NativeStats } from "@/stores/voice/native.js";
 
-export type ConnectionQuality = "excellent" | "good" | "poor" | "lost" | "unknown";
+type ConnectionQuality = "excellent" | "good" | "poor" | "lost" | "unknown";
 
 /** What the voice connection measures right now. */
 export interface ConnectionReading {
