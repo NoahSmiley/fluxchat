@@ -6,7 +6,7 @@ fn main() {
     // covers this package's tests and examples; binaries elsewhere that link
     // flux-voice (the desktop app) pass the same flag from their build.rs.
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    if os == "macos" || os == "ios" {
+    if os == "macos" {
         println!("cargo:rustc-link-arg=-ObjC");
     }
 }

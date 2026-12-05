@@ -19,11 +19,11 @@
 //!     --native-viewer --browser --chromium <chrome-headless-shell>
 //! ```
 //!
-//! `--no-e2ee` publishes without frame encryption (to measure what it costs), `--uplink-loss
-//! 0.02` loses that share of the publisher's outgoing RTP (webrtc-sys's network simulator),
-//! `--uplink-burst 0.004,0.2` loses it in bursts instead (Gilbert-Elliott: good to bad, bad to
-//! good; here 2% in bursts of 5 packets on average), `--downlink-loss` / `--downlink-burst` the
-//! same for what the native viewer receives, `--uplink-kbps` / `--downlink-kbps` (with
+//! `--uplink-loss 0.02` loses that share of the publisher's outgoing RTP (webrtc-sys's network
+//! simulator), `--uplink-burst 0.004,0.2` loses it in bursts instead (Gilbert-Elliott: good to
+//! bad, bad to good; here 2% in bursts of 5 packets on average), `--downlink-loss` /
+//! `--downlink-burst` the same for what the native viewer receives, `--uplink-kbps` /
+//! `--downlink-kbps` (with
 //! `--queue-ms`, 200 by default) put a bottleneck link in either direction,
 //! `--target display:<id>` streams a real display instead (no stamps: delivery only),
 //! `--browser-publish` runs the old path instead: Chromium publishing a stamped canvas with
@@ -148,7 +148,6 @@ fn parse_args() -> Result<Args, String> {
                 a.codec = serde_json::from_str(&json_str(val()?)).map_err(|e| e.to_string())?
             }
             "--seconds" => a.seconds = val()?.parse().map_err(|e| format!("{e}"))?,
-            "--no-e2ee" => a.e2ee = false,
             "--native-viewer" => a.native_viewer = true,
             "--browser" => a.browser = true,
             "--browser-publish" => a.browser_publish = true,
@@ -501,15 +500,11 @@ fn run() -> Result<(), String> {
         _ => {}
     });
     let client = StreamClient::new(events).map_err(|e| e.to_string())?;
-    if a.e2ee {
-        rt.block_on(client.set_stream_key(me.into(), 0, key.clone()))
-            .map_err(|e| e.to_string())?;
-        client
-            .set_stream_send_key_index(0)
-            .map_err(|e| e.to_string())?;
-    } else {
-        client.measure_without_encryption(true);
-    }
+    rt.block_on(client.set_stream_key(me.into(), 0, key.clone()))
+        .map_err(|e| e.to_string())?;
+    client
+        .set_stream_send_key_index(0)
+        .map_err(|e| e.to_string())?;
     use webrtc_sys::flux::LossModel;
     if let Some((p, r)) = a.uplink_burst {
         webrtc_sys::flux::net_sim_uplink(LossModel::GilbertElliott { p, r });
@@ -537,7 +532,6 @@ fn run() -> Result<(), String> {
             codec: a.codec,
             audio: a.audio,
             cursor: true,
-            bitrate_kbps: a.bitrate_kbps,
             layers: a.layers,
         }))
         .map_err(|e| e.to_string())?;

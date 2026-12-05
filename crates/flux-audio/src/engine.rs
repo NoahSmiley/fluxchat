@@ -34,7 +34,7 @@ use crate::analysis::power_db;
 use crate::apm::{Apm, ApmConfig};
 use crate::dsp::biquad::HighPass;
 use crate::dsp::denormal::FlushDenormals;
-use crate::dsp::limiter::{Limiter, LimiterConfig};
+use crate::dsp::limiter::Limiter;
 use crate::frame::{sanitize, Frame, FRAME_SIZE, SAMPLE_RATE};
 use crate::ns::{CrossfadeConfig, NoiseSuppressor, NsError, NsModel, NsOptions, SuppressorSlot};
 use crate::vad::{SpeechDetector, VadConfig};
@@ -55,8 +55,8 @@ pub struct EngineConfig {
     pub echo_cancellation: bool,
     /// WebRTC AGC2 adaptive digital gain (includes its own limiter).
     pub auto_gain: bool,
-    /// Final safety limiter.
-    pub limiter: Option<LimiterConfig>,
+    /// Final safety limiter: -1 dBFS, 60 ms release.
+    pub limiter: bool,
     pub noise_model: NsModel,
     /// Built instead when `noise_model` cannot be (its weights file is
     /// missing).
@@ -75,7 +75,7 @@ impl Default for EngineConfig {
         Self {
             echo_cancellation: true,
             auto_gain: true,
-            limiter: Some(LimiterConfig::default()),
+            limiter: true,
             noise_model: default_model(),
             fallback_model: Some(fallback_model()),
             ns_options: NsOptions::default(),
@@ -175,7 +175,6 @@ struct StatsInner {
     model: AtomicU32,
     switching: AtomicBool,
     latency_samples: AtomicU32,
-    render_frames: AtomicU64,
     render_dropped_samples: AtomicU64,
     /// Echo statistics; NaN (or `i32::MIN` for the delay) when unknown.
     echo_erl_db: AtomicU32,
@@ -211,7 +210,6 @@ pub struct StatsSnapshot {
     pub model: NsModel,
     pub switching: bool,
     pub latency_samples: usize,
-    pub render_frames: u64,
     pub render_dropped_samples: u64,
     pub echo: EchoSnapshot,
 }
@@ -230,7 +228,6 @@ impl EngineStats {
             model: NsModel::ALL[s.model.load(Ordering::Relaxed) as usize % NsModel::ALL.len()],
             switching: s.switching.load(Ordering::Relaxed),
             latency_samples: s.latency_samples.load(Ordering::Relaxed) as usize,
-            render_frames: s.render_frames.load(Ordering::Relaxed),
             render_dropped_samples: s.render_dropped_samples.load(Ordering::Relaxed),
             echo: EchoSnapshot {
                 erl_db: opt(&s.echo_erl_db),
@@ -311,14 +308,11 @@ impl EngineController {
     }
 
     /// Frees models and APM instances the engine has finished with.
-    /// Called automatically by every command; returns how many were freed.
-    pub fn collect_garbage(&mut self) -> usize {
-        let mut n = 0;
+    /// Called automatically by every command.
+    pub fn collect_garbage(&mut self) {
         while let Ok(g) = self.garbage.pop() {
             drop(g);
-            n += 1;
         }
-        n
     }
 }
 
@@ -393,7 +387,10 @@ impl VoiceEngine {
             front,
             agc: build_agc(config.auto_gain),
             ns,
-            limiter: config.limiter.map(Limiter::new),
+            limiter: config.limiter.then(|| {
+                let ceiling = 10f32.powf(-1.0 / 20.0);
+                Limiter::new(ceiling, ceiling, 60.0 * 1e-3, FRAME_SIZE)
+            }),
             detector: SpeechDetector::new(config.vad),
             stream_delay_ms: config.stream_delay_ms,
             render_rx,
@@ -477,7 +474,6 @@ impl VoiceEngine {
                 apm.process_render(frame);
             }
         }
-        self.stats.render_frames.fetch_add(1, Ordering::Relaxed);
     }
 
     fn drain_render(&mut self) {
@@ -551,7 +547,7 @@ impl VoiceEngine {
             agc.process_capture(frame);
         }
         if let Some(l) = &mut self.limiter {
-            l.process(frame);
+            l.process(frame, &mut []);
         }
         // Speech is judged on what would be sent.
         let speech_probability = self.detector.process(frame);

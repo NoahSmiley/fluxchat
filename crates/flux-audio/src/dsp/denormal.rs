@@ -59,11 +59,3 @@ unsafe fn restore(saved: u64) {
     let csr = saved as u32;
     std::arch::asm!("ldmxcsr [{}]", in(reg) &csr, options(nostack, preserves_flags));
 }
-
-#[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
-unsafe fn enable() -> u64 {
-    0
-}
-
-#[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
-unsafe fn restore(_saved: u64) {}

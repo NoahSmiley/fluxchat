@@ -12,7 +12,7 @@
 //! * the OS audio threads run the device callbacks ([`crate::backend`]),
 //!   which only copy samples.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread::{JoinHandle, Thread};
@@ -30,7 +30,7 @@ use crate::backend::{
     StreamFault, StreamFormat,
 };
 use crate::capture::{self, CaptureCmd, CaptureShared, InputLink};
-use crate::playout::{PlayoutConfig, PlayoutShared, SourceKind};
+use crate::playout::{PlayoutShared, SourceKind};
 use crate::VoiceError;
 
 /// What the runtime starts with; everything can change while it runs.
@@ -47,25 +47,6 @@ pub struct AudioConfig {
     pub voice_gating: bool,
     pub mic_gain: f32,
     pub master_volume: f32,
-    pub playout: PlayoutConfig,
-}
-
-impl Default for AudioConfig {
-    fn default() -> Self {
-        Self {
-            input_device: None,
-            output_device: None,
-            noise_model: flux_audio::engine::default_model(),
-            ns_options: NsOptions::default(),
-            echo_cancellation: true,
-            auto_gain: true,
-            vad: VadConfig::default(),
-            voice_gating: false,
-            mic_gain: 1.0,
-            master_volume: 1.0,
-            playout: PlayoutConfig::default(),
-        }
-    }
 }
 
 /// Device state as last seen by the device thread.
@@ -83,17 +64,8 @@ pub struct DeviceStatus {
     pub aec_delay_ms: i32,
 }
 
-/// Notifications from the device thread.
-#[derive(Clone, Debug)]
-pub enum DeviceNotice {
-    /// The device list or the streams in use changed.
-    Changed {
-        devices: DeviceList,
-        status: DeviceStatus,
-    },
-}
-
-pub type DeviceNotify = Arc<dyn Fn(DeviceNotice) + Send + Sync>;
+/// Called from the device thread when the device list or the streams in use changed.
+pub type DeviceNotify = Arc<dyn Fn(DeviceList, DeviceStatus) + Send + Sync>;
 
 enum DeviceCmd {
     SetInput(Option<String>),
@@ -108,9 +80,8 @@ enum DeviceCmd {
 
 pub struct AudioRuntime {
     controller: Mutex<EngineController>,
-    ns_options: Mutex<NsOptions>,
-    engine_stats: EngineStats,
-    vad_backend: &'static str,
+    ns_options: NsOptions,
+    pub(crate) engine_stats: EngineStats,
     pub(crate) capture: Arc<CaptureShared>,
     capture_tx: Mutex<Option<Sender<CaptureCmd>>>,
     capture_thread: Mutex<Option<JoinHandle<VoiceEngine>>>,
@@ -118,11 +89,12 @@ pub struct AudioRuntime {
     playout_thread: Mutex<Option<JoinHandle<()>>>,
     device_tx: Sender<DeviceCmd>,
     device_thread: Mutex<Option<JoinHandle<()>>>,
-    status: Arc<Mutex<DeviceStatus>>,
+    pub(crate) status: Arc<Mutex<DeviceStatus>>,
     loopback: Mutex<Option<u64>>,
     /// This runtime's playout pulls libwebrtc's remote audio on the
-    /// device clock (only one runtime in the process can).
-    pulls_remote: bool,
+    /// device clock (only one runtime in the process can): remote tracks are then added with
+    /// [`PlayoutShared::add_pulled_source`].
+    pub(crate) pulls_remote: bool,
 }
 
 /// The engine a runtime with `config` runs.
@@ -164,20 +136,24 @@ impl AudioRuntime {
         let controller = engine.controller().expect("fresh engine");
         let render_sink = engine.render_sink().expect("fresh engine");
         let engine_stats = engine.stats();
-        let vad_backend = engine.vad_backend();
+        log::info!(
+            "voice engine: {} noise model, {} speech detector",
+            engine.noise_model(),
+            engine.vad_backend()
+        );
 
-        let playout = PlayoutShared::new(config.playout, crate::RATE);
+        let playout = PlayoutShared::new(crate::RATE);
         playout.set_render_sink(Some(render_sink));
         playout.params.set_master_volume(config.master_volume);
         let playout_thread = playout
             .spawn_worker()
             .map_err(|e| VoiceError::Audio(format!("cannot start the playout thread: {e}")))?;
 
-        let capture = Arc::new(CaptureShared::default());
-        capture
-            .mic_gain
-            .store(config.mic_gain.to_bits(), Ordering::Relaxed);
-        capture.gating.store(config.voice_gating, Ordering::Relaxed);
+        let capture = Arc::new(CaptureShared {
+            mic_gain: AtomicU32::new(config.mic_gain.to_bits()),
+            gating: AtomicBool::new(config.voice_gating),
+            ..CaptureShared::default()
+        });
         let (capture_tx, capture_rx) = mpsc::channel();
         let capture_thread = std::thread::Builder::new()
             .name("flux-voice-capture".into())
@@ -192,7 +168,7 @@ impl AudioRuntime {
         // every NetEq just before it mixes. Another runtime in the process
         // may already hold the clock (the headless harness runs two). Claimed
         // after everything that can fail, so `shutdown` always releases it.
-        let pulls_remote = crate::device_clock_pull() && webrtc_sys::flux::claim_playout_clock();
+        let pulls_remote = webrtc_sys::flux::claim_playout_clock();
         if pulls_remote {
             playout.set_puller(Some(Box::new(webrtc_sys::flux::pull_playout)));
         }
@@ -201,9 +177,8 @@ impl AudioRuntime {
         let (device_tx, device_rx) = mpsc::channel();
         let rt = Arc::new(Self {
             controller: Mutex::new(controller),
-            ns_options: Mutex::new(config.ns_options.clone()),
+            ns_options: config.ns_options.clone(),
             engine_stats,
-            vad_backend,
             capture: capture.clone(),
             capture_tx: Mutex::new(Some(capture_tx.clone())),
             capture_thread: Mutex::new(Some(capture_thread)),
@@ -271,27 +246,21 @@ impl AudioRuntime {
         let _ = self.device_tx.send(DeviceCmd::SetOutput(id));
     }
 
-    pub fn set_ns_options(&self, opts: NsOptions) {
-        *self.ns_options.lock() = opts;
-    }
-
     /// Builds the model on the calling thread (up to a few hundred ms), then
     /// hands it to the engine, which warms it up while the current model
-    /// plays and crossfades to it once it has settled.
-    pub fn set_noise_model(&self, model: NsModel) -> Result<(), VoiceError> {
-        let opts = self.ns_options.lock().clone();
-        let ns = model.build(&opts).map_err(flux_audio::EngineError::from)?;
-        self.controller.lock().install_suppressor(ns)?;
-        Ok(())
-    }
-
-    /// As [`Self::set_noise_model`], when the current model cannot keep up:
-    /// `model` is heard after the shortest warm-up (200 ms) instead of once
-    /// it has settled, so the two do not run side by side for seconds.
-    pub fn replace_noise_model(&self, model: NsModel) -> Result<(), VoiceError> {
-        let opts = self.ns_options.lock().clone();
-        let ns = model.build(&opts).map_err(flux_audio::EngineError::from)?;
-        self.controller.lock().replace_suppressor(ns)?;
+    /// plays and crossfades to it once it has settled. With `now` (the current
+    /// model cannot keep up) it is heard after the shortest warm-up (200 ms)
+    /// instead, so the two do not run side by side for seconds.
+    pub fn set_noise_model(&self, model: NsModel, now: bool) -> Result<(), VoiceError> {
+        let ns = model
+            .build(&self.ns_options)
+            .map_err(flux_audio::EngineError::from)?;
+        let mut controller = self.controller.lock();
+        if now {
+            controller.replace_suppressor(ns)?;
+        } else {
+            controller.install_suppressor(ns)?;
+        }
         Ok(())
     }
 
@@ -362,44 +331,6 @@ impl AudioRuntime {
     /// Copies every processed frame before the gate into `tx`.
     pub(crate) fn set_ungated_tap(&self, tap: Option<crate::capture::GateTap>) {
         self.capture_cmd(CaptureCmd::TapUngated(tap));
-    }
-
-    /// The engine's speech detector ("silero" or "rnnoise").
-    pub fn vad_backend(&self) -> &'static str {
-        self.vad_backend
-    }
-
-    /// A playout source for one remote track; returns its id and the
-    /// producer the track's decoded audio goes into.
-    pub fn add_remote_source(&self, gain: Arc<AtomicU32>) -> (u64, Producer<f32>) {
-        self.playout.add_source(SourceKind::Remote, gain)
-    }
-
-    /// Whether remote tracks should be handed to the playout as pulled
-    /// sources ([`AudioRuntime::add_pulled_source`]).
-    pub fn pulls_remote(&self) -> bool {
-        self.pulls_remote
-    }
-
-    /// A remote track the playout pulls on the device clock.
-    pub(crate) fn add_pulled_source(
-        &self,
-        gain: Arc<AtomicU32>,
-        source: Box<dyn crate::playout::PulledSource>,
-    ) -> u64 {
-        self.playout.add_pulled_source(gain, source)
-    }
-
-    pub fn remove_source(&self, id: u64) {
-        self.playout.remove_source(id);
-    }
-
-    pub fn engine_stats(&self) -> EngineStats {
-        self.engine_stats.clone()
-    }
-
-    pub fn device_status(&self) -> DeviceStatus {
-        self.status.lock().clone()
     }
 
     /// Stops the devices and the threads. Returns the engine's noise model,
@@ -721,10 +652,7 @@ impl DeviceLoop {
             self.last_list = self.backend.devices();
         }
         let status = self.status.lock().clone();
-        (self.notify)(DeviceNotice::Changed {
-            devices: self.last_list.clone(),
-            status,
-        });
+        (self.notify)(self.last_list.clone(), status);
     }
 
     /// AEC3's delay hint: from a sample entering the echo reference to its

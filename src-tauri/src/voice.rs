@@ -70,7 +70,7 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
     app.manage(Stream(stream));
     let models_dir = models_dir(app);
     let client = VoiceClient::new(ClientConfig {
-        backend: Arc::new(CpalBackend::new()),
+        backend: Arc::new(CpalBackend),
         settings: VoiceSettings::default(),
         ns_options: flux_audio::ns::NsOptions { models_dir },
         playout: PlayoutConfig::default(),
@@ -226,45 +226,37 @@ pub struct StreamThumbnail {
 
 /// Pictures of the targets `ids` (from `stream_list_targets`), each fitted inside `max_size`
 /// pixels square. macOS 14 and later (ScreenCaptureKit's screenshots) and Windows (GDI and
-/// WIC); elsewhere, and for targets that can't be captured, none: the picker shows the target's
-/// icon and name instead.
+/// WIC); before that, and for targets that can't be captured, none: the picker shows the
+/// target's icon and name instead.
 /// Fails only when screen capture isn't allowed at all.
 #[tauri::command]
 pub async fn stream_thumbnails(
     ids: Vec<String>,
     max_size: u32,
 ) -> Result<Vec<StreamThumbnail>, String> {
-    #[cfg(any(target_os = "macos", windows))]
-    {
-        use base64::Engine;
-        let shots = tauri::async_runtime::spawn_blocking(move || {
-            #[cfg(target_os = "macos")]
-            use flux_stream::mac::thumbnails::thumbnails;
-            #[cfg(windows)]
-            use flux_stream::windows::thumbnails::thumbnails;
-            thumbnails(&ids, max_size)
+    use base64::Engine;
+    let shots = tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        use flux_stream::mac::thumbnails::thumbnails;
+        #[cfg(windows)]
+        use flux_stream::windows::thumbnails::thumbnails;
+        thumbnails(&ids, max_size)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    Ok(shots
+        .into_iter()
+        .map(|t| StreamThumbnail {
+            data_url: format!(
+                "data:image/jpeg;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(&t.jpeg)
+            ),
+            id: t.id,
+            width: t.width,
+            height: t.height,
         })
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
-        Ok(shots
-            .into_iter()
-            .map(|t| StreamThumbnail {
-                data_url: format!(
-                    "data:image/jpeg;base64,{}",
-                    base64::engine::general_purpose::STANDARD.encode(&t.jpeg)
-                ),
-                id: t.id,
-                width: t.width,
-                height: t.height,
-            })
-            .collect())
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        let _ = (ids, max_size);
-        Ok(Vec::new())
-    }
+        .collect())
 }
 
 /// Opens the system's Screen Recording privacy settings, where Flux is allowed to capture the

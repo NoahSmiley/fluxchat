@@ -13,7 +13,6 @@
 //! Both only copy samples and wake a worker: no locks, no allocation, no
 //! processing on the device's thread.
 
-use std::any::Any;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::thread::Thread;
@@ -86,14 +85,9 @@ pub trait ActiveStream {
 pub struct OpenStream {
     pub format: StreamFormat,
     pub stream: Box<dyn ActiveStream>,
-    /// Anything else that must live as long as the stream.
-    pub keep_alive: Option<Box<dyn Any>>,
 }
 
 pub trait AudioBackend: Send + Sync + 'static {
-    /// Human-readable backend name for diagnostics.
-    fn name(&self) -> &'static str;
-
     fn devices(&self) -> DeviceList;
 
     /// Opens a capture stream on `device` (`None`: the system default),
