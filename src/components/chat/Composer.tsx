@@ -71,12 +71,11 @@ export function Composer({
   draftKey, placeholder, onSend, hasAttachments = false, onAttach, mentionables, memberNames, onTyping, onStopTyping, onEditLast, top, status,
 }: ComposerProps) {
   const customEmojis = useChatStore((s) => s.customEmojis);
-  const { spellcheck, setSpellcheck, showSendButton, setShowSendButton } = useUIStore(useShallow((s) => ({
-    spellcheck: s.spellcheck, setSpellcheck: s.setSpellcheck, showSendButton: s.showSendButton, setShowSendButton: s.setShowSendButton,
-  })));
-  const { reply, replyPing, focusTick, cancelReply, setReplyPing } = useChatUi(useShallow((s) => ({
-    reply: s.reply, replyPing: s.replyPing, focusTick: s.focusTick, cancelReply: s.cancelReply, setReplyPing: s.setReplyPing,
-  })));
+  const { spellcheck, showSendButton } = useUIStore(useShallow((s) => ({ spellcheck: s.spellcheck, showSendButton: s.showSendButton })));
+  const { reply, replyPing, focusTick } = useChatUi(useShallow((s) => ({ reply: s.reply, replyPing: s.replyPing, focusTick: s.focusTick })));
+  // The stores' actions never change, so they are read where they're used.
+  const { setSpellcheck, setShowSendButton } = useUIStore.getState();
+  const { cancelReply, setReplyPing } = useChatUi.getState();
   const replying = reply?.channelId === draftKey ? reply : null;
   const listId = useId().replace(/:/g, "");
   const shellRef = useRef<HTMLDivElement>(null);

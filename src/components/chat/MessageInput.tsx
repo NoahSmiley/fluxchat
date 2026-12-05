@@ -97,16 +97,14 @@ function UploadChips({ attachments, progress, onRemove }: {
 
 /** The composer for a text channel: uploads, mentions, typing. */
 export function MessageInput() {
-  const {
-    activeChannelId, channelName, members, userStatuses, onlineUsers, pendingAttachments, uploadProgress,
-    sendMessage, uploadFile, removePendingAttachment,
-  } = useChatStore(useShallow((s) => ({
+  const { activeChannelId, channelName, members, userStatuses, onlineUsers, pendingAttachments, uploadProgress } = useChatStore(useShallow((s) => ({
     activeChannelId: s.activeChannelId,
     channelName: s.channels.find((c) => c.id === s.activeChannelId)?.name,
     members: s.members, userStatuses: s.userStatuses, onlineUsers: s.onlineUsers,
     pendingAttachments: s.pendingAttachments, uploadProgress: s.uploadProgress,
-    sendMessage: s.sendMessage, uploadFile: s.uploadFile, removePendingAttachment: s.removePendingAttachment,
   })));
+  // The store's actions never change, so they are read where they're used.
+  const { sendMessage, uploadFile, removePendingAttachment } = useChatStore.getState();
   const selfId = useAuthStore((s) => s.user?.id);
 
   const typingSentAt = useRef(0);

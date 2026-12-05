@@ -3,7 +3,6 @@ import { useShallow } from "zustand/react/shallow";
 import { Search, X } from "lucide-react";
 import { useChatStore } from "@/stores/chat/index.js";
 import { IconButton, Popover } from "@/components/ui/index.js";
-import { SearchFilterTag } from "./SearchFilterTag.js";
 import {
   SearchFilterDropdown,
   isDateMode,
@@ -34,12 +33,11 @@ function tagValue(key: FilterKey, filters: AppliedFilters): string | null {
  * follow the arrow keys while focus stays in the text.
  */
 export function SearchBar() {
-  const { members, channels, userStatuses, searchResults, searchFilters, searchMessages, searchUserActivity, clearSearch } =
-    useChatStore(useShallow((s) => ({
-      members: s.members, channels: s.channels, userStatuses: s.userStatuses,
-      searchResults: s.searchResults, searchFilters: s.searchFilters,
-      searchMessages: s.searchMessages, searchUserActivity: s.searchUserActivity, clearSearch: s.clearSearch,
-    })));
+  const { members, channels, userStatuses, searchResults, searchFilters } = useChatStore(useShallow((s) => ({
+    members: s.members, channels: s.channels, userStatuses: s.userStatuses, searchResults: s.searchResults, searchFilters: s.searchFilters,
+  })));
+  // The store's actions never change, so they are read where they're used.
+  const { searchMessages, searchUserActivity, clearSearch } = useChatStore.getState();
 
   const listId = useId().replace(/:/g, "");
   const [input, setInput] = useState("");
@@ -185,10 +183,26 @@ export function SearchBar() {
       }}
     >
       <Search className="search-bar-icon" aria-hidden="true" />
+      {/* An applied filter inside the field: "from: noah", with a remove button. */}
       {TAG_ORDER.map((key) => {
         const value = tagValue(key, filters);
         return value && (
-          <SearchFilterTag key={key} label={key} value={value} onRemove={() => setFilters((f) => ({ ...f, [key]: null }))} />
+          <span key={key} className="search-tag">
+            <span className="search-tag-key">{key}:</span>
+            <span className="search-tag-value">{value}</span>
+            <button
+              type="button"
+              className="search-tag-remove"
+              aria-label={`Remove ${key} filter`}
+              tabIndex={-1}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                setFilters((f) => ({ ...f, [key]: null }));
+              }}
+            >
+              <X />
+            </button>
+          </span>
         );
       })}
       <input

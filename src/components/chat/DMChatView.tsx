@@ -80,17 +80,14 @@ function DMSearch({ active, onSearch, onClear }: { active: boolean; onSearch: (q
 }
 
 export function DMChatView() {
-  const {
-    dmMessages, sendDM, loadMoreDMMessages, dmHasMore, loadingDMMessages, dmChannels, activeDMChannelId, decrypted,
-    searchDMMessages, dmSearchResults, dmSearchQuery, clearDMSearch, dmError, clearDmError, retryEncryptionSetup,
-  } = useDMStore(useShallow((s) => ({
-    dmMessages: s.dmMessages, sendDM: s.sendDM, loadMoreDMMessages: s.loadMoreDMMessages,
-    dmHasMore: s.dmHasMore, loadingDMMessages: s.loadingDMMessages, dmChannels: s.dmChannels,
-    activeDMChannelId: s.activeDMChannelId, decrypted: s.decrypted,
-    searchDMMessages: s.searchDMMessages, dmSearchResults: s.dmSearchResults,
-    dmSearchQuery: s.dmSearchQuery, clearDMSearch: s.clearDMSearch,
-    dmError: s.dmError, clearDmError: s.clearDmError, retryEncryptionSetup: s.retryEncryptionSetup,
-  })));
+  const { dmMessages, dmHasMore, loadingDMMessages, dmChannels, activeDMChannelId, decrypted, dmSearchResults, dmSearchQuery, dmError } =
+    useDMStore(useShallow((s) => ({
+      dmMessages: s.dmMessages, dmHasMore: s.dmHasMore, loadingDMMessages: s.loadingDMMessages, dmChannels: s.dmChannels,
+      activeDMChannelId: s.activeDMChannelId, decrypted: s.decrypted, dmSearchResults: s.dmSearchResults,
+      dmSearchQuery: s.dmSearchQuery, dmError: s.dmError,
+    })));
+  // The stores' actions never change, so they are read where they're used.
+  const { sendDM, loadMoreDMMessages, searchDMMessages, clearDMSearch, clearDmError, retryEncryptionSetup } = useDMStore.getState();
   const { onlineUsers, userStatuses, customEmojis } = useChatStore(useShallow((s) => ({
     onlineUsers: s.onlineUsers, userStatuses: s.userStatuses, customEmojis: s.customEmojis,
   })));
@@ -228,9 +225,7 @@ export function DMChatView() {
                     <MessageToolbar
                       caps={caps(msg)}
                       menuOpen={menu?.id === msg.id}
-                      onReact={() => {}}
                       onReply={() => reply_(msg)}
-                      onEdit={() => {}}
                       onMore={(el) => {
                         const rect = el.getBoundingClientRect();
                         setMenu({ id: msg.id, x: rect.right, y: rect.bottom + 4, link: null });
@@ -273,11 +268,8 @@ export function DMChatView() {
           aria-label="Message actions"
           onClose={() => setMenu(null)}
           items={messageMenuEntries(caps(menuMsg, menu.link), {
-            react: () => {},
             reply: () => reply_(menuMsg),
-            edit: () => {},
             copyText: () => { navigator.clipboard.writeText(textOf(menuMsg)).catch(() => {}); },
-            remove: () => {},
           })}
         />
       )}
