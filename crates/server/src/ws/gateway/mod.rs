@@ -35,8 +35,6 @@ pub struct ConnectedClient {
     /// event sent to many connections is serialized once and shared (`Utf8Bytes`
     /// clones are reference counts, not copies).
     pub outbox: Outbox,
-    pub subscribed_channels: HashSet<String>,
-    pub subscribed_dms: HashSet<String>,
     pub voice_channel_id: Option<String>,
     pub activity: Option<ActivityInfo>,
     pub status: String,
@@ -57,10 +55,8 @@ struct Participant {
 pub struct GatewayState {
     next_id: AtomicU64,
     pub clients: RwLock<HashMap<ClientId, ConnectedClient>>,
-    /// Channel id to the clients subscribed to it.
-    pub channel_subs: RwLock<HashMap<String, HashSet<ClientId>>>,
-    /// DM channel id to the clients subscribed to it.
-    pub dm_subs: RwLock<HashMap<String, HashSet<ClientId>>>,
+    pub channel_subs: Subscribers,
+    pub dm_subs: Subscribers,
     /// Voice channel id to its participants, by user id.
     voice_participants: RwLock<HashMap<String, HashMap<String, Participant>>>,
     /// Pending deletions of empty rooms, by channel id.
@@ -74,12 +70,24 @@ pub struct GatewayState {
     pub e2ee: E2eeRelay,
 }
 
-/// Removes `client_id` from the subscriber set for `key`, dropping the set once empty.
-fn unsubscribe(subs: &mut HashMap<String, HashSet<ClientId>>, key: &str, client_id: ClientId) {
-    if let Some(set) = subs.get_mut(key) {
-        set.remove(&client_id);
-        if set.is_empty() {
-            subs.remove(key);
+/// Channel (or DM channel) id to the clients subscribed to it.
+#[derive(Default)]
+pub struct Subscribers(pub RwLock<HashMap<String, HashSet<ClientId>>>);
+
+impl Subscribers {
+    pub async fn add(&self, key: &str, client_id: ClientId) {
+        let mut subs = self.0.write().await;
+        subs.entry(key.to_string()).or_default().insert(client_id);
+    }
+
+    /// Takes `client_id` off `key`'s set, dropping the set once empty.
+    pub async fn remove(&self, key: &str, client_id: ClientId) {
+        let mut subs = self.0.write().await;
+        if let Some(set) = subs.get_mut(key) {
+            set.remove(&client_id);
+            if set.is_empty() {
+                subs.remove(key);
+            }
         }
     }
 }
@@ -125,8 +133,6 @@ impl GatewayState {
             user_id,
             username,
             outbox,
-            subscribed_channels: HashSet::new(),
-            subscribed_dms: HashSet::new(),
             voice_channel_id: None,
             activity: None,
             status,
@@ -137,65 +143,23 @@ impl GatewayState {
     /// Removes a client with its subscriptions and voice channel membership.
     pub async fn unregister(&self, client_id: ClientId) -> Option<ConnectedClient> {
         let client = self.clients.write().await.remove(&client_id)?;
-        {
-            let mut channel_subs = self.channel_subs.write().await;
-            for channel_id in &client.subscribed_channels {
-                unsubscribe(&mut channel_subs, channel_id, client_id);
-            }
-            let mut dm_subs = self.dm_subs.write().await;
-            for dm_id in &client.subscribed_dms {
-                unsubscribe(&mut dm_subs, dm_id, client_id);
-            }
-            if let Some(channel_id) = &client.voice_channel_id {
-                let mut voice = self.voice_participants.write().await;
-                voice::take_participant(&mut voice, channel_id, &client.user_id, client_id);
-            }
+        for subs in [&self.channel_subs, &self.dm_subs] {
+            subs.0.write().await.retain(|_, ids| {
+                ids.remove(&client_id);
+                !ids.is_empty()
+            });
+        }
+        if let Some(channel_id) = &client.voice_channel_id {
+            let mut voice = self.voice_participants.write().await;
+            voice::take_participant(&mut voice, channel_id, &client.user_id, client_id);
         }
         self.e2ee.connection_closed(client_id);
         Some(client)
     }
 
-    pub async fn subscribe_channel(&self, client_id: ClientId, channel_id: &str) {
-        self.channel_subs
-            .write()
-            .await
-            .entry(channel_id.to_string())
-            .or_default()
-            .insert(client_id);
-        if let Some(client) = self.clients.write().await.get_mut(&client_id) {
-            client.subscribed_channels.insert(channel_id.to_string());
-        }
-    }
-
-    pub async fn unsubscribe_channel(&self, client_id: ClientId, channel_id: &str) {
-        unsubscribe(&mut *self.channel_subs.write().await, channel_id, client_id);
-        if let Some(client) = self.clients.write().await.get_mut(&client_id) {
-            client.subscribed_channels.remove(channel_id);
-        }
-    }
-
-    pub async fn subscribe_dm(&self, client_id: ClientId, dm_channel_id: &str) {
-        self.dm_subs
-            .write()
-            .await
-            .entry(dm_channel_id.to_string())
-            .or_default()
-            .insert(client_id);
-        if let Some(client) = self.clients.write().await.get_mut(&client_id) {
-            client.subscribed_dms.insert(dm_channel_id.to_string());
-        }
-    }
-
-    pub async fn unsubscribe_dm(&self, client_id: ClientId, dm_channel_id: &str) {
-        unsubscribe(&mut *self.dm_subs.write().await, dm_channel_id, client_id);
-        if let Some(client) = self.clients.write().await.get_mut(&client_id) {
-            client.subscribed_dms.remove(dm_channel_id);
-        }
-    }
-
     /// Whether any of the user's connections has the DM open.
     pub async fn is_user_subscribed_to_dm(&self, user_id: &str, dm_channel_id: &str) -> bool {
-        let subs = self.dm_subs.read().await;
+        let subs = self.dm_subs.0.read().await;
         let clients = self.clients.read().await;
         subs.get(dm_channel_id).is_some_and(|ids| {
             ids.iter()

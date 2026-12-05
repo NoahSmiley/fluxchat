@@ -92,14 +92,14 @@ async fn activities_are_those_users_have() {
 async fn unregister_cleans_voice_and_subscriptions() {
     let gw = GatewayState::default();
     let (cid, _rx) = connect(&gw, "u1", "alice").await;
-    gw.subscribe_channel(cid, "ch1").await;
-    gw.subscribe_dm(cid, "dm1").await;
+    gw.channel_subs.add("ch1", cid).await;
+    gw.dm_subs.add("dm1", cid).await;
     gw.voice_join(cid, "vc1", None).await;
 
     gw.unregister(cid).await;
 
-    assert!(gw.channel_subs.read().await.get("ch1").is_none());
-    assert!(gw.dm_subs.read().await.get("dm1").is_none());
+    assert!(gw.channel_subs.0.read().await.is_empty());
+    assert!(gw.dm_subs.0.read().await.is_empty());
     assert!(gw.voice_channel_participants("vc1").await.is_empty());
     assert!(gw.clients.read().await.is_empty());
 }

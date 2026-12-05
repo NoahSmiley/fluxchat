@@ -141,13 +141,14 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
         ClientEvent::LeaveChannel { channel_id } => {
             state
                 .gateway
-                .unsubscribe_channel(conn.id, &channel_id)
+                .channel_subs
+                .remove(&channel_id, conn.id)
                 .await;
             Ok(())
         }
         ClientEvent::JoinDm { dm_channel_id } => dm::join_dm(state, conn, dm_channel_id).await,
         ClientEvent::LeaveDm { dm_channel_id } => {
-            state.gateway.unsubscribe_dm(conn.id, &dm_channel_id).await;
+            state.gateway.dm_subs.remove(&dm_channel_id, conn.id).await;
             Ok(())
         }
         ClientEvent::SendMessage {
