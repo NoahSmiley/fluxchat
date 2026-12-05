@@ -16,14 +16,11 @@ pub struct DeepFilter {
 }
 
 impl DeepFilter {
-    pub fn new(attenuation_limit_db: Option<f32>) -> Result<Self, NsError> {
+    pub fn new() -> Result<Self, NsError> {
         // Stage thresholds of the official `deep-filter` CLI (-15/35/35 dB
         // local SNR); the library default (-10/30/20) skips the deep
-        // filtering stage on many speech frames.
-        let mut params = RuntimeParams::default_with_ch(1).with_thresholds(-15.0, 35.0, 35.0);
-        if let Some(db) = attenuation_limit_db {
-            params = params.with_atten_lim(db);
-        }
+        // filtering stage on many speech frames. No attenuation limit.
+        let params = RuntimeParams::default_with_ch(1).with_thresholds(-15.0, 35.0, 35.0);
         let df = DfTract::new(DfParams::default(), &params).map_err(|e| NsError::Load {
             model: "DeepFilterNet3",
             message: e.to_string(),

@@ -91,9 +91,6 @@ pub struct NsOptions {
     /// Directory holding file-based weights (`<dir>/dpdfnet/*.onnx`).
     /// Falls back to `$FLUX_AUDIO_MODELS_DIR`.
     pub models_dir: Option<PathBuf>,
-    /// Maximum attenuation in dB for models that support limiting it
-    /// (DeepFilterNet3). `None` means unlimited.
-    pub attenuation_limit_db: Option<f32>,
 }
 
 impl NsOptions {
@@ -248,9 +245,7 @@ impl NsModel {
             NsModel::Off => Box::new(Passthrough),
             NsModel::WebRtc => Box::new(webrtc::WebRtcNs::new()),
             NsModel::RnNoise => Box::new(rnnoise::RnNoise::new()),
-            NsModel::DeepFilterNet3 => {
-                Box::new(deepfilter::DeepFilter::new(opts.attenuation_limit_db)?)
-            }
+            NsModel::DeepFilterNet3 => Box::new(deepfilter::DeepFilter::new()?),
             NsModel::DpdfNet2 | NsModel::DpdfNet8 => {
                 let path = self.weights_path(opts).ok_or(NsError::NoModelsDir)?;
                 if !path.is_file() {

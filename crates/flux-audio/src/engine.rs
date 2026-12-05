@@ -44,8 +44,6 @@ use crate::vad::{Gate, SpeechDetector, VadConfig};
 /// (~46 samples) plus AEC3's block framing, measured from the phase slope
 /// of its transfer function and checked by the tests.
 pub const AEC_FRONT_LATENCY: usize = 238;
-/// Latency added by the AGC2 APM instance (full band, no band split).
-pub const AGC_LATENCY: usize = 0;
 /// How often (in capture frames) the echo canceller's statistics are
 /// published: every 500 ms.
 const ECHO_STATS_INTERVAL: u32 = 50;
@@ -295,7 +293,6 @@ pub struct EngineController {
     high_pass: bool,
     echo_cancellation: bool,
     stream_delay_ms: i32,
-    ns_options: NsOptions,
 }
 
 impl EngineController {
@@ -304,14 +301,8 @@ impl EngineController {
         self.tx.push(cmd).map_err(|_| EngineError::QueueFull)
     }
 
-    /// Builds `model` on the calling thread, then hands it to the engine,
-    /// which warms it up and crossfades to it.
-    pub fn set_noise_model(&mut self, model: NsModel) -> Result<(), EngineError> {
-        let ns = build_realtime(model, &self.ns_options)?;
-        self.install_suppressor(ns)
-    }
-
-    /// Hands a prebuilt suppressor to the engine.
+    /// Hands a prebuilt suppressor to the engine, which warms it up and
+    /// crossfades to it.
     pub fn install_suppressor(&mut self, ns: Box<dyn NoiseSuppressor>) -> Result<(), EngineError> {
         self.send(Command::Install(ns))
     }
@@ -364,7 +355,7 @@ pub struct VoiceEngine {
     garbage_tx: Producer<Garbage>,
     garbage_rx: Option<Consumer<Garbage>>,
     stats: Arc<StatsInner>,
-    controller_seed: (bool, bool, i32, NsOptions),
+    controller_seed: (bool, bool, i32),
     /// Frames until the echo statistics are published again.
     echo_countdown: u32,
 }
@@ -420,7 +411,6 @@ impl VoiceEngine {
                 config.high_pass,
                 config.echo_cancellation,
                 config.stream_delay_ms,
-                config.ns_options.clone(),
             ),
         };
         engine.publish_static();
@@ -439,15 +429,13 @@ impl VoiceEngine {
     pub fn controller(&mut self) -> Option<EngineController> {
         let tx = self.cmd_tx.take()?;
         let garbage = self.garbage_rx.take()?;
-        let (high_pass, echo_cancellation, stream_delay_ms, ns_options) =
-            self.controller_seed.clone();
+        let (high_pass, echo_cancellation, stream_delay_ms) = self.controller_seed;
         Some(EngineController {
             tx,
             garbage,
             high_pass,
             echo_cancellation,
             stream_delay_ms,
-            ns_options,
         })
     }
 
@@ -461,8 +449,8 @@ impl VoiceEngine {
             Front::Apm(_) => AEC_FRONT_LATENCY,
             _ => 0,
         };
-        let agc = if self.agc.is_some() { AGC_LATENCY } else { 0 };
-        front + self.ns.latency_samples() + agc
+        // The AGC2 instance runs full band without a band split: no delay.
+        front + self.ns.latency_samples()
     }
 
     pub fn noise_model(&self) -> NsModel {

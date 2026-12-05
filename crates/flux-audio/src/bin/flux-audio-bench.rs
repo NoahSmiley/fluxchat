@@ -32,7 +32,7 @@ flux-audio-bench: evaluate flux-audio noise suppression models offline
 
 USAGE:
   flux-audio-bench run     -i <wav|dir>... [-m <model|all>]... [-o <dir>] [--dnsmos <dir>]
-                           [--models-dir <dir>] [--chain ns|engine] [--agc-first] [--atten-lim <dB>]
+                           [--models-dir <dir>] [--chain ns|engine] [--agc-first]
                            [--group-field <n>] [--personalized] [--no-compensate]
                            [--json <file>] [--threads <n>]
   flux-audio-bench models  [--models-dir <dir>]
@@ -70,7 +70,6 @@ struct Args {
     models_dir: Option<PathBuf>,
     chain_engine: bool,
     agc_first: bool,
-    atten_lim: Option<f32>,
     group_field: Option<usize>,
     personalized: bool,
     compensate: bool,
@@ -108,9 +107,6 @@ fn parse_args() -> Result<Args, String> {
             "--models-dir" => a.models_dir = Some(value(&mut it, &arg)?.into()),
             "--chain" => a.chain_engine = value(&mut it, &arg)? == "engine",
             "--agc-first" => a.agc_first = true,
-            "--atten-lim" => {
-                a.atten_lim = Some(value(&mut it, &arg)?.parse().map_err(|e| format!("{e}"))?)
-            }
             "--group-field" => {
                 a.group_field = Some(value(&mut it, &arg)?.parse().map_err(|e| format!("{e}"))?)
             }
@@ -160,7 +156,6 @@ fn main() {
 fn ns_options(args: &Args) -> NsOptions {
     NsOptions {
         models_dir: args.models_dir.clone(),
-        attenuation_limit_db: args.atten_lim,
     }
 }
 

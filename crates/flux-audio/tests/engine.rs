@@ -186,7 +186,7 @@ fn engine_switches_between_all_models_mid_stream() {
     for (k, chunk) in input.chunks_exact(FRAME_SIZE).enumerate() {
         if k > 0 && k % 60 == 0 {
             if let Some(m) = pending.pop() {
-                controller.set_noise_model(m).unwrap();
+                controller.install_suppressor(m.build(&opts()).unwrap()).unwrap();
             }
         }
         let mut f: Frame = chunk.try_into().unwrap();
@@ -465,7 +465,6 @@ fn default_model_is_dpdfnet2_with_a_fallback() {
     assert_eq!(flux_audio::engine::default_model(), NsModel::DpdfNet2);
     let missing = NsOptions {
         models_dir: Some("/nonexistent-flux-models".into()),
-        ..NsOptions::default()
     };
     // Without its weights the default engine still starts, on DeepFilterNet3.
     let engine = VoiceEngine::new(EngineConfig {

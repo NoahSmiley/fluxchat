@@ -5,8 +5,9 @@
 // of 32000 (which band-limits everything to 16 kHz whenever the high-pass,
 // AEC or noise suppressor is on) and round-trips audio through int16. This
 // shim is compiled against the same headers and linked against the same
-// libwebrtc.a, and exposes the full-band 48 kHz pipeline, the float API,
-// the NS level, the AGC2 parameters and the echo statistics.
+// libwebrtc.a, and exposes the full-band 48 kHz pipeline, the float API and
+// the echo statistics. The NS level and the AGC2 parameters stay at WebRTC's
+// defaults.
 //
 // No exceptions cross this boundary: allocation uses nothrow and WebRTC
 // itself is built without exceptions.
@@ -24,17 +25,10 @@ extern "C" {
 
 struct FluxApmSettings {
   int32_t sample_rate;
-  int32_t full_band;          // 1: process at 48 kHz (3-band split), 0: 32 kHz
   int32_t high_pass;
   int32_t echo_cancellation;  // AEC3
   int32_t noise_suppression;
-  int32_t ns_level;           // 0 low, 1 moderate, 2 high, 3 very high
   int32_t gain_control;       // AGC2 adaptive digital + limiter
-  float agc_headroom_db;
-  float agc_max_gain_db;
-  float agc_initial_gain_db;
-  float agc_max_gain_change_db_per_second;
-  float agc_max_output_noise_level_dbfs;
 };
 
 struct FluxApmStats {
@@ -60,7 +54,8 @@ FluxApm* flux_apm_new(const FluxApmSettings* s) {
   if (!apm) return nullptr;
 
   webrtc::AudioProcessing::Config c;
-  c.pipeline.maximum_internal_processing_rate = s->full_band ? 48000 : 32000;
+  // Full band: 48 kHz in three bands instead of WebRTC's default 32 kHz.
+  c.pipeline.maximum_internal_processing_rate = 48000;
   c.pipeline.multi_channel_capture = false;
   c.pipeline.multi_channel_render = false;
   c.high_pass_filter.enabled = s->high_pass != 0;
@@ -69,18 +64,8 @@ FluxApm* flux_apm_new(const FluxApmSettings* s) {
   // AEC3 forces the high-pass on unless told otherwise; let the caller decide.
   c.echo_canceller.enforce_high_pass_filtering = s->high_pass != 0;
   c.noise_suppression.enabled = s->noise_suppression != 0;
-  int level = s->ns_level < 0 ? 0 : (s->ns_level > 3 ? 3 : s->ns_level);
-  c.noise_suppression.level =
-      static_cast<webrtc::AudioProcessing::Config::NoiseSuppression::Level>(level);
   c.gain_controller2.enabled = s->gain_control != 0;
   c.gain_controller2.adaptive_digital.enabled = s->gain_control != 0;
-  c.gain_controller2.adaptive_digital.headroom_db = s->agc_headroom_db;
-  c.gain_controller2.adaptive_digital.max_gain_db = s->agc_max_gain_db;
-  c.gain_controller2.adaptive_digital.initial_gain_db = s->agc_initial_gain_db;
-  c.gain_controller2.adaptive_digital.max_gain_change_db_per_second =
-      s->agc_max_gain_change_db_per_second;
-  c.gain_controller2.adaptive_digital.max_output_noise_level_dbfs =
-      s->agc_max_output_noise_level_dbfs;
   apm->ApplyConfig(c);
   apm->Initialize();
 

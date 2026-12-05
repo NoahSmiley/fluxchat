@@ -24,10 +24,7 @@ fn main() {
     let mut client = VoiceClient::new(ClientConfig {
         backend: Arc::new(CpalBackend::new()),
         settings: VoiceSettings::default(),
-        ns_options: flux_audio::ns::NsOptions {
-            models_dir,
-            ..Default::default()
-        },
+        ns_options: flux_audio::ns::NsOptions { models_dir },
         playout: PlayoutConfig::default(),
         events: Arc::new(|_| {}),
     })

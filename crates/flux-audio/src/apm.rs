@@ -8,8 +8,8 @@
 //! -7 dB at 12-16 kHz, -78 dB above 16 kHz). That would throw away exactly
 //! what full-band 48 kHz noise models add. `csrc/flux_apm.cc` instead calls
 //! `webrtc::AudioProcessing` directly from the same library: 48 kHz
-//! three-band processing, float I/O, selectable NS level, AGC2 parameters
-//! and AEC statistics.
+//! three-band processing, float I/O and AEC statistics. The NS level and the
+//! AGC2 parameters are WebRTC's defaults.
 //!
 //! The engine runs separate instances for separate jobs so the neural noise
 //! suppressor sits between echo cancellation and gain control, which is
@@ -31,17 +31,10 @@ use webrtc_sys as _;
 #[repr(C)]
 struct FfiSettings {
     sample_rate: i32,
-    full_band: i32,
     high_pass: i32,
     echo_cancellation: i32,
     noise_suppression: i32,
-    ns_level: i32,
     gain_control: i32,
-    agc_headroom_db: f32,
-    agc_max_gain_db: f32,
-    agc_initial_gain_db: f32,
-    agc_max_gain_change_db_per_second: f32,
-    agc_max_output_noise_level_dbfs: f32,
 }
 
 #[repr(C)]
@@ -71,62 +64,12 @@ extern "C" {
     fn flux_apm_stats(apm: *mut FfiApm, out: *mut FfiStats);
 }
 
-/// WebRTC noise suppression aggressiveness.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum NsLevel {
-    Low,
-    #[default]
-    Moderate,
-    High,
-    VeryHigh,
-}
-
-/// AGC2 adaptive digital controller parameters (WebRTC defaults).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct AgcConfig {
-    pub headroom_db: f32,
-    pub max_gain_db: f32,
-    pub initial_gain_db: f32,
-    pub max_gain_change_db_per_second: f32,
-    pub max_output_noise_level_dbfs: f32,
-}
-
-impl Default for AgcConfig {
-    fn default() -> Self {
-        Self {
-            headroom_db: 5.0,
-            max_gain_db: 50.0,
-            initial_gain_db: 15.0,
-            max_gain_change_db_per_second: 6.0,
-            max_output_noise_level_dbfs: -50.0,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ApmConfig {
     pub echo_cancellation: bool,
     pub gain_control: bool,
     pub high_pass: bool,
     pub noise_suppression: bool,
-    pub ns_level: NsLevel,
-    /// Process at 48 kHz (three bands) instead of WebRTC's default 32 kHz.
-    pub full_band: bool,
-    pub agc: AgcConfig,
-}
-
-impl Default for ApmConfig {
-    fn default() -> Self {
-        Self {
-            echo_cancellation: false,
-            gain_control: false,
-            high_pass: false,
-            noise_suppression: false,
-            ns_level: NsLevel::Moderate,
-            full_band: true,
-            agc: AgcConfig::default(),
-        }
-    }
 }
 
 /// Echo canceller statistics (what WebRTC reports in `getStats`).
@@ -152,17 +95,10 @@ impl Apm {
     pub fn new(config: ApmConfig) -> Self {
         let settings = FfiSettings {
             sample_rate: SAMPLE_RATE as i32,
-            full_band: config.full_band as i32,
             high_pass: config.high_pass as i32,
             echo_cancellation: config.echo_cancellation as i32,
             noise_suppression: config.noise_suppression as i32,
-            ns_level: config.ns_level as i32,
             gain_control: config.gain_control as i32,
-            agc_headroom_db: config.agc.headroom_db,
-            agc_max_gain_db: config.agc.max_gain_db,
-            agc_initial_gain_db: config.agc.initial_gain_db,
-            agc_max_gain_change_db_per_second: config.agc.max_gain_change_db_per_second,
-            agc_max_output_noise_level_dbfs: config.agc.max_output_noise_level_dbfs,
         };
         let ptr = NonNull::new(unsafe { flux_apm_new(&settings) })
             .expect("webrtc::AudioProcessing allocation failed");
