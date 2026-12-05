@@ -546,6 +546,18 @@ describe("presence and member events", () => {
 
     expect(useChatStore.getState().servers[0].role).toBe("admin");
   });
+
+  it("has no server_deleted event: servers can't be deleted, and the server never sends one", () => {
+    const servers = [{ id: "s1", name: "S", ownerId: "u9", createdAt: "", role: "member" as const }];
+    useChatStore.setState({ servers, activeServerId: "s1" });
+
+    // @ts-expect-error not a gateway event
+    const event: WSServerEvent = { type: "server_deleted", serverId: "s1" };
+    dispatch(event);
+
+    expect(useChatStore.getState().servers).toBe(servers);
+    expect(useChatStore.getState().activeServerId).toBe("s1");
+  });
 });
 
 describe("room events", () => {

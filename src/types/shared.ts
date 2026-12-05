@@ -100,7 +100,6 @@ export type WSServerEvent =
   | { type: "member_joined"; serverId: string; userId: string; username: string; image: string | null; role: MemberRole }
   | { type: "member_left"; serverId: string; userId: string }
   | { type: "server_updated"; serverId: string; name: string }
-  | { type: "server_deleted"; serverId: string }
   | { type: "member_role_updated"; serverId: string; userId: string; role: MemberRole }
   | { type: "channel_update"; channelId: string; name?: string; bitrate: number | null }
   | { type: "profile_update"; userId: string; username?: string; image?: string | null }

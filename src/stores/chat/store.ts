@@ -42,7 +42,7 @@ export function prefetchServers() {
 /** A channel's first page already on its way (selectServer asks before rendering the channel list). */
 let firstPage: { channelId: string; page: Promise<PaginatedResponse<Message>> } | null = null;
 
-/** A server gone from the list (left or deleted), and closed if it was the open one. */
+/** A server gone from the list (left), and closed if it was the open one. */
 export function withoutServer(s: ChatState, serverId: string): Partial<ChatState> {
   return {
     servers: s.servers.filter((sv) => sv.id !== serverId),
