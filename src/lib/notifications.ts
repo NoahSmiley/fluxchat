@@ -82,7 +82,6 @@ export function requestNotificationPermission() {
  */
 export function shouldNotifyChannel(
   channelId: string,
-  senderId: string,
   content: string,
   categoryId?: string | null,
   selfUsername?: string,
@@ -90,7 +89,7 @@ export function shouldNotifyChannel(
   if (isDoNotDisturb()) return false;
 
   const notif = useNotifStore.getState();
-  if (notif.isUserMuted(senderId) || notif.isChannelMuted(channelId)) return false;
+  if (notif.isChannelMuted(channelId)) return false;
   if (categoryId && notif.isCategoryMuted(categoryId)) return false;
 
   const setting = notif.getEffectiveChannelSetting(channelId, categoryId);

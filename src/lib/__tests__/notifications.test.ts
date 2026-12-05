@@ -127,35 +127,33 @@ describe("notifications", () => {
         categorySettings: {},
         mutedChannels: {},
         mutedCategories: {},
-        mutedUsers: [],
         defaultChannelSetting: "only_mentions",
       });
     });
 
     it("notifies only for mentions by default", () => {
-      expect(shouldNotifyChannel("ch1", "u2", "hello", null, "alice")).toBe(false);
-      expect(shouldNotifyChannel("ch1", "u2", "hi @alice!", null, "alice")).toBe(true);
-      expect(shouldNotifyChannel("ch1", "u2", "@everyone look", null, "alice")).toBe(true);
-      expect(shouldNotifyChannel("ch1", "u2", "@here look", null, "alice")).toBe(true);
-      expect(shouldNotifyChannel("ch1", "u2", "email bob@alice.com", null, "alice")).toBe(false);
+      expect(shouldNotifyChannel("ch1", "hello", null, "alice")).toBe(false);
+      expect(shouldNotifyChannel("ch1", "hi @alice!", null, "alice")).toBe(true);
+      expect(shouldNotifyChannel("ch1", "@everyone look", null, "alice")).toBe(true);
+      expect(shouldNotifyChannel("ch1", "@here look", null, "alice")).toBe(true);
+      expect(shouldNotifyChannel("ch1", "email bob@alice.com", null, "alice")).toBe(false);
     });
 
     it("follows channel and category settings", () => {
       useNotifStore.setState({ channelSettings: { ch1: "all" }, categorySettings: { cat: "none" } });
 
-      expect(shouldNotifyChannel("ch1", "u2", "hello", "cat", "alice")).toBe(true);
-      expect(shouldNotifyChannel("ch2", "u2", "@alice", "cat", "alice")).toBe(false);
+      expect(shouldNotifyChannel("ch1", "hello", "cat", "alice")).toBe(true);
+      expect(shouldNotifyChannel("ch2", "@alice", "cat", "alice")).toBe(false);
     });
 
-    it("never notifies for muted senders, channels or categories, or while DND", () => {
-      useNotifStore.setState({ mutedUsers: ["u3"], mutedChannels: { ch2: -1 }, mutedCategories: { cat: -1 } });
+    it("never notifies for muted channels or categories, or while DND", () => {
+      useNotifStore.setState({ mutedChannels: { ch2: -1 }, mutedCategories: { cat: -1 } });
 
-      expect(shouldNotifyChannel("ch1", "u3", "@alice", null, "alice")).toBe(false);
-      expect(shouldNotifyChannel("ch2", "u2", "@alice", null, "alice")).toBe(false);
-      expect(shouldNotifyChannel("ch1", "u2", "@alice", "cat", "alice")).toBe(false);
+      expect(shouldNotifyChannel("ch2", "@alice", null, "alice")).toBe(false);
+      expect(shouldNotifyChannel("ch1", "@alice", "cat", "alice")).toBe(false);
 
       chatState.userStatuses = { u1: "dnd" };
-      expect(shouldNotifyChannel("ch1", "u2", "@alice", null, "alice")).toBe(false);
+      expect(shouldNotifyChannel("ch1", "@alice", null, "alice")).toBe(false);
     });
   });
 });

@@ -90,7 +90,7 @@ beforeEach(() => {
   serverSnapshots.clear();
   useChatStore.setState(INITIAL, true);
   useAuthStore.setState({ user: { id: "u1", email: "a@test.com", username: "alice" } });
-  useNotifStore.setState({ mutedChannels: {}, mutedCategories: {}, mutedUsers: [], mutedMentionChannels: {}, mutedMentionCategories: {} });
+  useNotifStore.setState({ mutedChannels: {}, mutedCategories: {}, mutedMentionChannels: {}, mutedMentionCategories: {} });
 });
 
 describe("actions", () => {
