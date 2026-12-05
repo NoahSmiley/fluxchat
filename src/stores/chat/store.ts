@@ -224,12 +224,21 @@ export const useChatStore = create<ChatState>((set, get) => ({
     try {
       const page = await api.getMessages(channelId, messageCursor ?? undefined);
       if (get().activeChannelId !== channelId) return;
+      // As for the first page, the reactions are asked for before the messages render.
+      const reactionsPending = page.items.length > 0 ? api.getReactions(page.items.map((m) => m.id)) : null;
+      reactionsPending?.catch(() => {});
       set((s) => ({
         messages: [...page.items, ...s.messages],
         hasMoreMessages: page.hasMore,
         messageCursor: page.cursor,
         loadingMessages: false,
       }));
+      if (!reactionsPending) return;
+
+      const reactions = groupReactions(await reactionsPending);
+      if (get().activeChannelId !== channelId || Object.keys(reactions).length === 0) return;
+      // The messages already shown keep their reaction lists (and their rows don't render again).
+      set((s) => ({ reactions: { ...s.reactions, ...reactions } }));
     } catch (e) {
       dbg("chat", "Failed to load older messages", e);
       set({ loadingMessages: false });
