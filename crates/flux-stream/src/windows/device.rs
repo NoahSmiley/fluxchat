@@ -16,7 +16,7 @@ use windows::Win32::Graphics::Direct3D::{
 };
 use windows::Win32::Graphics::Direct3D10::ID3D10Multithread;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11VideoContext, ID3D11VideoDevice,
+    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11VideoContext1, ID3D11VideoDevice,
     D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION,
 };
 use windows::Win32::Graphics::Dxgi::{IDXGIAdapter, IDXGIDevice};
@@ -41,7 +41,7 @@ pub(crate) struct Gpu {
     /// protection; take [`Gpu::lock`] around a sequence that must not interleave.
     pub context: ID3D11DeviceContext,
     pub video_device: ID3D11VideoDevice,
-    pub video_context: ID3D11VideoContext,
+    pub video_context: ID3D11VideoContext1,
     pub adapter: IDXGIAdapter,
     pub luid: LUID,
     /// PCI vendor: 0x10DE NVIDIA, 0x1002 AMD, 0x8086 Intel.
@@ -119,7 +119,7 @@ impl Gpu {
             let _ = multithread.SetMultithreadProtected(true);
         }
         let video_device: ID3D11VideoDevice = device.cast().ctx("ID3D11VideoDevice")?;
-        let video_context: ID3D11VideoContext = context.cast().ctx("ID3D11VideoContext")?;
+        let video_context: ID3D11VideoContext1 = context.cast().ctx("ID3D11VideoContext1")?;
 
         let dxgi: IDXGIDevice = device.cast().ctx("IDXGIDevice")?;
         // SAFETY: plain getters on live objects.

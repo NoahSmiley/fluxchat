@@ -9,18 +9,18 @@ use std::sync::Arc;
 use windows::core::Interface;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D11::{
-    ID3D11Texture2D, ID3D11VideoContext1, ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator,
+    ID3D11Texture2D, ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator,
     ID3D11VideoProcessorInputView, ID3D11VideoProcessorOutputView, D3D11_BIND_RENDER_TARGET,
     D3D11_BIND_SHADER_RESOURCE, D3D11_RESOURCE_MISC_FLAG, D3D11_TEX2D_VPIV, D3D11_TEX2D_VPOV,
     D3D11_VIDEO_COLOR, D3D11_VIDEO_COLOR_0, D3D11_VIDEO_COLOR_RGBA,
-    D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE, D3D11_VIDEO_PROCESSOR_COLOR_SPACE,
-    D3D11_VIDEO_PROCESSOR_CONTENT_DESC, D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT,
-    D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT, D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC,
-    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC,
-    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_ROTATION,
-    D3D11_VIDEO_PROCESSOR_ROTATION_180, D3D11_VIDEO_PROCESSOR_ROTATION_270,
-    D3D11_VIDEO_PROCESSOR_ROTATION_90, D3D11_VIDEO_PROCESSOR_ROTATION_IDENTITY,
-    D3D11_VIDEO_PROCESSOR_STREAM, D3D11_VIDEO_USAGE_OPTIMAL_SPEED, D3D11_VPIV_DIMENSION_TEXTURE2D,
+    D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE, D3D11_VIDEO_PROCESSOR_CONTENT_DESC,
+    D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT, D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT,
+    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0,
+    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0,
+    D3D11_VIDEO_PROCESSOR_ROTATION, D3D11_VIDEO_PROCESSOR_ROTATION_180,
+    D3D11_VIDEO_PROCESSOR_ROTATION_270, D3D11_VIDEO_PROCESSOR_ROTATION_90,
+    D3D11_VIDEO_PROCESSOR_ROTATION_IDENTITY, D3D11_VIDEO_PROCESSOR_STREAM,
+    D3D11_VIDEO_USAGE_OPTIMAL_SPEED, D3D11_VPIV_DIMENSION_TEXTURE2D,
     D3D11_VPOV_DIMENSION_TEXTURE2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
@@ -155,24 +155,8 @@ impl Converter {
                     DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709
                 }
             };
-            if let Ok(vctx1) = vctx.cast::<ID3D11VideoContext1>() {
-                vctx1.VideoProcessorSetStreamColorSpace1(&processor, 0, space(in_format));
-                vctx1.VideoProcessorSetOutputColorSpace1(&processor, space(out_format));
-            } else {
-                // Pre-Windows 10 runtime: the legacy bitfield. Bits: Usage(0) RGB_Range(1, 0 =
-                // full) YCbCr_Matrix(2, 1 = BT.709) YCbCr_xvYCC(3) Nominal_Range(4-5, 1 = 16-235).
-                let legacy = |f: SurfaceFormat| D3D11_VIDEO_PROCESSOR_COLOR_SPACE {
-                    _bitfield: if f == SurfaceFormat::Nv12 {
-                        0b01_0100
-                    } else {
-                        0b00_0100
-                    },
-                };
-                let input = legacy(in_format);
-                let output = legacy(out_format);
-                vctx.VideoProcessorSetStreamColorSpace(&processor, 0, &input);
-                vctx.VideoProcessorSetOutputColorSpace(&processor, &output);
-            }
+            vctx.VideoProcessorSetStreamColorSpace1(&processor, 0, space(in_format));
+            vctx.VideoProcessorSetOutputColorSpace1(&processor, space(out_format));
         }
 
         Ok(Self {
