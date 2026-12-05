@@ -26,6 +26,11 @@ use crate::AppState;
 
 pub use voice::remove_from_voice;
 
+/// How much of a client's socket is read at a time, allocated up front for every
+/// connection. Client events are small (hundreds of bytes, a few KB for call
+/// keys) and larger ones are read in more steps; tungstenite's default is 128 KB.
+const READ_BUFFER: usize = 16 * 1024;
+
 /// An authenticated gateway connection.
 #[derive(Clone)]
 struct Connection {
@@ -56,11 +61,12 @@ pub async fn ws_handler(
         Some(token) => auth::authenticate(&state.db, token).await.ok(),
         None => None,
     };
-    ws.on_upgrade(move |socket| async move {
-        if let Some(user) = user {
-            run(socket, state, user).await;
-        }
-    })
+    ws.read_buffer_size(READ_BUFFER)
+        .on_upgrade(move |socket| async move {
+            if let Some(user) = user {
+                run(socket, state, user).await;
+            }
+        })
 }
 
 async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser) {
