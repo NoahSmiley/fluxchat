@@ -88,21 +88,6 @@ impl DdaSource {
         Ok(source)
     }
 
-    pub(crate) fn native_size(&self) -> (u32, u32) {
-        let Some(dup) = &self.dup else { return (2, 2) };
-        // SAFETY: plain getter on a live duplication.
-        let desc = unsafe { dup.GetDesc() };
-        let (w, h) = (desc.ModeDesc.Width, desc.ModeDesc.Height);
-        // ModeDesc is the scan-out mode; the desktop is turned for 90/270.
-        if self.rotation == DXGI_MODE_ROTATION_ROTATE90
-            || self.rotation == DXGI_MODE_ROTATION_ROTATE270
-        {
-            (h.max(2), w.max(2))
-        } else {
-            (w.max(2), h.max(2))
-        }
-    }
-
     fn duplicate(&mut self) -> Result<()> {
         let output: IDXGIOutput = self.output.cast().ctx("IDXGIOutput")?;
         // SAFETY: duplication of a live output on the shared device. DuplicateOutput1 (Windows
@@ -227,6 +212,21 @@ impl DdaSource {
 }
 
 impl Source for DdaSource {
+    fn native_size(&self) -> (u32, u32) {
+        let Some(dup) = &self.dup else { return (2, 2) };
+        // SAFETY: plain getter on a live duplication.
+        let desc = unsafe { dup.GetDesc() };
+        let (w, h) = (desc.ModeDesc.Width, desc.ModeDesc.Height);
+        // ModeDesc is the scan-out mode; the desktop is turned for 90/270.
+        if self.rotation == DXGI_MODE_ROTATION_ROTATE90
+            || self.rotation == DXGI_MODE_ROTATION_ROTATE270
+        {
+            (h.max(2), w.max(2))
+        } else {
+            (w.max(2), h.max(2))
+        }
+    }
+
     fn next(
         &mut self,
         timeout: Duration,

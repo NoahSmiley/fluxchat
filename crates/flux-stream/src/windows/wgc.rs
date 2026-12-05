@@ -150,16 +150,16 @@ impl WgcSource {
             closed_token,
         })
     }
+}
 
-    pub(crate) fn native_size(&self) -> (u32, u32) {
+impl Source for WgcSource {
+    fn native_size(&self) -> (u32, u32) {
         (
             self.pool_size.Width.max(2) as u32,
             self.pool_size.Height.max(2) as u32,
         )
     }
-}
 
-impl Source for WgcSource {
     fn next(
         &mut self,
         timeout: Duration,

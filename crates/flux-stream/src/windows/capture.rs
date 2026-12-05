@@ -47,6 +47,7 @@ pub(crate) enum Next {
 }
 
 pub(crate) trait Source {
+    fn native_size(&self) -> (u32, u32);
     /// Waits up to `timeout` for a new frame and passes it to `deliver` while it's still held.
     fn next(&mut self, timeout: Duration, deliver: &mut dyn FnMut(SourceFrame<'_>))
         -> Result<Next>;
@@ -152,41 +153,32 @@ impl Session {
         let thin = fps < refresh;
         let min_interval = Some(system_interval(fps, refresh));
 
-        let use_dda = matches!(target, Resolved::Monitor { .. }) && !wgc::supported();
-        let (source, native): (Box<dyn Source>, (u32, u32)) = if use_dda {
-            let Resolved::Monitor { device, .. } = target else {
-                unreachable!()
-            };
-            let s = DdaSource::open(gpu, device, config.cursor)?;
-            let size = s.native_size();
-            (Box::new(s), size)
-        } else {
-            match WgcSource::open(
+        // Windows.Graphics.Capture; for a monitor where it's missing or fails (not refused: so
+        // would Desktop Duplication be), Desktop Duplication.
+        let tried = match target {
+            Resolved::Monitor { .. } if !wgc::supported() => None,
+            _ => Some(WgcSource::open(
                 gpu,
                 target,
                 config.cursor,
                 min_interval,
                 shared.signal.clone(),
-            ) {
-                Ok(s) => {
-                    let size = s.native_size();
-                    (Box::new(s), size)
+            )),
+        };
+        let source: Box<dyn Source> = match (tried, target) {
+            (Some(Ok(s)), _) => Box::new(s),
+            (Some(Err(e @ StreamError::PermissionDenied)), _)
+            | (Some(Err(e)), Resolved::Window { .. }) => return Err(e),
+            (failed, Resolved::Monitor { device, .. }) => {
+                if let Some(Err(e)) = failed {
+                    log::warn!("Windows.Graphics.Capture failed ({e}); Desktop Duplication");
                 }
-                // WGC present but failing for a monitor: Desktop Duplication can still do it.
-                Err(e) if !matches!(e, StreamError::PermissionDenied) => match target {
-                    Resolved::Monitor { device, .. } => {
-                        log::warn!("Windows.Graphics.Capture failed ({e}); Desktop Duplication");
-                        let s = DdaSource::open(gpu, device, config.cursor)?;
-                        let size = s.native_size();
-                        (Box::new(s), size)
-                    }
-                    Resolved::Window { .. } => return Err(e),
-                },
-                Err(e) => return Err(e),
+                Box::new(DdaSource::open(gpu, device, config.cursor)?)
             }
+            (None, Resolved::Window { .. }) => unreachable!("WGC is tried for every window"),
         };
 
-        let out_size = output_size(native, config.max_size);
+        let out_size = output_size(source.native_size(), config.max_size);
         let pool = TexturePool::new(gpu, out_size, POOL_SIZE)?;
         Ok(Self {
             shared,
