@@ -124,10 +124,11 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn host_time_maps_onto_the_crate_clock() {
-        use super::host::{host_ticks_to_now_us, now_ticks, rate};
-        // The host time 10 ms ago.
-        let then = host_ticks_to_now_us((now_ticks() - rate() / 100) as u64);
-        let age = super::now_us() - then;
-        assert!((10_000..20_000).contains(&age), "{age} us");
+        use super::host::{host_ticks_to_now_us, now_ticks};
+        // One instant read on both clocks, converted 10 ms later.
+        let (ticks, at) = (now_ticks(), super::now_us());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        let error = host_ticks_to_now_us(ticks as u64) - at;
+        assert!(error.abs() < 5_000, "{error} us");
     }
 }
