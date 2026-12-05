@@ -14,7 +14,10 @@ function getCtx(): AudioContext {
   return audioCtx;
 }
 
-function playTone(frequency: number, duration: number, type: OscillatorType = "sine", volume = 0.15) {
+/** Start (ms after the first), frequency (Hz), length (s), wave and volume of one tone. */
+type Tone = [at: number, frequency: number, duration: number, type: OscillatorType, volume: number];
+
+function playTone(frequency: number, duration: number, type: OscillatorType, volume: number) {
   const ctx = getCtx();
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
@@ -26,6 +29,13 @@ function playTone(frequency: number, duration: number, type: OscillatorType = "s
   gain.connect(ctx.destination);
   osc.start(ctx.currentTime);
   osc.stop(ctx.currentTime + duration);
+}
+
+function play(...tones: Tone[]) {
+  for (const [at, ...tone] of tones) {
+    if (at === 0) playTone(...tone);
+    else setTimeout(() => playTone(...tone), at);
+  }
 }
 
 /** Fetched as a blob so the element never streams from the API. */
@@ -52,83 +62,37 @@ function playCustomSound(url: string) {
  */
 export function playPresenceSound(action: "join" | "leave", customSoundPath?: string | null) {
   if (!customSoundPath) {
-    if (action === "join") {
-      playTone(440, 0.12, "sine", 0.12);
-      setTimeout(() => playTone(587, 0.15, "sine", 0.12), 80);
-    } else {
-      playTone(587, 0.12, "sine", 0.10);
-      setTimeout(() => playTone(392, 0.18, "sine", 0.10), 80);
-    }
+    if (action === "join") play([0, 440, 0.12, "sine", 0.12], [80, 587, 0.15, "sine", 0.12]);
+    else play([0, 587, 0.12, "sine", 0.10], [80, 392, 0.18, "sine", 0.10]);
     return;
   }
-  if (action === "join") playTone(520, 0.12, "sine", 0.12);
-  else playTone(400, 0.14, "sine", 0.10);
+  if (action === "join") play([0, 520, 0.12, "sine", 0.12]);
+  else play([0, 400, 0.14, "sine", 0.10]);
   // Start the custom sound once the beep has finished, or the two crackle together.
   setTimeout(() => playCustomSound(`${API_BASE}${customSoundPath}`), 180);
 }
 
-export function playMuteSound() {
-  playTone(300, 0.08, "triangle", 0.08);
-}
-
-export function playUnmuteSound() {
-  playTone(500, 0.08, "triangle", 0.08);
-}
-
-export function playDeafenSound() {
-  playTone(250, 0.06, "triangle", 0.06);
-  setTimeout(() => playTone(250, 0.06, "triangle", 0.06), 70);
-}
-
-export function playUndeafenSound() {
-  playTone(400, 0.06, "triangle", 0.06);
-  setTimeout(() => playTone(400, 0.06, "triangle", 0.06), 70);
-}
-
-export function playLockSound() {
-  playTone(800, 0.06, "square", 0.06);
-  setTimeout(() => playTone(600, 0.10, "triangle", 0.08), 60);
-}
-
-export function playUnlockSound() {
-  playTone(500, 0.06, "triangle", 0.06);
-  setTimeout(() => playTone(700, 0.10, "sine", 0.08), 60);
-}
+export const playMuteSound = () => play([0, 300, 0.08, "triangle", 0.08]);
+export const playUnmuteSound = () => play([0, 500, 0.08, "triangle", 0.08]);
+export const playDeafenSound = () => play([0, 250, 0.06, "triangle", 0.06], [70, 250, 0.06, "triangle", 0.06]);
+export const playUndeafenSound = () => play([0, 400, 0.06, "triangle", 0.06], [70, 400, 0.06, "triangle", 0.06]);
+export const playLockSound = () => play([0, 800, 0.06, "square", 0.06], [60, 600, 0.10, "triangle", 0.08]);
+export const playUnlockSound = () => play([0, 500, 0.06, "triangle", 0.06], [60, 700, 0.10, "sine", 0.08]);
 
 /** Ascending C–E–G: someone (or we) started streaming. */
-export function playStreamStartSound() {
-  playTone(523, 0.10, "sine", 0.12);
-  setTimeout(() => playTone(659, 0.10, "sine", 0.12), 100);
-  setTimeout(() => playTone(784, 0.15, "sine", 0.14), 200);
-}
+export const playStreamStartSound = () => play([0, 523, 0.10, "sine", 0.12], [100, 659, 0.10, "sine", 0.12], [200, 784, 0.15, "sine", 0.14]);
 
 /** Descending G–E–C: a stream ended (someone's, or ours). */
-export function playStreamEndSound() {
-  playTone(784, 0.10, "sine", 0.11);
-  setTimeout(() => playTone(659, 0.10, "sine", 0.11), 100);
-  setTimeout(() => playTone(523, 0.16, "sine", 0.12), 200);
-}
+export const playStreamEndSound = () => play([0, 784, 0.10, "sine", 0.11], [100, 659, 0.10, "sine", 0.11], [200, 523, 0.16, "sine", 0.12]);
 
 /** Two quick rising notes: we opened someone's stream. */
-export function playWatchStartSound() {
-  playTone(659, 0.07, "sine", 0.09);
-  setTimeout(() => playTone(988, 0.10, "sine", 0.09), 60);
-}
+export const playWatchStartSound = () => play([0, 659, 0.07, "sine", 0.09], [60, 988, 0.10, "sine", 0.09]);
 
 /** The same two notes falling: we closed it. */
-export function playWatchStopSound() {
-  playTone(988, 0.07, "sine", 0.08);
-  setTimeout(() => playTone(659, 0.10, "sine", 0.08), 60);
-}
+export const playWatchStopSound = () => play([0, 988, 0.07, "sine", 0.08], [60, 659, 0.10, "sine", 0.08]);
 
 /** Higher and softer than our own: someone started watching our stream. */
-export function playViewerJoinSound() {
-  playTone(988, 0.06, "sine", 0.07);
-  setTimeout(() => playTone(1319, 0.09, "sine", 0.07), 55);
-}
+export const playViewerJoinSound = () => play([0, 988, 0.06, "sine", 0.07], [55, 1319, 0.09, "sine", 0.07]);
 
 /** Someone stopped watching our stream. */
-export function playViewerLeaveSound() {
-  playTone(1319, 0.06, "sine", 0.06);
-  setTimeout(() => playTone(988, 0.09, "sine", 0.06), 55);
-}
+export const playViewerLeaveSound = () => play([0, 1319, 0.06, "sine", 0.06], [55, 988, 0.09, "sine", 0.06]);

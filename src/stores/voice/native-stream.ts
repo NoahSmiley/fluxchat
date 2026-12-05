@@ -11,12 +11,12 @@ import { create } from "zustand";
 import { RoomEvent, type Room } from "livekit-client";
 import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
-import { chooseStreamCodec, codecName, viewerDecoders } from "./codec-choice.js";
+import { CODEC_PREFERENCE, chooseStreamCodec, codecName, viewerDecoders } from "./codec-choice.js";
 import { loadGoLiveChoice, presetFor, resolveChoice, saveGoLiveChoice, type GoLiveChoice } from "./go-live.js";
 import {
   nativeStream,
   type NativeEncryptionState, type NativeStreamCaps, type NativeStreamCodec, type NativeStreamEvent,
-  type NativeStreamInfo, type NativeStreamState, type NativeStreamStats, type NativeStreamTarget,
+  type NativeStreamState, type NativeStreamStats, type NativeStreamTarget,
 } from "./native.js";
 import type { VoiceStore } from "./types.js";
 
@@ -30,12 +30,6 @@ export interface StreamContext {
   syncKey: () => Promise<void>;
   /** False once the call the stream started in has ended. */
   isCurrent: () => boolean;
-}
-
-interface LiveStream {
-  target: NativeStreamTarget;
-  choice: GoLiveChoice;
-  info: NativeStreamInfo;
 }
 
 export interface StreamNotice {
@@ -59,7 +53,8 @@ export interface GoLiveState {
   starting: boolean;
   /** Why the last Go Live failed, shown in the picker. */
   startError: string | null;
-  live: LiveStream | null;
+  /** What we stream, once live. */
+  live: { target: NativeStreamTarget } | null;
   /** The engine's state for the running stream. */
   engineState: NativeStreamState | null;
   stats: NativeStreamStats | null;
@@ -134,16 +129,9 @@ class StreamRun {
     const room = this.ctx.screenRoom;
     if (!room) return;
     const changed = () => this.schedule();
-    room
-      .on(RoomEvent.ParticipantConnected, changed)
-      .on(RoomEvent.ParticipantDisconnected, changed)
-      .on(RoomEvent.ParticipantAttributesChanged, changed);
-    this.unwatch = () => {
-      room
-        .off(RoomEvent.ParticipantConnected, changed)
-        .off(RoomEvent.ParticipantDisconnected, changed)
-        .off(RoomEvent.ParticipantAttributesChanged, changed);
-    };
+    const events = [RoomEvent.ParticipantConnected, RoomEvent.ParticipantDisconnected, RoomEvent.ParticipantAttributesChanged];
+    for (const event of events) room.on(event, changed);
+    this.unwatch = () => events.forEach((event) => room.off(event, changed));
     // Someone may have joined while the stream was starting.
     this.schedule();
   }
@@ -196,10 +184,6 @@ class StreamRun {
 let current: StreamRun | null = null;
 let voiceStore: VoiceStore | null = null;
 let provideContext: (() => StreamContext | null) | null = null;
-
-function asCodec(name: string | undefined): NativeStreamCodec | null {
-  return name === "av1" || name === "hevc" || name === "h264" ? name : null;
-}
 
 async function refreshTargets(): Promise<void> {
   const set = useGoLiveStore.setState;
@@ -285,7 +269,7 @@ async function goLive(): Promise<void> {
     }
     run.codec = info.codec;
     run.watch();
-    set({ starting: false, pickerOpen: false, live: { target, choice, info }, codec: info.codec });
+    set({ starting: false, pickerOpen: false, live: { target }, codec: info.codec });
     voiceStore?.setState({ isScreenSharing: true });
   } catch (e) {
     dbg("voice", "Going live failed", e);
@@ -330,7 +314,7 @@ function onEngineEvent(event: NativeStreamEvent) {
     }
     case "streamStats": {
       if (!current) return;
-      const codec = asCodec(event.stats.codec);
+      const codec = CODEC_PREFERENCE.find((c) => c === event.stats.codec);
       if (codec) current.observed(codec);
       set({ stats: event.stats, ...(codec && { codec }) });
       return;

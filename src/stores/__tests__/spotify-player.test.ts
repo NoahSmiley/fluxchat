@@ -5,8 +5,6 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 vi.mock("../../lib/api/index.js", async () => (await import("./spotify-fakes.js")).apiModule());
 vi.mock("../../lib/ws.js", async () => (await import("./spotify-fakes.js")).wsModule());
 vi.mock("../../lib/debug.js", async () => (await import("./spotify-fakes.js")).debugModule());
-vi.mock("../../lib/serverUrl.js", async () => (await import("./spotify-fakes.js")).serverUrlModule());
-vi.mock("../../lib/broadcast.js", async () => (await import("./spotify-fakes.js")).broadcastModule());
 vi.mock("../auth.js", async () => (await import("./spotify-fakes.js")).authModule());
 vi.mock("../voice/store.js", async () => (await import("./spotify-fakes.js")).voiceStoreModule());
 

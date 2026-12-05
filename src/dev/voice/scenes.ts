@@ -118,7 +118,6 @@ export function applyScene(scene: Scene) {
     // As in the desktop app: the Go Live picker.
     toggleScreenShare: async () => useGoLiveStore.getState().openPicker(),
     setParticipantVolume: (id, volume) => useVoiceStore.setState((s) => ({ participantVolumes: { ...s.participantVolumes, [id]: volume } })),
-    setScreenShareQuality: (screenShareQuality) => useVoiceStore.setState({ screenShareQuality }),
     setLobbyMusicVolume: (lobbyMusicVolume) => useVoiceStore.setState({ lobbyMusicVolume }),
     stopLobbyMusicAction: () => useVoiceStore.setState({ lobbyMusicPlaying: false }),
     updateAudioSetting: noop,

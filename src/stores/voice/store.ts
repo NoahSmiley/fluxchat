@@ -1,9 +1,8 @@
 import { create } from "zustand";
-import { toggleDeafen, toggleMute, setMuted } from "./controls.js";
+import { toggleDeafen, toggleMute, toggleScreenShare, setMuted } from "./controls.js";
 import { initVoiceEvents } from "./events.js";
 import { LOBBY_DEFAULT_VOLUME, rampLobbyMusic, stopLobbyMusic } from "./lobby.js";
-import { setScreenShareQuality, toggleScreenShare } from "./screen-share.js";
-import { activeSession, applyAudioSetting, chooseNoiseModel, joinVoiceChannel, leaveVoiceChannel } from "./session.js";
+import { activeSession, applyAudioSetting, applyBitrate, chooseNoiseModel, joinVoiceChannel, leaveVoiceChannel } from "./session.js";
 import { loadAudioSettings, saveAudioSettings } from "./settings.js";
 import type { VoiceState } from "./types.js";
 
@@ -33,7 +32,6 @@ export const useVoiceStore = create<VoiceState>()((set, get, store) => ({
   screenSharers: [],
   pinnedScreenShare: null,
   theatreMode: false,
-  screenShareQuality: "1080p60",
   floatingCorner: "bottom-right",
   floatingDismissed: false,
   floatingSize: { width: 320, height: 180 },
@@ -63,10 +61,9 @@ export const useVoiceStore = create<VoiceState>()((set, get, store) => ({
 
   setNoiseModel: (model) => chooseNoiseModel(store, model),
 
-  applyBitrate: (bitrate) => activeSession()?.setChannelBitrate(bitrate),
+  applyBitrate,
 
-  toggleScreenShare: (displaySurface) => toggleScreenShare(store, displaySurface),
-  setScreenShareQuality: (quality) => setScreenShareQuality(store, quality),
+  toggleScreenShare: () => toggleScreenShare(store),
   pinScreenShare: (participantId) => set({ pinnedScreenShare: participantId }),
   unpinScreenShare: () => set({ pinnedScreenShare: null }),
   toggleTheatreMode: () => set((s) => ({ theatreMode: !s.theatreMode })),

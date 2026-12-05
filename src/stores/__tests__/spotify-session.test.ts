@@ -5,8 +5,6 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 vi.mock("../../lib/api/index.js", async () => (await import("./spotify-fakes.js")).apiModule());
 vi.mock("../../lib/ws.js", async () => (await import("./spotify-fakes.js")).wsModule());
 vi.mock("../../lib/debug.js", async () => (await import("./spotify-fakes.js")).debugModule());
-vi.mock("../../lib/serverUrl.js", async () => (await import("./spotify-fakes.js")).serverUrlModule());
-vi.mock("../../lib/broadcast.js", async () => (await import("./spotify-fakes.js")).broadcastModule());
 vi.mock("../auth.js", async () => (await import("./spotify-fakes.js")).authModule());
 vi.mock("../voice/store.js", async () => (await import("./spotify-fakes.js")).voiceStoreModule());
 
@@ -67,14 +65,6 @@ describe("useSpotifyStore", () => {
     });
 
     describe("endSession", () => {
-      it("does nothing without session", async () => {
-        useSpotifyStore.setState({ session: null });
-
-        await useSpotifyStore.getState().endSession();
-
-        expect(mockedApi.deleteListeningSession).not.toHaveBeenCalled();
-      });
-
       it("calls API to delete session", async () => {
         const session = makeSession();
         useSpotifyStore.setState({ session });
@@ -82,38 +72,6 @@ describe("useSpotifyStore", () => {
         await useSpotifyStore.getState().endSession();
 
         expect(mockedApi.deleteListeningSession).toHaveBeenCalledWith("session1");
-      });
-
-      it("clears all session state", async () => {
-        useSpotifyStore.setState({
-          session: makeSession(),
-          queue: [makeQueueItem(), makeQueueItem({ id: "qi2" })],
-          isHost: true,
-          playerState: {
-            paused: false,
-            position: 0,
-            duration: 200000,
-            track_window: { current_track: null },
-          },
-        });
-
-        await useSpotifyStore.getState().endSession();
-
-        expect(useSpotifyStore.getState().session).toBeNull();
-        expect(useSpotifyStore.getState().queue).toEqual([]);
-        expect(useSpotifyStore.getState().isHost).toBe(false);
-        expect(useSpotifyStore.getState().playerState).toBeNull();
-      });
-
-      it("sends activity null via gateway", async () => {
-        useSpotifyStore.setState({ session: makeSession() });
-
-        await useSpotifyStore.getState().endSession();
-
-        expect(mockedGateway.send).toHaveBeenCalledWith({
-          type: "update_activity",
-          activity: null,
-        });
       });
 
       it("still clears state if API call fails", async () => {

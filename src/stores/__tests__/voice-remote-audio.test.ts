@@ -21,7 +21,7 @@ function masterGain(): FakeGain {
 
 beforeEach(() => {
   installMediaFakes();
-  audio = new RemoteAudio(1, "");
+  audio = new RemoteAudio(1);
   ctx = FakeAudioContext.created[0];
 });
 
@@ -69,11 +69,6 @@ describe("RemoteAudio", () => {
     expect(track.element.volume).toBeCloseTo(0.3);
     audio.setParticipantVolume("bob", 2);
     expect(track.element.volume).toBe(1);
-  });
-
-  it("routes output to the chosen device", () => {
-    audio.setOutputDevice("headset");
-    expect(ctx.setSinkId).toHaveBeenCalledWith("headset");
   });
 
   it("stops and detaches a removed track's element", () => {

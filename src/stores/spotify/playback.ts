@@ -132,9 +132,7 @@ export async function skip(store: SpotifyStore, trackUri?: string) {
   }
 
   const nextSource = next?.source ?? "spotify";
-  const info = nextSource === "youtube" && next
-    ? { name: next.trackName, artist: next.trackArtist, imageUrl: next.trackImageUrl ?? "", durationMs: next.trackDurationMs }
-    : undefined;
+  const info = nextSource === "youtube" ? youtubeTrackInfo(store, nextUri) : undefined;
   gateway.send({
     type: "spotify_playback_control",
     sessionId: session.id,

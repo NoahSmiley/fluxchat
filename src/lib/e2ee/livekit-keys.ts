@@ -11,14 +11,8 @@ import { BaseKeyProvider } from "livekit-client";
  * by the index each frame carries, so old and new keys both work while a change goes round.
  *
  * Use one provider per room connection (`new Room({ encryption: { keyProvider, worker } })`): a
- * provider never forgets a key, and one call's keys must not outlive it.
- *
- * The local identity is different from the native engine. In livekit-client, setting the LOCAL
- * participant's key also switches our sender to that index immediately (the worker's key handler
- * moves its current index, which is what it encrypts with). So "install now, switch at
- * `e2ee_execute`" means: install the other members' keys when the epoch changes, and set our own
- * key for the new epoch only on `e2ee_execute`. The native engine instead keeps installing and
- * switching apart (`set_e2ee_key` then `set_send_key_index`).
+ * provider never forgets a key, and one call's keys must not outlive it. The webview only
+ * decrypts with it; everything the app sends, the native engine encrypts.
  */
 export class FluxKeyProvider extends BaseKeyProvider {
   static readonly KEY_RING_SIZE = 16;

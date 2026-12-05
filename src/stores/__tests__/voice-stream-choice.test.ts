@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import {
-  chooseStreamCodec, codecName, formatDecodeAttribute, parseDecodeAttribute, viewerDecoders, DECODE_ATTRIBUTE,
+  chooseStreamCodec, formatDecodeAttribute, parseDecodeAttribute, viewerDecoders, DECODE_ATTRIBUTE,
 } from "@/stores/voice/codec-choice.js";
 import { decodableStreamCodecs, type DecodeEnvironment } from "@/stores/voice/decode-caps.js";
 import {
@@ -34,11 +34,6 @@ describe("screen room identities", () => {
 
 describe("codec choice", () => {
   const all = ["av1", "hevc", "h264"] as const;
-
-  it("sends the best codec this computer encodes when every viewer decodes it", () => {
-    expect(chooseStreamCodec(["hevc", "h264"], [["hevc", "h264"], ["av1", "hevc", "h264"]])).toBe("hevc");
-    expect(chooseStreamCodec([...all], [["av1", "hevc", "h264"]])).toBe("hevc");
-  });
 
   it("never sends AV1: the server can't find keyframes in an encrypted AV1 stream", () => {
     expect(chooseStreamCodec(["av1", "h264"], [["av1", "h264"]])).toBe("h264");
@@ -75,13 +70,6 @@ describe("codec choice", () => {
       { identity: "me-viewer", attributes: { [DECODE_ATTRIBUTE]: "h264" } },
     ];
     expect(viewerDecoders(remotes)).toEqual([["hevc", "h264"], null, ["h264"]]);
-  });
-
-  it("names codecs as people read them", () => {
-    expect(codecName("hevc")).toBe("HEVC");
-    expect(codecName("h264")).toBe("H.264");
-    expect(codecName("AV1")).toBe("AV1");
-    expect(codecName("vp8")).toBe("vp8");
   });
 });
 

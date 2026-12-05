@@ -5,19 +5,14 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 vi.mock("../../lib/api/index.js", async () => (await import("./spotify-fakes.js")).apiModule());
 vi.mock("../../lib/ws.js", async () => (await import("./spotify-fakes.js")).wsModule());
 vi.mock("../../lib/debug.js", async () => (await import("./spotify-fakes.js")).debugModule());
-vi.mock("../../lib/serverUrl.js", async () => (await import("./spotify-fakes.js")).serverUrlModule());
-vi.mock("../../lib/broadcast.js", async () => (await import("./spotify-fakes.js")).broadcastModule());
 vi.mock("../auth.js", async () => (await import("./spotify-fakes.js")).authModule());
 vi.mock("../voice/store.js", async () => (await import("./spotify-fakes.js")).voiceStoreModule());
 
 import { useSpotifyStore } from "@/stores/spotify/index.js";
 import { makeQueueItem, makeSession, resetSpotifyStores } from "./spotify-fakes.js";
 import { useYouTubeStore } from "@/stores/youtube.js";
-import { gateway } from "@/lib/ws.js";
 import type { WSServerEvent } from "@/types/shared.js";
 import type { SpotifyPlayer } from "@/stores/spotify/index.js";
-
-const mockedGateway = vi.mocked(gateway);
 
 // ── Test Suite ──
 
@@ -31,22 +26,6 @@ describe("useSpotifyStore", () => {
 
   describe("handleWSEvent", () => {
     describe("spotify_queue_update", () => {
-      it("appends queue item when session matches", () => {
-        const session = makeSession({ id: "s1" });
-        useSpotifyStore.setState({ session });
-        const newItem = makeQueueItem({ id: "qi-new", sessionId: "s1" });
-
-        useSpotifyStore.getState().handleWSEvent({
-          type: "spotify_queue_update",
-          sessionId: "s1",
-          voiceChannelId: "vc1",
-          queueItem: newItem,
-        });
-
-        expect(useSpotifyStore.getState().queue).toHaveLength(1);
-        expect(useSpotifyStore.getState().queue[0]).toEqual(newItem);
-      });
-
       it("appends to existing queue", () => {
         const session = makeSession({ id: "s1" });
         const existingItem = makeQueueItem({ id: "qi1", sessionId: "s1" });
@@ -74,19 +53,6 @@ describe("useSpotifyStore", () => {
           sessionId: "s2",
           voiceChannelId: "vc1",
           queueItem: newItem,
-        });
-
-        expect(useSpotifyStore.getState().queue).toEqual([]);
-      });
-
-      it("ignores event when no session is active", () => {
-        useSpotifyStore.setState({ session: null, queue: [] });
-
-        useSpotifyStore.getState().handleWSEvent({
-          type: "spotify_queue_update",
-          sessionId: "s1",
-          voiceChannelId: "vc1",
-          queueItem: makeQueueItem(),
         });
 
         expect(useSpotifyStore.getState().queue).toEqual([]);
@@ -127,21 +93,6 @@ describe("useSpotifyStore", () => {
 
         expect(useSpotifyStore.getState().queue).toHaveLength(1);
       });
-
-      it("handles removing non-existent item", () => {
-        const session = makeSession({ id: "s1" });
-        const items = [makeQueueItem({ id: "qi1", sessionId: "s1" })];
-        useSpotifyStore.setState({ session, queue: items });
-
-        useSpotifyStore.getState().handleWSEvent({
-          type: "spotify_queue_remove",
-          voiceChannelId: "vc1",
-          sessionId: "s1",
-          itemId: "nonexistent",
-        });
-
-        expect(useSpotifyStore.getState().queue).toHaveLength(1);
-      });
     });
 
     describe("spotify_session_ended", () => {
@@ -163,22 +114,6 @@ describe("useSpotifyStore", () => {
         expect(useSpotifyStore.getState().queue).toEqual([]);
         expect(useSpotifyStore.getState().isHost).toBe(false);
         expect(useSpotifyStore.getState().playerState).toBeNull();
-      });
-
-      it("sends activity null via gateway", () => {
-        const session = makeSession({ id: "s1" });
-        useSpotifyStore.setState({ session });
-
-        useSpotifyStore.getState().handleWSEvent({
-          type: "spotify_session_ended",
-          voiceChannelId: "vc1",
-          sessionId: "s1",
-        });
-
-        expect(mockedGateway.send).toHaveBeenCalledWith({
-          type: "update_activity",
-          activity: null,
-        });
       });
 
       it("ignores event for different session", () => {

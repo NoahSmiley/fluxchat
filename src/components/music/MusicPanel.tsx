@@ -20,27 +20,22 @@ export function MusicPanel({ voiceChannelId }: { voiceChannelId: string }) {
   const openSettings = useUIStore((s) => s.openSettings);
   const track = useNowPlaying();
 
-  if (!linked) {
+  if (!linked || !session) {
     return (
       <div className="music-panel">
         <div className="call-empty">
           <h2 className="call-empty-title">Listen together</h2>
-          <p className="call-empty-text">Link your Spotify account in Settings to start a jam session in this room.</p>
-          <Button variant="secondary" onClick={openSettings}>Open settings</Button>
-        </div>
-      </div>
-    );
-  }
-
-  if (!session) {
-    return (
-      <div className="music-panel">
-        <div className="call-empty">
-          <h2 className="call-empty-title">Listen together</h2>
-          <p className="call-empty-text">Start a jam session to play music for everyone in this room.</p>
-          <Button variant="primary" onClick={() => startSession(voiceChannelId)}>
-            Start jam session
-          </Button>
+          {linked ? (
+            <>
+              <p className="call-empty-text">Start a jam session to play music for everyone in this room.</p>
+              <Button variant="primary" onClick={() => startSession(voiceChannelId)}>Start jam session</Button>
+            </>
+          ) : (
+            <>
+              <p className="call-empty-text">Link your Spotify account in Settings to start a jam session in this room.</p>
+              <Button variant="secondary" onClick={openSettings}>Open settings</Button>
+            </>
+          )}
         </div>
       </div>
     );

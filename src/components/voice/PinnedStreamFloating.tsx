@@ -49,8 +49,8 @@ export function PinnedStreamFloating({ participantId, identity, username, onGoTo
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const { room, ownNative, floatingCorner, setFloatingCorner, dismissFloating, floatingSize, setFloatingSize } = useVoiceStore(useShallow((s) => ({
-    room: s.screenRoom ?? s.room,
-    ownNative: s.localIdentity === participantId && identity !== participantId,
+    room: s.screenRoom,
+    ownNative: s.localIdentity === participantId,
     floatingCorner: s.floatingCorner,
     setFloatingCorner: s.setFloatingCorner,
     dismissFloating: s.dismissFloating,

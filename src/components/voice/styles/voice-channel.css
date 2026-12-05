@@ -1,6 +1,6 @@
 /* ── Call view: header, connection readout, participant grid, join card ──
-   Tiles sit on --bg-tertiary; the speaking ring (Avatar, driven by the measured level) is the only
-   thing that moves. Cyan marks what is actionable, active and speaking; danger marks muted,
+   Tiles sit on --bg-tertiary; the speaking ring (Avatar, while someone speaks) is the only thing
+   that moves. Cyan marks what is actionable, active and speaking; danger marks muted,
    deafened, live and failures. */
 
 .voice-channel-view {
@@ -78,8 +78,9 @@
   min-width: 0;
 }
 
-/* ── Connection readout ── */
-.call-quality {
+/* ── The header's buttons: the connection readout and the call's encryption ── */
+.call-quality,
+.call-security {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
@@ -87,7 +88,6 @@
   padding: 0 var(--space-2);
   font-size: var(--font-xs);
   line-height: var(--leading-xs);
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   color: var(--text-secondary);
   background: transparent;
@@ -96,22 +96,22 @@
   cursor: pointer;
   transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
-.call-quality:hover {
+.call-quality:hover,
+.call-security:hover {
   color: var(--text-primary);
   background: var(--bg-modifier-hover);
 }
-.call-quality[aria-expanded="true"] {
+.call-quality[aria-expanded="true"],
+.call-security[aria-expanded="true"] {
   color: var(--text-primary);
   background: var(--bg-modifier-active);
 }
-.call-quality[data-grade="poor"] {
-  color: var(--danger);
-}
 
-.call-quality-figure + .call-quality-figure {
-  color: var(--text-muted);
+/* ── Connection readout ── */
+.call-quality {
+  font-variant-numeric: tabular-nums;
 }
-.call-quality[data-grade="poor"] .call-quality-figure {
+.call-quality[data-grade="poor"] {
   color: var(--danger);
 }
 
@@ -193,28 +193,7 @@
 
 /* ── Call encryption (docs/E2EE.md) ── */
 .call-security {
-  display: inline-flex;
-  align-items: center;
   gap: var(--space-1-5);
-  height: 28px;
-  padding: 0 var(--space-2);
-  font-size: var(--font-xs);
-  line-height: var(--leading-xs);
-  white-space: nowrap;
-  color: var(--text-secondary);
-  background: transparent;
-  border: none;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
-}
-.call-security:hover {
-  color: var(--text-primary);
-  background: var(--bg-modifier-hover);
-}
-.call-security[aria-expanded="true"] {
-  color: var(--text-primary);
-  background: var(--bg-modifier-active);
 }
 .call-security[data-look="securing"] {
   color: var(--text-muted);

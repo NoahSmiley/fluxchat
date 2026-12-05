@@ -1,6 +1,5 @@
-import { Room, Track, isE2EESupported, type RoomOptions } from "livekit-client";
+import { Room } from "livekit-client";
 import * as api from "@/lib/api/index.js";
-import type { VoiceTokenResponse } from "@/lib/api/voice.js";
 import { gateway } from "@/lib/ws.js";
 import { dbg } from "@/lib/debug.js";
 import { playPresenceSound } from "@/lib/sounds.js";
@@ -8,97 +7,64 @@ import { useAuthStore } from "@/stores/auth.js";
 import { hasPushToTalk, useKeybindsStore } from "@/stores/keybinds.js";
 import { useSpotifyStore } from "@/stores/spotify/store.js";
 import { FluxKeyProvider } from "@/lib/e2ee/livekit-keys.js";
-import { DEFAULT_BITRATE, setAudioBitrate, startAdaptiveBitrate } from "./bitrate.js";
 import { CallEncryption, CallKeys, encryptedRoom } from "./e2ee.js";
 import { rampLobbyMusic, stopLobbyMusic, updateLobbyMusic } from "./lobby.js";
-import { MicChain, captureOptions } from "./mic.js";
 import {
   isNativeVoice, nativeVoice, useNativeVoiceStore,
   type NativeEncryptionState, type NativeParticipant, type NativeSettings, type NativeVoiceEvent,
 } from "./native.js";
 import { reportDecoders } from "./decode-caps.js";
 import { initNativeStream, stopNativeStream, type StreamContext } from "./native-stream.js";
-import { displayName, syncParticipants, syncScreenSharers } from "./participants.js";
+import { syncScreenSharers } from "./participants.js";
 import { RemoteAudio } from "./remote-audio.js";
-import { bindScreenRoom, bindVoiceRoom } from "./room-events.js";
-import { SCREEN_SHARE_PUBLISH_DEFAULTS } from "./screen-share.js";
+import { bindScreenRoom } from "./room-events.js";
 import { saveAudioSettings } from "./settings.js";
-import { startSpeakingMonitor } from "./speaking.js";
 import type { AudioSettings, VoiceState, VoiceStore, VoiceUser } from "./types.js";
 
 type ChatStore = typeof import("@/stores/chat/store.js").useChatStore;
-type E2EEOptions = NonNullable<RoomOptions["e2ee"]>;
 
-/** Who we are in the voice room once joined, and whether we start muted. */
-interface Joined {
-  identity: string;
-  name: string;
-  muted: boolean;
-}
+/** The Opus bitrate of a channel that doesn't set one. */
+const DEFAULT_BITRATE = 510_000;
 
 /**
- * Everything that lives exactly as long as one voice connection.
- *
- * In the desktop app (`native`) voice runs in the native engine and this session holds only the
- * screen room; in a browser it holds the LiveKit voice room, the mic chain and the playback graph
- * too. Either way screen share (and its audio) lives in the screen room.
+ * Everything that lives exactly as long as one voice connection. Voice runs in the desktop app's
+ * native engine; the webview holds the screen room (screen share and its audio) and the call's
+ * encryption.
  */
 class VoiceSession {
-  room: Room | null = null;
   screenRoom: Room | null = null;
-  readonly native: boolean;
-  /** The engine's latest participant list (native sessions). */
+  /** The engine's latest participant list. */
   nativeParticipants: NativeParticipant[] = [];
-  mic: MicChain | null = null;
-  /** Remote audio played by the webview: screen share audio, plus voice in a browser. */
+  /** Screen share audio, which the webview plays. */
   readonly remoteAudio: RemoteAudio;
   /** Restored on undeafen, so deafening never unmutes someone who was muted. */
   mutedBeforeDeafen = false;
   disposed = false;
-  private channelBitrate = DEFAULT_BITRATE;
-  private stopAdaptiveBitrate: (() => void) | null = null;
-  private stopSpeakingMonitor: (() => void) | null = null;
   readonly workers: Worker[] = [];
-  /** Frame keys for the browser voice room; null when voice runs in the native engine. */
-  readonly voiceKeys: FluxKeyProvider | null;
   /** Frame keys for the screen room. */
   readonly screenKeys = new FluxKeyProvider();
   /** The call's end-to-end encryption, from the gateway voice join on. */
   encryption: CallEncryption | null = null;
 
   constructor(readonly channelId: string, private readonly store: VoiceStore) {
-    this.native = isNativeVoice();
-    const { audioSettings } = store.getState();
-    // The desktop app's output device ids are the native engine's, which the webview cannot use.
-    this.remoteAudio = new RemoteAudio(audioSettings.speakerVolume, this.native ? "" : audioSettings.audioOutputDeviceId);
-    this.voiceKeys = this.native ? null : new FluxKeyProvider();
+    this.remoteAudio = new RemoteAudio(store.getState().audioSettings.speakerVolume);
   }
 
   /** Joins the call's encryption group; the gateway must already have heard the voice join. */
   startEncryption(selfId: string) {
-    const keys = new CallKeys(selfId, { voice: this.voiceKeys, screen: this.screenKeys, nativeStream: this.native });
-    this.encryption = new CallEncryption(this.channelId, selfId, keys, this.store);
+    this.encryption = new CallEncryption(this.channelId, selfId, new CallKeys(selfId, this.screenKeys), this.store);
     void this.encryption.start();
   }
 
   /** Joins the screen room; voice continues without screen share if that fails. */
   async connectScreenRoom(url: string, token: string) {
-    const screenRoom = new Room({
-      adaptiveStream: false,
-      dynacast: true,
-      publishDefaults: SCREEN_SHARE_PUBLISH_DEFAULTS,
-      e2ee: encryptedRoom(this.screenKeys, this.workers),
-    });
+    const screenRoom = new Room({ adaptiveStream: false, e2ee: encryptedRoom(this.screenKeys, this.workers) });
     this.screenRoom = screenRoom;
     const store = this.store;
-    bindScreenRoom(screenRoom, {
-      store,
-      remoteAudio: this.remoteAudio,
-      onDisconnected: () => {
-        if (this.screenRoom !== screenRoom) return;
-        this.screenRoom = null;
-        store.setState({ screenRoom: null, isScreenSharing: false, screenSharers: [], pinnedScreenShare: null });
-      },
+    bindScreenRoom(screenRoom, store, this.remoteAudio, () => {
+      if (this.screenRoom !== screenRoom) return;
+      this.screenRoom = null;
+      store.setState({ screenRoom: null, isScreenSharing: false, screenSharers: [], pinnedScreenShare: null });
     });
     try {
       await screenRoom.setE2EEEnabled(true);
@@ -112,90 +78,34 @@ class VoiceSession {
     }
   }
 
-  /** Mic processing, speaking indicators and adaptive bitrate, once the mic is published (browser). */
-  startLocalAudio(room: Room, settings: AudioSettings, bitrate: number) {
-    const micTrack = room.localParticipant.getTrackPublication(Track.Source.Microphone)?.audioTrack;
-    if (micTrack) {
-      this.mic = new MicChain(micTrack, settings);
-      void this.mic.start();
-    }
-    this.channelBitrate = bitrate;
-    this.setAdaptiveBitrate(settings.adaptiveBitrate);
-    this.stopSpeakingMonitor = startSpeakingMonitor(room, () => this.mic?.level() ?? 0, this.store);
-  }
-
-  setAdaptiveBitrate(enabled: boolean) {
-    this.stopAdaptiveBitrate?.();
-    this.stopAdaptiveBitrate = null;
-    if (!this.room) return;
-    if (enabled) this.stopAdaptiveBitrate = startAdaptiveBitrate(this.room, this.channelBitrate);
-    else setAudioBitrate(this.room, this.channelBitrate);
-  }
-
-  /** A new channel bitrate is both the encoder cap and the adaptive ceiling. */
-  setChannelBitrate(bitrate: number) {
-    this.channelBitrate = bitrate;
-    if (this.native) {
-      nativeVoice.setBitrate(bitrate).catch((e) => dbg("voice", "Native bitrate change failed", e));
-      return;
-    }
-    if (!this.room) return;
-    setAudioBitrate(this.room, bitrate);
-    if (this.stopAdaptiveBitrate) this.setAdaptiveBitrate(true);
-  }
-
-  /** Mutes through LiveKit, which tells everyone else (unlike voice gating). */
   setMicrophoneMuted(muted: boolean) {
-    if (this.native) {
-      nativeVoice.setMuted(muted).catch((e) => dbg("voice", "Native mute failed", e));
-      return;
-    }
-    this.room?.localParticipant.setMicrophoneEnabled(!muted).catch((e) => dbg("voice", "setMicrophoneEnabled failed", e));
+    nativeVoice.setMuted(muted).catch((e) => dbg("voice", "Native mute failed", e));
   }
 
   /** Silences everything we hear and tells the others. */
   setDeafened(deafened: boolean, speakerVolume: number) {
     this.remoteAudio.setMasterVolume(deafened ? 0 : speakerVolume);
-    if (this.native) {
-      nativeVoice.setDeafened(deafened).catch((e) => dbg("voice", "Native deafen failed", e));
-      return;
-    }
-    this.room?.localParticipant.setMetadata(JSON.stringify({ deafened }))
-      .catch((e) => dbg("voice", "Publishing deafen state failed", e));
+    nativeVoice.setDeafened(deafened).catch((e) => dbg("voice", "Native deafen failed", e));
   }
 
   setParticipantVolume(identity: string, volume: number) {
     this.remoteAudio.setParticipantVolume(identity, volume);
-    if (this.native) {
-      nativeVoice.setParticipantVolume(identity, volume).catch((e) => dbg("voice", "Native volume failed", e));
-    }
+    nativeVoice.setParticipantVolume(identity, volume).catch((e) => dbg("voice", "Native volume failed", e));
   }
 
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
-    this.stopSpeakingMonitor?.();
-    this.stopAdaptiveBitrate?.();
-    this.mic?.dispose();
     this.remoteAudio.dispose();
     this.encryption?.dispose();
     stopLobbyMusic(this.store);
-    if (this.native) {
-      // Leaving the call or switching rooms ends our stream with it.
-      void stopNativeStream();
-      nativeVoice.leave().catch((e) => dbg("voice", "Leaving native voice failed", e));
-    }
-    const closing = [this.screenRoom, this.room].filter((room) => room !== null).map(closeRoom);
-    Promise.allSettled(closing).then(() => this.workers.forEach((worker) => worker.terminate()));
+    // Leaving the call or switching rooms ends our stream with it.
+    void stopNativeStream();
+    nativeVoice.leave().catch((e) => dbg("voice", "Leaving native voice failed", e));
+    this.screenRoom?.removeAllListeners();
+    const closed = this.screenRoom?.disconnect().catch((e) => dbg("voice", "Room disconnect failed", e));
+    void Promise.resolve(closed).then(() => this.workers.forEach((worker) => worker.terminate()));
   }
-}
-
-function closeRoom(room: Room): Promise<void> {
-  room.removeAllListeners();
-  // Release the mic and screen capture now, not when disconnect() gets to it, so a join that
-  // follows can open the devices again.
-  for (const publication of room.localParticipant.trackPublications.values()) publication.track?.stop();
-  return room.disconnect().catch((e) => dbg("voice", "Room disconnect failed", e));
 }
 
 /** The connection being made or held. Joining replaces it; leaving clears it. */
@@ -228,7 +138,6 @@ export function reannounceVoiceState() {
 
 function disconnectedState(): Partial<VoiceState> {
   return {
-    room: null,
     screenRoom: null,
     connectedChannelId: null,
     localIdentity: null,
@@ -246,7 +155,7 @@ function disconnectedState(): Partial<VoiceState> {
   };
 }
 
-/** The native engine's participants, with our own tile following the store's mute and deafen state. */
+/** The engine's participants, with our own tile following the store's mute and deafen state. */
 function applyNativeParticipants(store: VoiceStore, list: NativeParticipant[]) {
   const { isMuted, isDeafened } = store.getState();
   const users = list.map((p): VoiceUser => p.isLocal
@@ -255,81 +164,20 @@ function applyNativeParticipants(store: VoiceStore, list: NativeParticipant[]) {
   store.setState({ participants: users });
 }
 
-/** Rebuilds `participants` from wherever voice runs. */
+/** Rebuilds `participants`, e.g. after our own mute changed. */
 export function refreshParticipants(store: VoiceStore) {
-  if (active?.native) applyNativeParticipants(store, active.nativeParticipants);
-  else syncParticipants(store);
+  if (active) applyNativeParticipants(store, active.nativeParticipants);
 }
 
-function voiceRoomOptions(settings: AudioSettings, bitrate: number, e2ee: E2EEOptions): RoomOptions {
-  return {
-    adaptiveStream: false,
-    dynacast: true,
-    audioCaptureDefaults: captureOptions(settings),
-    publishDefaults: {
-      audioPreset: { maxBitrate: bitrate },
-      dtx: settings.dtx,
-      red: true,
-      forceStereo: false,
-      stopMicTrackOnMute: false,
-      ...SCREEN_SHARE_PUBLISH_DEFAULTS,
-    },
-    e2ee,
-  };
-}
-
-/** Voice through livekit-client: the voice room, the mic chain and Web Audio playback. */
-async function joinBrowser(
-  store: VoiceStore,
-  session: VoiceSession,
-  { token, url, screenToken, screenUrl }: VoiceTokenResponse,
-  bitrate: number,
-): Promise<Joined | null> {
-  // Calls are end-to-end encrypted (docs/E2EE.md); a browser that can't encrypt can't join.
-  if (!isE2EESupported() || !session.voiceKeys) throw new Error("This browser can't encrypt calls, so it can't join them.");
-  const { audioSettings } = store.getState();
-  const room = new Room(voiceRoomOptions(audioSettings, bitrate, encryptedRoom(session.voiceKeys, session.workers)));
-  session.room = room;
-  // Older servers have no screen room; screen share then shares the voice room.
-  const separateScreenRoom = !!screenToken && !!screenUrl;
-  bindVoiceRoom(room, {
-    store,
-    remoteAudio: session.remoteAudio,
-    carriesScreenShare: !separateScreenRoom,
-    onMicPublished: () => session.mic?.resync(),
-    onDisconnected: () => {
-      dbg("voice", "Voice room disconnected by the server or network");
-      if (active === session) leaveVoiceChannel(store, { playSound: false });
-    },
-  });
-  await room.setE2EEEnabled(true);
-  await room.connect(url, token);
+/** Voice through the native engine; the webview joins only the screen room. */
+async function join(store: VoiceStore, session: VoiceSession, channelId: string) {
+  // Voice runs in the desktop app's native engine, which a browser doesn't have.
+  if (!isNativeVoice()) throw new Error("Voice calls need the desktop app.");
+  const { token, url, screenToken, screenUrl } = await api.getVoiceToken(channelId);
   if (session.disposed) return null;
-  if (separateScreenRoom) {
-    await session.connectScreenRoom(screenUrl, screenToken);
-    if (session.disposed) return null;
-  }
 
-  await room.switchActiveDevice("audioinput", audioSettings.audioInputDeviceId || "default");
-  await room.localParticipant.setMicrophoneEnabled(true);
-  if (session.disposed) return null;
-  // Push-to-talk idles muted.
-  const muted = hasPushToTalk();
-  if (muted) room.localParticipant.setMicrophoneEnabled(false).catch((e) => dbg("voice", "Muting for push-to-talk failed", e));
-  room.switchActiveDevice("audiooutput", audioSettings.audioOutputDeviceId || "default").catch(() => {});
-  // Settings may have changed while we were connecting.
-  session.startLocalAudio(room, store.getState().audioSettings, bitrate);
-  const local = room.localParticipant;
-  return { identity: local.identity, name: displayName(local), muted };
-}
-
-/** Voice through the desktop app's native engine; the webview joins only the screen room. */
-async function joinNative(
-  store: VoiceStore,
-  session: VoiceSession,
-  { token, url, screenToken, screenUrl }: VoiceTokenResponse,
-  bitrate: number,
-): Promise<Joined | null> {
+  chatStore ??= (await import("@/stores/chat/store.js")).useChatStore;
+  const bitrate = chatStore.getState().channels.find((c) => c.id === channelId)?.bitrate ?? DEFAULT_BITRATE;
   const { audioSettings, participantVolumes } = store.getState();
   // Push-to-talk idles muted.
   const muted = hasPushToTalk();
@@ -356,16 +204,7 @@ export async function joinVoiceChannel(store: VoiceStore, channelId: string) {
   store.setState({ ...(switching && disconnectedState()), connecting: true, connectionError: null });
 
   try {
-    const tokens = await api.getVoiceToken(channelId);
-    if (session.disposed) return;
-
-    chatStore ??= (await import("@/stores/chat/store.js")).useChatStore;
-    const { channels } = chatStore.getState();
-    const bitrate = channels.find((c) => c.id === channelId)?.bitrate ?? DEFAULT_BITRATE;
-
-    const joined = session.native
-      ? await joinNative(store, session, tokens, bitrate)
-      : await joinBrowser(store, session, tokens, bitrate);
+    const joined = await join(store, session, channelId);
     if (!joined || session.disposed) return;
 
     const { identity, name, muted } = joined;
@@ -379,7 +218,6 @@ export async function joinVoiceChannel(store: VoiceStore, channelId: string) {
     ];
     store.setState({
       ...disconnectedState(),
-      room: session.room,
       screenRoom: session.screenRoom,
       connectedChannelId: channelId,
       localIdentity: identity,
@@ -433,6 +271,12 @@ export function leaveVoiceChannel(store: VoiceStore, { playSound = true } = {}) 
   }
 }
 
+/** A new channel bitrate, for the call in progress. */
+export function applyBitrate(bitrate: number) {
+  if (!active) return;
+  nativeVoice.setBitrate(bitrate).catch((e) => dbg("voice", "Native bitrate change failed", e));
+}
+
 /** The engine's settings from the store's. */
 function nativeSettings(s: AudioSettings): NativeSettings {
   return {
@@ -442,7 +286,7 @@ function nativeSettings(s: AudioSettings): NativeSettings {
     noiseModelManual: s.noiseModelManual,
     echoCancellation: s.echoCancellation,
     autoGainControl: s.autoGainControl,
-    // Push-to-talk stands the speech gate down, as in the browser.
+    // Push-to-talk stands the speech gate down.
     voiceGating: s.voiceGating && !hasPushToTalk(),
     sensitivity: s.sensitivity,
     micVolume: s.micVolume,
@@ -464,56 +308,22 @@ const NATIVE_SETTING: Partial<Record<keyof AudioSettings, (s: NativeSettings) =>
   speakerVolume: ({ speakerVolume }) => ({ speakerVolume }),
 };
 
-function configureNative(store: VoiceStore, key: keyof AudioSettings) {
-  const patch = NATIVE_SETTING[key]?.(nativeSettings(store.getState().audioSettings));
+/**
+ * Applies a changed audio setting: the engine takes everything live, in a call or not (DTX from
+ * the next join), and the speaker volume also sets screen share audio and the lobby music.
+ */
+export function applyAudioSetting(store: VoiceStore, key: keyof AudioSettings) {
+  const { audioSettings, isDeafened } = store.getState();
+  if (key === "speakerVolume") {
+    active?.remoteAudio.setMasterVolume(isDeafened ? 0 : audioSettings.speakerVolume);
+    rampLobbyMusic(store);
+  }
+  const patch = isNativeVoice() ? NATIVE_SETTING[key]?.(nativeSettings(audioSettings)) : undefined;
   if (!patch) return;
   nativeVoice.configure(patch).catch((e) => {
     dbg("voice", `Native voice rejected ${key}`, e);
     if (key === "noiseModel") useNativeVoiceStore.setState({ modelError: String(e) });
   });
-}
-
-/** Live-applies a changed audio setting to the current connection (and the native engine). */
-export function applyAudioSetting(store: VoiceStore, key: keyof AudioSettings) {
-  const { audioSettings: settings, isDeafened } = store.getState();
-  const session = active;
-  if (key === "speakerVolume") {
-    session?.remoteAudio.setMasterVolume(isDeafened ? 0 : settings.speakerVolume);
-    rampLobbyMusic(store);
-  }
-  if (isNativeVoice()) {
-    // The engine applies everything live, in a call or not; DTX applies from the next join.
-    configureNative(store, key);
-    return;
-  }
-  if (!session?.room) return;
-  switch (key) {
-    case "audioOutputDeviceId":
-      session.room.switchActiveDevice("audiooutput", settings.audioOutputDeviceId).catch(() => {});
-      session.remoteAudio.setOutputDevice(settings.audioOutputDeviceId);
-      break;
-    case "audioInputDeviceId":
-    case "echoCancellation":
-    case "autoGainControl":
-      void session.mic?.setCapture(settings);
-      break;
-    case "noiseSuppression":
-      void session.mic?.setNoiseSuppression(settings.noiseSuppression);
-      break;
-    case "voiceGating":
-    case "sensitivity":
-      void session.mic?.setGating(settings.voiceGating, settings.sensitivity);
-      break;
-    case "micVolume":
-      session.mic?.setVolume(settings.micVolume);
-      break;
-    case "adaptiveBitrate":
-      session.setAdaptiveBitrate(settings.adaptiveBitrate);
-      break;
-    case "dtx":
-      // Negotiated at publish time; takes effect on the next join.
-      break;
-  }
 }
 
 /** Saves and applies a manual noise model choice. */
@@ -529,7 +339,7 @@ export function chooseNoiseModel(store: VoiceStore, model: string) {
 const UNREADABLE_STATES: ReadonlySet<NativeEncryptionState> = new Set(["decryptionFailed", "missingKey", "unencrypted", "internalError"]);
 
 function handleNativeEvent(store: VoiceStore, event: NativeVoiceEvent) {
-  const session = active?.native ? active : null;
+  const session = active;
   const connected = !!session && store.getState().connectedChannelId === session.channelId;
   switch (event.type) {
     case "participants":
@@ -583,7 +393,7 @@ function handleNativeEvent(store: VoiceStore, event: NativeVoiceEvent) {
 function streamContext(store: VoiceStore): StreamContext | null {
   const session = active;
   const { connectedChannelId, localIdentity } = store.getState();
-  if (!session?.native || session.disposed || connectedChannelId !== session.channelId || !localIdentity) return null;
+  if (!session || session.disposed || connectedChannelId !== session.channelId || !localIdentity) return null;
   return {
     channelId: session.channelId,
     selfId: localIdentity,

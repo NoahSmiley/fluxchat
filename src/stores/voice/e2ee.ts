@@ -2,11 +2,11 @@
 // (CallE2EE), where its frame keys go, the gateway's e2ee_* events, and the call's status in the
 // voice store.
 //
-// Frame keys go to whatever encrypts that purpose's frames: voice to the native engine in the
-// desktop app or to the voice room's key provider in a browser; screen to the screen room's key
-// provider (for `<userId>` and `<userId>-stream`), to the native stream (our own, in the desktop
-// app), and to a screen-share pop-out over the window channel. The latest key per sender is kept
-// so a pop-out that opens mid-call, or a stream that starts mid-call, gets them too.
+// Frame keys go to whatever encrypts or decrypts that purpose's frames: voice to the native
+// engine; screen to the screen room's key provider (for `<userId>` and `<userId>-stream`), to the
+// native stream (our own), and to a screen-share pop-out over the window channel. The latest key
+// per sender is kept so a pop-out that opens mid-call, or a stream that starts mid-call, gets them
+// too.
 import type { RoomOptions } from "livekit-client";
 import type { E2EEServerEvent } from "@/types/shared.js";
 import { broadcastState } from "@/lib/broadcast.js";
@@ -33,11 +33,11 @@ export function encryptedRoom(keys: FluxKeyProvider, workers: Worker[]): E2EEOpt
 /**
  * Where one call's frame keys go, remembering the latest per sender for late arrivals.
  *
- * A member's `screen` key decrypts both of their screen room identities: `<userId>` (a browser
- * share) and `<userId>-stream` (the desktop app's native stream, docs/STREAMING.md), so every
- * viewer installs it under both. In the desktop app our own `screen` key also goes to the
- * native stream for `<userId>-stream`, installed then switched to on `e2ee_execute` like native
- * voice, and installed again whenever a stream starts (stopping one drops its keys).
+ * A member's `screen` key decrypts both of their screen room identities: `<userId>` and
+ * `<userId>-stream` (the native stream, docs/STREAMING.md), so every viewer installs it under
+ * both. Our own `screen` key goes to the native stream for `<userId>-stream`, installed then
+ * switched to on `e2ee_execute` like voice, and installed again whenever a stream starts
+ * (stopping one drops its keys).
  */
 export class CallKeys implements KeySink {
   /** The latest screen key per screen room identity (ours included), for pop-outs. */
@@ -45,43 +45,25 @@ export class CallKeys implements KeySink {
   /** The native stream's key changes, one at a time so the last one asked for wins. */
   private streamKeys: Promise<void> = Promise.resolve();
 
-  constructor(
-    private readonly selfId: string,
-    private readonly targets: {
-      /** The browser voice room's provider; null when voice runs in the native engine. */
-      voice: FluxKeyProvider | null;
-      screen: FluxKeyProvider;
-      /** Screen share is published by the native stream (the desktop app). */
-      nativeStream?: boolean;
-    },
-  ) {}
+  constructor(private readonly selfId: string, private readonly screenKeys: FluxKeyProvider) {}
 
   setRemoteKey(purpose: FramePurpose, identity: string, index: number, key: Uint8Array): Promise<void> {
-    if (purpose === "voice") {
-      return this.targets.voice ? this.targets.voice.setKey(identity, index, key) : nativeVoice.setE2EEKey(identity, index, key);
-    }
+    if (purpose === "voice") return nativeVoice.setE2EEKey(identity, index, key);
     const identities = screenKeyIdentities(identity);
     this.rememberScreen(identities, index, key);
-    return Promise.all(identities.map((id) => this.targets.screen.setKey(id, index, key))).then(() => {});
+    return Promise.all(identities.map((id) => this.screenKeys.setKey(id, index, key))).then(() => {});
   }
 
   setOwnKey(purpose: FramePurpose, index: number, key: Uint8Array): void {
     if (purpose === "voice") {
-      if (this.targets.voice) {
-        // livekit-client starts sending with an own key the moment it is set.
-        void this.targets.voice.setKey(this.selfId, index, key);
-      } else {
-        nativeVoice.setE2EEKey(this.selfId, index, key)
-          .then(() => nativeVoice.setSendKeyIndex(index))
-          .catch((e) => dbg("E2EE", "Native own key failed", e));
-      }
+      nativeVoice.setE2EEKey(this.selfId, index, key)
+        .then(() => nativeVoice.setSendKeyIndex(index))
+        .catch((e) => dbg("E2EE", "Native own key failed", e));
       return;
     }
-    // A browser share sends as us; the webview never subscribes to our own native stream, but
-    // a pop-out may watch it, so it gets that key as well.
-    void this.targets.screen.setKey(this.selfId, index, key);
+    // The webview never subscribes to our own native stream, but a pop-out may watch it.
     this.rememberScreen(screenKeyIdentities(this.selfId), index, key);
-    if (this.targets.nativeStream) void this.syncNativeStreamKey();
+    void this.syncNativeStreamKey();
   }
 
   /** Our latest own `screen` key, if the call has given us one. */

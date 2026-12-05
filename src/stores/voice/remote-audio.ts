@@ -1,9 +1,6 @@
 import type { RemoteTrack } from "livekit-client";
 import { dbg } from "@/lib/debug.js";
 
-/** `AudioContext.setSinkId` is not in the TypeScript DOM lib yet. */
-type OutputAudioContext = AudioContext & { setSinkId?: (sinkId: string) => Promise<void> };
-
 interface PlayingTrack {
   identity: string;
   track: RemoteTrack;
@@ -17,24 +14,22 @@ interface PlayingTrack {
 const clampUnit = (value: number) => Math.min(Math.max(value, 0), 1);
 
 /**
- * Playback of every remote audio track in one voice session:
+ * Playback of a call's screen share audio, track by track (keyed by track SID):
  *
  *   track.attach() <audio> → MediaElementSource → participant gain → master gain → output device
  *
  * The participant gain carries that user's volume (0–2) and the master gain the speaker volume, or 0
  * while deafened. Elements stay at volume 1 because Chromium applies element.volume before the
- * source node, so setting both attenuates twice. If Web Audio is unavailable the element plays
+ * source node, so setting both attenuates twice. An element Web Audio can't take (LiveKit reuses
+ * audio elements, and one routed into an earlier call's graph can't be routed again) plays
  * directly and its own volume carries the product, clamped to 0–1.
- *
- * Tracks are keyed by track SID, not participant: a participant's microphone and screen-share
- * audio play side by side.
  */
 export class RemoteAudio {
-  private readonly ctx: OutputAudioContext | null = null;
+  private readonly ctx: AudioContext | null = null;
   private readonly master: GainNode | null = null;
   private readonly tracks = new Map<string, PlayingTrack>();
 
-  constructor(private masterVolume: number, outputDeviceId: string) {
+  constructor(private masterVolume: number) {
     try {
       this.ctx = new AudioContext();
       this.master = this.ctx.createGain();
@@ -45,7 +40,6 @@ export class RemoteAudio {
       this.ctx = null;
       this.master = null;
     }
-    if (outputDeviceId) this.setOutputDevice(outputDeviceId);
   }
 
   add(trackSid: string, track: RemoteTrack, identity: string, volume: number) {
@@ -97,11 +91,6 @@ export class RemoteAudio {
     for (const playing of this.tracks.values()) {
       if (!playing.gain) playing.element.volume = clampUnit(playing.volume * volume);
     }
-  }
-
-  /** Routes the Web Audio output; LiveKit's switchActiveDevice covers element-only playback. */
-  setOutputDevice(deviceId: string) {
-    this.ctx?.setSinkId?.(deviceId).catch((e) => dbg("voice", "AudioContext.setSinkId failed", e));
   }
 
   dispose() {

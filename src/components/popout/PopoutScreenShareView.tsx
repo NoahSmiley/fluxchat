@@ -9,7 +9,6 @@ import { reportDecoders } from "@/stores/voice/decode-caps.js";
 import { playScreenShareAtOnce } from "@/stores/voice/playout.js";
 import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
-import { isTauri } from "@/lib/tauri.js";
 import { Badge, IconButton, Spinner } from "@/components/ui/index.js";
 import { ViewQualityMenu } from "@/components/voice/StreamTile.js";
 import { useLayerRequest } from "@/components/voice/useScreenShareVideo.js";
@@ -29,26 +28,20 @@ const PHASE_TEXT: Record<Exclude<ViewerPhase, "live">, string> = {
   failed: "Could not connect to the stream",
 };
 
-function closeWindow() {
-  import("@tauri-apps/api/window").then((m) => m.getCurrentWindow().close()).catch(() => {});
-}
+const currentWindow = () => import("@tauri-apps/api/window").then((m) => m.getCurrentWindow());
 
-async function setWindowFullscreen(on: boolean) {
-  if (isTauri) {
-    const { getCurrentWindow } = await import("@tauri-apps/api/window");
-    await getCurrentWindow().setFullscreen(on);
-  } else if (on) {
-    await document.documentElement.requestFullscreen();
-  } else if (document.fullscreenElement) {
-    await document.exitFullscreen();
-  }
+function closeWindow() {
+  currentWindow().then((w) => w.close()).catch(() => {});
 }
 
 /** Fills the window with the stream; Escape or the button leaves. */
 function useFullscreen() {
   const [fullscreen, setFullscreen] = useState(false);
   const set = useCallback((on: boolean) => {
-    setWindowFullscreen(on).then(() => setFullscreen(on)).catch((e) => dbg("voice", "Fullscreen failed", e));
+    currentWindow()
+      .then((w) => w.setFullscreen(on))
+      .then(() => setFullscreen(on))
+      .catch((e) => dbg("voice", "Fullscreen failed", e));
   }, []);
 
   useEffect(() => {
@@ -56,16 +49,8 @@ function useFullscreen() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") set(false);
     };
-    // The browser leaves fullscreen on Escape by itself; follow it.
-    const onChange = () => {
-      if (!isTauri && !document.fullscreenElement) setFullscreen(false);
-    };
     window.addEventListener("keydown", onKey);
-    document.addEventListener("fullscreenchange", onChange);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      document.removeEventListener("fullscreenchange", onChange);
-    };
+    return () => window.removeEventListener("keydown", onKey);
   }, [fullscreen, set]);
 
   return [fullscreen, set] as const;
@@ -208,9 +193,9 @@ export function PopoutScreenShareView() {
         return;
       }
       if (message.type !== "voice-state") return;
-      const { connectedChannelId: channelId, screenSharerParticipantId: member, screenSharerUsername } = message;
-      // Older main windows don't say the identity: then it is the member's own.
-      const identity = message.screenSharerIdentity ?? member;
+      const {
+        connectedChannelId: channelId, screenSharerParticipantId: member, screenSharerIdentity: identity, screenSharerUsername,
+      } = message;
 
       if (!channelId || !member || !identity) {
         disconnect();

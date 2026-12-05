@@ -148,16 +148,12 @@ function picture(target: NativeStreamTarget, max: number): string {
 
 /** The live stream's numbers: 1440p60 HEVC from a MacBook display, a second in. */
 export const LIVE_STATS: NativeStreamStats = {
-  state: "live", codec: "hevc", negotiatedCodec: "video/H265", mode: "motion",
+  codec: "hevc", mode: "motion",
   captureWidth: 3456, captureHeight: 2234, width: 2228, height: 1440, fps: 60,
-  captureFps: 58.6, repeatFps: 1.4, encodedFps: 60, encodeMs: 3.1, encodeMaxMs: 5.4,
-  bitrateKbps: 17_840, targetKbps: 20_000, firstTargetKbps: 20_000, presetKbps: 20_000, encoderKbps: 20_000,
-  framesCaptured: 5_412, framesRepeated: 96, framesEncoded: 5_508, framesSent: 5_508,
-  droppedQueue: 0, droppedEncoder: 0, droppedSend: 0, droppedWebrtc: 0, skippedRate: 0, skippedInsecure: 12,
-  keyframes: 3, keyframeRequests: 2, resolutionChanges: 0, encoderErrors: 0, audioFramesSent: 4_610,
-  rtpFramesEncoded: 5_508, rtpFramesSent: 5_508, rtpKeyFrames: 3, packetsSent: 61_220, retransmittedPackets: 4,
-  nackCount: 2, pliCount: 1, firCount: 0, packetSendDelayMs: 1.2, rttMs: 3.4, fractionLost: 0,
-  availableOutgoingKbps: 41_200, qualityLimitation: "none",
+  captureFps: 58.6, encodedFps: 60, encodeMs: 3.1, encodeMaxMs: 5.4,
+  bitrateKbps: 17_840, targetKbps: 20_000,
+  droppedQueue: 0, droppedEncoder: 0, droppedSend: 0, droppedWebrtc: 0,
+  packetSendDelayMs: 1.2, rttMs: 3.4, fractionLost: 0, qualityLimitation: "none",
 };
 
 export type StreamScene = "picker" | "permission" | "live" | "fallback" | "ended" | null;
@@ -174,7 +170,7 @@ export function applyStreamScene(scene: StreamScene) {
     permissionDenied: scene === "permission",
     thumbnails: scene === "permission" ? {} : thumbnails,
     caps: CAPS,
-    live: live ? { target: TARGETS[0], choice, info: { identity: "noah-stream", codec: "hevc", width: 2228, height: 1440, fps: 60, bitrateKbps: 20_000, audio: true } } : null,
+    live: live ? { target: TARGETS[0] } : null,
     engineState: live ? "live" : null,
     encryption: live ? "ok" : null,
     stats: live ? LIVE_STATS : null,

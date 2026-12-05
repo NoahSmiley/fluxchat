@@ -3,7 +3,7 @@ import { gateway } from "@/lib/ws.js";
 import { broadcastState, onCommand, isPopout } from "@/lib/broadcast.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { updateLobbyMusic } from "./lobby.js";
-import { noteRename, syncParticipants, syncScreenSharers } from "./participants.js";
+import { noteRename, syncScreenSharers } from "./participants.js";
 import { activeSession, initNativeVoice, reannounceVoiceState } from "./session.js";
 import type { VoiceState, VoiceStore } from "./types.js";
 
@@ -40,7 +40,6 @@ function handleRename(store: VoiceStore, userId: string, username: string) {
       occupants.some((p) => p.userId === userId) ? occupants.map((p) => (p.userId === userId ? { ...p, username } : p)) : occupants,
     ])),
   }));
-  syncParticipants(store);
   syncScreenSharers(store);
 }
 

@@ -12,7 +12,7 @@ import { isPopout } from "@/lib/broadcast.js";
  * below: hardware capture and encoding); the webview only watches.
  */
 
-/** Native voice runs in the desktop app's main window; pop-outs and browsers use the web path. */
+/** Voice runs natively in the desktop app's main window; pop-outs only watch streams. */
 export function isNativeVoice(): boolean {
   return isTauri && !isPopout();
 }
@@ -51,7 +51,6 @@ interface NativeDeviceStatus {
   outputError: string | null;
   inputFallback: boolean;
   outputFallback: boolean;
-  aecDelayMs: number;
 }
 
 export interface NativeModel {
@@ -69,24 +68,21 @@ export interface NativeModel {
 
 type NativeConnectionState = "connecting" | "connected" | "reconnecting" | "disconnected";
 
+/** The engine's pipeline, measured: what settings, the Debug tab and the call readout show of it. */
 export interface NativeStats {
   running: boolean;
   micTest: boolean;
   connection: NativeConnectionState | null;
   inputDbfs: number;
   processedDbfs: number;
-  playbackDbfs: number;
   speechProbability: number;
-  voiceActive: boolean;
-  transmitting: boolean;
   model: string;
   switching: boolean;
   noiseFallback: string | null;
   captureLatencyMs: number;
   processMs: number;
   processMaxMs: number;
-  echo: { erlDb: number | null; erleDb: number | null; delayMs: number | null; residualEchoLikelihood: number | null };
-  aecDelayMs: number;
+  echo: { erleDb: number | null; delayMs: number | null };
   inputLatencyMs: number;
   outputLatencyMs: number;
   playoutBufferMs: number;
@@ -103,16 +99,11 @@ export interface NativeStats {
   playoutLeadMs: number;
   /** Device callbacks that found nothing rendered. */
   deviceUnderruns: number;
-  /** Remote audio pulled on the output device's clock: pulls made, remote streams fed that way. */
-  playoutPulls: number;
-  pulledSources: number;
   limiterBlocks: number;
-  /** Voice gating: the gate is open, times it opened, frames sent as pre-roll. */
+  /** Voice gating: the gate is open, and the times it opened. */
   gateOpen: boolean;
   gateOpenings: number;
-  prerollFrames: number;
   inputOverflows: number;
-  echoReferenceDropped: number;
   framesSent: number;
   sendFailures: number;
   remoteTracks: number;
@@ -202,26 +193,11 @@ export interface NativeStreamRequest {
   cursor?: boolean;
 }
 
-export interface NativeStreamInfo {
-  /** `<userId>-stream`. */
-  identity: string;
-  /** The codec published, after any fallback. */
-  codec: NativeStreamCodec;
-  width: number;
-  height: number;
-  fps: number;
-  bitrateKbps: number;
-  audio: boolean;
-}
-
 export type NativeStreamState = "starting" | "live" | "reconnecting" | "stopped";
 
-/** The stream pipeline once a second: what each stage did and where frames were lost. */
+/** The stream pipeline once a second, as far as the stream's details show it. */
 export interface NativeStreamStats {
-  state: NativeStreamState;
   codec: string;
-  /** What the server negotiated for the video (`video/H265`, `video/H264`). */
-  negotiatedCodec: string;
   mode: string;
   captureWidth: number;
   captureHeight: number;
@@ -230,45 +206,20 @@ export interface NativeStreamStats {
   height: number;
   fps: number;
   captureFps: number;
-  repeatFps: number;
   encodedFps: number;
   encodeMs: number;
   encodeMaxMs: number;
-  /** Encoded over the last second; the network's target (and its first); the preset's ceiling. */
+  /** Encoded over the last second, and the network's target. */
   bitrateKbps: number;
   targetKbps: number;
-  firstTargetKbps: number;
-  presetKbps: number;
-  encoderKbps: number;
-  framesCaptured: number;
-  framesRepeated: number;
-  framesEncoded: number;
-  framesSent: number;
   /** Frames lost, by stage: capture outran the encoder; the encoder; LiveKit's source; WebRTC. */
   droppedQueue: number;
   droppedEncoder: number;
   droppedSend: number;
   droppedWebrtc: number;
-  /** Skipped on purpose: Detail mode's lower frame rate; not yet encrypted. */
-  skippedRate: number;
-  skippedInsecure: number;
-  keyframes: number;
-  keyframeRequests: number;
-  resolutionChanges: number;
-  encoderErrors: number;
-  audioFramesSent: number;
-  rtpFramesEncoded: number;
-  rtpFramesSent: number;
-  rtpKeyFrames: number;
-  packetsSent: number;
-  retransmittedPackets: number;
-  nackCount: number;
-  pliCount: number;
-  firCount: number;
   packetSendDelayMs: number;
   rttMs: number;
   fractionLost: number;
-  availableOutgoingKbps: number;
   qualityLimitation: string;
 }
 
@@ -284,10 +235,8 @@ export type NativeStreamEvent =
   | { type: "streamEncryption"; identity: string; state: NativeEncryptionState };
 
 /** A still picture of a target, for the Go Live picker. */
-export interface NativeStreamThumbnail {
+interface NativeStreamThumbnail {
   id: string;
-  width: number;
-  height: number;
   /** `data:image/jpeg;base64,...` */
   dataUrl: string;
 }
@@ -307,8 +256,11 @@ export const nativeStream = {
   thumbnails: (ids: string[], maxSize: number) => invoke<NativeStreamThumbnail[]>("stream_thumbnails", { ids, maxSize }),
   /** The hardware encoders, measured (about a second the first time). */
   caps: () => invoke<NativeStreamCaps[]>("stream_caps"),
-  /** Set the stream's key and send index first: until then nothing it sends can be decrypted. */
-  start: (request: NativeStreamRequest) => invoke<NativeStreamInfo>("stream_start", { request }),
+  /**
+   * Set the stream's key and send index first: until then nothing it sends can be decrypted.
+   * Resolves to the codec published, after any fallback.
+   */
+  start: (request: NativeStreamRequest) => invoke<{ codec: NativeStreamCodec }>("stream_start", { request }),
   /** Stops the stream and drops its keys (set them again before the next one). */
   stop: () => invoke<void>("stream_stop"),
   /**
@@ -325,7 +277,6 @@ export const nativeStream = {
    * new codec is a keyframe. Resolves to the codec now streamed.
    */
   setCodec: (codec: NativeStreamCodec) => invoke<NativeStreamCodec>("stream_set_codec", { codec }),
-  stats: () => invoke<NativeStreamStats>("stream_stats"),
   /** Opens System Settings at Screen Recording (macOS), where Flux is allowed to capture. */
   openPermissionSettings: () => invoke<void>("stream_open_permission_settings"),
   /** Subscribes to the stream's notifications alone; resolves to the unsubscribe function. */

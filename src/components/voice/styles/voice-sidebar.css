@@ -22,7 +22,9 @@
   color: var(--text-primary);
 }
 
-.voice-user-main {
+/* A person's row, and a room's row in voice-rooms.css (which narrows its padding). */
+.voice-user-main,
+.room-row-main {
   display: flex;
   align-items: center;
   flex: 1;
@@ -39,7 +41,8 @@
   border-radius: inherit;
   cursor: pointer;
 }
-.voice-user-main:focus-visible {
+.voice-user-main:focus-visible,
+.room-row-main:focus-visible {
   outline-offset: -2px;
 }
 

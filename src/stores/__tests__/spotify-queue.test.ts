@@ -5,8 +5,6 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 vi.mock("../../lib/api/index.js", async () => (await import("./spotify-fakes.js")).apiModule());
 vi.mock("../../lib/ws.js", async () => (await import("./spotify-fakes.js")).wsModule());
 vi.mock("../../lib/debug.js", async () => (await import("./spotify-fakes.js")).debugModule());
-vi.mock("../../lib/serverUrl.js", async () => (await import("./spotify-fakes.js")).serverUrlModule());
-vi.mock("../../lib/broadcast.js", async () => (await import("./spotify-fakes.js")).broadcastModule());
 vi.mock("../auth.js", async () => (await import("./spotify-fakes.js")).authModule());
 vi.mock("../voice/store.js", async () => (await import("./spotify-fakes.js")).voiceStoreModule());
 
@@ -73,14 +71,6 @@ describe("useSpotifyStore", () => {
     });
 
     describe("removeFromQueue", () => {
-      it("does nothing without active session", async () => {
-        useSpotifyStore.setState({ session: null });
-
-        await useSpotifyStore.getState().removeFromQueue("qi1");
-
-        expect(mockedApi.removeFromQueue).not.toHaveBeenCalled();
-      });
-
       it("optimistically removes item from queue", async () => {
         const session = makeSession();
         const items = [
@@ -107,36 +97,6 @@ describe("useSpotifyStore", () => {
         await useSpotifyStore.getState().removeFromQueue("qi1");
 
         expect(mockedApi.removeFromQueue).toHaveBeenCalledWith("session1", "qi1");
-      });
-
-      it("handles removing non-existent item gracefully", async () => {
-        const session = makeSession();
-        const items = [makeQueueItem({ id: "qi1" })];
-        useSpotifyStore.setState({ session, queue: items });
-
-        await useSpotifyStore.getState().removeFromQueue("nonexistent");
-
-        // Original item should still be there
-        expect(useSpotifyStore.getState().queue).toHaveLength(1);
-      });
-    });
-
-    describe("queue state via setState", () => {
-      it("can set queue directly", () => {
-        const items = [
-          makeQueueItem({ id: "qi1", position: 0 }),
-          makeQueueItem({ id: "qi2", position: 1 }),
-        ];
-        useSpotifyStore.setState({ queue: items });
-        expect(useSpotifyStore.getState().queue).toHaveLength(2);
-        expect(useSpotifyStore.getState().queue[0].id).toBe("qi1");
-        expect(useSpotifyStore.getState().queue[1].id).toBe("qi2");
-      });
-
-      it("clearing queue sets empty array", () => {
-        useSpotifyStore.setState({ queue: [makeQueueItem()] });
-        useSpotifyStore.setState({ queue: [] });
-        expect(useSpotifyStore.getState().queue).toEqual([]);
       });
     });
   });

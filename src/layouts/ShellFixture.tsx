@@ -6,7 +6,6 @@ import { useDMStore } from "@/stores/dm/index.js";
 import { useNotifStore } from "@/stores/notifications.js";
 import { useUIStore, type SidebarPosition } from "@/stores/ui.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
-import { clearSpeakingLevels, setSpeakingLevels } from "@/stores/voice/levels.js";
 import { ServerSidebar } from "@/components/sidebar/ServerSidebar.js";
 import { ChannelSidebar } from "@/components/sidebar/ChannelSidebar.js";
 import { DMSidebar } from "@/components/sidebar/DMSidebar.js";
@@ -29,7 +28,6 @@ import { AppLayout, EmptyState } from "./MainLayout.js";
  *   ?voice=0                      not in voice
  *   ?toasts=1                     a knock, an invite and the update notice
  *   ?login=error|waiting          sign-in states
- *   ?live=1                       animate the speakers' levels
  */
 
 const SERVER_ID = "fx-server";
@@ -98,7 +96,6 @@ function useFixtureStores(params: URLSearchParams) {
   const rail = (params.get("rail") ?? "left") as SidebarPosition;
   const inVoice = params.get("voice") !== "0";
   const view = params.get("view") ?? "channels";
-  const live = params.get("live") === "1";
   const [ready, setReady] = useState(false);
 
   useLayoutEffect(() => {
@@ -184,23 +181,6 @@ function useFixtureStores(params: URLSearchParams) {
       useUIStore.setState({ sidebarPosition: before.rail });
     };
   }, [params, rail, inVoice, view]);
-
-  // Speakers: maya loud, noah quiet; with ?live=1 their levels move like speech.
-  useEffect(() => {
-    if (!inVoice) return;
-    let t = 0;
-    const tick = () => {
-      t += 1;
-      const wobble = live ? 0.5 + 0.5 * Math.sin(t / 3) * Math.sin(t / 7) : 0.5;
-      setSpeakingLevels([["u-maya", 0.08 + 0.25 * wobble], ["u-noah", 0.03]]);
-    };
-    tick();
-    const timer = live ? setInterval(tick, 50) : undefined;
-    return () => {
-      clearInterval(timer);
-      clearSpeakingLevels();
-    };
-  }, [inVoice, live]);
 
   // For scripts: people joining and leaving rooms, to see the rows fold in and out.
   useEffect(() => {

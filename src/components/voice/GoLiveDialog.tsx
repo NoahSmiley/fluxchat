@@ -4,7 +4,7 @@ import { AppWindow, LayoutGrid, Monitor, Radio, ShieldAlert } from "lucide-react
 import { useGoLiveStore } from "@/stores/voice/native-stream.js";
 import {
   frameRateOptions, resolutionOptions, startingMbps, streamSize,
-  type GoLiveChoice, type GoLiveResolution, type GoLiveTab,
+  type GoLiveChoice, type GoLiveTab,
 } from "@/stores/voice/go-live.js";
 import type { NativeStreamMode, NativeStreamTarget } from "@/stores/voice/native.js";
 import { Button, Dialog, SegmentedControl, Spinner, Toggle, isMac, type SegmentOption } from "@/components/ui/index.js";
@@ -17,13 +17,6 @@ const TABS: SegmentOption<GoLiveTab>[] = [
   { value: "window", label: "Windows", icon: <AppWindow /> },
   { value: "application", label: "Applications", icon: <LayoutGrid /> },
 ];
-
-const RESOLUTION_LABEL: Record<GoLiveResolution, string> = {
-  source: "Source",
-  "1440p": "1440p",
-  "1080p": "1080p",
-  "720p": "720p",
-};
 
 const MODES: SegmentOption<NativeStreamMode>[] = [
   { value: "motion", label: "Motion" },
@@ -73,13 +66,12 @@ function TargetCard({ target, thumbnail, selected, onSelect, onConfirm }: {
 
 /** What Screen Recording permission is and how to give it, in place of the targets. */
 function PermissionHelp({ onOpenSettings, onRetry }: { onOpenSettings: () => void; onRetry: () => void }) {
-  const mac = isMac;
   return (
     <div className="golive-permission" role="alert">
       <ShieldAlert className="golive-permission-icon" aria-hidden="true" />
       <div className="golive-permission-text">
         <h3 className="golive-permission-title">Flux can't see your screen yet</h3>
-        {mac ? (
+        {isMac ? (
           <ol className="golive-permission-steps">
             <li>Open System Settings and go to Privacy & Security, then Screen & System Audio Recording.</li>
             <li>Turn on Flux.</li>
@@ -89,8 +81,8 @@ function PermissionHelp({ onOpenSettings, onRetry }: { onOpenSettings: () => voi
           <p>Screen capture is turned off for apps on this computer. Allow it in your privacy settings, then try again.</p>
         )}
         <div className="golive-permission-actions">
-          {mac && <Button variant="primary" size="sm" onClick={onOpenSettings}>Open System Settings</Button>}
-          <Button variant={mac ? "ghost" : "secondary"} size="sm" onClick={onRetry}>Try again</Button>
+          {isMac && <Button variant="primary" size="sm" onClick={onOpenSettings}>Open System Settings</Button>}
+          <Button variant={isMac ? "ghost" : "secondary"} size="sm" onClick={onRetry}>Try again</Button>
         </div>
       </div>
     </div>
@@ -225,7 +217,7 @@ export function GoLiveDialog() {
                 size="sm"
                 value={choice.resolution}
                 onChange={(resolution) => pick({ resolution })}
-                options={resolutions.map((r) => ({ value: r.value, label: RESOLUTION_LABEL[r.value], disabled: !!r.unavailable }))}
+                options={resolutions.map((r) => ({ value: r.value, label: r.value === "source" ? "Source" : r.value, disabled: !!r.unavailable }))}
               />
             </SettingRow>
             <SettingRow label="Frame rate" hint={choice.resolution === "source" ? "Your display's refresh rate" : undefined}>

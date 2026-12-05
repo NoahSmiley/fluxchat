@@ -1,62 +1,11 @@
 import { ConnectionState, RoomEvent, Track, type Participant, type RemoteTrackPublication, type Room, type TrackPublication } from "livekit-client";
 import { playStreamEndSound, playStreamStartSound } from "@/lib/sounds.js";
-import { updateLobbyMusic } from "./lobby.js";
-import { syncParticipants, syncScreenSharers } from "./participants.js";
+import { syncScreenSharers } from "./participants.js";
 import { playScreenShareAtOnce } from "./playout.js";
 import type { RemoteAudio } from "./remote-audio.js";
 import { streamIdentity } from "./stream-identity.js";
 import type { VoiceStore } from "./types.js";
 import { bindWatching, cuesAllowed } from "./watching.js";
-
-interface RoomBindings {
-  store: VoiceStore;
-  remoteAudio: RemoteAudio;
-  onDisconnected: () => void;
-}
-
-interface VoiceRoomBindings extends RoomBindings {
-  /** False in hybrid deployments, where screen share lives on a separate room. */
-  carriesScreenShare: boolean;
-  onMicPublished: () => void;
-}
-
-/** Participants, mute and deafen state, remote audio, and screen share unless that is hybrid. */
-export function bindVoiceRoom(room: Room, bindings: VoiceRoomBindings) {
-  const { store } = bindings;
-  const participantsChanged = () => syncParticipants(store);
-  room
-    .on(RoomEvent.ParticipantConnected, () => {
-      syncParticipants(store);
-      updateLobbyMusic(store);
-    })
-    .on(RoomEvent.ParticipantDisconnected, () => {
-      syncParticipants(store);
-      syncScreenSharers(store);
-      updateLobbyMusic(store);
-    })
-    .on(RoomEvent.ParticipantMetadataChanged, participantsChanged)
-    .on(RoomEvent.TrackMuted, participantsChanged)
-    .on(RoomEvent.TrackUnmuted, participantsChanged)
-    .on(RoomEvent.TrackSubscribed, (track) => {
-      if (track.kind === Track.Kind.Audio) participantsChanged();
-    })
-    .on(RoomEvent.TrackUnsubscribed, (track) => {
-      if (track.kind === Track.Kind.Audio) participantsChanged();
-    })
-    .on(RoomEvent.LocalTrackPublished, (publication) => {
-      if (publication.source === Track.Source.Microphone) bindings.onMicPublished();
-    })
-    .on(RoomEvent.Disconnected, bindings.onDisconnected);
-  bindRemoteAudio(room, bindings);
-  if (bindings.carriesScreenShare) bindScreenShare(room, store);
-}
-
-/** The hybrid screen room: screen share video and its audio. */
-export function bindScreenRoom(room: Room, bindings: RoomBindings) {
-  room.on(RoomEvent.Disconnected, bindings.onDisconnected);
-  bindRemoteAudio(room, bindings);
-  bindScreenShare(room, bindings.store);
-}
 
 /**
  * A participant counts as unreadable this long after their last decryption error. livekit-client
@@ -90,17 +39,31 @@ function declineOwnStream(room: Room, publication: TrackPublication, participant
   return true;
 }
 
-function bindRemoteAudio(room: Room, { store, remoteAudio }: RoomBindings) {
+/** The screen room: who shares, their video and audio, and whose frames don't decrypt. */
+export function bindScreenRoom(room: Room, store: VoiceStore, remoteAudio: RemoteAudio, onDisconnected: () => void) {
+  const sharersChanged = () => syncScreenSharers(store);
+  /** A stream starting or ending, ours included; not while the room connects or leaves. */
+  const cue = (play: () => void) => {
+    if (room.state === ConnectionState.Connected && cuesAllowed(store)) play();
+  };
   room
+    .on(RoomEvent.Disconnected, onDisconnected)
     .on(RoomEvent.EncryptionError, (_error, participant) => {
       if (participant && !participant.isLocal) setUnreadable(store, participant.identity, true);
     })
     .on(RoomEvent.ParticipantEncryptionStatusChanged, (encrypted, participant) => {
       if (participant && !participant.isLocal && encrypted) setUnreadable(store, participant.identity, false);
     })
-    .on(RoomEvent.ParticipantDisconnected, (participant) => setUnreadable(store, participant.identity, false))
+    .on(RoomEvent.ParticipantDisconnected, (participant) => setUnreadable(store, participant.identity, false));
+  bindWatching(room, store);
+  room
     .on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
-      if (track.kind !== Track.Kind.Audio || declineOwnStream(room, publication, participant)) return;
+      if (declineOwnStream(room, publication, participant)) return;
+      if (track.kind === Track.Kind.Video) {
+        if (publication.source === Track.Source.ScreenShare) playScreenShareAtOnce(track);
+        sharersChanged();
+        return;
+      }
       // livekit-client plays a track the server marks unencrypted as it comes; calls fail closed.
       if (!publication.isEncrypted) {
         setUnreadable(store, participant.identity, true, { expires: false });
@@ -111,25 +74,10 @@ function bindRemoteAudio(room: Room, { store, remoteAudio }: RoomBindings) {
       remoteAudio.add(publication.trackSid, track, participant.identity, volume);
     })
     .on(RoomEvent.TrackUnsubscribed, (track, publication) => {
-      if (track.kind === Track.Kind.Audio) remoteAudio.remove(publication.trackSid);
-    });
-}
-
-function bindScreenShare(room: Room, store: VoiceStore) {
-  const sharersChanged = () => syncScreenSharers(store);
-  /** A stream starting or ending, ours included; not while the room connects or leaves. */
-  const cue = (play: () => void) => {
-    if (room.state === ConnectionState.Connected && cuesAllowed(store)) play();
-  };
-  bindWatching(room, store);
-  room
-    .on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
-      if (track.kind !== Track.Kind.Video || declineOwnStream(room, publication, participant)) return;
-      if (publication.source === Track.Source.ScreenShare) playScreenShareAtOnce(track);
-      sharersChanged();
-    })
-    .on(RoomEvent.TrackUnsubscribed, (track) => {
-      if (track.kind !== Track.Kind.Video) return;
+      if (track.kind === Track.Kind.Audio) {
+        remoteAudio.remove(publication.trackSid);
+        return;
+      }
       track.detach();
       sharersChanged();
     })
@@ -142,20 +90,6 @@ function bindScreenShare(room: Room, store: VoiceStore) {
     })
     .on(RoomEvent.TrackUnpublished, (publication) => {
       if (publication.source === Track.Source.ScreenShare) cue(playStreamEndSound);
-      sharersChanged();
-    })
-    .on(RoomEvent.LocalTrackPublished, (publication) => {
-      if (publication.source === Track.Source.ScreenShare) {
-        store.setState({ isScreenSharing: true });
-        cue(playStreamStartSound);
-      }
-      sharersChanged();
-    })
-    .on(RoomEvent.LocalTrackUnpublished, (publication) => {
-      if (publication.source === Track.Source.ScreenShare) {
-        store.setState({ isScreenSharing: false });
-        cue(playStreamEndSound);
-      }
       sharersChanged();
     });
 }

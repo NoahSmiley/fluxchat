@@ -1,35 +1,23 @@
 import { describe, it, expect } from "vitest";
-import { gradeOf, readTransport } from "../callQuality.js";
+import { gradeOf, readRtt } from "../callQuality.js";
 import { avatarSizeFor, tileLayout } from "../tileLayout.js";
 
-describe("readTransport", () => {
-  it("takes the round trip from the selected candidate pair, and loss and jitter from the server's report", () => {
-    const figures = readTransport([
-      { type: "candidate-pair", nominated: false, state: "waiting", currentRoundTripTime: 0.5 },
+describe("readRtt", () => {
+  it("takes the round trip from the selected candidate pair, and knows nothing from an empty report", () => {
+    expect(readRtt([
       { type: "candidate-pair", nominated: true, state: "succeeded", currentRoundTripTime: 0.024 },
-      { type: "remote-inbound-rtp", kind: "audio", fractionLost: 0.004, roundTripTime: 0.03, jitter: 0.0031 },
-      { type: "remote-inbound-rtp", kind: "video", fractionLost: 0.5 },
-    ]);
-    expect(figures.rttMs).toBeCloseTo(24);
-    expect(figures.lossPercent).toBeCloseTo(0.4);
-    expect(figures.jitterMs).toBeCloseTo(3.1);
-  });
-
-  it("falls back to the report's round trip, and knows nothing from an empty report", () => {
-    expect(readTransport([{ type: "remote-inbound-rtp", kind: "audio", roundTripTime: 0.08 }]).rttMs).toBeCloseTo(80);
-    expect(readTransport([])).toEqual({ rttMs: null, lossPercent: null, jitterMs: null });
+      { type: "candidate-pair", nominated: false, state: "waiting", currentRoundTripTime: 0.5 },
+    ])).toBeCloseTo(24);
+    expect(readRtt([])).toBeNull();
   });
 });
 
 describe("gradeOf", () => {
-  it("grades by round trip and loss", () => {
-    expect(gradeOf(24, 0.4)).toBe("good");
-    expect(gradeOf(180, 0)).toBe("fair");
-    expect(gradeOf(40, 3)).toBe("fair");
-    expect(gradeOf(342, 0)).toBe("poor");
-    expect(gradeOf(30, 7.8)).toBe("poor");
-    expect(gradeOf(30, null)).toBe("good");
-    expect(gradeOf(null, null)).toBe("unknown");
+  it("grades by round trip", () => {
+    expect(gradeOf(24)).toBe("good");
+    expect(gradeOf(180)).toBe("fair");
+    expect(gradeOf(342)).toBe("poor");
+    expect(gradeOf(null)).toBe("unknown");
   });
 });
 
