@@ -22,12 +22,6 @@
 #include "rtc_base/checks.h"
 #include "rtc_base/logging.h"
 
-#if defined(__ANDROID__)
-#include <jni.h>
-#include "sdk/android/native_api/audio_device_module/audio_device_android.h"
-#include "sdk/android/native_api/base/init.h"
-#endif
-
 namespace livekit_ffi {
 
 AdmProxy::AdmProxy(const webrtc::Environment& env, webrtc::Thread* worker_thread)
@@ -106,18 +100,6 @@ bool AdmProxy::EnsurePlatformAdmCreated() {
   // This runs on the worker thread (see the RTC_RUN_ON annotation), so the
   // fresh ADM binds its sequence checker to the worker thread, exactly as an
   // eagerly constructed one would.
-#if defined(__ANDROID__)
-  // Use CreateAndroidAudioDeviceModule which properly uses GetAppContext()
-  // to get the application context set via ContextUtils.initialize().
-  platform_adm_ = webrtc::CreateAndroidAudioDeviceModule(
-      env_, webrtc::AudioDeviceModule::kPlatformDefaultAudio);
-
-  if (!platform_adm_) {
-    RTC_LOG(LS_ERROR) << "AdmProxy: CreateAndroidAudioDeviceModule returned nullptr. "
-                      << "Ensure ContextUtils.initialize() was called.";
-    return false;
-  }
-#else
   platform_adm_ = webrtc::CreateAudioDeviceModule(
       env_, webrtc::AudioDeviceModule::kPlatformDefaultAudio);
 
@@ -125,7 +107,6 @@ bool AdmProxy::EnsurePlatformAdmCreated() {
     RTC_LOG(LS_ERROR) << "AdmProxy: CreateAudioDeviceModule returned nullptr";
     return false;
   }
-#endif
 
   int32_t init_result = platform_adm_->Init();
   if (init_result != 0) {
@@ -865,20 +846,6 @@ int32_t AdmProxy::EnableBuiltInNS(bool enable) {
     return adm.EnableBuiltInNS(enable);
   });
 }
-
-#if defined(WEBRTC_IOS)
-int AdmProxy::GetPlayoutAudioParameters(webrtc::AudioParameters* params) const {
-  return WithPlatformAdm<int>(-1, [params](webrtc::AudioDeviceModule& adm) {
-    return adm.GetPlayoutAudioParameters(params);
-  });
-}
-
-int AdmProxy::GetRecordAudioParameters(webrtc::AudioParameters* params) const {
-  return WithPlatformAdm<int>(-1, [params](webrtc::AudioDeviceModule& adm) {
-    return adm.GetRecordAudioParameters(params);
-  });
-}
-#endif
 
 int32_t AdmProxy::SetObserver(webrtc::AudioDeviceObserver* observer) {
   return RunOnWorker([this, observer] {

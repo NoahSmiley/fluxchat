@@ -342,18 +342,6 @@ int32_t SyntheticAudioDevice::EnableBuiltInNS(bool enable) {
   return 0;
 }
 
-#if defined(WEBRTC_IOS)
-int SyntheticAudioDevice::GetPlayoutAudioParameters(
-    webrtc::AudioParameters* params) const {
-  return 0;
-}
-
-int SyntheticAudioDevice::GetRecordAudioParameters(
-    webrtc::AudioParameters* params) const {
-  return 0;
-}
-#endif  // WEBRTC_IOS
-
 int32_t SyntheticAudioDevice::SetObserver(webrtc::AudioDeviceObserver* observer) {
   return 0;
 }

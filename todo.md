@@ -3,8 +3,7 @@
 ## Known issues
 
 - Native voice: only macOS has been run. Windows (WASAPI, MMCSS for the audio workers, the global
-  push-to-talk path into the engine) and Linux (`SCHED_FIFO`, the APM shim and libwebrtc link) are
-  untested.
+  push-to-talk path into the engine) is untested.
 - Native voice: remote audio is pulled on libwebrtc's own 10 ms timer (the LiveKit SDK's synthetic
   audio device), not on the output device's clock, so the playout keeps a small buffer per source
   and corrects the drift; pulling NetEq from the device would need a patched webrtc-sys.

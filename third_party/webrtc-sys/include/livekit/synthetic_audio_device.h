@@ -111,11 +111,6 @@ class SyntheticAudioDevice : public webrtc::AudioDeviceModule {
   int32_t EnableBuiltInAGC(bool enable) override;
   int32_t EnableBuiltInNS(bool enable) override;
 
-#if defined(WEBRTC_IOS)
-  int GetPlayoutAudioParameters(webrtc::AudioParameters* params) const override;
-  int GetRecordAudioParameters(webrtc::AudioParameters* params) const override;
-#endif  // WEBRTC_IOS
-
   int32_t SetObserver(webrtc::AudioDeviceObserver* sink) override;
 
   // Flux: pulls 10 ms of remote audio now, on the caller's thread (the

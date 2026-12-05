@@ -9,6 +9,14 @@
 > `src/synthetic_audio_device.cpp` and
 > `include/livekit/synthetic_audio_device.h` are marked `Flux:`. The workspace
 > uses it through `[patch.crates-io]`.
+>
+> Flux builds it for macOS and Windows only, the platforms the desktop app
+> ships on, and `build.rs` stops with an error on any other target. Upstream's
+> Linux, Android and iOS parts are removed: the NVIDIA, VA-API and Jetson
+> encoders, the lazy-loading stubs, the DMA-BUF frame buffer, the Android
+> bindings, the Linux benchmarks under `test/`, their `#if` blocks in the
+> shared sources, and the libwebrtc build scripts and patches for those
+> platforms (`libwebrtc/` keeps the macOS and Windows ones).
 
 This crate provides wrapper over the WebRTC API for use from Rust.
 We use the crate [cxx.rs](https://cxx.rs/) to simplify our bindings.

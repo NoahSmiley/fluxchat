@@ -33,14 +33,6 @@
 #include "modules/video_coding/codecs/av1/dav1d_decoder.h"  // nogncheck
 #endif
 
-#ifdef WEBRTC_ANDROID
-#include "livekit/android.h"
-#endif
-
-#if defined(USE_NVIDIA_VIDEO_CODEC)
-#include "nvidia/nvidia_decoder_factory.h"
-#endif
-
 namespace livekit_ffi {
 
 namespace {
@@ -77,16 +69,6 @@ VideoDecoderFactory::VideoDecoderFactory()
   factories_.push_back(livekit_ffi::CreateObjCVideoDecoderFactory());
 #endif
 
-#ifdef WEBRTC_ANDROID
-  factories_.push_back(CreateAndroidVideoDecoderFactory());
-#endif
-
-#if defined(USE_NVIDIA_VIDEO_CODEC)
-  if (webrtc::NvidiaVideoDecoderFactory::IsSupported()) {
-    factories_.push_back(std::make_unique<webrtc::NvidiaVideoDecoderFactory>());
-  }
-#endif
-
   if (!internal_h264_decoder_works_) {
     RTC_LOG(LS_WARNING) << "Internal H264 decoder is unavailable, "
                            "not advertising its formats";
@@ -118,11 +100,11 @@ std::vector<webrtc::SdpVideoFormat> VideoDecoderFactory::GetSupportedFormats()
       webrtc::SdpVideoFormat::AV1Profile0(),
       webrtc::LibaomAv1EncoderSupportedScalabilityModes()));
 
-  // Receive-only H265 where no real decoder lists it (Windows, Linux without
-  // NVIDIA). LiveKit (Pion) settles a PeerConnection's video codecs from its
-  // first video m-section, which is a recvonly one built from this list: with
-  // no H265 here, a pre-encoded H265 publish on the same connection is answered
-  // without H265 and lands on VP8. Same fmtp as the pass-through encoder's
+  // Receive-only H265 where no real decoder lists it (Windows). LiveKit (Pion)
+  // settles a PeerConnection's video codecs from its first video m-section,
+  // which is a recvonly one built from this list: with no H265 here, a
+  // pre-encoded H265 publish on the same connection is answered without H265
+  // and lands on VP8. Same fmtp as the pass-through encoder's
   // H265 entry. Nothing decodes it: the desktop app never subscribes to video
   // (viewing happens in its webview), so Create() hands out no decoder.
   const bool h265_listed =

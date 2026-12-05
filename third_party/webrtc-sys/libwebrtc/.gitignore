@@ -7,6 +7,3 @@ ninja
 # builds
 win-*
 mac-*
-linux-*
-android-*
-ios-*

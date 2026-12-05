@@ -12,10 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// Modified for Flux: adds the `flux` module (see README.md).
+// Modified for Flux: adds the `flux` module and builds for macOS and Windows
+// only (see README.md).
 
-#[cfg(target_os = "android")]
-pub mod android;
 pub mod apm;
 pub mod audio_device_controller;
 pub mod audio_mixer;
@@ -24,7 +23,6 @@ pub mod audio_resampler;
 pub mod audio_track;
 pub mod candidate;
 pub mod data_channel;
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod desktop_capturer;
 pub mod frame_cryptor;
 pub mod helper;

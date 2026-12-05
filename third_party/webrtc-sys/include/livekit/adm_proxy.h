@@ -223,11 +223,6 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   int32_t EnableBuiltInAGC(bool enable) override;
   int32_t EnableBuiltInNS(bool enable) override;
 
-#if defined(WEBRTC_IOS)
-  int GetPlayoutAudioParameters(webrtc::AudioParameters* params) const override;
-  int GetRecordAudioParameters(webrtc::AudioParameters* params) const override;
-#endif
-
   int32_t SetObserver(webrtc::AudioDeviceObserver* observer) override;
 
  private:

@@ -122,14 +122,6 @@ bool AudioDeviceController::set_playout_device_by_guid(rust::String guid) const 
     }
   }
 
-#if defined(WEBRTC_IOS) || defined(WEBRTC_ANDROID)
-  // On mobile platforms, device selection is a no-op (system handles routing),
-  // so fall back to default device (index 0).
-  if (count > 0) {
-    return adm_proxy_->SetPlayoutDevice(0) == 0;
-  }
-#endif
-
   return false;
 }
 
@@ -174,14 +166,6 @@ bool AudioDeviceController::set_recording_device_by_guid(rust::String guid) cons
       }
     }
   }
-
-#if defined(WEBRTC_IOS) || defined(WEBRTC_ANDROID)
-  // On mobile platforms, device selection is a no-op (system handles routing),
-  // so fall back to default device (index 0).
-  if (count > 0) {
-    return adm_proxy_->SetRecordingDevice(0) == 0;
-  }
-#endif
 
   return false;
 }

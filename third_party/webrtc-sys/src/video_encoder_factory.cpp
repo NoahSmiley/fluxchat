@@ -50,58 +50,11 @@
 #include "api/video_codecs/video_encoder_factory_template_libvpx_vp8_adapter.h"
 #include "api/video_codecs/video_encoder_factory_template_libvpx_vp9_adapter.h"
 
-#ifdef WEBRTC_ANDROID
-#include "livekit/android.h"
-#endif
-
-#if defined(USE_NVIDIA_VIDEO_CODEC)
-#include "nvidia/nvidia_encoder_factory.h"
-#endif
-
-#if defined(USE_VAAPI_VIDEO_CODEC)
-#include "vaapi/vaapi_encoder_factory.h"
-#endif
-
-#if defined(USE_JETSON_VIDEO_CODEC)
-#include "jetson/jetson_encoder_factory.h"
-#endif
-
 namespace livekit_ffi {
 
 namespace {
 
 constexpr char kBackendParameter[] = "x-livekit-video-encoder-backend";
-constexpr char kPreferredHwEncoderEnv[] = "LIVEKIT_PREFERRED_HW_ENCODER";
-
-enum class PreferredHwEncoder {
-  kNvenc,
-  kVaapi,
-};
-
-struct PreferredHwEncoderConfig {
-  PreferredHwEncoder encoder = PreferredHwEncoder::kNvenc;
-  bool explicitly_set = false;
-};
-
-PreferredHwEncoderConfig GetPreferredHwEncoderConfig() {
-  const char* preferred_encoder = std::getenv(kPreferredHwEncoderEnv);
-  if (!preferred_encoder) {
-    return {};
-  }
-
-  std::string_view preferred_encoder_view(preferred_encoder);
-  if (preferred_encoder_view == "nvenc") {
-    return {PreferredHwEncoder::kNvenc, true};
-  }
-  if (preferred_encoder_view == "vaapi") {
-    return {PreferredHwEncoder::kVaapi, true};
-  }
-
-  RTC_LOG(LS_WARNING) << "Ignoring invalid LIVEKIT_PREFERRED_HW_ENCODER=\""
-                      << preferred_encoder
-                      << "\"; expected \"nvenc\" or \"vaapi\".";
-  return {};
-}
 
 const char* BackendName(VideoEncoderBackend backend) {
   switch (backend) {
@@ -221,75 +174,6 @@ void AddBackendFactory(
   factories.push_back(VideoEncoderBackendFactory{backend, std::move(factory)});
 }
 
-void AddJetsonFactory(
-    std::vector<VideoEncoderBackendFactory>& factories) {
-#if defined(USE_JETSON_VIDEO_CODEC)
-  if (webrtc::JetsonVideoEncoderFactory::IsSupported()) {
-    AddBackendFactory(
-        factories,
-        VideoEncoderBackend::Hardware,
-        std::make_unique<webrtc::JetsonVideoEncoderFactory>());
-    return;
-  }
-#else
-  (void)factories;
-#endif
-}
-
-void AddNvencFactory(
-    std::vector<VideoEncoderBackendFactory>& factories,
-    bool preferred) {
-#if defined(USE_NVIDIA_VIDEO_CODEC)
-  if (webrtc::NvidiaVideoEncoderFactory::IsSupported()) {
-    AddBackendFactory(
-        factories,
-        VideoEncoderBackend::Nvenc,
-        std::make_unique<webrtc::NvidiaVideoEncoderFactory>());
-    return;
-  }
-
-  if (preferred) {
-    RTC_LOG(LS_WARNING)
-        << "LIVEKIT_PREFERRED_HW_ENCODER=nvenc requested, but NVENC "
-           "is unavailable; falling back to other encoders.";
-  }
-#else
-  (void)factories;
-  if (preferred) {
-    RTC_LOG(LS_WARNING)
-        << "LIVEKIT_PREFERRED_HW_ENCODER=nvenc requested, but NVENC support "
-           "is not compiled in; falling back to other encoders.";
-  }
-#endif
-}
-
-void AddVaapiFactory(
-    std::vector<VideoEncoderBackendFactory>& factories,
-    bool preferred) {
-#if defined(USE_VAAPI_VIDEO_CODEC)
-  if (webrtc::VAAPIVideoEncoderFactory::IsSupported()) {
-    AddBackendFactory(
-        factories,
-        VideoEncoderBackend::Vaapi,
-        std::make_unique<webrtc::VAAPIVideoEncoderFactory>());
-    return;
-  }
-
-  if (preferred) {
-    RTC_LOG(LS_WARNING)
-        << "LIVEKIT_PREFERRED_HW_ENCODER=vaapi requested, but VAAPI "
-           "is unavailable; falling back to other encoders.";
-  }
-#else
-  (void)factories;
-  if (preferred) {
-    RTC_LOG(LS_WARNING)
-        << "LIVEKIT_PREFERRED_HW_ENCODER=vaapi requested, but VAAPI support "
-           "is not compiled in; falling back to other encoders.";
-  }
-#endif
-}
-
 }  // namespace
 
 using Factory = webrtc::VideoEncoderFactoryTemplate<
@@ -308,43 +192,10 @@ rust::Vec<VideoEncoderBackend> video_encoder_backend_list() {
   backends.push_back(VideoEncoderBackend::Software);
   backends.push_back(VideoEncoderBackend::PreEncoded);
 
-  bool has_hardware_backend = false;
-  bool hardware_backend_listed = false;
-
 #ifdef __APPLE__
   backends.push_back(VideoEncoderBackend::VideoToolbox);
-  has_hardware_backend = true;
-#endif
-
-#ifdef WEBRTC_ANDROID
   backends.push_back(VideoEncoderBackend::Hardware);
-  has_hardware_backend = true;
-  hardware_backend_listed = true;
 #endif
-
-#if defined(USE_JETSON_VIDEO_CODEC)
-  if (webrtc::JetsonVideoEncoderFactory::IsSupported()) {
-    has_hardware_backend = true;
-  }
-#endif
-
-#if defined(USE_NVIDIA_VIDEO_CODEC)
-  if (webrtc::NvidiaVideoEncoderFactory::IsSupported()) {
-    backends.push_back(VideoEncoderBackend::Nvenc);
-    has_hardware_backend = true;
-  }
-#endif
-
-#if defined(USE_VAAPI_VIDEO_CODEC)
-  if (webrtc::VAAPIVideoEncoderFactory::IsSupported()) {
-    backends.push_back(VideoEncoderBackend::Vaapi);
-    has_hardware_backend = true;
-  }
-#endif
-
-  if (has_hardware_backend && !hardware_backend_listed) {
-    backends.push_back(VideoEncoderBackend::Hardware);
-  }
 
   return backends;
 }
@@ -361,25 +212,6 @@ VideoEncoderFactory::InternalFactory::InternalFactory() {
       VideoEncoderBackend::VideoToolbox,
       livekit_ffi::CreateObjCVideoEncoderFactory());
 #endif
-
-#ifdef WEBRTC_ANDROID
-  AddBackendFactory(
-      factories_,
-      VideoEncoderBackend::Hardware,
-      CreateAndroidVideoEncoderFactory());
-#endif
-
-  AddJetsonFactory(factories_);
-
-  const PreferredHwEncoderConfig preferred_hw_encoder =
-      GetPreferredHwEncoderConfig();
-  if (preferred_hw_encoder.encoder == PreferredHwEncoder::kVaapi) {
-    AddVaapiFactory(factories_, preferred_hw_encoder.explicitly_set);
-    AddNvencFactory(factories_, false);
-  } else {
-    AddNvencFactory(factories_, preferred_hw_encoder.explicitly_set);
-    AddVaapiFactory(factories_, false);
-  }
 }
 
 std::vector<webrtc::SdpVideoFormat>
@@ -397,7 +229,7 @@ VideoEncoderFactory::InternalFactory::GetSupportedFormats() const {
 
   // Pre-encoded publishing forwards access units the application already
   // encoded, so it must not depend on this host having a real encoder for
-  // the codec (e.g. H265 on a Linux box without a hardware encoder). Make
+  // the codec (e.g. H265 on Windows, where no real encoder lists it). Make
   // every pass-through codec negotiable by adding one entry for each codec
   // no real encoder listed. The pass-through matches by codec name at
   // Create(), so the real encoder's own entry serves it when one exists. A

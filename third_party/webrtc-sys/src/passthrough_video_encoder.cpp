@@ -633,8 +633,8 @@ PassthroughVideoEncoderFactory::PassthroughVideoEncoderFactory() {
   // H265 needs its profile and tier in the offer: LiveKit (Pion) matches H265
   // on profile-id and tier-flag and leaves a bare "H265" out of its answer, so
   // the publication lands on VP8 and nothing is sent. This entry is what gets
-  // offered on hosts with no real H265 encoder listed (Windows, Linux without
-  // NVIDIA). Main profile, main tier, level 6.2: enough for 5120x1440 at 144.
+  // offered on hosts with no real H265 encoder listed (Windows). Main profile,
+  // main tier, level 6.2: enough for 5120x1440 at 144.
   // One entry per codec: "HEVC" is the same codec (CodecTypeFromFormat).
   std::map<std::string, std::string> h265_parameters = {
       {"profile-id", "1"},

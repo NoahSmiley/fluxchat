@@ -26,10 +26,10 @@ std::unique_ptr<DesktopCapturer> new_desktop_capturer(
     DesktopCapturerOptions options) {
   webrtc::DesktopCaptureOptions webrtc_options =
       webrtc::DesktopCaptureOptions::CreateDefault();
-#if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
+#if defined(WEBRTC_MAC)
   webrtc_options.set_allow_sck_capturer(true);
   webrtc_options.set_allow_sck_system_picker(options.allow_sck_system_picker);
-#endif /* defined(WEBRTC_MAC) && !defined(WEBRTC_IOS) */
+#endif /* defined(WEBRTC_MAC) */
 #ifdef _WIN64
   switch (options.source_type) {
     case SourceType::Screen:
