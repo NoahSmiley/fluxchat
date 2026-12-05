@@ -103,7 +103,6 @@ pub struct User {
 pub struct Repo {
     pub full_name: String,
     pub description: Option<String>,
-    pub html_url: String,
     pub owner: User,
     #[serde(default)]
     pub stargazers_count: u64,
