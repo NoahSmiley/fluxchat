@@ -1,47 +1,60 @@
 import { memo, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import type { Attachment, CustomEmoji, Embed } from "@/types/shared.js";
+import type { ReactionGroup } from "@/stores/chat/types.js";
 import { Avatar, Tooltip } from "@/components/ui/index.js";
-import type { ReplyQuote } from "./renderMessage.js";
+import { MessageAttachments } from "./MessageAttachments.js";
+import { MessageEditor } from "./MessageEditor.js";
+import { MessageEmbeds } from "./embeds/MessageEmbeds.js";
+import { Reactions } from "./Reactions.js";
+import type { RenderedMessage } from "./renderMessage.js";
 import { formatClock, formatFullDate, formatShortDateTime } from "./time.js";
 
+/** For messages without reactions: one array, so rows memoized on it stay put. */
+export const NO_REACTIONS: ReactionGroup[] = [];
+
 export interface MessageRowProps {
-  id: string;
+  /**
+   * A channel message, or a DM: those have no attachments, reactions or editing, and the server
+   * can't unfurl them (they are end-to-end encrypted), so each of their links is asked for.
+   */
+  message: { id: string; content?: string; createdAt: string; editedAt?: string; attachments?: Attachment[]; embeds?: Embed[]; suppressEmbeds?: boolean };
+  body: RenderedMessage;
   /** First of its group: avatar, name and time. Otherwise compact, with the time in the gutter on hover. */
   head: boolean;
   authorName: string;
-  authorImage?: string | null;
-  createdAt: string;
-  editedAt?: string | null;
-  html: string;
-  emojiOnly?: boolean;
-  /** The text is a single link: an image or GIF embed of it stands in for it. */
-  linkOnly?: boolean;
-  reply?: ReplyQuote | null;
+  authorImage: string | null | undefined;
   /** The reply quote's author, for its small avatar. */
-  replyAuthorImage?: string | null;
-  mentionsMe?: boolean;
-  own?: boolean;
-  /** Search results: the channel it came from, and the full date instead of the clock. */
+  replyAuthorImage: string | null | undefined;
+  mentionsMe: boolean;
+  own: boolean;
+  /** Search results: the channel it came from and the full date instead of the clock; no reacting or removing embeds. */
   channelLabel?: string | null;
   /** The hover toolbar is open on this row (its menu or picker is showing). */
-  active?: boolean;
+  active: boolean;
   /** Briefly marked after jumping to it from a reply quote. */
   flash?: boolean;
   /** Arrived while you were looking: rises in. */
   fresh?: boolean;
   /** Is the roving focus target among rows (tabIndex 0). */
-  focusTarget?: boolean;
-  /** Replaces the body while editing. */
-  editor?: ReactNode;
-  /** Attachments, embeds, reactions. */
-  extras?: ReactNode;
-  /** Rendered only while hovered or active. */
-  toolbar?: ReactNode;
-  onHover?: (id: string | null) => void;
-  onContextMenu?: (e: MouseEvent<HTMLDivElement>, id: string) => void;
-  onKeyDown?: (e: KeyboardEvent<HTMLDivElement>, id: string) => void;
+  focusTarget: boolean;
+  editing?: boolean;
+  reactions?: ReactionGroup[];
+  customEmojis?: CustomEmoji[];
+  selfId?: string;
+  nameOf?: (userId: string) => string;
+  /** Only on the hovered row, or the one whose menu is open. */
+  toolbar: ReactNode | undefined;
+  onHover: (id: string | null) => void;
+  onContextMenu: (e: MouseEvent<HTMLDivElement>, id: string) => void;
+  onKeyDown: (e: KeyboardEvent<HTMLDivElement>, id: string) => void;
   /** Focus entering or leaving the row (and its toolbar), for keyboard users' toolbar. */
   onFocusChange?: (id: string, focused: boolean, e: FocusEvent<HTMLDivElement>) => void;
   onReplyClick?: (id: string) => void;
+  onToggleReaction?: (id: string, emoji: string, reacted: boolean) => void;
+  onAddReaction?: (id: string, anchor: HTMLElement) => void;
+  onRemoveEmbeds?: (id: string, skipConfirm: boolean) => void;
+  onSaveEdit?: (id: string, text: string) => void;
+  onCancelEdit?: () => void;
 }
 
 function Time({ createdAt, full, className }: { createdAt: string; full: boolean; className: string }) {
@@ -55,13 +68,17 @@ function Time({ createdAt, full, className }: { createdAt: string; full: boolean
 /**
  * One message in a list: no card, a hover tint, and a floating toolbar. Group heads carry the
  * avatar, name and time; follow-ups keep only the text, with the time in the gutter on hover.
+ * Every prop is a value or a callback that stays the same while the message does, so hovering, a
+ * new message arriving or older ones loading re-render only the rows they change, not the whole
+ * list (the lists pass stable callbacks for that).
  */
 export const MessageRow = memo(function MessageRow({
-  id, head, authorName, authorImage, createdAt, editedAt, html, emojiOnly, linkOnly, reply, replyAuthorImage, mentionsMe, own,
-  channelLabel, active, flash, fresh, focusTarget, editor, extras, toolbar, onHover, onContextMenu, onKeyDown, onFocusChange,
-  onReplyClick,
+  message: msg, body, head, authorName, authorImage, replyAuthorImage, mentionsMe, own, channelLabel, active, flash, fresh, focusTarget,
+  editing, reactions, customEmojis = [], selfId, nameOf, toolbar, onHover, onContextMenu, onKeyDown, onFocusChange, onReplyClick,
+  onToggleReaction, onAddReaction, onRemoveEmbeds, onSaveEdit, onCancelEdit,
 }: MessageRowProps) {
-  const searchResult = channelLabel !== undefined && channelLabel !== null;
+  const id = msg.id;
+  const searchResult = channelLabel != null;
   return (
     <div
       className="msg"
@@ -74,21 +91,21 @@ export const MessageRow = memo(function MessageRow({
       data-active={active || undefined}
       data-flash={flash || undefined}
       data-fresh={fresh || undefined}
-      data-editing={editor ? "" : undefined}
-      onMouseEnter={() => onHover?.(id)}
-      onMouseLeave={() => onHover?.(null)}
-      onContextMenu={(e) => onContextMenu?.(e, id)}
-      onKeyDown={(e) => onKeyDown?.(e, id)}
+      data-editing={editing ? "" : undefined}
+      onMouseEnter={() => onHover(id)}
+      onMouseLeave={() => onHover(null)}
+      onContextMenu={(e) => onContextMenu(e, id)}
+      onKeyDown={(e) => onKeyDown(e, id)}
       onFocus={(e) => onFocusChange?.(id, true, e)}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) onFocusChange?.(id, false, e);
       }}
     >
-      {reply && (
+      {body.reply && (
         <button type="button" className="msg-reply" onClick={() => onReplyClick?.(id)} tabIndex={-1}>
-          <Avatar name={reply.author} src={replyAuthorImage} size={16} decorative />
-          <span className="msg-reply-author">{reply.author}</span>
-          <span className="msg-reply-text">{reply.text}</span>
+          <Avatar name={body.reply.author} src={replyAuthorImage} size={16} decorative />
+          <span className="msg-reply-author">{body.reply.author}</span>
+          <span className="msg-reply-text">{body.reply.text}</span>
         </button>
       )}
       {head ? (
@@ -97,27 +114,47 @@ export const MessageRow = memo(function MessageRow({
           <div className="msg-header">
             <span className="msg-author">{authorName}</span>
             {searchResult && <span className="msg-channel">in {channelLabel}</span>}
-            <Time createdAt={createdAt} full={searchResult} className="msg-time" />
+            <Time createdAt={msg.createdAt} full={searchResult} className="msg-time" />
           </div>
         </>
       ) : (
         <>
           {/* Follow-ups still say who wrote them, to a screen reader. */}
           <span className="msg-follow-author">{authorName}</span>
-          <Time createdAt={createdAt} full={false} className="msg-gutter-time" />
+          <Time createdAt={msg.createdAt} full={false} className="msg-gutter-time" />
         </>
       )}
-      {editor ?? (
-        <div className="msg-body" data-emoji-only={emojiOnly || undefined} data-link-only={linkOnly || undefined}>
-          <span dangerouslySetInnerHTML={{ __html: html }} />
-          {editedAt && (
-            <Tooltip content={`Edited ${formatFullDate(editedAt)}`}>
+      {editing && onSaveEdit && onCancelEdit ? (
+        <MessageEditor initialText={msg.content ?? ""} onSave={(text) => onSaveEdit(id, text)} onCancel={onCancelEdit} />
+      ) : (
+        <div className="msg-body" data-emoji-only={body.emojiOnly || undefined} data-link-only={body.linkOnly || undefined}>
+          <span dangerouslySetInnerHTML={{ __html: body.html }} />
+          {msg.editedAt && (
+            <Tooltip content={`Edited ${formatFullDate(msg.editedAt)}`}>
               <span className="msg-edited" tabIndex={-1}>(edited)</span>
             </Tooltip>
           )}
         </div>
       )}
-      {extras}
+      {!!msg.attachments?.length && <MessageAttachments attachments={msg.attachments} />}
+      {(body.urls.length > 0 || !!msg.embeds?.length) && (
+        <MessageEmbeds
+          links={body.urls}
+          embeds={msg.embeds}
+          suppressed={msg.suppressEmbeds}
+          onRemove={own && !searchResult && onRemoveEmbeds ? (skip) => onRemoveEmbeds(id, skip) : undefined}
+        />
+      )}
+      {!!reactions?.length && nameOf && onToggleReaction && (
+        <Reactions
+          reactions={reactions}
+          customEmojis={customEmojis}
+          selfId={selfId}
+          nameOf={nameOf}
+          onToggle={(emoji, reacted) => onToggleReaction(id, emoji, reacted)}
+          onAdd={searchResult || !onAddReaction ? undefined : (el) => onAddReaction(id, el)}
+        />
+      )}
       {toolbar}
     </div>
   );

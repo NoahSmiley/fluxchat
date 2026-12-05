@@ -147,7 +147,8 @@ export function renderMessage(content: string, ctx: RenderContext): RenderedMess
   const { reply, body } = parseReply(content, ctx.memberNames);
   return {
     reply,
-    html: renderBody(body, ctx),
+    // Attachment-only messages carry a single space (sendMessage): no empty line for it.
+    html: content.trim() ? renderBody(body, ctx) : "",
     emojiOnly: isEmojiOnly(body, ctx.customEmojis),
     urls: urlsOf(body),
     linkOnly: isLinkOnly(body),

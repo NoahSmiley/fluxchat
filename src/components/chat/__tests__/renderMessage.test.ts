@@ -36,6 +36,10 @@ describe("renderMessage", () => {
     expect(renderMessage("> said this\nreply", ctx).html).toContain('<blockquote class="msg-quote">said this</blockquote>');
   });
 
+  it("draws nothing for the blank text of an attachment-only message", () => {
+    expect(renderMessage(" ", ctx).html).toBe("");
+  });
+
   it("collects links outside code only", () => {
     expect(renderMessage("https://a.dev `https://b.dev`", ctx).urls).toEqual(["https://a.dev"]);
     expect(renderMessage("<https://a.dev> https://b.dev.", ctx).urls).toEqual(["https://b.dev"]);

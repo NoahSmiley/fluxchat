@@ -7,7 +7,7 @@ import { useChatStore } from "@/stores/chat/index.js";
 import { useUIStore } from "@/stores/ui.js";
 import { API_BASE } from "@/lib/serverUrl.js";
 import { ContextMenu, IconButton, Spinner, TooltipBubble, isMac } from "@/components/ui/index.js";
-import { ChannelMessage, NO_REACTIONS } from "./ChannelMessage.js";
+import { MessageRow, NO_REACTIONS } from "./MessageRow.js";
 import { MessageToolbar } from "./MessageToolbar.js";
 import { RemoveEmbedsDialog } from "./RemoveEmbedsDialog.js";
 import { ImageViewer } from "./ImageViewer.js";
@@ -321,7 +321,7 @@ export function MessageList() {
     }
   }, [byId, rendered, messages, membersByName, flash]);
 
-  // Rows are memoized (ChannelMessage), so they get callbacks that never change, which call the
+  // Rows are memoized (MessageRow), so they get callbacks that never change, which call the
   // latest `act` and `replyClick`: those change with every message that arrives or loads.
   const latest = useRef({ act, replyClick });
   useLayoutEffect(() => {
@@ -396,7 +396,7 @@ export function MessageList() {
             const editing = editingId === msg.id;
             const showToolbar = toolbarFor === msg.id && !editing;
             return (
-              <ChannelMessage
+              <MessageRow
                 key={item.key}
                 message={msg}
                 body={body}
@@ -404,8 +404,8 @@ export function MessageList() {
                 authorName={nameOf(msg.senderId)}
                 authorImage={membersById.get(msg.senderId)?.image ?? (own ? self?.image : null)}
                 replyAuthorImage={body.reply ? membersByName.get(body.reply.author)?.image : null}
+                mentionsMe={body.mentionsMe}
                 own={own}
-                searching={searching}
                 channelLabel={searching ? (channelNames.get(msg.channelId) ?? "unknown") : null}
                 active={overlay?.messageId === msg.id}
                 flash={flashId === msg.id}

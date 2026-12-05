@@ -4,7 +4,7 @@ import type { ReactionsByMessage } from "./types.js";
 /**
  * Keeping what's already shown when a refetch brings the same data back. Views are restored from
  * snapshots and then refreshed from the server (store.ts); handing React the very same objects
- * for what didn't change means rows memoized on them (ChannelMessage, the sidebar) stay put instead
+ * for what didn't change means rows memoized on them (MessageRow, the sidebar) stay put instead
  * of rendering again with identical content.
  */
 

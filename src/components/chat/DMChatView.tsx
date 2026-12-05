@@ -10,7 +10,7 @@ import { API_BASE } from "@/lib/serverUrl.js";
 import { Avatar, Button, ContextMenu, IconButton, Spinner, type AvatarStatus } from "@/components/ui/index.js";
 import { ConversationHeader, SearchResultsBar } from "./ChatHeader.js";
 import { Composer } from "./Composer.js";
-import { DirectMessage } from "./DirectMessage.js";
+import { MessageRow } from "./MessageRow.js";
 import { MessageToolbar } from "./MessageToolbar.js";
 import { ImageViewer } from "./ImageViewer.js";
 import { ChannelStart, DayDivider } from "./ListMarkers.js";
@@ -148,7 +148,7 @@ export function DMChatView() {
   const byId = useMemo(() => new Map(list.map((m) => [m.id, m])), [list]);
   const menuMsg = menu ? byId.get(menu.id) : undefined;
 
-  // Rows are memoized (DirectMessage): their callbacks never change and reach the latest state here.
+  // Rows are memoized (MessageRow): their callbacks never change and reach the latest state here.
   const latest = useRef({ byId, reply_ });
   useLayoutEffect(() => {
     latest.current = { byId, reply_ };
@@ -212,7 +212,7 @@ export function DMChatView() {
               const body = rendered.get(msg.id)!;
               const own = msg.senderId === self?.id;
               return (
-                <DirectMessage
+                <MessageRow
                   key={item.key}
                   message={msg}
                   body={body}
@@ -220,6 +220,7 @@ export function DMChatView() {
                   authorName={nameOf(msg.senderId)}
                   authorImage={imageOf(msg.senderId)}
                   replyAuthorImage={body.reply ? imageOf(body.reply.author === self?.username ? self.id : other?.id ?? "") : null}
+                  mentionsMe={body.mentionsMe && !own}
                   own={own}
                   active={menu?.id === msg.id}
                   focusTarget={msg.id === list[list.length - 1]?.id}
