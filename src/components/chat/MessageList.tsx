@@ -1,17 +1,16 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { CornerDownRight, Paperclip } from "lucide-react";
+import { CornerDownRight, MessageSquareText, Paperclip } from "lucide-react";
 import type { Message } from "@/types/shared.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useUIStore } from "@/stores/ui.js";
 import { API_BASE } from "@/lib/serverUrl.js";
-import { ContextMenu, IconButton, Spinner, TooltipBubble, isMac } from "@/components/ui/index.js";
+import { Button, ContextMenu, Dialog, IconButton, Spinner, TooltipBubble, isMac } from "@/components/ui/index.js";
 import { MessageRow, NO_REACTIONS } from "./MessageRow.js";
 import { MessageToolbar } from "./MessageToolbar.js";
-import { RemoveEmbedsDialog } from "./RemoveEmbedsDialog.js";
 import { ImageViewer } from "./ImageViewer.js";
-import { DayDivider, JumpToPresent, TextChannelStart, UnreadDivider } from "./ListMarkers.js";
+import { ChannelStart, Divider, JumpToPresent } from "./ListMarkers.js";
 import { DeleteMessageDialog, type DeleteTarget } from "./DeleteMessageDialog.js";
 import { messageMenuEntries, shortcutFor, type MessageCapabilities } from "./messageActions.js";
 import { buildListItems, firstUnreadAfter } from "./messageGroups.js";
@@ -54,21 +53,17 @@ function rowElement(scroller: HTMLElement | null, id: string): HTMLElement | nul
 }
 
 export function MessageList() {
-  const {
-    messages, searchResults, members, channels, reactions, customEmojis, activeChannelId, hasMoreMessages, loadingMessages,
-    loadMoreMessages, addReaction, removeReaction, editMessage, deleteMessage, suppressEmbeds, uploadFile, selectChannel,
-  } = useChatStore(useShallow((s) => ({
-    messages: s.messages, searchResults: s.searchResults, members: s.members, channels: s.channels,
-    reactions: s.reactions, customEmojis: s.customEmojis, activeChannelId: s.activeChannelId,
-    hasMoreMessages: s.hasMoreMessages, loadingMessages: s.loadingMessages, loadMoreMessages: s.loadMoreMessages,
-    addReaction: s.addReaction, removeReaction: s.removeReaction, editMessage: s.editMessage,
-    deleteMessage: s.deleteMessage, suppressEmbeds: s.suppressEmbeds, uploadFile: s.uploadFile, selectChannel: s.selectChannel,
-  })));
+  const { messages, searchResults, members, channels, reactions, customEmojis, activeChannelId, hasMoreMessages, loadingMessages } =
+    useChatStore(useShallow((s) => ({
+      messages: s.messages, searchResults: s.searchResults, members: s.members, channels: s.channels, reactions: s.reactions,
+      customEmojis: s.customEmojis, activeChannelId: s.activeChannelId, hasMoreMessages: s.hasMoreMessages, loadingMessages: s.loadingMessages,
+    })));
+  // The stores' actions never change, so they are read where they're used.
+  const { loadMoreMessages, addReaction, removeReaction, editMessage, deleteMessage, suppressEmbeds, uploadFile, selectChannel } = useChatStore.getState();
+  const { startEditing, stopEditing, startReply, focusComposer } = useChatUi.getState();
+  const editingId = useChatUi((s) => s.editingId);
   const self = useAuthStore((s) => s.user);
   const highlightOwnMessages = useUIStore((s) => s.highlightOwnMessages);
-  const { editingId, startEditing, stopEditing, startReply, focusComposer } = useChatUi(useShallow((s) => ({
-    editingId: s.editingId, startEditing: s.startEditing, stopEditing: s.stopEditing, startReply: s.startReply, focusComposer: s.focusComposer,
-  })));
 
   const searching = searchResults !== null;
   const list = searchResults ?? messages;
@@ -384,12 +379,14 @@ export function MessageList() {
         onDrop={handleDrop}
       >
         <div ref={contentRef} className="msg-content">
-          {showStart && <TextChannelStart name={channelName} />}
+          {showStart && (
+            <ChannelStart icon={<MessageSquareText />} title={<>Welcome to {channelName}</>} description={<>This is the start of the {channelName} channel.</>} />
+          )}
           {loadingMessages && <div className="msg-loading"><Spinner size={16} label="Loading older messages" /></div>}
           {searching && list.length === 0 && <p className="msg-empty">No messages match.</p>}
           {items.map((item) => {
-            if (item.kind === "day") return <DayDivider key={item.key} label={item.label} />;
-            if (item.kind === "unread") return <UnreadDivider key={item.key} />;
+            if (item.kind === "day") return <Divider key={item.key} label={item.label} />;
+            if (item.kind === "unread") return <Divider key={item.key} label="New" unread />;
             const msg = item.message;
             const body = rendered.get(msg.id)!;
             const own = msg.senderId === selfId;
@@ -526,13 +523,27 @@ export function MessageList() {
         </Suspense>
       )}
 
-      <RemoveEmbedsDialog
+      {/* Shift-clicking the remove control skips this. */}
+      <Dialog
         open={removingEmbeds !== null}
-        onCancel={() => setRemovingEmbeds(null)}
-        onConfirm={() => {
-          if (removingEmbeds) suppressEmbeds(removingEmbeds);
-          setRemovingEmbeds(null);
-        }}
+        onClose={() => setRemovingEmbeds(null)}
+        size="sm"
+        title="Remove embeds"
+        description="The previews of this message's links will be removed for everyone. Hold Shift when you click the remove button to skip this."
+        footer={(
+          <>
+            <Button variant="secondary" onClick={() => setRemovingEmbeds(null)}>Cancel</Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                if (removingEmbeds) suppressEmbeds(removingEmbeds);
+                setRemovingEmbeds(null);
+              }}
+            >
+              Remove embeds
+            </Button>
+          </>
+        )}
       />
 
       <ImageViewer />

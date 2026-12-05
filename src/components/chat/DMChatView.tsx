@@ -13,7 +13,7 @@ import { Composer } from "./Composer.js";
 import { MessageRow } from "./MessageRow.js";
 import { MessageToolbar } from "./MessageToolbar.js";
 import { ImageViewer } from "./ImageViewer.js";
-import { ChannelStart, DayDivider } from "./ListMarkers.js";
+import { ChannelStart, Divider } from "./ListMarkers.js";
 import { messageMenuEntries, type MessageCapabilities } from "./messageActions.js";
 import { buildListItems } from "./messageGroups.js";
 import { renderMessageCached } from "./renderMessage.js";
@@ -206,7 +206,7 @@ export function DMChatView() {
             {loadingDMMessages && <div className="msg-loading"><Spinner size={16} label="Loading older messages" /></div>}
             {searching && list.length === 0 && <p className="msg-empty">No messages match.</p>}
             {items.map((item) => {
-              if (item.kind === "day") return <DayDivider key={item.key} label={item.label} />;
+              if (item.kind === "day") return <Divider key={item.key} label={item.label} />;
               if (item.kind !== "message") return null;
               const msg = item.message;
               const body = rendered.get(msg.id)!;
