@@ -6,7 +6,7 @@
 //! `app:<pid>`). Nothing here starts a stream or touches the capture pipeline.
 
 use std::ffi::{c_char, c_void};
-use std::sync::{mpsc, Mutex};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use block2::RcBlock;
@@ -149,7 +149,7 @@ pub fn thumbnails(ids: &[String], max_size: u32) -> Result<Vec<Thumbnail>> {
             c.setPreservesAspectRatio(true);
             c
         };
-        let tx = Mutex::new(Some(tx.clone()));
+        let tx = tx.clone();
         let id = id.clone();
         let block = RcBlock::new(move |image: *mut CGImage, _error: *mut NSError| {
             let shot = (!image.is_null())
@@ -167,9 +167,7 @@ pub fn thumbnails(ids: &[String], max_size: u32) -> Result<Vec<Thumbnail>> {
                     }
                 })
                 .flatten();
-            if let Some(tx) = tx.lock().unwrap().take() {
-                let _ = tx.send(shot);
-            }
+            let _ = tx.send(shot);
         });
         // SAFETY: the filter and configuration are live; ScreenCaptureKit copies the block and
         // calls it once.
