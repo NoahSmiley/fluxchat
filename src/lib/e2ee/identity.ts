@@ -1,7 +1,7 @@
 // This device's call identity: an Ed25519 signing key (its 32-byte seed), made on first use
 // and kept in IndexedDB. It signs this device's MLS key packages and commits and never leaves
 // the device. Its fingerprint is what other people see in "Who can hear this call".
-import { generateIdentity, identityFingerprint } from "./pkg/flux_e2ee.js";
+import { generateIdentity } from "./pkg/flux_e2ee.js";
 import { IDENTITY_STORE, inTransaction } from "./db";
 import { loadE2ee } from "./wasm";
 
@@ -11,8 +11,6 @@ const SEED_BYTES = 32;
 export interface DeviceIdentity {
   /** Secret. Pass to CallE2EE; never send it anywhere. */
   bytes: Uint8Array;
-  /** First 16 bytes of SHA-256(public key), lowercase hex. */
-  fingerprint: string;
 }
 
 let identity: Promise<DeviceIdentity> | null = null;
@@ -46,5 +44,5 @@ async function create(): Promise<DeviceIdentity> {
       return seed;
     };
   });
-  return { bytes, fingerprint: identityFingerprint(bytes) };
+  return { bytes };
 }

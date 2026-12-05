@@ -14,8 +14,6 @@ export interface KnownKeysStore {
 export interface NewDeviceKey {
   userId: string;
   fingerprint: string;
-  /** The fingerprints seen for this user before, oldest first. */
-  previously: string[];
 }
 
 function indexedDbKnownKeys(): KnownKeysStore {
@@ -61,7 +59,7 @@ export class KnownKeys {
         this.cache.set(userId, known);
       }
       if (known.includes(fingerprint)) continue;
-      if (known.length > 0) notices.push({ userId, fingerprint, previously: [...known] });
+      if (known.length > 0) notices.push({ userId, fingerprint });
       const next = [...known, fingerprint].slice(-MAX_PER_USER);
       this.cache.set(userId, next);
       await this.store.set(userId, next);
