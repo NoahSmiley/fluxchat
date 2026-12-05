@@ -33,6 +33,8 @@ describe("MessageEmbeds", () => {
     expect(image.style.width).toBe("400px");
     expect(image.style.aspectRatio).toBe("400 / 210");
     expect(card.querySelector("img")?.getAttribute("src")).toBe("/api/embed-media/img1?w=400");
+    // Only the author can remove them.
+    expect(container.querySelector(".embed-remove")).toBeNull();
   });
 
   it("shows nothing once the author removed the embeds", () => {
@@ -54,11 +56,6 @@ describe("MessageEmbeds", () => {
     act(() => remove.dispatchEvent(new MouseEvent("click", { bubbles: true })));
     act(() => remove.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true })));
     expect(onRemove.mock.calls).toEqual([[false], [true]]);
-  });
-
-  it("has no remove control for anyone else", () => {
-    render(<MessageEmbeds links={[article.url]} embeds={[article]} />);
-    expect(container.querySelector(".embed-remove")).toBeNull();
   });
 
   it("loads a player only when asked", () => {

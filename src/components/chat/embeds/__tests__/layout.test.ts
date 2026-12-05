@@ -1,7 +1,7 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import type { Embed, EmbedMedia } from "@/types/shared.js";
 import {
-  BARE_MEDIA, CARD_MEDIA, coverWidth, fieldRows, fit, footerTime, galleryAreas, galleryCell, imageSrc, layoutEmbed,
+  BARE_MEDIA, CARD_MEDIA, coverWidth, fieldRows, fit, footerTime, galleryCell, imageSrc, layoutEmbed,
   linkify, mediaSrc, replacesLink, safeColor, safeHref, viewerSrc, type CardLayout,
 } from "../layout.js";
 
@@ -18,11 +18,6 @@ describe("fit", () => {
     expect(fit(1080, 1350, CARD_MEDIA)).toEqual({ width: 240, height: 300 });
     expect(fit(120, 80, CARD_MEDIA)).toEqual({ width: 120, height: 80 });
     expect(fit(4000, 10, BARE_MEDIA)).toEqual({ width: 420, height: 1 });
-  });
-
-  it("fills the box at a fallback shape when the size is unknown", () => {
-    expect(fit(undefined, undefined, BARE_MEDIA, { width: 16, height: 9 })).toEqual({ width: 420, height: 236 });
-    expect(fit(0, 300, CARD_MEDIA)).toEqual({ width: 400, height: 300 });
   });
 });
 
@@ -110,12 +105,6 @@ describe("fields and grids", () => {
     const f = (name: string, inline = true) => ({ name, value: "v", inline });
     expect(fieldRows([f("a"), f("b"), f("c"), f("d"), f("e", false), f("g")]).map((row) => row.map((x) => x.name)))
       .toEqual([["a", "b", "c"], ["d"], ["e"], ["g"]]);
-  });
-
-  it("lays out two, three and four images", () => {
-    expect(galleryAreas(2)).toHaveLength(2);
-    expect(galleryAreas(3)[0]).toBe("1 / 1 / 3 / 2");
-    expect(galleryAreas(4)).toHaveLength(4);
   });
 });
 

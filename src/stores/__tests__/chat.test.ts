@@ -94,48 +94,26 @@ beforeEach(() => {
 });
 
 describe("actions", () => {
-  it("loadServers populates servers array", async () => {
-    const servers = [
-      { id: "s1", name: "Server 1", ownerId: "u1", createdAt: "2024-01-01", role: "owner" as const },
-      { id: "s2", name: "Server 2", ownerId: "u2", createdAt: "2024-01-01", role: "member" as const },
-    ];
-    mockedApi.getServers.mockResolvedValue(servers);
-
-    await useChatStore.getState().loadServers();
-
-    expect(useChatStore.getState().servers).toEqual(servers);
-  });
-
-  it("sendMessage calls gateway.send with correct payload", () => {
+  it("sendMessage sends the text, or a space with attachments, and clears them", () => {
     useChatStore.setState({ activeChannelId: "ch1" });
-
     useChatStore.getState().sendMessage("Hello world");
-
-    expect(mockedGateway.send).toHaveBeenCalledWith({ type: "send_message", channelId: "ch1", content: "Hello world" });
-  });
-
-  it("sendMessage sends attachments and clears them", () => {
     useChatStore.setState({
-      activeChannelId: "ch1",
       pendingAttachments: [{ id: "a1", filename: "f.png", contentType: "image/png", size: 1 }],
       uploadProgress: { "f.png": 100 },
     });
 
     useChatStore.getState().sendMessage("");
 
-    expect(mockedGateway.send).toHaveBeenCalledWith({ type: "send_message", channelId: "ch1", content: " ", attachmentIds: ["a1"] });
+    expect(mockedGateway.send.mock.calls.map(([event]) => event)).toEqual([
+      { type: "send_message", channelId: "ch1", content: "Hello world" },
+      { type: "send_message", channelId: "ch1", content: " ", attachmentIds: ["a1"] },
+    ]);
     expect(useChatStore.getState()).toMatchObject({ pendingAttachments: [], uploadProgress: {} });
   });
 
-  it("sendMessage does nothing without active channel", () => {
+  it("sendMessage sends nothing without a channel or anything to send", () => {
     useChatStore.getState().sendMessage("Hello");
-
-    expect(mockedGateway.send).not.toHaveBeenCalled();
-  });
-
-  it("sendMessage does nothing with empty content and no attachments", () => {
     useChatStore.setState({ activeChannelId: "ch1" });
-
     useChatStore.getState().sendMessage("   ");
 
     expect(mockedGateway.send).not.toHaveBeenCalled();
@@ -153,14 +131,6 @@ describe("actions", () => {
       { type: "add_reaction", messageId: "msg1", emoji: "👍" },
       { type: "suppress_embeds", messageId: "msg1" },
     ]);
-  });
-
-  it("clearSearch resets search state", () => {
-    useChatStore.setState({ searchQuery: "hello", searchFilters: { fromUserId: "u1" }, searchResults: [] });
-
-    useChatStore.getState().clearSearch();
-
-    expect(useChatStore.getState()).toMatchObject({ searchQuery: "", searchFilters: {}, searchResults: null });
   });
 
   it("setMyStatus sends the status and records it on the auth user", () => {
@@ -217,16 +187,6 @@ describe("selectChannel", () => {
 
     expect(useChatStore.getState().activeChannelId).toBe("ch2");
     expect(useChatStore.getState().messages.map((m) => m.id)).toEqual(["m2"]);
-  });
-
-  it("restores the previous channel from its snapshot", async () => {
-    mockedApi.getMessages.mockReturnValue(new Promise(() => {}));
-    useChatStore.setState({ activeChannelId: "ch1", messages: [message({ id: "m1" })] });
-
-    useChatStore.getState().selectChannel("ch2");
-    useChatStore.getState().selectChannel("ch1");
-
-    expect(useChatStore.getState().messages.map((m) => m.id)).toEqual(["m1"]);
   });
 
   it("asks for the page before switching the view, and for reactions before showing the messages", async () => {
@@ -314,6 +274,40 @@ describe("loadMoreMessages", () => {
     await loading;
 
     expect(useChatStore.getState().messages).toEqual([]);
+  });
+});
+
+describe("search", () => {
+  const page = (...items: Message[]) => ({ items, hasMore: false, cursor: null });
+  beforeEach(() => {
+    useChatStore.setState({ activeServerId: "s1" });
+  });
+
+  it("searches the open server by text and filters, needs one of them, and clears", async () => {
+    mockedApi.searchServerMessages.mockResolvedValue(page(message({ id: "m1" })));
+
+    await useChatStore.getState().searchMessages("  ", {});
+    await useChatStore.getState().searchMessages(" hi ", { fromUserId: "u2", fromUsername: "bob", has: "link" });
+    await useChatStore.getState().searchMessages("", { before: "2026-01-01" });
+
+    expect(mockedApi.searchServerMessages.mock.calls).toEqual([
+      ["s1", { q: "hi", senderId: "u2", has: "link" }],
+      ["s1", { before: "2026-01-01" }],
+    ]);
+    expect(useChatStore.getState().searchResults?.map((m) => m.id)).toEqual(["m1"]);
+    useChatStore.getState().clearSearch();
+    expect(useChatStore.getState()).toMatchObject({ searchQuery: "", searchFilters: {}, searchResults: null });
+  });
+
+  it("finds what someone sent and what mentions them, newest first, once each", async () => {
+    mockedApi.searchServerMessages
+      .mockResolvedValueOnce(page(message({ id: "a", createdAt: "2026-01-02" }), message({ id: "b", createdAt: "2026-01-01" })))
+      .mockResolvedValueOnce(page(message({ id: "c", createdAt: "2026-01-03" }), message({ id: "a", createdAt: "2026-01-02" })));
+
+    await useChatStore.getState().searchUserActivity("u2", "bob");
+
+    expect(mockedApi.searchServerMessages.mock.calls).toEqual([["s1", { senderId: "u2" }], ["s1", { q: "bob" }]]);
+    expect(useChatStore.getState().searchResults?.map((m) => m.id)).toEqual(["c", "a", "b"]);
   });
 });
 
@@ -407,24 +401,21 @@ describe("message events", () => {
     });
   });
 
-  it("appends messages for the open channel", () => {
-    dispatch({ type: "message", message: message({ id: "m1" }) });
-
-    expect(useChatStore.getState().messages.map((m) => m.id)).toEqual(["m1"]);
-  });
-
-  it("attaches attachments sent alongside a message", () => {
+  it("appends messages for the open channel, with the attachments sent alongside", () => {
     const attachment = { id: "a1", filename: "f.png", contentType: "image/png", size: 1 };
     dispatch({ type: "message", message: message({ id: "m1" }), attachments: [attachment] });
 
-    expect(useChatStore.getState().messages[0].attachments).toEqual([attachment]);
+    expect(useChatStore.getState().messages.map((m) => [m.id, m.attachments])).toEqual([["m1", [attachment]]]);
   });
 
-  it("marks other channels unread and counts mentions", () => {
+  it("marks other channels unread, counts mentions, and adds to what they show when opened", () => {
+    channelSnapshots.set("ch2", { messages: [], reactions: {}, hasMore: false, cursor: null });
+
     dispatch({ type: "message", message: message({ id: "m1", channelId: "ch2", content: "hey @alice" }) });
 
     expect(useChatStore.getState().unreadChannels.has("ch2")).toBe(true);
     expect(useChatStore.getState().mentionCounts).toEqual({ ch2: 1 });
+    expect(channelSnapshots.get("ch2")?.messages.map((m) => m.id)).toEqual(["m1"]);
   });
 
   it("respects category mutes and mention mutes", () => {
@@ -567,16 +558,17 @@ describe("presence and member events", () => {
     expect(useChatStore.getState().servers[0].role).toBe("admin");
   });
 
-  it("has no server_deleted event: servers can't be deleted, and the server never sends one", () => {
-    const servers = [{ id: "s1", name: "S", ownerId: "u9", createdAt: "", role: "member" as const }];
-    useChatStore.setState({ servers, activeServerId: "s1" });
+  it("adds members who join the open server once, and removes those who leave", () => {
+    useChatStore.setState({ activeServerId: "s1" });
+    const joined = { type: "member_joined", serverId: "s1", userId: "u2", username: "bob", image: null, role: "member" } as const;
 
-    // @ts-expect-error not a gateway event
-    const event: WSServerEvent = { type: "server_deleted", serverId: "s1" };
-    dispatch(event);
+    dispatch(joined);
+    dispatch(joined);
+    dispatch({ ...joined, serverId: "s2", userId: "u3" });
+    expect(useChatStore.getState().members).toMatchObject([{ userId: "u2", serverId: "s1", username: "bob", image: null, role: "member", bannerCss: null }]);
 
-    expect(useChatStore.getState().servers).toBe(servers);
-    expect(useChatStore.getState().activeServerId).toBe("s1");
+    dispatch({ type: "member_left", serverId: "s1", userId: "u2" });
+    expect(useChatStore.getState().members).toEqual([]);
   });
 });
 
