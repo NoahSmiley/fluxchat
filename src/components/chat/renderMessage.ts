@@ -132,11 +132,6 @@ function renderBody(body: string, ctx: RenderContext): string {
   return markSelfMentions(html, ctx.selfUsername);
 }
 
-/** Links outside code. */
-function urlsOf(body: string): string[] {
-  return embedLinks(body.replace(FENCE, " ").replace(INLINE_CODE, " "));
-}
-
 function isLinkOnly(body: string): boolean {
   const text = body.trim();
   const links = findLinks(text);
@@ -150,7 +145,7 @@ export function renderMessage(content: string, ctx: RenderContext): RenderedMess
     // Attachment-only messages carry a single space (sendMessage): no empty line for it.
     html: content.trim() ? renderBody(body, ctx) : "",
     emojiOnly: isEmojiOnly(body, ctx.customEmojis),
-    urls: urlsOf(body),
+    urls: embedLinks(body.replace(FENCE, " ").replace(INLINE_CODE, " ")),
     linkOnly: isLinkOnly(body),
     // The quote's text doesn't count; a reply that pings you does.
     mentionsMe: !!ctx.selfUsername && (isUserMentioned(body, ctx.selfUsername)

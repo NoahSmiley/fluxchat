@@ -53,9 +53,7 @@ export function SearchBar() {
 
   // The store's search was cleared elsewhere (switching channels): reset the field too.
   useEffect(() => {
-    const cleared = searchResults === null && !searchFilters.fromUserId && !searchFilters.inChannelId
-      && !searchFilters.has && !searchFilters.mentionsUserId && !searchFilters.before && !searchFilters.on && !searchFilters.after;
-    if (!cleared) return;
+    if (searchResults !== null || Object.values(searchFilters).some(Boolean)) return;
     setFilters(NO_FILTERS);
     setInput("");
   }, [searchResults, searchFilters]);
