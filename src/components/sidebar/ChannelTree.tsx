@@ -59,7 +59,7 @@ export function ChannelTree({ serverId, isOwnerOrAdmin, collapsed, onToggleColla
       data-dragging={reorder.activeId ? "" : undefined}
       onContextMenu={(e) => {
         e.preventDefault();
-        if (isOwnerOrAdmin) onOverlay({ kind: "sidebarMenu", x: e.clientX, y: e.clientY });
+        onOverlay({ kind: "sidebarMenu", x: e.clientX, y: e.clientY });
       }}
     >
       <DndContext

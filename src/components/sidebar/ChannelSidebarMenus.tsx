@@ -11,7 +11,7 @@ import { ContextMenu, MenuList, Popover, type ContextMenuEntry } from "@/compone
 import { PersonVolume } from "@/components/voice/PersonVolume.js";
 import { ChannelSettingsModal, DeleteChannelDialog, deleteChannel } from "@/components/modals/ChannelSettingsModal.js";
 import { CreateChannelModal } from "@/components/modals/CreateChannelModal.js";
-import { toggleRoomLock } from "./JoinVoiceHelpers.js";
+import { createRoom, toggleRoomLock, useOpenRoomBlock } from "./JoinVoiceHelpers.js";
 
 /** The one menu or modal the channel sidebar has open. */
 export type SidebarOverlay =
@@ -184,6 +184,33 @@ function roomMenuItems(room: Channel, serverId: string, actions: { rename: () =>
   ];
 }
 
+/** Right-click on the channel list: create a channel or a room, and mark everything read. */
+function SidebarMenu({ overlay, serverId, isOwnerOrAdmin, open }: {
+  overlay: Extract<SidebarOverlay, { kind: "sidebarMenu" }>;
+  serverId: string;
+  isOwnerOrAdmin: boolean;
+  open: (overlay: SidebarOverlay | null) => void;
+}) {
+  const hasUnread = useChatStore((s) => s.unreadChannels.size > 0 || Object.keys(s.mentionCounts).length > 0);
+  const canOpenRoom = useOpenRoomBlock() === null;
+  const close = () => open(null);
+  const items: ContextMenuEntry[] = [
+    ...(isOwnerOrAdmin ? [{ label: "Create channel", onClick: () => open({ kind: "create" }) }] : []),
+    ...(canOpenRoom ? [{ label: "Create room", onClick: () => { close(); createRoom(serverId); } }] : []),
+  ];
+  if (items.length > 0) items.push({ type: "separator" });
+  items.push({
+    label: "Mark all as read",
+    disabled: !hasUnread,
+    onClick: () => {
+      const { markChannelRead, unreadChannels, mentionCounts } = useChatStore.getState();
+      for (const id of new Set([...unreadChannels, ...Object.keys(mentionCounts)])) markChannelRead(id);
+      close();
+    },
+  });
+  return <ContextMenu x={overlay.x} y={overlay.y} onClose={close} items={items} />;
+}
+
 export function ChannelSidebarMenus({
   overlay, open, serverId, isOwnerOrAdmin, collapsed, onToggleCollapse, collapsedRooms, onToggleRoomCollapse, onRenameRoom,
 }: {
@@ -217,15 +244,7 @@ export function ChannelSidebarMenus({
     case "channelMenu":
       return <ChannelMenu overlay={overlay} isOwnerOrAdmin={isOwnerOrAdmin} collapsed={collapsed} onToggleCollapse={onToggleCollapse} open={open} />;
     case "sidebarMenu":
-      if (!isOwnerOrAdmin) return null;
-      return (
-        <ContextMenu
-          x={overlay.x}
-          y={overlay.y}
-          onClose={close}
-          items={[{ label: "Create channel", onClick: () => open({ kind: "create" }) }]}
-        />
-      );
+      return <SidebarMenu overlay={overlay} serverId={serverId} isOwnerOrAdmin={isOwnerOrAdmin} open={open} />;
     case "roomMenu": {
       const { room } = overlay;
       const items: ContextMenuEntry[] = [{
