@@ -212,24 +212,16 @@ pub async fn update_channel(
         ));
     }
 
-    let updated = Channel {
-        name: body
-            .name
-            .as_deref()
-            .map_or(&*channel.name, str::trim)
-            .to_string(),
-        bitrate: body.bitrate.or(channel.bitrate),
-        is_locked: body.is_locked.map_or(channel.is_locked, i64::from),
-        ..channel.clone()
-    };
-
-    sqlx::query("UPDATE channels SET name = ?, bitrate = ?, is_locked = ? WHERE id = ?")
-        .bind(&updated.name)
-        .bind(updated.bitrate)
-        .bind(updated.is_locked)
-        .bind(&channel_id)
-        .execute(&state.db)
-        .await?;
+    let updated: Channel = sqlx::query_as(
+        "UPDATE channels SET name = COALESCE(?, name), bitrate = COALESCE(?, bitrate),
+           is_locked = COALESCE(?, is_locked) WHERE id = ? RETURNING *",
+    )
+    .bind(body.name.as_deref().map(str::trim))
+    .bind(body.bitrate)
+    .bind(body.is_locked)
+    .bind(&channel_id)
+    .fetch_one(&state.db)
+    .await?;
 
     state
         .gateway
