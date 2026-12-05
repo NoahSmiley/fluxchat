@@ -51,10 +51,13 @@ pub struct ReorderChannelsRequest {
     items: Vec<ReorderItem>,
 }
 
-/// Admins manage every channel; a room's creator may also manage that room.
+/// Admins manage every channel; a room's creator may also manage that room. Either only while a
+/// member of the server (`role` is `None` for someone who left it).
 pub(super) fn can_manage(channel: &Channel, user_id: &str, role: Option<&str>) -> bool {
-    role.is_some_and(membership::is_admin)
-        || (channel.is_room == 1 && channel.creator_id.as_deref() == Some(user_id))
+    role.is_some_and(|role| {
+        membership::is_admin(role)
+            || (channel.is_room == 1 && channel.creator_id.as_deref() == Some(user_id))
+    })
 }
 
 pub(super) async fn find_channel(

@@ -235,3 +235,53 @@ async fn delete_room_as_member_returns_403() {
 
     res.assert_status(StatusCode::FORBIDDEN);
 }
+
+/// A room's creator manages it only while they belong to its server: after leaving, they can't
+/// rename it (and read it back), lock it, let people in or delete it.
+#[tokio::test]
+async fn a_creator_who_left_the_server_no_longer_manages_their_room() {
+    let (server, pool) = setup().await;
+
+    let (owner_id, _) = common::create_test_user(&pool, "owner").await;
+    let (creator_id, creator_token) = common::create_test_user(&pool, "creator").await;
+    let (guest_id, _) = common::create_test_user(&pool, "guest").await;
+    let server_id = common::create_test_server(&pool, &owner_id, "TestServer").await;
+    common::add_member(&pool, &creator_id, &server_id, "member").await;
+    common::add_member(&pool, &guest_id, &server_id, "member").await;
+    let room_id = common::create_room(&pool, &server_id, "Mine", &creator_id).await;
+
+    server
+        .delete(&format!("/api/servers/{server_id}/members/me"))
+        .authorization_bearer(&creator_token)
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+
+    let room = format!("/api/servers/{server_id}/channels/{room_id}");
+    server
+        .patch(&room)
+        .authorization_bearer(&creator_token)
+        .json(&json!({ "name": "renamed", "isLocked": true }))
+        .await
+        .assert_status(StatusCode::FORBIDDEN);
+    server
+        .post(&format!(
+            "/api/servers/{server_id}/rooms/{room_id}/accept-knock"
+        ))
+        .authorization_bearer(&creator_token)
+        .json(&json!({ "userId": guest_id }))
+        .await
+        .assert_status(StatusCode::FORBIDDEN);
+    server
+        .delete(&room)
+        .authorization_bearer(&creator_token)
+        .await
+        .assert_status(StatusCode::FORBIDDEN);
+
+    let (name, is_locked): (String, i64) =
+        sqlx::query_as("SELECT name, is_locked FROM channels WHERE id = ?")
+            .bind(&room_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((name.as_str(), is_locked), ("Mine", 0));
+}
