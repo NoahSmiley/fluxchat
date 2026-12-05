@@ -129,18 +129,10 @@ impl MediaStore {
         Some(task.await.unwrap_or(original))
     }
 
-    pub async fn row(&self, id: &str) -> Option<MediaRow> {
-        sqlx::query_as("SELECT * FROM embed_media WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&self.db)
-            .await
-            .ok()
-            .flatten()
-    }
-
-    async fn row_for(&self, url: &str) -> Option<MediaRow> {
-        sqlx::query_as("SELECT * FROM embed_media WHERE url = ?")
-            .bind(url)
+    /// The medium whose `column` (`id` or `url`) is `value`.
+    pub async fn row(&self, column: &str, value: &str) -> Option<MediaRow> {
+        sqlx::query_as(&format!("SELECT * FROM embed_media WHERE {column} = ?"))
+            .bind(value)
             .fetch_optional(&self.db)
             .await
             .ok()
@@ -153,7 +145,7 @@ impl MediaStore {
         if !media.id.is_empty() {
             return Some(media.clone());
         }
-        if let Some(row) = self.row_for(&media.url).await {
+        if let Some(row) = self.row("url", &media.url).await {
             if row.kind == "image" && row.is_fresh() && self.path(&row.id).exists() {
                 return Some(row.media());
             }
@@ -171,7 +163,7 @@ impl MediaStore {
     pub async fn store_image(&self, url: &str, bytes: &[u8]) -> Option<Media> {
         let (content_type, width, height) = sniff_image(bytes)?;
         let (width, height) = resize::upright_size(bytes, width, height);
-        let id = match self.row_for(url).await {
+        let id = match self.row("url", url).await {
             Some(row) => row.id,
             None => uuid::Uuid::new_v4().simple().to_string(),
         };
@@ -218,7 +210,7 @@ impl MediaStore {
             .clone()
             .filter(|t| t.starts_with("video/"))
             .unwrap_or_else(|| "video/mp4".into());
-        let id = match self.row_for(&media.url).await {
+        let id = match self.row("url", &media.url).await {
             Some(row) => row.id,
             None => uuid::Uuid::new_v4().simple().to_string(),
         };
