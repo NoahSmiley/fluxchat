@@ -250,6 +250,11 @@ describe("native voice in the desktop app", () => {
     ])));
   });
 
+  it("stands the engine's speech gate down while push-to-talk is bound", async () => {
+    useKeybindsStore.getState().setKeybind("push-to-talk", "KeyV", "V");
+    await vi.waitFor(() => expect(calls("voice_configure").slice(-1)).toMatchObject([{ settings: { voiceGating: false } }]));
+  });
+
   it("makes a picked noise model a manual choice", async () => {
     useVoiceStore.getState().setNoiseModel("deepfilternet3");
 

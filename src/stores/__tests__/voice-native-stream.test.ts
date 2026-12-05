@@ -181,7 +181,7 @@ describe("frame keys for native streams", () => {
   it("gives our own screen key to the native stream as <userId>-stream and sends with it", async () => {
     await join();
     keys().setOwnKey("screen", 5, KEY);
-    await keys().syncNativeStreamKey();
+    await flush();
 
     expect(calls("stream_set_key")[0]).toEqual({ identity: "me-stream", index: 5, key: Array.from(KEY) });
     expect(calls("stream_set_send_key_index")).toContainEqual({ index: 5 });

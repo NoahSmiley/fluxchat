@@ -57,6 +57,7 @@ describe("SoundboardPanel", () => {
 
     const labels = [...container.querySelectorAll(".soundboard-group-label")].map((el) => el.textContent);
     expect(labels).toEqual(["Favorites", "me", "bob"]);
+    expect(container.querySelector('[aria-label="Favorites"] .soundboard-btn-name')?.textContent).toBe("Theirs");
     expect(container.querySelectorAll(".soundboard-btn")).toHaveLength(3);
   });
 
