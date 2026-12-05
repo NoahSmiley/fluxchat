@@ -394,7 +394,7 @@ fn apply_transport_trials() {
     // comes out a little higher, and the estimate fell: 34.8 to 5.2 Mbps at 3456x2234@60 and
     // 33.6 to 15.8 at 1440p120 (harness, 5% random uplink loss). With both offsets at 10% the
     // same runs hold the full rate throughout, while a real bottleneck still sets it (the delay
-    // signal, and loss over 10%): an 8 Mbps uplink holds 8.6 to 8.9 Mbps either way.
+    // signal, and loss over 10%): an 8 Mbps uplink holds 8.1 to 8.9 Mbps either way.
     // `FLUX_STREAM_LOSS_BWE` overrides it, for measurements.
     let loss = std::env::var("FLUX_STREAM_LOSS_BWE").unwrap_or_else(|_| {
         "Enabled:true,InherentLossUpperBoundOffset:0.1,InstantUpperBoundLossOffset:0.1".into()
