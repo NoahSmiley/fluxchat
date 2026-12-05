@@ -4,8 +4,8 @@ import type { Side } from "./internal/position.js";
 import "./IconButton.css";
 
 /** sm 28px with a 16px icon (dense UI), md 32px with 18px (toolbars), lg 40px with 20px (call controls). */
-export type IconButtonSize = "sm" | "md" | "lg";
-export type IconButtonVariant = "ghost" | "secondary" | "primary" | "danger";
+type IconButtonSize = "sm" | "md" | "lg";
+type IconButtonVariant = "ghost" | "secondary" | "primary" | "danger";
 
 export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "aria-label"> {
   /** What the button does, in sentence case. It is the accessible name and the tooltip. */

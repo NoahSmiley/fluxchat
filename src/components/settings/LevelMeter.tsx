@@ -12,7 +12,7 @@ const fraction = (db: number) => Math.min(Math.max((db - FLOOR_DB) / -FLOOR_DB, 
 const MINUS = "−";
 
 /** dBFS to one decimal with a real minus sign: "−23.4". */
-export function formatDb(db: number | undefined): string {
+function formatDb(db: number | undefined): string {
   if (db === undefined || !Number.isFinite(db) || db <= -100) return `${MINUS}∞`;
   const text = Math.abs(db).toFixed(1);
   return db < 0 && text !== "0.0" ? `${MINUS}${text}` : text;

@@ -137,7 +137,3 @@ export async function decryptMessage(sealed: string, key: CryptoKey | null): Pro
     return "[encrypted message - decryption failed]";
   }
 }
-
-export async function exportKeyAsBase64(key: CryptoKey): Promise<string> {
-  return bufToBase64(new Uint8Array(await crypto.subtle.exportKey("raw", key)));
-}

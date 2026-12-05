@@ -6,7 +6,7 @@ import { useLayoutEffect, useState, type RefObject } from "react";
  */
 
 export const TILE_GAP = 12;
-export const TILE_ASPECT = 16 / 10;
+const TILE_ASPECT = 16 / 10;
 const MIN_TILE_WIDTH = 220;
 /** Larger tiles would only be more empty space around the same avatar. */
 const MAX_TILE_WIDTH = 440;

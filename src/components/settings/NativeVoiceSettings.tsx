@@ -143,7 +143,7 @@ export function MicTest() {
 }
 
 /** The mic test's instruments: input and processed levels, and what the model costs on this computer. */
-export function MicTestReadout({ stats, modelName }: { stats: NativeStats | null; modelName?: string }) {
+function MicTestReadout({ stats, modelName }: { stats: NativeStats | null; modelName?: string }) {
   return (
     <div className="mic-test">
       <div className="level-meters">

@@ -9,7 +9,7 @@ import { useChatStore } from "@/stores/chat/index.js";
 const DROP_INTO_CATEGORY_DWELL_MS = 1000;
 
 /** Saves a new channel order, optimistically; on failure the server's order is reloaded. */
-export async function saveChannelOrder(serverId: string, items: ReorderItem[]) {
+async function saveChannelOrder(serverId: string, items: ReorderItem[]) {
   if (items.length === 0) return;
   const byId = new Map(items.map((item) => [item.id, item]));
   useChatStore.setState((s) => ({

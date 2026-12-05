@@ -2,7 +2,7 @@ import type { CustomEmoji } from "@/types/shared.js";
 import { emojiData, nativeToId } from "@/lib/emoji.js";
 
 /** Sentence case for emoji-mart's names: "Grinning Face" reads "Grinning face". */
-export function emojiDisplayName(name: string): string {
+function emojiDisplayName(name: string): string {
   return name ? name[0].toUpperCase() + name.slice(1).toLowerCase() : name;
 }
 
@@ -10,7 +10,7 @@ export function emojiDisplayName(name: string): string {
 export const GRID_COLUMNS = 10;
 export const CELL_SIZE = 32;
 
-export const CATEGORY_NAMES: Record<string, string> = {
+const CATEGORY_NAMES: Record<string, string> = {
   people: "Smileys and people",
   nature: "Animals and nature",
   foods: "Food and drink",
@@ -46,14 +46,14 @@ export interface PickerSection {
   uploader?: { name: string; image: string | null };
 }
 
-export function standardCell(native: string): PickerCell | null {
+function standardCell(native: string): PickerCell | null {
   const id = nativeToId.get(native);
   if (!id) return null;
   const entry = emojiData.emojis[id];
   return { key: `s:${native}`, value: native, native, shortcode: `:${id}:`, name: emojiDisplayName(entry?.name ?? id) };
 }
 
-export function customCell(emoji: CustomEmoji): PickerCell {
+function customCell(emoji: CustomEmoji): PickerCell {
   return { key: `c:${emoji.id}`, value: `:${emoji.name}:`, custom: emoji, shortcode: `:${emoji.name}:`, name: emoji.name };
 }
 
@@ -173,13 +173,4 @@ export function searchSections(query: string, customEmojis: CustomEmoji[]): Pick
   }
   const cells = scored.sort((a, b) => a[0] - b[0]).map(([, cell]) => cell);
   return [{ id: "results", kind: "results", title: cells.length ? "Results" : "No results", cells, empty: `Nothing matches "${query.trim()}"` }];
-}
-
-/** Rows of cells across sections, for keyboard movement: each section starts a new row. */
-export function gridRows(sections: PickerSection[]): PickerCell[][] {
-  const rows: PickerCell[][] = [];
-  for (const section of sections) {
-    for (let i = 0; i < section.cells.length; i += GRID_COLUMNS) rows.push(section.cells.slice(i, i + GRID_COLUMNS));
-  }
-  return rows;
 }

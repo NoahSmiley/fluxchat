@@ -24,7 +24,7 @@ const optional = (v: number | null, unit: string) => (v === null ? DASH : `${v.t
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** The native engine's last snapshot: what the pipeline is doing, in numbers. */
-export function EngineStats({ stats }: { stats: NativeStats }) {
+function EngineStats({ stats }: { stats: NativeStats }) {
   const { input, output } = stats.devices;
   return (
     <dl className="stats">

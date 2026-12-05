@@ -8,7 +8,7 @@ const WEEKDAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
 const daysInMonth = (year: number, month: number) => new Date(year, month + 1, 0).getDate();
 const pad = (n: number) => String(n).padStart(2, "0");
-export const formatDateValue = (year: number, month: number, day: number) => `${year}-${pad(month + 1)}-${pad(day)}`;
+const formatDateValue = (year: number, month: number, day: number) => `${year}-${pad(month + 1)}-${pad(day)}`;
 
 /** A typed YYYY-MM-DD, or today. */
 function initialDate(typed: string | null) {

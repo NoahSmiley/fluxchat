@@ -1,7 +1,7 @@
 import { create } from "zustand";
 
 /** The message being replied to; replies are sent as a quote of its first line. */
-export interface ReplyTarget {
+interface ReplyTarget {
   channelId: string;
   messageId: string;
   author: string;

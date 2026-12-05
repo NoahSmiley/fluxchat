@@ -13,7 +13,7 @@ import { isUserMentioned } from "@/lib/mention.js";
 const REPLY_LINE = /^> (@?)([A-Za-z0-9_-]+): (.*)$/;
 const FENCE = /```([A-Za-z0-9_+-]*)\n?([\s\S]*?)```/g;
 const INLINE_CODE = /`([^`\n]+)`/g;
-export const REPLY_SNIPPET_LENGTH = 120;
+const REPLY_SNIPPET_LENGTH = 120;
 
 export interface ReplyQuote {
   author: string;
@@ -124,7 +124,7 @@ function blocksOf(body: string): Block[] {
   return blocks.filter((b) => b.kind === "code" || b.text !== "" || blocks.length === 1);
 }
 
-export function renderBody(body: string, ctx: RenderContext): string {
+function renderBody(body: string, ctx: RenderContext): string {
   const html = blocksOf(body).map((block) => {
     if (block.kind === "code") {
       const lang = block.lang ? ` data-lang="${escapeHtml(block.lang)}"` : "";
