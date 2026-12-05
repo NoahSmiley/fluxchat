@@ -18,13 +18,8 @@ const POLL_MS = 2000;
 const STEADY_JITTER_MS = 30;
 const ROUGH_JITTER_MS = 60;
 
-const QUALITY_LABELS: Record<ConnectionQuality, string> = {
-  excellent: "Excellent",
-  good: "Good",
-  poor: "Poor",
-  lost: "Lost",
-  unknown: "Measuring",
-};
+/** "Connection excellent", or "Connection measuring" before the first reading. */
+const connection = (quality: ConnectionQuality) => `Connection ${quality === "unknown" ? "measuring" : quality}`;
 
 interface RtcStat {
   type: string;
@@ -84,10 +79,7 @@ function useWebReading(room: Room | null): ConnectionReading | null {
 
   if (!room) return null;
   const shown = reconnecting ? "lost" : quality;
-  const detail = [
-    `Connection ${QUALITY_LABELS[shown].toLowerCase()}`,
-    latencyMs !== null ? `round trip ${Math.round(latencyMs)} ms` : null,
-  ].filter(Boolean).join(", ");
+  const detail = `${connection(shown)}${latencyMs !== null ? `, round trip ${Math.round(latencyMs)} ms` : ""}`;
   return { quality: shown, reconnecting, detail };
 }
 
@@ -105,7 +97,7 @@ function nativeQuality(stats: NativeStats | null, newUnderruns: boolean): Connec
 function nativeReading(stats: NativeStats | null, newUnderruns: boolean): ConnectionReading {
   const quality = nativeQuality(stats, newUnderruns);
   const detail = stats
-    ? `Connection ${QUALITY_LABELS[quality].toLowerCase()}, jitter buffer ${Math.round(stats.playoutTargetMs)} ms`
+    ? `${connection(quality)}, jitter buffer ${Math.round(stats.playoutTargetMs)} ms`
     : "Measuring the connection";
   return { quality, reconnecting: stats?.connection === "reconnecting", detail };
 }

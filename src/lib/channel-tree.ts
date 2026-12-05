@@ -1,26 +1,5 @@
 import type { Channel, ReorderItem } from "@/types/shared.js";
 
-const COLLAPSED_CATEGORIES_KEY = "flux-collapsed-categories";
-const COLLAPSED_ROOMS_KEY = "flux-collapsed-rooms";
-
-function loadIds(key: string): Set<string> {
-  try {
-    const raw = localStorage.getItem(key);
-    return new Set(raw ? (JSON.parse(raw) as string[]) : []);
-  } catch {
-    return new Set();
-  }
-}
-
-function saveIds(key: string, ids: Set<string>) {
-  localStorage.setItem(key, JSON.stringify([...ids]));
-}
-
-export const loadCollapsed = () => loadIds(COLLAPSED_CATEGORIES_KEY);
-export const saveCollapsed = (ids: Set<string>) => saveIds(COLLAPSED_CATEGORIES_KEY, ids);
-export const loadCollapsedRooms = () => loadIds(COLLAPSED_ROOMS_KEY);
-export const saveCollapsedRooms = (ids: Set<string>) => saveIds(COLLAPSED_ROOMS_KEY, ids);
-
 export interface TreeNode {
   channel: Channel;
   children: TreeNode[];

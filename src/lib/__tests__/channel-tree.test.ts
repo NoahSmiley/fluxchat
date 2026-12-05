@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach } from "vitest";
-import { buildTree, computeReorder, flattenTree, loadCollapsed, saveCollapsed } from "@/lib/channel-tree.js";
+import { describe, it, expect } from "vitest";
+import { buildTree, computeReorder, flattenTree } from "@/lib/channel-tree.js";
 import type { Channel } from "@/types/shared.js";
 
 function makeChannel(overrides: Partial<Channel> & { id: string; name: string }): Channel {
@@ -150,30 +150,6 @@ describe("flattenTree", () => {
     const flat = flattenTree(tree, collapsed, "nonexistent");
     expect(flat).toHaveLength(1);
     expect(flat[0].channel.id).toBe("cat1");
-  });
-});
-
-describe("loadCollapsed / saveCollapsed", () => {
-  beforeEach(() => {
-    localStorage.clear();
-  });
-
-  it("returns empty set when nothing is stored", () => {
-    const set = loadCollapsed();
-    expect(set.size).toBe(0);
-  });
-
-  it("round-trips through save and load", () => {
-    const original = new Set(["cat1", "cat2"]);
-    saveCollapsed(original);
-    const loaded = loadCollapsed();
-    expect(loaded).toEqual(original);
-  });
-
-  it("handles corrupted JSON gracefully", () => {
-    localStorage.setItem("flux-collapsed-categories", "not valid json{{{");
-    const set = loadCollapsed();
-    expect(set.size).toBe(0);
   });
 });
 

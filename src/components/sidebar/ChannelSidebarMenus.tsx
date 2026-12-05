@@ -63,73 +63,45 @@ function useChannelMenuItems(channel: Channel, isOwnerOrAdmin: boolean, collapse
   const isUnread = useChatStore((s) => s.unreadChannels.has(channel.id));
   const close = () => open(null);
   const then = (fn: () => void) => () => { fn(); close(); };
-
-  if (channel.type === "category") {
-    const muted = notif.isCategoryMuted(channel.id);
-    const setting = notif.categorySettings[channel.id] ?? "all";
-    const items: MenuEntry[] = [
-      { label: collapsed.has(channel.id) ? "Expand" : "Collapse", onClick: then(() => onToggleCollapse(channel.id)) },
-      { type: "separator" },
-      {
-        label: "Notification settings",
-        submenu: CATEGORY_NOTIFY_OPTIONS.map(([value, label]) => ({
-          label, checked: setting === value, onClick: then(() => notif.setCategorySetting(channel.id, value)),
-        })),
-      },
-      {
-        label: muted ? "Muted" : "Mute category",
-        onClick: then(() => (muted ? notif.unmuteCategory(channel.id) : notif.muteCategory(channel.id, -1))),
-        submenu: muteSubmenu(muted, notif.isCategoryMentionMuted(channel.id), {
-          mute: (until) => notif.muteCategory(channel.id, until),
-          unmute: () => notif.unmuteCategory(channel.id),
-          toggleMentions: () => notif.setMuteCategoryMentions(channel.id, !notif.isCategoryMentionMuted(channel.id)),
-          close,
-        }),
-      },
-    ];
-    if (isOwnerOrAdmin) {
-      items.push(
-        { type: "separator" },
-        { label: "Create channel", onClick: () => open({ kind: "create", parentId: channel.id }) },
-        { label: "Edit category", onClick: () => open({ kind: "settings", channel }) },
-        { label: "Delete category", danger: true, onClick: () => open({ kind: "delete", channel }) },
-      );
-    }
-    return items;
-  }
-
-  const muted = notif.isChannelMuted(channel.id);
-  const setting = notif.channelSettings[channel.id] ?? "default";
-  const items: MenuEntry[] = [
-    ...(isUnread ? [
-      { label: "Mark as read", onClick: then(() => useChatStore.getState().markChannelRead(channel.id)) },
-      { type: "separator" } as const,
-    ] : []),
+  const { id } = channel;
+  const category = channel.type === "category";
+  const noun = category ? "category" : "channel";
+  // The store keeps a category's settings apart from a channel's; the menu is the same for both.
+  const mute = category ? notif.muteCategory : notif.muteChannel;
+  const unmute = category ? notif.unmuteCategory : notif.unmuteChannel;
+  const mentionsMuted = category ? notif.isCategoryMentionMuted : notif.isChannelMentionMuted;
+  const setMentionsMuted = category ? notif.setMuteCategoryMentions : notif.setMuteChannelMentions;
+  const muted = (category ? notif.isCategoryMuted : notif.isChannelMuted)(id);
+  const notify = category
+    ? CATEGORY_NOTIFY_OPTIONS.map(([value, label]) => ({
+      label, checked: (notif.categorySettings[id] ?? "all") === value, onClick: then(() => notif.setCategorySetting(id, value)),
+    }))
+    : CHANNEL_NOTIFY_OPTIONS.map(([value, label]) => ({
+      label, checked: (notif.channelSettings[id] ?? "default") === value, onClick: then(() => notif.setChannelSetting(id, value)),
+    }));
+  const lead: MenuEntry[] = category
+    ? [{ label: collapsed.has(id) ? "Expand" : "Collapse", onClick: then(() => onToggleCollapse(id)) }, { type: "separator" }]
+    : isUnread ? [{ label: "Mark as read", onClick: then(() => useChatStore.getState().markChannelRead(id)) }, { type: "separator" }] : [];
+  return [
+    ...lead,
+    { label: "Notification settings", submenu: notify },
     {
-      label: "Notification settings",
-      submenu: CHANNEL_NOTIFY_OPTIONS.map(([value, label]) => ({
-        label, checked: setting === value, onClick: then(() => notif.setChannelSetting(channel.id, value)),
-      })),
-    },
-    {
-      label: muted ? "Muted" : "Mute channel",
-      onClick: then(() => (muted ? notif.unmuteChannel(channel.id) : notif.muteChannel(channel.id, -1))),
-      submenu: muteSubmenu(muted, notif.isChannelMentionMuted(channel.id), {
-        mute: (until) => notif.muteChannel(channel.id, until),
-        unmute: () => notif.unmuteChannel(channel.id),
-        toggleMentions: () => notif.setMuteChannelMentions(channel.id, !notif.isChannelMentionMuted(channel.id)),
+      label: muted ? "Muted" : `Mute ${noun}`,
+      onClick: then(() => (muted ? unmute(id) : mute(id, -1))),
+      submenu: muteSubmenu(muted, mentionsMuted(id), {
+        mute: (until) => mute(id, until),
+        unmute: () => unmute(id),
+        toggleMentions: () => setMentionsMuted(id, !mentionsMuted(id)),
         close,
       }),
     },
+    ...(isOwnerOrAdmin ? [
+      { type: "separator" } as const,
+      ...(category ? [{ label: "Create channel", onClick: () => open({ kind: "create", parentId: id }) }] : []),
+      { label: `Edit ${noun}`, onClick: () => open({ kind: "settings", channel }) },
+      { label: `Delete ${noun}`, danger: true, onClick: () => open({ kind: "delete", channel }) },
+    ] : []),
   ];
-  if (isOwnerOrAdmin) {
-    items.push(
-      { type: "separator" },
-      { label: "Edit channel", onClick: () => open({ kind: "settings", channel }) },
-      { label: "Delete channel", danger: true, onClick: () => open({ kind: "delete", channel }) },
-    );
-  }
-  return items;
 }
 
 function ChannelMenu({ overlay, isOwnerOrAdmin, collapsed, onToggleCollapse, open }: {
