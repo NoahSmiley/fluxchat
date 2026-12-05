@@ -22,7 +22,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use flux_stream::{CaptureConfig, Codec, ContentMode, TargetKind};
-use livekit::e2ee::EncryptionType;
 use livekit::options::{
     AudioEncoding, TrackPublishOptions, VideoCodec, VideoEncoding, VideoPreset,
 };
@@ -509,14 +508,9 @@ impl StreamClient {
     /// The stream's sender switches to the key at `index` (set it on `e2ee_execute`). Until it
     /// is set, nothing the stream sends can be decrypted: LiveKit drops every frame.
     pub fn set_stream_send_key_index(&self, index: u32) -> Result<(), VoiceError> {
-        e2ee::check_index(index)?;
-        let send = {
-            let mut keys = self.inner.keys.lock();
-            keys.set_send_index(index);
-            keys.send_index()
-        };
+        let send = self.inner.keys.lock().set_send_index(index)?;
         if let Some(s) = self.inner.session() {
-            apply_send_index(&s.room, send);
+            e2ee::apply_send_index(&s.room, send);
         }
         Ok(())
     }
@@ -772,35 +766,6 @@ fn audio_options() -> TrackPublishOptions {
     }
 }
 
-/// Points every local frame cryptor (video and audio) at the send index.
-fn apply_send_index(room: &Room, index: i32) {
-    let local = room.local_participant().identity();
-    for ((identity, _), cryptor) in room.e2ee_manager().frame_cryptors() {
-        if identity == local {
-            cryptor.set_key_index(index);
-        }
-    }
-}
-
-/// Whether every local publication sends through an enabled frame cryptor (pointed at the
-/// send index on the way); `None` with nothing published.
-fn local_encrypted(room: &Room, send_index: i32) -> Option<bool> {
-    let local = room.local_participant();
-    let identity = local.identity();
-    let cryptors = room.e2ee_manager().frame_cryptors();
-    let mut published = false;
-    for (sid, publication) in local.track_publications() {
-        published = true;
-        match cryptors.get(&(identity.clone(), sid)) {
-            Some(c) if publication.encryption_type() != EncryptionType::None && c.enabled() => {
-                c.set_key_index(send_index);
-            }
-            _ => return Some(false),
-        }
-    }
-    published.then_some(true)
-}
-
 impl Inner {
     fn emit(&self, e: VoiceEvent) {
         (self.events)(e);
@@ -818,7 +783,7 @@ impl Inner {
     /// Feeds the encoder's output to LiveKit only while every publication is encrypted.
     fn secure(&self, s: &Session) -> bool {
         let send_index = self.keys.lock().send_index();
-        let ok = local_encrypted(&s.room, send_index) == Some(true);
+        let ok = e2ee::local_encrypted(&s.room, send_index) == Some(true);
         s.secure.store(ok, Ordering::Relaxed);
         if !ok {
             log::error!("the stream is not encrypted end to end; not sending it");
@@ -1014,7 +979,7 @@ impl Inner {
             }
         };
         *self.session.lock() = Some(session.clone());
-        apply_send_index(&session.room, self.keys.lock().send_index());
+        e2ee::apply_send_index(&session.room, self.keys.lock().send_index());
 
         let events_task = self
             .rt
@@ -1176,7 +1141,7 @@ impl Inner {
         *s.negotiated.lock() = mime;
         self.secure(s);
         self.start_media(s).await?;
-        apply_send_index(&s.room, self.keys.lock().send_index());
+        e2ee::apply_send_index(&s.room, self.keys.lock().send_index());
         self.set_state(s, StreamState::Live, None);
         Ok(())
     }

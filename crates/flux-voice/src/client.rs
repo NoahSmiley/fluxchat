@@ -457,14 +457,9 @@ impl VoiceClient {
     /// Kept for every microphone published later in the call: republishing,
     /// LiveKit's own reconnects. Until it is set, nothing is sent.
     pub fn set_send_key_index(&self, index: u32) -> Result<(), VoiceError> {
-        e2ee::check_index(index)?;
-        let send = {
-            let mut keys = self.inner.e2ee.lock();
-            keys.set_send_index(index);
-            keys.send_index()
-        };
+        let send = self.inner.e2ee.lock().set_send_index(index)?;
         if let Some(call) = self.inner.call() {
-            apply_send_index(&call.room, send);
+            e2ee::apply_send_index(&call.room, send);
         }
         Ok(())
     }
@@ -633,41 +628,6 @@ fn is_deafened(metadata: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Points every local frame cryptor at the send index.
-fn apply_send_index(room: &Room, index: i32) {
-    let local = room.local_participant().identity();
-    for ((identity, _), cryptor) in room.e2ee_manager().frame_cryptors() {
-        if identity == local {
-            cryptor.set_key_index(index);
-        }
-    }
-}
-
-/// Whether every local audio publication sends through an enabled frame
-/// cryptor (pointed at the send index on the way); `None` with nothing
-/// published. LiveKit attaches a cryptor only when the server's answer marks
-/// the track encrypted, so a server that dropped the mark would otherwise get
-/// the microphone in clear.
-fn local_audio_encrypted(room: &Room, send_index: i32) -> Option<bool> {
-    let local = room.local_participant();
-    let identity = local.identity();
-    let cryptors = room.e2ee_manager().frame_cryptors();
-    let mut published = false;
-    for (sid, publication) in local.track_publications() {
-        if publication.kind() != TrackKind::Audio {
-            continue;
-        }
-        published = true;
-        match cryptors.get(&(identity.clone(), sid)) {
-            Some(c) if publication.encryption_type() != EncryptionType::None && c.enabled() => {
-                c.set_key_index(send_index);
-            }
-            _ => return Some(false),
-        }
-    }
-    published.then_some(true)
-}
-
 /// Whether a remote track will be decrypted: marked encrypted, with a frame
 /// cryptor attached. Anything else is not played.
 fn remote_audio_encrypted(
@@ -711,12 +671,11 @@ impl Inner {
         self.e2ee.lock().record(generation, identity, index, key);
     }
 
-    /// Feeds the microphone to LiveKit only while every local audio
-    /// publication is encrypted; otherwise nothing is sent and the UI hears
-    /// why. Returns whether it is fed.
+    /// Feeds the microphone to LiveKit only while its publication (the room's only one) is
+    /// encrypted; otherwise nothing is sent and the UI hears why. Returns whether it is fed.
     fn secure_mic(&self, call: &Call) -> bool {
         let send_index = self.e2ee.lock().send_index();
-        let encrypted = local_audio_encrypted(&call.room, send_index);
+        let encrypted = e2ee::local_encrypted(&call.room, send_index);
         let secure = encrypted == Some(true);
         if let Some(a) = self.audio() {
             a.set_publisher(secure.then(|| call.source.clone()));
@@ -1191,7 +1150,7 @@ impl Inner {
                 return Err(self.join_failed(VoiceError::LiveKit(e.to_string())).await);
             }
         };
-        if local_audio_encrypted(&room, self.e2ee.lock().send_index()) != Some(true) {
+        if e2ee::local_encrypted(&room, self.e2ee.lock().send_index()) != Some(true) {
             let _ = room.close().await;
             let e = VoiceError::E2ee("the server did not take an encrypted microphone".into());
             return Err(self.join_failed(e).await);
@@ -1223,7 +1182,7 @@ impl Inner {
         });
         *self.call.lock() = Some(call.clone());
         // A send index set while the call was being stored.
-        apply_send_index(&call.room, self.e2ee.lock().send_index());
+        e2ee::apply_send_index(&call.room, self.e2ee.lock().send_index());
         let task = self
             .rt
             .spawn(run_events(Arc::downgrade(self), call.clone(), events));
