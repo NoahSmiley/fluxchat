@@ -1,5 +1,5 @@
 //! The voice client: the audio runtime plus the LiveKit call, behind the API
-//! the desktop shell (and the headless harness) drives.
+//! the desktop shell drives.
 //!
 //! The client owns a small Tokio runtime for LiveKit (signalling, room
 //! events, one task per remote audio track) and a 20 Hz ticker for speaking
@@ -7,7 +7,7 @@
 //! needs it, and the ticker only while the audio runtime does.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
@@ -31,7 +31,7 @@ use crate::backend::{AudioBackend, DeviceList};
 use crate::e2ee::{self, EncryptionState, FrameKeys};
 use crate::events::{ConnectionState, EchoStats, EventSink, Participant, VoiceEvent, VoiceStats};
 use crate::models::{self, display_name, ModelEntry};
-use crate::playout::{PlayoutConfig, SourceKind};
+use crate::playout::SourceKind;
 use crate::settings::{SettingsPatch, VoiceSettings};
 use crate::speaking::SpeakingTracker;
 use crate::{VoiceError, RATE};
@@ -40,7 +40,6 @@ pub struct ClientConfig {
     pub backend: Arc<dyn AudioBackend>,
     pub settings: VoiceSettings,
     pub ns_options: NsOptions,
-    pub playout: PlayoutConfig,
     pub events: EventSink,
 }
 
@@ -77,7 +76,6 @@ pub struct JoinInfo {
 
 struct RemoteSource {
     identity: String,
-    track: RemoteAudioTrack,
     source_id: u64,
     level: Arc<AtomicU32>,
     /// The receive task, when libwebrtc's own timer drives the track.
@@ -91,7 +89,6 @@ struct PulledTrack {
     stream: NativeAudioStream,
     level: Arc<AtomicU32>,
     peak_db: f32,
-    dropped: Arc<AtomicU64>,
 }
 
 impl crate::playout::PulledSource for PulledTrack {
@@ -101,7 +98,7 @@ impl crate::playout::PulledSource for PulledTrack {
         while let std::task::Poll::Ready(Some(frame)) =
             futures_util::Stream::poll_next(std::pin::Pin::new(&mut self.stream), &mut cx)
         {
-            let (db, wrote) = write_frame(&frame.data, out, &self.dropped);
+            let (db, wrote) = write_frame(&frame.data, out);
             written += wrote;
             self.peak_db = level_step(self.peak_db, db);
             self.level.store(self.peak_db.to_bits(), Ordering::Relaxed);
@@ -112,23 +109,12 @@ impl crate::playout::PulledSource for PulledTrack {
 
 /// Writes one decoded frame into a playout ring (dropping it when full);
 /// returns its level in dBFS and how many samples went in.
-fn write_frame(data: &[i16], tx: &mut Producer<f32>, dropped: &AtomicU64) -> (f32, usize) {
+fn write_frame(data: &[i16], tx: &mut Producer<f32>) -> (f32, usize) {
     let n = data.len();
-    let mut energy = 0.0f32;
-    let mut wrote = 0;
-    if tx.slots() >= n {
-        if let Ok(chunk) = tx.write_chunk_uninit(n) {
-            chunk.fill_from_iter(data.iter().map(|&s| {
-                let v = s as f32 / 32768.0;
-                energy += v * v;
-                v
-            }));
-            wrote = n;
-        }
-    } else {
-        dropped.fetch_add(n as u64, Ordering::Relaxed);
-        energy = data.iter().map(|&s| (s as f32 / 32768.0).powi(2)).sum();
-    }
+    let energy: f32 = data.iter().map(|&s| (s as f32 / 32768.0).powi(2)).sum();
+    let wrote = tx.write_chunk_uninit(n).map_or(0, |chunk| {
+        chunk.fill_from_iter(data.iter().map(|&s| s as f32 / 32768.0))
+    });
     (10.0 * (energy / n.max(1) as f32 + 1e-15).log10(), wrote)
 }
 
@@ -140,56 +126,6 @@ fn level_step(peak_db: f32, db: f32) -> f32 {
     } else {
         (peak_db - 1.0).max(db)
     }
-}
-
-/// libwebrtc's receive-side figures for the remote audio tracks, summed:
-/// what the network and NetEq (the jitter buffer) did before playout.
-#[derive(Clone, Debug, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ReceiveStats {
-    pub tracks: u32,
-    pub packets_received: u64,
-    pub packets_lost: i64,
-    pub total_samples_received: u64,
-    /// Samples NetEq had to synthesize (loss or late packets)...
-    pub concealed_samples: u64,
-    /// ...of which during silence (inaudible).
-    pub silent_concealed_samples: u64,
-    pub concealment_events: u64,
-    /// Time stretching NetEq applied to manage its buffer.
-    pub accelerate_removed_samples: u64,
-    pub decelerate_inserted_samples: u64,
-    /// Mean jitter buffer delay, ms.
-    pub jitter_buffer_ms: f64,
-    /// Network jitter, ms.
-    pub jitter_ms: f64,
-    /// Decoded samples the playout ring had no room for.
-    pub playout_dropped_samples: u64,
-    /// NACKs this client sent for remote audio, and the retransmissions
-    /// that came back.
-    pub nack_count: u64,
-    pub retransmitted_packets: u64,
-}
-
-/// What libwebrtc reports for the microphone's outgoing stream: the codec
-/// negotiated (its SDP format line shows Opus's mode: no `stereo=1` means
-/// mono, which libwebrtc encodes in VoIP mode; `useinbandfec=1` and
-/// `usedtx=1` show FEC and DTX) and the packets sent.
-#[derive(Clone, Debug, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SendStats {
-    /// "audio/opus", or "audio/red" when redundancy is negotiated.
-    pub mime_type: String,
-    pub sdp_fmtp_line: String,
-    pub channels: u32,
-    /// The Opus codec's own format line when RED wraps it.
-    pub opus_fmtp_line: String,
-    pub packets_sent: u64,
-    pub bytes_sent: u64,
-    pub target_bitrate: f64,
-    /// NACKs the server sent for the microphone, and packets resent.
-    pub nack_count: u64,
-    pub retransmitted_packets: u64,
 }
 
 struct Call {
@@ -209,7 +145,6 @@ struct Call {
     events_task: Mutex<Option<JoinHandle<()>>>,
     closing: AtomicBool,
     state: Mutex<ConnectionState>,
-    dropped_samples: Arc<AtomicU64>,
     /// Frame encryption as last reported, by identity (ours included).
     encryption: Mutex<HashMap<String, EncryptionState>>,
 }
@@ -217,7 +152,6 @@ struct Call {
 struct Inner {
     backend: Arc<dyn AudioBackend>,
     events: EventSink,
-    playout: PlayoutConfig,
     settings: Mutex<VoiceSettings>,
     ns_options: NsOptions,
     audio: Mutex<Option<Arc<AudioRuntime>>>,
@@ -289,7 +223,6 @@ impl VoiceClient {
         let inner = Arc::new(Inner {
             backend: config.backend,
             events: config.events,
-            playout: config.playout,
             settings: Mutex::new(config.settings),
             ns_options: config.ns_options,
             audio: Mutex::new(None),
@@ -476,67 +409,6 @@ impl VoiceClient {
     pub async fn set_mic_test(&self, on: bool) -> Result<(), VoiceError> {
         let inner = self.inner.clone();
         self.blocking(move || inner.set_mic_test(on)).await
-    }
-
-    pub fn stats(&self) -> VoiceStats {
-        self.inner.stats()
-    }
-
-    /// Makes LiveKit act as if the connection broke (`SignalReconnect`: a
-    /// resume; `FullReconnect`: a new session that republishes the
-    /// microphone). For the interop harness.
-    #[doc(hidden)]
-    pub async fn simulate_scenario(
-        &self,
-        scenario: livekit::SimulateScenario,
-    ) -> Result<(), VoiceError> {
-        let Some(call) = self.inner.call() else {
-            return Err(VoiceError::LiveKit("not in a call".into()));
-        };
-        self.run(async move { call.room.simulate_scenario(scenario).await })
-            .await
-            .map_err(|e| VoiceError::LiveKit(e.to_string()))
-    }
-
-    /// Receive-side WebRTC statistics of the current call's remote audio.
-    pub async fn receive_stats(&self) -> ReceiveStats {
-        let inner = self.inner.clone();
-        self.run(async move { inner.receive_stats().await }).await
-    }
-
-    /// The microphone's outgoing stream as libwebrtc reports it.
-    pub async fn send_stats(&self) -> SendStats {
-        let inner = self.inner.clone();
-        self.run(async move { inner.send_stats().await }).await
-    }
-
-    /// Copies every processed frame before the gate into `frames`, and the
-    /// gate's verdict on each into `verdicts` (1 sent live, 2 sent as
-    /// pre-roll, 0 replaced by silence).
-    pub async fn set_ungated_tap(
-        &self,
-        frames: Producer<f32>,
-        verdicts: Producer<f32>,
-    ) -> Result<(), VoiceError> {
-        let inner = self.inner.clone();
-        self.blocking(move || {
-            inner
-                .ensure_audio()?
-                .set_ungated_tap(Some(crate::capture::GateTap { frames, verdicts }));
-            Ok(())
-        })
-        .await
-    }
-
-    /// Records every frame as it is sent (silence while muted) into `tx`.
-    /// For measurements; starts the audio runtime if needed.
-    pub async fn set_send_tap(&self, tx: Option<Producer<f32>>) -> Result<(), VoiceError> {
-        let inner = self.inner.clone();
-        self.blocking(move || {
-            inner.ensure_audio()?.set_tap(tx);
-            Ok(())
-        })
-        .await
     }
 
     pub fn shutdown(&mut self) {
@@ -1177,7 +1049,6 @@ impl Inner {
             events_task: Mutex::new(None),
             closing: AtomicBool::new(false),
             state: Mutex::new(ConnectionState::Connected),
-            dropped_samples: Arc::new(AtomicU64::new(0)),
             encryption: Mutex::new(HashMap::new()),
         });
         *self.call.lock() = Some(call.clone());
@@ -1394,7 +1265,6 @@ impl Inner {
                 stream,
                 level: level.clone(),
                 peak_db: -150.0,
-                dropped: call.dropped_samples.clone(),
             };
             let id = audio
                 .playout
@@ -1404,20 +1274,13 @@ impl Inner {
             let (id, tx) = audio
                 .playout
                 .add_source(SourceKind::Remote, self.gain_for(&identity));
-            let task = self.rt.spawn(receive(
-                track.clone(),
-                tx,
-                level.clone(),
-                call.dropped_samples.clone(),
-                self.playout.receive_jitter,
-            ));
+            let task = self.rt.spawn(receive(track, tx, level.clone()));
             (id, Some(task))
         };
         let old = call.remote.lock().insert(
             publication.sid(),
             RemoteSource {
                 identity,
-                track,
                 source_id,
                 level,
                 task,
@@ -1440,97 +1303,6 @@ impl Inner {
                 a.playout.remove_source(r.source_id);
             }
         }
-    }
-
-    async fn receive_stats(&self) -> ReceiveStats {
-        let Some(call) = self.call() else {
-            return ReceiveStats::default();
-        };
-        let tracks: Vec<RemoteAudioTrack> = call
-            .remote
-            .lock()
-            .values()
-            .map(|r| r.track.clone())
-            .collect();
-        let mut out = ReceiveStats {
-            playout_dropped_samples: call.dropped_samples.load(Ordering::Relaxed),
-            ..ReceiveStats::default()
-        };
-        let (mut jb_delay, mut jb_emitted) = (0.0f64, 0u64);
-        for track in tracks {
-            let Ok(stats) = track.get_stats().await else {
-                continue;
-            };
-            for s in stats {
-                let livekit::webrtc::stats::RtcStats::InboundRtp(rtp) = s else {
-                    continue;
-                };
-                if rtp.stream.kind != "audio" {
-                    continue;
-                }
-                out.tracks += 1;
-                out.packets_received += rtp.received.packets_received;
-                out.packets_lost += rtp.received.packets_lost;
-                out.jitter_ms = out.jitter_ms.max(rtp.received.jitter * 1000.0);
-                out.nack_count += rtp.inbound.nack_count as u64;
-                out.retransmitted_packets += rtp.inbound.retransmitted_packets_received;
-                let i = &rtp.inbound;
-                out.total_samples_received += i.total_samples_received;
-                out.concealed_samples += i.concealed_samples;
-                out.silent_concealed_samples += i.silent_concealed_samples;
-                out.concealment_events += i.concealment_events;
-                out.accelerate_removed_samples += i.removed_samples_for_acceleration;
-                out.decelerate_inserted_samples += i.inserted_samples_for_deceleration;
-                jb_delay += i.jitter_buffer_delay;
-                jb_emitted += i.jitter_buffer_emitted_count;
-            }
-        }
-        if jb_emitted > 0 {
-            out.jitter_buffer_ms = jb_delay / jb_emitted as f64 * 1000.0;
-        }
-        out
-    }
-
-    async fn send_stats(&self) -> SendStats {
-        let Some(call) = self.call() else {
-            return SendStats::default();
-        };
-        let mic = call.mic.lock().clone();
-        let Ok(stats) = mic.get_stats().await else {
-            return SendStats::default();
-        };
-        use livekit::webrtc::stats::RtcStats;
-        let mut out = SendStats::default();
-        let mut codecs = HashMap::new();
-        let mut codec_id = None;
-        for s in &stats {
-            match s {
-                RtcStats::Codec(c) => {
-                    codecs.insert(c.rtc.id.clone(), c.codec.clone());
-                }
-                RtcStats::OutboundRtp(o) if o.stream.kind == "audio" => {
-                    out.packets_sent += o.sent.packets_sent;
-                    out.bytes_sent += o.sent.bytes_sent;
-                    out.target_bitrate = o.outbound.target_bitrate;
-                    out.nack_count += o.outbound.nack_count as u64;
-                    out.retransmitted_packets += o.outbound.retransmitted_packets_sent;
-                    codec_id = Some(o.stream.codec_id.clone());
-                }
-                _ => {}
-            }
-        }
-        if let Some(c) = codec_id.and_then(|id| codecs.get(&id)) {
-            out.mime_type = c.mime_type.clone();
-            out.sdp_fmtp_line = c.sdp_fmtp_line.clone();
-            out.channels = c.channels;
-        }
-        if let Some(opus) = codecs
-            .values()
-            .find(|c| c.mime_type.eq_ignore_ascii_case("audio/opus"))
-        {
-            out.opus_fmtp_line = opus.sdp_fmtp_line.clone();
-        }
-        out
     }
 
     fn stats(&self) -> VoiceStats {
@@ -1605,30 +1377,12 @@ impl Inner {
 
 /// Decodes one remote track into its playout ring and tracks its level,
 /// when libwebrtc's own 10 ms timer drives remote audio (another client in
-/// the process holds the device clock, or the pull is switched off).
-async fn receive(
-    track: RemoteAudioTrack,
-    mut tx: Producer<f32>,
-    level: Arc<AtomicU32>,
-    dropped: Arc<AtomicU64>,
-    jitter: Option<crate::playout::ReceiveJitter>,
-) {
+/// the process holds the device clock).
+async fn receive(track: RemoteAudioTrack, mut tx: Producer<f32>, level: Arc<AtomicU32>) {
     let mut stream = NativeAudioStream::new(track.rtc_track(), RATE as i32, 1);
     let mut peak_db = -150.0f32;
-    let mut rng = jitter.map(|j| j.seed | 1).unwrap_or(1);
     while let Some(frame) = stream.next().await {
-        if let Some(j) = jitter {
-            // xorshift64: a fixed sequence per seed.
-            rng ^= rng << 13;
-            rng ^= rng >> 7;
-            rng ^= rng << 17;
-            if (rng % 1_000_000) as f32 / 1e6 < j.probability {
-                let span = (j.max_ms.max(j.min_ms) - j.min_ms + 1) as u64;
-                let ms = j.min_ms as u64 + (rng >> 32) % span;
-                tokio::time::sleep(Duration::from_millis(ms)).await;
-            }
-        }
-        let (db, _) = write_frame(&frame.data, &mut tx, &dropped);
+        let (db, _) = write_frame(&frame.data, &mut tx);
         peak_db = level_step(peak_db, db);
         level.store(peak_db.to_bits(), Ordering::Relaxed);
     }
@@ -1829,8 +1583,10 @@ async fn ticker(inner: Weak<Inner>, wake: Arc<tokio::sync::Notify>) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicU64;
+
     use super::*;
-    use crate::sim::{SimBackend, SimConfig};
+    use crate::sim::SimBackend;
 
     /// Stands for DeepFilterNet3 and counts the frames it processes.
     struct Counting(Arc<AtomicU64>);
@@ -1849,14 +1605,13 @@ mod tests {
 
     fn client_with(model: &str) -> VoiceClient {
         VoiceClient::new(ClientConfig {
-            backend: Arc::new(SimBackend::new(SimConfig::default())),
+            backend: Arc::new(SimBackend),
             settings: VoiceSettings {
                 noise_model: model.into(),
                 noise_model_manual: true,
                 ..VoiceSettings::default()
             },
             ns_options: NsOptions::default(),
-            playout: PlayoutConfig::default(),
             events: Arc::new(|_| {}),
         })
         .unwrap()
@@ -1944,7 +1699,7 @@ mod tests {
         rt.block_on(client.set_mic_test(true)).unwrap();
         assert_eq!(kept(&client), None, "in use");
         assert_eq!(
-            client.stats().model,
+            client.inner.stats().model,
             NsModel::DeepFilterNet3.id(),
             "the run's model"
         );
@@ -2006,14 +1761,13 @@ mod tests {
     fn the_ticker_runs_only_while_audio_does() {
         let stats = Arc::new(AtomicU64::new(0));
         let client = VoiceClient::new(ClientConfig {
-            backend: Arc::new(SimBackend::new(SimConfig::default())),
+            backend: Arc::new(SimBackend),
             settings: VoiceSettings {
                 noise_model: "off".into(),
                 noise_model_manual: true,
                 ..VoiceSettings::default()
             },
             ns_options: NsOptions::default(),
-            playout: PlayoutConfig::default(),
             events: {
                 let stats = stats.clone();
                 Arc::new(move |e| {

@@ -394,7 +394,6 @@ extern "C" fn output_callback(
             width,
             height,
             timestamp_us: pending.timestamp_us,
-            encode_us,
         });
     }));
 }

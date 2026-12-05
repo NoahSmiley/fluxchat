@@ -500,7 +500,6 @@ impl Session {
                         width: self.width,
                         height: self.height,
                         timestamp_us,
-                        encode_us,
                     });
                 }
                 Ok(None) => shared.stats().dropped(1),

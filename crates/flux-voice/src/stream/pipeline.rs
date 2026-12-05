@@ -2,7 +2,7 @@
 //! threads.
 //!
 //! ```text
-//! capture thread (ScreenCaptureKit's queue / the synthetic source)
+//! capture thread (ScreenCaptureKit's queue)
 //!     -> frame slot (newest wins; a frame replaced unseen is counted, never silent)
 //! encode thread (real-time priority): rate and keyframe requests from WebRTC, the ladder,
 //!     one frame in the hardware encoder at a time
@@ -256,12 +256,6 @@ impl Shared {
             c.first_target_bps.store(bps, Ordering::Relaxed);
             log::info!("stream: first network target {} kbps", bps / 1000);
         }
-        log::debug!(
-            target: "flux_voice::stream::rate",
-            "target {} kbps at {} fps",
-            bps / 1000,
-            rc.framerate_fps
-        );
         c.target_bps.store(bps, Ordering::Relaxed);
         Some(bps)
     }

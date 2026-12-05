@@ -147,23 +147,6 @@ pub enum SourceKind {
 /// above it to the jitter each source shows (see the module docs).
 const FLOOR: usize = RATE as usize / 100;
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct PlayoutConfig {
-    /// Fault injection for the headless harness: holds back decoded remote
-    /// blocks the way a busy scheduler would. `None` in the app.
-    pub receive_jitter: Option<ReceiveJitter>,
-}
-
-/// Each decoded 10 ms block is, with `probability`, held back for a
-/// uniformly drawn `min_ms..=max_ms` (later blocks queue behind it).
-#[derive(Clone, Copy, Debug)]
-pub struct ReceiveJitter {
-    pub probability: f32,
-    pub min_ms: u32,
-    pub max_ms: u32,
-    pub seed: u64,
-}
-
 /// Lock-free statistics, readable from any thread.
 #[derive(Default)]
 pub struct PlayoutStats {

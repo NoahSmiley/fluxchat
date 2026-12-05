@@ -704,7 +704,6 @@ impl Session {
             width: self.config.width,
             height: self.config.height,
             timestamp_us,
-            encode_us,
         });
         Ok(())
     }

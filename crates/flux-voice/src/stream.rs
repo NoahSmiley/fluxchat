@@ -153,7 +153,7 @@ fn yes() -> bool {
 pub struct StreamRequest {
     pub url: String,
     pub token: String,
-    /// From [`StreamClient::targets`], or `synthetic:<w>x<h>@<fps>` (the stamped test source).
+    /// From [`StreamClient::targets`].
     pub target_id: String,
     #[serde(default)]
     pub preset: StreamPreset,
@@ -311,7 +311,6 @@ struct Session {
     room: Room,
     identity: String,
     request: StreamRequest,
-    synthetic: Option<(u32, u32, u32)>,
     capture_size: (u32, u32),
     fps: u32,
     preset_bps: u64,
@@ -515,18 +514,6 @@ impl StreamClient {
         Ok(())
     }
 
-    /// The pipeline and libwebrtc's view of it.
-    pub async fn stats(&self) -> StreamStats {
-        let inner = self.inner.clone();
-        self.run(async move {
-            match inner.session() {
-                Some(s) => snapshot(&s, None).await,
-                None => StreamStats::default(),
-            }
-        })
-        .await
-    }
-
     pub fn shutdown(&mut self) {
         let inner = self.inner.clone();
         if let Some(rt) = self.runtime.take() {
@@ -604,14 +591,6 @@ fn capture_size(native: (u32, u32), preset: StreamPreset) -> (u32, u32) {
         ((w * s).round() as u32 & !1).max(2),
         ((h * s).round() as u32 & !1).max(2),
     )
-}
-
-/// `synthetic:<w>x<h>@<fps>`.
-fn parse_synthetic(id: &str) -> Option<(u32, u32, u32)> {
-    let rest = id.strip_prefix("synthetic:")?;
-    let (size, fps) = rest.split_once('@')?;
-    let (w, h) = size.split_once('x')?;
-    Some((w.parse().ok()?, h.parse().ok()?, fps.parse().ok()?))
 }
 
 fn room_options(keys: &FrameKeys) -> RoomOptions {
@@ -831,25 +810,14 @@ impl Inner {
     async fn start_inner(self: &Arc<Self>, req: StreamRequest) -> Result<StreamInfo, VoiceError> {
         let limit_fps = req.preset.limits().1;
         // The target's own size and rate.
-        let synthetic = parse_synthetic(&req.target_id);
-        let (native, refresh) = match synthetic {
-            Some((w, h, fps)) => ((w, h), fps),
-            None => {
-                let id = req.target_id.clone();
-                let t = tokio::task::spawn_blocking(move || {
-                    platform_targets().map(|l| l.into_iter().find(|t| t.id == id))
-                })
-                .await
-                .map_err(|e| VoiceError::Stream(e.to_string()))??
-                .ok_or_else(|| VoiceError::Stream(format!("{} is gone", req.target_id)))?;
-                ((t.width, t.height), t.refresh_hz)
-            }
-        };
-        let size = if synthetic.is_some() {
-            native
-        } else {
-            capture_size(native, req.preset)
-        };
+        let id = req.target_id.clone();
+        let t = tokio::task::spawn_blocking(move || {
+            platform_targets().map(|l| l.into_iter().find(|t| t.id == id))
+        })
+        .await
+        .map_err(|e| VoiceError::Stream(e.to_string()))??
+        .ok_or_else(|| VoiceError::Stream(format!("{} is gone", req.target_id)))?;
+        let (size, refresh) = (capture_size((t.width, t.height), req.preset), t.refresh_hz);
         let fps = limit_fps.map_or(refresh, |f| f.min(refresh)).clamp(1, 144);
         let bps = req.preset.bitrate(size.0, size.1, fps);
 
@@ -947,7 +915,6 @@ impl Inner {
             room,
             identity: identity.clone(),
             request: req.clone(),
-            synthetic,
             capture_size: size,
             fps,
             preset_bps: bps,
@@ -1036,15 +1003,8 @@ impl Inner {
             pipeline::audio_sink(source.clone(), s.secure.clone(), s.counters.clone())
         });
         let frames = pipeline::frame_sink(&slot);
-        let synthetic = s.synthetic;
-        let capturer = tokio::task::spawn_blocking(move || match synthetic {
-            #[cfg(target_os = "macos")]
-            Some((w, h, f)) => flux_stream::synthetic::start(w, h, f, frames, audio_sink),
-            #[cfg(not(target_os = "macos"))]
-            Some(_) => Err(flux_stream::StreamError::Platform(
-                "the synthetic source runs on macOS".into(),
-            )),
-            None => flux_stream::platform::start_capture(
+        let capturer = tokio::task::spawn_blocking(move || {
+            flux_stream::platform::start_capture(
                 &CaptureConfig {
                     target_id: req.target_id,
                     max_size: Some(size),
@@ -1054,7 +1014,7 @@ impl Inner {
                 },
                 frames,
                 audio_sink,
-            ),
+            )
         })
         .await
         .map_err(|e| VoiceError::Stream(e.to_string()))?
@@ -1382,14 +1342,14 @@ async fn run_stats(inner: std::sync::Weak<Inner>, s: Arc<Session>) {
         if s.closing.load(Ordering::Relaxed) {
             return;
         }
-        let stats = snapshot(&s, Some(&mut prev)).await;
+        let stats = snapshot(&s, &mut prev).await;
         inner.emit(VoiceEvent::StreamStats {
             stats: Box::new(stats),
         });
     }
 }
 
-async fn snapshot(s: &Session, prev: Option<&mut Prev>) -> StreamStats {
+async fn snapshot(s: &Session, prev: &mut Prev) -> StreamStats {
     use livekit::webrtc::stats::RtcStats;
     let c = &s.counters;
     let get = |a: &std::sync::atomic::AtomicU64| a.load(Ordering::Relaxed);
@@ -1439,28 +1399,26 @@ async fn snapshot(s: &Session, prev: Option<&mut Prev>) -> StreamStats {
             .collect(),
         ..StreamStats::default()
     };
-    if let Some(prev) = prev {
-        let now = Instant::now();
-        if let Some(at) = prev.at {
-            let secs = now.duration_since(at).as_secs_f32().max(0.001);
-            out.capture_fps = (out.frames_captured - prev.captured) as f32 / secs;
-            out.repeat_fps = (out.frames_repeated - prev.repeated) as f32 / secs;
-            out.encoded_fps = (out.frames_encoded - prev.encoded) as f32 / secs;
-            out.bitrate_kbps = (get(&c.bytes) - prev.bytes) as f32 * 8.0 / 1000.0 / secs;
-            for (i, l) in out.layers.iter_mut().enumerate() {
-                l.bitrate_kbps =
-                    (get(&c.layer_bytes[i]) - prev.layer_bytes[i]) as f32 * 8.0 / 1000.0 / secs;
-            }
+    let now = Instant::now();
+    if let Some(at) = prev.at {
+        let secs = now.duration_since(at).as_secs_f32().max(0.001);
+        out.capture_fps = (out.frames_captured - prev.captured) as f32 / secs;
+        out.repeat_fps = (out.frames_repeated - prev.repeated) as f32 / secs;
+        out.encoded_fps = (out.frames_encoded - prev.encoded) as f32 / secs;
+        out.bitrate_kbps = (get(&c.bytes) - prev.bytes) as f32 * 8.0 / 1000.0 / secs;
+        for (i, l) in out.layers.iter_mut().enumerate() {
+            l.bitrate_kbps =
+                (get(&c.layer_bytes[i]) - prev.layer_bytes[i]) as f32 * 8.0 / 1000.0 / secs;
         }
-        *prev = Prev {
-            at: Some(now),
-            captured: out.frames_captured,
-            repeated: out.frames_repeated,
-            encoded: out.frames_encoded,
-            bytes: get(&c.bytes),
-            layer_bytes: std::array::from_fn(|i| get(&c.layer_bytes[i])),
-        };
     }
+    *prev = Prev {
+        at: Some(now),
+        captured: out.frames_captured,
+        repeated: out.frames_repeated,
+        encoded: out.frames_encoded,
+        bytes: get(&c.bytes),
+        layer_bytes: std::array::from_fn(|i| get(&c.layer_bytes[i])),
+    };
     let track = s.video_track();
     let stats = match &track {
         Some(t) => t.get_stats().await.ok(),
@@ -1582,9 +1540,5 @@ mod tests {
         assert_eq!(r.codec, StreamCodec::H264);
         assert!(!r.audio && r.cursor);
         assert_eq!(r.layers, 0);
-        assert_eq!(
-            parse_synthetic("synthetic:2560x1440@120"),
-            Some((2560, 1440, 120))
-        );
     }
 }

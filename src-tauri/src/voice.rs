@@ -8,9 +8,9 @@
 
 use flux_voice::models::ModelEntry;
 use flux_voice::{
-    ClientConfig, CpalBackend, DeviceList, EncryptionState, JoinInfo, JoinRequest, PlayoutConfig,
-    SettingsPatch, StreamCaps, StreamClient, StreamCodec, StreamInfo, StreamRequest, StreamTarget,
-    VoiceClient, VoiceEvent, VoiceSettings,
+    ClientConfig, CpalBackend, DeviceList, EncryptionState, JoinInfo, JoinRequest, SettingsPatch,
+    StreamCaps, StreamClient, StreamCodec, StreamInfo, StreamRequest, StreamTarget, VoiceClient,
+    VoiceEvent, VoiceSettings,
 };
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -72,7 +72,6 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
         backend: Arc::new(CpalBackend),
         settings: VoiceSettings::default(),
         ns_options: flux_audio::ns::NsOptions { models_dir },
-        playout: PlayoutConfig::default(),
         events,
     })
     .map_err(|e| e.to_string())?;

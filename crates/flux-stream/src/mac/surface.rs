@@ -51,25 +51,12 @@ impl Surface {
         unsafe { !CVPixelBufferGetIOSurface(self.pb).is_null() }
     }
 
-    /// Maps the pixels for reading (tests and the harness: the pipeline itself never does).
-    pub fn read(&self) -> Mapped<'_> {
-        // SAFETY: a read-only lock on our buffer; unlocked by Mapped's drop.
-        unsafe { CVPixelBufferLockBaseAddress(self.pb, kCVPixelBufferLock_ReadOnly) };
-        Mapped {
-            surface: self,
-            flags: kCVPixelBufferLock_ReadOnly,
-        }
-    }
-
-    /// Maps the pixels for writing. Only for a buffer nobody else holds yet (the synthetic
-    /// source, filling a buffer fresh from its pool).
+    /// Maps the pixels for writing. Only for a buffer nobody else holds yet (the encoder probe,
+    /// filling a buffer fresh from its pool).
     pub fn write(&mut self) -> Mapped<'_> {
         // SAFETY: a read-write lock on our buffer; unlocked by Mapped's drop.
         unsafe { CVPixelBufferLockBaseAddress(self.pb, 0) };
-        Mapped {
-            surface: self,
-            flags: 0,
-        }
+        Mapped { surface: self }
     }
 }
 
@@ -87,52 +74,30 @@ impl Drop for Surface {
     }
 }
 
-/// A locked pixel buffer's planes.
+/// A locked NV12 pixel buffer's planes.
 pub struct Mapped<'a> {
     surface: &'a Surface,
-    flags: u64,
 }
 
 impl Mapped<'_> {
-    /// Plane `i` (0 = luma for NV12, the only plane for BGRA) and its stride.
-    pub fn plane(&self, i: usize) -> (&[u8], usize) {
-        // SAFETY: the buffer is locked, so its base address is stable, and the slice covers
-        // exactly the plane's rows.
+    /// Plane `i` (0 luma, 1 chroma) and its stride.
+    pub fn plane_mut(&mut self, i: usize) -> (&mut [u8], usize) {
+        // SAFETY: the buffer is locked for writing, so its base address is stable; the slice
+        // covers exactly the plane's rows and is the only one (`&mut self`).
         unsafe {
             let pb = self.surface.pb;
-            let (base, stride, rows) = if CVPixelBufferGetPlaneCount(pb) == 0 {
-                (
-                    CVPixelBufferGetBaseAddress(pb),
-                    CVPixelBufferGetBytesPerRow(pb),
-                    CVPixelBufferGetHeight(pb),
-                )
-            } else {
-                (
-                    CVPixelBufferGetBaseAddressOfPlane(pb, i),
-                    CVPixelBufferGetBytesPerRowOfPlane(pb, i),
-                    CVPixelBufferGetHeightOfPlane(pb, i),
-                )
-            };
-            (
-                std::slice::from_raw_parts(base as *const u8, stride * rows),
-                stride,
-            )
+            let stride = CVPixelBufferGetBytesPerRowOfPlane(pb, i);
+            let rows = CVPixelBufferGetHeightOfPlane(pb, i);
+            let base = CVPixelBufferGetBaseAddressOfPlane(pb, i) as *mut u8;
+            (std::slice::from_raw_parts_mut(base, stride * rows), stride)
         }
-    }
-
-    pub fn plane_mut(&mut self, i: usize) -> (&mut [u8], usize) {
-        assert_eq!(self.flags, 0, "mapped read-only");
-        let (p, stride) = self.plane(i);
-        // SAFETY: mapped for writing (flags 0) and exclusively borrowed through `&mut self`.
-        let p = unsafe { std::slice::from_raw_parts_mut(p.as_ptr() as *mut u8, p.len()) };
-        (p, stride)
     }
 }
 
 impl Drop for Mapped<'_> {
     fn drop(&mut self) {
         // SAFETY: balances the lock taken when this was created.
-        unsafe { CVPixelBufferUnlockBaseAddress(self.surface.pb, self.flags) };
+        unsafe { CVPixelBufferUnlockBaseAddress(self.surface.pb, 0) };
     }
 }
 

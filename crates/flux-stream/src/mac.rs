@@ -1,18 +1,19 @@
 //! macOS backend: ScreenCaptureKit capture and VideoToolbox encoding (docs/STREAMING.md). The C
 //! frameworks are called through `ffi`, ScreenCaptureKit through objc2.
 
-pub mod capture;
+mod capture;
 mod cf;
-pub mod encoder;
+mod encoder;
 mod ffi;
-pub mod surface;
+mod surface;
 pub mod thumbnails;
 
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 pub use capture::{list_targets, start_capture};
-pub use surface::{Pool, Surface};
+use surface::Pool;
+pub use surface::Surface;
 
 use crate::{
     Codec, ContentMode, EncodedSink, Encoder, EncoderCaps, EncoderConfig, Result, StreamError,

@@ -25,7 +25,7 @@
 //! * [`audio::AudioRuntime`]: devices, the capture thread and the playout,
 //!   running while a call or the mic test needs them.
 //! * [`backend`]: the device seam, implemented by [`cpal_backend`] for real
-//!   devices and [`sim`] for tests and the headless harness.
+//!   devices (and by `sim` for the tests).
 //! * [`e2ee`]: end-to-end frame encryption with the keys the call's MLS
 //!   group hands in (docs/E2EE.md).
 //! * [`stream::StreamClient`]: the native screen share publisher, hardware
@@ -46,17 +46,17 @@ pub mod models;
 mod playout;
 mod rt;
 pub mod settings;
-pub mod sim;
+#[cfg(test)]
+mod sim;
 mod speaking;
 pub mod stream;
 mod stretch;
 
 pub use backend::{AudioBackend, DeviceInfo, DeviceList, StreamFormat};
-pub use client::{ClientConfig, JoinInfo, JoinRequest, ReceiveStats, SendStats, VoiceClient};
+pub use client::{ClientConfig, JoinInfo, JoinRequest, VoiceClient};
 pub use cpal_backend::CpalBackend;
 pub use e2ee::EncryptionState;
 pub use events::{ConnectionState, EventSink, Participant, VoiceEvent, VoiceStats};
-pub use playout::{PlayoutConfig, ReceiveJitter};
 pub use settings::{SettingsPatch, VoiceSettings};
 pub use stream::{
     StreamCaps, StreamClient, StreamCodec, StreamInfo, StreamMode, StreamPreset, StreamRequest,

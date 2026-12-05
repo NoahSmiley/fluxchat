@@ -22,7 +22,7 @@ use flux_audio::ns::{NoiseSuppressor, NsOptions};
 use flux_audio::{EngineConfig, EngineController, EngineStats, NsModel, VadConfig, VoiceEngine};
 use livekit::webrtc::audio_source::native::NativeAudioSource;
 use parking_lot::Mutex;
-use rtrb::{Producer, RingBuffer};
+use rtrb::RingBuffer;
 use serde::Serialize;
 
 use crate::backend::{
@@ -168,8 +168,8 @@ impl AudioRuntime {
 
         // Remote audio on the output device's clock: this playout pulls
         // every NetEq just before it mixes. Another runtime in the process
-        // may already hold the clock (the headless harness runs two). Claimed
-        // after everything that can fail, so `shutdown` always releases it.
+        // may already hold the clock (the tests run several). Claimed after
+        // everything that can fail, so `shutdown` always releases it.
         let pulls_remote = webrtc_sys::flux::claim_playout_clock();
         if pulls_remote {
             playout.set_puller(Some(Box::new(webrtc_sys::flux::pull_playout)));
@@ -323,16 +323,6 @@ impl AudioRuntime {
             }
             _ => {}
         }
-    }
-
-    /// Copies every frame as sent into `tx` (48 kHz mono), for measurement.
-    pub fn set_tap(&self, tx: Option<Producer<f32>>) {
-        self.capture_cmd(CaptureCmd::Tap(tx));
-    }
-
-    /// Copies every processed frame before the gate into `tx`.
-    pub(crate) fn set_ungated_tap(&self, tap: Option<crate::capture::GateTap>) {
-        self.capture_cmd(CaptureCmd::TapUngated(tap));
     }
 
     /// Stops the devices and the threads. Returns the engine's noise model,

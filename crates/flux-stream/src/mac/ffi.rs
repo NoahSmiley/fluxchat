@@ -38,7 +38,6 @@ pub const kCMVideoCodecType_HEVC: u32 = u32::from_be_bytes(*b"hvc1");
 
 /// NV12, video range: what ScreenCaptureKit delivers and the hardware encoders take as is.
 pub const kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange: u32 = u32::from_be_bytes(*b"420v");
-pub const kCVPixelBufferLock_ReadOnly: u64 = 1;
 pub const kCVAttachmentMode_ShouldPropagate: u32 = 1;
 
 pub const kVTEncodeInfo_FrameDropped: u32 = 1 << 1;
@@ -274,12 +273,9 @@ extern "C" {
     pub fn CVPixelBufferGetWidth(pb: CVPixelBufferRef) -> usize;
     pub fn CVPixelBufferGetHeight(pb: CVPixelBufferRef) -> usize;
     pub fn CVPixelBufferGetPixelFormatType(pb: CVPixelBufferRef) -> u32;
-    pub fn CVPixelBufferGetPlaneCount(pb: CVPixelBufferRef) -> usize;
     pub fn CVPixelBufferGetBaseAddressOfPlane(pb: CVPixelBufferRef, plane: usize) -> *mut c_void;
     pub fn CVPixelBufferGetBytesPerRowOfPlane(pb: CVPixelBufferRef, plane: usize) -> usize;
     pub fn CVPixelBufferGetHeightOfPlane(pb: CVPixelBufferRef, plane: usize) -> usize;
-    pub fn CVPixelBufferGetBaseAddress(pb: CVPixelBufferRef) -> *mut c_void;
-    pub fn CVPixelBufferGetBytesPerRow(pb: CVPixelBufferRef) -> usize;
     pub fn CVPixelBufferGetIOSurface(pb: CVPixelBufferRef) -> *const c_void;
     pub fn CVBufferSetAttachment(
         buffer: CVPixelBufferRef,

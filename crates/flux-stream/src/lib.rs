@@ -7,15 +7,15 @@
 //!
 //! The contract below is shared by every platform. A backend lives in `mac` or `windows` and is
 //! reached through [`platform`] (`list_targets`, `start_capture`, `encoder_caps`,
-//! `create_encoder`, and its GPU frame, [`Surface`]); [`synthetic`] is a GPU-free source for the
-//! latency harness.
+//! `create_encoder`, and its GPU frame, [`Surface`]).
 
 use std::time::Duration;
 
 mod clock;
 #[cfg(any(target_os = "macos", windows))]
 mod stats;
-pub mod synthetic;
+#[cfg(target_os = "macos")]
+mod synthetic;
 
 pub use clock::now_us;
 
@@ -29,7 +29,7 @@ pub mod windows;
 #[cfg(windows)]
 pub use self::windows::{self as platform, Surface};
 
-/// Hosts without a backend only run the synthetic source.
+/// Hosts without a backend capture nothing; the types still build there.
 #[cfg(not(any(target_os = "macos", windows)))]
 pub struct Surface;
 
@@ -157,8 +157,6 @@ pub struct EncodedFrame {
     pub height: u32,
     /// The capture timestamp of the frame this encodes.
     pub timestamp_us: i64,
-    /// Time spent in the encoder, for stats.
-    pub encode_us: u32,
 }
 
 /// A running capture. Frames and audio arrive on the backend's own threads.
