@@ -66,7 +66,6 @@ pub struct CaptureShared {
     pub voice_active: AtomicBool,
     pub input_overflows: AtomicU64,
     pub input_latency_us: AtomicU32,
-    pub frames: AtomicU64,
     /// Engine processing time per 10 ms frame: running mean and recent max.
     pub process_us: AtomicU32,
     pub process_max_us: AtomicU32,
@@ -104,7 +103,6 @@ impl Default for CaptureShared {
             voice_active: AtomicBool::new(false),
             input_overflows: AtomicU64::new(0),
             input_latency_us: AtomicU32::new(0),
-            frames: AtomicU64::new(0),
             process_us: AtomicU32::new(0),
             process_max_us: AtomicU32::new(0),
             sent_frames: AtomicU64::new(0),
@@ -262,7 +260,6 @@ impl Processor {
         shared
             .process_max_us
             .store(self.max_us as u32, Ordering::Relaxed);
-        shared.frames.fetch_add(1, Ordering::Relaxed);
         shared
             .voice_active
             .store(st.voice_active, Ordering::Relaxed);

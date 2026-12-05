@@ -611,7 +611,6 @@ fn aec_through_render_sink_from_another_thread() {
     assert!(erle > 20.0, "ERLE {erle:.1} dB");
     let snap = stats.snapshot();
     assert_eq!(snap.render_dropped_samples, 0);
-    assert!(snap.render_frames as usize >= n / FRAME_SIZE - 1);
     // AEC3's own figures reach the lock-free stats (for the app's echo
     // readout). Its ERL/ERLE metrics are long-term averages that lag the
     // measured reduction above, so only their presence is checked; the delay

@@ -175,7 +175,6 @@ impl Default for PlayoutConfig {
 /// Lock-free statistics, readable from any thread.
 #[derive(Default)]
 pub struct PlayoutStats {
-    pub callbacks: AtomicU64,
     /// Times a source ran dry (each concealed, not silent).
     pub underruns: AtomicU64,
     /// Samples (48 kHz) synthesized while sources were dry.
@@ -195,8 +194,6 @@ pub struct PlayoutStats {
     pub drift_ppm: AtomicI32,
     /// Level of what is played, dBFS (f32 bits).
     pub output_dbfs: AtomicU32,
-    /// Total samples (48 kHz) that went to the echo reference.
-    pub reference_samples: AtomicU64,
     /// How far ahead of each callback the thread renders, microseconds.
     pub lead_us: AtomicU32,
     /// Blocks in which the limiter reduced the gain.
@@ -456,7 +453,6 @@ impl PlayoutShared {
         }
         t.consumed.fetch_add(got as u64, Ordering::AcqRel);
         t.last_ns.store(self.now_ns().max(1), Ordering::Release);
-        self.stats.callbacks.fetch_add(1, Ordering::Relaxed);
         if got < frames && !first {
             self.stats.device_underruns.fetch_add(1, Ordering::Relaxed);
         }
@@ -1021,9 +1017,6 @@ impl Playout {
 
         if let Some(sink) = &mut self.sink {
             sink.push(&self.far[..need]);
-            stats
-                .reference_samples
-                .fetch_add(need as u64, Ordering::Relaxed);
         }
 
         let dt = need as f32 / RATE as f32;

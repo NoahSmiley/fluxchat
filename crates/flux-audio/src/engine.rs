@@ -175,7 +175,6 @@ struct StatsInner {
     model: AtomicU32,
     switching: AtomicBool,
     latency_samples: AtomicU32,
-    render_frames: AtomicU64,
     render_dropped_samples: AtomicU64,
     /// Echo statistics; NaN (or `i32::MIN` for the delay) when unknown.
     echo_erl_db: AtomicU32,
@@ -211,7 +210,6 @@ pub struct StatsSnapshot {
     pub model: NsModel,
     pub switching: bool,
     pub latency_samples: usize,
-    pub render_frames: u64,
     pub render_dropped_samples: u64,
     pub echo: EchoSnapshot,
 }
@@ -230,7 +228,6 @@ impl EngineStats {
             model: NsModel::ALL[s.model.load(Ordering::Relaxed) as usize % NsModel::ALL.len()],
             switching: s.switching.load(Ordering::Relaxed),
             latency_samples: s.latency_samples.load(Ordering::Relaxed) as usize,
-            render_frames: s.render_frames.load(Ordering::Relaxed),
             render_dropped_samples: s.render_dropped_samples.load(Ordering::Relaxed),
             echo: EchoSnapshot {
                 erl_db: opt(&s.echo_erl_db),
@@ -311,14 +308,11 @@ impl EngineController {
     }
 
     /// Frees models and APM instances the engine has finished with.
-    /// Called automatically by every command; returns how many were freed.
-    pub fn collect_garbage(&mut self) -> usize {
-        let mut n = 0;
+    /// Called automatically by every command.
+    pub fn collect_garbage(&mut self) {
         while let Ok(g) = self.garbage.pop() {
             drop(g);
-            n += 1;
         }
-        n
     }
 }
 
@@ -480,7 +474,6 @@ impl VoiceEngine {
                 apm.process_render(frame);
             }
         }
-        self.stats.render_frames.fetch_add(1, Ordering::Relaxed);
     }
 
     fn drain_render(&mut self) {

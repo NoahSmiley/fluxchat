@@ -183,10 +183,6 @@ fn spawn_clock(
 }
 
 impl AudioBackend for SimBackend {
-    fn name(&self) -> &'static str {
-        "sim"
-    }
-
     fn devices(&self) -> DeviceList {
         DeviceList {
             inputs: vec![DeviceInfo {
@@ -264,7 +260,6 @@ impl AudioBackend for SimBackend {
                 stop,
                 thread: Some(thread),
             }),
-            keep_alive: None,
         })
     }
 
@@ -317,7 +312,6 @@ impl AudioBackend for SimBackend {
                 stop,
                 thread: Some(thread),
             }),
-            keep_alive: None,
         })
     }
 }

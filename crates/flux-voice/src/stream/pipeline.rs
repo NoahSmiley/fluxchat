@@ -22,7 +22,7 @@ use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::pin;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
@@ -146,7 +146,6 @@ pub struct Counters {
     pub skipped_rate: AtomicU64,
     /// Frames not encoded because the tracks were not (yet) known to be encrypted.
     pub skipped_insecure: AtomicU64,
-    pub submitted: AtomicU64,
     pub encoded: AtomicU64,
     pub sent: AtomicU64,
     /// Access units LiveKit's source refused.
@@ -171,7 +170,6 @@ pub struct Counters {
     /// Frames the hardware encoder dropped: in earlier sessions, and in the current one.
     pub encoder_dropped: AtomicU64,
     pub encoder_dropped_session: AtomicU64,
-    pub last_capture_us: AtomicI64,
     /// Simulcast, per layer (smallest first): target (bits/s, 0: paused), output over the
     /// last second (bytes, running), time in the encoder per frame (mean over the last
     /// second).
@@ -259,8 +257,6 @@ impl SlotHandle {
             c.repeated.fetch_add(1, Ordering::Relaxed);
         } else {
             c.captured.fetch_add(1, Ordering::Relaxed);
-            c.last_capture_us
-                .store(flux_stream::now_us(), Ordering::Relaxed);
         }
         let mut q = shared.slot.frames.lock().unwrap();
         q.push_back(frame);
@@ -769,7 +765,6 @@ fn encode_layers_loop(
             }
         }
         if submitted {
-            c.submitted.fetch_add(1, Ordering::Relaxed);
             key_asked_at = None;
             pending.push_back((frame.timestamp_us, marks));
         }
@@ -1063,7 +1058,6 @@ fn encode_loop(
                     last_key_at = Some(now);
                     key_asked_at = None;
                 }
-                c.submitted.fetch_add(1, Ordering::Relaxed);
                 next_due_us =
                     if next_due_us == i64::MIN || next_due_us + interval_us < frame.timestamp_us {
                         frame.timestamp_us + interval_us

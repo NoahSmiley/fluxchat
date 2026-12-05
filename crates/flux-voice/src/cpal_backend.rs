@@ -153,10 +153,6 @@ macro_rules! dispatch {
 }
 
 impl AudioBackend for CpalBackend {
-    fn name(&self) -> &'static str {
-        "cpal"
-    }
-
     fn devices(&self) -> DeviceList {
         let host = cpal::default_host();
         let default_in = host.default_input_device().as_ref().and_then(device_id);
@@ -233,7 +229,6 @@ impl AudioBackend for CpalBackend {
         Ok(OpenStream {
             format,
             stream: Box::new(stream),
-            keep_alive: None,
         })
     }
 
@@ -297,7 +292,6 @@ impl AudioBackend for CpalBackend {
         Ok(OpenStream {
             format,
             stream: Box::new(stream),
-            keep_alive: None,
         })
     }
 }
