@@ -1,53 +1,126 @@
 import { useMemo, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { X } from "lucide-react";
+import type { Attachment } from "@/types/shared.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
-import { useUIStore } from "@/stores/ui.js";
 import { gateway } from "@/lib/ws.js";
+import { IconButton } from "@/components/ui/index.js";
 import { Composer, type Mentionable } from "./Composer.js";
-import { ReplyBar, UploadChips } from "./ComposerParts.js";
-import { TypingIndicator } from "./TypingIndicator.js";
+import { attachmentUrl, fileIcon, formatFileSize } from "./MessageAttachments.js";
 import { useChatUi } from "./chatUiStore.js";
-import { composeReply } from "./renderMessage.js";
 
 /** typing_start goes out at most this often while you type; the server times it out on its own. */
 const TYPING_RESEND_MS = 2_500;
 const TYPING_IDLE_MS = 3_000;
 
-/** The composer for a text channel: replies, uploads, mentions, typing. */
+/**
+ * Who is typing in the open channel, other than you: "noah is typing", with the dots, the one
+ * continuous motion chat allows besides speaking.
+ */
+function TypingIndicator() {
+  const selfId = useAuthStore((s) => s.user?.id);
+  const names = useChatStore(useShallow((s) => {
+    const typers = s.activeChannelId ? s.typingUsers[s.activeChannelId] : undefined;
+    if (!typers) return [];
+    return [...typers]
+      .filter((id) => id !== selfId)
+      .map((id) => s.members.find((m) => m.userId === id)?.username ?? id.slice(0, 8));
+  }));
+  if (names.length === 0) return null;
+  const text = names.length === 1
+    ? <><strong>{names[0]}</strong> is typing</>
+    : names.length === 2
+      ? <><strong>{names[0]}</strong> and <strong>{names[1]}</strong> are typing</>
+      : names.length === 3
+        ? <><strong>{names[0]}</strong>, <strong>{names[1]}</strong> and <strong>{names[2]}</strong> are typing</>
+        : <>Several people are typing</>;
+  return (
+    <span className="typing-indicator">
+      <span className="typing-dots" aria-hidden="true"><span /><span /><span /></span>
+      <span className="typing-text">{text}</span>
+    </span>
+  );
+}
+
+/** Files attached to the next message, and the ones still uploading (progress 0-100 by file name). */
+function UploadChips({ attachments, progress, onRemove }: {
+  attachments: Attachment[];
+  progress: Record<string, number>;
+  onRemove: (id: string) => void;
+}) {
+  const uploading = Object.entries(progress).filter(([name]) => !attachments.some((a) => a.filename === name));
+  if (attachments.length === 0 && uploading.length === 0) return null;
+
+  return (
+    <div className="composer-uploads">
+      {attachments.map((att) => {
+        const Icon = fileIcon(att.contentType, att.filename);
+        return (
+          <div key={att.id} className="upload-chip">
+            {att.contentType.startsWith("image/")
+              ? <img className="upload-chip-thumb" src={attachmentUrl(att)} alt="" draggable={false} />
+              : <span className="upload-chip-icon" aria-hidden="true"><Icon /></span>}
+            <span className="upload-chip-text">
+              <span className="upload-chip-name">{att.filename}</span>
+              <span className="upload-chip-meta">{formatFileSize(att.size)}</span>
+            </span>
+            <IconButton label={`Remove ${att.filename}`} icon={<X />} size="sm" onClick={() => onRemove(att.id)} />
+          </div>
+        );
+      })}
+      {uploading.map(([name, pct]) => {
+        const Icon = fileIcon("", name);
+        return (
+          <div key={name} className="upload-chip" data-uploading="">
+            <span className="upload-chip-icon" aria-hidden="true"><Icon /></span>
+            <span className="upload-chip-text">
+              <span className="upload-chip-name">{name}</span>
+              <span className="upload-chip-meta tabular-nums">Uploading {Math.round(pct)}%</span>
+            </span>
+            <span
+              className="upload-chip-progress"
+              role="progressbar"
+              aria-label={`Uploading ${name}`}
+              aria-valuenow={Math.round(pct)}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <span style={{ width: `${pct}%` }} />
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** The composer for a text channel: uploads, mentions, typing. */
 export function MessageInput() {
   const {
-    activeChannelId, channelName, members, userStatuses, onlineUsers, customEmojis, pendingAttachments, uploadProgress,
+    activeChannelId, channelName, members, userStatuses, onlineUsers, pendingAttachments, uploadProgress,
     sendMessage, uploadFile, removePendingAttachment,
   } = useChatStore(useShallow((s) => ({
     activeChannelId: s.activeChannelId,
     channelName: s.channels.find((c) => c.id === s.activeChannelId)?.name,
-    members: s.members, userStatuses: s.userStatuses, onlineUsers: s.onlineUsers, customEmojis: s.customEmojis,
+    members: s.members, userStatuses: s.userStatuses, onlineUsers: s.onlineUsers,
     pendingAttachments: s.pendingAttachments, uploadProgress: s.uploadProgress,
     sendMessage: s.sendMessage, uploadFile: s.uploadFile, removePendingAttachment: s.removePendingAttachment,
   })));
-  const self = useAuthStore((s) => s.user);
-  const { spellcheck, setSpellcheck, showSendButton, setShowSendButton } = useUIStore(useShallow((s) => ({
-    spellcheck: s.spellcheck, setSpellcheck: s.setSpellcheck, showSendButton: s.showSendButton, setShowSendButton: s.setShowSendButton,
-  })));
-  const { reply, replyPing, focusTick, cancelReply, setReplyPing, startEditing } = useChatUi(useShallow((s) => ({
-    reply: s.reply, replyPing: s.replyPing, focusTick: s.focusTick,
-    cancelReply: s.cancelReply, setReplyPing: s.setReplyPing, startEditing: s.startEditing,
-  })));
-  const replying = reply && reply.channelId === activeChannelId ? reply : null;
+  const selfId = useAuthStore((s) => s.user?.id);
 
   const typingSentAt = useRef(0);
   const typingTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const memberNames = useMemo(() => new Set(members.map((m) => m.username)), [members]);
   const mentionables = useMemo((): Mentionable[] => members
-    .filter((m) => m.userId !== self?.id)
+    .filter((m) => m.userId !== selfId)
     .map((m) => ({
       userId: m.userId,
       username: m.username,
       image: m.image,
       status: userStatuses[m.userId] ?? (onlineUsers.has(m.userId) ? "online" : "offline"),
-    })), [members, self?.id, userStatuses, onlineUsers]);
+    })), [members, selfId, userStatuses, onlineUsers]);
 
   function stopTyping() {
     clearTimeout(typingTimer.current);
@@ -69,49 +142,21 @@ export function MessageInput() {
     <Composer
       draftKey={activeChannelId}
       placeholder={channelName ? `Message ${channelName}` : "Message"}
-      onSend={(text) => {
-        const content = replying && self ? composeReply(replying.author, replying.content, text, replyPing, memberNames) : text;
-        sendMessage(content);
-        if (replying) cancelReply();
-      }}
+      onSend={sendMessage}
       hasAttachments={pendingAttachments.length > 0}
       onAttach={(files) => files.forEach((file) => uploadFile(file))}
       mentionables={mentionables}
-      customEmojis={customEmojis}
+      memberNames={memberNames}
       onTyping={typing}
       onStopTyping={stopTyping}
       onEditLast={() => {
-        const { messages } = useChatStore.getState();
-        const last = [...messages].reverse().find((m) => m.senderId === self?.id);
+        const last = [...useChatStore.getState().messages].reverse().find((m) => m.senderId === selfId);
         if (!last) return false;
-        startEditing(last.id);
+        useChatUi.getState().startEditing(last.id);
         return true;
       }}
-      onEscape={() => {
-        if (!replying) return false;
-        cancelReply();
-        return true;
-      }}
-      focusTick={focusTick}
       status={<TypingIndicator />}
-      top={(
-        <>
-          {replying && (
-            <ReplyBar
-              author={replying.author}
-              content={replying.content}
-              ping={replyPing}
-              onPingChange={setReplyPing}
-              onCancel={cancelReply}
-            />
-          )}
-          <UploadChips attachments={pendingAttachments} progress={uploadProgress} onRemove={removePendingAttachment} />
-        </>
-      )}
-      spellcheck={spellcheck}
-      showSendButton={showSendButton}
-      onSpellcheckChange={setSpellcheck}
-      onShowSendButtonChange={setShowSendButton}
+      top={<UploadChips attachments={pendingAttachments} progress={uploadProgress} onRemove={removePendingAttachment} />}
     />
   );
 }

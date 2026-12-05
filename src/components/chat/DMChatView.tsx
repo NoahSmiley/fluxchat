@@ -10,14 +10,13 @@ import { API_BASE } from "@/lib/serverUrl.js";
 import { Avatar, Button, ContextMenu, IconButton, Spinner, type AvatarStatus } from "@/components/ui/index.js";
 import { ConversationHeader, SearchResultsBar } from "./ChatHeader.js";
 import { Composer } from "./Composer.js";
-import { ReplyBar } from "./ComposerParts.js";
 import { DirectMessage } from "./DirectMessage.js";
 import { MessageToolbar } from "./MessageToolbar.js";
 import { ImageViewer } from "./ImageViewer.js";
 import { ChannelStart, DayDivider } from "./ListMarkers.js";
 import { messageMenuEntries, type MessageCapabilities } from "./messageActions.js";
 import { buildListItems } from "./messageGroups.js";
-import { composeReply, renderMessageCached } from "./renderMessage.js";
+import { renderMessageCached } from "./renderMessage.js";
 import { useScrollAnchor } from "./useScrollAnchor.js";
 import { useChatUi } from "./chatUiStore.js";
 
@@ -96,21 +95,14 @@ export function DMChatView() {
     onlineUsers: s.onlineUsers, userStatuses: s.userStatuses, customEmojis: s.customEmojis,
   })));
   const self = useAuthStore((s) => s.user);
-  const { spellcheck, setSpellcheck, showSendButton, setShowSendButton, highlightOwnMessages } = useUIStore(useShallow((s) => ({
-    spellcheck: s.spellcheck, setSpellcheck: s.setSpellcheck, showSendButton: s.showSendButton,
-    setShowSendButton: s.setShowSendButton, highlightOwnMessages: s.highlightOwnMessages,
-  })));
-  const { reply, replyPing, focusTick, startReply, cancelReply, setReplyPing, focusComposer } = useChatUi(useShallow((s) => ({
-    reply: s.reply, replyPing: s.replyPing, focusTick: s.focusTick, startReply: s.startReply,
-    cancelReply: s.cancelReply, setReplyPing: s.setReplyPing, focusComposer: s.focusComposer,
-  })));
+  const highlightOwnMessages = useUIStore((s) => s.highlightOwnMessages);
+  const { startReply, focusComposer } = useChatUi.getState();
 
   const dm = dmChannels.find((d) => d.id === activeDMChannelId);
   const other = dm?.otherUser;
   const otherStatus = (other && (userStatuses[other.id] ?? (onlineUsers.has(other.id) ? "online" : "offline"))) || "offline";
   const searching = dmSearchResults !== null;
   const list = dmSearchResults ?? dmMessages;
-  const replying = reply && reply.channelId === activeDMChannelId ? reply : null;
 
   const textOf = useCallback((msg: DMMessage) => decrypted[msg.id] ?? undecryptedText(msg.ciphertext), [decrypted]);
   const nameOf = useCallback((senderId: string) => (
@@ -267,25 +259,10 @@ export function DMChatView() {
         draftKey={activeDMChannelId}
         placeholder={other ? `Message @${other.username}` : "Message"}
         onSend={async (text) => {
-          const content = replying ? composeReply(replying.author, replying.content, text, replyPing, memberNames) : text;
-          await sendDM(content);
+          await sendDM(text);
           if (useDMStore.getState().dmError) return false;
-          if (replying) cancelReply();
         }}
-        customEmojis={customEmojis}
-        onEscape={() => {
-          if (!replying) return false;
-          cancelReply();
-          return true;
-        }}
-        focusTick={focusTick}
-        top={replying && (
-          <ReplyBar author={replying.author} content={replying.content} ping={replyPing} onPingChange={setReplyPing} onCancel={cancelReply} />
-        )}
-        spellcheck={spellcheck}
-        showSendButton={showSendButton}
-        onSpellcheckChange={setSpellcheck}
-        onShowSendButtonChange={setShowSendButton}
+        memberNames={memberNames}
       />
 
       {menu && menuMsg && (
