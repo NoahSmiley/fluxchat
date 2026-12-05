@@ -3,6 +3,7 @@
   "ignore": [
     "scripts/launcher.mjs",
     "crates/flux-voice/interop/browser-receive.mjs",
+    "crates/flux-voice/interop/stream-view.mjs",
     "src/lib/e2ee/pkg/**"
   ],
   "ignoreDependencies": [
