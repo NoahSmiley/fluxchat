@@ -58,6 +58,7 @@ import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { channelSnapshots, serverSnapshots } from "@/stores/chat/snapshots.js";
 import { useNotifStore } from "@/stores/notifications.js";
+import { useDMStore } from "@/stores/dm/store.js";
 
 const mockedApi = vi.mocked(api);
 const mockedGateway = vi.mocked(gateway);
@@ -432,6 +433,27 @@ describe("presence and member events", () => {
     dispatch({ type: "profile_update", userId: "u2", username: "bobby", image: null });
 
     expect(useChatStore.getState().members[0]).toMatchObject({ username: "bobby", image: null, ringStyle: "default" });
+  });
+
+  it("renames you in your own profile at once, without a reload", () => {
+    dispatch({ type: "profile_update", userId: "u1", username: "Alice" });
+
+    expect(useAuthStore.getState().user).toMatchObject({ id: "u1", username: "Alice", email: "a@test.com" });
+  });
+
+  it("renames the other person in direct messages at once", () => {
+    useDMStore.setState({
+      dmChannels: [
+        { id: "d1", otherUser: { id: "u2", username: "bob", image: "a.png" }, createdAt: "" },
+        { id: "d2", otherUser: { id: "u3", username: "carol", image: null }, createdAt: "" },
+      ] as never,
+    });
+
+    dispatch({ type: "profile_update", userId: "u2", username: "bobby" });
+
+    const [bob, carol] = useDMStore.getState().dmChannels;
+    expect(bob.otherUser).toEqual({ id: "u2", username: "bobby", image: "a.png" });
+    expect(carol.otherUser.username).toBe("carol");
   });
 
   it("updates our role on the server list when we are promoted", () => {

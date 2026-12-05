@@ -1,5 +1,6 @@
 import type { WSServerEventOf } from "@/types/shared.js";
 import { useAuthStore } from "@/stores/auth.js";
+import { useDMStore } from "@/stores/dm/store.js";
 import { useChatStore } from "./store.js";
 
 export function handlePresence({ userId, status }: WSServerEventOf<"presence">) {
@@ -87,9 +88,32 @@ export function handleMemberRoleUpdated({ serverId, userId, role }: WSServerEven
   }));
 }
 
+/**
+ * Someone's profile changed: everywhere that shows them takes it at once (calls follow in
+ * src/stores/voice/events.ts). Absent JSON keys mean "unchanged", so spreading only overwrites
+ * what the server sent.
+ */
 export function handleProfileUpdate({ type: _type, userId, ...changes }: WSServerEventOf<"profile_update">) {
-  // Absent JSON keys mean "unchanged", so spreading only overwrites what the server sent.
   useChatStore.setState((s) => ({
     members: s.members.map((m) => (m.userId === userId ? { ...m, ...changes } : m)),
   }));
+
+  // Yourself: your own profile, also when it changed on another device or by signing in again.
+  const self = useAuthStore.getState().user;
+  if (self?.id === userId) useAuthStore.setState({ user: { ...self, ...changes } });
+
+  // Direct messages name the other person from the conversation list.
+  const { username, image } = changes;
+  if (username !== undefined || image !== undefined) {
+    useDMStore.setState((s) => ({
+      dmChannels: s.dmChannels.map((dm) => (dm.otherUser.id !== userId ? dm : {
+        ...dm,
+        otherUser: {
+          ...dm.otherUser,
+          ...(username !== undefined && { username }),
+          ...(image !== undefined && { image }),
+        },
+      })),
+    }));
+  }
 }
