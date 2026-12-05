@@ -10,7 +10,7 @@ members = [
     "crates/flux-stream",
 ]
 # Vendored and patched (see [patch.crates-io] below); not linted as ours.
-exclude = ["third_party/webrtc-sys"]
+exclude = ["third_party/webrtc-sys", "third_party/tract-linalg"]
 
 # The voice engine runs in real time even in development builds (`npm run tauri
 # dev`, debug tests), so its DSP and the neural model runtime are always
@@ -223,3 +223,7 @@ panic = "abort"
 # network simulator. Same prebuilt libwebrtc; only the glue is rebuilt.
 [patch.crates-io]
 webrtc-sys = { path = "third_party/webrtc-sys" }
+# tract-linalg 0.21.4 (the version libDF pins) with its NEON kernels on macOS instead of Apple
+# AMX, which is slower for the noise models' small matrices: on an M4 Pro DPDFNet-2 drops from
+# 3.70 to 2.37 ms a frame, with bit-identical output (third_party/tract-linalg/README.md).
+tract-linalg = { path = "third_party/tract-linalg" }

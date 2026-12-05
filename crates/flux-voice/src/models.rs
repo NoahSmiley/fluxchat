@@ -41,10 +41,10 @@ pub struct ModelEntry {
 fn reference(model: NsModel) -> (f32, &'static str) {
     match model {
         NsModel::DpdfNet2 => (
-            3.94,
+            2.37,
             "Best quality, keeps speech intact under keyboard noise",
         ),
-        NsModel::DeepFilterNet3 => (0.652, "Light: for slower computers"),
+        NsModel::DeepFilterNet3 => (0.30, "Light: for slower computers"),
         NsModel::RnNoise => (0.027, "Lightest neural model, removes less noise"),
         NsModel::WebRtc => (0.008, "Classic statistical suppressor"),
         NsModel::Off => (0.0, "No noise suppression"),

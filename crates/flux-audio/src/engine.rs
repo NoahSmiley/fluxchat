@@ -90,8 +90,8 @@ impl Default for EngineConfig {
 /// The default noise model: DPDFNet-2. It scores best on the full capture
 /// chain (DNSMOS OVRL 2.63 against 2.58 for DeepFilterNet3 on the DNS5
 /// headset set) and keeps speech intact under keyboard noise, where
-/// DeepFilterNet3 damages it; it costs about 4 ms per 10 ms frame and 50 ms
-/// of delay. Its weights load from the models directory; without them the
+/// DeepFilterNet3 damages it; it costs about 2.4 ms per 10 ms frame (M4 Pro)
+/// and 50 ms of delay. Its weights load from the models directory; without them the
 /// engine builds [`fallback_model`] instead.
 pub fn default_model() -> NsModel {
     NsModel::DpdfNet2

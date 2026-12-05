@@ -468,8 +468,9 @@ fn send(source: &NativeAudioSource, pcm: &[i16; FRAME_SIZE]) -> bool {
 
 /// Runs the capture thread until the command channel closes.
 pub fn run(engine: VoiceEngine, shared: Arc<CaptureShared>, commands: Receiver<CaptureCmd>) {
-    // 10 ms frames; DPDFNet-2 takes about 4 ms of each, a model switch
-    // (two models crossfading) about twice that.
+    // 10 ms frames; DPDFNet-2 takes about 2.4 ms of each on an M4 Pro, a
+    // model switch (two models crossfading) up to twice that, and slower
+    // computers more.
     let got = crate::rt::promote_current_thread(crate::rt::RtParams {
         period: Duration::from_millis(10),
         computation: Duration::from_millis(8),

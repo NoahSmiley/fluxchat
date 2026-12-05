@@ -147,8 +147,10 @@ SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─
   the detector's own delay; receivers absorb the 80 ms by skipping comfort noise.
 - **Noise models.** DPDFNet-2 is the default: on the full capture chain it scores DNSMOS OVRL 2.63
   against 2.58 for DeepFilterNet3 on the DNS5 headset set, and keeps speech intact under keyboard
-  noise (typing 2.17 against 1.83, the raw microphone's 1.80). It costs about 3.9 ms per 10 ms frame
-  on an M4 Pro (one thread) and adds 50 ms of delay, against 0.65 ms and 30 ms for DeepFilterNet3.
+  noise (typing 2.17 against 1.83, the raw microphone's 1.80). It costs about 2.4 ms per 10 ms frame
+  on an M4 Pro (one thread) and adds 50 ms of delay, against 0.30 ms and 30 ms for DeepFilterNet3.
+  On macOS tract runs its NEON matrix kernels rather than Apple AMX (`third_party/tract-linalg`):
+  for these small, one-frame-at-a-time matrices AMX was a third slower, with identical output.
   Its weights (Apache-2.0, 10.5 MB) ship as a bundled resource; `src-tauri/build.rs` puts them in
   `src-tauri/resources/models` at build time (copied from `$FLUX_AUDIO_MODELS_DIR` or downloaded once
   from a pinned revision and checked by SHA-256). If they are missing the engine runs DeepFilterNet3. A
