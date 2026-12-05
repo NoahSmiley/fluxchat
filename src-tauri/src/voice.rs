@@ -6,12 +6,11 @@
 //! driven by the `stream_*` commands and reports on the same channel (`streamState`,
 //! `streamStats` once a second, `streamEncryption`). The webview still watches screen shares.
 
-use flux_voice::client::ReceiveStats;
 use flux_voice::models::ModelEntry;
 use flux_voice::{
     ClientConfig, CpalBackend, DeviceList, EncryptionState, JoinInfo, JoinRequest, PlayoutConfig,
-    SettingsPatch, StreamCaps, StreamClient, StreamCodec, StreamInfo, StreamRequest, StreamStats,
-    StreamTarget, VoiceClient, VoiceEvent, VoiceSettings, VoiceStats,
+    SettingsPatch, StreamCaps, StreamClient, StreamCodec, StreamInfo, StreamRequest, StreamTarget,
+    VoiceClient, VoiceEvent, VoiceSettings,
 };
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -196,16 +195,6 @@ pub async fn voice_mic_test(voice: State<'_, Voice>, enabled: bool) -> Result<()
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-pub fn voice_stats(voice: State<'_, Voice>) -> VoiceStats {
-    voice.0.stats()
-}
-
-#[tauri::command]
-pub async fn voice_receive_stats(voice: State<'_, Voice>) -> Result<ReceiveStats, String> {
-    Ok(voice.0.receive_stats().await)
-}
-
 /// Displays, windows and applications the native stream can capture (asks for Screen Recording
 /// permission the first time on macOS).
 #[tauri::command]
@@ -343,12 +332,6 @@ pub fn stream_set_send_key_index(stream: State<'_, Stream>, index: u32) -> Resul
         .0
         .set_stream_send_key_index(index)
         .map_err(|e| e.to_string())
-}
-
-/// The stream pipeline's stats now (they also arrive once a second as `streamStats`).
-#[tauri::command]
-pub async fn stream_stats(stream: State<'_, Stream>) -> Result<StreamStats, String> {
-    Ok(stream.0.stats().await)
 }
 
 /// Moves the running stream to another codec (a viewer who can't decode the current one
