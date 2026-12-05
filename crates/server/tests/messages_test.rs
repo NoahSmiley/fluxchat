@@ -272,3 +272,54 @@ async fn get_reactions_for_messages() {
     assert_eq!(body[0]["emoji"], "👍");
     assert_eq!(body[0]["messageId"], msg_id);
 }
+
+/// Reactions are read only by members of the server the message was sent in, as the messages
+/// themselves are; belonging to another server is not enough.
+#[tokio::test]
+async fn get_reactions_requires_membership_of_the_messages_server() {
+    let (server, pool, user_id, token, _server_id, channel_id) = setup_with_channel().await;
+    let msg_id = insert_message(&pool, &channel_id, &user_id, "react to me").await;
+    sqlx::query(
+        "INSERT INTO reactions (id, message_id, user_id, emoji, created_at) VALUES (?, ?, ?, '👍', ?)",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(&msg_id)
+    .bind(&user_id)
+    .bind(chrono::Utc::now().to_rfc3339())
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // Someone in a server of their own, with a message there.
+    let (outsider_id, outsider_token) = common::create_test_user(&pool, "outsider").await;
+    let other_server = common::create_test_server(&pool, &outsider_id, "Elsewhere").await;
+    let other_channel = common::create_text_channel(&pool, &other_server, "theirs").await;
+    let own_msg = insert_message(&pool, &other_channel, &outsider_id, "mine").await;
+
+    for ids in [msg_id.clone(), format!("{own_msg},{msg_id}")] {
+        let res = server
+            .get("/api/messages/reactions")
+            .add_query_param("ids", &ids)
+            .authorization_bearer(&outsider_token)
+            .await;
+        res.assert_status(StatusCode::FORBIDDEN);
+    }
+
+    // Their own messages, and ids of messages that are gone, still answer.
+    let res = server
+        .get("/api/messages/reactions")
+        .add_query_param("ids", format!("{own_msg},deleted-message"))
+        .authorization_bearer(&outsider_token)
+        .await;
+    res.assert_status_ok();
+    assert!(res.json::<Vec<serde_json::Value>>().is_empty());
+
+    // The member still gets them.
+    let res = server
+        .get("/api/messages/reactions")
+        .add_query_param("ids", &msg_id)
+        .authorization_bearer(&token)
+        .await;
+    res.assert_status_ok();
+    assert_eq!(res.json::<Vec<serde_json::Value>>().len(), 1);
+}
