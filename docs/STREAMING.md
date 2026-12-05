@@ -127,10 +127,10 @@ frozen in all).
 
 How fast it finds out is the server's congestion control: LiveKit's default for subscribers
 (estimates from the viewer's REMB, congestion called from their downward trend or from repeated
-retransmission requests over 2 to 3 s) took 5 to 14 s here. With `rtc.congestion_control.
-use_send_side_bwe: true` (estimates from transport-wide feedback) the same viewer was moved down
-in every run with a longest freeze of 3.9 to 4.6 s (44 to 47 fps), and with the old 34.8 Mbps
-top layer in 4.0 to 4.7 s. That changes congestion control for every subscription, voice and
+retransmission requests over 2 to 3 s) took 5 to 14 s here. With
+`rtc.congestion_control.use_send_side_bwe: true` (estimates from transport-wide feedback) the
+same viewer was moved down in every run with a longest freeze of 3.9 to 4.6 s (44 to 47 fps),
+and with the old 34.8 Mbps top layer in 4.0 to 4.7 s. That changes congestion control for every subscription, voice and
 browser streams included, which this harness does not cover, so `livekit.yaml` keeps the default.
 
 ## Codec choice
