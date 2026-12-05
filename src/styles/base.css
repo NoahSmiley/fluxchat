@@ -39,9 +39,9 @@
   --danger-soft: color-mix(in srgb, var(--danger) 14%, transparent);
   --danger-line: color-mix(in srgb, var(--danger) 45%, transparent);
   --on-danger: #ffffff;
-  --mention: #f5b544;
+  --mention: #60a5fa;
   --mention-soft: color-mix(in srgb, var(--mention) 10%, transparent);
-  --on-mention: #1d1404;
+  --on-mention: #04111f;
   --status-online: #3ecf8e;
   --status-idle: #f5b544;
   --status-dnd: #f2555a;

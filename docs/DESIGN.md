@@ -33,7 +33,8 @@ derives from them, so a custom theme re-skins the whole app.
 Derived, defined once in `src/styles/base.css`:
 
 - `--accent-soft`: accent at 14% (selected rows, accent chips); `--accent-line`: accent at 45% (focus rings, active borders); `--on-accent`: `#031419` (text on accent fills).
-- `--mention`: `#f5b544` and `--mention-soft` (10%): mentions of you, nothing else.
+- `--mention`: `#60a5fa`, a blue apart from the cyan accent, and `--mention-soft` (10%): mentions
+  of you, nothing else.
 - `--status-online` `#3ecf8e`, `--status-idle` `#f5b544`, `--status-dnd` `#f2555a`, `--status-offline` `var(--text-muted)`.
 - `--speaking`: `var(--accent)`.
 - `--scrim`: `rgba(5, 6, 8, 0.62)` behind modals.
@@ -110,7 +111,7 @@ Badge, Kbd. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call
 - **Chat**: messages sit on the composer and grow upward, opening with a channel-start header.
   Consecutive messages from one person within 5 minutes form a group: avatar, name and time once,
   follow-ups compact with the time in the gutter on hover. Day dividers. No card per message; hover
-  tints the row and shows a floating toolbar (react, reply, edit, more). Mentions of you get an amber
+  tints the row and shows a floating toolbar (react, reply, edit, more). Mentions of you get a blue
   bar and tint. Times read "3:41 PM", with "Yesterday" and dates in dividers.
 - **Composer**: one field with attach on the left and emoji plus send inside on the right; send is an
   icon that enables with text. Enter sends.
