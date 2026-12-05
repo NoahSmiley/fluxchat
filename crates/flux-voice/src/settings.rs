@@ -3,9 +3,6 @@
 use flux_audio::{NsModel, VadConfig};
 use serde::{Deserialize, Serialize};
 
-use crate::audio::AudioConfig;
-use crate::playout::PlayoutConfig;
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct VoiceSettings {
@@ -116,27 +113,11 @@ impl VoiceSettings {
     /// The speech detector (Silero VAD, as in the browser path).
     /// Sensitivity maps onto its threshold the way the browser maps it:
     /// 0.35 (whispers) to 0.85. The gate that uses it runs on the capture
-    /// thread, with pre-roll ([`AudioConfig::voice_gating`]).
+    /// thread, with pre-roll ([`crate::audio::AudioConfig::voice_gating`]).
     pub fn vad(&self) -> VadConfig {
         VadConfig {
             threshold: 0.35 + 0.5 * self.sensitivity.clamp(0.0, 1.0),
             ..VadConfig::default()
-        }
-    }
-
-    pub fn audio_config(&self, playout: PlayoutConfig) -> AudioConfig {
-        AudioConfig {
-            input_device: self.input_device.clone(),
-            output_device: self.output_device.clone(),
-            noise_model: self.model(),
-            echo_cancellation: self.echo_cancellation,
-            auto_gain: self.auto_gain_control,
-            vad: self.vad(),
-            voice_gating: self.voice_gating,
-            mic_gain: self.mic_volume,
-            master_volume: self.speaker_volume,
-            playout,
-            ..AudioConfig::default()
         }
     }
 }

@@ -356,7 +356,6 @@ fn run_scenario(
         ns_options,
         playout: PlayoutConfig {
             receive_jitter: sc.jitter,
-            ..PlayoutConfig::default()
         },
         events: {
             let ev = b_events.clone();
