@@ -124,11 +124,17 @@
 .fold-slot:is([data-state="entering"], [data-state="exiting"]) > .fold-slot-clip {
   overflow: hidden;
 }
+/* Entering and exiting rows share one duration and curve. They often move together (a room
+   card arriving as "Create room" folds away), and the stack's height is then the sum of the two:
+   with the same curve it changes in one direction; with different ones (a quick exit, a slow
+   entry) it overshoots and the cards above bob up and back down. The curve starts slowly: a fold
+   usually starts as a call is joined or left, when the app is busiest, and a curve that covers
+   much of the distance in its first frame turns one late frame into a visible jump. */
 .fold-slot[data-state="entering"] {
-  animation: fold-in var(--dur-3) var(--ease-out);
+  animation: fold-in var(--dur-3) var(--ease-in-out);
 }
 .fold-slot[data-state="exiting"] {
-  animation: fold-out var(--dur-3-exit) var(--ease-in) forwards;
+  animation: fold-out var(--dur-3) var(--ease-in-out) forwards;
   pointer-events: none;
 }
 [data-theme="minimal"] .fold-slot[data-state="exiting"] {
