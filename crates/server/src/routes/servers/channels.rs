@@ -99,96 +99,57 @@ pub async fn create_channel(
     Json(body): Json<CreateChannelRequest>,
 ) -> AppResult<(StatusCode, Json<Channel>)> {
     let role = membership::role(&state.db, &user.id, &server_id).await?;
-    if body.is_room {
+    let name = body.name.trim();
+    let (channel_type, parent_id) = if body.is_room {
         if role.is_none() {
             return Err(AppError::forbidden("Not a member of this server"));
         }
-    } else if !role.as_deref().is_some_and(membership::is_admin) {
-        return Err(AppError::forbidden("Insufficient permissions"));
-    }
-
-    let channel_type = if body.is_room {
-        "voice"
-    } else {
-        body.channel_type.as_str()
-    };
-    if !CHANNEL_TYPES.contains(&channel_type) {
-        return Err(AppError::bad_request("Invalid channel type"));
-    }
-
-    if body.is_room {
         crate::rooms::check_can_open(&state, &server_id, &user.id).await?;
-    }
-
-    let name = body.name.trim();
-    if body.is_room {
         if name.is_empty() || name.len() > MAX_ROOM_NAME_LENGTH {
             return Err(AppError::bad_request("Room name must be 1-64 characters"));
         }
+        ("voice", None)
     } else {
-        flux_shared::validation::validate_channel_name(&body.name)
-            .map_err(AppError::bad_request)?;
-    }
-
-    let parent_id = if body.is_room {
-        None
-    } else {
-        body.parent_id.clone()
+        if !role.as_deref().is_some_and(membership::is_admin) {
+            return Err(AppError::forbidden("Insufficient permissions"));
+        }
+        let channel_type = body.channel_type.as_str();
+        if !CHANNEL_TYPES.contains(&channel_type) {
+            return Err(AppError::bad_request("Invalid channel type"));
+        }
+        flux_shared::validation::validate_channel_name(name).map_err(AppError::bad_request)?;
+        if let Some(parent_id) = &body.parent_id {
+            let parent = find_channel(&state.db, &server_id, parent_id)
+                .await?
+                .ok_or_else(|| AppError::bad_request("Parent channel not found"))?;
+            if parent.channel_type != "category" {
+                return Err(AppError::bad_request("Parent must be a category"));
+            }
+            if channel_type == "category" {
+                check_category_depth(&state.db, parent_id).await?;
+            }
+        }
+        (channel_type, body.parent_id.as_deref())
     };
-    if let Some(parent_id) = &parent_id {
-        let parent = find_channel(&state.db, &server_id, parent_id)
-            .await?
-            .ok_or_else(|| AppError::bad_request("Parent channel not found"))?;
-        if parent.channel_type != "category" {
-            return Err(AppError::bad_request("Parent must be a category"));
-        }
-        if body.channel_type == "category" {
-            check_category_depth(&state.db, parent_id).await?;
-        }
-    }
 
-    let max_position: Option<i64> = sqlx::query_scalar(
-        "SELECT MAX(position) FROM channels WHERE server_id = ? AND parent_id IS ?",
+    // After the channels beside it.
+    let channel: Channel = sqlx::query_as(
+        "INSERT INTO channels (id, server_id, name, type, bitrate, parent_id, position, is_room, creator_id, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6,
+                 (SELECT COALESCE(MAX(position) + 1, 0) FROM channels WHERE server_id = ?2 AND parent_id IS ?6),
+                 ?7, ?8, ?9)
+         RETURNING *",
     )
+    .bind(uuid::Uuid::new_v4().to_string())
     .bind(&server_id)
-    .bind(&parent_id)
+    .bind(name)
+    .bind(channel_type)
+    .bind(body.bitrate.filter(|_| channel_type == "voice"))
+    .bind(parent_id)
+    .bind(body.is_room)
+    .bind(body.is_room.then_some(&user.id))
+    .bind(chrono::Utc::now().to_rfc3339())
     .fetch_one(&state.db)
-    .await?;
-
-    let channel = Channel {
-        id: uuid::Uuid::new_v4().to_string(),
-        server_id,
-        name: name.to_string(),
-        channel_type: channel_type.to_string(),
-        bitrate: if channel_type == "voice" {
-            body.bitrate
-        } else {
-            None
-        },
-        parent_id,
-        position: max_position.map_or(0, |p| p + 1),
-        is_room: i64::from(body.is_room),
-        creator_id: body.is_room.then(|| user.id.clone()),
-        is_locked: 0,
-        created_at: chrono::Utc::now().to_rfc3339(),
-    };
-
-    sqlx::query(
-        "INSERT INTO channels (id, server_id, name, type, bitrate, parent_id, position, is_room, creator_id, is_locked, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(&channel.id)
-    .bind(&channel.server_id)
-    .bind(&channel.name)
-    .bind(&channel.channel_type)
-    .bind(channel.bitrate)
-    .bind(&channel.parent_id)
-    .bind(channel.position)
-    .bind(channel.is_room)
-    .bind(&channel.creator_id)
-    .bind(channel.is_locked)
-    .bind(&channel.created_at)
-    .execute(&state.db)
     .await?;
 
     state
