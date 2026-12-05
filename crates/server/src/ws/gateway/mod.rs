@@ -229,6 +229,16 @@ impl GatewayState {
         }
     }
 
+    /// The activity one of the user's connections reports, if any does.
+    pub async fn activity_of(&self, user_id: &str) -> Option<ActivityInfo> {
+        self.clients
+            .read()
+            .await
+            .values()
+            .filter(|c| c.user_id == user_id)
+            .find_map(|c| c.activity.clone())
+    }
+
     /// The current activity of each user that has one, taken from one of their connections.
     pub async fn activities(&self) -> Vec<(String, ActivityInfo)> {
         let clients = self.clients.read().await;

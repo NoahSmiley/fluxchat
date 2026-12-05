@@ -46,6 +46,23 @@ impl GatewayState {
         }
     }
 
+    /// Sends to everyone, unless the user has a connection open; returns whether it went. The
+    /// check and the sends hold the lock connections register under, so one opening at the same
+    /// moment either stops the event or registers after it (and announces itself after it).
+    pub async fn broadcast_unless_connected(&self, user_id: &str, event: &ServerEvent) -> bool {
+        let clients = self.clients.read().await;
+        if clients.values().any(|c| c.user_id == user_id) {
+            return false;
+        }
+        let Some(text) = encode(event) else {
+            return false;
+        };
+        for client in clients.values() {
+            let _ = client.tx.send(text.clone());
+        }
+        true
+    }
+
     pub async fn broadcast_all(&self, event: &ServerEvent, exclude: Option<ClientId>) {
         let Some(text) = encode(event) else { return };
         for (id, client) in self.clients.read().await.iter() {

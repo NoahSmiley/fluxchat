@@ -76,8 +76,8 @@ pub(super) async fn connect(
     }
 }
 
-/// Removes the connection, taking the user out of voice and clearing their
-/// activity and presence.
+/// Removes the connection, taking it out of voice. The user's activity is
+/// cleared and they go offline only if this was their last connection.
 pub(super) async fn disconnect(state: &AppState, conn: &Connection) {
     let gateway = &state.gateway;
     let left = gateway.voice_leave(conn.id).await;
@@ -86,17 +86,27 @@ pub(super) async fn disconnect(state: &AppState, conn: &Connection) {
         voice::announce_leave(state, &conn.user, left).await;
     }
 
+    let user_id = &conn.user.id;
     let cleared = ServerEvent::ActivityUpdate {
-        user_id: conn.user.id.clone(),
+        user_id: user_id.clone(),
         activity: None,
     };
-    gateway.broadcast_all(&cleared, None).await;
-
-    if client.is_none_or(|c| c.status != "invisible") {
-        let offline = ServerEvent::Presence {
-            user_id: conn.user.id.clone(),
-            status: "offline".into(),
+    if gateway.broadcast_unless_connected(user_id, &cleared).await {
+        // An invisible user already shows as offline.
+        if client.as_ref().is_none_or(|c| c.status != "invisible") {
+            let offline = ServerEvent::Presence {
+                user_id: user_id.clone(),
+                status: "offline".into(),
+            };
+            gateway.broadcast_unless_connected(user_id, &offline).await;
+        }
+    } else if client.as_ref().is_some_and(|c| c.activity.is_some()) {
+        // Still here on another device or window, so still online: what shows is that
+        // connection's activity, if it has one, rather than this one's.
+        let activity = ServerEvent::ActivityUpdate {
+            user_id: user_id.clone(),
+            activity: gateway.activity_of(user_id).await,
         };
-        gateway.broadcast_all(&offline, None).await;
+        gateway.broadcast_all(&activity, None).await;
     }
 }
