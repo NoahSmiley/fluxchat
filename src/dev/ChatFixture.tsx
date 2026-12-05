@@ -10,7 +10,7 @@ import { DMChatView } from "@/components/chat/DMChatView.js";
 import { fixtureFileUrls } from "@/components/chat/MessageAttachments.js";
 import { primeEmbed } from "@/components/chat/embeds/useLinkEmbed.js";
 import { fixtureMediaUrls } from "@/components/chat/embeds/layout.js";
-import { handleMessageEmbeds } from "@/stores/chat/events-messages.js";
+import { handleMessageEmbeds } from "@/stores/chat/events.js";
 import { lastSeen, useChatUi } from "@/components/chat/chatUiStore.js";
 import { SegmentedControl } from "@/components/ui/index.js";
 import * as fx from "./chatFixture/data.js";
