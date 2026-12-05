@@ -134,12 +134,12 @@ glow pulse.
 ## Using the primitives
 
 Import from `@/components/ui/index.js`. Each primitive brings its own CSS; screens never restyle a
-primitive's internals, they place it. Run the client and open `/__ui` (dev builds only) to see every
-primitive in every state, on Liminal or Minimal.
+primitive's internals, they place it.
 
 - **Tokens.** Everything is in `src/styles/base.css`. A type step is a size token plus its line height:
   `font-size: var(--font-sm); line-height: var(--leading-sm)` (11px labels and 22/30px titles also take
-  `--tracking-2xs/2xl/3xl`). Or use the `.type-2xs` ... `.type-3xl` classes, and `.tabular-nums`.
+  `--tracking-2xs/2xl/3xl`). The 11px labels and 30px display text also have `.type-2xs` and `.type-3xl`
+  classes, and numbers `.tabular-nums`.
   Rows on base surfaces hover with `--bg-modifier-hover`, rows on raised surfaces (menus) with
   `--bg-hover`. Motion uses `--dur-*` with `--ease-out` in and `--dur-*-exit` with `--ease-in` out;
   travel distances are `--travel-sm/md/lg`, already zero under reduced motion.
