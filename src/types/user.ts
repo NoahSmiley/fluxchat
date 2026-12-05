@@ -9,7 +9,10 @@ export interface ActivityInfo {
 
 export type PresenceStatus = "online" | "idle" | "dnd" | "invisible" | "offline";
 
-/** The signed-in user. The session endpoint omits the fields marked optional below; a profile update fills them in. */
+/**
+ * The signed-in user. The session endpoint sends every field; sign-in answers (SSO, test sign-up) only
+ * the first four, which is why the rest are optional, and the app reads the session after signing in.
+ */
 export interface SessionUser {
   id: string;
   email: string;

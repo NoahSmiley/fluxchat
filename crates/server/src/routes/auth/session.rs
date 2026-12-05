@@ -37,6 +37,8 @@ pub struct CurrentUser {
     email: String,
     username: String,
     image: Option<String>,
+    /// The profile header.
+    banner_css: Option<String>,
     status: String,
     intro_sound_url: Option<String>,
     exit_sound_url: Option<String>,
@@ -55,7 +57,7 @@ pub async fn get_session(
     };
 
     let user = sqlx::query_as::<_, CurrentUser>(&format!(
-        r#"SELECT u.id, u.email, u.username, u.image, u.status,
+        r#"SELECT u.id, u.email, u.username, u.image, u.banner_css, u.status,
                   {SOUND_URL_COLUMNS}, s.expiresAt AS expires_at
            FROM "session" s
            JOIN "user" u ON u.id = s.userId
