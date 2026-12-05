@@ -177,11 +177,18 @@ SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─
   since the switch, the new model sounds from then on exactly as if it had been heard all along.
   When the watchdog replaces a model too slow for the computer, the light model is heard after
   200 ms instead, settled or not, so the two do not run side by side for seconds.
-- **The model stays loaded.** After a call or the mic test the engine hands its noise model back,
-  reset to its built state (DPDFNet-2 holds 15 MB, DeepFilterNet3 11 MB), and the next call or mic
-  test starts with it instead of building another, so later joins skip the build: with DPDFNet-2 a
-  second call joins in about 210 ms instead of 590 (simulated devices, local LiveKit), the time a
-  join takes with no noise model at all. Choosing another model or leaving the app frees it.
+- **The model is built at launch and stays loaded.** The web client sends its saved settings as it
+  starts; from then on the voice client keeps the user's noise model built (`voice_configure` calls
+  `prepare_noise_model`). It builds it on a thread of its own, off the UI and audio threads (about
+  0.5 s of one core for DPDFNet-2, 0.2 s for DeepFilterNet3), and a change of model before a call
+  builds the new one the same way. Nothing is built before the webview has loaded, by when the
+  window is already up, so the app opens as fast as before. After a call or the mic test the engine
+  hands its model back, reset to its built state; either way the model stays loaded (DPDFNet-2
+  holds 15 MB, DeepFilterNet3 11 MB), and a call or mic test starts with it instead of building
+  one. So every join skips the build, the first one included: with DPDFNet-2 about 210 ms instead of
+  560 (simulated devices, local LiveKit), the time a join takes with no noise model at all. A join
+  that comes while the build is still running waits for the rest of it rather than building a
+  second copy. Choosing another model or leaving the app frees it.
 - **The web client's side.** In the desktop app the voice store gets tokens from the server, hands the
   voice-room token to `voice_join`, and joins only the screen room itself. Participants, speaking
   indicators and disconnects come from the engine's `voice-event` stream; mute, deafen, volumes,

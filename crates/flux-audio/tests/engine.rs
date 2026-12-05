@@ -283,8 +283,9 @@ fn a_call_starts_with_its_model_heard() {
     }
 }
 
-/// A model kept from one stream for the next starts the next exactly as a
-/// newly built one would: nothing of the last stream carries over.
+/// A model built ahead of a call (at launch) or kept from one stream for the
+/// next starts the stream exactly as the engine's own build would: nothing
+/// of a last stream carries over.
 #[test]
 fn a_kept_model_starts_like_a_new_one() {
     let earlier = noisy_speech(2.0, 35);
@@ -296,6 +297,10 @@ fn a_kept_model_starts_like_a_new_one() {
             ..Default::default()
         };
         let fresh = run_engine(&mut VoiceEngine::new(config()).unwrap(), &input);
+        let ahead = VoiceEngine::build_model(&config()).unwrap();
+        assert_eq!(ahead.model(), m);
+        let mut started = VoiceEngine::with_suppressor(config(), ahead);
+        assert!(bit_identical(&run_engine(&mut started, &input), &fresh), "{m}");
         let mut first = VoiceEngine::new(config()).unwrap();
         run_engine(&mut first, &earlier);
         let kept = first.into_suppressor();
@@ -631,6 +636,13 @@ fn default_model_is_dpdfnet2_with_a_fallback() {
     })
     .unwrap();
     assert_eq!(engine.noise_model(), NsModel::DeepFilterNet3);
+    // A model built ahead of the engine falls back the same way.
+    let ahead = VoiceEngine::build_model(&EngineConfig {
+        ns_options: missing.clone(),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(ahead.model(), NsModel::DeepFilterNet3);
     // With the fallback disabled the missing weights are an error.
     assert!(VoiceEngine::new(EngineConfig {
         ns_options: missing,

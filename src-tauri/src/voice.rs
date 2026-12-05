@@ -111,12 +111,20 @@ pub fn voice_models(voice: State<'_, Voice>) -> Vec<ModelEntry> {
 
 /// Applies settings (all, or just the changed ones). Switching the noise model resolves once
 /// the new model is built and handed to the engine.
+///
+/// The web client sends all its saved settings as it starts, so from its first `voice_configure`
+/// the voice client knows the user's noise model: it builds it in the background (or the new
+/// one, should the setting change before a call) and keeps it, so the first join does not wait
+/// for it. Nothing is built before the webview has loaded, and this command does not wait for
+/// the build.
 #[tauri::command]
 pub async fn voice_configure(
     voice: State<'_, Voice>,
     settings: SettingsPatch,
 ) -> Result<VoiceSettings, String> {
-    voice.0.configure(settings).await.map_err(|e| e.to_string())
+    let settings = voice.0.configure(settings).await.map_err(|e| e.to_string())?;
+    voice.0.prepare_noise_model();
+    Ok(settings)
 }
 
 #[tauri::command]

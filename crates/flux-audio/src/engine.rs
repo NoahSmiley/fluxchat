@@ -345,8 +345,18 @@ impl VoiceEngine {
     /// Builds the engine and its initial model (blocking; do it before the
     /// audio stream starts or on a control thread).
     pub fn new(config: EngineConfig) -> Result<Self, EngineError> {
-        let ns = match config.noise_model.build(&config.ns_options) {
-            Ok(ns) => ns,
+        let ns = Self::build_model(&config)?;
+        Ok(Self::with_suppressor(config, ns))
+    }
+
+    /// Builds the noise model [`VoiceEngine::new`] starts with:
+    /// `config.noise_model`, or `config.fallback_model` when that cannot be
+    /// built (its weights file is missing). Blocking, up to a few hundred ms:
+    /// done ahead on a control thread, it lets an engine start without
+    /// waiting for it ([`VoiceEngine::with_suppressor`]).
+    pub fn build_model(config: &EngineConfig) -> Result<Box<dyn NoiseSuppressor>, EngineError> {
+        match config.noise_model.build(&config.ns_options) {
+            Ok(ns) => Ok(ns),
             Err(e) => match config.fallback_model.filter(|&m| m != config.noise_model) {
                 Some(fallback) => {
                     log::warn!(
@@ -354,18 +364,17 @@ impl VoiceEngine {
                         config.noise_model,
                         fallback
                     );
-                    fallback.build(&config.ns_options)?
+                    Ok(fallback.build(&config.ns_options)?)
                 }
-                None => return Err(e.into()),
+                None => Err(e.into()),
             },
-        };
-        Ok(Self::with_suppressor(config, ns))
+        }
     }
 
     /// Builds the engine around a noise model built earlier, in its built
-    /// state (one the last call kept: [`VoiceEngine::into_suppressor`]), so
-    /// the stream starts without building it again. `config.noise_model` is
-    /// not consulted.
+    /// state ([`VoiceEngine::build_model`] ahead of the call, or the model
+    /// the last call kept: [`VoiceEngine::into_suppressor`]), so the stream
+    /// starts without building it. `config.noise_model` is not consulted.
     ///
     /// Either way the model is heard from the first frame. A neural model
     /// that has not heard the stream yet takes some speech for noise until
