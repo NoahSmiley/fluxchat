@@ -172,7 +172,6 @@ body {
   font-weight: var(--weight-regular);
   font-optical-sizing: auto;
   -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
   background: var(--bg-primary);
   color: var(--text-primary);
