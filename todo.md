@@ -2,9 +2,6 @@
 
 ## Known issues
 
-- Voice and screen share are not end-to-end encrypted: no code path creates the community group key
-  any more, the client never calls `room.setE2EEEnabled(true)`, and the native voice engine has only
-  the seam for it (`room_options()` in crates/flux-voice). See docs/ARCHITECTURE.md.
 - Native voice: only macOS has been run. Windows (WASAPI, MMCSS for the audio workers, the global
   push-to-talk path into the engine) and Linux (`SCHED_FIFO`, the APM shim and libwebrtc link) are
   untested.

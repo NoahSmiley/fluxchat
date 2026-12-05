@@ -172,12 +172,12 @@ The gateway is one WebSocket per client at `/gateway`. Messages are JSON objects
 
 - **Client to server:** sending, editing and deleting channel messages, typing, reactions, channel
   subscriptions (`join_channel`/`leave_channel`), DMs, voice room join/leave, status and activity
-  updates, room knocks, soundboard plays, Spotify playback control, group-key requests and shares, and
-  `ping`.
+  updates, room knocks, soundboard plays, Spotify playback control, the calls' MLS messages (`e2ee_*`,
+  see `docs/E2EE.md`), and `ping`.
 - **Server to client:** the resulting messages, edits, deletions, reactions and typing; presence; room
   occupancy (`voice_state`) and room events (created, deleted, locked, knock, invite, forced move);
-  member, profile, channel and server updates; Spotify queue and playback sync; soundboard plays; key
-  exchange.
+  member, profile, channel and server updates; Spotify queue and playback sync; soundboard plays; the
+  calls' MLS messages, relayed in order.
 - **State.** `GatewayState` holds the connected clients, which channels each one subscribes to, who is
   in which voice room, and room cleanup timers. All of it is in memory and resets with the process.
 
