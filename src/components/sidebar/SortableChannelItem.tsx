@@ -80,7 +80,7 @@ export function SortableChannelItem({
               data-pinned={pinned || undefined}
             >
               <ChevronRight className="channel-category-chevron" aria-hidden="true" />
-              <span className="channel-category-name type-2xs">{channel.name}</span>
+              <span className="channel-category-name type-2xs truncate">{channel.name}</span>
             </button>
             {isMuted && <BellOff className="channel-row-muted" aria-hidden="true" />}
             {isOwnerOrAdmin && !pinned && (
@@ -98,7 +98,7 @@ export function SortableChannelItem({
               onContextMenu={openContextMenu}
             >
               <ChannelIcon type={channel.type} />
-              <span className="channel-row-name">{channel.name}</span>
+              <span className="channel-row-name truncate">{channel.name}</span>
             </button>
             {isMuted && mentionCount === 0 && <BellOff className="channel-row-muted" aria-hidden="true" />}
             {mentionCount > 0 && <Badge count={mentionCount} tone="mention" className="channel-row-badge" />}

@@ -18,7 +18,7 @@ export function DMSidebar() {
     <div className="channel-sidebar">
       <header className="sidebar-header">
         <div className="sidebar-header-static">
-          <span className="sidebar-header-title">Direct messages</span>
+          <span className="sidebar-header-title truncate">Direct messages</span>
           <Tooltip content="End-to-end encrypted" describe={false}>
             <span className="sidebar-header-note" role="img" aria-label="End-to-end encrypted"><Lock /></span>
           </Tooltip>
@@ -44,7 +44,7 @@ export function DMSidebar() {
                     onClick={() => selectDM(dm.id)}
                   >
                     <Avatar name={dm.otherUser.username} src={dm.otherUser.image} size={24} status={dot} decorative />
-                    <span className="dm-row-name">{dm.otherUser.username}</span>
+                    <span className="dm-row-name truncate">{dm.otherUser.username}</span>
                   </button>
                 </div>
               );

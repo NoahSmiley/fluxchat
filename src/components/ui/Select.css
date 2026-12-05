@@ -52,9 +52,6 @@
 .ui-select-value {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .ui-select[data-placeholder] .ui-select-value {
   color: var(--text-muted);
@@ -114,11 +111,6 @@
   flex-direction: column;
   flex: 1;
   min-width: 0;
-}
-.ui-select-option-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .ui-select-option-description {
   font-size: var(--font-xs);

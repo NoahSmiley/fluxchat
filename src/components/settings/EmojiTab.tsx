@@ -148,7 +148,7 @@ export function EmojiTab({ server }: { server: ServerWithRole }) {
           emojis.map((emoji) => (
             <div key={emoji.id} className="settings-row emoji-row">
               <img src={customEmojiUrl(emoji)} alt={`:${emoji.name}:`} className="emoji-row-img" />
-              <span className="emoji-row-name">:{emoji.name}:</span>
+              <span className="emoji-row-name truncate">:{emoji.name}:</span>
               <span className="emoji-row-uploader">
                 <Avatar name={emoji.uploaderUsername} src={emoji.uploaderImage} size={16} decorative />
                 {emoji.uploaderUsername}

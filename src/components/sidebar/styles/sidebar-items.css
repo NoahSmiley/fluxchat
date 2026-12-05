@@ -91,9 +91,6 @@
 .sidebar-header-title {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* Unread: bold, and a short white pill on the column's edge. */
@@ -200,12 +197,6 @@
 }
 .channel-category-toggle[data-pinned] .channel-category-chevron {
   visibility: hidden;
-}
-
-.channel-category-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .channel-category[data-muted] .channel-category-name {

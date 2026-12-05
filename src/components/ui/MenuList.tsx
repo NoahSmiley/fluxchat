@@ -228,7 +228,7 @@ export function MenuList({
                 {entry.checked ? <Check /> : entry.checked === undefined ? entry.icon : null}
               </span>
             )}
-            <span className="ui-menu-item-label">{entry.label}</span>
+            <span className="ui-menu-item-label truncate">{entry.label}</span>
             {entry.shortcut && <span className="ui-menu-item-shortcut">{formatShortcut(entry.shortcut)}</span>}
             {sub && <ChevronRight className="ui-menu-item-chevron" aria-hidden="true" />}
           </div>

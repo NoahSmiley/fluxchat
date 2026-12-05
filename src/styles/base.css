@@ -247,6 +247,7 @@ svg.lucide { stroke-width: 1.75; }
 .type-2xl { font-size: var(--font-2xl); line-height: var(--leading-2xl); font-weight: var(--weight-semibold); letter-spacing: var(--tracking-2xl); }
 .type-3xl { font-size: var(--font-3xl); line-height: var(--leading-3xl); font-weight: var(--weight-semibold); letter-spacing: var(--tracking-3xl); }
 .tabular-nums { font-variant-numeric: tabular-nums; }
+.truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ── Scrollbars: hairline thumbs that appear while the container is hovered ── */
 ::-webkit-scrollbar {

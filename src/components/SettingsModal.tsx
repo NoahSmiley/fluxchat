@@ -61,7 +61,7 @@ export function SettingsSheet({ open, onClose, tab, onSelect, serverName, childr
 
   const group = (label: string, tabs: SettingsTab[]) => (
     <div className="settings-nav-group" role="group" aria-label={label}>
-      <div className="settings-nav-label type-2xs" aria-hidden="true">{label}</div>
+      <div className="settings-nav-label type-2xs truncate" aria-hidden="true">{label}</div>
       {tabs.map((t) => (
         <button
           key={t}

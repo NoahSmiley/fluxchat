@@ -153,9 +153,6 @@
   line-height: var(--leading-sm);
   font-variant-numeric: tabular-nums;
   color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 /* Names, not numbers: tabular figures would space out "DPDFNet-2". */
 .readout dd.readout-text {
@@ -333,9 +330,6 @@
   font-size: var(--font-sm);
   line-height: var(--leading-sm);
   color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .emoji-row-uploader {
   display: inline-flex;

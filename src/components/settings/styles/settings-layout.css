@@ -31,9 +31,6 @@
 .settings-nav-label {
   padding: 0 var(--space-2) var(--space-1-5);
   color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .settings-nav-item {

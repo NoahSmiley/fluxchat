@@ -130,7 +130,7 @@ export function Select<T extends string>({
         onKeyDown={onKeyDown}
       >
         {selected?.icon && <span className="ui-select-icon">{selected.icon}</span>}
-        <span className="ui-select-value">{selected?.label ?? placeholder}</span>
+        <span className="ui-select-value truncate">{selected?.label ?? placeholder}</span>
         <ChevronDown className="ui-select-chevron" aria-hidden="true" />
       </button>
       {open && (
@@ -224,7 +224,7 @@ export function SelectOptionList<T extends string>({ id, options, selectedIndex,
     >
       {option.icon && <span className="ui-select-option-icon">{option.icon}</span>}
       <span className="ui-select-option-text">
-        <span className="ui-select-option-label">{option.label}</span>
+        <span className="ui-select-option-label truncate">{option.label}</span>
         {option.description && <span className="ui-select-option-description">{option.description}</span>}
       </span>
       {i === selectedIndex && <Check className="ui-select-option-check" aria-hidden="true" />}
