@@ -10,7 +10,7 @@ export function SettingsSection({ label, children }: { label?: string; children:
   const id = useId();
   return (
     <section className="settings-section" aria-labelledby={label ? id : undefined}>
-      {label && <h2 id={id} className="settings-section-label">{label}</h2>}
+      {label && <h2 id={id} className="settings-section-label type-2xs">{label}</h2>}
       <div className="settings-section-rows">{children}</div>
     </section>
   );

@@ -30,11 +30,6 @@
 
 .settings-nav-label {
   padding: 0 var(--space-2) var(--space-1-5);
-  font-size: var(--font-2xs);
-  line-height: var(--leading-2xs);
-  font-weight: var(--weight-semibold);
-  letter-spacing: var(--tracking-2xs);
-  text-transform: uppercase;
   color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -112,11 +107,6 @@
 
 .settings-section-label {
   margin-bottom: var(--space-1);
-  font-size: var(--font-2xs);
-  line-height: var(--leading-2xs);
-  font-weight: var(--weight-semibold);
-  letter-spacing: var(--tracking-2xs);
-  text-transform: uppercase;
   color: var(--text-muted);
 }
 

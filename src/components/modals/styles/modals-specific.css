@@ -13,15 +13,11 @@
 }
 
 .dialog-field-label {
-  font-size: var(--font-2xs);
-  line-height: var(--leading-2xs);
-  font-weight: var(--weight-semibold);
-  letter-spacing: var(--tracking-2xs);
-  text-transform: uppercase;
   color: var(--text-muted);
 }
 
-.dialog-field-hint {
+.dialog-field-hint,
+.dialog-row-desc {
   font-size: var(--font-xs);
   line-height: var(--leading-xs);
   color: var(--text-muted);
@@ -70,12 +66,6 @@
   line-height: var(--leading-sm);
   font-weight: var(--weight-medium);
   color: var(--text-primary);
-}
-
-.dialog-row-desc {
-  font-size: var(--font-xs);
-  line-height: var(--leading-xs);
-  color: var(--text-muted);
 }
 
 /* ── Image crop ── */

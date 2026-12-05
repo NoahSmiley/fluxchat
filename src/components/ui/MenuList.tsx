@@ -191,7 +191,7 @@ export function MenuList({
         if (!isMenuItem(entry)) {
           return entry.type === "separator"
             ? <div key={i} role="separator" className="ui-menu-separator" />
-            : <div key={i} role="presentation" className="ui-menu-label">{entry.label}</div>;
+            : <div key={i} role="presentation" className="ui-menu-label type-2xs">{entry.label}</div>;
         }
         const sub = hasSubmenu(entry);
         const open = submenu?.index === i;

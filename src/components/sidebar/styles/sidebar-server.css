@@ -122,30 +122,12 @@
   background: var(--accent);
   border-radius: var(--radius-pill);
 }
-.rail[data-rail="left"] .rail-item[aria-current="page"]::before {
-  top: 12px;
-  bottom: 12px;
-  left: calc(-1 * var(--rail-gutter));
-  width: 2px;
-}
-.rail[data-rail="right"] .rail-item[aria-current="page"]::before {
-  top: 12px;
-  bottom: 12px;
-  right: calc(-1 * var(--rail-gutter));
-  width: 2px;
-}
-.rail[data-rail="top"] .rail-item[aria-current="page"]::before {
-  left: 12px;
-  right: 12px;
-  top: calc(-1 * var(--rail-gutter));
-  height: 2px;
-}
-.rail[data-rail="bottom"] .rail-item[aria-current="page"]::before {
-  left: 12px;
-  right: 12px;
-  bottom: calc(-1 * var(--rail-gutter));
-  height: 2px;
-}
+.rail:is([data-rail="left"], [data-rail="right"]) .rail-item[aria-current="page"]::before { top: 12px; bottom: 12px; width: 2px; }
+.rail:is([data-rail="top"], [data-rail="bottom"]) .rail-item[aria-current="page"]::before { left: 12px; right: 12px; height: 2px; }
+.rail[data-rail="left"] .rail-item[aria-current="page"]::before { left: calc(-1 * var(--rail-gutter)); }
+.rail[data-rail="right"] .rail-item[aria-current="page"]::before { right: calc(-1 * var(--rail-gutter)); }
+.rail[data-rail="top"] .rail-item[aria-current="page"]::before { top: calc(-1 * var(--rail-gutter)); }
+.rail[data-rail="bottom"] .rail-item[aria-current="page"]::before { bottom: calc(-1 * var(--rail-gutter)); }
 
 /* Offline members are dimmed rather than dotted. */
 .rail-member > .ui-avatar {
