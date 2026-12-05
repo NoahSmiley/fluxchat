@@ -34,7 +34,7 @@ pub async fn list_servers(
     user: AuthUser,
 ) -> AppResult<Json<Vec<ServerWithRole>>> {
     let servers = sqlx::query_as(
-        "SELECT s.id, s.name, s.owner_id, s.invite_code, s.created_at, m.role
+        "SELECT s.id, s.name, s.owner_id, s.created_at, m.role
          FROM memberships m
          JOIN servers s ON s.id = m.server_id
          WHERE m.user_id = ?",

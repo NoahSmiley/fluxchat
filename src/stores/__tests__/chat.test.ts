@@ -96,8 +96,8 @@ beforeEach(() => {
 describe("actions", () => {
   it("loadServers populates servers array", async () => {
     const servers = [
-      { id: "s1", name: "Server 1", ownerId: "u1", inviteCode: "abc", createdAt: "2024-01-01", role: "owner" as const },
-      { id: "s2", name: "Server 2", ownerId: "u2", inviteCode: "def", createdAt: "2024-01-01", role: "member" as const },
+      { id: "s1", name: "Server 1", ownerId: "u1", createdAt: "2024-01-01", role: "owner" as const },
+      { id: "s2", name: "Server 2", ownerId: "u2", createdAt: "2024-01-01", role: "member" as const },
     ];
     mockedApi.getServers.mockResolvedValue(servers);
 
@@ -451,7 +451,7 @@ describe("presence and member events", () => {
   });
 
   it("updates our role on the server list when we are promoted", () => {
-    useChatStore.setState({ servers: [{ id: "s1", name: "S", ownerId: "u9", inviteCode: "x", createdAt: "", role: "member" }] });
+    useChatStore.setState({ servers: [{ id: "s1", name: "S", ownerId: "u9", createdAt: "", role: "member" }] });
 
     dispatch({ type: "member_role_updated", serverId: "s1", userId: "u1", role: "admin" });
 

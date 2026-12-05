@@ -114,7 +114,7 @@ function seed(params: URLSearchParams) {
     },
   });
   set({
-    servers: [{ id: fx.SERVER_ID, name: "Flux", ownerId: fx.SELF.id, inviteCode: "fixture", createdAt: "2025-06-01T12:00:00Z", role: "owner" }],
+    servers: [{ id: fx.SERVER_ID, name: "Flux", ownerId: fx.SELF.id, createdAt: "2025-06-01T12:00:00Z", role: "owner" }],
     activeServerId: fx.SERVER_ID,
     channels: fx.CHANNELS,
     activeChannelId: channelId,

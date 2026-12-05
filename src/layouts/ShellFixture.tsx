@@ -116,7 +116,7 @@ function useFixtureStores(params: URLSearchParams) {
       localSignIn: async () => {},
     });
     useChatStore.setState({
-      servers: [{ id: SERVER_ID, name: "Athion", ownerId: "u-noah", inviteCode: "fx", createdAt: NOW, role: "owner" }],
+      servers: [{ id: SERVER_ID, name: "Athion", ownerId: "u-noah", createdAt: NOW, role: "owner" }],
       activeServerId: view === "dms" ? null : SERVER_ID,
       channels: view === "dms" ? [] : CHANNELS,
       activeChannelId: view === "dms" ? null : "c-general",

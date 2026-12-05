@@ -6,7 +6,6 @@ pub struct Server {
     pub id: String,
     pub name: String,
     pub owner_id: String,
-    pub invite_code: String,
     pub created_at: String,
 }
 
@@ -16,7 +15,6 @@ pub struct ServerWithRole {
     pub id: String,
     pub name: String,
     pub owner_id: String,
-    pub invite_code: String,
     pub created_at: String,
     pub role: String,
 }

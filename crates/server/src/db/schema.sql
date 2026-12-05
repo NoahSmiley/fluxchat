@@ -50,6 +50,8 @@ CREATE TABLE IF NOT EXISTS "servers" (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     owner_id TEXT NOT NULL REFERENCES "user"(id),
+    -- Unused since invite codes went (the one server gets 'none'). SQLite
+    -- cannot drop a UNIQUE column in place, so it stays.
     invite_code TEXT UNIQUE NOT NULL,
     created_at TEXT NOT NULL
 );
