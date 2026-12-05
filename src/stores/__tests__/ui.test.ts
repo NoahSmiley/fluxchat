@@ -4,16 +4,13 @@ import { useUIStore } from "@/stores/ui.js";
 describe("useUIStore", () => {
   beforeEach(() => {
     localStorage.clear();
-    useUIStore.setState({
-      settingsOpen: false,
-      sidebarPosition: "left",
-    });
+    useUIStore.setState(useUIStore.getInitialState());
   });
 
   it("initial state has correct defaults", () => {
     const state = useUIStore.getState();
     expect(state.settingsOpen).toBe(false);
-    expect(state.sidebarPosition).toBe("left");
+    expect(state.sidebarPosition).toBe("right");
   });
 
   it("openSettings sets settingsOpen to true", () => {
@@ -28,8 +25,8 @@ describe("useUIStore", () => {
   });
 
   it("setSidebarPosition changes position", () => {
-    useUIStore.getState().setSidebarPosition("right");
-    expect(useUIStore.getState().sidebarPosition).toBe("right");
+    useUIStore.getState().setSidebarPosition("left");
+    expect(useUIStore.getState().sidebarPosition).toBe("left");
 
     useUIStore.getState().setSidebarPosition("top");
     expect(useUIStore.getState().sidebarPosition).toBe("top");
@@ -55,6 +52,22 @@ describe("useUIStore", () => {
   it("survives a saved state that is not an object", async () => {
     localStorage.setItem("flux-ui", JSON.stringify({ version: 0, state: null }));
     await useUIStore.persist.rehydrate();
+    expect(useUIStore.getState().sidebarPosition).toBe("right");
+  });
+
+  it("moves a rail saved on the old default (left) to the new one, once", async () => {
+    localStorage.setItem("flux-ui", JSON.stringify({ version: 1, state: { sidebarPosition: "left" } }));
+    await useUIStore.persist.rehydrate();
+    expect(useUIStore.getState().sidebarPosition).toBe("right");
+
+    localStorage.setItem("flux-ui", JSON.stringify({ version: 2, state: { sidebarPosition: "left" } }));
+    await useUIStore.persist.rehydrate();
     expect(useUIStore.getState().sidebarPosition).toBe("left");
+  });
+
+  it("keeps a rail saved somewhere other than the old default", async () => {
+    localStorage.setItem("flux-ui", JSON.stringify({ version: 1, state: { sidebarPosition: "top" } }));
+    await useUIStore.persist.rehydrate();
+    expect(useUIStore.getState().sidebarPosition).toBe("top");
   });
 });

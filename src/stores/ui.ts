@@ -9,14 +9,20 @@ const DEFAULT_THEME: ActiveTheme = { type: "preset", id: "liminal" };
 /**
  * Version 1 dropped the animated app border. Settings saved before it (version 0) still carry an
  * `appBorderStyle` key; drop it so it never reaches the state.
+ *
+ * Version 2 moved the rail's default from the left edge to the right. Settings saved before it
+ * that still have the old default move with it.
  */
-const PERSIST_VERSION = 1;
+const PERSIST_VERSION = 2;
 const REMOVED_KEYS = ["appBorderStyle"];
 
-function migratePersistedUI(persisted: unknown): Partial<UIState> {
+function migratePersistedUI(persisted: unknown, version: number): Partial<UIState> {
   if (!persisted || typeof persisted !== "object") return {};
-  const kept = Object.entries(persisted).filter(([key]) => !REMOVED_KEYS.includes(key));
-  return Object.fromEntries(kept) as Partial<UIState>;
+  const kept = Object.fromEntries(
+    Object.entries(persisted).filter(([key]) => !REMOVED_KEYS.includes(key)),
+  ) as Partial<UIState>;
+  if (version < 2 && kept.sidebarPosition === "left") kept.sidebarPosition = "right";
+  return kept;
 }
 
 interface UIState {
@@ -46,7 +52,7 @@ export const useUIStore = create<UIState>()(
   persist(
     (set) => ({
       settingsOpen: false,
-      sidebarPosition: "left",
+      sidebarPosition: "right",
       highlightOwnMessages: true,
       spellcheck: true,
       showSendButton: true,
