@@ -74,6 +74,17 @@ pub struct Provider {
     pub icon: Option<Media>,
 }
 
+impl Provider {
+    /// A site Flux reads through its own provider: its name and home page.
+    pub fn known(name: &str, url: &str) -> Option<Self> {
+        Some(Self {
+            name: name.into(),
+            url: Some(url.into()),
+            icon: None,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Author {

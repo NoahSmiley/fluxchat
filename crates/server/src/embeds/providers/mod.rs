@@ -44,17 +44,8 @@ pub fn compact_number(n: u64) -> String {
         }
     }
     match n {
-        0..10_000 => {
-            let digits = n.to_string();
-            let mut out = String::new();
-            for (i, c) in digits.chars().enumerate() {
-                if i > 0 && (digits.len() - i).is_multiple_of(3) {
-                    out.push(',');
-                }
-                out.push(c);
-            }
-            out
-        }
+        0..1_000 => n.to_string(),
+        1_000..10_000 => format!("{},{:03}", n / 1_000, n % 1_000),
         10_000..999_950 => scaled(n, 1_000, "K"),
         _ => scaled(n, 1_000_000, "M"),
     }

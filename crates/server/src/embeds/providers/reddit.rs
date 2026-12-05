@@ -40,11 +40,7 @@ pub fn adapt(mut embed: Embed, url: &str) -> Embed {
     } else {
         EmbedKind::Rich
     };
-    embed.provider = Some(Provider {
-        name: "Reddit".into(),
-        url: Some("https://www.reddit.com".into()),
-        icon: None,
-    });
+    embed.provider = Provider::known("Reddit", "https://www.reddit.com");
     if !who.trim().is_empty() && who.contains("r/") {
         embed.author = Some(Author {
             name: who.trim().to_string(),
