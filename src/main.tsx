@@ -4,7 +4,7 @@ import { BrowserRouter } from "react-router-dom";
 import { App } from "./App.js";
 import { PopoutApp } from "./PopoutApp.js";
 import { isPopout } from "./lib/broadcast.js";
-import { initThemeApplicator } from "./lib/applyTheme.js";
+import { initThemeApplicator } from "./lib/themes.js";
 import { prefetchServers } from "./stores/chat/index.js";
 // Inter, bundled (never fetched): weight and optical-size axes, so display sizes get the tighter cut.
 import "@fontsource-variable/inter/opsz.css";

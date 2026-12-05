@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { applyTheme } from "@/lib/applyTheme.js";
+import { applyTheme } from "@/lib/themes.js";
 import { useUIStore } from "@/stores/ui.js";
 import { SegmentedControl } from "@/components/ui/index.js";
 import { TokensSection } from "./showcase/Tokens.js";

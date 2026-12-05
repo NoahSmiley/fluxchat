@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Message } from "@/types/shared.js";
-import { applyTheme } from "@/lib/applyTheme.js";
+import { applyTheme } from "@/lib/themes.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useDMStore } from "@/stores/dm/index.js";
