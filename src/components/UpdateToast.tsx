@@ -68,17 +68,23 @@ export function UpdateToastView({ status, version, progress, state, onInstall, o
 const isShown = (status: UpdateStatus): status is ShownStatus =>
   status === "available" || status === "downloading" || status === "ready" || status === "error";
 
-/** Checks for an update on launch and offers to install it (desktop app only). */
+/**
+ * Checks for an update on launch and offers to install it (desktop app only; not in a dev build,
+ * which has nothing to update). A check that fails says nothing (Settings, Updates shows it): the
+ * error notice is only for an install you started.
+ */
 export function UpdateToast() {
   const betaUpdates = useUIStore((s) => s.betaUpdates);
   const { status, version, progress, checkForUpdate, downloadAndInstall, relaunch } = useUpdater(betaUpdates);
   const [dismissed, setDismissed] = useState(false);
+  const [installing, setInstalling] = useState(false);
 
   useEffect(() => {
-    checkForUpdate();
+    if (!import.meta.env.DEV) checkForUpdate();
   }, [checkForUpdate]);
 
-  const shown = !dismissed && isShown(status) ? [{ key: "update", status }] : [];
+  const visible = isShown(status) && (status !== "error" || installing);
+  const shown = !dismissed && visible ? [{ key: "update", status }] : [];
   return (
     <ToastPortal>
       <AnimatedList
@@ -91,7 +97,7 @@ export function UpdateToast() {
             version={version}
             progress={progress}
             state={state}
-            onInstall={downloadAndInstall}
+            onInstall={() => { setInstalling(true); downloadAndInstall(); }}
             onRelaunch={relaunch}
             onDismiss={() => setDismissed(true)}
           />
