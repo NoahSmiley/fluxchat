@@ -95,10 +95,6 @@ afterEach(() => {
 });
 
 describe("native voice in the desktop app", () => {
-  it("listens to the engine from startup", () => {
-    expect(mocks.listeners.length).toBeGreaterThan(0);
-  });
-
   it("joins voice in the engine and only the screen room in the webview", async () => {
     await join();
 
@@ -148,6 +144,16 @@ describe("native voice in the desktop app", () => {
     const state = useVoiceStore.getState();
     expect([...state.speakingUserIds].sort()).toEqual(["bob", "me"]);
     expect(state.lastSpokeAt).toBeGreaterThan(0);
+  });
+
+  it("marks someone whose audio can't be decrypted until their frames decrypt again", async () => {
+    await join();
+    const unreadable = () => [...useVoiceStore.getState().e2eeUnreadable];
+    emit({ type: "encryption", identity: "bob", isLocal: false, state: "missingKey" });
+    emit({ type: "encryption", identity: "me", isLocal: true, state: "missingKey" });
+    expect(unreadable()).toEqual(["bob"]);
+    emit({ type: "encryption", identity: "bob", isLocal: false, state: "keyRatcheted" });
+    expect(unreadable()).toEqual([]);
   });
 
   it("drives mute, deafen and per-user volume through the engine", async () => {

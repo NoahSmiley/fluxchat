@@ -18,20 +18,12 @@ export const apiModule = (overrides: Record<string, unknown> = {}) => ({
   deleteListeningSession: vi.fn(),
   addToQueue: vi.fn(),
   removeFromQueue: vi.fn(),
-  getStoredToken: vi.fn(() => null),
-  getSession: vi.fn(() => Promise.resolve(null)),
-  ssoInitiate: vi.fn(),
-  ssoPoll: vi.fn(),
-  signOut: vi.fn(),
-  updateUserProfile: vi.fn(),
   searchYouTubeTracks: vi.fn(() => Promise.resolve({ tracks: [] })),
   ...overrides,
 });
 
 export const wsModule = () => ({ gateway: { send: vi.fn(), on: vi.fn(), onConnect: vi.fn() } });
 export const debugModule = () => ({ dbg: vi.fn() });
-export const serverUrlModule = () => ({ API_BASE: "/api", getGatewayUrl: vi.fn(() => "ws://localhost:3001/gateway") });
-export const broadcastModule = () => ({ broadcastState: vi.fn(), onCommand: vi.fn(), isPopout: vi.fn(() => true) });
 export const authModule = () => ({ useAuthStore: { getState: vi.fn(() => ({ user: { id: "my-user-id" } })) } });
 export const voiceStoreModule = () => ({ useVoiceStore: { getState: vi.fn(() => ({ stopLobbyMusicAction: vi.fn() })) } });
 

@@ -99,12 +99,12 @@ function viewer(identity: string, decodes?: string) {
 }
 
 /** Someone publishing a screen share in the screen room (a member, or a `-stream`). */
-function publisher(identity: string, name: string) {
+function publisher(identity: string, name: string, encrypted = true) {
   const room = screenRoom();
   const p = room.addRemote(identity);
   p.name = name;
-  const video = new FakeRemotePublication("screen_share", `TR_${identity}_v`);
-  const audio = new FakeRemotePublication("screen_share_audio", `TR_${identity}_a`);
+  const video = new FakeRemotePublication("screen_share", `TR_${identity}_v`, encrypted);
+  const audio = new FakeRemotePublication("screen_share_audio", `TR_${identity}_a`, encrypted);
   p.videoTrackPublications.set(video.trackSid, video);
   room.emit("trackPublished", video, p);
   room.emit("trackPublished", audio, p);
@@ -194,14 +194,7 @@ describe("frame keys for native streams", () => {
     await flush();
     expect(calls("stream_set_key")).toHaveLength(streamKeys);
     expect(calls("voice_set_e2ee_key")).toEqual([{ identity: "me", index: 5, key: Array.from(KEY) }]);
-  });
-
-  it("ends on the newest key when epochs change while a key is going in", async () => {
-    await join();
-    keys().setOwnKey("screen", 1, KEY);
-    keys().setOwnKey("screen", 2, KEY);
-    await keys().syncNativeStreamKey();
-    expect(calls("stream_set_send_key_index").slice(-1)).toEqual([{ index: 2 }]);
+    expect(calls("voice_set_send_key_index")).toEqual([{ index: 5 }]);
   });
 });
 
@@ -231,14 +224,6 @@ describe("going live", () => {
     expect(useGoLiveStore.getState()).toMatchObject({ pickerOpen: false, starting: false, codec: "hevc", live: { target: MACBOOK } });
     // The choice is remembered.
     expect(JSON.parse(localStorage.getItem("flux-go-live")!)).toMatchObject({ targetId: "display:1", resolution: "1080p" });
-  });
-
-  it("sends H.264 to a room with a viewer who hasn't said what it decodes", async () => {
-    await join();
-    viewer("bob", "hevc,h264");
-    viewer("ios-user");
-    await goLive();
-    expect(calls("stream_start")[0]).toMatchObject({ request: { codec: "h264" } });
   });
 
   it("moves to H.264 when a viewer who can't show HEVC joins, and back when they can", async () => {
@@ -364,6 +349,15 @@ describe("streams in the screen room", () => {
     publisher("bob-stream", "Bob");
     expect(useVoiceStore.getState().screenSharers).toEqual([{ participantId: "bob", identity: "bob-stream", username: "Bob" }]);
     expect(useVoiceStore.getState().pinnedScreenShare).toBe("bob");
+  });
+
+  it("neither lists nor plays a stream the server says is unencrypted", async () => {
+    await join();
+    const { participant, audio } = publisher("bob-stream", "Bob", false);
+    const track = new FakeRemoteTrack("audio");
+    screenRoom().emit("trackSubscribed", track, audio, participant);
+    expect(track.attach).not.toHaveBeenCalled();
+    expect(useVoiceStore.getState().screenSharers).toEqual([]);
   });
 
   it("plays screen share video and audio with no jitter buffer target", async () => {

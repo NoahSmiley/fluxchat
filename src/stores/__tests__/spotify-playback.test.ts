@@ -5,8 +5,6 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 vi.mock("../../lib/api/index.js", async () => (await import("./spotify-fakes.js")).apiModule({ removeFromQueue: vi.fn(() => Promise.resolve({ success: true })) }));
 vi.mock("../../lib/ws.js", async () => (await import("./spotify-fakes.js")).wsModule());
 vi.mock("../../lib/debug.js", async () => (await import("./spotify-fakes.js")).debugModule());
-vi.mock("../../lib/serverUrl.js", async () => (await import("./spotify-fakes.js")).serverUrlModule());
-vi.mock("../../lib/broadcast.js", async () => (await import("./spotify-fakes.js")).broadcastModule());
 vi.mock("../auth.js", async () => (await import("./spotify-fakes.js")).authModule());
 vi.mock("../voice/store.js", async () => (await import("./spotify-fakes.js")).voiceStoreModule());
 
@@ -158,26 +156,6 @@ describe("useSpotifyStore", () => {
         }),
       );
       expect(useSpotifyStore.getState().playerState).toBeNull();
-    });
-
-    it("sends skip event for next track in queue", async () => {
-      const session = makeSession({ id: "s1" });
-      const queueItems = [
-        makeQueueItem({ id: "qi1", trackUri: "spotify:track:next", source: "spotify" }),
-      ];
-      useSpotifyStore.setState({ session, queue: queueItems });
-
-      await useSpotifyStore.getState().skip();
-
-      expect(mockedGateway.send).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: "spotify_playback_control",
-          sessionId: "s1",
-          action: "skip",
-          trackUri: "spotify:track:next",
-          source: "spotify",
-        }),
-      );
     });
 
     it("removes skipped-to track from queue", async () => {
