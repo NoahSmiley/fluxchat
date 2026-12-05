@@ -1,17 +1,8 @@
 //! The noise models the app offers, with what each costs.
 
-use flux_audio::ns::{NsOptions, Weights};
+use flux_audio::ns::{NsOptions, DPDFNET2_WEIGHTS};
 use flux_audio::NsModel;
 use serde::Serialize;
-
-/// Models offered in settings, in menu order.
-pub const OFFERED: [NsModel; 5] = [
-    NsModel::DpdfNet2,
-    NsModel::DeepFilterNet3,
-    NsModel::RnNoise,
-    NsModel::WebRtc,
-    NsModel::Off,
-];
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,59 +26,55 @@ pub struct ModelEntry {
     pub note: Option<String>,
 }
 
-/// Reference cost: mean ms per 10 ms frame, and a description. DNSMOS OVRL
-/// of the full capture chain on the 38 DNS5 headset clips: DPDFNet-2 2.63
-/// (typing 2.17), DeepFilterNet3 2.58 (typing 1.83, about the raw mic's 1.80).
-fn reference(model: NsModel) -> (f32, &'static str) {
+/// The name settings show, the reference cost (mean ms per 10 ms frame) and a
+/// description. DNSMOS OVRL of the full capture chain on the 38 DNS5 headset
+/// clips: DPDFNet-2 2.63 (typing 2.17), DeepFilterNet3 2.58 (typing 1.83,
+/// about the raw mic's 1.80).
+fn about(model: NsModel) -> (&'static str, f32, &'static str) {
     match model {
         NsModel::DpdfNet2 => (
+            "DPDFNet-2",
             2.37,
             "Best quality, keeps speech intact under keyboard noise",
         ),
-        NsModel::DeepFilterNet3 => (0.30, "Light: for slower computers"),
-        NsModel::RnNoise => (0.027, "Lightest neural model, removes less noise"),
-        NsModel::WebRtc => (0.008, "Classic statistical suppressor"),
-        NsModel::Off => (0.0, "No noise suppression"),
+        NsModel::DeepFilterNet3 => ("DeepFilterNet3", 0.30, "Light: for slower computers"),
+        NsModel::RnNoise => (
+            "RNNoise",
+            0.027,
+            "Lightest neural model, removes less noise",
+        ),
+        NsModel::WebRtc => ("WebRTC", 0.008, "Classic statistical suppressor"),
+        NsModel::Off => ("Off", 0.0, "No noise suppression"),
     }
 }
 
 /// The name settings show.
 pub fn display_name(model: NsModel) -> &'static str {
-    match model {
-        NsModel::DpdfNet2 => "DPDFNet-2",
-        NsModel::DeepFilterNet3 => "DeepFilterNet3",
-        NsModel::RnNoise => "RNNoise",
-        NsModel::WebRtc => "WebRTC",
-        NsModel::Off => "Off",
-    }
+    about(model).0
 }
 
+/// The models offered in settings, in menu order: best first.
 pub fn catalog(opts: &NsOptions) -> Vec<ModelEntry> {
     let default = flux_audio::engine::default_model();
     let light = flux_audio::engine::fallback_model();
-    OFFERED
-        .iter()
-        .map(|&m| {
-            let info = m.info();
+    NsModel::ALL
+        .into_iter()
+        .rev()
+        .map(|m| {
             let available = m.is_available(opts);
-            let note = match info.weights {
-                Weights::File { file, bytes } if !available => Some(format!(
-                    "needs its weights file ({:.1} MB) at models/{file}",
-                    bytes as f64 / 1e6
-                )),
-                _ => None,
-            };
-            let (cpu_ms, description) = reference(m);
+            let (name, cpu_ms, description) = about(m);
             ModelEntry {
-                id: info.id,
-                name: display_name(m),
-                latency_ms: info.latency_samples as f32 / 48.0,
+                id: m.id(),
+                name,
+                latency_ms: m.latency_samples() as f32 / 48.0,
                 cpu_ms,
                 description,
                 available,
                 is_default: m == default,
                 is_light: m == light,
-                note,
+                note: (!available).then(|| {
+                    format!("needs its weights file (10.5 MB) at models/{DPDFNET2_WEIGHTS}")
+                }),
             }
         })
         .collect()

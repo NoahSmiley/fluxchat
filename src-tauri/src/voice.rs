@@ -32,7 +32,7 @@ fn models_dir(app: &AppHandle) -> Option<std::path::PathBuf> {
         .into_iter()
         .flatten()
         .map(|d| d.join("models"))
-        .find(|d| d.join("dpdfnet/dpdfnet2_48khz_hr.onnx").is_file())
+        .find(|d| d.join(flux_audio::ns::DPDFNET2_WEIGHTS).is_file())
 }
 
 /// Creates the voice client. The audio devices open only when a call or the mic test starts.

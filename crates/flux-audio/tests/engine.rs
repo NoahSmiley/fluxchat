@@ -459,7 +459,7 @@ fn reported_latency_matches_measurement() {
         let reported = ns.latency_samples();
         assert_eq!(
             reported,
-            m.info().latency_samples,
+            m.latency_samples(),
             "{m}: instance and registry disagree"
         );
         let (lag, r, refined) = measured_latency(ns.as_mut());

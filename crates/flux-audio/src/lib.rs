@@ -31,5 +31,5 @@ pub use engine::{
     RenderSink, StatsSnapshot, VoiceEngine,
 };
 pub use frame::{Frame, FrameAssembler, FRAME_SIZE, SAMPLE_RATE};
-pub use ns::{ModelInfo, NoiseSuppressor, NsError, NsModel, NsOptions};
+pub use ns::{NoiseSuppressor, NsError, NsModel, NsOptions};
 pub use vad::VadConfig;

@@ -55,37 +55,26 @@ pub trait NoiseSuppressor: Send {
 pub enum NsModel {
     /// No noise suppression (unity passthrough, zero latency).
     Off,
-    /// WebRTC's classic statistical noise suppressor (APM, "moderate").
+    /// WebRTC's classic statistical noise suppressor (APM, "moderate"):
+    /// BSD-3-Clause, through LiveKit's bindings (Apache-2.0).
     WebRtc,
-    /// RNNoise (Xiph), via the pure-Rust `nnnoiseless` port.
+    /// RNNoise (Xiph), via the pure-Rust `nnnoiseless` port: BSD-3-Clause
+    /// code and weights (weights.rnn, 87.5 KB, compiled into the crate).
     RnNoise,
-    /// DeepFilterNet3, full-band 48 kHz, via libDF + tract.
+    /// DeepFilterNet3, full-band 48 kHz, via libDF + tract: MIT OR
+    /// Apache-2.0 code and weights (DeepFilterNet3_onnx.tar.gz, 8 MB,
+    /// embedded by libDF's default-model feature).
     DeepFilterNet3,
-    /// DPDFNet-2 48 kHz "hr" (2 dual-path RNN blocks), ONNX via tract.
+    /// DPDFNet-2 48 kHz "hr" (2 dual-path RNN blocks), ONNX via tract:
+    /// Apache-2.0 code and weights, from huggingface.co/Ceva-IP/DPDFNet
+    /// (onnx/), loaded from [`DPDFNET2_WEIGHTS`].
     DpdfNet2,
 }
 
-/// Where a model's weights come from.
-#[derive(Clone, Copy, Debug)]
-pub enum Weights {
-    /// Nothing to load.
-    None,
-    /// Compiled into the binary by an upstream crate.
-    Embedded,
-    /// Loaded at runtime from `<models_dir>/<file>`; fetched once by
-    /// `scripts/fetch-dpdfnet.sh` (never downloaded at runtime).
-    File { file: &'static str, bytes: u64 },
-}
-
-/// Static facts about a model.
-#[derive(Clone, Copy, Debug)]
-pub struct ModelInfo {
-    pub id: &'static str,
-    pub weights: Weights,
-    /// Algorithmic latency at 48 kHz; a built instance's
-    /// [`NoiseSuppressor::latency_samples`] is authoritative.
-    pub latency_samples: usize,
-}
+/// DPDFNet-2's weights (10.5 MB), the only ones loaded from a file: from
+/// `<models_dir>/<this>`, fetched once by `scripts/fetch-dpdfnet.sh` (never
+/// downloaded at runtime).
+pub const DPDFNET2_WEIGHTS: &str = "dpdfnet/dpdfnet2_48khz_hr.onnx";
 
 /// Options used when building models.
 #[derive(Clone, Debug, Default)]
@@ -122,8 +111,6 @@ pub const RNNOISE_LATENCY: usize = 480;
 pub const DEEPFILTER_LATENCY: usize = 1440;
 /// DPDFNet: causal 960/480 STFT (480) + 4 frames of model delay (1920).
 pub const DPDFNET_LATENCY: usize = 2400;
-/// WebRTC classic NS inside the APM (band-split filter bank + NS overlap).
-pub const WEBRTC_NS_LATENCY: usize = webrtc::LATENCY;
 
 impl NsModel {
     pub const ALL: [NsModel; 5] = [
@@ -135,63 +122,33 @@ impl NsModel {
     ];
 
     pub fn id(self) -> &'static str {
-        self.info().id
-    }
-
-    pub fn info(self) -> ModelInfo {
         match self {
-            NsModel::Off => ModelInfo {
-                id: "off",
-                weights: Weights::None,
-                latency_samples: 0,
-            },
-            // WebRTC (BSD-3-Clause) through LiveKit's bindings (Apache-2.0).
-            NsModel::WebRtc => ModelInfo {
-                id: "webrtc",
-                weights: Weights::None,
-                latency_samples: WEBRTC_NS_LATENCY,
-            },
-            // BSD-3-Clause code and weights (weights.rnn, 87.5 KB, compiled
-            // into the nnnoiseless crate).
-            NsModel::RnNoise => ModelInfo {
-                id: "rnnoise",
-                weights: Weights::Embedded,
-                latency_samples: RNNOISE_LATENCY,
-            },
-            // MIT OR Apache-2.0 code and weights (DeepFilterNet3_onnx.tar.gz,
-            // 8 MB, embedded by libDF's default-model feature).
-            NsModel::DeepFilterNet3 => ModelInfo {
-                id: "deepfilternet3",
-                weights: Weights::Embedded,
-                latency_samples: DEEPFILTER_LATENCY,
-            },
-            // Apache-2.0 code and weights, from huggingface.co/Ceva-IP/DPDFNet
-            // (onnx/).
-            NsModel::DpdfNet2 => ModelInfo {
-                id: "dpdfnet2",
-                weights: Weights::File {
-                    file: "dpdfnet/dpdfnet2_48khz_hr.onnx",
-                    bytes: 10_493_337,
-                },
-                latency_samples: DPDFNET_LATENCY,
-            },
+            NsModel::Off => "off",
+            NsModel::WebRtc => "webrtc",
+            NsModel::RnNoise => "rnnoise",
+            NsModel::DeepFilterNet3 => "deepfilternet3",
+            NsModel::DpdfNet2 => "dpdfnet2",
         }
     }
 
-    /// Path of the weights file for file-based models.
-    pub fn weights_path(self, opts: &NsOptions) -> Option<PathBuf> {
-        match self.info().weights {
-            Weights::File { file, .. } => opts.models_dir().map(|d| d.join(file)),
-            _ => None,
+    /// Algorithmic latency at 48 kHz; a built instance's
+    /// [`NoiseSuppressor::latency_samples`] is authoritative.
+    pub fn latency_samples(self) -> usize {
+        match self {
+            NsModel::Off => 0,
+            NsModel::WebRtc => webrtc::LATENCY,
+            NsModel::RnNoise => RNNOISE_LATENCY,
+            NsModel::DeepFilterNet3 => DEEPFILTER_LATENCY,
+            NsModel::DpdfNet2 => DPDFNET_LATENCY,
         }
     }
 
-    /// For file-based models, whether the weights are present on disk.
+    /// Whether the model can be built: DPDFNet-2 only with its weights on disk.
     pub fn is_available(self, opts: &NsOptions) -> bool {
-        match self.info().weights {
-            Weights::File { .. } => self.weights_path(opts).is_some_and(|p| p.is_file()),
-            _ => true,
-        }
+        self != NsModel::DpdfNet2
+            || opts
+                .models_dir()
+                .is_some_and(|d| d.join(DPDFNET2_WEIGHTS).is_file())
     }
 
     /// Instantiates the model. Can take hundreds of milliseconds for the
@@ -203,7 +160,8 @@ impl NsModel {
             NsModel::RnNoise => Box::new(rnnoise::RnNoise::new()),
             NsModel::DeepFilterNet3 => Box::new(deepfilter::DeepFilter::new()?),
             NsModel::DpdfNet2 => {
-                let path = self.weights_path(opts).ok_or(NsError::NoModelsDir)?;
+                let path = opts.models_dir().ok_or(NsError::NoModelsDir)?;
+                let path = path.join(DPDFNET2_WEIGHTS);
                 if !path.is_file() {
                     return Err(NsError::MissingWeights(path));
                 }
