@@ -161,22 +161,22 @@ SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─
   to DeepFilterNet3 for the session and settings say so in plain words. A model the user picks is
   never replaced. Settings list DPDFNet-2 (default), DeepFilterNet3 (light), RNNoise, WebRTC and Off,
   each with its delay and processing cost; switches crossfade without clicks.
-- **Warm starts.** A neural model that has not heard the stream yet starts far too quiet: until its
-  recurrent state and running feature normalization have settled it takes speech for noise. On the
-  DNS5 headset clips a new DPDFNet-2 is 14 to 26 dB under its steady speech level in the first 300 ms
-  (60 dB on some clips until 500 ms) and DeepFilterNet3 18 to 32 dB, so the first words of a call
-  were lost. Now, at the start of a call or the mic test, RNNoise (at its steady level from its first
-  frame, delayed to the model's latency) is heard while the model runs on the same input in the
-  background, and the output crossfades to the model once it has settled: after 2 s for DPDFNet-2,
-  3 s for DeepFilterNet3 (`ns/standin.rs`, `ns/switcher.rs`). The first words keep their level (the
-  first speech of every clip at most 1 dB under its steady level); until the model takes over,
-  RNNoise lets more noise through (between words about -60 dBFS against DPDFNet-2's -90, median).
-  Because the model heard every frame from the start, its output from then on is bit-identical to
-  what it would have been had it been heard all along. Starting a model from a saved or kept state,
-  or from a normalization estimated on the first frames, was measured and rejected: none became
-  bit-identical (still up to -70 dBFS apart after a minute), and a state from another recording
-  left some clips 60 to 90 dB too quiet for seconds. A switch keeps the current model heard until
-  the new one has settled; a model too slow for the computer is replaced by the stand-in at once.
+- **Starts and switches.** A neural model that has not heard the stream yet starts too quiet: until
+  its recurrent state and running feature normalization have settled it takes some speech for noise.
+  On the DNS5 headset clips a new DPDFNet-2 is 14 to 26 dB under its steady speech level in the first
+  300 ms (60 dB on some clips until 500 ms) and DeepFilterNet3 18 to 32 dB. At the start of a call or
+  the mic test the model is heard from its first frame all the same: noise is removed from the start,
+  and the first words can come through quieter. An RNNoise stand-in heard until the model had settled
+  kept the first words at their level but let more noise through (between words about -60 dBFS
+  against DPDFNet-2's -90, median); it was taken out, full noise removal from the first frame coming
+  first. Starting a model from a saved or kept state, or from a normalization estimated on the first
+  frames, was measured and rejected: none became bit-identical (still up to -70 dBFS apart after a
+  minute), and a state from another recording left some clips 60 to 90 dB too quiet for seconds. A
+  switch during a call keeps the current, settled model heard until the new one has settled (2 s for
+  DPDFNet-2, 3 s for DeepFilterNet3; `ns/switcher.rs`), then crossfades; having run on every frame
+  since the switch, the new model sounds from then on exactly as if it had been heard all along.
+  When the watchdog replaces a model too slow for the computer, the light model is heard after
+  200 ms instead, settled or not, so the two do not run side by side for seconds.
 - **The model stays loaded.** After a call or the mic test the engine hands its noise model back,
   reset to its built state (DPDFNet-2 holds 15 MB, DeepFilterNet3 11 MB), and the next call or mic
   test starts with it instead of building another, so later joins skip the build: with DPDFNet-2 a

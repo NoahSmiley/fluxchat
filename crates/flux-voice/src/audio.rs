@@ -273,7 +273,8 @@ impl AudioRuntime {
     }
 
     /// As [`Self::set_noise_model`], when the current model cannot keep up:
-    /// it stops at once and a light stand-in plays while `model` warms up.
+    /// `model` is heard after the shortest warm-up (200 ms) instead of once
+    /// it has settled, so the two do not run side by side for seconds.
     pub fn replace_noise_model(&self, model: NsModel) -> Result<(), VoiceError> {
         let opts = self.ns_options.lock().clone();
         let ns = model.build(&opts).map_err(flux_audio::EngineError::from)?;

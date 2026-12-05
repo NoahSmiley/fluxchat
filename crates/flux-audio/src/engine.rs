@@ -36,9 +36,7 @@ use crate::dsp::biquad::HighPass;
 use crate::dsp::denormal::FlushDenormals;
 use crate::dsp::limiter::{Limiter, LimiterConfig};
 use crate::frame::{sanitize, Frame, FRAME_SIZE, SAMPLE_RATE};
-use crate::ns::{
-    CrossfadeConfig, NoiseSuppressor, NsError, NsModel, NsOptions, StandIn, SuppressorSlot,
-};
+use crate::ns::{CrossfadeConfig, NoiseSuppressor, NsError, NsModel, NsOptions, SuppressorSlot};
 use crate::vad::{SpeechDetector, VadConfig};
 
 /// Latency of the AEC3 front end: the APM's 48 kHz three-band filter bank
@@ -128,7 +126,7 @@ pub struct CaptureStats {
 
 enum Command {
     Install(Box<dyn NoiseSuppressor>),
-    Replace(Box<dyn NoiseSuppressor>, Box<dyn NoiseSuppressor>),
+    Replace(Box<dyn NoiseSuppressor>),
     SetVad(VadConfig),
     SetStreamDelay(i32),
     SetFront(Front),
@@ -287,11 +285,11 @@ impl EngineController {
         self.send(Command::Install(ns))
     }
 
-    /// As [`Self::install_suppressor`], for a current model that cannot keep
-    /// up: it goes at once, and a [`StandIn`] plays while `ns` warms up.
+    /// As [`Self::install_suppressor`], for a current model the computer
+    /// cannot keep up with: `ns` is heard after the shortest warm-up (200 ms),
+    /// settled or not, instead of running beside it for seconds.
     pub fn replace_suppressor(&mut self, ns: Box<dyn NoiseSuppressor>) -> Result<(), EngineError> {
-        let stand_in = Box::new(StandIn::new(ns.as_ref()));
-        self.send(Command::Replace(ns, stand_in))
+        self.send(Command::Replace(ns))
     }
 
     pub fn set_echo_cancellation(&mut self, on: bool) -> Result<(), EngineError> {
@@ -369,17 +367,13 @@ impl VoiceEngine {
     /// the stream starts without building it again. `config.noise_model` is
     /// not consulted.
     ///
-    /// Either way a model that needs time to settle on the stream is not
-    /// heard at first: a [`StandIn`] is, while the model warms up on the same
-    /// input, and the output crossfades to the model once it has settled.
+    /// Either way the model is heard from the first frame. A neural model
+    /// that has not heard the stream yet takes some speech for noise until
+    /// it has settled (a few hundred ms quieter than its steady level), and
+    /// removes noise from the start.
     pub fn with_suppressor(config: EngineConfig, ns: Box<dyn NoiseSuppressor>) -> Self {
         let front = build_front(config.echo_cancellation, config.stream_delay_ms);
-        let ns = if ns.settle_frames() > 0 {
-            let stand_in = Box::new(StandIn::new(ns.as_ref()));
-            SuppressorSlot::warming(ns, stand_in, config.crossfade)
-        } else {
-            SuppressorSlot::new(ns, config.crossfade)
-        };
+        let ns = SuppressorSlot::new(ns, config.crossfade);
         let render_cap = (config.render_queue_ms.max(20) as usize * SAMPLE_RATE as usize / 1000)
             .max(FRAME_SIZE * 2);
         let (render_tx, render_rx) = RingBuffer::new(render_cap);
@@ -504,7 +498,7 @@ impl VoiceEngine {
         while let Ok(cmd) = self.cmd_rx.pop() {
             match cmd {
                 Command::Install(ns) => self.ns.install(ns),
-                Command::Replace(ns, stand_in) => self.ns.replace(ns, stand_in),
+                Command::Replace(ns) => self.ns.replace(ns),
                 Command::SetVad(v) => self.detector.set_config(v),
                 Command::SetStreamDelay(ms) => {
                     self.stream_delay_ms = ms;
