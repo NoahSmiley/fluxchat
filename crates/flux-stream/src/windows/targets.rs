@@ -75,7 +75,7 @@ struct Monitor {
 pub fn list_targets() -> Result<Vec<CaptureTarget>> {
     let monitors = monitors();
     let mut out: Vec<CaptureTarget> = monitors.iter().map(|m| m.target.clone()).collect();
-    out.extend(windows(&monitors).into_iter().map(|(_, _, t)| t));
+    out.extend(windows(&monitors));
     Ok(out)
 }
 
@@ -264,8 +264,8 @@ fn display_config() -> HashMap<String, (String, f64)> {
     map
 }
 
-/// Visible, capturable top-level windows: (hwnd, pid, target).
-fn windows(monitors: &[Monitor]) -> Vec<(HWND, u32, CaptureTarget)> {
+/// Visible, capturable top-level windows.
+fn windows(monitors: &[Monitor]) -> Vec<CaptureTarget> {
     let mut hwnds: Vec<HWND> = Vec::new();
     unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
         // SAFETY: `data` is the `&mut Vec<HWND>` passed below, alive for the whole call.
@@ -278,10 +278,7 @@ fn windows(monitors: &[Monitor]) -> Vec<(HWND, u32, CaptureTarget)> {
     let mut names = AppNames::default();
     hwnds
         .into_iter()
-        .filter_map(|hwnd| {
-            let target = window_target(hwnd, monitors, &mut names)?;
-            Some((hwnd, names.last_pid, target))
-        })
+        .filter_map(|hwnd| window_target(hwnd, monitors, &mut names))
         .collect()
 }
 

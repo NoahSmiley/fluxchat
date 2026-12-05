@@ -34,63 +34,18 @@ use crate::{Codec, ContentMode, EncodedFrame, EncodedSink, EncoderConfig, Result
 
 // The header's GUIDs (bindgen can't translate `static const GUID`), copied from nvEncodeAPI.h
 // 12.0.
-const CODEC_H264: GUID = GUID::from_values(
-    0x6bc82762,
-    0x4e63,
-    0x4ca4,
-    [0xaa, 0x85, 0x1e, 0x50, 0xf3, 0x21, 0xf6, 0xbf],
-);
-const CODEC_HEVC: GUID = GUID::from_values(
-    0x790cdc88,
-    0x4522,
-    0x4d7b,
-    [0x94, 0x25, 0xbd, 0xa9, 0x97, 0x5f, 0x76, 0x03],
-);
-const CODEC_AV1: GUID = GUID::from_values(
-    0x0a352289,
-    0x0aa7,
-    0x4759,
-    [0x86, 0x2d, 0x5d, 0x15, 0xcd, 0x16, 0xd2, 0x54],
-);
-const H264_PROFILE_HIGH: GUID = GUID::from_values(
-    0xe7cbc309,
-    0x4f7a,
-    0x4b89,
-    [0xaf, 0x2a, 0xd5, 0x37, 0xc9, 0x2b, 0xe3, 0x10],
-);
-const HEVC_PROFILE_MAIN: GUID = GUID::from_values(
-    0xb514c39a,
-    0xb55b,
-    0x40fa,
-    [0x87, 0x8f, 0xf1, 0x25, 0x3b, 0x4d, 0xfd, 0xec],
-);
-const AV1_PROFILE_MAIN: GUID = GUID::from_values(
-    0x5f2a39f5,
-    0xf14e,
-    0x4f95,
-    [0x9a, 0x9e, 0xb7, 0x6d, 0x56, 0x8f, 0xcf, 0x97],
-);
+const CODEC_H264: GUID = GUID::from_u128(0x6bc82762_4e63_4ca4_aa85_1e50f321f6bf);
+const CODEC_HEVC: GUID = GUID::from_u128(0x790cdc88_4522_4d7b_9425_bda9975f7603);
+const CODEC_AV1: GUID = GUID::from_u128(0x0a352289_0aa7_4759_862d_5d15cd16d254);
+const H264_PROFILE_HIGH: GUID = GUID::from_u128(0xe7cbc309_4f7a_4b89_af2a_d537c92be310);
+const HEVC_PROFILE_MAIN: GUID = GUID::from_u128(0xb514c39a_b55b_40fa_878f_f1253b4dfdec);
+const AV1_PROFILE_MAIN: GUID = GUID::from_u128(0x5f2a39f5_f14e_4f95_9a9e_b76d568fcf97);
 /// P2: faster still, for HEVC motion at sizes and rates P3 cannot keep up with.
-const PRESET_P2: GUID = GUID::from_values(
-    0xf581cfb8,
-    0x88d6,
-    0x4381,
-    [0x93, 0xf0, 0xdf, 0x13, 0xf9, 0xc2, 0x7d, 0xab],
-);
+const PRESET_P2: GUID = GUID::from_u128(0xf581cfb8_88d6_4381_93f0_df13f9c27dab);
 /// P3: faster, for motion (games, video) at high frame rates.
-const PRESET_P3: GUID = GUID::from_values(
-    0x36850110,
-    0x3a07,
-    0x441f,
-    [0x94, 0xd5, 0x36, 0x70, 0x63, 0x1f, 0x91, 0xf6],
-);
+const PRESET_P3: GUID = GUID::from_u128(0x36850110_3a07_441f_94d5_3670631f91f6);
 /// P5: slower, better per-frame quality, for detail (text, code).
-const PRESET_P5: GUID = GUID::from_values(
-    0x21c6e6b4,
-    0x297a,
-    0x4cba,
-    [0x99, 0x8f, 0xb6, 0xcb, 0xde, 0x72, 0xad, 0xe3],
-);
+const PRESET_P5: GUID = GUID::from_u128(0x21c6e6b4_297a_4cba_998f_b6cbde72ade3);
 
 // The header's struct version macros: NVENCAPI_STRUCT_VERSION(v) = API version | v << 16 | 7 << 28.
 const fn struct_version(v: u32) -> u32 {

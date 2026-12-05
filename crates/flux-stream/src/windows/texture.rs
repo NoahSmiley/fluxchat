@@ -102,24 +102,9 @@ impl TexturePool {
         if support & D3D11_FORMAT_SUPPORT_SHADER_SAMPLE.0 as u32 != 0 {
             bind |= D3D11_BIND_SHADER_RESOURCE.0 as u32;
         }
-        let desc = D3D11_TEXTURE2D_DESC {
-            Width: size.0,
-            Height: size.1,
-            MipLevels: 1,
-            ArraySize: 1,
-            Format: DXGI_FORMAT_NV12,
-            SampleDesc: DXGI_SAMPLE_DESC {
-                Count: 1,
-                Quality: 0,
-            },
-            Usage: D3D11_USAGE_DEFAULT,
-            BindFlags: bind,
-            CPUAccessFlags: 0,
-            MiscFlags: D3D11_RESOURCE_MISC_FLAG(0).0 as u32,
-        };
         let mut pool = Self {
             gpu: gpu.clone(),
-            desc,
+            desc: new_desc(size, DXGI_FORMAT_NV12, bind, 0),
             free: Mutex::new(Vec::new()),
             created: AtomicUsize::new(0),
             max,
@@ -179,15 +164,9 @@ impl TexturePool {
     }
 }
 
-/// A plain GPU texture (not pooled) for scratch copies.
-pub(crate) fn create_texture(
-    gpu: &Gpu,
-    size: (u32, u32),
-    format: DXGI_FORMAT,
-    bind: D3D11_BIND_FLAG,
-    misc: D3D11_RESOURCE_MISC_FLAG,
-) -> Result<ID3D11Texture2D> {
-    let desc = D3D11_TEXTURE2D_DESC {
+/// One single-sampled 2D texture in GPU memory.
+fn new_desc(size: (u32, u32), format: DXGI_FORMAT, bind: u32, misc: u32) -> D3D11_TEXTURE2D_DESC {
+    D3D11_TEXTURE2D_DESC {
         Width: size.0,
         Height: size.1,
         MipLevels: 1,
@@ -198,10 +177,21 @@ pub(crate) fn create_texture(
             Quality: 0,
         },
         Usage: D3D11_USAGE_DEFAULT,
-        BindFlags: bind.0 as u32,
+        BindFlags: bind,
         CPUAccessFlags: 0,
-        MiscFlags: misc.0 as u32,
-    };
+        MiscFlags: misc,
+    }
+}
+
+/// A plain GPU texture (not pooled) for scratch copies.
+pub(crate) fn create_texture(
+    gpu: &Gpu,
+    size: (u32, u32),
+    format: DXGI_FORMAT,
+    bind: D3D11_BIND_FLAG,
+    misc: D3D11_RESOURCE_MISC_FLAG,
+) -> Result<ID3D11Texture2D> {
+    let desc = new_desc(size, format, bind.0 as u32, misc.0 as u32);
     let mut texture = None;
     // SAFETY: valid descriptor and out-pointer; no initial data.
     unsafe { gpu.device.CreateTexture2D(&desc, None, Some(&mut texture)) }

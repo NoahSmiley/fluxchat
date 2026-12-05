@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use windows::core::{implement, Interface, Ref, GUID, HRESULT, PWSTR};
-use windows::Win32::Foundation::{E_NOTIMPL, VARIANT_BOOL};
+use windows::Win32::Foundation::E_NOTIMPL;
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Media::MediaFoundation::{
     eAVEncAV1VProfile_Main_420_8, eAVEncCommonRateControlMode_CBR, eAVEncH264VProfile_High,
@@ -48,7 +48,7 @@ use windows::Win32::Media::MediaFoundation::{
     MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
-use windows::Win32::System::Variant::{VARIANT, VT_BOOL, VT_UI4};
+use windows::Win32::System::Variant::VARIANT;
 
 use super::bitstream::Normalizer;
 use super::device::{Ctx, Gpu};
@@ -286,36 +286,10 @@ fn attr_string(attrs: &IMFAttributes, key: &GUID) -> Option<String> {
     }
 }
 
-fn variant_u32(value: u32) -> VARIANT {
-    let mut v = VARIANT::default();
-    // SAFETY: writes the VT_UI4 arm of a zeroed VARIANT (nothing to free).
-    unsafe {
-        let inner = &mut *v.Anonymous.Anonymous;
-        inner.vt = VT_UI4;
-        inner.Anonymous.ulVal = value;
-    }
-    v
-}
-
-fn variant_bool(value: bool) -> VARIANT {
-    let mut v = VARIANT::default();
-    // SAFETY: writes the VT_BOOL arm of a zeroed VARIANT (nothing to free).
-    unsafe {
-        let inner = &mut *v.Anonymous.Anonymous;
-        inner.vt = VT_BOOL;
-        inner.Anonymous.boolVal = VARIANT_BOOL(if value { -1 } else { 0 });
-    }
-    v
-}
-
-fn set_u32(api: &ICodecAPI, key: &GUID, value: u32) -> windows::core::Result<()> {
+/// A codec property: a `u32` (VT_UI4) or `bool` (VT_BOOL).
+fn set(api: &ICodecAPI, key: &GUID, value: impl Into<VARIANT>) -> windows::core::Result<()> {
     // SAFETY: valid key and VARIANT.
-    unsafe { api.SetValue(key, &variant_u32(value)) }
-}
-
-fn set_bool(api: &ICodecAPI, key: &GUID, value: bool) -> windows::core::Result<()> {
-    // SAFETY: valid key and VARIANT.
-    unsafe { api.SetValue(key, &variant_bool(value)) }
+    unsafe { api.SetValue(key, &value.into()) }
 }
 
 /// The encoder's own GOP: an hour, i.e. never in practice. Keyframes come when requested, and
@@ -395,14 +369,14 @@ impl Session {
             // Some encoders take the rate control mode and GOP only before the types are set,
             // others only after: set them on both sides. (NVIDIA's MFTs accept a GOP size after
             // the types without error but keep their default, a keyframe every second.)
-            let _ = set_u32(
-                &codec_api,
-                &CODECAPI_AVEncCommonRateControlMode,
-                eAVEncCommonRateControlMode_CBR.0 as u32,
-            );
-            let _ = set_bool(&codec_api, &CODECAPI_AVLowLatencyMode, true);
-            let _ = set_u32(&codec_api, &CODECAPI_AVEncMPVDefaultBPictureCount, 0);
-            let _ = set_u32(&codec_api, &CODECAPI_AVEncMPVGOPSize, gop_frames(config));
+            let rate_control = || {
+                let cbr = eAVEncCommonRateControlMode_CBR.0 as u32;
+                let _ = set(&codec_api, &CODECAPI_AVEncCommonRateControlMode, cbr);
+                let _ = set(&codec_api, &CODECAPI_AVLowLatencyMode, true);
+                let _ = set(&codec_api, &CODECAPI_AVEncMPVDefaultBPictureCount, 0u32);
+                let _ = set(&codec_api, &CODECAPI_AVEncMPVGOPSize, gop_frames(config));
+            };
+            rate_control();
 
             let output = MFCreateMediaType().ctx("MFCreateMediaType")?;
             output
@@ -430,15 +404,8 @@ impl Session {
                 .SetInputType(0, &input, 0)
                 .ctx("SetInputType (NV12)")?;
 
-            let _ = set_u32(
-                &codec_api,
-                &CODECAPI_AVEncCommonRateControlMode,
-                eAVEncCommonRateControlMode_CBR.0 as u32,
-            );
-            let _ = set_bool(&codec_api, &CODECAPI_AVLowLatencyMode, true);
-            let _ = set_u32(&codec_api, &CODECAPI_AVEncMPVDefaultBPictureCount, 0);
-            let _ = set_u32(&codec_api, &CODECAPI_AVEncMPVGOPSize, gop_frames(config));
-            set_u32(
+            rate_control();
+            set(
                 &codec_api,
                 &CODECAPI_AVEncCommonMeanBitRate,
                 config.bitrate_bps.min(u64::from(u32::MAX)) as u32,
@@ -615,7 +582,7 @@ impl Session {
             .last_keyframe
             .is_some_and(|t| !interval.is_zero() && t.elapsed() >= interval);
         if (p.keyframe || safety_due) && self.last_keyframe.is_some() {
-            let _ = set_u32(&self.codec_api, &CODECAPI_AVEncVideoForceKeyFrame, 1);
+            let _ = set(&self.codec_api, &CODECAPI_AVEncVideoForceKeyFrame, 1u32);
             // Counted from the request, so a slow keyframe isn't asked for twice.
             self.last_keyframe = Some(Instant::now());
         }
@@ -761,7 +728,7 @@ impl Session {
         // (detail mode, a still screen) scale the target so each still gets bitrate / fps.
         let effective = (u128::from(bitrate) * u128::from(self.type_fps) / u128::from(fps.max(1)))
             .min(u128::from(u32::MAX)) as u32;
-        let _ = set_u32(&self.codec_api, &CODECAPI_AVEncCommonMeanBitRate, effective);
+        let _ = set(&self.codec_api, &CODECAPI_AVEncCommonMeanBitRate, effective);
         self.config.bitrate_bps = bitrate;
         self.config.fps = fps;
     }

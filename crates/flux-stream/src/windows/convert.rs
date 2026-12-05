@@ -251,10 +251,10 @@ impl Converter {
         }
     }
 
-    fn input_view(&mut self, src: &ID3D11Texture2D) -> Result<ID3D11VideoProcessorInputView> {
-        if let Some((_, view)) = self.inputs.iter().find(|(t, _)| t.as_raw() == src.as_raw()) {
-            return Ok(view.clone());
-        }
+    fn new_input_view(
+        &self,
+        texture: &ID3D11Texture2D,
+    ) -> windows::core::Result<Option<ID3D11VideoProcessorInputView>> {
         let desc = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
             FourCC: 0,
             ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D,
@@ -267,16 +267,23 @@ impl Converter {
         };
         let mut view = None;
         // SAFETY: valid texture, enumerator, descriptor and out-pointer.
-        let made = unsafe {
+        unsafe {
             self.gpu.video_device.CreateVideoProcessorInputView(
-                src,
+                texture,
                 &self.enumerator,
                 &desc,
                 Some(&mut view),
             )
-        };
-        match (made, view) {
-            (Ok(()), Some(view)) => {
+        }?;
+        Ok(view)
+    }
+
+    fn input_view(&mut self, src: &ID3D11Texture2D) -> Result<ID3D11VideoProcessorInputView> {
+        if let Some((_, view)) = self.inputs.iter().find(|(t, _)| t.as_raw() == src.as_raw()) {
+            return Ok(view.clone());
+        }
+        match self.new_input_view(src) {
+            Ok(Some(view)) => {
                 if self.inputs.len() >= VIEW_CACHE {
                     self.inputs.remove(0);
                 }
@@ -303,29 +310,10 @@ impl Converter {
                 D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE,
                 D3D11_RESOURCE_MISC_FLAG(0),
             )?;
-            let desc = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
-                FourCC: 0,
-                ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D,
-                Anonymous: D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0 {
-                    Texture2D: D3D11_TEX2D_VPIV {
-                        MipSlice: 0,
-                        ArraySlice: 0,
-                    },
-                },
-            };
-            let mut view = None;
-            // SAFETY: valid texture, enumerator, descriptor and out-pointer.
-            unsafe {
-                self.gpu.video_device.CreateVideoProcessorInputView(
-                    &texture,
-                    &self.enumerator,
-                    &desc,
-                    Some(&mut view),
-                )
-            }
-            .ctx("CreateVideoProcessorInputView")?;
-            let view =
-                view.ok_or_else(|| StreamError::Platform("no video processor input view".into()))?;
+            let view = self
+                .new_input_view(&texture)
+                .ctx("CreateVideoProcessorInputView")?
+                .ok_or_else(|| StreamError::Platform("no video processor input view".into()))?;
             self.staging = Some((texture, view));
         }
         let (texture, view) = self.staging.as_ref().expect("staging set above");
