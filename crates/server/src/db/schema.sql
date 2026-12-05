@@ -189,6 +189,9 @@ CREATE TABLE IF NOT EXISTS "custom_emojis" (
     UNIQUE(server_id, name)
 );
 CREATE INDEX IF NOT EXISTS idx_custom_emojis_server ON custom_emojis(server_id);
+-- The server's emoji list comes out in upload order straight from this index. Sorted
+-- instead, its rows (each with the uploader's avatar) spilled to temporary files.
+CREATE INDEX IF NOT EXISTS idx_custom_emojis_server_time ON custom_emojis(server_id, created_at);
 
 CREATE TABLE IF NOT EXISTS "standard_emoji_favorites" (
     user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,

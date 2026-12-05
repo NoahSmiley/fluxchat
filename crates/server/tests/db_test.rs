@@ -115,6 +115,8 @@ async fn upgraded_legacy_database_matches_a_fresh_one() {
     // Server search by sender and by date.
     assert_eq!(upgraded["idx_messages_sender_time"], ["sender_id", "created_at"]);
     assert_eq!(upgraded["idx_messages_time"], ["created_at"]);
+    // The emoji list in upload order.
+    assert_eq!(upgraded["idx_custom_emojis_server_time"], ["server_id", "created_at"]);
 }
 
 /// Tables and columns that older databases still have, with data in them,
