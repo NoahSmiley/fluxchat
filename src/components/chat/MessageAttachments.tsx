@@ -64,8 +64,6 @@ function FileCard({ att, url, children }: { att: Attachment; url: string; childr
 
 /** Images and video inline; audio and other files as cards with name, size and download. */
 export function MessageAttachments({ attachments }: { attachments: Attachment[] }) {
-  if (!attachments.length) return null;
-
   return (
     <div className="msg-attachments">
       {attachments.map((att) => {

@@ -12,7 +12,7 @@ export interface Suggestion {
  * A listbox driven from a text field that keeps focus (autocomplete, search filters): the field
  * moves `active` with the arrow keys; a press picks without taking focus from the field.
  */
-export function SuggestionList({ id, label, items, active, onActive, onPick, className }: {
+export function SuggestionList({ id, label, items, active, onActive, onPick }: {
   id: string;
   /** The 11px section label above the rows. */
   label?: string;
@@ -20,7 +20,6 @@ export function SuggestionList({ id, label, items, active, onActive, onPick, cla
   active: number;
   onActive: (index: number) => void;
   onPick: (index: number) => void;
-  className?: string;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -31,7 +30,7 @@ export function SuggestionList({ id, label, items, active, onActive, onPick, cla
   return (
     <div
       ref={listRef}
-      className={`suggest ${className ?? ""}`}
+      className="suggest"
       // Keep focus (and the caret) in the field that drives the list.
       onMouseDown={(e) => e.preventDefault()}
     >

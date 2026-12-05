@@ -10,9 +10,16 @@ import { useNotifStore } from "@/stores/notifications.js";
 // Join/leave cues and soundboard playback belong to the voice store.
 import { handleSoundboardPlay, handleVoiceJoinLeave } from "@/stores/voice/gateway-sounds.js";
 import { channelSnapshots, updateSnapshotMessages, useChatStore } from "./store.js";
-import { voiceStore } from "./voice.js";
 
 const { getState: get, setState: set } = useChatStore;
+
+let voiceModule: Promise<typeof import("@/stores/voice/store.js")> | undefined;
+
+/** Loaded on demand so the chat store doesn't pull in the voice stack (LiveKit, audio pipeline) at import time. */
+async function voiceStore() {
+  voiceModule ??= import("@/stores/voice/store.js");
+  return (await voiceModule).useVoiceStore.getState();
+}
 
 const ACTIVITY_POLL_MS = 15_000;
 const TOAST_TTL_MS = 15_000;
