@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from "vitest";
 import { act } from "react";
 import type { Embed } from "@/types/shared.js";
+import { getLinkPreview } from "@/lib/api/index.js";
 import { MessageEmbeds } from "../MessageEmbeds.js";
-import { primeEmbed } from "../useLinkEmbed.js";
 import { container, render, setupRender } from "@/test/render.js";
 
 setupRender();
@@ -42,9 +42,10 @@ describe("MessageEmbeds", () => {
     expect(container.innerHTML).toBe("");
   });
 
-  it("asks per link when the server hasn't unfurled the message", () => {
-    primeEmbed("https://fetched.example/", { ...article, url: "https://fetched.example/", title: "Fetched" });
+  it("asks per link when the server hasn't unfurled the message", async () => {
+    vi.mocked(getLinkPreview).mockResolvedValueOnce({ ...article, url: "https://fetched.example/", title: "Fetched" });
     render(<MessageEmbeds links={["https://fetched.example/"]} />);
+    await act(async () => {});
     expect(container.querySelector(".embed-title")?.textContent).toBe("Fetched");
   });
 

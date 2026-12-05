@@ -4,10 +4,11 @@ import { X } from "lucide-react";
 import type { Attachment } from "@/types/shared.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
+import { getFileUrl } from "@/lib/api/index.js";
 import { gateway } from "@/lib/ws.js";
 import { IconButton } from "@/components/ui/index.js";
 import { Composer, type Mentionable } from "./Composer.js";
-import { attachmentUrl, fileIcon, formatFileSize } from "./MessageAttachments.js";
+import { fileIcon, formatFileSize } from "./MessageAttachments.js";
 import { useChatUi } from "./chatUiStore.js";
 
 /** typing_start goes out at most this often while you type; the server times it out on its own. */
@@ -59,7 +60,7 @@ function UploadChips({ attachments, progress, onRemove }: {
         return (
           <div key={att.id} className="upload-chip">
             {att.contentType.startsWith("image/")
-              ? <img className="upload-chip-thumb" src={attachmentUrl(att)} alt="" draggable={false} />
+              ? <img className="upload-chip-thumb" src={getFileUrl(att.id, att.filename)} alt="" draggable={false} />
               : <span className="upload-chip-icon" aria-hidden="true"><Icon /></span>}
             <span className="upload-chip-text">
               <span className="upload-chip-name">{att.filename}</span>

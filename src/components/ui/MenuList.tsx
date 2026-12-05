@@ -58,20 +58,18 @@ export interface MenuListProps {
   "data-state"?: string;
   onMouseEnter?: () => void;
   onMouseLeave?: () => void;
-  /** Showcase only: draw this item as highlighted. */
-  forceActive?: number;
 }
 
 /**
  * The inside of a menu: items, groups, separators, keyboard navigation (arrows, Home/End,
  * typeahead, Enter/Space, ArrowRight/ArrowLeft for submenus) and submenu hover intent.
- * Rendered by ContextMenu and DropdownMenu, or inline by the showcase.
+ * Rendered by ContextMenu and DropdownMenu, or inline.
  */
 export function MenuList({
-  entries, onClose, onBack, autoFocus = "list", renderSubmenu, listRef, id, className, style, forceActive,
+  entries, onClose, onBack, autoFocus = "list", renderSubmenu, listRef, id, className, style,
   onMouseEnter, onMouseLeave, ...rest
 }: MenuListProps) {
-  const [active, setActive] = useState(forceActive ?? -1);
+  const [active, setActive] = useState(-1);
   const [submenu, setSubmenu] = useState<OpenSubmenu | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const itemRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -89,8 +87,8 @@ export function MenuList({
   }, []);
 
   useEffect(() => {
-    if (active >= 0 && forceActive === undefined) focusWithoutScroll(itemRefs.current[active]);
-  }, [active, forceActive]);
+    if (active >= 0) focusWithoutScroll(itemRefs.current[active]);
+  }, [active]);
 
   useEffect(() => () => clearTimeout(closeTimer.current), []);
 
@@ -184,7 +182,7 @@ export function MenuList({
       onMouseEnter={onMouseEnter}
       onMouseLeave={() => {
         onMouseLeave?.();
-        if (!submenu && forceActive === undefined) setActive(-1);
+        if (!submenu) setActive(-1);
       }}
     >
       {entries.map((entry, i) => {
@@ -214,7 +212,7 @@ export function MenuList({
             data-disabled={entry.disabled || undefined}
             onMouseEnter={() => {
               cancelClose();
-              if (forceActive === undefined) setActive(entry.disabled ? -1 : i);
+              setActive(entry.disabled ? -1 : i);
               if (sub && !entry.disabled) openSubmenu(i, false);
               else setSubmenu(null);
             }}

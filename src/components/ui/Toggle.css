@@ -31,7 +31,7 @@
     background-color var(--dur-2) var(--ease-in-out);
 }
 
-.ui-toggle:is(:hover, [data-force~="hover"]):not(:disabled) .ui-toggle-thumb {
+.ui-toggle:hover:not(:disabled) .ui-toggle-thumb {
   background: var(--text-primary);
 }
 
@@ -40,19 +40,15 @@
   border-color: var(--accent);
 }
 .ui-toggle[aria-checked="true"] .ui-toggle-thumb,
-.ui-toggle[aria-checked="true"]:is(:hover, [data-force~="hover"]):not(:disabled) .ui-toggle-thumb {
+.ui-toggle[aria-checked="true"]:hover:not(:disabled) .ui-toggle-thumb {
   background: var(--on-accent);
   transform: translateX(calc(var(--tg-w) - var(--tg-h)));
 }
-.ui-toggle[aria-checked="true"]:is(:hover, [data-force~="hover"]):not(:disabled) {
+.ui-toggle[aria-checked="true"]:hover:not(:disabled) {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
 }
 
-.ui-toggle[data-force~="focus"] {
-  outline: 2px solid var(--accent-line);
-  outline-offset: 2px;
-}
 .ui-toggle:disabled {
   opacity: 0.4;
   cursor: not-allowed;

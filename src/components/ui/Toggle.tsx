@@ -4,8 +4,6 @@ import "./Toggle.css";
 export interface ToggleProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onChange" | "role"> {
   checked: boolean;
   onChange: (checked: boolean) => void;
-  /** Showcase only: render a state (hover, focus) without the pointer. */
-  "data-force"?: string;
 }
 
 /**

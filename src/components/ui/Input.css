@@ -22,10 +22,10 @@
   border-radius: var(--radius-sm);
 }
 
-.ui-input:is(:hover, [data-force~="hover"]) {
+.ui-input:hover {
   --input-border: color-mix(in srgb, var(--text-primary) 16%, var(--border));
 }
-.ui-input:is(:focus-within, [data-force~="focus"]) {
+.ui-input:focus-within {
   --input-border: var(--accent-line);
 }
 .ui-input[data-invalid] {

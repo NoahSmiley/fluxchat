@@ -80,17 +80,13 @@
   --ib-fg-hover: var(--danger);
 }
 
-.ui-icon-btn:is(:hover, [data-force~="hover"]):not(:disabled) {
+.ui-icon-btn:hover:not(:disabled) {
   background: var(--ib-bg-hover);
   color: var(--ib-fg-hover);
 }
-.ui-icon-btn:is(:active, [data-force~="active"]):not(:disabled) {
+.ui-icon-btn:active:not(:disabled) {
   background: var(--ib-bg-active);
   color: var(--ib-fg-hover);
-}
-.ui-icon-btn[data-force~="focus"] {
-  outline: 2px solid var(--accent-line);
-  outline-offset: 2px;
 }
 .ui-icon-btn:disabled {
   opacity: 0.4;

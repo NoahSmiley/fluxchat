@@ -59,11 +59,10 @@
 }
 
 /* Hover and focus put a ring around the thumb, in the surface's own hover tint or the accent. */
-.ui-slider:is(:hover, [data-force~="hover"]):not([data-disabled]) .ui-slider-input::-webkit-slider-thumb {
+.ui-slider:hover:not([data-disabled]) .ui-slider-input::-webkit-slider-thumb {
   box-shadow: 0 0 0 4px var(--bg-modifier-active);
 }
-.ui-slider-input:focus-visible::-webkit-slider-thumb,
-.ui-slider[data-force~="focus"] .ui-slider-input::-webkit-slider-thumb {
+.ui-slider-input:focus-visible::-webkit-slider-thumb {
   box-shadow: 0 0 0 3px var(--accent-line);
 }
 .ui-slider-input:focus-visible::-moz-range-thumb {

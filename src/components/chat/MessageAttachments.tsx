@@ -5,13 +5,6 @@ import { openExternal } from "@/lib/tauri.js";
 import { IconButton } from "@/components/ui/index.js";
 import { openImage } from "./ImageViewer.js";
 
-/** Stand-in files for the dev fixture (/__chat); real attachments resolve on the server. */
-export const fixtureFileUrls = new Map<string, string>();
-
-export function attachmentUrl(att: Pick<Attachment, "id" | "filename">): string {
-  return fixtureFileUrls.get(att.id) ?? getFileUrl(att.id, att.filename);
-}
-
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -59,7 +52,7 @@ export function MessageAttachments({ attachments }: { attachments: Attachment[] 
   return (
     <div className="msg-attachments">
       {attachments.map((att) => {
-        const url = attachmentUrl(att);
+        const url = getFileUrl(att.id, att.filename);
 
         if (att.contentType.startsWith("image/")) {
           return (

@@ -10,11 +10,6 @@ import { getLinkPreview } from "@/lib/api/index.js";
 const cache = new Map<string, Embed | null>();
 const pending = new Map<string, Promise<Embed | null>>();
 
-/** Seeds the embed for a link so it shows without a fetch (the dev fixture). */
-export function primeEmbed(url: string, embed: Embed | null) {
-  cache.set(url, embed);
-}
-
 function load(url: string): Promise<Embed | null> {
   let request = pending.get(url);
   if (!request) {

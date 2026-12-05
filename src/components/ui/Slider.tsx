@@ -13,14 +13,12 @@ export interface SliderProps extends Omit<InputHTMLAttributes<HTMLInputElement>,
   showValue?: boolean;
   /** How the value reads, on screen and to screen readers: (v) => `${v}%`. */
   formatValue?: (value: number) => string;
-  /** Showcase only: render a state (hover, focus) without the pointer. */
-  "data-force"?: string;
 }
 
 /** A range control: accent fill up to the thumb. Keyboard comes from the native range input. */
 export function Slider({
   value, onChange, onCommit, min = 0, max = 100, step = 1, showValue = false, formatValue = String,
-  className, disabled, style, "data-force": force, ...rest
+  className, disabled, style, ...rest
 }: SliderProps) {
   const fill = max > min ? ((Math.min(Math.max(value, min), max) - min) / (max - min)) * 100 : 0;
   const text = formatValue(value);
@@ -30,7 +28,6 @@ export function Slider({
     <div
       className={`ui-slider ${className ?? ""}`}
       data-disabled={disabled || undefined}
-      data-force={force}
       style={{ ...style, "--slider-fill": `${fill}%` }}
     >
       <input

@@ -17,8 +17,6 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   loading?: boolean;
   fullWidth?: boolean;
   ref?: Ref<HTMLButtonElement>;
-  /** Showcase only: render a state (hover, active, focus) without the pointer. */
-  "data-force"?: string;
 }
 
 /** Text button. Sentence case labels ("Create room"); put the primary action last in a row. */

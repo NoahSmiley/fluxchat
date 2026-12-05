@@ -8,7 +8,6 @@ import { dbg } from "@/lib/debug.js";
 import { Button, Select, type SelectOption } from "@/components/ui/index.js";
 import { SettingsError, SettingsRow } from "./SettingsSection.js";
 import { LevelMeter, MeterScale } from "./LevelMeter.js";
-import { useVoiceSettingsEnv } from "./voiceEnv.js";
 
 /** The engine's devices, refreshed when it reports a change (plug, unplug, default moved). */
 export function useNativeDevices(): { inputs: NativeDevice[]; outputs: NativeDevice[] } {
@@ -22,13 +21,11 @@ export function useNativeDevices(): { inputs: NativeDevice[]; outputs: NativeDev
 }
 
 function useNativeModels(): NativeModel[] {
-  const given = useVoiceSettingsEnv().models;
   const [models, setModels] = useState<NativeModel[]>([]);
   useEffect(() => {
-    if (given) return;
     nativeVoice.models().then(setModels).catch((e) => dbg("voice", "Listing noise models failed", e));
-  }, [given]);
-  return given ?? models;
+  }, []);
+  return models;
 }
 
 /** Milliseconds, to the precision that matters at that size. */

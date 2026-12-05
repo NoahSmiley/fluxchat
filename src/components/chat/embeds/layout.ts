@@ -73,12 +73,9 @@ export function safeColor(color: string | undefined): string | undefined {
   return color && /^#[0-9a-f]{6}$/i.test(color) ? color : undefined;
 }
 
-/** Stand-in media for the dev fixture (/__chat); real media come from the server's proxy. */
-export const fixtureMediaUrls = new Map<string, string>();
-
 /** A video (or anything played as it is) from the proxy. Images use `imageSrc`. */
 export function mediaSrc(media: EmbedMedia): string {
-  return fixtureMediaUrls.get(media.id) ?? `${API_BASE}/embed-media/${encodeURIComponent(media.id)}`;
+  return `${API_BASE}/embed-media/${encodeURIComponent(media.id)}`;
 }
 
 /** Device pixels per CSS pixel, from 1 to 2: enough for a sharp image on a HiDPI display. */
@@ -92,10 +89,7 @@ function pixelRatio(): number {
  * server rounds the width up to one it serves and never scales an image up.
  */
 export function imageSrc(media: EmbedMedia, cssWidth: number): string {
-  const fixture = fixtureMediaUrls.get(media.id);
-  if (fixture) return fixture;
-  const width = Math.max(1, Math.ceil(cssWidth * pixelRatio()));
-  return `${API_BASE}/embed-media/${encodeURIComponent(media.id)}?w=${width}`;
+  return `${mediaSrc(media)}?w=${Math.max(1, Math.ceil(cssWidth * pixelRatio()))}`;
 }
 
 /**

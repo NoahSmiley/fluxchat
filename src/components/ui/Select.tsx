@@ -27,8 +27,6 @@ export interface SelectProps<T extends string> {
   "aria-label"?: string;
   id?: string;
   className?: string;
-  /** Showcase only: render a state (hover, focus) without the pointer. */
-  "data-force"?: string;
 }
 
 const TYPEAHEAD_RESET_MS = 600;
@@ -39,7 +37,6 @@ const TYPEAHEAD_RESET_MS = 600;
  */
 export function Select<T extends string>({
   value, onChange, options, placeholder = "Select", size = "md", width, id, className, "aria-label": ariaLabel,
-  "data-force": force,
 }: SelectProps<T>) {
   const listId = useId();
   const [open, setOpen] = useState(false);
@@ -124,7 +121,6 @@ export function Select<T extends string>({
         className={`ui-select ${className ?? ""}`}
         data-size={size}
         data-placeholder={!selected || undefined}
-        data-force={force}
         style={width !== undefined ? { width } : undefined}
         onClick={() => (open ? setOpen(false) : openList())}
         onKeyDown={onKeyDown}

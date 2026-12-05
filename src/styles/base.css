@@ -239,12 +239,6 @@ svg.lucide { stroke-width: 1.75; }
 
 /* ── Type utilities ── */
 .type-2xs { font-size: var(--font-2xs); line-height: var(--leading-2xs); font-weight: var(--weight-semibold); letter-spacing: var(--tracking-2xs); text-transform: uppercase; }
-.type-xs { font-size: var(--font-xs); line-height: var(--leading-xs); }
-.type-sm { font-size: var(--font-sm); line-height: var(--leading-sm); }
-.type-md { font-size: var(--font-md); line-height: var(--leading-md); }
-.type-lg { font-size: var(--font-lg); line-height: var(--leading-lg); }
-.type-xl { font-size: var(--font-xl); line-height: var(--leading-xl); font-weight: var(--weight-semibold); }
-.type-2xl { font-size: var(--font-2xl); line-height: var(--leading-2xl); font-weight: var(--weight-semibold); letter-spacing: var(--tracking-2xl); }
 .type-3xl { font-size: var(--font-3xl); line-height: var(--leading-3xl); font-weight: var(--weight-semibold); letter-spacing: var(--tracking-3xl); }
 .tabular-nums { font-variant-numeric: tabular-nums; }
 .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -82,18 +82,13 @@
   --btn-fg: var(--on-danger);
 }
 
-/* States. [data-force] lets the showcase render a state without the pointer. */
-.ui-btn:is(:hover, [data-force~="hover"]):not(:disabled) {
+.ui-btn:hover:not(:disabled) {
   background: var(--btn-bg-hover);
   color: var(--btn-fg-hover);
 }
-.ui-btn:is(:active, [data-force~="active"]):not(:disabled) {
+.ui-btn:active:not(:disabled) {
   background: var(--btn-bg-active);
   color: var(--btn-fg-hover);
-}
-.ui-btn[data-force~="focus"] {
-  outline: 2px solid var(--accent-line);
-  outline-offset: 2px;
 }
 .ui-btn:disabled {
   opacity: 0.4;

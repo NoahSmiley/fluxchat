@@ -24,8 +24,6 @@ export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonEle
   /** Shown in the tooltip after the label, e.g. "Mod+Shift+M". */
   shortcut?: string;
   tooltipSide?: Side;
-  /** Showcase only: render a state (hover, active, focus) without the pointer. */
-  "data-force"?: string;
 }
 
 /** A square button with only an icon. It always has a tooltip naming it. */

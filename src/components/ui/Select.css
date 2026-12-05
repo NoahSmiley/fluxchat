@@ -26,15 +26,11 @@
   border-radius: var(--radius-sm);
 }
 
-.ui-select:is(:hover, [data-force~="hover"]):not(:disabled) {
+.ui-select:hover:not(:disabled) {
   --select-border: color-mix(in srgb, var(--text-primary) 16%, var(--border));
 }
 .ui-select[aria-expanded="true"] {
   --select-border: var(--accent-line);
-}
-.ui-select[data-force~="focus"] {
-  outline: 2px solid var(--accent-line);
-  outline-offset: 2px;
 }
 
 .ui-select-icon,

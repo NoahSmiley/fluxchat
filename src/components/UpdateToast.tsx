@@ -8,7 +8,7 @@ import { Toast, ToastPortal, TOAST_EXIT_MS } from "@/layouts/Toasts.js";
 
 type ShownStatus = Extract<UpdateStatus, "available" | "downloading" | "ready" | "error">;
 
-/** The update notice for one updater state; exported for the dev shell fixture. */
+/** The update notice for one updater state. */
 export function UpdateToastView({ status, version, progress, state, onInstall, onRelaunch, onDismiss }: {
   status: ShownStatus;
   version: string | null;
