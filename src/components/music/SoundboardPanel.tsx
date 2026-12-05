@@ -10,13 +10,8 @@ import { renderEmoji } from "@/lib/emoji.js";
 import { getSoundboardVolume, playSoundboardClip, setSoundboardVolume, soundboardAudioUrl } from "@/lib/soundboard.js";
 import { IconButton, Slider, Spinner } from "@/components/ui/index.js";
 
-interface SoundGroups {
-  favorites: SoundboardSound[];
-  ownSounds: SoundboardSound[];
-  otherGroups: { username: string; sounds: SoundboardSound[] }[];
-}
-
-function groupSounds(sounds: SoundboardSound[], myUsername: string | undefined): SoundGroups {
+/** Favorites, then our own sounds, then everyone else's by who added them; each by name. */
+function groupSounds(sounds: SoundboardSound[], myUsername: string | undefined) {
   const sorted = [...sounds].sort((a, b) => a.name.localeCompare(b.name));
   const byCreator = new Map<string, SoundboardSound[]>();
   for (const sound of sorted) {
@@ -25,13 +20,15 @@ function groupSounds(sounds: SoundboardSound[], myUsername: string | undefined):
     group.push(sound);
     byCreator.set(sound.creatorUsername, group);
   }
-  return {
-    favorites: sorted.filter((s) => s.favorited),
-    ownSounds: myUsername ? sorted.filter((s) => s.creatorUsername === myUsername) : [],
-    otherGroups: [...byCreator.entries()]
+  const favorites = sorted.filter((s) => s.favorited);
+  const own = myUsername ? sorted.filter((s) => s.creatorUsername === myUsername) : [];
+  return [
+    ...(favorites.length > 0 ? [{ key: "favorites", label: "Favorites", sounds: favorites, prefix: "fav-" }] : []),
+    ...(own.length > 0 && myUsername ? [{ key: "own", label: myUsername, sounds: own, prefix: "" }] : []),
+    ...[...byCreator.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([username, group]) => ({ username, sounds: group })),
-  };
+      .map(([username, group]) => ({ key: `by-${username}`, label: username, sounds: group, prefix: "" })),
+  ];
 }
 
 /** The sounds in a room: a press plays one for everyone; preview and favorite on hover. */
@@ -41,7 +38,7 @@ export function SoundboardPanel({ serverId, channelId }: { serverId: string; cha
   const [sounds, setSounds] = useState<SoundboardSound[]>([]);
   const [loading, setLoading] = useState(true);
   const [masterVolume, setMasterVolume] = useState(getSoundboardVolume);
-  const { favorites, ownSounds, otherGroups } = useMemo(() => groupSounds(sounds, myUsername), [sounds, myUsername]);
+  const groups = useMemo(() => groupSounds(sounds, myUsername), [sounds, myUsername]);
 
   useEffect(() => {
     api.getSoundboardSounds(serverId)
@@ -120,12 +117,6 @@ export function SoundboardPanel({ serverId, channelId }: { serverId: string; cha
       </li>
     );
   }
-
-  const groups = [
-    ...(favorites.length > 0 ? [{ key: "favorites", label: "Favorites", sounds: favorites, prefix: "fav-" }] : []),
-    ...(ownSounds.length > 0 && myUsername ? [{ key: "own", label: myUsername, sounds: ownSounds, prefix: "" }] : []),
-    ...otherGroups.map(({ username, sounds: group }) => ({ key: `by-${username}`, label: username, sounds: group, prefix: "" })),
-  ];
 
   return (
     <div className="soundboard-panel">

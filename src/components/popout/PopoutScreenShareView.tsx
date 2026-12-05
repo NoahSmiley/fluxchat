@@ -193,9 +193,9 @@ export function PopoutScreenShareView() {
         return;
       }
       if (message.type !== "voice-state") return;
-      const { connectedChannelId: channelId, screenSharerParticipantId: member, screenSharerUsername } = message;
-      // Older main windows don't say the identity: then it is the member's own.
-      const identity = message.screenSharerIdentity ?? member;
+      const {
+        connectedChannelId: channelId, screenSharerParticipantId: member, screenSharerIdentity: identity, screenSharerUsername,
+      } = message;
 
       if (!channelId || !member || !identity) {
         disconnect();

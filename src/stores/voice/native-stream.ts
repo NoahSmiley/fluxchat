@@ -129,16 +129,9 @@ class StreamRun {
     const room = this.ctx.screenRoom;
     if (!room) return;
     const changed = () => this.schedule();
-    room
-      .on(RoomEvent.ParticipantConnected, changed)
-      .on(RoomEvent.ParticipantDisconnected, changed)
-      .on(RoomEvent.ParticipantAttributesChanged, changed);
-    this.unwatch = () => {
-      room
-        .off(RoomEvent.ParticipantConnected, changed)
-        .off(RoomEvent.ParticipantDisconnected, changed)
-        .off(RoomEvent.ParticipantAttributesChanged, changed);
-    };
+    const events = [RoomEvent.ParticipantConnected, RoomEvent.ParticipantDisconnected, RoomEvent.ParticipantAttributesChanged];
+    for (const event of events) room.on(event, changed);
+    this.unwatch = () => events.forEach((event) => room.off(event, changed));
     // Someone may have joined while the stream was starting.
     this.schedule();
   }
