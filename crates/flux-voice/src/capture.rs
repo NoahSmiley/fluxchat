@@ -50,6 +50,7 @@ use rubato::{
 use crate::RATE;
 
 /// Capture-side state shared with the device callback and the control side.
+#[derive(Default)]
 pub struct CaptureShared {
     /// Unmuted: frames carry the microphone. Muted: frames carry silence.
     pub transmit: AtomicBool,
@@ -90,30 +91,6 @@ const WINDOW_FRAMES: u32 = 200;
 /// Consecutive slow windows before the model counts as too slow: one bad
 /// window is what another app starting up does to a fast computer.
 const SLOW_WINDOWS: u32 = 2;
-
-impl Default for CaptureShared {
-    fn default() -> Self {
-        Self {
-            transmit: AtomicBool::new(true),
-            gating: AtomicBool::new(false),
-            gate_open: AtomicBool::new(true),
-            gate_openings: AtomicU64::new(0),
-            preroll_frames: AtomicU64::new(0),
-            mic_gain: AtomicU32::new(1f32.to_bits()),
-            voice_active: AtomicBool::new(false),
-            input_overflows: AtomicU64::new(0),
-            input_latency_us: AtomicU32::new(0),
-            process_us: AtomicU32::new(0),
-            process_max_us: AtomicU32::new(0),
-            sent_frames: AtomicU64::new(0),
-            send_failures: AtomicU64::new(0),
-            too_slow: AtomicBool::new(false),
-            slow_model: AtomicU32::new(0),
-            slow_frames: AtomicU32::new(0),
-            slow_overflow: AtomicBool::new(false),
-        }
-    }
-}
 
 /// The ring from the current input device, with its rate.
 pub struct InputLink {

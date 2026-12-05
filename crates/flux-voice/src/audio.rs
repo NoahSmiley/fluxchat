@@ -150,8 +150,10 @@ impl AudioRuntime {
             .map_err(|e| VoiceError::Audio(format!("cannot start the playout thread: {e}")))?;
 
         let capture = Arc::new(CaptureShared {
-            mic_gain: AtomicU32::new(config.mic_gain.to_bits()),
+            transmit: AtomicBool::new(true),
             gating: AtomicBool::new(config.voice_gating),
+            gate_open: AtomicBool::new(true),
+            mic_gain: AtomicU32::new(config.mic_gain.to_bits()),
             ..CaptureShared::default()
         });
         let (capture_tx, capture_rx) = mpsc::channel();
