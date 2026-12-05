@@ -183,6 +183,9 @@ extern "C" {
         buffer_size: CFIndex,
         encoding: u32,
     ) -> Boolean;
+    pub fn CFDataCreateMutable(allocator: CFAllocatorRef, capacity: CFIndex) -> *mut c_void;
+    pub fn CFDataGetLength(data: CFTypeRef) -> CFIndex;
+    pub fn CFDataGetBytePtr(data: CFTypeRef) -> *const u8;
 }
 
 pub const kCFStringEncodingUTF8: u32 = 0x0800_0100;

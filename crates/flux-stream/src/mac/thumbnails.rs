@@ -5,7 +5,7 @@
 //! Targets are the ids [`super::list_targets`] hands out (`display:<id>`, `window:<id>`,
 //! `app:<pid>`). Nothing here starts a stream or touches the capture pipeline.
 
-use std::ffi::{c_char, c_void};
+use std::ffi::c_void;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -16,7 +16,7 @@ use objc2_foundation::NSError;
 use objc2_screen_capture_kit::{SCScreenshotManager, SCStreamConfiguration};
 
 use super::capture::{shareable_content, Target};
-use super::cf::{number_f64, Cf, Dict};
+use super::cf::{self, number_f64, Cf, Dict};
 use super::ffi::*;
 use crate::{Result, StreamError};
 
@@ -49,24 +49,6 @@ extern "C" {
     fn CGImageDestinationFinalize(dest: *mut c_void) -> bool;
 }
 
-#[link(name = "CoreFoundation", kind = "framework")]
-extern "C" {
-    fn CFDataCreateMutable(allocator: CFAllocatorRef, capacity: CFIndex) -> *mut c_void;
-    fn CFDataGetLength(data: CFTypeRef) -> CFIndex;
-    fn CFDataGetBytePtr(data: CFTypeRef) -> *const u8;
-    fn CFStringCreateWithCString(
-        allocator: CFAllocatorRef,
-        c_str: *const c_char,
-        encoding: u32,
-    ) -> CFStringRef;
-}
-
-#[link(name = "CoreGraphics", kind = "framework")]
-extern "C" {
-    fn CGImageGetWidth(image: CFTypeRef) -> usize;
-    fn CGImageGetHeight(image: CFTypeRef) -> usize;
-}
-
 /// Whether this macOS has `SCScreenshotManager` (14.0 and later).
 pub fn available() -> bool {
     AnyClass::get(c"SCScreenshotManager").is_some()
@@ -88,11 +70,7 @@ fn fit(w: f64, h: f64, max: u32) -> (u32, u32) {
 /// `image` must be a live CGImage.
 unsafe fn jpeg(image: CFTypeRef) -> Option<Vec<u8>> {
     let data = Cf::from_create(CFDataCreateMutable(kCFAllocatorDefault, 0) as CFTypeRef)?;
-    let uti = Cf::from_create(CFStringCreateWithCString(
-        kCFAllocatorDefault,
-        c"public.jpeg".as_ptr(),
-        kCFStringEncodingUTF8,
-    ))?;
+    let uti = cf::string("public.jpeg");
     let dest = Cf::from_create(CGImageDestinationCreateWithData(
         data.as_ptr() as *mut c_void,
         uti.as_ptr(),
@@ -154,11 +132,12 @@ pub fn thumbnails(ids: &[String], max_size: u32) -> Result<Vec<Thumbnail>> {
         let block = RcBlock::new(move |image: *mut CGImage, _error: *mut NSError| {
             let shot = (!image.is_null())
                 .then(|| {
-                    let image = image as CFTypeRef;
                     // SAFETY: ScreenCaptureKit hands a live CGImage for the duration of the call.
+                    let image = unsafe { &*image };
+                    let (w, h) = (CGImage::width(Some(image)), CGImage::height(Some(image)));
+                    // SAFETY: as above.
                     unsafe {
-                        let (w, h) = (CGImageGetWidth(image), CGImageGetHeight(image));
-                        jpeg(image).map(|jpeg| Thumbnail {
+                        jpeg(image as *const CGImage as CFTypeRef).map(|jpeg| Thumbnail {
                             id: id.clone(),
                             width: w as u32,
                             height: h as u32,

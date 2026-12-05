@@ -7,7 +7,7 @@ use std::ffi::c_void;
 use std::sync::Mutex;
 use std::time::Instant;
 
-use super::cf::{self, Cf, Dict};
+use super::cf::{self, Dict};
 use super::ffi::*;
 use crate::stats::StatsWindow;
 use crate::{
@@ -350,70 +350,58 @@ impl Drop for VtEncoder {
     }
 }
 
+/// Called once for every frame handed to the session: encoded, dropped or failed.
 extern "C" fn output_callback(
     refcon: *mut c_void,
-    frame_refcon: *mut c_void,
+    seq: *mut c_void,
     status: OSStatus,
-    info_flags: u32,
-    sample_buffer: CMSampleBufferRef,
+    flags: u32,
+    sbuf: CMSampleBufferRef,
 ) {
     // A panic must not unwind into VideoToolbox.
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         // SAFETY: refcon is the `Shared` of a session that is still alive (callbacks stop
         // before it is freed).
         let shared = unsafe { &*(refcon as *const Shared) };
-        on_output(
-            shared,
-            frame_refcon as usize as u64,
-            status,
-            info_flags,
-            sample_buffer,
-        );
-    }));
-}
-
-fn on_output(shared: &Shared, seq: u64, status: OSStatus, flags: u32, sbuf: CMSampleBufferRef) {
-    let pending = {
-        let mut p = shared.pending.lock().unwrap();
-        match p.iter().position(|x| x.seq == seq) {
-            Some(i) => p.remove(i),
-            None => None,
+        let pending = {
+            let mut p = shared.pending.lock().unwrap();
+            let i = p.iter().position(|x| x.seq == seq as usize as u64);
+            i.and_then(|i| p.remove(i))
+        };
+        let Some(pending) = pending else {
+            return;
+        };
+        let encode_us = pending
+            .submitted
+            .elapsed()
+            .as_micros()
+            .min(u32::MAX as u128) as u32;
+        if status != 0 || flags & kVTEncodeInfo_FrameDropped != 0 || sbuf.is_null() {
+            shared.stats.lock().unwrap().dropped(1);
+            log::warn!("VideoToolbox dropped a frame (status {status}, flags {flags:#x})");
+            return;
         }
-    };
-    let Some(pending) = pending else {
-        return;
-    };
-    let encode_us = pending
-        .submitted
-        .elapsed()
-        .as_micros()
-        .min(u32::MAX as u128) as u32;
-    if status != 0 || flags & kVTEncodeInfo_FrameDropped != 0 || sbuf.is_null() {
-        shared.stats.lock().unwrap().dropped(1);
-        log::warn!("VideoToolbox dropped a frame (status {status}, flags {flags:#x})");
-        return;
-    }
-    let mut scratch = shared.scratch.lock().unwrap();
-    // SAFETY: a valid sample buffer for the duration of the callback.
-    let au = unsafe { access_unit(shared.codec, sbuf, &mut scratch) };
-    drop(scratch);
-    let Some((data, keyframe, width, height)) = au else {
-        shared.stats.lock().unwrap().dropped(1);
-        log::warn!("VideoToolbox produced an access unit that could not be read");
-        return;
-    };
-    let now = Instant::now();
-    shared.stats.lock().unwrap().frame_out(now, encode_us);
-    let frame = EncodedFrame {
-        codec: shared.codec,
-        data,
-        keyframe,
-        width,
-        height,
-        timestamp_us: pending.timestamp_us,
-        encode_us,
-    };
-    (shared.sink.lock().unwrap())(frame);
+        let mut scratch = shared.scratch.lock().unwrap();
+        // SAFETY: a valid sample buffer for the duration of the callback.
+        let au = unsafe { access_unit(shared.codec, sbuf, &mut scratch) };
+        drop(scratch);
+        let Some((data, keyframe, width, height)) = au else {
+            shared.stats.lock().unwrap().dropped(1);
+            log::warn!("VideoToolbox produced an access unit that could not be read");
+            return;
+        };
+        let now = Instant::now();
+        shared.stats.lock().unwrap().frame_out(now, encode_us);
+        (shared.sink.lock().unwrap())(EncodedFrame {
+            codec: shared.codec,
+            data,
+            keyframe,
+            width,
+            height,
+            timestamp_us: pending.timestamp_us,
+            encode_us,
+        });
+    }));
 }
 
 const START_CODE: [u8; 4] = [0, 0, 0, 1];
@@ -541,8 +529,6 @@ unsafe fn av1_config_obus(desc: CMFormatDescriptionRef) -> Option<Vec<u8>> {
     // kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms -> { "av1C": data }
     extern "C" {
         static kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms: CFStringRef;
-        fn CFDataGetLength(d: CFTypeRef) -> CFIndex;
-        fn CFDataGetBytePtr(d: CFTypeRef) -> *const u8;
     }
     let atoms = CMFormatDescriptionGetExtension(
         desc,
@@ -551,14 +537,7 @@ unsafe fn av1_config_obus(desc: CMFormatDescriptionRef) -> Option<Vec<u8>> {
     if atoms.is_null() {
         return None;
     }
-    let key = Cf::from_create(CFStringCreateWithBytes(
-        kCFAllocatorDefault,
-        b"av1C".as_ptr(),
-        4,
-        kCFStringEncodingUTF8,
-        0,
-    ))?;
-    let data = CFDictionaryGetValue(atoms, key.as_ptr());
+    let data = CFDictionaryGetValue(atoms, cf::string("av1C").as_ptr());
     if data.is_null() {
         return None;
     }
