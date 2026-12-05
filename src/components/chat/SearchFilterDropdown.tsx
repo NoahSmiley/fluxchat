@@ -41,7 +41,6 @@ const HAS_OPTIONS: { value: string; label: string; Icon: LucideIcon }[] = [
   { value: "video", label: "Video", Icon: Video },
   { value: "sound", label: "Sound", Icon: Volume2 },
   { value: "file", label: "File", Icon: FileText },
-  { value: "event", label: "Event", Icon: CalendarDays },
 ];
 
 const MODE_LABELS: Record<FilterKey, string> = {

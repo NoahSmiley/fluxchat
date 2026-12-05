@@ -163,8 +163,6 @@ fn has_condition(kind: &str) -> Option<&'static str> {
         "sound" => " AND EXISTS(SELECT 1 FROM attachments a WHERE a.message_id = m.id AND a.content_type LIKE 'audio/%')",
         "file" => " AND EXISTS(SELECT 1 FROM attachments a WHERE a.message_id = m.id AND a.content_type NOT LIKE 'image/%' AND a.content_type NOT LIKE 'video/%' AND a.content_type NOT LIKE 'audio/%')",
         "link" => " AND (m.content LIKE '%http://%' OR m.content LIKE '%https://%')",
-        // Clients offer an "event" filter, but there are no events to match yet.
-        "event" => " AND 0 = 1",
         _ => return None,
     })
 }
