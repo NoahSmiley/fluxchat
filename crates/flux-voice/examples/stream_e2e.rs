@@ -294,6 +294,12 @@ fn summarize(
         .filter(|f| f.0 >= skip)
         .map(|f| f.1)
         .collect();
+    let mut start: Vec<i64> = seen
+        .frames
+        .iter()
+        .filter(|f| f.0 < skip)
+        .map(|f| f.1)
+        .collect();
     let mut numbers: Vec<u32> = seen.frames.iter().map(|f| f.0).collect();
     numbers.sort_unstable();
     numbers.dedup();
@@ -350,6 +356,13 @@ fn summarize(
             "p95": percentile(&mut steady, 0.95),
             "p99": percentile(&mut steady, 0.99),
             "max": percentile(&mut steady, 1.0),
+        },
+        // The first two seconds alone (the first keyframes on a slow link).
+        "startLatencyMs": {
+            "p50": percentile(&mut start, 0.5),
+            "p95": percentile(&mut start, 0.95),
+            "p99": percentile(&mut start, 0.99),
+            "max": percentile(&mut start, 1.0),
         },
         "sizes": sizes,
         "quality": quality(&seen.samples, capture),
