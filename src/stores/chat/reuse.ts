@@ -9,7 +9,7 @@ import type { ReactionsByMessage } from "./types.js";
  */
 
 /** Deep equality for JSON-shaped values (what the API returns), whatever the key order. */
-export function sameJson(a: unknown, b: unknown): boolean {
+function sameJson(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
   if (Array.isArray(a)) {
