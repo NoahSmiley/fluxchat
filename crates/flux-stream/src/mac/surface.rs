@@ -16,14 +16,6 @@ unsafe impl Send for Surface {}
 unsafe impl Sync for Surface {}
 
 impl Surface {
-    /// Takes over a +1 reference.
-    ///
-    /// # Safety
-    /// `pb` must be a valid CVPixelBuffer the caller owns one reference to.
-    pub unsafe fn from_owned(pb: CVPixelBufferRef) -> Surface {
-        Surface { pb }
-    }
-
     /// Retains a pixel buffer the caller does not own.
     ///
     /// # Safety
@@ -102,11 +94,6 @@ pub struct Mapped<'a> {
 }
 
 impl Mapped<'_> {
-    pub fn plane_count(&self) -> usize {
-        // SAFETY: the buffer is valid and locked.
-        unsafe { CVPixelBufferGetPlaneCount(self.surface.pb) }
-    }
-
     /// Plane `i` (0 = luma for NV12, the only plane for BGRA) and its stride.
     pub fn plane(&self, i: usize) -> (&[u8], usize) {
         // SAFETY: the buffer is locked, so its base address is stable, and the slice covers
@@ -150,11 +137,7 @@ impl Drop for Mapped<'_> {
 }
 
 /// A pool of IOSurface-backed NV12 (video range) buffers, BT.709.
-pub struct Pool {
-    pool: CVPixelBufferPoolRef,
-    pub width: u32,
-    pub height: u32,
-}
+pub struct Pool(CVPixelBufferPoolRef);
 
 // SAFETY: CVPixelBufferPool is thread-safe.
 unsafe impl Send for Pool {}
@@ -196,59 +179,46 @@ impl Pool {
                 "CVPixelBufferPoolCreate failed ({r})"
             )));
         }
-        Ok(Pool {
-            pool,
-            width,
-            height,
-        })
+        Ok(Pool(pool))
     }
 
     /// A buffer from the pool, tagged BT.709 video range.
     pub fn get(&self) -> Result<Surface> {
         let mut pb = std::ptr::null_mut();
         // SAFETY: the pool is valid; the buffer comes back +1.
-        let r =
-            unsafe { CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, self.pool, &mut pb) };
+        let r = unsafe { CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, self.0, &mut pb) };
         if r != 0 || pb.is_null() {
             return Err(StreamError::Platform(format!(
                 "CVPixelBufferPoolCreatePixelBuffer failed ({r})"
             )));
         }
-        // SAFETY: pb is ours (+1).
-        let s = unsafe { Surface::from_owned(pb) };
-        tag_bt709(&s);
-        Ok(s)
+        // Tagged BT.709 so the encoder writes matching colour information.
+        // SAFETY: CoreVideo constants on the buffer we now own (+1).
+        unsafe {
+            for (key, value) in [
+                (
+                    kCVImageBufferYCbCrMatrixKey,
+                    kCVImageBufferYCbCrMatrix_ITU_R_709_2,
+                ),
+                (
+                    kCVImageBufferColorPrimariesKey,
+                    kCVImageBufferColorPrimaries_ITU_R_709_2,
+                ),
+                (
+                    kCVImageBufferTransferFunctionKey,
+                    kCVImageBufferTransferFunction_ITU_R_709_2,
+                ),
+            ] {
+                CVBufferSetAttachment(pb, key, value, kCVAttachmentMode_ShouldPropagate);
+            }
+        }
+        Ok(Surface { pb })
     }
 }
 
 impl Drop for Pool {
     fn drop(&mut self) {
         // SAFETY: we own the pool.
-        unsafe { CFRelease(self.pool as CFTypeRef) }
-    }
-}
-
-/// Marks a buffer as BT.709 so the encoder writes matching colour information.
-pub fn tag_bt709(s: &Surface) {
-    // SAFETY: CoreVideo constants on a valid buffer.
-    unsafe {
-        CVBufferSetAttachment(
-            s.as_ptr(),
-            kCVImageBufferYCbCrMatrixKey,
-            kCVImageBufferYCbCrMatrix_ITU_R_709_2,
-            kCVAttachmentMode_ShouldPropagate,
-        );
-        CVBufferSetAttachment(
-            s.as_ptr(),
-            kCVImageBufferColorPrimariesKey,
-            kCVImageBufferColorPrimaries_ITU_R_709_2,
-            kCVAttachmentMode_ShouldPropagate,
-        );
-        CVBufferSetAttachment(
-            s.as_ptr(),
-            kCVImageBufferTransferFunctionKey,
-            kCVImageBufferTransferFunction_ITU_R_709_2,
-            kCVAttachmentMode_ShouldPropagate,
-        );
+        unsafe { CFRelease(self.0 as CFTypeRef) }
     }
 }

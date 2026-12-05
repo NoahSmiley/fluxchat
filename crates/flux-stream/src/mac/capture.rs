@@ -8,7 +8,7 @@
 //! keyframe request on a still screen is answered at once through
 //! [`crate::Capturer::request_repeat`].
 
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -26,9 +26,9 @@ use objc2_screen_capture_kit::{
 };
 
 use super::cf;
-use super::clock::host_ticks_to_now_us;
 use super::ffi::*;
 use super::surface::Surface;
+use crate::clock::host_ticks_to_now_us;
 use crate::{
     AudioChunk, AudioSink, CaptureConfig, CaptureTarget, Capturer, Frame, FrameSink, Result,
     StreamError, TargetKind,
@@ -53,11 +53,10 @@ fn platform_error(what: &str, e: &NSError) -> StreamError {
     StreamError::Platform(format!("{what}: {}", e.localizedDescription()))
 }
 
-/// The current shareable content (blocks up to 5 s for ScreenCaptureKit's answer).
-fn shareable_content() -> Result<Retained<SCShareableContent>> {
+/// The current shareable content (blocks up to `timeout` for ScreenCaptureKit's answer).
+pub(super) fn shareable_content(timeout: Duration) -> Result<Retained<SCShareableContent>> {
     let (tx, rx) =
         mpsc::channel::<std::result::Result<SendBox<Retained<SCShareableContent>>, StreamError>>();
-    let tx = Mutex::new(Some(tx));
     let block = RcBlock::new(
         move |content: *mut SCShareableContent, error: *mut NSError| {
             // SAFETY: ScreenCaptureKit passes a valid object or null for each.
@@ -68,9 +67,7 @@ fn shareable_content() -> Result<Retained<SCShareableContent>> {
                     (None, None) => Err(StreamError::Platform("no shareable content".into())),
                 }
             };
-            if let Some(tx) = tx.lock().unwrap().take() {
-                let _ = tx.send(result);
-            }
+            let _ = tx.send(result);
         },
     );
     // SAFETY: the block lives until called (ScreenCaptureKit copies it).
@@ -79,7 +76,7 @@ fn shareable_content() -> Result<Retained<SCShareableContent>> {
             true, true, &block,
         )
     };
-    match rx.recv_timeout(Duration::from_secs(5)) {
+    match rx.recv_timeout(timeout) {
         Ok(r) => r.map(|b| b.0),
         Err(_) => Err(StreamError::Platform(
             "ScreenCaptureKit did not list the shareable content".into(),
@@ -128,9 +125,16 @@ fn even(v: f64) -> u32 {
     ((v.round() as u32) & !1).max(2)
 }
 
-/// The display a point (global coordinates, points) is on, else the first.
-fn display_at(displays: &[DisplayInfo], x: f64, y: f64) -> Option<&DisplayInfo> {
-    displays
+/// A window's size in pixels and its refresh rate: those of the display its centre is on (else
+/// the first).
+fn window_pixels(w: &SCWindow, displays: &[DisplayInfo]) -> (u32, u32, u32) {
+    // SAFETY: a property read on a window ScreenCaptureKit handed us.
+    let f = unsafe { w.frame() };
+    let (x, y) = (
+        f.origin.x + f.size.width / 2.0,
+        f.origin.y + f.size.height / 2.0,
+    );
+    let (scale, hz) = displays
         .iter()
         .find(|d| {
             x >= d.frame.0
@@ -139,10 +143,12 @@ fn display_at(displays: &[DisplayInfo], x: f64, y: f64) -> Option<&DisplayInfo> 
                 && y < d.frame.1 + d.frame.3
         })
         .or_else(|| displays.first())
+        .map_or((2.0, 60), |d| (d.scale, d.refresh_hz));
+    (even(f.size.width * scale), even(f.size.height * scale), hz)
 }
 
 pub fn list_targets() -> Result<Vec<CaptureTarget>> {
-    let content = shareable_content()?;
+    let content = shareable_content(Duration::from_secs(5))?;
     let me = std::process::id() as i32;
     let mut out = Vec::new();
     // SAFETY: property reads on objects ScreenCaptureKit handed us.
@@ -191,20 +197,15 @@ pub fn list_targets() -> Result<Vec<CaptureTarget>> {
             if title.is_empty() {
                 continue;
             }
-            let d = display_at(
-                &displays,
-                frame.origin.x + frame.size.width / 2.0,
-                frame.origin.y + frame.size.height / 2.0,
-            );
-            let (scale, hz) = d.map_or((2.0, 60), |d| (d.scale, d.refresh_hz));
+            let (width, height, refresh_hz) = window_pixels(&w, &displays);
             out.push(CaptureTarget {
                 id: format!("window:{}", w.windowID()),
                 kind: TargetKind::Window,
                 name: title,
                 app_name: Some(app_name.clone()),
-                width: even(frame.size.width * scale),
-                height: even(frame.size.height * scale),
-                refresh_hz: hz,
+                width,
+                height,
+                refresh_hz,
             });
             if !apps.iter().any(|(p, _)| *p == pid) {
                 apps.push((pid, app_name));
@@ -246,9 +247,6 @@ struct Shared {
     repeat: Mutex<bool>,
     wake: Condvar,
     stopped: AtomicBool,
-    new_frames: AtomicU64,
-    repeats: AtomicU64,
-    error: Mutex<Option<String>>,
 }
 
 impl Shared {
@@ -297,7 +295,6 @@ impl Shared {
             };
             let surface = Surface::retain(pb);
             *self.last.lock().unwrap() = Some(surface.clone());
-            self.new_frames.fetch_add(1, Ordering::Relaxed);
             self.deliver(surface, ts, false);
         }
     }
@@ -425,9 +422,7 @@ define_class!(
     unsafe impl SCStreamDelegate for StreamOutput {
         #[unsafe(method(stream:didStopWithError:))]
         fn stream_did_stop(&self, _stream: &SCStream, error: &NSError) {
-            let msg = error.localizedDescription().to_string();
-            log::warn!("screen capture stopped: {msg}");
-            *self.ivars().error.lock().unwrap() = Some(msg);
+            log::warn!("screen capture stopped: {}", error.localizedDescription());
         }
     }
 );
@@ -446,14 +441,11 @@ fn wait_completion(
     f: impl FnOnce(&block2::DynBlock<dyn Fn(*mut NSError)>),
 ) -> Result<()> {
     let (tx, rx) = mpsc::channel::<Option<StreamError>>();
-    let tx = Mutex::new(Some(tx));
     let what_owned = what.to_string();
     let block = RcBlock::new(move |error: *mut NSError| {
         // SAFETY: a valid NSError or null.
         let e = unsafe { error.as_ref() }.map(|e| platform_error(&what_owned, e));
-        if let Some(tx) = tx.lock().unwrap().take() {
-            let _ = tx.send(e);
-        }
+        let _ = tx.send(e);
     });
     f(&block);
     match rx.recv_timeout(Duration::from_secs(5)) {
@@ -487,11 +479,9 @@ impl Capturer for ScCapturer {
         self.shared.wake.notify_all();
         let stream = &self.stream.0;
         // SAFETY: stopping a started stream.
-        if let Err(e) = wait_completion("stopping capture", |b| unsafe {
+        let _ = wait_completion("stopping capture", |b| unsafe {
             stream.stopCaptureWithCompletionHandler(Some(b))
-        }) {
-            log::debug!("{e}");
-        }
+        });
         if let Some(t) = self.repeater.take() {
             let _ = t.join();
         }
@@ -524,7 +514,6 @@ fn repeat_loop(shared: Arc<Shared>) {
             let last = shared.last.lock().unwrap().clone();
             if let Some(s) = last {
                 drop(asked);
-                shared.repeats.fetch_add(1, Ordering::Relaxed);
                 shared.deliver(s, crate::now_us(), true);
                 asked = shared.repeat.lock().unwrap();
                 continue;
@@ -535,10 +524,68 @@ fn repeat_loop(shared: Arc<Shared>) {
     }
 }
 
-enum Target {
+/// A target id (`display:<id>`, `window:<id>`, `app:<pid>`) found in the shareable content. An
+/// application is captured on the main display.
+pub(super) enum Target {
     Display(Retained<SCDisplay>),
     Window(Retained<SCWindow>),
     App(Retained<SCDisplay>, Retained<SCRunningApplication>),
+}
+
+impl Target {
+    pub(super) fn find(content: &SCShareableContent, id: &str) -> Option<Target> {
+        let (kind, value) = id.split_once(':')?;
+        // SAFETY: property reads on objects ScreenCaptureKit handed us.
+        unsafe {
+            let displays = content.displays();
+            Some(match kind {
+                "display" => {
+                    let want: u32 = value.parse().ok()?;
+                    Target::Display(displays.iter().find(|d| d.displayID() == want)?)
+                }
+                "window" => {
+                    let want: u32 = value.parse().ok()?;
+                    Target::Window(content.windows().iter().find(|w| w.windowID() == want)?)
+                }
+                "app" => {
+                    let pid: i32 = value.parse().ok()?;
+                    let app = content
+                        .applications()
+                        .iter()
+                        .find(|a| a.processID() == pid)?;
+                    let main = CGMainDisplayID();
+                    let d = displays.iter().find(|d| d.displayID() == main);
+                    Target::App(d.or_else(|| displays.iter().next())?, app)
+                }
+                _ => return None,
+            })
+        }
+    }
+
+    pub(super) fn filter(&self) -> Retained<SCContentFilter> {
+        let none = NSArray::new();
+        // SAFETY: initializers taking objects ScreenCaptureKit handed us.
+        unsafe {
+            match self {
+                Target::Display(d) => SCContentFilter::initWithDisplay_excludingWindows(
+                    SCContentFilter::alloc(),
+                    d,
+                    &none,
+                ),
+                Target::Window(w) => {
+                    SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), w)
+                }
+                Target::App(d, app) => {
+                    SCContentFilter::initWithDisplay_includingApplications_exceptingWindows(
+                        SCContentFilter::alloc(),
+                        d,
+                        &NSArray::from_retained_slice(std::slice::from_ref(app)),
+                        &none,
+                    )
+                }
+            }
+        }
+    }
 }
 
 pub fn start_capture(
@@ -546,88 +593,28 @@ pub fn start_capture(
     frames: FrameSink,
     audio: Option<AudioSink>,
 ) -> Result<Box<dyn Capturer>> {
-    let content = shareable_content()?;
-    let (kind, id) = config
-        .target_id
-        .split_once(':')
+    let content = shareable_content(Duration::from_secs(5))?;
+    let target = Target::find(&content, &config.target_id)
         .ok_or_else(|| StreamError::TargetNotFound(config.target_id.clone()))?;
-    let not_found = || StreamError::TargetNotFound(config.target_id.clone());
-    // SAFETY: property reads and initializers on objects ScreenCaptureKit handed us.
-    let (filter, native, refresh) = unsafe {
-        let displays: Vec<Retained<SCDisplay>> = content.displays().iter().collect();
-        let infos: Vec<DisplayInfo> = displays.iter().map(|d| display_info(d)).collect();
-        let main = CGMainDisplayID();
-        let main_index = infos.iter().position(|d| d.id == main).unwrap_or(0);
-        let target = match kind {
-            "display" => {
-                let want: u32 = id.parse().map_err(|_| not_found())?;
-                let i = infos
-                    .iter()
-                    .position(|d| d.id == want)
-                    .ok_or_else(not_found)?;
-                Target::Display(displays[i].clone())
-            }
-            "window" => {
-                let want: u32 = id.parse().map_err(|_| not_found())?;
-                let w = content
-                    .windows()
-                    .iter()
-                    .find(|w| w.windowID() == want)
-                    .ok_or_else(not_found)?;
-                Target::Window(w)
-            }
-            "app" => {
-                let pid: i32 = id.parse().map_err(|_| not_found())?;
-                let app = content
-                    .applications()
-                    .iter()
-                    .find(|a| a.processID() == pid)
-                    .ok_or_else(not_found)?;
-                let d = displays.get(main_index).ok_or_else(not_found)?.clone();
-                Target::App(d, app)
-            }
-            _ => return Err(not_found()),
-        };
-        match target {
-            Target::Display(d) => {
-                let info = display_info(&d);
-                let filter = SCContentFilter::initWithDisplay_excludingWindows(
-                    SCContentFilter::alloc(),
-                    &d,
-                    &NSArray::new(),
-                );
-                (filter, (info.pixel_w, info.pixel_h), info.refresh_hz)
+    // SAFETY: property reads on objects ScreenCaptureKit handed us.
+    let (native, refresh) = unsafe {
+        match &target {
+            Target::Display(d) | Target::App(d, _) => {
+                let info = display_info(d);
+                ((info.pixel_w, info.pixel_h), info.refresh_hz)
             }
             Target::Window(w) => {
-                let f = w.frame();
-                let info = display_at(
-                    &infos,
-                    f.origin.x + f.size.width / 2.0,
-                    f.origin.y + f.size.height / 2.0,
-                );
-                let (scale, hz) = info.map_or((2.0, 60), |d| (d.scale, d.refresh_hz));
-                let filter =
-                    SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &w);
-                (
-                    filter,
-                    (even(f.size.width * scale), even(f.size.height * scale)),
-                    hz,
-                )
-            }
-            Target::App(d, app) => {
-                let info = display_info(&d);
-                let apps = NSArray::from_retained_slice(&[app]);
-                let filter =
-                    SCContentFilter::initWithDisplay_includingApplications_exceptingWindows(
-                        SCContentFilter::alloc(),
-                        &d,
-                        &apps,
-                        &NSArray::new(),
-                    );
-                (filter, (info.pixel_w, info.pixel_h), info.refresh_hz)
+                let displays: Vec<DisplayInfo> = content
+                    .displays()
+                    .iter()
+                    .map(|d| display_info(&d))
+                    .collect();
+                let (width, height, hz) = window_pixels(w, &displays);
+                ((width, height), hz)
             }
         }
     };
+    let filter = target.filter();
     let (width, height) = fit(native.0, native.1, config.max_size);
     let fps = config.fps.unwrap_or(refresh).clamp(1, 240);
     let want_audio = config.audio && audio.is_some();
@@ -666,27 +653,17 @@ pub fn start_capture(
         repeat: Mutex::new(false),
         wake: Condvar::new(),
         stopped: AtomicBool::new(false),
-        new_frames: AtomicU64::new(0),
-        repeats: AtomicU64::new(0),
-        error: Mutex::new(None),
     });
     let output = StreamOutput::new(shared.clone());
-    let video_queue = DispatchQueue::new(
-        "flux.stream.capture",
-        Some(&DispatchQueueAttr::with_qos_class(
+    let queue = |label| {
+        let attr = DispatchQueueAttr::with_qos_class(
             DispatchQueueAttr::SERIAL,
             DispatchQoS::UserInteractive,
             0,
-        )),
-    );
-    let audio_queue = DispatchQueue::new(
-        "flux.stream.audio",
-        Some(&DispatchQueueAttr::with_qos_class(
-            DispatchQueueAttr::SERIAL,
-            DispatchQoS::UserInteractive,
-            0,
-        )),
-    );
+        );
+        DispatchQueue::new(label, Some(&attr))
+    };
+    let (video_queue, audio_queue) = (queue("flux.stream.capture"), queue("flux.stream.audio"));
     // SAFETY: a fresh stream with our delegate/output object, which outlives it (held by the
     // capturer); the queues are retained by the capturer as well.
     let stream = unsafe {
@@ -718,11 +695,6 @@ pub fn start_capture(
     wait_completion("starting capture", |b| unsafe {
         stream.startCaptureWithCompletionHandler(Some(b))
     })?;
-    log::info!(
-        "screen capture: {} at {width}x{height}, up to {fps} fps{}",
-        config.target_id,
-        if want_audio { ", with audio" } else { "" }
-    );
     let repeat_shared = shared.clone();
     let repeater = std::thread::Builder::new()
         .name("flux-stream-zero-hz".into())

@@ -6,22 +6,32 @@
 //! `cargo check --target x86_64-pc-windows-msvc -p flux-stream`.
 //!
 //! The contract below is shared by every platform. A backend lives in `mac` or `windows` and is
-//! reached through [`platform`]; [`synthetic`] is a GPU-free source for tests and the latency
-//! harness.
+//! reached through [`platform`] (`list_targets`, `start_capture`, `encoder_caps`,
+//! `create_encoder`, and its GPU frame, [`Surface`]); [`synthetic`] is a GPU-free source for the
+//! latency harness.
 
 use std::time::Duration;
 
+mod clock;
+#[cfg(any(target_os = "macos", windows))]
+mod stats;
 pub mod synthetic;
+
+pub use clock::now_us;
 
 #[cfg(target_os = "macos")]
 pub mod mac;
 #[cfg(target_os = "macos")]
-pub use mac as platform;
+pub use mac::{self as platform, Surface};
 
 #[cfg(windows)]
 pub mod windows;
 #[cfg(windows)]
-pub use self::windows as platform;
+pub use self::windows::{self as platform, Surface};
+
+/// Hosts without a backend only run the synthetic source.
+#[cfg(not(any(target_os = "macos", windows)))]
+pub struct Surface;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StreamError {
@@ -87,7 +97,7 @@ pub struct Frame {
     pub timestamp_us: i64,
     /// A repeat of the previous frame (zero-hertz keepalive), not new content.
     pub repeated: bool,
-    pub surface: platform_surface::Surface,
+    pub surface: Surface,
 }
 
 /// Interleaved 32-bit float stereo at 48 kHz.
@@ -154,33 +164,10 @@ pub struct EncodedFrame {
 /// A running capture. Frames and audio arrive on the backend's own threads.
 pub trait Capturer: Send {
     fn stop(&mut self);
-    /// What the capture has done so far. Backends that don't count return the default.
-    fn stats(&self) -> CaptureStats {
-        CaptureStats::default()
-    }
     /// Delivers the last frame again now (as `repeated`), for a keyframe a viewer asked for
     /// while the screen is still. Backends that keep no last frame may ignore it (the next
     /// change, or the zero-hertz repeat, then carries the keyframe).
     fn request_repeat(&mut self) {}
-}
-
-/// Counters and diagnostics for a running capture: where frames went, so the harness can tell
-/// frames lost to capture from frames lost later (docs/STREAMING.md, "Measured, not assumed").
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct CaptureStats {
-    /// New frames handed to the frame sink.
-    pub frames_delivered: u64,
-    /// Zero-hertz repeats of the last frame handed to the sink.
-    pub frames_repeated: u64,
-    /// Frames the system produced that never reached the sink (lost to capture).
-    pub frames_dropped: u64,
-    /// Frames left out on purpose to hold `CaptureConfig::fps` below the display's rate.
-    pub frames_skipped: u64,
-    /// Audio chunks handed to the audio sink.
-    pub audio_chunks: u64,
-    /// How the capture runs and anything degraded, one line each (which capture API, whether
-    /// Flux's own audio is excluded).
-    pub notes: Vec<String>,
 }
 
 pub type FrameSink = Box<dyn FnMut(Frame) + Send>;
@@ -207,37 +194,7 @@ pub struct EncoderStats {
     pub frames_in: u64,
     pub frames_out: u64,
     pub frames_dropped: u64,
-    pub keyframes: u64,
     /// Mean and worst time in the encoder over the last second.
     pub encode_us_mean: u32,
     pub encode_us_max: u32,
-}
-
-/// Each backend provides these (see `mac.rs` / `windows.rs`):
-///
-/// ```ignore
-/// pub fn list_targets() -> Result<Vec<CaptureTarget>>;
-/// pub fn start_capture(config: &CaptureConfig, frames: FrameSink, audio: Option<AudioSink>)
-///     -> Result<Box<dyn Capturer>>;
-/// pub fn encoder_caps() -> Vec<EncoderCaps>;
-/// pub fn create_encoder(config: &EncoderConfig, out: EncodedSink) -> Result<Box<dyn Encoder>>;
-/// ```
-///
-/// and a `platform_surface::Surface` type (below) holding its GPU handle.
-pub mod platform_surface {
-    #[cfg(target_os = "macos")]
-    pub use crate::mac::Surface;
-    #[cfg(windows)]
-    pub use crate::windows::Surface;
-    /// Hosts without a backend only run the synthetic source.
-    #[cfg(not(any(target_os = "macos", windows)))]
-    pub struct Surface;
-}
-
-/// Microseconds on the monotonic clock every timestamp in this crate uses.
-pub fn now_us() -> i64 {
-    use std::sync::OnceLock;
-    use std::time::Instant;
-    static START: OnceLock<Instant> = OnceLock::new();
-    START.get_or_init(Instant::now).elapsed().as_micros() as i64
 }

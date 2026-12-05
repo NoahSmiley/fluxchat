@@ -1,7 +1,7 @@
 //! NVENC driven directly through the NVIDIA Video Codec SDK API (12.0), loaded at run time from
 //! the driver's `nvEncodeAPI64.dll`, on the shared D3D11 device: ultra-low-latency tuning, CBR
 //! with a short VBV, no B-frames, infinite GOP with IDR on demand (plus a time-based safety
-//! keyframe), optional intra refresh, live bitrate and frame-rate changes through
+//! keyframe), live bitrate and frame-rate changes through
 //! `nvEncReconfigureEncoder`. Needs driver 522.25 or later (API 12.0); AV1 needs an RTX 40-series
 //! (Ada) or newer GPU.
 //!
@@ -11,11 +11,10 @@
 
 mod sys;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::ffi::{c_void, CStr};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use windows::core::{Interface, GUID};
@@ -28,76 +27,25 @@ use windows::Win32::System::LibraryLoader::{
 use self::sys::*;
 use super::bitstream::Normalizer;
 use super::device::Gpu;
-use super::input::InputStage;
 use super::preset::{preset, Preset};
-use super::stats::StatsWindow;
+use super::session::{trim, EncoderThread, InputStage, Msg, Pending, Shared};
 use super::texture::Surface;
-use super::thread::{Com, Mmcss};
-use super::EncoderOptions;
-use crate::{
-    Codec, ContentMode, EncodedFrame, EncodedSink, Encoder, EncoderConfig, EncoderStats, Frame,
-    Result, StreamError,
-};
+use crate::{Codec, ContentMode, EncodedFrame, EncodedSink, EncoderConfig, Result, StreamError};
 
 // The header's GUIDs (bindgen can't translate `static const GUID`), copied from nvEncodeAPI.h
 // 12.0.
-const CODEC_H264: GUID = GUID::from_values(
-    0x6bc82762,
-    0x4e63,
-    0x4ca4,
-    [0xaa, 0x85, 0x1e, 0x50, 0xf3, 0x21, 0xf6, 0xbf],
-);
-const CODEC_HEVC: GUID = GUID::from_values(
-    0x790cdc88,
-    0x4522,
-    0x4d7b,
-    [0x94, 0x25, 0xbd, 0xa9, 0x97, 0x5f, 0x76, 0x03],
-);
-const CODEC_AV1: GUID = GUID::from_values(
-    0x0a352289,
-    0x0aa7,
-    0x4759,
-    [0x86, 0x2d, 0x5d, 0x15, 0xcd, 0x16, 0xd2, 0x54],
-);
-const H264_PROFILE_HIGH: GUID = GUID::from_values(
-    0xe7cbc309,
-    0x4f7a,
-    0x4b89,
-    [0xaf, 0x2a, 0xd5, 0x37, 0xc9, 0x2b, 0xe3, 0x10],
-);
-const HEVC_PROFILE_MAIN: GUID = GUID::from_values(
-    0xb514c39a,
-    0xb55b,
-    0x40fa,
-    [0x87, 0x8f, 0xf1, 0x25, 0x3b, 0x4d, 0xfd, 0xec],
-);
-const AV1_PROFILE_MAIN: GUID = GUID::from_values(
-    0x5f2a39f5,
-    0xf14e,
-    0x4f95,
-    [0x9a, 0x9e, 0xb7, 0x6d, 0x56, 0x8f, 0xcf, 0x97],
-);
+const CODEC_H264: GUID = GUID::from_u128(0x6bc82762_4e63_4ca4_aa85_1e50f321f6bf);
+const CODEC_HEVC: GUID = GUID::from_u128(0x790cdc88_4522_4d7b_9425_bda9975f7603);
+const CODEC_AV1: GUID = GUID::from_u128(0x0a352289_0aa7_4759_862d_5d15cd16d254);
+const H264_PROFILE_HIGH: GUID = GUID::from_u128(0xe7cbc309_4f7a_4b89_af2a_d537c92be310);
+const HEVC_PROFILE_MAIN: GUID = GUID::from_u128(0xb514c39a_b55b_40fa_878f_f1253b4dfdec);
+const AV1_PROFILE_MAIN: GUID = GUID::from_u128(0x5f2a39f5_f14e_4f95_9a9e_b76d568fcf97);
 /// P2: faster still, for HEVC motion at sizes and rates P3 cannot keep up with.
-const PRESET_P2: GUID = GUID::from_values(
-    0xf581cfb8,
-    0x88d6,
-    0x4381,
-    [0x93, 0xf0, 0xdf, 0x13, 0xf9, 0xc2, 0x7d, 0xab],
-);
+const PRESET_P2: GUID = GUID::from_u128(0xf581cfb8_88d6_4381_93f0_df13f9c27dab);
 /// P3: faster, for motion (games, video) at high frame rates.
-const PRESET_P3: GUID = GUID::from_values(
-    0x36850110,
-    0x3a07,
-    0x441f,
-    [0x94, 0xd5, 0x36, 0x70, 0x63, 0x1f, 0x91, 0xf6],
-);
+const PRESET_P3: GUID = GUID::from_u128(0x36850110_3a07_441f_94d5_3670631f91f6);
 /// P5: slower, better per-frame quality, for detail (text, code).
-const PRESET_P5: GUID = GUID::from_values(
-    0x21c6e6b4,
-    0x297a,
-    0x4cba,
-    [0x99, 0x8f, 0xb6, 0xcb, 0xde, 0x72, 0xad, 0xe3],
-);
+const PRESET_P5: GUID = GUID::from_u128(0x21c6e6b4_297a_4cba_998f_b6cbde72ade3);
 
 // The header's struct version macros: NVENCAPI_STRUCT_VERSION(v) = API version | v << 16 | 7 << 28.
 const fn struct_version(v: u32) -> u32 {
@@ -199,27 +147,16 @@ fn codec_guid(codec: Codec) -> GUID {
     }
 }
 
-/// (adapter LUID low, high, codec) -> whether NVENC encodes it.
-type Availability = HashMap<(u32, i32, Codec), bool>;
-
 /// Whether NVENC can encode `codec` on the shared device (cached per GPU and codec).
 pub(crate) fn available(gpu: &Gpu, codec: Codec) -> bool {
-    static CACHE: Mutex<Option<Availability>> = Mutex::new(None);
+    static CACHE: Mutex<Vec<(u32, i32, Codec, bool)>> = Mutex::new(Vec::new());
+    let cache = || CACHE.lock().unwrap_or_else(PoisonError::into_inner);
     let key = (gpu.luid.LowPart, gpu.luid.HighPart, codec);
-    if let Some(&known) = CACHE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get_or_insert_with(HashMap::new)
-        .get(&key)
-    {
+    if let Some(&(.., known)) = cache().iter().find(|e| (e.0, e.1, e.2) == key) {
         return known;
     }
     let ok = RawSession::open(gpu).is_ok_and(|s| s.supports(codec));
-    CACHE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get_or_insert_with(HashMap::new)
-        .insert(key, ok);
+    cache().push((key.0, key.1, key.2, ok));
     ok
 }
 
@@ -346,157 +283,24 @@ impl Drop for RawSession {
     }
 }
 
-pub(crate) struct NvencEncoder {
-    tx: Sender<Msg>,
-    thread: Option<JoinHandle<()>>,
-    shared: Arc<Shared>,
-    name: String,
-}
-
-#[derive(Default)]
-struct Shared {
-    stats: Mutex<StatsWindow>,
-    failed: Mutex<Option<String>>,
-}
-
-enum Msg {
-    Frame {
-        surface: Surface,
-        timestamp_us: i64,
-        keyframe: bool,
-        submitted: Instant,
-    },
-    Rate {
-        bitrate: u64,
-        fps: u32,
-    },
-    Stop,
-}
-
-impl NvencEncoder {
-    pub(crate) fn new(
-        gpu: &Arc<Gpu>,
-        config: &EncoderConfig,
-        options: &EncoderOptions,
-        out: EncodedSink,
-    ) -> Result<Self> {
-        let (tx, rx) = mpsc::channel::<Msg>();
-        let (ready_tx, ready_rx) = mpsc::channel::<Result<()>>();
-        let shared = Arc::new(Shared::default());
-        let name = format!("NVIDIA NVENC {}", codec_name(config.codec));
-        let (gpu, config, intra_refresh, thread_shared) = (
-            gpu.clone(),
-            config.clone(),
-            options.intra_refresh,
-            shared.clone(),
-        );
-        let thread = std::thread::Builder::new()
-            .name("flux-encode-nvenc".into())
-            .spawn(move || {
-                let _com = Com::init();
-                let _mmcss = Mmcss::join("Capture");
-                match Session::open(&gpu, &config, intra_refresh) {
-                    Ok(session) => {
-                        let _ = ready_tx.send(Ok(()));
-                        session.run(rx, out, &thread_shared);
-                    }
-                    Err(e) => {
-                        let _ = ready_tx.send(Err(e));
-                    }
-                }
-            })
-            .map_err(|e| StreamError::Platform(format!("encoder thread: {e}")))?;
-        match ready_rx.recv() {
-            Ok(Ok(())) => Ok(Self {
-                tx,
-                thread: Some(thread),
-                shared,
-                name,
-            }),
-            Ok(Err(e)) => {
-                let _ = thread.join();
-                Err(e)
-            }
-            Err(_) => {
-                let _ = thread.join();
-                Err(StreamError::Platform(
-                    "encoder thread exited during setup".into(),
-                ))
-            }
-        }
-    }
-}
-
-pub(crate) fn codec_name(codec: Codec) -> &'static str {
-    match codec {
+/// A session on its own thread (MMCSS "Capture").
+pub(crate) fn open(
+    gpu: &Arc<Gpu>,
+    config: &EncoderConfig,
+    out: EncodedSink,
+) -> Result<EncoderThread> {
+    let codec = match config.codec {
         Codec::H264 => "H.264",
         Codec::Hevc => "HEVC",
         Codec::Av1 => "AV1",
-    }
-}
-
-impl Encoder for NvencEncoder {
-    fn encode(&mut self, frame: &Frame, force_keyframe: bool) -> Result<()> {
-        if let Some(e) = self
-            .shared
-            .failed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-        {
-            return Err(StreamError::Platform(e));
-        }
-        self.shared
-            .stats
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .frame_in();
-        self.tx
-            .send(Msg::Frame {
-                surface: frame.surface.clone(),
-                timestamp_us: frame.timestamp_us,
-                keyframe: force_keyframe,
-                submitted: Instant::now(),
-            })
-            .map_err(|_| StreamError::Platform("encoder stopped".into()))
-    }
-
-    fn set_rate(&mut self, bitrate_bps: u64, fps: u32) -> Result<()> {
-        self.tx
-            .send(Msg::Rate {
-                bitrate: bitrate_bps,
-                fps: fps.max(1),
-            })
-            .map_err(|_| StreamError::Platform("encoder stopped".into()))
-    }
-
-    fn stats(&self) -> EncoderStats {
-        self.shared
-            .stats
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .snapshot(Instant::now())
-    }
-
-    fn name(&self) -> String {
-        self.name.clone()
-    }
-}
-
-impl Drop for NvencEncoder {
-    fn drop(&mut self) {
-        let _ = self.tx.send(Msg::Stop);
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
-    }
-}
-
-struct Pending {
-    surface: Surface,
-    timestamp_us: i64,
-    keyframe: bool,
-    submitted: Instant,
+    };
+    let name = format!("NVIDIA NVENC {codec}");
+    let (gpu, config) = (gpu.clone(), config.clone());
+    EncoderThread::start(
+        "flux-encode-nvenc",
+        move |_| Ok((Session::open(&gpu, &config)?, name)),
+        move |session: Session, rx, shared| session.run(rx, out, shared),
+    )
 }
 
 struct Registered {
@@ -525,7 +329,7 @@ struct Session {
 }
 
 impl Session {
-    fn open(gpu: &Arc<Gpu>, cfg: &EncoderConfig, intra_refresh: bool) -> Result<Self> {
+    fn open(gpu: &Arc<Gpu>, cfg: &EncoderConfig) -> Result<Self> {
         let raw = RawSession::open(gpu)?;
         let codec = cfg.codec;
         if !raw.supports(codec) {
@@ -540,11 +344,6 @@ impl Session {
                 codec, cfg.width, cfg.height, cfg.fps,
             ));
         }
-        let intra_refresh = intra_refresh
-            && raw
-                .cap(codec, NV_ENC_CAPS_SUPPORT_INTRA_REFRESH)
-                .unwrap_or(0)
-                != 0;
 
         let preset = match preset(codec, cfg.mode, cfg.width, cfg.height, cfg.fps) {
             Preset::P2 => PRESET_P2,
@@ -575,7 +374,7 @@ impl Session {
         )?;
         let mut config = Box::new(preset_config.presetCfg);
         config.version = CONFIG_VER;
-        configure(&mut config, cfg, intra_refresh);
+        configure(&mut config, cfg);
 
         let mut init = NV_ENC_INITIALIZE_PARAMS {
             version: INITIALIZE_PARAMS_VER,
@@ -640,25 +439,15 @@ impl Session {
     /// Applies one message; frames go to `queue`. Returns false on `Stop`.
     fn handle(&mut self, msg: Msg, queue: &mut VecDeque<Pending>) -> bool {
         match msg {
-            Msg::Frame {
-                surface,
-                timestamp_us,
-                keyframe,
-                submitted,
-            } => {
-                queue.push_back(Pending {
-                    surface,
-                    timestamp_us,
-                    keyframe,
-                    submitted,
-                });
-            }
+            Msg::Frame(p) => queue.push_back(p),
             Msg::Rate { bitrate, fps } => {
                 // A refused change leaves the session running at its previous rate; the next
                 // estimate from the network tries again.
                 let _ = self.reconfigure(bitrate, fps);
             }
             Msg::Stop => return false,
+            // Media Foundation's.
+            Msg::Event { .. } | Msg::PumpFailed(_) => {}
         }
         true
     }
@@ -685,20 +474,7 @@ impl Session {
             if !running {
                 break;
             }
-            while queue.len() > QUEUE_MAX {
-                let dropped = queue.pop_front().expect("non-empty");
-                // A keyframe request must survive its frame being dropped.
-                if dropped.keyframe {
-                    if let Some(next) = queue.front_mut() {
-                        next.keyframe = true;
-                    }
-                }
-                shared
-                    .stats
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .dropped(1);
-            }
+            trim(&mut queue, QUEUE_MAX, shared);
             let Some(Pending {
                 surface,
                 timestamp_us,
@@ -716,11 +492,7 @@ impl Session {
                         .duration_since(submitted)
                         .as_micros()
                         .min(u128::from(u32::MAX)) as u32;
-                    shared
-                        .stats
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .frame_out(now, encode_us, keyframe);
+                    shared.stats().frame_out(now, encode_us);
                     sink(EncodedFrame {
                         codec: self.codec,
                         data,
@@ -731,24 +503,15 @@ impl Session {
                         encode_us,
                     });
                 }
-                Ok(None) => shared
-                    .stats
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .dropped(1),
+                Ok(None) => shared.stats().dropped(1),
                 Err(e) => {
-                    shared
-                        .stats
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .dropped(1);
+                    shared.stats().dropped(1);
                     consecutive_failures += 1;
                     // A lost device, or a session that fails every frame, is reported to the
                     // caller (which can open another, e.g. Media Foundation) instead of going
                     // dark.
                     if !self.gpu.alive() || consecutive_failures >= MAX_CONSECUTIVE_FAILURES {
-                        *shared.failed.lock().unwrap_or_else(PoisonError::into_inner) =
-                            Some(e.to_string());
+                        shared.fail(e.to_string());
                         break;
                     }
                 }
@@ -950,14 +713,12 @@ fn set_rate(config: &mut NV_ENC_CONFIG, bitrate: u64, fps: u32, mode: ContentMod
     rc.vbvInitialDelay = vbv;
 }
 
-fn configure(config: &mut NV_ENC_CONFIG, cfg: &EncoderConfig, intra_refresh: bool) {
+fn configure(config: &mut NV_ENC_CONFIG, cfg: &EncoderConfig) {
     config.gopLength = NVENC_INFINITE_GOPLENGTH;
     config.frameIntervalP = 1; // no B-frames
     config.rcParams.rateControlMode = NV_ENC_PARAMS_RC_CBR;
     config.rcParams.set_enableLookahead(0);
     set_rate(config, cfg.bitrate_bps, cfg.fps, cfg.mode);
-    let refresh_period = cfg.fps.max(1) * 2;
-    let refresh_count = (cfg.fps / 2).max(1);
     // SAFETY: the union arm written matches the codec this config is for.
     unsafe {
         match cfg.codec {
@@ -973,11 +734,6 @@ fn configure(config: &mut NV_ENC_CONFIG, cfg: &EncoderConfig, intra_refresh: boo
                 h.sliceModeData = 0;
                 h.chromaFormatIDC = 1;
                 bt709(&mut h.h264VUIParameters);
-                if intra_refresh {
-                    h.set_enableIntraRefresh(1);
-                    h.intraRefreshPeriod = refresh_period;
-                    h.intraRefreshCnt = refresh_count;
-                }
             }
             Codec::Hevc => {
                 config.profileGUID = HEVC_PROFILE_MAIN;
@@ -992,11 +748,6 @@ fn configure(config: &mut NV_ENC_CONFIG, cfg: &EncoderConfig, intra_refresh: boo
                 h.set_chromaFormatIDC(1);
                 h.set_pixelBitDepthMinus8(0);
                 bt709(&mut h.hevcVUIParameters);
-                if intra_refresh {
-                    h.set_enableIntraRefresh(1);
-                    h.intraRefreshPeriod = refresh_period;
-                    h.intraRefreshCnt = refresh_count;
-                }
             }
             Codec::Av1 => {
                 config.profileGUID = AV1_PROFILE_MAIN;
@@ -1013,11 +764,6 @@ fn configure(config: &mut NV_ENC_CONFIG, cfg: &EncoderConfig, intra_refresh: boo
                 a.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709;
                 a.matrixCoefficients = NV_ENC_VUI_MATRIX_COEFFS_BT709;
                 a.colorRange = 0;
-                if intra_refresh {
-                    a.set_enableIntraRefresh(1);
-                    a.intraRefreshPeriod = refresh_period;
-                    a.intraRefreshCnt = refresh_count;
-                }
             }
         }
     }

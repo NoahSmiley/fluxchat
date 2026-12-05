@@ -6,8 +6,8 @@
 //!   glyph rows and pictures, a panning noise "video", a moving block) into NV12 planes,
 //!   deterministically per frame number, so a receiver can compare what it decoded with the
 //!   exact source ([`Renderer::render_luma`]).
-//! * [`stamp`] writes and reads the frame number and capture time as large black and white
-//!   blocks in a band across the top, robust to compression and scaling.
+//! * [`stamp`] writes the frame number and capture time as large black and white blocks in a
+//!   band across the top, robust to compression and scaling (the harness reads them back).
 //! * [`start`] (macOS) runs it as a capture source: IOSurface-backed NV12 frames at any
 //!   size and rate (2560x1440 at 120 fps and up), plus optional stereo test audio.
 
@@ -87,28 +87,6 @@ pub mod stamp {
         out
     }
 
-    pub fn decode(cells: &[bool; CELLS]) -> Option<(u32, u64)> {
-        if !cells[0] || cells[1] || cells[82] || !cells[83] {
-            return None;
-        }
-        let mut data: u128 = 0;
-        for c in &cells[2..74] {
-            data = (data << 1) | *c as u128;
-        }
-        let mut crc = 0u8;
-        for c in &cells[74..82] {
-            crc = (crc << 1) | *c as u8;
-        }
-        let bytes: Vec<u8> = (0..9).rev().map(|i| (data >> (i * 8)) as u8).collect();
-        if crc8(&bytes) != crc {
-            return None;
-        }
-        Some((
-            (data >> TIME_BITS) as u32,
-            (data as u64) & ((1u64 << TIME_BITS) - 1),
-        ))
-    }
-
     /// Writes the stamp into a luma plane (and makes the band's chroma neutral when given).
     pub fn write(
         y: &mut [u8],
@@ -142,35 +120,6 @@ pub mod stamp {
                 uv[r * uv_stride..r * uv_stride + w].fill(128);
             }
         }
-    }
-
-    /// Reads a stamp back from a luma plane (any size the frame was scaled to).
-    pub fn read(y: &[u8], y_stride: usize, width: u32, height: u32) -> Option<(u32, u64)> {
-        let mut cells = [false; CELLS];
-        for row in 0..ROWS {
-            let (y0, y1) = cell_y(height, row);
-            let (sy0, sy1) = (y0 + (y1 - y0) / 4, y1 - (y1 - y0) / 4);
-            for col in 0..COLS {
-                let (x0, x1) = cell_x(width, col);
-                let (sx0, sx1) = (x0 + (x1 - x0) / 4, x1 - (x1 - x0) / 4);
-                let (mut sum, mut n) = (0u32, 0u32);
-                for line in sy0..sy1.max(sy0 + 1) {
-                    let start = line * y_stride + sx0;
-                    let end = line * y_stride + sx1.max(sx0 + 1);
-                    let px = y.get(start..end)?;
-                    sum += px.iter().map(|v| *v as u32).sum::<u32>();
-                    n += px.len() as u32;
-                }
-                cells[(row * COLS + col) as usize] = sum / n.max(1) > 125;
-            }
-        }
-        decode(&cells)
-    }
-
-    /// The capture time in full from its 40-bit stamp, given a clock reading taken after it.
-    pub fn unwrap_time(stamp_us: u64, now_us: u64) -> u64 {
-        let m = 1u64 << TIME_BITS;
-        now_us - (now_us.wrapping_sub(stamp_us) % m)
     }
 }
 
@@ -320,10 +269,6 @@ impl Renderer {
         }
     }
 
-    pub fn size(&self) -> (u32, u32) {
-        (self.width, self.height)
-    }
-
     /// The panning box: where it is and which part of the noise it shows on frame `n`.
     fn video_box(&self, n: u64) -> (usize, usize, usize, usize, usize, usize) {
         let (w, h) = (self.width as usize, self.height as usize);
@@ -399,60 +344,6 @@ impl Renderer {
         self.render_nv12(n, &mut y, w, &mut uv, w);
         y
     }
-}
-
-/// PSNR (dB) and SSIM of `got` against `want` (8-bit luma, same size, rows `width` apart),
-/// over rows `from_row..height` (the stamp band above is left out). SSIM on 8x8 blocks with
-/// the usual constants.
-pub fn luma_quality(
-    want: &[u8],
-    got: &[u8],
-    width: usize,
-    height: usize,
-    from_row: usize,
-) -> (f64, f64) {
-    let mut se = 0f64;
-    let mut n = 0u64;
-    for r in from_row..height {
-        for c in 0..width {
-            let d = want[r * width + c] as f64 - got[r * width + c] as f64;
-            se += d * d;
-            n += 1;
-        }
-    }
-    let mse = se / n.max(1) as f64;
-    let psnr = if mse <= 1e-10 {
-        99.0
-    } else {
-        10.0 * (255.0f64 * 255.0 / mse).log10()
-    };
-    let (c1, c2) = ((0.01f64 * 255.0).powi(2), (0.03f64 * 255.0).powi(2));
-    let mut ssim_sum = 0f64;
-    let mut blocks = 0u64;
-    let start = from_row.div_ceil(8) * 8;
-    for by in (start..height.saturating_sub(7)).step_by(8) {
-        for bx in (0..width.saturating_sub(7)).step_by(8) {
-            let (mut sa, mut sb, mut saa, mut sbb, mut sab) = (0f64, 0f64, 0f64, 0f64, 0f64);
-            for r in 0..8 {
-                for c in 0..8 {
-                    let a = want[(by + r) * width + bx + c] as f64;
-                    let b = got[(by + r) * width + bx + c] as f64;
-                    sa += a;
-                    sb += b;
-                    saa += a * a;
-                    sbb += b * b;
-                    sab += a * b;
-                }
-            }
-            let k = 64.0;
-            let (ma, mb) = (sa / k, sb / k);
-            let (va, vb, cov) = (saa / k - ma * ma, sbb / k - mb * mb, sab / k - ma * mb);
-            ssim_sum += ((2.0 * ma * mb + c1) * (2.0 * cov + c2))
-                / ((ma * ma + mb * mb + c1) * (va + vb + c2));
-            blocks += 1;
-        }
-    }
-    (psnr, ssim_sum / blocks.max(1) as f64)
 }
 
 #[cfg(target_os = "macos")]
@@ -579,78 +470,5 @@ mod mac_source {
         fn drop(&mut self) {
             self.stop();
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stamps_round_trip_at_any_size() {
-        for (w, h) in [(2560u32, 1440u32), (1280, 720), (640, 360), (3456, 2234)] {
-            let mut r = Renderer::new(w, h);
-            let (w, h) = r.size();
-            let mut y = vec![0u8; (w * h) as usize];
-            let mut uv = vec![0u8; (w * h / 2) as usize];
-            r.render_nv12(77, &mut y, w as usize, &mut uv, w as usize);
-            let t = wall_us();
-            stamp::write(
-                &mut y,
-                w as usize,
-                Some((&mut uv, w as usize)),
-                w,
-                h,
-                123_456,
-                t,
-            );
-            let (f, s) = stamp::read(&y, w as usize, w, h).expect("stamp");
-            assert_eq!(f, 123_456);
-            assert_eq!(stamp::unwrap_time(s, t + 5_000), t);
-        }
-    }
-
-    #[test]
-    fn stamps_survive_scaling_to_any_rung() {
-        let (w, h) = (3456u32, 2234u32);
-        let mut y = vec![128u8; (w * h) as usize];
-        stamp::write(&mut y, w as usize, None, w, h, 4242, 99_000);
-        for (sw, sh) in [(2228u32, 1440u32), (1670, 1080), (1114, 720), (556, 360)] {
-            // Box-ish downscale (nearest of each output pixel's centre).
-            let mut out = vec![0u8; (sw * sh) as usize];
-            for r in 0..sh {
-                for c in 0..sw {
-                    let sr = ((r as f64 + 0.5) * h as f64 / sh as f64) as u32;
-                    let sc = ((c as f64 + 0.5) * w as f64 / sw as f64) as u32;
-                    out[(r * sw + c) as usize] = y[(sr * w + sc) as usize];
-                }
-            }
-            assert_eq!(
-                stamp::read(&out, sw as usize, sw, sh),
-                Some((4242, 99_000)),
-                "{sw}x{sh}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_damaged_stamp_is_rejected() {
-        let mut cells = stamp::bits(42, 1_000_000);
-        assert_eq!(stamp::decode(&cells), Some((42, 1_000_000)));
-        cells[10] = !cells[10];
-        assert_eq!(stamp::decode(&cells), None);
-    }
-
-    #[test]
-    fn content_moves_and_repeats_exactly() {
-        let mut r = Renderer::new(640, 360);
-        let a = r.render_luma(5);
-        let b = r.render_luma(6);
-        assert_ne!(a, b);
-        assert_eq!(a, r.render_luma(5));
-        let (psnr, ssim) = luma_quality(&a, &a, 640, 360, 0);
-        assert!(psnr > 90.0 && (ssim - 1.0).abs() < 1e-9);
-        let (psnr, _) = luma_quality(&a, &b, 640, 360, 0);
-        assert!(psnr < 30.0);
     }
 }

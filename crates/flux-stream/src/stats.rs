@@ -1,6 +1,5 @@
 //! Encoder statistics as the contract defines them (`EncoderStats`): running counts plus the
-//! mean and worst encode time over the last second. Shared by the Media Foundation and NVENC
-//! encoders; platform-free so `tests/windows_pure.rs` tests it on any host.
+//! mean and worst encode time over the last second. Shared by every encoder.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -21,11 +20,8 @@ impl StatsWindow {
         self.totals.frames_in += 1;
     }
 
-    pub(crate) fn frame_out(&mut self, at: Instant, encode_us: u32, keyframe: bool) {
+    pub(crate) fn frame_out(&mut self, at: Instant, encode_us: u32) {
         self.totals.frames_out += 1;
-        if keyframe {
-            self.totals.keyframes += 1;
-        }
         self.recent.push_back((at, encode_us));
         self.prune(at);
     }
@@ -73,17 +69,16 @@ mod tests {
         for _ in 0..3 {
             s.frame_in();
         }
-        s.frame_out(t0, 9_000, true);
-        s.frame_out(t0 + Duration::from_millis(1_200), 2_000, false);
-        s.frame_out(t0 + Duration::from_millis(1_300), 4_000, false);
+        s.frame_out(t0, 9_000);
+        s.frame_out(t0 + Duration::from_millis(1_200), 2_000);
+        s.frame_out(t0 + Duration::from_millis(1_300), 4_000);
         s.dropped(1);
 
         let snap = s.snapshot(t0 + Duration::from_millis(1_400));
         assert_eq!(snap.frames_in, 3);
         assert_eq!(snap.frames_out, 3);
         assert_eq!(snap.frames_dropped, 1);
-        assert_eq!(snap.keyframes, 1);
-        // The 9 ms keyframe fell out of the window.
+        // The 9 ms frame fell out of the window.
         assert_eq!(snap.encode_us_mean, 3_000);
         assert_eq!(snap.encode_us_max, 4_000);
 
