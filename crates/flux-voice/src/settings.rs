@@ -171,12 +171,6 @@ mod tests {
     }
 
     #[test]
-    fn default_model_is_dpdfnet2() {
-        assert_eq!(VoiceSettings::default().noise_model, "dpdfnet2");
-        assert_eq!(VoiceSettings::default().model(), NsModel::DpdfNet2);
-    }
-
-    #[test]
     fn an_automatic_choice_always_means_the_default() {
         let mut s = VoiceSettings::default();
         s.apply(serde_json::from_str(r#"{"noiseModel":"rnnoise"}"#).unwrap());

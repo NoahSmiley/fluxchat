@@ -63,23 +63,23 @@ mod tests {
         let t0 = Instant::now();
         let l = |db: f32| vec![("bob".to_string(), db)];
         assert_eq!(t.update(&l(-30.0), None, t0), Some(vec!["bob".into()]));
-        // Between the thresholds: still speaking, no change reported.
+        // Between the thresholds, past the hold: still speaking, no change reported.
         assert_eq!(
-            t.update(&l(-46.0), None, t0 + Duration::from_millis(50)),
+            t.update(&l(-46.0), None, t0 + Duration::from_millis(400)),
             None
         );
         // Quiet, but within the hold.
         assert_eq!(
-            t.update(&l(-70.0), None, t0 + Duration::from_millis(100)),
+            t.update(&l(-70.0), None, t0 + Duration::from_millis(450)),
             None
         );
         assert_eq!(
-            t.update(&l(-70.0), None, t0 + Duration::from_millis(500)),
+            t.update(&l(-70.0), None, t0 + Duration::from_millis(800)),
             Some(vec![])
         );
         // Below the start threshold does not start.
         assert_eq!(
-            t.update(&l(-45.0), None, t0 + Duration::from_millis(600)),
+            t.update(&l(-45.0), None, t0 + Duration::from_millis(900)),
             None
         );
     }

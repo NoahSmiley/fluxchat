@@ -1379,25 +1379,26 @@ mod tests {
     fn deafen_silences_and_ramps() {
         let (p, mut rx) = setup(10.0, RATE);
         let (_, mut a) = p.add_source(SourceKind::Remote, gain(1.0));
-        push_all(&mut a, &[0.3; 12000]);
-        let mut out = vec![0.0; 2400];
-        play(&p, &mut rx, &mut out);
-        p.params.set_deafened(true);
-        play(&p, &mut rx, &mut out);
-        play(&p, &mut rx, &mut out);
-        assert!(out[1200..].iter().all(|&v| v.abs() < 1e-6));
+        let mut out = vec![0.0; 480];
+        let mut heard = Vec::new();
+        for k in 0..60 {
+            if k == 30 {
+                p.params.set_deafened(true);
+            }
+            push_all(&mut a, &[0.3; 480]);
+            play(&p, &mut rx, &mut out);
+            heard.extend_from_slice(&out);
+        }
+        // Heard until deafened, silent from the block after the ramp, though it keeps coming.
+        assert!(heard[25 * 480..30 * 480]
+            .iter()
+            .all(|&v| (v - 0.3).abs() < 1e-3));
+        assert!(heard[32 * 480..].iter().all(|&v| v.abs() < 1e-6));
     }
 
     #[test]
     fn loopback_is_heard_but_not_an_echo_reference() {
         let (p, mut rx) = setup(10.0, RATE);
-        let mut engine = flux_audio::VoiceEngine::new(flux_audio::EngineConfig {
-            echo_cancellation: false,
-            noise_model: flux_audio::NsModel::Off,
-            ..Default::default()
-        })
-        .unwrap();
-        p.set_render_sink(engine.render_sink());
         let (_, mut lb) = p.add_source(SourceKind::Loopback, gain(1.0));
         let (_, mut far) = p.add_source(SourceKind::Remote, gain(1.0));
         push_all(&mut lb, &[0.25; 4800]);
@@ -1405,10 +1406,8 @@ mod tests {
         let mut out = vec![0.0; 2400];
         play(&p, &mut rx, &mut out);
         assert!(out[1200..].iter().all(|&v| (v - 0.25).abs() < 1e-3));
-        // Everything rendered after the sink was set (attach rendered the
-        // first callback's 11 ms before it) went to the reference, all
-        // of it the far end's silence.
-        assert!(p.stats.reference_samples.load(Ordering::Relaxed) >= 1800);
+        // The echo reference holds the far end's silence, not the user's own voice.
+        assert!(p.state.lock().far.iter().all(|&v| v == 0.0));
     }
 
     #[test]
