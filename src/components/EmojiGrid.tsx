@@ -48,10 +48,7 @@ function useNearViewport(ref: RefObject<HTMLElement | null>, root: RefObject<HTM
   const [near, setNear] = useState(eager);
   useEffect(() => {
     const el = ref.current;
-    if (near || !el || typeof IntersectionObserver === "undefined") {
-      if (!near && typeof IntersectionObserver === "undefined") setNear(true);
-      return;
-    }
+    if (near || !el) return;
     const observer = new IntersectionObserver(
       ([entry]) => { if (entry.isIntersecting) setNear(true); },
       { root: root.current, rootMargin: "240px 0px" },
