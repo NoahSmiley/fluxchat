@@ -17,12 +17,12 @@
    from those, so a custom theme re-skins the whole app. Component CSS uses these tokens only. */
 :root {
   /* Theme API: Liminal values */
-  --bg-primary: #0f1012;
-  --bg-secondary: #141518;
-  --bg-tertiary: #1a1b1f;
-  --bg-hover: #212227;
-  --bg-input: #17181c;
-  --border: #26282d;
+  --bg-primary: #090a0b;
+  --bg-secondary: #0d0e10;
+  --bg-tertiary: #121316;
+  --bg-hover: #191a1e;
+  --bg-input: #0f1013;
+  --border: #1c1e22;
   --text-primary: #ededef;
   --text-secondary: #a3a6ad;
   --text-muted: #6e717a;
