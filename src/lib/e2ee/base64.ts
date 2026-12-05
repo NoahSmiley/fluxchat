@@ -1,4 +1,4 @@
-// Base64 for the call encryption's wire messages and the screen keys sent to pop-outs.
+// Base64 of bytes: the DM and call encryption's wire formats, and the screen keys sent to pop-outs.
 
 export function toBase64(bytes: Uint8Array): string {
   let binary = "";

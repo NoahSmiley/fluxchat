@@ -2,6 +2,7 @@
 // from the ECDH secret of the two identities via HKDF-SHA256. Messages are AES-256-GCM
 // with the 12-byte IV prepended, base64-encoded. Every parameter here is part of the stored
 // and wire format: changing one makes existing messages unreadable.
+import { fromBase64, toBase64 } from "./e2ee/base64.js";
 import { settle } from "./e2ee/db.js";
 
 const ECDH = { name: "ECDH", namedCurve: "P-256" };
@@ -75,11 +76,11 @@ export async function deriveDMKey(myPrivate: CryptoKey, theirPublic: CryptoKey, 
 export async function encrypt(plaintext: string, key: CryptoKey): Promise<string> {
   const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
   const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(plaintext));
-  return btoa(Array.from([...iv, ...new Uint8Array(ciphertext)], (byte) => String.fromCharCode(byte)).join(""));
+  return toBase64(new Uint8Array([...iv, ...new Uint8Array(ciphertext)]));
 }
 
 export async function decrypt(sealed: string, key: CryptoKey): Promise<string> {
-  const data = Uint8Array.from(atob(sealed), (char) => char.charCodeAt(0));
+  const data = fromBase64(sealed);
   const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv: data.slice(0, IV_BYTES) }, key, data.slice(IV_BYTES));
   return new TextDecoder().decode(plaintext);
 }
