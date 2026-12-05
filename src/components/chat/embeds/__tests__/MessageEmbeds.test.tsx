@@ -1,30 +1,13 @@
-import { describe, it, expect, vi, beforeAll, afterEach } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import type { Embed } from "@/types/shared.js";
 import { MessageEmbeds } from "../MessageEmbeds.js";
 import { primeEmbed } from "../useLinkEmbed.js";
+import { container, render, setupRender } from "@/test/render.js";
+
+setupRender();
 
 vi.mock("@/lib/api/index.js", () => ({ getLinkPreview: vi.fn(async () => null) }));
-
-let root: Root;
-let container: HTMLDivElement;
-
-beforeAll(() => {
-  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-});
-
-afterEach(() => {
-  act(() => root.unmount());
-  container.remove();
-});
-
-function render(node: React.ReactNode) {
-  container = document.createElement("div");
-  document.body.appendChild(container);
-  root = createRoot(container);
-  act(() => root.render(node));
-}
 
 const article: Embed = {
   url: "https://news.example/story",
