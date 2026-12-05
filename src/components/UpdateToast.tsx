@@ -18,51 +18,24 @@ export function UpdateToastView({ status, version, progress, state, onInstall, o
   onRelaunch: () => void;
   onDismiss: () => void;
 }) {
-  switch (status) {
-    case "available":
-      return (
-        <Toast
-          state={state}
-          icon={<ArrowDownToLine />}
-          title={version ? `Flux ${version} is available` : "An update is available"}
-          description="Download it now; a restart finishes the update."
-          actions={(
-            <>
-              <Button size="sm" variant="ghost" onClick={onDismiss}>Later</Button>
-              <Button size="sm" variant="primary" onClick={onInstall}>Update</Button>
-            </>
-          )}
-        />
-      );
-    case "downloading":
-      return (
-        <Toast
-          state={state}
-          icon={<Spinner size={16} label="Downloading" />}
-          title={<>Downloading update <span className="tabular-nums">{progress}%</span></>}
-        />
-      );
-    case "ready":
-      return (
-        <Toast
-          state={state}
-          icon={<RotateCw />}
-          title="Update ready"
-          description="Restart Flux to finish updating."
-          actions={<Button size="sm" variant="primary" onClick={onRelaunch}>Restart</Button>}
-        />
-      );
-    case "error":
-      return (
-        <Toast
-          state={state}
-          icon={<CircleAlert />}
-          title="The update didn't install"
-          description="Flux will try again next time it starts."
-          actions={<Button size="sm" variant="ghost" onClick={onDismiss}>Dismiss</Button>}
-        />
-      );
-  }
+  const dismiss = (label: string) => <Button size="sm" variant="ghost" onClick={onDismiss}>{label}</Button>;
+  const toast = {
+    available: {
+      icon: <ArrowDownToLine />,
+      title: version ? `Flux ${version} is available` : "An update is available",
+      description: "Download it now; a restart finishes the update.",
+      actions: <>{dismiss("Later")}<Button size="sm" variant="primary" onClick={onInstall}>Update</Button></>,
+    },
+    downloading: { icon: <Spinner size={16} label="Downloading" />, title: <>Downloading update <span className="tabular-nums">{progress}%</span></> },
+    ready: {
+      icon: <RotateCw />,
+      title: "Update ready",
+      description: "Restart Flux to finish updating.",
+      actions: <Button size="sm" variant="primary" onClick={onRelaunch}>Restart</Button>,
+    },
+    error: { icon: <CircleAlert />, title: "The update didn't install", description: "Flux will try again next time it starts.", actions: dismiss("Dismiss") },
+  }[status];
+  return <Toast state={state} {...toast} />;
 }
 
 const isShown = (status: UpdateStatus): status is ShownStatus =>

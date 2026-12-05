@@ -67,6 +67,18 @@ export function SettingsError({ children }: { children: ReactNode }) {
   return <p className="settings-error" role="alert">{children}</p>;
 }
 
+/** A thin bar with the percentage beside it (an update downloading, an emoji uploading). */
+export function SettingsProgress({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="progress" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value}>
+      <div className="progress-track">
+        <div className="progress-fill" style={{ width: `${value}%` }} />
+      </div>
+      <span className="progress-value">{value}%</span>
+    </div>
+  );
+}
+
 /**
  * While `active`, Escape inside `ref` calls `onEscape` instead of closing the settings sheet:
  * an inline edit (username, server name) cancels first, and the next Escape closes the sheet.
