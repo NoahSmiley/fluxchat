@@ -147,22 +147,15 @@ fn read_og_object(meta: &mut PageMeta, key: &str, content: &str) {
             }),
             None => {}
         },
-        ":width" => {
-            if let Some(last) = list.last_mut() {
-                last.width = last.width.or(text::dimension(content));
+        _ => {
+            let Some(last) = list.last_mut() else { return };
+            match prop {
+                ":width" => last.width = last.width.or(text::dimension(content)),
+                ":height" => last.height = last.height.or(text::dimension(content)),
+                ":type" => last.mime = Some(content.to_ascii_lowercase()),
+                _ => {}
             }
         }
-        ":height" => {
-            if let Some(last) = list.last_mut() {
-                last.height = last.height.or(text::dimension(content));
-            }
-        }
-        ":type" => {
-            if let Some(last) = list.last_mut() {
-                last.mime = Some(content.trim().to_ascii_lowercase());
-            }
-        }
-        _ => {}
     }
 }
 
