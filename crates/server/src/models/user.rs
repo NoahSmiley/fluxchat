@@ -9,10 +9,6 @@ pub struct MemberWithUser {
     pub joined_at: String,
     pub username: String,
     pub image: Option<String>,
-    pub ring_style: String,
-    pub ring_spin: bool,
-    pub steam_id: Option<String>,
-    pub ring_pattern_seed: Option<i64>,
     pub banner_css: Option<String>,
     pub banner_pattern_seed: Option<i64>,
 }

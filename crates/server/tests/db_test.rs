@@ -95,12 +95,14 @@ async fn upgraded_legacy_database_matches_a_fresh_one() {
     assert_eq!(index_columns, ["userId", "providerId"]);
 }
 
-/// Tables that older databases still have, with rows in them, though nothing
-/// uses them any more: the per-server voice key from before calls used MLS,
-/// and the roadmap, image gallery and email allow-list. Opening such a
-/// database the way the server does drops them and keeps everything else.
+/// Tables and columns that older databases still have, with data in them,
+/// though nothing uses them any more: the per-server voice key from before
+/// calls used MLS, the roadmap, image gallery and email allow-list, and the
+/// users' ring styles and Steam ID. Opening such a database the way the server
+/// does drops them and keeps everything else.
 #[tokio::test]
-async fn opening_an_older_database_drops_the_tables_nothing_uses() {
+async fn opening_an_older_database_drops_what_nothing_uses() {
+    const DROPPED_COLUMNS: [&str; 4] = ["ring_style", "ring_spin", "ring_pattern_seed", "steam_id"];
     const DROPPED: [&str; 6] = [
         "server_keys",
         "roadmap_items",
@@ -148,8 +150,13 @@ async fn opening_an_older_database_drops_the_tables_nothing_uses() {
             email TEXT UNIQUE NOT NULL,
             added_by TEXT NOT NULL REFERENCES "user"(id)
         )"#,
-        r#"INSERT INTO "user" (id, name, username, email, createdAt, updatedAt)
-           VALUES ('u1', 'U', 'u', 'u@example.com', '', '')"#,
+        r#"ALTER TABLE "user" ADD COLUMN ring_style TEXT NOT NULL DEFAULT 'default'"#,
+        r#"ALTER TABLE "user" ADD COLUMN ring_spin INTEGER NOT NULL DEFAULT 0"#,
+        r#"ALTER TABLE "user" ADD COLUMN ring_pattern_seed INTEGER"#,
+        r#"ALTER TABLE "user" ADD COLUMN steam_id TEXT"#,
+        r#"INSERT INTO "user" (id, name, username, email, createdAt, updatedAt,
+                               ring_style, ring_spin, ring_pattern_seed, steam_id)
+           VALUES ('u1', 'U', 'u', 'u@example.com', '', '', 'pulse', 1, 42, '7656')"#,
         r#"INSERT INTO "servers" (id, name, owner_id, invite_code, created_at)
            VALUES ('s1', 'flux', 'u1', 'code', '')"#,
         r#"INSERT INTO "attachments" (id, uploader_id, filename, content_type, size, created_at)
@@ -169,6 +176,9 @@ async fn opening_an_older_database_drops_the_tables_nothing_uses() {
     let tables = columns(&pool).await;
     for table in DROPPED {
         assert!(!tables.contains_key(table), "{table} is still there");
+    }
+    for column in DROPPED_COLUMNS {
+        assert!(!tables["user"].contains(column), "user.{column} is still there");
     }
     for table in ["user", "servers", "attachments"] {
         let rows: i64 = sqlx::query_scalar(&format!(r#"SELECT COUNT(*) FROM "{table}""#))

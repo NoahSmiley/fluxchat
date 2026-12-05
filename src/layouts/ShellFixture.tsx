@@ -36,8 +36,7 @@ const SERVER_ID = "fx-server";
 const NOW = "2026-03-01T12:00:00Z";
 
 const member = (userId: string, username: string, role: MemberWithUser["role"] = "member"): MemberWithUser => ({
-  userId, serverId: SERVER_ID, role, joinedAt: NOW, username, image: null, ringStyle: "default", ringSpin: false,
-  steamId: null, ringPatternSeed: null, bannerCss: null, bannerPatternSeed: null,
+  userId, serverId: SERVER_ID, role, joinedAt: NOW, username, image: null, bannerCss: null, bannerPatternSeed: null,
 });
 
 const MEMBERS: MemberWithUser[] = [
@@ -109,7 +108,7 @@ function useFixtureStores(params: URLSearchParams) {
     };
 
     useAuthStore.setState({
-      user: { id: "u-noah", email: "noah@example.com", username: "noah", ringStyle: "default", ringSpin: false },
+      user: { id: "u-noah", email: "noah@example.com", username: "noah" },
       error: params.get("login") === "error" ? "Sign-in didn't finish. The browser window was closed before Athion answered." : null,
       ssoPolling: params.get("login") === "waiting",
       startSSO: async () => {},

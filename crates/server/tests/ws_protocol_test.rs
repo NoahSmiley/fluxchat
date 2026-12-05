@@ -166,14 +166,8 @@ fn server_events() {
             username: s("al"),
             image: None,
             role: s("member"),
-            ring_style: s("default"),
-            ring_spin: false,
-            ring_pattern_seed: None,
-            banner_css: None,
-            banner_pattern_seed: Some(4),
         }),
-        json!({"type": "member_joined", "serverId": "s1", "userId": "u1", "username": "al", "image": null, "role": "member",
-               "ringStyle": "default", "ringSpin": false, "bannerPatternSeed": 4})
+        json!({"type": "member_joined", "serverId": "s1", "userId": "u1", "username": "al", "image": null, "role": "member"})
     );
     assert_eq!(
         encode(ServerEvent::ChannelUpdate {
@@ -188,13 +182,8 @@ fn server_events() {
             user_id: s("u1"),
             username: Some(s("al")),
             image: Some(None),
-            ring_style: None,
-            ring_spin: Some(true),
-            ring_pattern_seed: None,
-            banner_css: None,
-            banner_pattern_seed: None,
         }),
-        json!({"type": "profile_update", "userId": "u1", "username": "al", "image": null, "ringSpin": true})
+        json!({"type": "profile_update", "userId": "u1", "username": "al", "image": null})
     );
     assert_eq!(
         encode(ServerEvent::ActivityUpdate {

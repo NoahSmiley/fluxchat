@@ -21,8 +21,6 @@ const alice: SessionUser = {
   id: "u1",
   email: "alice@test.com",
   username: "alice",
-  ringStyle: "default",
-  ringSpin: false,
 };
 
 describe("useAuthStore", () => {

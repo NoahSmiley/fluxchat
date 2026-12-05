@@ -10,9 +10,6 @@ export interface ServerWithRole extends Server {
   role: MemberRole;
 }
 
-export type RingStyle = "default" | "chroma" | "pulse" | "wave" | "ember" | "frost" | "neon" | "galaxy" | "none"
-  | "doppler" | "gamma_doppler";
-
 export interface MemberWithUser {
   userId: string;
   serverId: string;
@@ -20,10 +17,6 @@ export interface MemberWithUser {
   joinedAt: string;
   username: string;
   image: string | null;
-  ringStyle: RingStyle;
-  ringSpin: boolean;
-  steamId: string | null;
-  ringPatternSeed: number | null;
   bannerCss: string | null;
   bannerPatternSeed: number | null;
 }

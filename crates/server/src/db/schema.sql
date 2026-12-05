@@ -13,12 +13,8 @@ CREATE TABLE IF NOT EXISTS "user" (
     createdAt TEXT NOT NULL,
     updatedAt TEXT NOT NULL,
     public_key TEXT,
-    ring_style TEXT NOT NULL DEFAULT 'default',
-    ring_spin INTEGER NOT NULL DEFAULT 0,
-    ring_pattern_seed INTEGER,
     banner_css TEXT,
     banner_pattern_seed INTEGER,
-    steam_id TEXT,
     status TEXT NOT NULL DEFAULT 'online',
     intro_sound_attachment_id TEXT,
     exit_sound_attachment_id TEXT

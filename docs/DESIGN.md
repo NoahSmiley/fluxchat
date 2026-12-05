@@ -127,9 +127,9 @@ Badge, Kbd. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call
 
 ## Removed
 
-The animated app border and avatar ring styles (client side; the server still stores the old ring
-fields), and every decorative keyframe: glows, neon, border flow, ring spin and wave, vinyl spin,
-sidebar glow pulse.
+The animated app border and avatar ring styles (the server no longer stores the ring fields either),
+and every decorative keyframe: glows, neon, border flow, ring spin and wave, vinyl spin, sidebar
+glow pulse.
 
 ## Using the primitives
 

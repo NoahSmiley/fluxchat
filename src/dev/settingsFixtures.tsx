@@ -138,7 +138,7 @@ const VIEWS: Record<string, () => ReactNode> = {
 function seed(view: string) {
   useAuthStore.setState({
     loading: false,
-    user: { id: "u1", email: "noah@athion.me", username: "noah", ringStyle: "default", ringSpin: false, introSoundUrl: "/files/intro.wav" },
+    user: { id: "u1", email: "noah@athion.me", username: "noah", introSoundUrl: "/files/intro.wav" },
   });
   useNativeVoiceStore.setState({
     devices: {

@@ -35,7 +35,6 @@ export function members(): MemberWithUser[] {
   return NAMES.map(([userId, username]) => ({
     userId, username, serverId: SERVER_ID, role: "member", joinedAt: "",
     image: userId === LOCAL_ID || userId === "lena" ? PHOTO : null,
-    ringStyle: "default", ringSpin: false, steamId: null, ringPatternSeed: null,
     bannerCss: null, bannerPatternSeed: null,
   }) as MemberWithUser);
 }

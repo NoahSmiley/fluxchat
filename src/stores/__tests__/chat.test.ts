@@ -95,7 +95,7 @@ beforeEach(() => {
   channelSnapshots.clear();
   serverSnapshots.clear();
   useChatStore.setState(INITIAL, true);
-  useAuthStore.setState({ user: { id: "u1", email: "a@test.com", username: "alice", ringStyle: "default", ringSpin: false } });
+  useAuthStore.setState({ user: { id: "u1", email: "a@test.com", username: "alice" } });
   useNotifStore.setState({ mutedChannels: {}, mutedCategories: {}, mutedUsers: [], mutedMentionChannels: {}, mutedMentionCategories: {} });
 });
 
@@ -426,13 +426,13 @@ describe("presence and member events", () => {
     useChatStore.setState({
       members: [{
         userId: "u2", serverId: "s1", role: "member", joinedAt: "", username: "bob", image: "a.png",
-        ringStyle: "default", ringSpin: false, steamId: null, ringPatternSeed: null, bannerCss: null, bannerPatternSeed: null,
+        bannerCss: "header.png", bannerPatternSeed: null,
       }],
     });
 
     dispatch({ type: "profile_update", userId: "u2", username: "bobby", image: null });
 
-    expect(useChatStore.getState().members[0]).toMatchObject({ username: "bobby", image: null, ringStyle: "default" });
+    expect(useChatStore.getState().members[0]).toMatchObject({ username: "bobby", image: null, bannerCss: "header.png" });
   });
 
   it("renames you in your own profile at once, without a reload", () => {
