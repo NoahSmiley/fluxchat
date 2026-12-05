@@ -274,6 +274,22 @@ class PassthroughVideoEncoder final : public VideoEncoder {
     }
     ForwardPendingRateControl(encoded_buffer);
 
+    // Flux: an empty access unit only brings this encoder up (flux.h,
+    // NotePrimed); its rate went to the capture side just above. Nothing is
+    // sent and nothing is asked for: the capture side's next frame is a
+    // keyframe.
+    if (encoded_buffer->payload_size() == 0 &&
+        encoded_buffer->layers().empty()) {
+      flux::NotePrimed(rate_bps_ > 0);
+      has_previous_frame_ = true;
+      previous_stream_id_ = encoded_buffer->stream_id();
+      previous_sequence_number_ = encoded_buffer->sequence_number();
+      encoded_image_callback_->OnFrameDropped(frame.rtp_timestamp(),
+                                              /*spatial_id=*/0,
+                                              /*is_end_of_temporal_unit=*/true);
+      return WEBRTC_VIDEO_CODEC_OK;
+    }
+
     if (!encoded_buffer->layers().empty()) {
       return EncodeLayers(frame, frame_types, *encoded_buffer);
     }
@@ -380,6 +396,7 @@ class PassthroughVideoEncoder final : public VideoEncoder {
       latest_rate_control_request_ = livekit::EncodedRateControlRequest{
           true, parameters.bitrate.get_sum_bps(), parameters.framerate_fps};
     }
+    rate_bps_ = parameters.bitrate.get_sum_bps();
     // Flux simulcast: each layer's share, and which layers are paused (no
     // viewer wants them, or the network carries only the lower ones).
     const int streams = Streams();
@@ -584,6 +601,8 @@ class PassthroughVideoEncoder final : public VideoEncoder {
   std::vector<uint8_t> cached_sequence_header_obu_;
   webrtc::Mutex rate_control_mutex_;
   std::optional<livekit::EncodedRateControlRequest> latest_rate_control_request_;
+  // The latest rate WebRTC gave (bits/s), for NotePrimed.
+  std::atomic<uint32_t> rate_bps_{0};
   LayerState layers_[kMaxLayers];
   // WebRTC's stream index for each capture-side layer (smallest first).
   int stream_of_layer_[kMaxLayers] = {0, 1, 2, 3};

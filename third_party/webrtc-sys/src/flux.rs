@@ -79,6 +79,7 @@ extern "C" {
     fn flux_set_video_rtx(enabled: bool);
     fn flux_set_video_max_bitrate(kbps: u32);
     fn flux_take_urgent_keyframes() -> u32;
+    fn flux_primed_state() -> u32;
     fn flux_simulcast_rates(out: *mut SimulcastRates);
     fn flux_take_simulcast_keyframes() -> u32;
 }
@@ -160,6 +161,18 @@ pub fn set_video_max_bitrate(kbps: u32) {
 pub fn take_urgent_keyframes() -> u32 {
     // SAFETY: an atomic exchange.
     unsafe { flux_take_urgent_keyframes() }
+}
+
+/// Empty access units the pass-through encoder has taken so far, and whether it had a rate
+/// above zero for the latest. A pre-encoded sender starts on a real encoder (which drops what
+/// it is given) and moves onto the pass-through only once WebRTC has a rate for it, with the
+/// next frame: hand in empty access units (nothing is sent for them, and each carries the
+/// pass-through's rate back to the source) until one reaches the pass-through with a rate,
+/// then the first keyframe. See `include/livekit/flux.h`, `NotePrimed`.
+pub fn primed_state() -> (u32, bool) {
+    // SAFETY: an atomic load.
+    let state = unsafe { flux_primed_state() };
+    (state >> 1, state & 1 != 0)
 }
 
 /// Sets field trial `key` to `value` (libwebrtc's format; empty clears it) for peer

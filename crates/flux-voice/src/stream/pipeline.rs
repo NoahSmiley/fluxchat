@@ -52,6 +52,82 @@ const MAX_IN_FLIGHT: u64 = 2;
 /// sending keyframes back to back, each of which holds every frame behind it in the pacer.
 const KEY_SPACING: Duration = Duration::from_millis(250);
 
+/// How long the stream waits for the pass-through (see [`StartGate`]) before its first keyframe
+/// goes in regardless; if that one is dropped, the pass-through asks for another.
+const START_WAIT: Duration = Duration::from_secs(2);
+
+/// The stream's first keyframe goes in once WebRTC can send it (docs/STREAMING.md, "Start of
+/// stream"). A pre-encoded sender starts on a real encoder, which drops what it is given, and
+/// moves onto the pass-through once WebRTC has a rate for the stream, with the frame after
+/// that. A first keyframe handed in at once was dropped (its encode wasted), and the frame
+/// after it, finding the reference chain broken, had the pass-through ask for another keyframe
+/// straight away. So until the pass-through has taken one with a rate, each capture hands in an
+/// empty access unit instead: nothing is sent for it, and it carries the pass-through's rate
+/// back to the source. The next capture is then the first keyframe, encoded at that rate.
+enum StartGate {
+    Waiting {
+        since: Option<Instant>,
+        /// Empty access units the pass-through had taken when the stream started.
+        seen: u32,
+    },
+    /// Primed: the first keyframe goes with the next capture (once the rate the pass-through
+    /// sent back has been applied).
+    Primed,
+    Open,
+}
+
+impl StartGate {
+    /// `FLUX_STREAM_PRIME=0` starts open, as before the gate (for measurements).
+    fn new() -> StartGate {
+        if std::env::var("FLUX_STREAM_PRIME").as_deref() == Ok("0") {
+            return StartGate::Open;
+        }
+        StartGate::Waiting {
+            since: None,
+            seen: webrtc_sys::flux::primed_state().0,
+        }
+    }
+
+    /// Whether a capture may be encoded now; while not, it hands in an empty access unit (at
+    /// the stream's `size`) in its place.
+    fn ready(&mut self, shared: &Shared, size: (u32, u32), timestamp_us: i64) -> bool {
+        let (since, seen) = match self {
+            StartGate::Open => return true,
+            StartGate::Primed => {
+                *self = StartGate::Open;
+                return true;
+            }
+            StartGate::Waiting { since, seen } => (*since.get_or_insert_with(Instant::now), *seen),
+        };
+        let (count, sending) = webrtc_sys::flux::primed_state();
+        if count != seen && sending {
+            log::info!(
+                "stream: pass-through up {} ms after the first capture",
+                since.elapsed().as_millis()
+            );
+            *self = StartGate::Primed;
+            return false;
+        }
+        if since.elapsed() >= START_WAIT {
+            log::warn!("stream: no pass-through after {START_WAIT:?}; sending anyway");
+            *self = StartGate::Open;
+            return true;
+        }
+        shared.video.capture_encoded_frame(&EncodedVideoFrame {
+            codec: encoded_codec(shared.codec),
+            payload: &[],
+            timestamp_us,
+            frame_type: EncodedFrameType::Delta,
+            resolution: VideoResolution {
+                width: size.0,
+                height: size.1,
+            },
+            frame_metadata: None,
+        });
+        false
+    }
+}
+
 /// Counters the pipeline keeps (read for [`super::StreamStats`]).
 #[derive(Default)]
 pub struct Counters {
@@ -502,6 +578,7 @@ fn encode_layers_loop(
     let mut done_seen = 0u64;
     let mut last_stats = Instant::now();
     let mut packed = Vec::new();
+    let mut gate = StartGate::new();
     // Captures in the encoders, oldest first: their timestamp and, per layer, the encoder's
     // count of frames in once it was handed in (None: not encoded).
     let mut pending: VecDeque<(i64, Vec<Option<u64>>)> = VecDeque::new();
@@ -651,6 +728,11 @@ fn encode_layers_loop(
             must_key.iter_mut().for_each(|m| *m = true);
             continue;
         }
+        if !gate.ready(&shared, full_size, frame.timestamp_us) {
+            // A still screen sends no frames: have the last one again for the first keyframe.
+            key_asked_at = key_asked_at.or(Some(now));
+            continue;
+        }
 
         // 4. Encode each layer someone takes.
         done_seen = *shared.done.0.lock().unwrap();
@@ -768,6 +850,7 @@ fn encode_loop(
     let mut session_dropped = 0u64;
     let mut session_started = Instant::now();
     let mut done_seen = 0u64;
+    let mut gate = StartGate::new();
     loop {
         if shared.stop.load(Ordering::Relaxed) {
             break;
@@ -949,6 +1032,11 @@ fn encode_loop(
         if !shared.secure.load(Ordering::Relaxed) {
             c.skipped_insecure.fetch_add(1, Ordering::Relaxed);
             must_key = true;
+            continue;
+        }
+        if !gate.ready(&shared, ladder.size(), frame.timestamp_us) {
+            // A still screen sends no frames: have the last one again for the first keyframe.
+            key_asked_at = key_asked_at.or(Some(now));
             continue;
         }
 
