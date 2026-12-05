@@ -340,11 +340,10 @@ fn server_events() {
         encode(ServerEvent::RoomInvite {
             channel_id: s("r1"),
             channel_name: s("Room"),
-            inviter_id: s("u1"),
             inviter_username: s("al"),
             server_id: s("s1")
         }),
-        json!({"type": "room_invite", "channelId": "r1", "channelName": "Room", "inviterId": "u1", "inviterUsername": "al", "serverId": "s1"})
+        json!({"type": "room_invite", "channelId": "r1", "channelName": "Room", "inviterUsername": "al", "serverId": "s1"})
     );
     assert_eq!(
         encode(ServerEvent::RoomForceMove {

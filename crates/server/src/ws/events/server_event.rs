@@ -167,7 +167,6 @@ pub enum ServerEvent {
     RoomInvite {
         channel_id: String,
         channel_name: String,
-        inviter_id: String,
         inviter_username: String,
         server_id: String,
     },
