@@ -8,8 +8,6 @@ export type ConnectionQuality = "excellent" | "good" | "poor" | "lost" | "unknow
 /** What the voice connection measures right now. */
 export interface ConnectionReading {
   quality: ConnectionQuality;
-  /** Round trip to the voice server, when this client measures it (the browser does). */
-  latencyMs: number | null;
   reconnecting: boolean;
   /** The measurements behind it, for a tooltip: "Round trip 24 ms". */
   detail: string;
@@ -90,7 +88,7 @@ function useWebReading(room: Room | null): ConnectionReading | null {
     `Connection ${QUALITY_LABELS[shown].toLowerCase()}`,
     latencyMs !== null ? `round trip ${Math.round(latencyMs)} ms` : null,
   ].filter(Boolean).join(", ");
-  return { quality: shown, latencyMs, reconnecting, detail };
+  return { quality: shown, reconnecting, detail };
 }
 
 /**
@@ -121,7 +119,7 @@ function useNativeReading(enabled: boolean): ConnectionReading | null {
   const detail = stats
     ? `Connection ${QUALITY_LABELS[quality].toLowerCase()}, jitter buffer ${Math.round(stats.playoutTargetMs)} ms`
     : "Measuring the connection";
-  return { quality, latencyMs: null, reconnecting: stats?.connection === "reconnecting", detail };
+  return { quality, reconnecting: stats?.connection === "reconnecting", detail };
 }
 
 /** The live connection's quality and, where measured, its round trip; null when not in voice. */
@@ -132,5 +130,5 @@ export function useConnectionQuality(): ConnectionReading | null {
   const web = useWebReading(native ? null : room);
   const nativeReading = useNativeReading(native);
   if (!connected) return null;
-  return nativeReading ?? web ?? { quality: "unknown", latencyMs: null, reconnecting: false, detail: "Measuring the connection" };
+  return nativeReading ?? web ?? { quality: "unknown", reconnecting: false, detail: "Measuring the connection" };
 }

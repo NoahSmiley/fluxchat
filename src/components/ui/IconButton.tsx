@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode, Ref } from "react";
+import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { Tooltip } from "./Tooltip.js";
 import type { Side } from "./internal/position.js";
 import "./IconButton.css";
@@ -26,7 +26,6 @@ export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonEle
   tooltipSide?: Side;
   /** Set false to drop the tooltip (only where the label is visible right beside the button). */
   tooltip?: boolean;
-  ref?: Ref<HTMLButtonElement>;
   /** Showcase only: render a state (hover, active, focus) without the pointer. */
   "data-force"?: string;
 }

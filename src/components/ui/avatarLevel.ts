@@ -8,8 +8,6 @@ interface Ring {
   el: HTMLElement;
   /** The level right now, 0..1. Polled every frame. */
   read: () => number;
-  /** Ring width, in px. */
-  width: number;
   value: number;
   applied: string;
 }
@@ -62,7 +60,7 @@ function tick(now: number) {
 
 /** Starts driving `el` from `read`; returns the function that stops it. */
 export function trackLevel(el: HTMLElement, read: () => number, width: number): () => void {
-  const ring: Ring = { el, read, width, value: 0, applied: "" };
+  const ring: Ring = { el, read, value: 0, applied: "" };
   el.style.setProperty("--ring-w", `${width}px`);
   apply(ring);
   rings.add(ring);

@@ -34,10 +34,9 @@ export interface PickerCell {
   custom?: CustomEmoji;
 }
 
-/** A titled run of cells; `kind` picks the jump-bar icon. */
+/** A titled run of cells. */
 export interface PickerSection {
   id: string;
-  kind: "recent" | "favorites" | "category" | "custom" | "results";
   title: string;
   cells: PickerCell[];
   /** Shown instead of an empty grid. */
@@ -116,11 +115,10 @@ export function buildSections({ customEmojis, standardFavorites, customFavoriteI
   const sections: PickerSection[] = [];
 
   const recentCells = recents.map((v) => cellFor(v, customByName)).filter((c): c is PickerCell => !!c);
-  if (recentCells.length > 0) sections.push({ id: "recent", kind: "recent", title: "Recently used", cells: recentCells });
+  if (recentCells.length > 0) sections.push({ id: "recent", title: "Recently used", cells: recentCells });
 
   sections.push({
     id: "favorites",
-    kind: "favorites",
     title: "Favorites",
     cells: [
       ...[...standardFavorites].map(standardCell),
@@ -132,7 +130,6 @@ export function buildSections({ customEmojis, standardFavorites, customFavoriteI
   for (const category of emojiData.categories) {
     sections.push({
       id: category.id,
-      kind: "category",
       title: CATEGORY_NAMES[category.id] ?? category.id,
       cells: category.emojis
         .map((id) => emojiData.emojis[id]?.skins[0]?.native)
@@ -144,7 +141,6 @@ export function buildSections({ customEmojis, standardFavorites, customFavoriteI
   for (const group of uploaderGroups(customEmojis, selfId)) {
     sections.push({
       id: `custom-${group.id}`,
-      kind: "custom",
       title: group.id === selfId ? "Your emoji" : `${group.name}'s emoji`,
       cells: group.emojis.map(customCell),
       uploader: { name: group.name, image: group.image },
@@ -172,5 +168,5 @@ export function searchSections(query: string, customEmojis: CustomEmoji[]): Pick
     if (cell) scored.push([score, cell]);
   }
   const cells = scored.sort((a, b) => a[0] - b[0]).map(([, cell]) => cell);
-  return [{ id: "results", kind: "results", title: cells.length ? "Results" : "No results", cells, empty: `Nothing matches "${query.trim()}"` }];
+  return [{ id: "results", title: cells.length ? "Results" : "No results", cells, empty: `Nothing matches "${query.trim()}"` }];
 }

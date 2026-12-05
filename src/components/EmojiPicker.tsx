@@ -14,8 +14,6 @@ import { buildSections, loadRecents, recordRecent, searchSections, GRID_COLUMNS,
 const EAGER_SECTIONS = 3;
 
 interface EmojiPickerProps {
-  /** Ignored: the picker always shows the active server's emoji. Kept until the soundboard forms stop passing it. */
-  serverId?: string;
   onSelect: (emoji: string) => void;
   onClose: () => void;
   /** "auto" opens above the anchor, right-aligned (flipping below when there's no room); "right" opens beside it. */

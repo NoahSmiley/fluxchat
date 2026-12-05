@@ -229,7 +229,6 @@ function FixtureVoicePanel({ params }: { params: URLSearchParams }) {
   const latencyMs = ms === "" ? null : Number(ms ?? 24);
   const reading = {
     quality,
-    latencyMs,
     reconnecting: quality === "lost",
     detail: `Connection ${quality}${latencyMs !== null ? `, round trip ${latencyMs} ms` : ""}`,
   };

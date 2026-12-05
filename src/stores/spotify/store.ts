@@ -5,7 +5,7 @@ import { dbg } from "@/lib/debug.js";
 import { startOAuthFlow } from "./account.js";
 import { handleWSEvent } from "./events.js";
 import { pause, play, seek, setVolume, skip, updateActivity } from "./playback.js";
-import { connectPlayer, disconnectPlayer, ensureDeviceId, initializeSDK } from "./player.js";
+import { disconnectPlayer, ensureDeviceId, initializeSDK } from "./player.js";
 import { searchTracks, setSearchSource } from "./search.js";
 import { addTrackToQueue, endSession, leaveSession, loadSession, removeFromQueue, startSession } from "./session.js";
 import type { SpotifyState } from "./types.js";
@@ -51,8 +51,6 @@ export const useSpotifyStore = create<SpotifyState>()((set, get, store) => ({
     set({ account: { linked: false } });
   },
 
-  initializeSDK: () => initializeSDK(store),
-  connectPlayer: () => connectPlayer(store),
   disconnectPlayer: () => disconnectPlayer(store),
   ensureDeviceId: () => ensureDeviceId(store),
   updateActivity: () => updateActivity(store),
