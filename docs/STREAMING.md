@@ -82,8 +82,7 @@ join get a picture ("zero hertz").
   are three in a second or drops two seconds running. It steps back up once the estimate has
   held 1.15x the bigger rung's floor for 2 s. The encoder's speed counts as throughput: a rung
   is too big only when frames are lost to the encoder being full.
-- Software encoding is never used for screen share in the desktop app (the harness's software
-  AV1 encoder, below, exists only in its `harness` build).
+- Software encoding is never used for screen share.
 
 ## Quality
 
@@ -163,13 +162,10 @@ first has a fix:
   viewers (214 of 214 frames). Fixing this needs AV1-aware frame encryption in libwebrtc's and
   livekit-client's cryptors (OBU headers left in the clear), not something Flux can do.
 
-To check again (a Mac has no AV1 encoder, so the harness has a software one, rav1e, built with
-its `harness` feature):
-
-```
-FLUX_STREAM_SOFT_AV1=1 FLUX_HARNESS_TRIALS="WebRTC-DependencyDescriptorAdvertised=Enabled" \
-  stream_e2e --codec av1 --size 640x360@30 --native-viewer --browser --chromium <shell>
-```
+To check again, publish AV1 from a machine with a hardware AV1 encoder (Windows NVENC) with
+`FLUX_HARNESS_TRIALS="WebRTC-DependencyDescriptorAdvertised=Enabled"` set for the harness, and
+watch with `--native-viewer --browser`. (The measurements above used a software AV1 encoder,
+rav1e, from a harness branch that is not kept: see commit fb377e8.)
 
 How it is reported (`src/stores/voice/decode-caps.ts`, `codec-choice.ts`): every screen room member
 (the webview and the pop-out) sets the participant attribute `flux.decode` (`"hevc,h264"`). A
@@ -264,9 +260,7 @@ webrtc-sys (`FLUX_NET_SIM`): random or bursty (Gilbert-Elliott) loss on the publ
 or the native viewer's downlink, and bottleneck links with a tail-drop queue (`--uplink-kbps`,
 `--downlink-kbps`); it reports freezes (gaps of 100 ms and more), latency over the first two
 seconds on its own (`startLatencyMs`), the viewers' receive stats and the native viewer's
-decryption state, and per-layer encoder figures with `--layers`. With `FLUX_STREAM_SOFT_AV1=1` it
-publishes AV1 from a software encoder (rav1e, `flux-stream`'s `soft-av1` feature, which the
-`harness` feature turns on; a fixed quantizer, so it does not follow the network's rate).
+decryption state, and per-layer encoder figures with `--layers`.
 `crates/flux-stream/examples/vt_bench.rs` measures VideoToolbox alone in real time (mode, frames
 in flight, a falling target, keyframe sizes with `--key-every`).
 
