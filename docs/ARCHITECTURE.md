@@ -191,7 +191,17 @@ them to the channel's subscribers. Loading history, search and everything else g
   History pages are 50 messages, by cursor.
 - **Attachments** are uploaded as multipart to `POST /api/upload`, written under `UPLOAD_DIR`, and served
   from `GET /api/files/{id}/{filename}`. Serving needs no session: the random attachment ID acts as the
-  capability. Link previews are fetched by the server and cached in `link_previews`.
+  capability.
+- **Link embeds** (`crates/server/src/embeds/`) are fetched by the server, from public addresses only, and cached in
+  `link_previews`. Their images go through the server's media proxy, `GET /api/embed-media/{id}?w=`:
+  each is fetched once and kept under `UPLOAD_DIR/embed-media`, and served at the width it is shown,
+  which the client asks for in device pixels (rounded up to 64, 160, 320, 480, 640, 840, 1280, 1920 or
+  2560; 840 without `w`). Each width is made on first request and kept beside the original: scaled
+  down, never up, turned upright by its EXIF orientation, and re-encoded as JPEG, or as PNG when it
+  has transparency or few colours. An image no wider than asked for never gets lossier (a PNG may
+  only be recompressed). Animated images, formats the server can't decode, images over 50
+  megapixels and anything re-encoding wouldn't make smaller are served as fetched. Files nobody has
+  rewritten in 30 days are deleted and fetched again when asked for. Videos stream through.
 - **Direct messages** reach the server only as ciphertext (next section). DM search therefore runs on the
   client: it fetches the newest 500 messages of the conversation, decrypts them and filters locally.
 
