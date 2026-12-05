@@ -228,6 +228,29 @@ describe("selectChannel", () => {
 
     expect(useChatStore.getState().messages.map((m) => m.id)).toEqual(["m1"]);
   });
+
+  it("keeps what the snapshot shows when the refetch brings it back unchanged", async () => {
+    const shown = [message({ id: "m1" }), message({ id: "m2", content: "before" })];
+    const shownReactions = { m1: [{ emoji: "👍", userIds: ["u2"] }] };
+    useChatStore.setState({ activeChannelId: "ch1", messages: shown, reactions: shownReactions });
+    mockedApi.getMessages.mockReturnValueOnce(new Promise(() => {}));
+    void useChatStore.getState().selectChannel("ch2");
+
+    // Back to ch1: the same messages come back as new objects, one of them edited meanwhile.
+    mockedApi.getMessages.mockResolvedValueOnce({
+      items: [message({ id: "m1" }), message({ id: "m2", content: "after", editedAt: "2026-01-02T00:00:00Z" })],
+      hasMore: false,
+      cursor: null,
+    });
+    mockedApi.getReactions.mockResolvedValueOnce([{ id: "r", messageId: "m1", userId: "u2", emoji: "👍", createdAt: "" }]);
+    await useChatStore.getState().selectChannel("ch1");
+
+    const { messages, reactions } = useChatStore.getState();
+    expect(messages[0]).toBe(shown[0]);
+    expect(messages[1]).not.toBe(shown[1]);
+    expect(messages[1].content).toBe("after");
+    expect(reactions).toBe(shownReactions);
+  });
 });
 
 describe("loadMoreMessages", () => {

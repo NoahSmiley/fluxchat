@@ -6,6 +6,7 @@ import { dbg } from "@/lib/debug.js";
 import { useAuthStore } from "@/stores/auth.js";
 import type { ChatState, ReactionsByMessage } from "./types.js";
 import { channelSnapshots, serverSnapshots, snapshotChannel, snapshotServer } from "./snapshots.js";
+import { reuseIfSame, reuseMessages, reuseReactions } from "./reuse.js";
 
 const CLEARED_SEARCH = { searchQuery: "", searchFilters: {}, searchResults: null } satisfies Partial<ChatState>;
 
@@ -93,7 +94,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
       api.getCustomEmojis(serverId).catch(() => []),
     ]);
     if (get().activeServerId !== serverId) return;
-    set({ channels, members, customEmojis });
+    // Back from the DMs the snapshot is on screen: unchanged lists keep their objects.
+    set((s) => ({
+      channels: reuseIfSame(channels, s.channels),
+      members: reuseIfSame(members, s.members),
+      customEmojis: reuseIfSame(customEmojis, s.customEmojis),
+    }));
 
     // Subscribe to every text channel, not just the open one, so unread badges stay live.
     for (const channel of channels) {
@@ -127,13 +133,15 @@ export const useChatStore = create<ChatState>((set, get) => ({
     try {
       const page = await api.getMessages(channelId);
       if (get().activeChannelId !== channelId) return;
-      set({ messages: page.items, hasMoreMessages: page.hasMore, messageCursor: page.cursor, loadingMessages: false });
+      // Coming back to a channel its snapshot is on screen: messages that haven't changed keep
+      // their objects, so their rows don't render again.
+      set((s) => ({ messages: reuseMessages(page.items, s.messages), hasMoreMessages: page.hasMore, messageCursor: page.cursor, loadingMessages: false }));
       snapshotChannel(channelId, get());
       if (page.items.length === 0) return;
 
       const reactions = groupReactions(await api.getReactions(page.items.map((m) => m.id)));
       if (get().activeChannelId !== channelId) return;
-      set({ reactions });
+      set((s) => ({ reactions: reuseReactions(reactions, s.reactions) }));
       snapshotChannel(channelId, get());
     } catch (e) {
       dbg("chat", `Failed to load channel ${channelId}`, e);
