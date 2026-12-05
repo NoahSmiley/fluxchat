@@ -17,9 +17,6 @@ pub struct MemberWithUser {
 pub struct VoiceParticipant {
     pub user_id: String,
     pub username: String,
-    /// Always 0. The drink counter is gone, but the iOS app still requires
-    /// the field (ios/FluxChat/FluxChat/Models/Channel.swift).
-    pub drink_count: i32,
 }
 
 /// SQL selecting `intro_sound_url` and `exit_sound_url`, the paths clients fetch

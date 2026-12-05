@@ -39,7 +39,6 @@ fn to_participants(participants: &HashMap<String, Participant>) -> Vec<VoicePart
         .map(|(user_id, p)| VoiceParticipant {
             user_id: user_id.clone(),
             username: p.username.clone(),
-            drink_count: 0,
         })
         .collect()
 }
