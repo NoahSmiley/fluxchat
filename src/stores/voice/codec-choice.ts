@@ -15,12 +15,14 @@ import { isStreamIdentity } from "./stream-identity.js";
 export const CODEC_PREFERENCE: readonly NativeStreamCodec[] = ["av1", "hevc", "h264"];
 
 /**
- * What a stream can be sent in, best first. Not AV1: streams are end-to-end encrypted, and
- * LiveKit finds keyframes by reading the payload. H.264 and HEVC keep their NAL headers in the
- * clear, but an AV1 frame is encrypted whole, so the server never sees a keyframe, never starts
- * forwarding, and keeps asking the streamer for one (measured: Windows NVENC AV1 to a Mac viewer,
- * no frames forwarded, about 1.5 keyframe requests a second, the encoder stepping down under them).
- * Viewers still report AV1 decoding, so this is the one place to change if that is ever solved.
+ * What a stream can be sent in, best first. Not AV1: streams are end-to-end encrypted, and no
+ * viewer can decrypt an AV1 stream (docs/STREAMING.md, "Codec choice"). The server half has a
+ * fix: LiveKit finds keyframes by reading the payload, which an AV1 frame encrypted whole hides,
+ * but given the dependency descriptor header extension it forwards by that instead. The viewers
+ * then still drop every frame: livekit-client's E2EE worker refuses AV1 ("not yet supported for
+ * end to end encryption"), and WebRTC's AV1 packetization rewrites an encrypted frame on the way,
+ * so the native frame cryptor fails to decrypt it too. Viewers still report AV1 decoding, so
+ * this is the one place to change if that is ever solved.
  */
 const STREAMABLE: readonly NativeStreamCodec[] = CODEC_PREFERENCE.filter((c) => c !== "av1");
 
