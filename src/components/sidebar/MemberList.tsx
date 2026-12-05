@@ -121,7 +121,7 @@ export const UserCard = memo(function UserCard({ member, activity, isOnline, sta
         {isSelf ? (
           onEditProfile && <Button size="sm" variant="secondary" fullWidth icon={<UserPen />} onClick={onEditProfile}>Edit profile</Button>
         ) : (
-          <Button size="sm" variant="secondary" fullWidth icon={<MessageSquare />} className="user-card-dm-btn" onClick={onDM}>Message</Button>
+          <Button size="sm" variant="secondary" fullWidth icon={<MessageSquare />} onClick={onDM}>Message</Button>
         )}
       </div>
     </div>

@@ -400,7 +400,7 @@ export class FakeCallE2EE {
 /** The modules a voice session's encryption imports, faked (vi.mock factories). */
 export const fakeE2EEModules = {
   call: () => ({ CallE2EE: FakeCallE2EE }),
-  identity: () => ({ loadOrCreateIdentity: async () => ({ bytes: new Uint8Array(32), fingerprint: "f".repeat(32) }) }),
+  identity: () => ({ loadOrCreateIdentity: async () => ({ bytes: new Uint8Array(32) }) }),
   knownKeys: () => ({ KnownKeys: class { observe = async () => []; } }),
   livekitKeys: () => ({ FluxKeyProvider: class { setKey = vi.fn(async () => {}); } }),
 };

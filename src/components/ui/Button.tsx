@@ -4,7 +4,7 @@ import "./Button.css";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 /** sm 28px, md 32px, lg 40px tall. */
-export type ButtonSize = "sm" | "md" | "lg";
+type ButtonSize = "sm" | "md" | "lg";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;

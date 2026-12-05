@@ -10,7 +10,7 @@ import { floatingStyle, useFloating } from "./internal/useFloating.js";
 import { isMenuItem, MenuList, type MenuEntry } from "./MenuList.js";
 import "./Menu.css";
 
-export { MenuList, type MenuEntry, type MenuItem } from "./MenuList.js";
+export { MenuList, type MenuEntry } from "./MenuList.js";
 /** The entry type ContextMenu has always taken. */
 export type ContextMenuEntry = MenuEntry;
 

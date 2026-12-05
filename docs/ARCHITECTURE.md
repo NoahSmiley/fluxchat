@@ -4,7 +4,7 @@
  Desktop app ─────────────────┐
    ├ webview: web client      │   REST  /api/*           ┌──────────────┐   SQLite (flux.db)
    └ native voice engine      │                          │ flux-server  │── uploads/ on disk
- Browser (development, e2e) ──┼─────────────────────────▶│ Axum, Tokio  │── Athion (SSO)
+ Browser (development) ───────┼─────────────────────────▶│ Axum, Tokio  │── Athion (SSO)
  iOS app (SwiftUI) ───────────┘   WebSocket /gateway     └──────┬───────┘── Spotify API, yt-dlp
         │                                                       │ signs access tokens
         └──────── WebRTC: voice and screen share ───────▶ LiveKit SFU (self-hosted)
@@ -48,8 +48,8 @@ Sign-in is single sign-on through Athion (`ATHION_URL`); Flux has no passwords.
 Flux does not restrict who may join: anyone Athion lets through gets an account in the community.
 
 `POST /api/auth/test-signup` creates a user and session without Athion. It only answers when
-`BETTER_AUTH_SECRET` starts with `test-` or `e2e-`; the Playwright suite, local development and the
-dev-only "Sign in locally" field on the login screen rely on it.
+`BETTER_AUTH_SECRET` starts with `test-` or `e2e-`; local development and the dev-only "Sign in
+locally" field on the login screen rely on it.
 
 ## Web client (`src/`)
 
@@ -60,7 +60,7 @@ dev-only "Sign in locally" field on the login screen rely on it.
 - `src/lib/serverUrl.ts` decides where the server is: `VITE_SERVER_URL` when it is set at build time
   (release builds get it from `.env.production`), otherwise the page's own origin, which the Vite dev
   server proxies to `localhost:3001`.
-- The same bundle runs in the desktop webview and, for development and the e2e tests, in a browser.
+- The same bundle runs in the desktop webview and, for development, in a browser.
   Desktop-only features check for `window.__TAURI_INTERNALS__` and fall back or switch off without it.
 - Popout windows load the bundle with `?popout=<kind>` (`screenshare` from a stream tile; a `chat` view
   exists too) and stay in sync with the main window over a `BroadcastChannel` (`src/lib/broadcast.ts`).

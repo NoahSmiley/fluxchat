@@ -60,7 +60,6 @@ export function KeybindsTab() {
       {keybinds.map((entry) => (
         <SettingsRow
           key={entry.action}
-          className="keybind-row"
           label={ACTIONS[entry.action].label}
           description={ACTIONS[entry.action].description}
         >

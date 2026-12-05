@@ -39,7 +39,7 @@ export function initializeSDK(store: SpotifyStore) {
   document.body.appendChild(script);
 }
 
-export function connectPlayer(store: SpotifyStore) {
+function connectPlayer(store: SpotifyStore) {
   if (!window.Spotify || store.getState().player) return;
 
   const persisted = window.__fluxSpotifyPlayer;

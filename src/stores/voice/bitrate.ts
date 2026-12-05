@@ -56,7 +56,6 @@ export function setAudioBitrate(room: Room, bitrate: number) {
 
 interface RemoteInboundRtpStats {
   type: string;
-  kind?: string;
   fractionLost?: number;
 }
 

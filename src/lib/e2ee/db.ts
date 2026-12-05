@@ -4,7 +4,7 @@ const DB_NAME = "flux-e2ee";
 export const IDENTITY_STORE = "identity";
 export const KNOWN_KEYS_STORE = "known-keys";
 
-function settle<T>(req: IDBRequest<T>): Promise<T> {
+export function settle<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);

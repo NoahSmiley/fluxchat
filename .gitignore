@@ -30,8 +30,6 @@ livekit-server/livekit-server.exe
 
 # Test output
 coverage/
-playwright-report/
-test-results/
 
 # Editors and OS
 .vscode/
@@ -46,7 +44,3 @@ claude.md
 # npm is the package manager; keep stray lockfiles out
 pnpm-lock.yaml
 yarn.lock
-
-# Playwright
-playwright-report/
-test-results/

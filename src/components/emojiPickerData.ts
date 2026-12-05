@@ -2,7 +2,7 @@ import type { CustomEmoji } from "@/types/shared.js";
 import { emojiData, nativeToId } from "@/lib/emoji.js";
 
 /** Sentence case for emoji-mart's names: "Grinning Face" reads "Grinning face". */
-export function emojiDisplayName(name: string): string {
+function emojiDisplayName(name: string): string {
   return name ? name[0].toUpperCase() + name.slice(1).toLowerCase() : name;
 }
 
@@ -10,7 +10,7 @@ export function emojiDisplayName(name: string): string {
 export const GRID_COLUMNS = 10;
 export const CELL_SIZE = 32;
 
-export const CATEGORY_NAMES: Record<string, string> = {
+const CATEGORY_NAMES: Record<string, string> = {
   people: "Smileys and people",
   nature: "Animals and nature",
   foods: "Food and drink",
@@ -34,10 +34,9 @@ export interface PickerCell {
   custom?: CustomEmoji;
 }
 
-/** A titled run of cells; `kind` picks the jump-bar icon. */
+/** A titled run of cells. */
 export interface PickerSection {
   id: string;
-  kind: "recent" | "favorites" | "category" | "custom" | "results";
   title: string;
   cells: PickerCell[];
   /** Shown instead of an empty grid. */
@@ -46,14 +45,14 @@ export interface PickerSection {
   uploader?: { name: string; image: string | null };
 }
 
-export function standardCell(native: string): PickerCell | null {
+function standardCell(native: string): PickerCell | null {
   const id = nativeToId.get(native);
   if (!id) return null;
   const entry = emojiData.emojis[id];
   return { key: `s:${native}`, value: native, native, shortcode: `:${id}:`, name: emojiDisplayName(entry?.name ?? id) };
 }
 
-export function customCell(emoji: CustomEmoji): PickerCell {
+function customCell(emoji: CustomEmoji): PickerCell {
   return { key: `c:${emoji.id}`, value: `:${emoji.name}:`, custom: emoji, shortcode: `:${emoji.name}:`, name: emoji.name };
 }
 
@@ -116,11 +115,10 @@ export function buildSections({ customEmojis, standardFavorites, customFavoriteI
   const sections: PickerSection[] = [];
 
   const recentCells = recents.map((v) => cellFor(v, customByName)).filter((c): c is PickerCell => !!c);
-  if (recentCells.length > 0) sections.push({ id: "recent", kind: "recent", title: "Recently used", cells: recentCells });
+  if (recentCells.length > 0) sections.push({ id: "recent", title: "Recently used", cells: recentCells });
 
   sections.push({
     id: "favorites",
-    kind: "favorites",
     title: "Favorites",
     cells: [
       ...[...standardFavorites].map(standardCell),
@@ -132,7 +130,6 @@ export function buildSections({ customEmojis, standardFavorites, customFavoriteI
   for (const category of emojiData.categories) {
     sections.push({
       id: category.id,
-      kind: "category",
       title: CATEGORY_NAMES[category.id] ?? category.id,
       cells: category.emojis
         .map((id) => emojiData.emojis[id]?.skins[0]?.native)
@@ -144,7 +141,6 @@ export function buildSections({ customEmojis, standardFavorites, customFavoriteI
   for (const group of uploaderGroups(customEmojis, selfId)) {
     sections.push({
       id: `custom-${group.id}`,
-      kind: "custom",
       title: group.id === selfId ? "Your emoji" : `${group.name}'s emoji`,
       cells: group.emojis.map(customCell),
       uploader: { name: group.name, image: group.image },
@@ -172,14 +168,5 @@ export function searchSections(query: string, customEmojis: CustomEmoji[]): Pick
     if (cell) scored.push([score, cell]);
   }
   const cells = scored.sort((a, b) => a[0] - b[0]).map(([, cell]) => cell);
-  return [{ id: "results", kind: "results", title: cells.length ? "Results" : "No results", cells, empty: `Nothing matches "${query.trim()}"` }];
-}
-
-/** Rows of cells across sections, for keyboard movement: each section starts a new row. */
-export function gridRows(sections: PickerSection[]): PickerCell[][] {
-  const rows: PickerCell[][] = [];
-  for (const section of sections) {
-    for (let i = 0; i < section.cells.length; i += GRID_COLUMNS) rows.push(section.cells.slice(i, i + GRID_COLUMNS));
-  }
-  return rows;
+  return [{ id: "results", title: cells.length ? "Results" : "No results", cells, empty: `Nothing matches "${query.trim()}"` }];
 }

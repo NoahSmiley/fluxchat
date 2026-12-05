@@ -1,11 +1,11 @@
-import type { ButtonHTMLAttributes, ReactNode, Ref } from "react";
+import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { Tooltip } from "./Tooltip.js";
 import type { Side } from "./internal/position.js";
 import "./IconButton.css";
 
 /** sm 28px with a 16px icon (dense UI), md 32px with 18px (toolbars), lg 40px with 20px (call controls). */
-export type IconButtonSize = "sm" | "md" | "lg";
-export type IconButtonVariant = "ghost" | "secondary" | "primary" | "danger";
+type IconButtonSize = "sm" | "md" | "lg";
+type IconButtonVariant = "ghost" | "secondary" | "primary" | "danger";
 
 export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "aria-label"> {
   /** What the button does, in sentence case. It is the accessible name and the tooltip. */
@@ -26,7 +26,6 @@ export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonEle
   tooltipSide?: Side;
   /** Set false to drop the tooltip (only where the label is visible right beside the button). */
   tooltip?: boolean;
-  ref?: Ref<HTMLButtonElement>;
   /** Showcase only: render a state (hover, active, focus) without the pointer. */
   "data-force"?: string;
 }

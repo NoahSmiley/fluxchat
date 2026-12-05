@@ -31,7 +31,7 @@ export function MessageEditor({ initialText, onSave, onCancel }: {
   };
 
   return (
-    <div className="msg-editor message-edit-form">
+    <div className="msg-editor">
       <div
         ref={ref}
         contentEditable

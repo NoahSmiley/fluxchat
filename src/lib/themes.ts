@@ -80,7 +80,7 @@ const MINIMAL_THEME: PresetTheme = {
 
 export const PRESET_THEMES: PresetTheme[] = [LIMINAL_THEME, MINIMAL_THEME];
 
-export const THEME_COLOR_LABELS: Record<keyof ThemeColors, string> = {
+const THEME_COLOR_LABELS: Record<keyof ThemeColors, string> = {
   "--bg-primary": "Background",
   "--bg-secondary": "Surface",
   "--bg-tertiary": "Surface Alt",

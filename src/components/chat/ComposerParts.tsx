@@ -45,7 +45,7 @@ export function UploadChips({ attachments, progress, onRemove }: {
       {attachments.map((att) => {
         const Icon = fileIcon(att.contentType, att.filename);
         return (
-          <div key={att.id} className="upload-chip pending-attachment">
+          <div key={att.id} className="upload-chip">
             {att.contentType.startsWith("image/")
               ? <img className="upload-chip-thumb" src={attachmentUrl(att)} alt="" draggable={false} />
               : <span className="upload-chip-icon" aria-hidden="true"><Icon /></span>}

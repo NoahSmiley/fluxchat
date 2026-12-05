@@ -77,7 +77,7 @@ export function messageMenuEntries(caps: MessageCapabilities, on: MessageActionH
 }
 
 /** The shortcut for a key event on a focused message, if any. */
-export function shortcutFor(e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }, mac: boolean):
+export function shortcutFor(e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean }, mac: boolean):
   keyof typeof MESSAGE_SHORTCUTS | null {
   const mod = mac ? e.metaKey : e.ctrlKey;
   if (mod && !e.altKey && e.key.toLowerCase() === "c") return "copy";

@@ -28,19 +28,18 @@ function sortMembers(members: MemberWithUser[], onlineUsers: Set<string>, selfId
 }
 
 /** A rail destination (home, direct messages): a square with an indicator when it's the open view. */
-function RailItem({ label, active, side, onClick, className, children }: {
+function RailItem({ label, active, side, onClick, children }: {
   label: string;
   active: boolean;
   side: Side;
   onClick: () => void;
-  className?: string;
   children: ReactNode;
 }) {
   return (
     <Tooltip content={label} side={side} describe={false}>
       <button
         type="button"
-        className={`rail-item ${className ?? ""}`}
+        className="rail-item"
         aria-label={label}
         aria-current={active ? "page" : undefined}
         onClick={onClick}
@@ -84,7 +83,7 @@ function RailMember({ member, status, isSelf, isOnline, room, speaking, selected
       >
         <button
           type="button"
-          className="rail-member sidebar-member-avatar"
+          className="rail-member"
           aria-label={`${member.username}${isSelf ? " (you)" : ""}, ${detail}`}
           data-offline={!isOnline && !isSelf ? "" : undefined}
           data-selected={selected || undefined}
@@ -157,13 +156,12 @@ export function ServerSidebar() {
   };
 
   return (
-    <nav className="rail server-sidebar" data-rail={rail} aria-label="Flux">
+    <nav className="rail" data-rail={rail} aria-label="Flux">
       <div className="rail-group">
         <RailItem
           label={homeServer?.name ?? "Flux"}
           active={!showingDMs}
           side={side}
-          className="server-sidebar-logo"
           onClick={() => { if (homeServer) selectServer(homeServer.id); }}
         >
           <FluxLogo size={24} />

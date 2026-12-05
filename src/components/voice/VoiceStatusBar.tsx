@@ -83,7 +83,7 @@ export function VoiceStatusPanel({ roomName, reading, encryption = null, muted, 
   );
 }
 
-const MEASURING: ConnectionReading = { quality: "unknown", latencyMs: null, reconnecting: false, detail: "Measuring the connection" };
+const MEASURING: ConnectionReading = { quality: "unknown", reconnecting: false, detail: "Measuring the connection" };
 
 /** Room names by id, so the panel keeps its label while the DM view has the channels unloaded. */
 const knownRooms = new Map<string, { name: string; serverId: string }>();

@@ -19,7 +19,6 @@ How the pieces fit together, the encryption design and the deployment model are 
 | `src/` | Web client: React 19, TypeScript, Zustand, Vite |
 | `src-tauri/` | Desktop shell: Tauri 2 config plus the native commands the client calls |
 | `ios/FluxChat` | Native SwiftUI client (XcodeGen project) |
-| `e2e/` | Playwright end-to-end tests |
 | `scripts/` | Dev launcher and the `npm install` hooks |
 | `livekit-server/livekit.yaml` | LiveKit config used by the launcher and `docker-compose.yml` |
 
@@ -81,7 +80,6 @@ Paste the returned token into the app's devtools console with
 
 ```sh
 npm test                    # Vitest unit tests for the client
-npm run test:e2e            # Playwright; starts its own server on :3002 with a throwaway database
 cargo test -p flux-server   # server integration tests
 cargo test -p flux-tauri    # desktop shell unit tests
 cargo test -p flux-voice    # native voice client (playout, concealment, stretching, limiter, settings)

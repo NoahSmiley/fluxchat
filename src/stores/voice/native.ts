@@ -137,7 +137,7 @@ export type NativeEncryptionState =
   | "internalError"
   | "unencrypted";
 
-export interface NativeEncryptionEvent {
+interface NativeEncryptionEvent {
   type: "encryption";
   identity: string;
   isLocal: boolean;
@@ -372,7 +372,6 @@ export const nativeVoice = {
   devices: () => invoke<NativeDeviceList>("voice_devices"),
   models: () => invoke<NativeModel[]>("voice_models"),
   micTest: (enabled: boolean) => invoke<void>("voice_mic_test", { enabled }),
-  stats: () => invoke<NativeStats>("voice_stats"),
   /**
    * Installs participant `identity`'s frame key (the 32-byte secret, docs/E2EE.md) at ring index
    * `index` (epoch mod 16), ourselves included, for the current call or the next one; `leave`
@@ -386,11 +385,6 @@ export const nativeVoice = {
   /** Subscribes to the engine's notifications; resolves to the unsubscribe function. */
   onEvent: (handler: (event: NativeVoiceEvent) => void): Promise<() => void> =>
     listen<NativeVoiceEvent>("voice-event", (e) => handler(e.payload)),
-  /** Subscribes to frame encryption changes alone; resolves to the unsubscribe function. */
-  onEncryption: (handler: (event: NativeEncryptionEvent) => void): Promise<() => void> =>
-    listen<NativeVoiceEvent>("voice-event", (e) => {
-      if (e.payload.type === "encryption") handler(e.payload);
-    }),
 };
 
 interface NativeVoiceState {

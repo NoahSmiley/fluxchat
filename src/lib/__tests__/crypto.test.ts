@@ -7,7 +7,6 @@ import {
   encrypt,
   decrypt,
   decryptMessage,
-  exportKeyAsBase64,
 } from "@/lib/crypto.js";
 
 const aesKey = () => crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]);
@@ -89,10 +88,11 @@ describe("crypto wire format", () => {
   const ecdh = { name: "ECDH", namedCurve: "P-256" };
   const importPrivate = (jwk: JsonWebKey) => crypto.subtle.importKey("jwk", jwk, ecdh, true, ["deriveKey", "deriveBits"]);
   const importPublic = (jwk: JsonWebKey) => crypto.subtle.importKey("jwk", jwk, ecdh, true, []);
+  const rawBase64 = async (key: CryptoKey) => btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.exportKey("raw", key))));
 
   it("derives the same DM key and decrypts an existing DM", async () => {
     const key = await deriveDMKey(await importPrivate(BOB_PRIVATE), await importPublic(ALICE_PUBLIC), DM_CHANNEL_ID);
-    expect(await exportKeyAsBase64(key)).toBe(DM_KEY);
+    expect(await rawBase64(key)).toBe(DM_KEY);
     expect(await decrypt(DM_CIPHERTEXT, key)).toBe(PLAINTEXT);
   });
 });

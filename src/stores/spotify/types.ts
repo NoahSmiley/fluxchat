@@ -78,8 +78,6 @@ export interface SpotifyState {
   loadAccount: () => Promise<void>;
   startOAuthFlow: () => Promise<void>;
   unlinkAccount: () => Promise<void>;
-  initializeSDK: () => void;
-  connectPlayer: () => void;
   disconnectPlayer: () => void;
   /** The SDK device id, reconnecting the player if needed; null if it never comes up. */
   ensureDeviceId: () => Promise<string | null>;

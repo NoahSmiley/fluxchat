@@ -350,8 +350,7 @@ export function Composer({
               aria-controls={suggestionsOpen ? listId : undefined}
               aria-activedescendant={suggestionsOpen ? `${listId}-${active}` : undefined}
               spellCheck={spellcheck}
-              className="composer-field message-input"
-              data-testid="message-input"
+              className="composer-field"
               onInput={handleInput}
               onKeyDown={onKeyDown}
               onKeyUp={(e) => {

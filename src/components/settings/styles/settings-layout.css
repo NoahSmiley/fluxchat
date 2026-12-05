@@ -190,8 +190,13 @@ label.settings-row-label {
 .settings-field {
   width: 240px;
 }
+/* The 4px bar behind the slider is left from an older range input style that shared the class. */
 .settings-slider {
   width: 260px;
+  height: 4px;
+  background: var(--bg-tertiary);
+  border-radius: 2px;
+  cursor: pointer;
 }
 
 /* A value that is not a control ("Always"). */

@@ -1,26 +1,9 @@
-import { describe, it, expect, vi, beforeAll, afterEach } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { act, useState } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { Popover } from "@/components/ui/Popover.js";
+import { render, root, setupRender } from "@/test/render.js";
 
-let root: Root;
-let container: HTMLDivElement;
-
-beforeAll(() => {
-  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-});
-
-afterEach(() => {
-  act(() => root.unmount());
-  container.remove();
-});
-
-function render(node: React.ReactNode) {
-  container = document.createElement("div");
-  document.body.appendChild(container);
-  root = createRoot(container);
-  act(() => root.render(node));
-}
+setupRender();
 
 const press = (el: Element) => act(() => {
   el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));

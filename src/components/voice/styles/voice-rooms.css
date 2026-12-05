@@ -230,6 +230,9 @@
   border-radius: var(--radius-sm);
   outline: none;
 }
+.room-rename-input:focus {
+  border-color: var(--accent);
+}
 
 /* Right-clicking someone in a room: their volume, then (owners and admins) where to move them. */
 .person-menu .ui-menu {

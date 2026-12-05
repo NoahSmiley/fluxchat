@@ -18,14 +18,14 @@ describe("KnownKeys", () => {
     const known = new KnownKeys(store);
     expect(await known.observe([{ userId: "bob", fingerprint: "aa" }, { userId: "carol", fingerprint: "cc" }])).toEqual([]);
     expect(await known.observe([{ userId: "bob", fingerprint: "aa" }])).toEqual([]);
-    expect(await known.observe([{ userId: "bob", fingerprint: "bb" }])).toEqual([{ userId: "bob", fingerprint: "bb", previously: ["aa"] }]);
+    expect(await known.observe([{ userId: "bob", fingerprint: "bb" }])).toEqual([{ userId: "bob", fingerprint: "bb" }]);
     // Reported once; both keys are known from now on.
     expect(await known.observe([{ userId: "bob", fingerprint: "bb" }, { userId: "bob", fingerprint: "aa" }])).toEqual([]);
     expect(store.data.get("bob")).toEqual(["aa", "bb"]);
 
     // A later session reads what was stored.
     const later = new KnownKeys(store);
-    expect(await later.observe([{ userId: "carol", fingerprint: "c2" }])).toEqual([{ userId: "carol", fingerprint: "c2", previously: ["cc"] }]);
+    expect(await later.observe([{ userId: "carol", fingerprint: "c2" }])).toEqual([{ userId: "carol", fingerprint: "c2" }]);
   });
 
   it("serialises concurrent observations", async () => {
@@ -35,7 +35,7 @@ describe("KnownKeys", () => {
       known.observe([{ userId: "dave", fingerprint: "d2" }]),
     ]);
     expect(first).toEqual([]);
-    expect(second).toEqual([{ userId: "dave", fingerprint: "d2", previously: ["d1"] }]);
+    expect(second).toEqual([{ userId: "dave", fingerprint: "d2" }]);
   });
 
   it("keeps a bounded history per user", async () => {

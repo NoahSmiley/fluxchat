@@ -13,7 +13,6 @@ import "../styles/layout-main.css";
 import "../components/settings/styles/settings-layout.css";
 import "../components/settings/styles/settings-controls.css";
 import "../components/settings/styles/settings-appearance.css";
-import "../components/modals/styles/modals-base.css";
 import "../components/modals/styles/modals-specific.css";
 import "../components/music/styles/soundboard-tab.css";
 import { initThemeApplicator } from "@/lib/applyTheme.js";

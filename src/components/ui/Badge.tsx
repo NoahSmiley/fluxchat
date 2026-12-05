@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import "./Badge.css";
 
-export type BadgeTone = "neutral" | "accent" | "danger" | "mention";
+type BadgeTone = "neutral" | "accent" | "danger" | "mention";
 
 export interface BadgeProps {
   /** A short label ("Owner", "Beta"). Ignored when count is set. */

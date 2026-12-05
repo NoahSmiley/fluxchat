@@ -13,7 +13,7 @@ import { isNativeVoice, useNativeVoiceStore } from "@/stores/voice/native.js";
 
 export type QualityGrade = "good" | "fair" | "poor" | "unknown";
 
-export interface Playout {
+interface Playout {
   /** Audio buffered for playback, and the buffer's adaptive target (it follows the jitter), ms. */
   bufferMs: number;
   targetMs: number;
@@ -48,7 +48,7 @@ interface StatsEntry {
   jitter?: number;
 }
 
-export interface TransportFigures {
+interface TransportFigures {
   rttMs: number | null;
   lossPercent: number | null;
   jitterMs: number | null;
