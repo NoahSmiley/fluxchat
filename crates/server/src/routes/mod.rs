@@ -13,10 +13,13 @@ pub mod youtube;
 
 use axum::{
     extract::DefaultBodyLimit,
+    http::{header::CONTENT_TYPE, Extensions, HeaderMap, StatusCode, Version},
     routing::{delete, get, patch, post, put},
     Router,
 };
 use std::sync::Arc;
+use tower_http::compression::predicate::{Predicate, SizeAbove};
+use tower_http::compression::{CompressionLayer, CompressionLevel};
 
 use crate::ws;
 use crate::AppState;
@@ -24,6 +27,23 @@ use crate::AppState;
 /// Limit for request bodies other than uploads. Avatars and banners are sent as
 /// data URLs inside JSON, so it is well above what plain JSON needs.
 const BODY_LIMIT: usize = 10 * 1024 * 1024;
+
+/// Brotli for JSON answers when the client accepts it, as the desktop webviews and
+/// iOS do over TLS: history pages, search results and lists shrink by half to five
+/// sixths. Quality 4 is the lowest at which this brotli finds repeats megabytes
+/// apart (the emoji list repeats each uploader's avatar: 87.6 MB becomes 6.6, at 3
+/// still 32 MB); brotli's default, 11, costs over 100 ms per megabyte. Files, embed
+/// media and audio are left as they are (compressed formats, some served by range).
+fn json_compression() -> CompressionLayer<impl Predicate> {
+    fn is_json(_: StatusCode, _: Version, headers: &HeaderMap, _: &Extensions) -> bool {
+        headers
+            .get(CONTENT_TYPE)
+            .is_some_and(|t| t.as_bytes().starts_with(b"application/json"))
+    }
+    CompressionLayer::new()
+        .quality(CompressionLevel::Precise(4))
+        .compress_when(SizeAbove::new(1024).and(is_json))
+}
 
 pub fn build_router(state: Arc<AppState>) -> Router {
     let upload_limit = files::upload_body_limit(state.config.max_upload_bytes);
@@ -156,6 +176,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
         .nest("/api/auth", auth_routes)
         .nest("/api", api_routes)
+        // Added before /gateway, so the WebSocket upgrade passes untouched.
+        .layer(json_compression())
         .route("/gateway", get(ws::handler::ws_handler))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .with_state(state)
