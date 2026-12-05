@@ -2,14 +2,8 @@
 
 ## Known issues
 
-- Native voice: only macOS has been run. Windows (WASAPI, MMCSS for the audio workers, the global
-  push-to-talk path into the engine) is untested.
-- Native voice: remote audio is pulled on libwebrtc's own 10 ms timer (the LiveKit SDK's synthetic
-  audio device), not on the output device's clock, so the playout keeps a small buffer per source
-  and corrects the drift; pulling NetEq from the device would need a patched webrtc-sys.
-- Native voice: Opus in-band FEC is negotiated but only turns on once the SFU reports loss. The
-  libwebrtc that webrtc-sys 0.3.55 ships has no `WebRTC-Audio-OpusMinPacketLossRate` field trial and
-  no hook into its Opus encoder, so FEC from the first packet would also need a patched webrtc-sys.
+- Native voice on Windows has run calls and Go Live on one PC (2026-12-04). Not checked there yet:
+  the global push-to-talk path into the engine and the audio workers' MMCSS priority.
 - Voice RED is off everywhere. The LiveKit Rust SDK (0.12.1) sets codec preferences only for video,
   so the desktop microphone cannot send `audio/red`. Turning it back on needs the SDK to order audio
   codecs, then a check of every direction: desktop, browser and iOS, each to the others
