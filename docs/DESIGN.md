@@ -103,7 +103,7 @@ secondary, ghost, danger; 28/32/40px), IconButton with Tooltip, Toggle (accent t
 Slider (accent fill), Select, SegmentedControl, Dialog (scrim, header, body, footer with the primary
 action on the right, Esc, focus trap), Menu/ContextMenu (16px icons, groups, separators, shortcut
 hints, danger group), Popover, Avatar (photo or initials, status dot, speaking ring from a level),
-Badge, Kbd. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call controls, stroke
+Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call controls, stroke
 1.75; every icon-only button has a tooltip.
 
 ## Screens
@@ -117,7 +117,7 @@ Badge, Kbd. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call
   icon that enables with text. Enter sends.
 - **Sidebar**: rooms live with the channels and show who is in them and who is speaking, not a card
   pinned to the bottom. When connected, the voice panel at the bottom shows the room, connection
-  quality (latency in ms), mute, deafen and disconnect.
+  quality (the jitter buffer in ms on hover), mute, deafen and disconnect.
 - **Settings**: a centered sheet (up to 1000 x 760) over the scrim, not a full-window takeover. Left
   nav, page title, 11px section labels, rows with label and description on the left and the control
   on the right, hairlines between rows, no card per group. Small choice sets are segmented controls,
@@ -147,8 +147,8 @@ primitive in every state, on Liminal or Minimal.
   `iconEnd`, `loading`, `fullWidth`. **IconButton** needs `label` (accessible name and tooltip) and
   `icon`; `pressed` for toggles (mute, deafen), `shortcut="Mod+Shift+M"` adds the hint to the
   tooltip. Sizes set the icon size (16/18/20), so pass lucide icons without `size`.
-- **Tooltip** wraps one element that takes a ref. **Kbd** `shortcut="Mod+K"` (Mod is ⌘ on macOS,
-  Ctrl elsewhere); `formatShortcut()` gives the same as a string.
+- **Tooltip** wraps one element that takes a ref. A `shortcut` reads `"Mod+K"` (Mod is ⌘ on macOS,
+  Ctrl elsewhere). A keycap in text is a plain `<kbd>`.
 - **Toggle**, **Slider** (`showValue`, `formatValue`, `onCommit`), **Input** (`icon`, `invalid`),
   **Select** (`options` with `label`, `description`, `icon`, `disabled`), **SegmentedControl**
   (needs `aria-label`). All are controlled: `value` plus `onChange`.
@@ -169,8 +169,7 @@ primitive in every state, on Liminal or Minimal.
   frame, so speech never re-renders React. Set `--avatar-cutout` to the surface behind the avatar so
   the status dot reads as cut out. Leave up to 8px around a speaking avatar for the ring. Use
   `decorative` when the name is printed beside it.
-- **Badge** (a label, a `count`, or a `dot`; `tone` neutral | accent | danger | mention),
-  **Spinner**.
+- **Badge** (a label or a `count`; `tone` neutral | accent | danger | mention), **Spinner**.
 
 Rules for screens:
 
@@ -178,8 +177,8 @@ Rules for screens:
   `--z-*` layer, and anything opened inside a layer (a Select in a Dialog, a submenu) renders inside
   that layer's container, so it always stacks above its parent. Escape and outside presses go to the
   topmost layer only. Hand-rolled `position: fixed` panels get none of this.
-- **z-index takes only the seven layer tokens.** `src/styles/__tests__/stylesheets.test.ts` fails on
-  any other value. For stacking inside a component, use DOM order and `isolation: isolate`.
+- **z-index takes only the seven layer tokens.** For stacking inside a component, use DOM order and
+  `isolation: isolate`.
 - **Minimal theme** turns off animation and transition, and box-shadows except on floating layers
   (whose shadows become hairlines). Exits then finish at once, and focus rings and the speaking ring
   still show, because they are outlines.
@@ -196,12 +195,11 @@ Rules for screens:
   no longer sets them.
 - **Initials avatars are graphite**, not a color per person: cyan is the only color, and identity is
   not one of its jobs. Profile headers are uploaded images only (`bannerBackground` in `src/lib/banner.ts`).
-- **Speaking levels are real.** The web voice path publishes each speaker's smoothed level
-  (`src/stores/voice/levels.ts`, on a -40 to -6 dBFS scale, never below 0.15 while speaking). The
-  native engine reports who is speaking but not how loud, so those rings sit at a steady 0.5 until
-  it sends levels. Under reduced motion the ring is simply on or off.
+- **Speaking rings.** The native engine reports who is speaking but not how loud, so a ring sits at
+  a steady 0.5 while someone speaks, until the engine sends levels. Under reduced motion the ring
+  is simply on or off.
 - **Tokens added beyond the table:** `--danger-soft`, `--danger-line`, `--on-danger`,
-  `--on-mention`, `--selection`, `--bg-modifier-hover/active/selected`, `--scrollbar-thumb(-hover)`,
+  `--on-mention`, `--selection`, `--bg-modifier-hover/active`, `--scrollbar-thumb(-hover)`,
   `--space-0-5` and `--space-1-5` (the 2 and 6px steps), `--dur-*-exit`, `--travel-*`,
   `--sheet-scale`, `--motion`, `--icon-dense/toolbar/call`, `--font-sans`, `--font-mono`, and the
   weights.

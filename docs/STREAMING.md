@@ -23,8 +23,7 @@ capture (GPU surface, display's own rate)  ->  hardware encoder (own thread, low
   `NativeVideoSource::new_encoded` and `capture_encoded_frame`, follows
   `take_rate_control_request` (the bitrate and frame rate the network allows) and
   `take_keyframe_request`, and publishes the stream's audio as the screen share audio track.
-- The desktop app's webview keeps viewing (hardware decode in WebKit / WebView2); a browser
-  still shares through `getDisplayMedia` as before.
+- The desktop app's webview keeps viewing (hardware decode in WebKit / WebView2).
 
 ## Capture
 

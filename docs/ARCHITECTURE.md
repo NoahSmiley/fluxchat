@@ -1,11 +1,10 @@
 # Flux architecture
 
 ```
- Desktop app ─────────────────┐
-   ├ webview: web client      │   REST  /api/*           ┌──────────────┐   SQLite (flux.db)
-   └ native voice engine      │                          │ flux-server  │── uploads/ on disk
- Browser (development) ───────┼─────────────────────────▶│ Axum, Tokio  │── Athion (SSO)
- iOS app (SwiftUI) ───────────┘   WebSocket /gateway     └──────┬───────┘── Spotify API, yt-dlp
+ Desktop app ─────────────────┐   REST  /api/*           ┌──────────────┐   SQLite (flux.db)
+   ├ webview: web client      │                          │ flux-server  │── uploads/ on disk
+   └ native voice engine      └─────────────────────────▶│ Axum, Tokio  │── Athion (SSO)
+        │                         WebSocket /gateway     └──────┬───────┘── Spotify API, yt-dlp
         │                                                       │ signs access tokens
         └──────── WebRTC: voice and screen share ───────▶ LiveKit SFU (self-hosted)
 ```
@@ -64,12 +63,12 @@ locally" field on the login screen rely on it.
   `src/lib/ws.ts` (reconnects with exponential backoff from 1 to 30 seconds and sends a heartbeat every
   30 seconds), and the Web Crypto code in `src/lib/crypto.ts`.
 - `src/lib/serverUrl.ts` decides where the server is: `VITE_SERVER_URL` when it is set at build time
-  (release builds get it from `.env.production`), otherwise the page's own origin, which the Vite dev
-  server proxies to `localhost:3001`.
-- The same bundle runs in the desktop webview and, for development, in a browser.
-  Desktop-only features check for `window.__TAURI_INTERNALS__` and fall back or switch off without it.
+  (release builds get it from `.env.production`); otherwise, in the dev build, REST goes to the page's
+  own origin, which the Vite dev server proxies to `localhost:3001`, and the gateway connects to the
+  backend directly.
+- The bundle runs only in the desktop app's webviews, which have the Tauri bridge.
 - Popout windows load the bundle with `?popout=<kind>` (`screenshare`, from a stream tile) and stay in
-  sync with the main window over a `BroadcastChannel` (`src/lib/broadcast.ts`).
+  sync with the main window over Tauri events and a `BroadcastChannel` (`src/lib/broadcast.ts`).
 
 ## Desktop shell (`src-tauri/`)
 
@@ -192,7 +191,7 @@ SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─
 - **The web client's side.** In the desktop app the voice store gets tokens from the server, hands the
   voice-room token to `voice_join`, and joins only the screen room itself. Participants, speaking
   indicators and disconnects come from the engine's `voice-event` stream; mute, deafen, volumes,
-  bitrate and audio settings go to it as commands. Browsers keep the livekit-client voice path.
+  bitrate and audio settings go to it as commands.
 - **Verification.** `cargo run --release -p flux-voice --example voice_e2e` runs two native clients
   through a LiveKit server with simulated, real-time devices (one fed WAV clips, one recording) and
   reports mouth-to-ear latency, shortfalls and concealment, NetEq's concealment, what the
@@ -262,8 +261,8 @@ IndexedDB; the private key never leaves the device. The public key is uploaded a
 secret, with the DM channel ID as salt and `flux-dm` as info. Each message is encrypted with a random
 12-byte IV, and `base64(iv || ciphertext || tag)` is sent and stored as `ciphertext`. The client always
 sends `mls_epoch = 1`; the field is a leftover name, there is no MLS, and nothing reads it. The key
-depends on both users' current key pairs, so a new install, cleared site data or a switch between the
-browser and the desktop app makes the DM history unreadable for both participants.
+depends on both users' current key pairs, so a new install or cleared app data makes the DM history
+unreadable for both participants.
 
 **Calls.** Voice and screen share are end-to-end encrypted with an MLS group per call
 (`crates/flux-e2ee`, built to WASM for the webview) and LiveKit frame encryption with a key per sender,
@@ -283,9 +282,9 @@ room is deleted when the server starts.
 **Joining.** The client asks `POST /api/voice/token` for LiveKit access tokens. The server checks
 membership and signs two JWTs for the self-hosted LiveKit server, both with the user's ID as identity:
 one for the voice room (named after the channel ID, microphone only) and one for the screen room
-(`<channel>:screen`, screen share and its audio). The desktop app's native engine and iOS join the voice
-room; the browser client joins it with `livekit-client`. Every web client, desktop or browser, joins the
-screen room for video, so all screen shares live there. Pop-out viewer tokens only reach the screen room.
+(`<channel>:screen`, screen share and its audio). The desktop app's native engine joins the voice room
+and its webview the screen room, so all screen shares live there. Pop-out viewer tokens only reach the
+screen room.
 The client then announces the join on the gateway. The gateway's occupancy list is what everyone's
 sidebar shows, and the join and leave events trigger the users' intro and exit sounds. Deafen state
 travels as LiveKit participant metadata in the voice room.
@@ -301,10 +300,8 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
 
 **Audio processing.**
 
-- In the desktop app: the native engine above (AEC3, the noise model, AGC2, a limiter, and Silero VAD
-  with a pre-roll gate for voice gating), with libwebrtc's processing switched off so nothing runs
-  twice.
-- A plain browser has no voice: joining a call says it needs the desktop app.
+- The native engine above (AEC3, the noise model, AGC2, a limiter, and Silero VAD with a pre-roll
+  gate for voice gating), with libwebrtc's processing switched off so nothing runs twice.
 - Push-to-talk and push-to-mute work from the app window everywhere, and globally on Windows through
   the shell's input hook.
 
@@ -334,8 +331,6 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
   `tauri.conf.json`, and publishes a GitHub release with `latest.json`. Beta and RC tags become
   prereleases and refresh the rolling `latest-beta` release, which clients on the beta channel follow.
   Release builds bake in the server address from `.env.production`.
-- **iOS.** `ios/FluxChat` is a separate SwiftUI app (XcodeGen project, LiveKit Swift SDK) that uses the
-  same REST API and gateway.
 
 ## Security notes
 

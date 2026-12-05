@@ -66,7 +66,7 @@ frame_secret(M, P) = MLS-Exporter("flux/e2ee/v1/frame", UTF8(P) || 0x00 || UTF8(
 
 - These 32 bytes are handed to LiveKit as raw key material for participant identity `M` in the
   voice room (`voice`) or the screen room (`screen`). LiveKit derives the AES-GCM key with its
-  default PBKDF2 (salt `LKFrameEncryptionKey`), which matches on Rust, JS and Swift.
+  default PBKDF2 (salt `LKFrameEncryptionKey`), which matches on Rust and JS.
 - Key index = `epoch mod 16` (LiveKit's default key ring of 16). Receivers pick the key by the
   index each frame carries, so old and new keys both work during a change.
 - A sender with no key sends nothing that can be heard (LiveKit drops the frame). Calls fail
