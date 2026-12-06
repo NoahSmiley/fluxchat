@@ -32,8 +32,9 @@ export function NoRecoveryKeyDialog({ open, onClose }: { open: boolean; onClose:
           <Button onClick={() => { onClose(); void startLink(); }}>Link from another computer</Button>
         </div>
         <p className="dialog-text">
-          Otherwise, start over with a new encryption key. The people you talk to still have your earlier messages and
-          can share them with you again. If you find your recovery key or an old computer later, they come back.
+          Otherwise, start over with a new encryption key. Flux signs you out everywhere else. The people you talk to
+          still have your earlier messages and can share them with you again. If you find your recovery key or an old
+          computer later, they come back.
         </p>
       </div>
     </Dialog>

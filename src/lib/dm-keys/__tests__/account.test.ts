@@ -189,9 +189,45 @@ describe("DM keys on one computer", () => {
     // She finds the first key: its keys join her ring and she reads her early message again.
     expect(await laptop.account.addOlderRecoveryKey(first)).toBe("ok");
     expect(await laptop.read(early, "bob")).toBe("under her first key");
-    // The old Mac, unlocked with the current key, merges back too.
+    // The old Mac was signed out by the start over; signed in again and unlocked with the
+    // current key, it merges back too.
+    await mac.signIn("alice");
     expect(await mac.account.unlock(second)).toEqual({ ok: true });
     expect(await mac.read(early, "bob")).toBe("under her first key");
+  });
+
+  it("starting over signs out the account's other computers and old apps; removing one doesn't sign out the rest", async () => {
+    const server = setting("alice", "bob");
+    const mac = new Computer(server, "Mac");
+    const pc = new Computer(server, "Bob's PC");
+    const old = new Computer(server, "Old PC");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    await pc.signIn("bob");
+    await old.signIn("alice");
+    const oldApp = server.apiFor("alice"); // a 0.6 install: never joined the account's keys
+    const laptop = new Computer(server, "Laptop");
+    await laptop.signIn("alice");
+    const key = generateRecoveryKey();
+    await laptop.account.startOver(key, server.approve("alice"));
+    await server.settle();
+    const refused = (p: Promise<unknown>) => p.then(() => null, (e: { status?: number }) => e.status ?? "error");
+    expect({
+      mac: await refused(mac.api.listDevices()),
+      old: await refused(old.api.listDevices()),
+      oldApp: await refused(oldApp.getPublicKey("bob")),
+      laptop: await refused(laptop.api.listDevices()),
+      bob: await refused(pc.api.listDevices()),
+    }).toEqual({ mac: 401, old: 401, oldApp: 401, laptop: null, bob: null });
+    // Removing a computer signs out that one only (the real server: dm_keys_test.rs), no one else.
+    const signedInAgain = [new Computer(server, "Mac"), new Computer(server, "Old PC")];
+    for (const computer of signedInAgain) {
+      await computer.signIn("alice");
+      expect(await computer.account.unlock(key)).toEqual({ ok: true });
+    }
+    await laptop.account.removeDevice(signedInAgain[1].account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    expect({ mac: await refused(signedInAgain[0].api.listDevices()), laptop: await refused(laptop.api.listDevices()) })
+      .toEqual({ mac: null, laptop: null });
   });
 
   it("reads re-shared conversation keys in the known format", async () => {

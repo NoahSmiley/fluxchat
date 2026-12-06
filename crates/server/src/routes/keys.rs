@@ -398,6 +398,9 @@ pub struct PutBackupRequest {
     /// Computers this version removes: their sessions are signed out.
     #[serde(default)]
     remove_devices: Vec<String>,
+    /// Starting over: every other session of the user is signed out.
+    #[serde(default)]
+    sign_out_others: bool,
 }
 
 impl PutBackupRequest {
@@ -449,7 +452,9 @@ impl PutBackupRequest {
 /// keys to the history; other versions only mark keys already there as seen.
 ///
 /// An approved version may name computers it removes (`removeDevices`): their sessions are
-/// signed out and their connections closed, and no session can be that computer again.
+/// signed out and their connections closed, and no session can be that computer again. One that
+/// starts over may sign out every other session of the user (`signOutOthers`): they belong to
+/// the lost computers, or to apps that never joined the account's keys (0.6 installs).
 pub async fn put_backup(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
@@ -500,6 +505,11 @@ pub async fn put_backup(
             "Removing a computer gives the account a new key",
         ));
     }
+    if body.sign_out_others && !approved {
+        return Err(AppError::bad_request(
+            "Signing out your other sessions comes with starting over",
+        ));
+    }
     let version = latest + 1;
     sqlx::query(
         "INSERT INTO dm_key_backups
@@ -524,7 +534,10 @@ pub async fn put_backup(
         }
     }
     trim_history(&mut tx, &user.id).await?;
-    let revoked = remove_devices(&mut tx, &user.id, &body.remove_devices).await?;
+    let mut revoked = remove_devices(&mut tx, &user.id, &body.remove_devices).await?;
+    if body.sign_out_others {
+        revoked.extend(sign_out_others(&mut tx, &user.id, session).await?);
+    }
     prune_versions(&mut tx, &user.id, version).await?;
     tx.commit().await?;
     if approved {
@@ -576,6 +589,20 @@ async fn remove_devices(
             .await?;
     }
     Ok(revoked)
+}
+
+/// Signs out every session of the user but `current` (whatever computer, if any, it is), and
+/// returns their tokens, whose connections are to be closed.
+async fn sign_out_others(
+    conn: &mut sqlx::SqliteConnection,
+    user_id: &str,
+    current: &str,
+) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(r#"DELETE FROM "session" WHERE userId = ? AND token != ? RETURNING token"#)
+        .bind(user_id)
+        .bind(current)
+        .fetch_all(conn)
+        .await
 }
 
 /// Keeps the newest KEPT_VERSIONS versions, and the newest version of each of up to

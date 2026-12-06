@@ -220,7 +220,8 @@ format in `src/lib/crypto.ts` and the store in `src/stores/crypto.ts`) and
   linked without the person typing its code on one of theirs. They can: read who the account talks to
   and its sealed backup; write versions the account's computers don't trust (each keeps its keys, says
   so, and writes the account's own over them); and send whatever a session can, as before. The token
-  of a removed computer stops working when it is removed.
+  of a removed computer stops working when it is removed, and starting over ends every session of the
+  account but the one starting over.
 - The webview runs under a Content Security Policy. Each computer's device keys are CryptoKeys that
   can't be exported; the ring and the backup key are readable by script running in the page.
 
@@ -440,11 +441,14 @@ talks to are told its key changed, and send it nothing until they accept the new
 
 For someone with no recovery key and no other computer. On a locked computer, after a fresh sign-in,
 Start over writes a new ring over the latest version: a new account key, backup key and recovery key,
-plus this computer's own keys and the people's keys it knows. Everyone else keeps reading the earlier
-messages. This account reads them again when an old computer is unlocked with the new recovery key (it
-merges its keys in), when an older recovery key is added in Settings > Privacy (its version's keys are
-merged in), or when the other person re-shares them. An old computer that wasn't locked keeps its keys
-and says it couldn't check the change; the new recovery key brings it in.
+plus this computer's own keys and the people's keys it knows. The version carries `signOutOthers`: the
+server signs out every other session of the account, the lost computers' and those of old apps that
+never joined its keys (0.6 installs) alike, and closes their connections. Each has to sign in again.
+Everyone else keeps reading the earlier messages. This account reads them again when an old computer,
+signed in again, is unlocked with the new recovery key (it merges its keys in), when an older recovery
+key is added in Settings > Privacy (its version's keys are merged in), or when the other person
+re-shares them. An old computer that wasn't locked keeps its keys and says it couldn't check the
+change; the new recovery key brings it in.
 
 ## A fresh sign-in
 
@@ -545,7 +549,7 @@ dm_channel_id, sender_id, recipient_id, data, created_at)`, the newest 16 per DM
 | `GET /api/users/{id}/public-keys` | `{current, setUp, keys: [{publicKey}]}`, most recently seen first. |
 | `GET /api/users/me/dm-key-backup[?version=n]` | `{backup}`: `{version, publicKey, sealedKey, deviceKeys, data, createdAt, writer, signature}`, or null before the first; 404 for a version that doesn't exist (or was pruned). The caller's own only. |
 | `GET /api/users/me/dm-key-backups` | `{versions: [{version, sealedKey, createdAt}]}`, newest first. |
-| `PUT /api/users/me/dm-key-backup {expectedVersion, publicKey, sealedKey, deviceKeys, data, pastPublicKeys, writer?, signature?, removeDevices?}` | `{version}`, or 409 `{error, version}` with the latest. Keys up to 1 KB and points on P-256, data up to 1 MB, up to 64 computers and 256 past keys; device ids base64url, up to 64 characters; signatures up to 256 characters. Once set up, a new `publicKey` needs a grant in `x-flux-reauth`, else 403 `{error, reauth: true}`; `removeDevices` only with one. |
+| `PUT /api/users/me/dm-key-backup {expectedVersion, publicKey, sealedKey, deviceKeys, data, pastPublicKeys, writer?, signature?, removeDevices?, signOutOthers?}` | `{version}`, or 409 `{error, version}` with the latest. Keys up to 1 KB and points on P-256, data up to 1 MB, up to 64 computers and 256 past keys; device ids base64url, up to 64 characters; signatures up to 256 characters. Once set up, a new `publicKey` needs a grant in `x-flux-reauth`, else 403 `{error, reauth: true}`; `removeDevices` and `signOutOthers` only with one (else 400). `signOutOthers` signs out every session of the user but the caller's. |
 | `POST /api/auth/sso/reauth {code}` | Athion's `{status}` until the person approves; then `{status: "complete", grant}` if the approving Athion account is the caller's, else 403. |
 | `POST /api/auth/test-reauth` | `{status: "complete", grant}` without Athion; test deployments only (404 otherwise). |
 | `PUT /api/users/me/dm-devices/{id}` | This computer started; the session becomes its. 409 if the session is another computer's, 410 if this one was removed. |

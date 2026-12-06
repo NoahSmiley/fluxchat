@@ -61,6 +61,8 @@ export class FakeServer {
   conflicts = 0;
   /** Fresh Athion approvals not yet used: grant to the user it was given to. */
   private readonly grants = new Map<string, string>();
+  /** Signed-in sessions, one for each apiFor() (a computer signing in): session to user. */
+  private readonly sessions = new Map<string, string>();
 
   constructor(public legacy = false) {}
 
@@ -168,8 +170,23 @@ export class FakeServer {
     return message;
   }
 
-  /** The routes as `userId` calls them. */
+  /** A session signed out by the server answers 401 to everything. */
+  signedIn(session: string): boolean {
+    return this.sessions.has(session);
+  }
+
+  /** The routes as `userId` calls them, in a session of their own until the server signs it out. */
   apiFor(userId: string): DMKeysApi {
+    const session = `session-${this.sessions.size + 1}-${Math.random().toString(36).slice(2)}`;
+    this.sessions.set(session, userId);
+    const routes = this.routesFor(userId, session);
+    return Object.fromEntries(Object.entries(routes).map(([name, route]) => [name, (...args: unknown[]) => {
+      if (!this.sessions.has(session)) return Promise.reject(new ApiError(401, { error: "Not signed in" }));
+      return (route as (...a: unknown[]) => Promise<unknown>)(...args);
+    }])) as unknown as DMKeysApi;
+  }
+
+  private routesFor(userId: string, session: string): DMKeysApi {
     const notFound = () => {
       if (this.legacy) throw new ApiError(404, {});
     };
@@ -221,6 +238,7 @@ export class FakeServer {
           throw new ApiError(403, { error: "Changing your encryption key needs you to approve it in Athion first", reauth: true });
         }
         if ((write.removeDevices ?? []).length > 0 && !approved) throw new ApiError(400, { error: "Removing a computer gives the account a new key" });
+        if (write.signOutOthers && !approved) throw new ApiError(400, { error: "Signing out your other sessions comes with starting over" });
         if (approved) this.grants.delete(grant!);
         const version = latest + 1;
         const { publicKey, sealedKey, deviceKeys, data, writer, signature } = write;
@@ -230,6 +248,11 @@ export class FakeServer {
         for (const id of write.removeDevices ?? []) {
           user.removedDevices.add(id);
           user.devices.delete(id);
+        }
+        // (The real server also signs out a removed computer's sessions; here it stays signed in,
+        // so tests can see what it still reads.)
+        if (write.signOutOthers) {
+          for (const [other, owner] of [...this.sessions]) if (owner === userId && other !== session) this.sessions.delete(other);
         }
         this.pruneVersions(userId);
         this.setCurrent(userId, publicKey, latest === 0);

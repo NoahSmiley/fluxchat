@@ -59,7 +59,8 @@ locally" field on the login screen rely on it.
 Changing an account's DM key (starting over, removing a computer) needs a fresh approval through
 Athion: the same code from `initiate`, polled with `POST /api/auth/sso/reauth` by the signed-in client
 until the person approves, gives a grant for one key change by that session within five minutes, if
-the approving Athion account has this user's email. The client sends it in the `x-flux-reauth` header,
+the approving Athion account has this user's email. Starting over also signs out every other session
+of the user; removing a computer signs out that computer's. The client sends it in the `x-flux-reauth` header,
 which CORS allows. `POST /api/auth/test-reauth` gives one without Athion on test deployments, as
 test-signup does. docs/E2EE.md, "A fresh sign-in", has the details.
 

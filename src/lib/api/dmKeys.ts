@@ -39,6 +39,8 @@ export interface KeyBackupWrite {
   signature?: string;
   /** Computers this version removes: the server signs their sessions out (needs a grant). */
   removeDevices?: string[];
+  /** Starting over: the server signs out every other session of the account (needs a grant). */
+  signOutOthers?: boolean;
 }
 
 export interface DeviceSeen {

@@ -744,6 +744,67 @@ async fn removing_a_computer_signs_it_out() {
     assert_eq!(touch(again, "laptop-2").await, 204);
 }
 
+/// Starting over signs out every other session of the account, the lost computers' and those of
+/// apps that never joined its keys (0.6 installs) alike, and closes their connections. Only an
+/// approved version (a new key) does; the session starting over and other accounts stay.
+#[tokio::test]
+async fn starting_over_signs_out_every_other_session() {
+    let (base, pool) = start_server().await;
+    let (alice_id, laptop) = common::create_test_user(&pool, "alice").await;
+    let mac = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
+    let old_app = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
+    let (_, bob) = common::create_test_user(&pool, "bob").await;
+    let client = reqwest::Client::new();
+    let status = |token: &str| {
+        let request = client
+            .get(format!("{base}/api/users/me/dm-devices"))
+            .bearer_auth(token);
+        async move { request.send().await.unwrap().status() }
+    };
+    let touched = client
+        .put(format!("{base}/api/users/me/dm-devices/mac"))
+        .bearer_auth(&mac)
+        .send()
+        .await
+        .unwrap()
+        .status();
+    assert_eq!(touched, 204);
+    assert_eq!(rest_put_backup(&base, &mac, &backup(0, "k1")).await, 200);
+    let mut sockets = Vec::new();
+    for token in [&mac, &old_app, &laptop] {
+        let mut ws = ws_connect(&base, token).await;
+        drain_messages(&mut ws).await;
+        sockets.push(ws);
+    }
+    let [mac_ws, old_app_ws, laptop_ws] = &mut sockets[..] else {
+        unreachable!()
+    };
+
+    // A version that keeps the key changes nothing approved: it signs nobody out.
+    let mut keep = backup(1, "k1");
+    keep["signOutOthers"] = json!(true);
+    assert_eq!(rest_put_backup(&base, &laptop, &keep).await, 400);
+    assert_eq!(status(&mac).await, 200);
+    assert_eq!(status(&old_app).await, 200);
+
+    let mut start_over = backup(1, "k2");
+    start_over["signOutOthers"] = json!(true);
+    assert_eq!(rest_put_backup(&base, &laptop, &start_over).await, 200);
+    assert_eq!(status(&mac).await, 401);
+    assert_eq!(status(&old_app).await, 401);
+    assert!(closed(mac_ws).await, "the lost computer's connection stays open");
+    assert!(closed(old_app_ws).await, "the old app's connection stays open");
+    assert_eq!(status(&laptop).await, 200);
+    assert!(!closed(laptop_ws).await, "the computer starting over was disconnected");
+    assert_eq!(status(&bob).await, 200);
+    let left: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "session" WHERE userId = ?"#)
+        .bind(&alice_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 1);
+}
+
 /// The newest eight versions are kept, and the newest version of an older sealed key (an older
 /// recovery key still opens it); the rest go.
 #[tokio::test]

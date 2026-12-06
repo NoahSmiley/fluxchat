@@ -4,7 +4,7 @@
 import { IDBFactory } from "fake-indexeddb";
 import { decrypt, deriveDMKey, encrypt } from "@/lib/crypto.js";
 import type { DMMessage } from "@/types/shared.js";
-import { DMKeyAccount } from "../account.js";
+import { DMKeyAccount, type DMKeysApi } from "../account.js";
 import { LinkRequester, LinkResponder, type LinkMessage } from "../link.js";
 import type { FakeServer } from "./fake-server.js";
 
@@ -12,6 +12,8 @@ import type { FakeServer } from "./fake-server.js";
 export class Computer {
   idb = new IDBFactory();
   account!: DMKeyAccount;
+  /** This computer's session with the server, from signing in. */
+  api!: DMKeysApi;
   private disconnect: (() => void) | null = null;
 
   constructor(readonly server: FakeServer, readonly name: string) {}
@@ -19,7 +21,8 @@ export class Computer {
   /** Signs in and opens the gateway: the keys start, and the server's events reach them. */
   async signIn(userId: string): Promise<DMKeyAccount> {
     this.disconnect?.();
-    this.account = new DMKeyAccount(userId, this.server.apiFor(userId), this.idb, async () => ({
+    this.api = this.server.apiFor(userId);
+    this.account = new DMKeyAccount(userId, this.api, this.idb, async () => ({
       name: this.name, platform: "macOS", fingerprint: null,
     }));
     this.goOnline();

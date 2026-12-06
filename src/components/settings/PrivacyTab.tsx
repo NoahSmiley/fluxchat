@@ -126,7 +126,10 @@ function Locked() {
       <SettingsRow label="Link from another computer" description="Everything comes across from a computer you already use.">
         <Button onClick={() => void startLink()}>Link</Button>
       </SettingsRow>
-      <SettingsRow label="Start over" description="If you have no recovery key and no other computer: a new encryption key for your account.">
+      <SettingsRow
+        label="Start over"
+        description="If you have no recovery key and no other computer: a new encryption key for your account, and you're signed out everywhere else."
+      >
         <Button variant="danger" onClick={() => setNoKey(true)}>Start over</Button>
       </SettingsRow>
       <NoRecoveryKeyDialog open={noKey} onClose={() => setNoKey(false)} />

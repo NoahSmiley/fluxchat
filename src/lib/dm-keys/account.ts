@@ -683,7 +683,10 @@ export class DMKeyAccount {
   }
 
   /** Like write(), for a ring that replaces whatever the latest version holds (setting up, starting over). */
-  private async writeOver(build: (latest: KeyBackup | null) => Promise<Written>, options: { grant?: string } = {}): Promise<void> {
+  private async writeOver(
+    build: (latest: KeyBackup | null) => Promise<Written>,
+    options: { grant?: string; signOutOthers?: boolean } = {},
+  ): Promise<void> {
     for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
       const latest = (await this.api.getKeyBackup()).backup;
       if (await this.put(latest?.version ?? 0, await build(latest), options)) return;
@@ -692,7 +695,11 @@ export class DMKeyAccount {
   }
 
   /** Signs and sends one version; false when another was written first (409). */
-  private async put(expected: number, next: Written, options: { grant?: string; removeDevices?: string[] }): Promise<boolean> {
+  private async put(
+    expected: number,
+    next: Written,
+    options: { grant?: string; removeDevices?: string[]; signOutOthers?: boolean },
+  ): Promise<boolean> {
     const local = this.state;
     const version = expected + 1;
     const current = await this.findKey(next.ring, next.ring.current);
@@ -712,6 +719,7 @@ export class DMKeyAccount {
       writer: local.deviceId,
       signature,
       ...(options.removeDevices?.length && { removeDevices: options.removeDevices }),
+      ...(options.signOutOthers && { signOutOthers: true }),
     };
     try {
       await this.api.putKeyBackup(write, options.grant);
@@ -826,8 +834,9 @@ export class DMKeyAccount {
 
   /**
    * For someone with no recovery key and no other computer: a new account key, backup key and
-   * recovery key. Others keep reading earlier messages; this account's earlier keys come back
-   * when an old computer is unlocked or an old recovery key is added.
+   * recovery key, and the server signs out every other session of the account (the lost
+   * computers', and old apps'). Others keep reading earlier messages; this account's earlier keys
+   * come back when an old computer, signed in again, is unlocked or an old recovery key is added.
    */
   startOver(digits: string, grant?: string): Promise<void> {
     return this.serial(async () => {
@@ -838,7 +847,7 @@ export class DMKeyAccount {
       await this.writeOver(async () => {
         const ring = await this.mergeLocal(emptyRing(this.userId, account, await storedKeyId(account)), [this.state.ring]);
         return { ring: await this.withThisDevice({ ...ring, devices: [], removedDevices: [] }), backupKey, sealedKey };
-      }, { grant });
+      }, { grant, signOutOthers: true });
       this.touch();
     });
   }
