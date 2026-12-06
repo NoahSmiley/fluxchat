@@ -19,6 +19,7 @@ import { VoiceChannelView } from "@/components/voice/VoiceChannelView.js";
 import { VoiceStatusBar } from "@/components/voice/VoiceStatusBar.js";
 import { RoomToasts } from "@/components/voice/RoomToasts.js";
 import { PinnedStreamFloating } from "@/components/voice/PinnedStreamFloating.js";
+import { useMainFloor } from "./mainFloor.js";
 
 const SettingsModal = lazy(() => import("@/components/SettingsModal.js").then((m) => ({ default: m.SettingsModal })));
 
@@ -162,6 +163,8 @@ export function MainLayout() {
   })));
   const showingDMs = useDMStore((s) => s.showingDMs);
   const sidebar = useSidebarWidth();
+  const [main, setMain] = useState<HTMLElement | null>(null);
+  useMainFloor(main);
 
   useEffect(() => {
     gateway.connect();
@@ -192,7 +195,7 @@ export function MainLayout() {
           <ResizeHandle onResize={sidebar.resize} onCommit={sidebar.commit} />
         </aside>
       )}
-      <main className="app-main main-content"><MainView showingDMs={showingDMs} /></main>
+      <main ref={setMain} className="app-main main-content"><MainView showingDMs={showingDMs} /></main>
       <Suspense fallback={null}><SettingsModal /></Suspense>
       <RoomToasts />
       <FloatingStream viewingVoice={!showingDMs && viewingVoice} />

@@ -135,6 +135,9 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   Reconnecting) and one set of three bars, in the call header and the voice panel alike. The
   figures are in the details, in tabular numbers. Below about 1040px of window width the
   header's readouts keep their icons and drop their words (a problem keeps its words).
+- **Toasts** stay above the open view's bottom bar (the composer, or the
+  call's controls), which MainLayout reports as `--main-floor`, so they never cover Send or
+  Disconnect.
 - **Lists that scroll with a hidden scrollbar** (the call grid) fade
   their end edge while more lies past it: a mask on the content, not a painted gradient.
 
