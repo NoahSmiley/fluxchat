@@ -1,11 +1,11 @@
 import { create } from "zustand";
 import type { DMChannel, DMMessage } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
-import { DMKeysLocked, KEY_UNAVAILABLE } from "@/lib/dm-keys/account.js";
+import { DMKeysLocked, KEY_UNAVAILABLE, SendHeld } from "@/lib/dm-keys/account.js";
 import { gateway } from "@/lib/ws.js";
 import { dbg } from "@/lib/debug.js";
 import { useChatStore } from "@/stores/chat/store.js";
-import { SendHeld, useCryptoStore } from "@/stores/crypto.js";
+import { useCryptoStore } from "@/stores/crypto.js";
 
 const SEARCH_RESULT_LIMIT = 50;
 

@@ -118,8 +118,14 @@ describe("DM keys on one computer", () => {
     // The removed laptop can't open the backup any more; it still reads what it could.
     expect(old.account.mode).toBe("locked");
     expect(await old.read(before, "bob")).toBe("before the removal");
-    // Bob is told her key changed; his app sends nothing to her until he accepts the new one.
+    // Bob is told her key changed, and nothing is sealed for her until he accepts the new one:
+    // not to her old key either, which the removed laptop still holds. Nor are earlier messages
+    // re-shared meanwhile.
     expect([...pc.account.notices.keys()]).toEqual(["alice"]);
+    const sent = server.messages.length;
+    await expect(pc.send(DM, "alice", "too soon")).rejects.toThrow(/key changed/);
+    await expect(pc.account.reshare(DM, "alice")).rejects.toThrow(/key changed/);
+    expect(server.messages.length).toBe(sent);
     expect(await pc.account.acknowledge("alice", pc.account.notices.get("alice")!.contact.keyId)).toBe(true);
     const after = await pc.send(DM, "alice", "after the removal");
     expect(await old.read(after, "bob")).toBe(DECRYPTION_FAILED);

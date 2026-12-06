@@ -149,9 +149,13 @@ describe("review PoCs", () => {
       },
     });
     await mac.account.theirKeyChanged("bob"); // a dm_key_changed event (the server can send one any time)
-    const secret = await mac.send(DM, "bob", "something private");
-    const serverRead = await readOrNull(secret.ciphertext, await conversationKey(serverKey, server.user("alice").current!));
-    expect({ serverRead, warned: mac.account.notices.has("bob") }).toEqual({ serverRead: null, warned: true });
+    // While the change waits, nothing is sealed for Bob, so nothing exists that the server's key
+    // could open: the account refuses, with a clear reason, and no message goes out.
+    const sent = server.messages.length;
+    const refused = await mac.account.encrypt(DM, "bob", "something private").then(() => null, (e: Error) => e.message);
+    await expect(mac.send(DM, "bob", "something private")).rejects.toThrow(/key changed/);
+    expect({ refused, produced: server.messages.length - sent, warned: mac.account.notices.has("bob"), serverKey: !!serverKey })
+      .toEqual({ refused: expect.stringMatching(/key changed/), produced: 0, warned: true, serverKey: true });
   });
 
   it("3. a 404 on the backup route puts a set-up computer back in 0.6 mode, where keys are never checked", async () => {
@@ -390,8 +394,12 @@ describe("review PoCs", () => {
     const notice = mac.account.notices.has("bob");
     if (!notice) console.log("DEBUG 2b: no notice; contact known before the swap:", known, "after:", mac.account.ring!.contacts.bob?.keyId);
     expect(notice).toBe(true); // "Bob's encryption key changed" is showing
-    const secret = await mac.send(DM, "bob", "typed under the warning");
-    expect(await readOrNull(secret.ciphertext, await conversationKey(serverKey, server.user("alice").current!))).toBeNull();
+    // Under the warning the next message is refused: nothing goes to the key nobody accepted, nor
+    // to the old one (which a computer Bob removed could still hold).
+    const sent = server.messages.length;
+    await expect(mac.account.encrypt(DM, "bob", "typed under the warning")).rejects.toThrow(/key changed/);
+    await expect(mac.send(DM, "bob", "typed under the warning")).rejects.toThrow(/key changed/);
+    expect(server.messages.length).toBe(sent);
   });
 
   it("3b. answering {backup: null} after a restart forgets every pinned contact key, so a swap is a 'first sighting'", async () => {
@@ -415,10 +423,12 @@ describe("review PoCs", () => {
       setPublicKey: async () => {},
     });
     await mac.signIn("alice"); // the app's next start
-    const secret = await mac.send(DM, "bob", "something private");
-    const sentWith = mac.account.local!.installKey!;
-    const serverRead = await readOrNull(secret.ciphertext, await conversationKey(serverKey, toWireKey(sentWith.publicKey)));
-    expect({ mode: mac.account.mode, warned: mac.account.notices.has("bob"), serverRead }).toEqual({ mode: "ready", warned: true, serverRead: null });
+    // Bob's pinned key is remembered: the swap is a change, so the send is refused and nothing is
+    // produced that the server's key could open.
+    const sent = server.messages.length;
+    const refused = await mac.send(DM, "bob", "something private").then(() => null, (e: Error) => e.message);
+    expect({ mode: mac.account.mode, warned: mac.account.notices.has("bob"), refused, produced: server.messages.length - sent })
+      .toEqual({ mode: "ready", warned: true, refused: expect.stringMatching(/key changed/), produced: 0 });
   });
 
   it("11. one re-shared 'key' that isn't an AES key makes the whole conversation unreadable and unsendable, for good", async () => {

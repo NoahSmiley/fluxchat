@@ -4,7 +4,7 @@ import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
 import { gateway } from "@/lib/ws.js";
 import {
-  ApprovalNeeded, DMKeyAccount, KEY_UNAVAILABLE, type AccountDevice, type DMKeyMode, type DMKeysApi, type KeyNotice,
+  ApprovalNeeded, DMKeyAccount, KEY_UNAVAILABLE, SendHeld, type AccountDevice, type DMKeyMode, type DMKeysApi, type KeyNotice,
   type UnlockResult,
 } from "@/lib/dm-keys/account.js";
 import { deviceInfo } from "@/lib/dm-keys/device.js";
@@ -50,13 +50,6 @@ export interface RecoveryDialog {
 export type LinkState =
   | { role: "new"; step: "waiting" | "code" | "done" | "failed"; code: string | null; error: string | null }
   | { role: "old"; step: "listening" | "connecting" | "code" | "sending" | "done" | "refused" | "failed"; attempts: number; error: string | null };
-
-/** Sending to someone whose key changed waits until the person here accepts the new key. */
-export class SendHeld extends Error {
-  constructor() {
-    super("Their encryption key changed. Compare codes or accept the new key before sending.");
-  }
-}
 
 /** Wrong codes typed on the old computer before linking stops. */
 const LINK_CODE_ATTEMPTS = 3;

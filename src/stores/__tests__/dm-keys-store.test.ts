@@ -9,10 +9,10 @@ vi.mock("../../lib/ws.js", () => ({
 }));
 
 import { gateway } from "@/lib/ws.js";
-import { DMKeyAccount } from "@/lib/dm-keys/account.js";
+import { DMKeyAccount, SendHeld } from "@/lib/dm-keys/account.js";
 import { LinkRequester, type LinkMessage } from "@/lib/dm-keys/link.js";
 import { useAuthStore } from "@/stores/auth.js";
-import { SendHeld, useCryptoStore } from "@/stores/crypto.js";
+import { useCryptoStore } from "@/stores/crypto.js";
 
 type Sent = { type: string; payload: LinkMessage; to?: number };
 const sent = () => vi.mocked(gateway.send).mock.calls.map(([event]) => event as unknown as Sent);

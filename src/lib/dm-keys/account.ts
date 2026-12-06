@@ -110,6 +110,17 @@ export class ApprovalNeeded extends Error {
   }
 }
 
+/**
+ * A set-up contact's key changed and the person here hasn't accepted the new one: nothing is
+ * sealed for them until then, neither to the new key, which only the server vouches for, nor to
+ * the old one, which a computer they removed may still hold.
+ */
+export class SendHeld extends Error {
+  constructor() {
+    super("Their encryption key changed. Compare codes or accept the new key before sending.");
+  }
+}
+
 /** Newer backup versions this computer can't check: it won't write over them. */
 class BackupUntrusted extends Error {
   constructor() {
@@ -597,27 +608,24 @@ export class DMKeyAccount {
   }
 
   /**
-   * Encrypts with this account's current key and the other person's: the key accepted here for
-   * them while a change of theirs waits for the person (the app holds sends until then).
+   * Encrypts with this account's current key and the other person's current key. While a change of
+   * a set-up person's key waits for the person here, it refuses (SendHeld).
    */
   async encrypt(dmChannelId: string, otherUserId: string, text: string): Promise<string> {
     if (this.mode === "locked") throw new DMKeysLocked();
     const mine = this.sendKey;
     if (!mine) throw new Error("No DM key yet");
-    const target = await this.sendTarget(otherUserId);
-    if (!target) throw new Error("The other person has no DM key yet");
+    const info = await this.their(otherUserId);
+    if (this.changeWaits(otherUserId, info)) throw new SendHeld();
+    if (!info.current) throw new Error("The other person has no DM key yet");
     const conv = await this.conversation(dmChannelId, otherUserId);
-    return sealMessage(text, await conv.pairKey(mine, target));
+    return sealMessage(text, await conv.pairKey(mine, info.current));
   }
 
-  private async sendTarget(otherUserId: string): Promise<TheirKey | null> {
-    const info = await this.their(otherUserId);
-    const known = this.contacts()[otherUserId];
-    if (known?.setUp && info.current?.id !== known.keyId) {
-      const jwk = parseWireKey(known.publicKey);
-      return jwk ? { id: known.keyId, publicKey: await importPublic(jwk) } : null;
-    }
-    return info.current;
+  /** A set-up person's current key isn't the one accepted here: their change waits for the person. */
+  private changeWaits(userId: string, info: Theirs | null): boolean {
+    const known = this.contacts()[userId];
+    return this.notices.get(userId)?.kind === "changed" || (!!known?.setUp && !!info?.current && info.current.id !== known.keyId);
   }
 
   // ---- Writing the backup ----
@@ -1026,6 +1034,7 @@ export class DMKeyAccount {
    */
   async reshare(dmChannelId: string, otherUserId: string, keyId?: string): Promise<number> {
     const known = this.contacts()[otherUserId];
+    if (this.changeWaits(otherUserId, null)) throw new SendHeld();
     if (!this.sendKey || !known || (keyId !== undefined && known.keyId !== keyId)) throw new Error("Accept their new key first");
     const jwk = parseWireKey(known.publicKey);
     if (!jwk) throw new Error("No key to share with");
