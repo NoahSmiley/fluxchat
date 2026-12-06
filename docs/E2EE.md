@@ -390,7 +390,9 @@ the new key is accepted.
 
 The safety code is 30 digits in six groups of five, by the call code's formula over SHA-256("flux-dm-
 safety-v1" 0 id1 0 key1 id2 0 key2): the two people ordered by user id, their current keys as 65-byte
-points. Both see the same code; it changes when either key changes.
+points. Both see the same code; it changes when either key changes. Verify, in the conversation's
+header, shows it at any time; it is there while this computer holds the account's key (ready or not
+yet set up), not while it is locked or the server predates key backups.
 
 ## Re-sharing history
 

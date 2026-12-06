@@ -20,6 +20,7 @@ import { renderMessageCached } from "./renderMessage.js";
 import { useScrollAnchor } from "./useScrollAnchor.js";
 import { useChatUi } from "./chatUiStore.js";
 import { DMKeysGate } from "@/components/dm-keys/DMKeysGate.js";
+import { DMVerify } from "@/components/dm-keys/DMVerify.js";
 
 const LOAD_MORE_PX = 400;
 const STATUS_LABELS: Record<string, string> = { online: "Online", idle: "Idle", dnd: "Do not disturb", offline: "Offline", invisible: "Offline" };
@@ -170,7 +171,7 @@ export function DMChatView() {
         icon={other ? <Avatar name={other.username} src={other.image} size={24} status={otherStatus as AvatarStatus} decorative /> : null}
         title={<span>{other?.username}</span>}
         topic={STATUS_LABELS[otherStatus]}
-        actions={<DMSearch active={searching} onSearch={searchDMMessages} onClear={clearDMSearch} />}
+        actions={<><DMVerify dm={dm} /><DMSearch active={searching} onSearch={searchDMMessages} onClear={clearDMSearch} /></>}
       />
       {searching && (
         <SearchResultsBar count={dmSearchResults.length} description={[`"${dmSearchQuery}"`]} onClear={clearDMSearch} />
