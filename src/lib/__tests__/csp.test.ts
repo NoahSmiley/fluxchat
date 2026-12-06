@@ -41,12 +41,15 @@ describe("the Content Security Policy", () => {
   });
 
   it("loads images and media from the server, emoji from the app itself, and Spotify's and YouTube's artwork", () => {
-    // The emoji images ship with the app (public/emoji): 'self' covers them.
+    // The emoji images ship with the app (public/emoji): 'self' covers them, and no emoji host is
+    // allowed, in release or in development.
     const app = "http://app.test";
     expect(new URL(emojiImageUrl("1f600"), app).origin).toBe(app);
-    expect(sources(csp, "img-src")).toEqual(expect.arrayContaining([
-      "'self'", "data:", "blob:", server, "https://i.scdn.co", "https://i.ytimg.com",
-    ]));
+    const artwork = ["https://i.scdn.co", "https://i.ytimg.com"];
+    expect(new Set(sources(csp, "img-src"))).toEqual(new Set(["'self'", "data:", "blob:", server, ...artwork]));
+    expect(new Set(sources(devCsp, "img-src"))).toEqual(
+      new Set(["'self'", "data:", "blob:", "http://localhost:3001", "http://127.0.0.1:3001", ...artwork]),
+    );
     expect(sources(csp, "media-src")).toEqual(expect.arrayContaining(["'self'", "blob:", server]));
   });
 

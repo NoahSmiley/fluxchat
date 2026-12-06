@@ -114,7 +114,7 @@ builds need while the server URL is `http://`.
 | `default-src` | `'self'` | Anything not named below. |
 | `script-src` | `'self' 'wasm-unsafe-eval' https://sdk.scdn.co` | The app's own modules; compiling the call encryption's WebAssembly (`crates/flux-e2ee`); the Spotify Web Playback SDK. No `eval`, no inline script. |
 | `style-src` | `'self' 'unsafe-inline'` | The stylesheets, and React's `style` attributes. The built pages have no `<style>` element, so Tauri adds no nonce that would void `'unsafe-inline'`. |
-| `img-src` | `'self' data: blob:`, the server, `cdn.jsdelivr.net`, `i.scdn.co`, `i.ytimg.com` | Attachments, avatars, custom emoji and embed media (all through the server); Twemoji; Spotify album art; YouTube thumbnails; upload previews. |
+| `img-src` | `'self' data: blob:`, the server, `i.scdn.co`, `i.ytimg.com` | The emoji images, which ship with the app (`public/emoji`); attachments, avatars, custom emoji and embed media (all through the server); Spotify album art; YouTube thumbnails; upload previews. |
 | `media-src` | `'self' blob:`, the server | Video and GIF attachments and embeds, sounds, the YouTube audio proxy. |
 | `font-src` | `'self' data:` | The bundled fonts. |
 | `connect-src` | `'self' ipc: http://ipc.localhost`, the server over https and wss, `api.spotify.com` | The API, the gateway and LiveKit (`/rtc` on the same name), Tauri's IPC (`ipc:` on macOS and Linux, `http://ipc.localhost` on Windows), Spotify playback control. |

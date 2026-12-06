@@ -38,7 +38,6 @@
           "data:",
           "blob:",
           "https://flux.athion.me",
-          "https://cdn.jsdelivr.net",
           "https://i.scdn.co",
           "https://i.ytimg.com"
         ],
@@ -93,7 +92,6 @@
           "blob:",
           "http://localhost:3001",
           "http://127.0.0.1:3001",
-          "https://cdn.jsdelivr.net",
           "https://i.scdn.co",
           "https://i.ytimg.com"
         ],

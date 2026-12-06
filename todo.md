@@ -17,8 +17,7 @@
   kept them (December 2026) can be loaded from an old flux.db into `dm_public_keys` if anyone's earlier
   DMs turn out unreadable.
 - The Content Security Policy allows `'unsafe-inline'` styles (React's `style` attributes); moving
-  them to classes would let it drop that. Emoji images still come from cdn.jsdelivr.net until they
-  are bundled; then the policy can drop that host.
+  them to classes would let it drop that.
 - DM backups: a computer offline across more than eight backup versions can't check the ones it
   missed, so it keeps its keys and asks for the recovery key; a hash chain over versions would let it.
   A removed computer that also controls the server could, with a version it hides, still feed a
