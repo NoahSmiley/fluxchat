@@ -263,23 +263,28 @@ All cryptography runs in the clients. DMs use Web Crypto (`src/lib/dm-keys/`, `s
 every format, is in `docs/E2EE.md`.
 
 **DM keys.** Each account has one ECDH P-256 DM key, held by every computer it uses, in a key ring that
-also keeps every earlier key (IndexedDB `flux-dm-keys`, a record per user id). The server keeps every
-public key each user has had (`dm_public_keys`) and each account's ring, sealed with a random backup key
-that a 40-digit recovery key seals, and each computer's device key too (`dm_key_backups`, versioned,
-written only over the version its writer read). A new computer joins with the recovery key or is
-linked from one already set up (a committed-key exchange with a 10-digit code, relayed over the
-gateway). Removing a computer gives the account a new key, backup key and recovery key. Settings >
-Privacy holds the recovery key, the computers and Start over.
+also keeps every earlier key (IndexedDB `flux-dm-keys`, a record per user id). The server keeps the
+public keys each user has had (`dm_public_keys`, 256 at most) and each account's ring, sealed with a
+random backup key that a 40-digit recovery key seals, and each computer's device key too
+(`dm_key_backups`, versioned, written only over the version its writer read, the newest eight kept).
+Every version is signed by the computer that wrote it, and a computer takes a new backup key only from
+a version signed by one of the account's computers it trusts. Its own device keys can't be exported
+from the webview. A new computer joins with the recovery key or is linked from one already set up,
+where the person chose Add a computer (a committed-key exchange; the new computer's 10-digit code is
+typed on the old one). Removing a computer, after a fresh Athion approval, gives the account a new
+key, backup key and recovery key, and signs that computer's sessions out (a session is one computer).
+Settings > Privacy holds the recovery key, the computers and Start over.
 
 **Direct messages.** Both sides derive the same AES-256-GCM key: HKDF-SHA-256 over the ECDH shared
 secret of one key of each, with the DM channel ID as salt and `flux-dm` as info. Each message is
 encrypted with a random 12-byte IV, and `base64(iv || ciphertext || tag)` is sent and stored as
-`ciphertext`. The client always sends `mls_epoch = 1`; the field is a leftover name, and only 0 (base64
-plaintext from before February 2026) means anything. Reading tries every key that might open a
-message: each of this account's keys with each key the other person has had, plus conversation keys
-they re-shared after starting over. When a set-up contact's key changes, the conversation says so and
-offers a 30-digit safety code to compare. Servers and apps from before 0.7 keep working beside these
-(`docs/E2EE.md`, "Moving from 0.6").
+`ciphertext`. The client always sends `mls_epoch = 1`, a leftover name; nothing is shown as text
+without encryption. Reading tries every key that might open a message: each of this account's keys
+with each key seen for the other person, plus conversation keys they re-shared after starting over; a
+message only a key never seen for them opens isn't shown. When a set-up contact's key changes, the
+conversation says so, sends them nothing until the new key is accepted, and offers a 30-digit safety
+code to compare (Verify shows it at any time). Servers and apps from before 0.7 keep working beside
+these (`docs/E2EE.md`, "Moving from 0.6").
 
 **Calls.** Voice and screen share are end-to-end encrypted with an MLS group per call
 (`crates/flux-e2ee`, built to WASM for the webview) and LiveKit frame encryption with a key per sender,
@@ -359,7 +364,9 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
   and when, is not.
 - Direct messages are end-to-end encrypted, without forward secrecy: whoever gets a DM private key, or
   a recovery key together with the server's data, reads what that key opened. Who writes to whom, and
-  when, is not hidden.
+  when, is not hidden. A stolen session token alone can't change a set-up account's DM key, hand its
+  computers a backup key, put a key in its history or link a computer (`docs/E2EE.md`, "What it
+  protects").
 - The webviews run without a Content Security Policy (`csp: null` in `tauri.conf.json`), and message
   bodies render as HTML, so a script that got into the page could read the DM key ring.
 - Text channel messages are stored in plaintext on the server, by design.

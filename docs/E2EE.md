@@ -197,7 +197,7 @@ does. Stopping a stream drops its keys, so starting one installs the latest key 
 Each account has one DM key, which every computer the account uses holds. A message is sealed with a
 conversation key that both people derive from their own key and the other's public key, so each side
 reads a conversation for as long as it keeps its keys. Keys live on the computers. The server keeps
-every public key each person has had, and each account's key ring sealed with a backup key that only
+the public keys each person has had, and each account's key ring sealed with a backup key that only
 the account's computers and its recovery key open. The code is `src/lib/dm-keys/` (with the message
 format in `src/lib/crypto.ts` and the store in `src/stores/crypto.ts`) and
 `crates/server/src/routes/keys.rs`.
@@ -210,77 +210,105 @@ format in `src/lib/crypto.ts` and the store in `src/stores/crypto.ts`) and
   later gets a private key, or a recovery key with the server's data, reads everything that key opened.
   An older recovery key opens the backup versions it sealed, and the keys in them.
 - The server can't read messages or add a reader to existing keys. It could hand out a key of its own
-  as someone's new key: a person is warned when a set-up contact's key changes, and comparing the safety
-  code shows it. A contact's first key is taken on trust.
-- The webview has no Content Security Policy, so a script injected into it could read the key ring.
+  as someone's new key: a person is warned when a set-up contact's key changes, nothing is sent to that
+  contact until the person accepts the new key, and comparing the safety code shows the swap. A
+  contact's first key, and the keys in their history then, are taken on trust.
+- With a stolen Flux session token alone (or as the server), someone can't: change a set-up account's
+  key (that needs a fresh Athion approval, "A fresh sign-in"); hand its computers a backup key of their
+  choosing (a new backup key is only taken from a version a computer of the account signed, "Trusting a
+  version"); put a key into its history that would open messages as the person's; or get a computer
+  linked without the person typing its code on one of theirs. They can: read who the account talks to
+  and its sealed backup; write versions the account's computers don't trust (each keeps its keys, says
+  so, and writes the account's own over them); and send whatever a session can, as before. The token
+  of a removed computer stops working when it is removed.
+- The webview runs under a Content Security Policy. Each computer's device keys are CryptoKeys that
+  can't be exported; the ring and the backup key are readable by script running in the page.
 
 ## Keys
 
 - **Account key.** An ECDH P-256 key pair, the same kind as 0.6's. The ring's current key sends; every
   earlier one stays, for reading.
 - **Key ring.** `{v: 1, userId, current, keys, devices, removedDevices, contacts, conversationKeys}`:
-  the current key's id; every key (`{publicKey, privateKey, addedAt}`, JWKs); the account's computers;
-  computers removed from it; the key last accepted for each person (`{keyId, publicKey, setUp,
-  seenAt}`); conversation keys others re-shared, by DM channel id (raw, base64).
+  the current key's id; every key (`{publicKey, privateKey, addedAt}`, JWKs); the account's computers
+  (`{id, name, platform, fingerprint, publicKey, signingKey, addedAt}`); computers removed from it; what
+  is kept for each person ("Key changes and the safety code"); conversation keys others re-shared, by DM
+  channel id (base64 of 32 bytes, at most 512 per conversation). A ring that doesn't have this shape
+  isn't opened.
 - **Key id.** base64url (no padding) of SHA-256(x || y) over the public key's point, the 32-byte
   coordinates from the JWK: the same key has the same id however its JWK is written. On the wire and on
-  the server a public key is base64 of the JWK's JSON, as in 0.6.
+  the server a public key is base64 of the JWK's JSON, as in 0.6, and must be a point on P-256.
 - **Install key.** A computer's own key for an account from before the account was set up: its 0.6
   identity (IndexedDB `flux-crypto` v1, store `keys`, record `identity`, which is only read), or a new
   key. In 0.6 that identity was whoever's signed in; now the first account signed in after the update
-  claims it (`flux-dm-keys`, store `meta`, `legacy-claimed-by`) and another account there gets its own.
-- **On each computer**, IndexedDB `flux-dm-keys` v1, store `accounts`, one record per user id: the ring
-  as last opened, the backup key, the newest backup version seen, the device id and device key, the
-  install key, people's keys seen before the account had a ring, and whether setup was offered. Signing
-  out keeps it; the keys and decrypted text in memory are dropped, and another account signing in gets
-  its own record.
+  claims it (`flux-dm-keys`, store `meta`, `legacy-claimed-by`). Another account that used it in 0.6
+  still reads its own 0.6 messages on that computer with it, without taking it into its ring.
+- **On each computer**, IndexedDB `flux-dm-keys` v1, store `accounts`, one record per user id: the ring,
+  backup key and sealed key of the newest version trusted there and its number, the device id and the
+  device keys, the install key, what was learned about people and re-shared keys that no version holds
+  yet, and whether setup was offered. Signing out keeps it; the keys and decrypted text in memory are
+  dropped, and another account signing in gets its own record.
 - **Backup key.** 32 random bytes, AES-256-GCM. Each computer keeps it; the backup holds it sealed by the
   recovery key and for each computer.
 - **Recovery key.** 40 random digits, never stored by Flux ("Recovery key").
-- **Device key.** Per computer and account, ECDH P-256. Its public half is in the ring's computer list,
-  and a changed backup key reaches the computer sealed to it.
+- **Device keys.** Per computer and account: an ECDH P-256 key that receives the backup key when that
+  changes, and an ECDSA P-256 key that signs the versions it writes. Their private halves are CryptoKeys
+  made so they can't be exported (a JWK kept by an earlier build is turned into one on start); their
+  public halves are in the ring's computer list.
 
 ## Messages
 
 Unchanged from 0.6. Conversation key = HKDF-SHA-256(ECDH(my private, their public), 32 bytes; salt the
 DM channel id as UTF-8; info `flux-dm`) as AES-256-GCM. A message is base64(12-byte IV || ciphertext
-|| tag), sent with `mlsEpoch: 1` (a leftover name; nothing else uses it). Epoch 0 is base64 plaintext
-from before Flux encrypted DMs (11 February 2026); it is shown as text only when dated before
-12 February 2026. A plaintext message dated later could only come from the server, and shows as
-unreadable.
+|| tag), sent with `mlsEpoch: 1` (a leftover name; nothing else uses it). Nothing is shown as text
+without encryption: epoch 0, plaintext from before Flux encrypted DMs, shows as unreadable, since the
+server could make such a message up dated whenever it liked. Production has none.
 
 ## Reading
 
 The candidate keys for a conversation are each of this computer's keys (the ring's and the install
-key, the current one first) with each public key the other person has had (`GET
-/users/{id}/public-keys`: the current one, then the most recently seen), plus conversation keys they
-re-shared. A message names no key, so they are tried in turn, the one that last opened a message in the
-conversation first; AES-GCM rejects a wrong key outright. When none opens a message, the other
-person's keys are fetched again (at most every 10 s, once for all such messages) before it shows as
-"[encrypted message - decryption failed]". History, live messages, search and notifications all read
-this way. People's keys are fetched once per run; `dm_key_changed` and Retry fetch them again.
+key, the current one first) with the other person's keys it may read with, plus conversation keys
+they re-shared. Their keys come from `GET /users/{id}/public-keys`: the current one, then the 64 most
+recently seen (the server keeps 256); one that isn't a point on P-256 is skipped. For a set-up person,
+only keys seen for them count: their history when first met, and each current key since. A message
+that only another key in their history opens isn't shown ("[encrypted message - decryption failed]"),
+and the conversation says a message said to be from them was sealed with a key they haven't used.
+
+A message names no key, so the candidates are tried in turn, the one that last opened a message in the
+conversation first; AES-GCM rejects a wrong key outright. When none opens a message, the other person's
+keys are fetched again (at most every 10 s, once for all such messages) before it shows as unreadable.
+History, live messages, search and notifications all read this way. People's keys are fetched once per
+run; `dm_key_changed` and Retry fetch them again.
 
 ## Sending
 
-With this account's current key and the other person's current key. A locked computer doesn't send.
+With this account's current key and the key accepted for the other person. While a set-up person's key
+change waits for the person here, the app sends them nothing: the notice takes the composer's place
+until the new key is accepted, with or without comparing codes. Asked anyway, the account seals to the
+key accepted before, never to one only the server vouches for. A locked computer doesn't send.
 
 ## Modes
 
 Worked out on every gateway connection, per account and computer:
 
-- **legacy**: the server predates key backups (`GET /users/me/dm-key-backup` is a 404). Exactly 0.6: the
-  `flux-crypto` identity (made there if missing), uploaded with `PUT /users/me/public-key` on every
-  start, and the other person's current key only. Nothing is asked.
+- **legacy**: the server predates key backups (`GET /users/me/dm-key-backup` is a 404). A computer that
+  never held the ring is exactly 0.6: the `flux-crypto` identity (made there if missing), uploaded with
+  `PUT /users/me/public-key` on every start, and the other person's current key only. A computer that
+  holds the ring keeps it and what it accepted for people, and uploads the ring's current key as 0.6
+  does, so 0.6 apps keep encrypting to the account's key (nothing is lost when the server is updated
+  again). It takes the 404 for an old server only if `GET /users/{id}/public-keys` is a 404 too;
+  otherwise it is an error, and the computer carries on as ready.
 - **unset**: the account has no backup yet. The install key is uploaded on every start, as 0.6 did; it
-  becomes the current key, as 0.6's did. Reading tries every key.
-- **ready**: this computer holds the account's ring.
+  becomes the current key, as 0.6's did. Reading tries every key. A computer that holds the ring never
+  takes "no backup" for an answer: the server lost it, or lies, and the computer carries on as ready.
+- **ready**: this computer holds a ring it trusts.
 - **locked**: the account has a backup this computer can't open (a new computer, cleared data, a removed
   computer). It reads what its own keys open, doesn't send, and asks for the recovery key or linking.
 
 ## The key backup
 
-One row per version in `dm_key_backups`, from 1, never deleted. With `|` for concatenation and `0` for
-a zero byte:
+One row per version in `dm_key_backups`, from 1. The server keeps the newest eight, and the newest
+version of up to eight older sealed keys (what older recovery keys open). With `|` for concatenation
+and `0` for a zero byte:
 
 - `data` = base64(IV || AES-256-GCM(backup key, the ring's JSON)), associated data `flux-dm-backup-v1`
   0 user id 0 version (decimal) 0 current key id 0. The ring's `userId` and `current` must match too, so
@@ -292,26 +320,55 @@ a zero byte:
   key)), associated data `flux-dm-device-v1` 0 user id 0 device id 0 version 0, where K_D =
   HKDF-SHA-256(ECDH(temporary private, device public); salt `flux-dm-device-v1`; info user id 0 device
   id). A fresh temporary key per seal; every write seals it for every computer in the ring.
-- `publicKey`, the ring's current public key: the server makes it the account's current key, and adds it
-  and `pastPublicKeys` (the ring's other public keys) to the key history.
-- **Writing.** Get the latest version, open it (with the computer's backup key, else its device key),
-  merge in what this computer has, seal it as the next version and `PUT` it with `expectedVersion` the
-  latest. A 409 means another computer wrote first: read the latest again and merge again (up to five
-  times). A computer never takes a version older than the newest it has seen: an old one could undo a
-  removal.
-- **Merging.** Keys, by id: all of them. People's keys: the later sighting of each. Re-shared keys: all.
-  Computers: the newest version's, without removed ones. Removals: all, so a removed computer never
-  comes back.
+- `writer`, the computer that wrote it, and `signature`: ECDSA P-256 with SHA-256 by its signing key,
+  base64 of r || s, over the UTF-8 JSON array `["flux-dm-version-v1", user id, version, writer,
+  publicKey, sealedKey, [[device id, sealed], ...] sorted by device id, data]`.
+- `publicKey`, the ring's current public key: the server makes it the account's current key. The first
+  version, and an approved key change, add it and `pastPublicKeys` (the ring's other public keys) to
+  the key history; other versions only mark keys already there as seen.
+- **Writing.** Get the latest version, catch up ("Trusting a version"), and build on the newest version
+  this computer trusts. An ordinary write keeps the backup key that opened it, so the recovery key and
+  every computer go on opening it; a new recovery key, removing a computer and starting over make a new
+  one. Sign it, seal it as the next version and `PUT` it with `expectedVersion` the latest. A 409 means
+  another computer wrote first: do it all again (up to five times). If the answer to a `PUT` is lost,
+  the latest version is checked: if it is this one, the write stands.
+- **Merging.** Keys, by id: all of them, but only pairs whose private half belongs to the public half
+  (checked with an agreement each way with a temporary key); a copy that doesn't is replaced by one
+  that does, so a forged ring can't plant a wrong private key under a real id. People: the later
+  sighting of each. Re-shared keys: AES-256 keys only, at most 512 per conversation. Computers: the
+  newest version's, without removed ones. Removals: all, so a removed computer never comes back.
+
+## Trusting a version
+
+A computer trusts the version it last opened or wrote. When the server has newer ones, it walks them in
+order:
+
+- One that opens with the backup key it holds is trusted: only holders of that key could have sealed it.
+- One with a new backup key is trusted only if it is signed by a computer in the ring trusted so far
+  that the ring hasn't removed. This computer then opens the new backup key with its device key.
+- One so signed with nothing sealed for this computer means this computer was removed, or the account
+  started over: it locks.
+- Anything else isn't trusted, and changes nothing here.
+
+If the newest version isn't trusted, the computer stays ready with the keys it has, says "Your key
+backup changed in a way this computer couldn't check, so it kept its keys" until the person dismisses
+it (offering the recovery key, for an account that started over elsewhere), and writes the account's
+own version over it, so the recovery key and the other computers keep working. It doesn't write when
+versions between are gone (the server keeps eight): a change it missed can't be told from a forgery, so
+it keeps its keys and says so. A version older than the newest trusted here is never taken: an old one
+could undo a removal. A computer joining, by recovery key or linking, starts from the version its key
+opens and walks the same way.
 
 ## Recovery key
 
 40 decimal digits, each from a random byte below 250 (bytes 250 to 255 are drawn again), so all digits
 are equally likely: log2(10^40) = 132.9 bits. Shown as 8 groups of five in two lines, with the call
 code's display; typed or pasted with or without spaces, dashes or line breaks. That much randomness
-needs no slow key derivation. A wrong key fails AES-GCM's check: "That recovery key doesn't match". One
-that opens an older version's sealed key: "That's an older recovery key. It was replaced on <date>."
-Making a new recovery key (Settings > Privacy) makes a new backup key with it, so the old recovery key
-opens no later version.
+needs no slow key derivation. A wrong key fails AES-GCM's check: "That recovery key doesn't match".
+Unlocking starts from the newest version the key opens; if a computer of that version's ring has since
+written a version it can't open, or the account's key has changed in ways it can't check, it is "an
+older recovery key", replaced on that date. Making a new recovery key (Settings > Privacy) makes a new
+backup key with it, so the old recovery key opens no later version.
 
 ## Setting up
 
@@ -329,56 +386,65 @@ key.
 
 While locked, the conversation shows "Enter your recovery key to read your messages on this computer"
 in place of the composer, with Link from another computer and I don't have my recovery key (which
-offers linking or starting over). Unlocking opens the latest version, merges this computer's own keys
-(its 0.6 key, keys from before) and adds the computer to the ring; a removed computer comes back with a
-new device id.
+offers linking or starting over). Unlocking joins from the newest version the key opens: it merges this
+computer's own keys (its 0.6 key, keys from before) and adds the computer to the ring; a removed
+computer comes back with a new device id.
 
 ## Linking a computer
 
-From a computer already set up (O) to a new one (N), both signed in to the account. Keys are P-256, sent
-as 65-byte uncompressed points in base64; the request id r is 16 random bytes in base64url.
+From a computer already set up (O) to a new one (N), both signed in to the account. The person starts
+it on both: Add a computer in Settings > Privacy on O, which answers one request for the next five
+minutes and none at any other time, and Link from another computer on N. Keys are P-256, sent as
+65-byte uncompressed points in base64; the request id r is 16 random bytes in base64url.
 
 1. N makes a temporary key eN and sends to the account's other connections `{kind: "request",
-   requestId: r, commitment: base64(SHA-256("flux-dm-link-v1" 0 r 0 eN)), name, platform}`.
-2. Every ready computer of the account that sees it makes a temporary key eO and answers N's connection
-   with `{kind: "accept", requestId: r, publicKey: eO}`, showing "Link a new computer?". N takes the
-   first answer.
-3. N reveals its key to that computer: `{kind: "reveal", requestId: r, publicKey: eN}`. O refuses it
-   (and says so) unless its SHA-256 matches the commitment. Only then does either show a code.
-4. Both show a 10-digit code: two groups of five from SHA-256(eN || eO || r) by the call code's formula.
-   The person checks they match and chooses Link on O, or Not mine (`cancel`).
+   requestId: r, commitment: base64(SHA-256("flux-dm-link-v1" 0 r 0 eN))}`. Nothing about the computer
+   travels in the clear: its name goes into the ring, sealed, when it joins.
+2. O, while Add a computer is open, makes a temporary key eO and answers N's connection with `{kind:
+   "accept", requestId: r, publicKey: eO}`.
+3. N reveals its key to O: `{kind: "reveal", requestId: r, publicKey: eN}`. O refuses it (and says so)
+   unless its SHA-256 matches the commitment.
+4. N shows a 10-digit code: two groups of five from SHA-256(eN || eO || r) by the call code's formula.
+   The person types it on O, which works out its own from the keys it saw and goes on only if they are
+   the same. Three wrong codes end the request (`cancel` to N).
 5. O sends `{kind: "payload", requestId: r, sealed}`: base64(IV || AES-256-GCM(K_L, `{backupKey,
    version}` as JSON)), associated data `flux-dm-link-v1` 0 r 0 user id 0, where K_L =
-   HKDF-SHA-256(ECDH(eO, eN); salt `flux-dm-link-v1`; info r || eN || eO). N joins with the backup key
-   as on unlocking and sends `{kind: "done"}` to all, which closes the request on other computers. A
-   request nobody finishes ends after 5 minutes.
+   HKDF-SHA-256(ECDH(eO, eN); salt `flux-dm-link-v1`; info r || eN || eO). N refuses it if the server's
+   latest version is older than `version`, joins from that version as on unlocking, and sends `{kind:
+   "done"}` to all. A request nobody finishes ends after 5 minutes.
 
 Committing first matters: a server in the middle must fix the key it gives each side before seeing
-that side's key, so it can't steer either code, and the two codes match by chance once in 10^10, with
-one try per request. The messages travel as `dm_link {to?, payload}` and arrive as `dm_link {from,
-payload}`. The server relays them only between connections of the same user (to the one named, or to
-all the user's others), keeps nothing, and drops a payload that isn't an object or is over 64 KB.
+that side's key, so it can't steer either code, and a typed code matches O's by chance once in 10^10.
+Typing the code, rather than comparing two, means one click on a request nobody asked for can't hand
+the backup key over. The messages travel as `dm_link {to?, payload}` and arrive as `dm_link {from,
+payload}`, and are checked for shape before anything reads them (known kinds, ids, base64 fields of
+plausible length). The server relays them only between connections of the same user (to the one named,
+or to all the user's others), keeps nothing, and drops a payload that isn't an object or is over 64 KB.
 
 ## Computers
 
 The ring lists each of the account's computers: its id (12 random bytes, base64url), name (its network
-name), platform, call identity fingerprint ("Identity", above) and device public key. Settings > Privacy
-shows them with when each last started (`PUT /users/me/dm-devices/{id}` on every start).
+name), platform, call identity fingerprint ("Identity", above), device key and signing key. Settings >
+Privacy shows them with when each last started (`PUT /users/me/dm-devices/{id}` on every start, which
+also makes the session that computer's: a session is one computer, and another id is refused).
 
-Removing one takes a confirmation, then a new recovery key to save, then one write: a new account key
-as the current key, a new backup key sealed by the new recovery key and for the remaining computers
-only, the computer out of the list and into `removedDevices`. The remaining computers take the new
-backup key with their device keys, without being asked. The removed one keeps what it could read and
-opens nothing written after. The people the account talks to are told its key changed.
+Removing one takes a confirmation, a fresh sign-in, then a new recovery key to save, then one write: a
+new account key as the current key, a new backup key sealed by the new recovery key and for the
+remaining computers only, the computer out of the list and into `removedDevices`. The version names it
+in `removeDevices`: the server signs its sessions out, closes their connections and refuses its id from
+then on (410). The remaining computers take the new backup key with their device keys, without being
+asked. The removed one keeps what it could read and opens nothing written after. The people the account
+talks to are told its key changed, and send it nothing until they accept the new one.
 
 ## Starting over
 
-For someone with no recovery key and no other computer. On a locked computer, Start over writes a new
-ring over the latest version: a new account key, backup key and recovery key, plus this computer's own
-keys and the people's keys it knows. Everyone else keeps reading the earlier messages. This account
-reads them again when an old computer is unlocked with the new recovery key (it merges its keys in),
-when an older recovery key is added in Settings > Privacy (its version's keys are merged in), or when
-the other person re-shares them.
+For someone with no recovery key and no other computer. On a locked computer, after a fresh sign-in,
+Start over writes a new ring over the latest version: a new account key, backup key and recovery key,
+plus this computer's own keys and the people's keys it knows. Everyone else keeps reading the earlier
+messages. This account reads them again when an old computer is unlocked with the new recovery key (it
+merges its keys in), when an older recovery key is added in Settings > Privacy (its version's keys are
+merged in), or when the other person re-shares them. An old computer that wasn't locked keeps its keys
+and says it couldn't check the change; the new recovery key brings it in.
 
 ## A fresh sign-in
 
@@ -403,68 +469,88 @@ Dev builds also offer Approve locally (dev), as the login page offers Sign in lo
 
 ## Key changes and the safety code
 
-The key last accepted for each person is kept in the ring, so it moves with the account. A first
-sighting is kept quietly, and so is any change while the person isn't set up (in 0.6, computers and
-reinstalls take turns at the key). Once a set-up person's key changes (they started over or removed a
-computer), the conversation says "Alice's encryption key changed" with Compare codes and Got it, until
-the new key is accepted.
+For each person, the account keeps the key last accepted for them, whether they are set up, the keys
+seen for them, and whether codes were compared for that key. It is kept on the computer until a backup
+version holds it, so a write already under way can't drop it, and it is checked in every mode, against
+the ring and the computer's own record. A first sighting is kept quietly, with their history then.
+While someone isn't set up (in 0.6, computers and reinstalls take turns at the key), each key they show
+is kept. Once they are set up, that is for good, and their key changes only when they start over or
+remove a computer: any other key, or a "not set up" with another key, waits for the person here. The
+conversation then says "Alice's encryption key changed" in place of the composer, with Accept new key
+and Compare codes, and nothing is sent to her until one of them accepts the key the notice shows.
 
 The safety code is 30 digits in six groups of five, by the call code's formula over SHA-256("flux-dm-
 safety-v1" 0 id1 0 key1 id2 0 key2): the two people ordered by user id, their current keys as 65-byte
 points. Both see the same code; it changes when either key changes. Verify, in the conversation's
 header, shows it at any time; it is there while this computer holds the account's key (ready or not
-yet set up), not while it is locked or the server predates key backups.
+yet set up), not while it is locked or the server predates key backups. A code is worked out for one key
+of theirs, and "The codes match" accepts that key and no other, marking it verified: if their key
+changes while the dialog is open, the new one waits for its own code.
 
 ## Re-sharing history
 
 After someone's key changed: Compare codes, then "The codes match", which accepts the key and offers
-Share earlier messages. Nothing is shared without that. Sharing seals every conversation key this
-computer can derive for the other person's earlier keys (each of its keys with each of their keys but
-the new one, plus keys re-shared with it) under the current conversation key: base64(IV ||
-AES-256-GCM(current conversation key, `{keys: [base64 of each raw 32-byte key]}`)), associated data
+Share earlier messages. Nothing is shared without that, and sharing accepts nothing. Sharing seals every
+conversation key this computer can derive for the other person's earlier keys (each of its keys with
+each of their keys seen here but the new one, plus keys re-shared with it; at most 256) under the
+conversation key with the key accepted for them, never one only the server vouches for: base64(IV ||
+AES-256-GCM(that conversation key, `{keys: [base64 of each raw 32-byte key]}`)), associated data
 `flux-dm-reshare-v1` 0 DM channel id 0 sender id 0 recipient's key id 0, sent with `POST
 /dms/{id}/key-shares`. The other person's computer hears `dm_key_share` (or looks when the conversation
-opens), opens the shares from that person with its candidate keys, and keeps the conversation keys in
-its ring.
+opens), opens the newest 16 shares from that person with keys seen for them, takes only a list of up to
+256 AES-256 keys from each (anything else is dropped whole), keeps at most 512 per conversation, and
+puts them in its ring.
 
 ## Moving from 0.6
 
-The server updates first. From then on it keeps every public key (`dm_public_keys`, seeded once with
-each user's key). The first updated computer of an account claims its 0.6 identity, reads with every
-key and keeps uploading its key until the account is set up; setup adopts that key when the key history
-has it, so nothing changes for anyone. The account's other computers find the backup, are locked, and
-merge their 0.6 keys in when unlocked. Nothing stored is rewritten or deleted.
+The server updates first. From then on it keeps the public keys each user uploads until they set up
+(`dm_public_keys`, seeded once with each user's key). The first updated computer of an account claims
+its 0.6 identity, reads with every key and keeps uploading its key until the account is set up; setup
+adopts that key when the key history has it, so nothing changes for anyone. The account's other
+computers find the backup, are locked, and merge their 0.6 keys in when unlocked. Nothing stored is
+rewritten or deleted.
 
 With 0.6 apps still in use:
 
-- A 0.6 computer of a set-up account: its `PUT /users/me/public-key` goes into the history but is
-  answered 409 (0.6 only logs it), so computers no longer take turns at the account's key. What it sends
-  stays readable (its key is in the history); it can't read messages sealed with the account key until
-  it updates.
-- A 0.6 contact reads and is read as before: it uses the current key, which setup keeps.
+- A 0.6 computer of a set-up account: its `PUT /users/me/public-key` is answered 409 (0.6 only logs it)
+  and not recorded, so computers no longer take turns at the account's key, and a stolen session can't
+  slip in a key that would open messages as the person's. What it sends stays readable when its key was
+  in the history before setup (each 0.6 computer uploads its key on every start); a 0.6 install made
+  after setup sends what nobody can read until it updates. It can't read messages sealed with the
+  account key until it updates.
+- A 0.6 contact reads and is read as before: it uses the current key, which setup keeps. It keeps the
+  key it fetched until its app restarts, so after a removal the removed computer may read what that
+  contact sends until then.
 - DMs from 0.6 apps are never refused.
 - A 0.6 contact may lose older history if setup ran on a computer other than the one that started last,
   as with any reinstall in 0.6.
+- On a computer two accounts shared in 0.6, the first to sign in takes the install's key into its ring;
+  the other reads its own 0.6 messages there with it, on that computer only.
+- If the server is rolled back to a build from before key backups, set-up computers keep their rings
+  ("Modes"), so what is sent meanwhile stays readable after it is updated again.
 
 ## Server
 
-Tables, none of which Flux deletes from: `dm_public_keys(user_id, public_key, first_seen, last_seen)`,
-`dm_key_backups(user_id, version, public_key, sealed_key, device_keys, data, created_at)`,
-`dm_devices(user_id, id, created_at, last_seen)` and `dm_key_shares(id, dm_channel_id, sender_id,
-recipient_id, data, created_at)`.
+Tables: `dm_public_keys(user_id, public_key, first_seen, last_seen)`, at most 256 per user, the most
+recently seen and the current one; `dm_key_backups(user_id, version, public_key, sealed_key,
+device_keys, data, created_at, writer, signature)`, pruned as above; `dm_devices(user_id, id,
+created_at, last_seen)`; `dm_removed_devices(user_id, device_id, removed_at)`; `dm_key_shares(id,
+dm_channel_id, sender_id, recipient_id, data, created_at)`, the newest 16 per DM and sender; and
+`session.dm_device_id`, the computer a session is.
 
 | Route | Answer |
 | --- | --- |
-| `PUT /api/users/me/public-key {publicKey}` | 0.6's upload. Recorded; replaces the current key unless the account has a backup (then 409). |
+| `PUT /api/users/me/public-key {publicKey}` | 0.6's upload. Until the account has a backup, recorded and made the current key; then 409, not recorded. People with DMs with the user hear of a change at most once every two seconds (a run of changes once at once and once at the end). |
 | `GET /api/users/{id}/public-key` | `{publicKey}`, the current key only (0.6). |
-| `GET /api/users/{id}/public-keys` | `{current, setUp, keys: [{publicKey, firstSeen, lastSeen}]}`, most recently seen first. |
-| `GET /api/users/me/dm-key-backup[?version=n]` | `{backup}`: `{version, publicKey, sealedKey, deviceKeys, data, createdAt}`, or null before the first; 404 for a version that doesn't exist. The caller's own only. |
+| `GET /api/users/{id}/public-keys` | `{current, setUp, keys: [{publicKey}]}`, most recently seen first. |
+| `GET /api/users/me/dm-key-backup[?version=n]` | `{backup}`: `{version, publicKey, sealedKey, deviceKeys, data, createdAt, writer, signature}`, or null before the first; 404 for a version that doesn't exist (or was pruned). The caller's own only. |
 | `GET /api/users/me/dm-key-backups` | `{versions: [{version, sealedKey, createdAt}]}`, newest first. |
-| `PUT /api/users/me/dm-key-backup {expectedVersion, publicKey, sealedKey, deviceKeys, data, pastPublicKeys}` | `{version}`, or 409 `{error, version}` with the latest. Keys up to 1 KB, data up to 1 MB, up to 64 computers and 256 past keys; device ids base64url, up to 64 characters. Once set up, a new `publicKey` needs a grant in `x-flux-reauth`, else 403 `{error, reauth: true}`. |
+| `PUT /api/users/me/dm-key-backup {expectedVersion, publicKey, sealedKey, deviceKeys, data, pastPublicKeys, writer?, signature?, removeDevices?}` | `{version}`, or 409 `{error, version}` with the latest. Keys up to 1 KB and points on P-256, data up to 1 MB, up to 64 computers and 256 past keys; device ids base64url, up to 64 characters; signatures up to 256 characters. Once set up, a new `publicKey` needs a grant in `x-flux-reauth`, else 403 `{error, reauth: true}`; `removeDevices` only with one. |
 | `POST /api/auth/sso/reauth {code}` | Athion's `{status}` until the person approves; then `{status: "complete", grant}` if the approving Athion account is the caller's, else 403. |
 | `POST /api/auth/test-reauth` | `{status: "complete", grant}` without Athion; test deployments only (404 otherwise). |
-| `GET /api/users/me/dm-devices`, `PUT` and `DELETE .../{id}` | When each computer last started. |
-| `POST /api/dms/{id}/key-shares {data}`, `GET` | The DM's two people only; `GET` gives the shares made for the caller, oldest first. |
+| `PUT /api/users/me/dm-devices/{id}` | This computer started; the session becomes its. 409 if the session is another computer's, 410 if this one was removed. |
+| `GET /api/users/me/dm-devices`, `DELETE .../{id}` | When each computer last started; forgetting that. |
+| `POST /api/dms/{id}/key-shares {data}`, `GET` | The DM's two people only; `GET` gives the shares kept for the caller, oldest first. |
 
 | Event | To |
 | --- | --- |

@@ -20,10 +20,14 @@
   script that got into the page could read the DM key ring. A policy needs to allow the app's own
   scripts and WASM (`'wasm-unsafe-eval'`), inline styles, the server and LiveKit over https/wss,
   images and media from the server and link previews, the Spotify SDK and the YouTube audio proxy.
-- The DM safety code shows only when a contact's key changed; it could also be one click away in the
-  conversation's header.
-- Changing an account's DM key (Start over, removing a computer) could ask for a fresh Athion sign-in
-  first, so a stolen session alone can't do it.
+- DM backups: a computer offline across more than eight backup versions can't check the ones it
+  missed, so it keeps its keys and asks for the recovery key; a hash chain over versions would let it.
+  A removed computer that also controls the server could, with a version it hides, still feed a
+  lagging computer a version under the old backup key (that computer has nothing newer to give away).
+- DM key changes from a computer that never was one of the account's (starting over elsewhere) leave
+  its old computers ready with the old key, saying they couldn't check it; they need the new recovery key.
+- A 0.6 install made after its account set up sends DMs nobody can read (the server no longer records
+  its key, which a stolen session could use to forge messages).
 - Anyone with an Athion account can sign in and join; there is no invite or allow-list since the
   whitelist routes were removed.
 
