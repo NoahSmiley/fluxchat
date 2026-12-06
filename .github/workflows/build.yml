@@ -1,7 +1,8 @@
 name: Build
 
 # Compiles the desktop app on both release platforms for every push to `next`, without signing or
-# publishing anything, so a release tag never finds a broken build first.
+# publishing anything, so a release tag never finds a broken build first, and runs the tests: the
+# client's, the native crates' on both platforms and the server's on Linux, where it runs in production.
 
 on:
   push:
@@ -49,3 +50,32 @@ jobs:
 
       - name: Build the app (release, not bundled)
         run: npx tauri build --no-bundle
+
+      # On the release build just made, whose build script fetched the noise model's weights.
+      # flux-stream's tests need a hardware encoder and screen capture, which CI machines lack,
+      # so they run on developer machines only.
+      - name: Test the native crates
+        env:
+          FLUX_AUDIO_MODELS_DIR: ${{ github.workspace }}/src-tauri/resources/models
+        run: cargo test --release --tests -p flux-audio -p flux-voice -p flux-e2ee -p flux-tauri
+
+  server:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: Lint and test the server
+        run: |
+          cargo clippy -p flux-server --all-targets -- -D warnings
+          cargo test -p flux-server

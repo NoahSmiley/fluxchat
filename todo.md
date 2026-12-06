@@ -22,13 +22,15 @@
 - Sessions page listing the devices an account is signed in on, with sign-out per device. Per-device
   settings such as soundboard volume could live there instead of in localStorage.
 - One voice connection per account: joining a room from a second device disconnects the first.
-- Message replies, and pins for text channels and DMs.
+- Pins for text channels and DMs. Replies exist, as a quote of the message; they could also link to
+  the original and jump to it.
 - Links to channels and messages: copy one from the context menu, and pasted links render as tags
   that jump to the target.
 - Nicknames per community, which members can set for each other.
 - Richer profiles: join date, connected accounts, bio.
-- Context menus: on users (profile, call, nickname, and ban for admins) and on messages (reactions,
-  reply, copy link).
+- Context menus on people in the member list and on message authors (profile, call, nickname, and
+  ban for admins). Messages already have one (react, reply, copy, edit, delete), but no "Copy
+  message link"; people in voice rooms have one (volume, and Move to for admins).
 - Admins can remove reactions.
 - DM calls, possibly group DMs as temporary end-to-end encrypted rooms.
 - Large files: expiring shares or owner approval above a size limit.
