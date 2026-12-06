@@ -239,6 +239,8 @@ svg.lucide { stroke-width: 1.75; }
 /* ── Type utilities ── */
 .type-2xs { font-size: var(--font-2xs); line-height: var(--leading-2xs); font-weight: var(--weight-semibold); letter-spacing: var(--tracking-2xs); text-transform: uppercase; }
 .type-3xl { font-size: var(--font-3xl); line-height: var(--leading-3xl); font-weight: var(--weight-semibold); letter-spacing: var(--tracking-3xl); }
+/* A name or typed text inside an uppercase label keeps its case: noah and Noah are different people. */
+.type-as-typed { text-transform: none; letter-spacing: normal; }
 .tabular-nums { font-variant-numeric: tabular-nums; }
 .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

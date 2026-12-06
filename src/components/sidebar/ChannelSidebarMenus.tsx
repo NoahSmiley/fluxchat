@@ -231,7 +231,7 @@ export function ChannelSidebarMenus({
         ? []
         : otherRooms.length > 0
           ? [
-              { type: "label", label: `Move ${overlay.username} to` },
+              { type: "label", label: "Move to" },
               ...otherRooms.map((r) => ({
                 label: r.name,
                 onClick: () => {
