@@ -16,10 +16,9 @@
   account key until it updates (its own sends stay readable). Older public keys from before the server
   kept them (December 2026) can be loaded from an old flux.db into `dm_public_keys` if anyone's earlier
   DMs turn out unreadable.
-- The webviews have no Content Security Policy (`csp: null`), and message bodies render as HTML: a
-  script that got into the page could read the DM key ring. A policy needs to allow the app's own
-  scripts and WASM (`'wasm-unsafe-eval'`), inline styles, the server and LiveKit over https/wss,
-  images and media from the server and link previews, the Spotify SDK and the YouTube audio proxy.
+- The Content Security Policy allows `'unsafe-inline'` styles (React's `style` attributes); moving
+  them to classes would let it drop that. Emoji images still come from cdn.jsdelivr.net until they
+  are bundled; then the policy can drop that host.
 - DM backups: a computer offline across more than eight backup versions can't check the ones it
   missed, so it keeps its keys and asks for the recovery key; a hash chain over versions would let it.
   A removed computer that also controls the server could, with a version it hides, still feed a

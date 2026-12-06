@@ -104,6 +104,29 @@ Windows the shell registers its AppUserModelID so toast notifications are attrib
 `Info.plist` adds the microphone and camera usage strings and allows plain-HTTP loads, which release
 builds need while the server URL is `http://`.
 
+### Content Security Policy
+
+`app.security.csp` in `tauri.conf.json`, which Tauri sends with the bundled pages:
+
+| Directive | Allows | For |
+| --- | --- | --- |
+| `default-src` | `'self'` | Anything not named below. |
+| `script-src` | `'self' 'wasm-unsafe-eval' https://sdk.scdn.co` | The app's own modules; compiling the call encryption's WebAssembly (`crates/flux-e2ee`); the Spotify Web Playback SDK. No `eval`, no inline script. |
+| `style-src` | `'self' 'unsafe-inline'` | The stylesheets, and React's `style` attributes. The built pages have no `<style>` element, so Tauri adds no nonce that would void `'unsafe-inline'`. |
+| `img-src` | `'self' data: blob:`, the server, `cdn.jsdelivr.net`, `i.scdn.co`, `i.ytimg.com` | Attachments, avatars, custom emoji and embed media (all through the server); Twemoji; Spotify album art; YouTube thumbnails; upload previews. |
+| `media-src` | `'self' blob:`, the server | Video and GIF attachments and embeds, sounds, the YouTube audio proxy. |
+| `font-src` | `'self' data:` | The bundled fonts. |
+| `connect-src` | `'self' ipc: http://ipc.localhost`, the server over https and wss, `api.spotify.com` | The API, the gateway and LiveKit (`/rtc` on the same name), Tauri's IPC (`ipc:` on macOS and Linux, `http://ipc.localhost` on Windows), Spotify playback control. |
+| `worker-src` | `'self' blob:` | LiveKit's frame encryption worker. |
+| `frame-src` | `sdk.scdn.co` and the players' hosts | The Spotify SDK's frame; YouTube (`www.youtube-nocookie.com`, `www.youtube.com`), Vimeo, Spotify and SoundCloud players (the hosts `embeds/layout.ts` allows). |
+| `object-src`, `base-uri`, `form-action` | `'none'`, `'self'`, `'none'` | Nothing else. |
+
+`devCsp` is the same for development with the local servers instead: the dev server
+(`ws://localhost:1420` for its reloads), the API and gateway on 3001, LiveKit on 7880, and
+`'unsafe-inline'` scripts for the React refresh preamble. With `devUrl` Tauri doesn't serve the pages,
+so the Vite dev server sends it (`vite.config.ts`), its ports following `VITE_PORT` and the API's.
+`src/lib/__tests__/csp.test.ts` keeps both in step with the hosts the code loads from.
+
 ## Native voice engine (`crates/flux-voice`, `crates/flux-audio`)
 
 The desktop app splits voice the way Discord does: the UI stays in the webview, voice runs in a native
@@ -367,8 +390,10 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
   when, is not hidden. A stolen session token alone can't change a set-up account's DM key, hand its
   computers a backup key, put a key in its history or link a computer (`docs/E2EE.md`, "What it
   protects").
-- The webviews run without a Content Security Policy (`csp: null` in `tauri.conf.json`), and message
-  bodies render as HTML, so a script that got into the page could read the DM key ring.
+- The webviews run under a Content Security Policy ("Content Security Policy", above): no inline or
+  remote script but the Spotify SDK, and nothing reached outside the server and the listed hosts.
+  Message bodies render as HTML, so a script that got past it could still use the DM keys while it
+  runs: the device keys can't be exported, but the ring and the backup key can be read.
 - Text channel messages are stored in plaintext on the server, by design.
 - Account creation is open to anyone Athion authenticates.
 - Attachment URLs grant access to whoever holds them.
