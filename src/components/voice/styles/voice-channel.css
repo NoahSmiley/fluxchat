@@ -390,6 +390,12 @@
   padding: var(--space-6);
   overflow-y: auto;
 }
+/* More people below than fit (past nine in the smallest window): the foot fades, so the next row
+   reads as there to scroll to. A mask reads only alpha; the color is any opaque one. */
+.call-grid[data-more] {
+  -webkit-mask-image: linear-gradient(to bottom, var(--text-primary) calc(100% - var(--space-8)), transparent);
+  mask-image: linear-gradient(to bottom, var(--text-primary) calc(100% - var(--space-8)), transparent);
+}
 
 /* margin: auto centers the tiles while they fit and lets them scroll from the top when they don't. */
 .call-grid-tiles {

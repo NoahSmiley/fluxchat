@@ -123,7 +123,10 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   on the right, hairlines between rows, no card per group. Small choice sets are segmented controls,
   not big tiles.
 - **Voice**: tiles on raised surfaces with the speaking ring, name, and mute and deafen state.
+  Tiles shrink to 176px before the grid scrolls, so nine people fit the smallest window.
   Connection details are available, in tabular numbers.
+- **Lists that scroll with a hidden scrollbar** (the call grid) fade
+  their end edge while more lies past it: a mask on the content, not a painted gradient.
 
 ## Removed
 

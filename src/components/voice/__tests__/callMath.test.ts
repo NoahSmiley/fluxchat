@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { gradeOf, readRtt } from "../callQuality.js";
-import { avatarSizeFor, tileLayout } from "../tileLayout.js";
+import { avatarSizeFor, TILE_GAP, tileLayout } from "../tileLayout.js";
 
 describe("readRtt", () => {
   it("takes the round trip from the selected candidate pair, and knows nothing from an empty report", () => {
@@ -41,17 +41,33 @@ describe("tileLayout", () => {
   it("keeps tiles between the minimum and maximum width, and scrolls past that", () => {
     for (let n = 1; n <= 12; n++) {
       const { tileWidth, tileHeight } = tileLayout(n, W, H);
-      expect(tileWidth).toBeGreaterThanOrEqual(220);
+      expect(tileWidth).toBeGreaterThanOrEqual(176);
       expect(tileWidth).toBeLessThanOrEqual(440);
       expect(tileHeight).toBe(Math.round(tileWidth / 1.6));
     }
     // A short window: tiles stop at the minimum and the grid scrolls.
-    expect(tileLayout(12, 700, 300).tileWidth).toBeGreaterThanOrEqual(220);
+    expect(tileLayout(12, 700, 300).tileWidth).toBeGreaterThanOrEqual(176);
   });
 
-  it("sizes avatars from 72 to 96 px", () => {
+  it("fits up to nine people in the smallest window, and scrolls only past that", () => {
+    // The grid's content box in a 940 x 560 window, after the rail, sidebar, header and controls.
+    const w = 588;
+    const h = 358;
+    const fits = (count: number) => {
+      const { columns, tileHeight } = tileLayout(count, w, h);
+      const rowCount = Math.ceil(count / columns);
+      return rowCount * tileHeight + (rowCount - 1) * TILE_GAP <= h;
+    };
+    // Five people: three over two, not two columns with the fifth out of view.
+    expect(tileLayout(5, w, h).columns).toBe(3);
+    for (let n = 1; n <= 9; n++) expect(fits(n)).toBe(true);
+    expect(fits(10)).toBe(false);
+  });
+
+  it("sizes avatars from 56 to 96 px", () => {
     expect(avatarSizeFor(440)).toBe(96);
     expect(avatarSizeFor(300)).toBe(80);
     expect(avatarSizeFor(220)).toBe(72);
+    expect(avatarSizeFor(188)).toBe(56);
   });
 });
