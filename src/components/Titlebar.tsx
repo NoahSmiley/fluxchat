@@ -155,7 +155,7 @@ function ZoomControls() {
 /** The app draws its own titlebar (the native one is hidden), with platform-styled window controls. */
 export function Titlebar() {
   return (
-    <div className="titlebar" data-platform={isMac ? "mac" : "other"} data-tauri-drag-region>
+    <div className="titlebar" data-tauri-drag-region>
       {isMac && <MacWindowControls />}
       <div className="titlebar-drag" data-tauri-drag-region />
       <ZoomControls />

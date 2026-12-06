@@ -7,7 +7,7 @@ import { SegmentedControl } from "@/components/ui/SegmentedControl.js";
 import { Select } from "@/components/ui/Select.js";
 import { Slider } from "@/components/ui/Slider.js";
 import { Toggle } from "@/components/ui/Toggle.js";
-import { formatShortcut, shortcutKeys } from "@/components/ui/shortcut.js";
+import { formatShortcut, platformOf, shortcutKeys } from "@/components/ui/shortcut.js";
 import { container, render, setupRender } from "@/test/render.js";
 
 setupRender();
@@ -185,5 +185,14 @@ describe("shortcuts", () => {
     expect(formatShortcut("Mod+Shift+K", false)).toBe("Ctrl+Shift+K");
     expect(shortcutKeys("Mod++", false)).toEqual(["Ctrl", "+"]);
     expect(shortcutKeys("Alt+ArrowUp", true)).toEqual(["⌥", "↑"]);
+  });
+});
+
+describe("platform", () => {
+  it("tells macOS, Windows and Linux webviews apart", () => {
+    expect(platformOf("MacIntel", "")).toBe("mac");
+    expect(platformOf("Win32", "")).toBe("windows");
+    expect(platformOf("Linux x86_64", "")).toBe("linux");
+    expect(platformOf("", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Edg/131.0")).toBe("windows");
   });
 });

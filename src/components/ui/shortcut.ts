@@ -1,5 +1,20 @@
+type Platform = "mac" | "windows" | "linux";
+
+/** The desktop platform a webview reports, from navigator.platform (or the user agent without one). */
+export function platformOf(navigatorPlatform: string, userAgent: string): Platform {
+  const name = navigatorPlatform || userAgent;
+  if (/Mac|iPhone|iPad/.test(name)) return "mac";
+  return /Win/.test(name) ? "windows" : "linux";
+}
+
+/**
+ * The platform the app runs on. <html data-platform> carries it (set in main.tsx), and platform
+ * chrome keys off it: macOS keeps its native overlay scrollbars, Windows gets the app's own.
+ */
+export const platform: Platform = typeof navigator === "undefined" ? "linux" : platformOf(navigator.platform, navigator.userAgent);
+
 /** True on macOS, where shortcuts read as glyphs (⌘K) instead of words (Ctrl+K). */
-export const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+export const isMac = platform === "mac";
 
 const MAC_KEYS: Record<string, string> = {
   mod: "⌘", cmd: "⌘", meta: "⌘", ctrl: "⌃", control: "⌃", alt: "⌥", option: "⌥", shift: "⇧",

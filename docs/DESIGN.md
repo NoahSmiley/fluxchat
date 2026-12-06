@@ -214,6 +214,10 @@ Rules for screens:
   allows a loading spinner.
 - **Modals leave the titlebar uncovered**, so the window can still be dragged and closed while a
   dialog is open.
+- **Platform chrome is one switch:** `<html data-platform>` (`mac`, `windows` or `linux`, set in
+  `src/main.tsx`). macOS keeps its native overlay scrollbars, which take no room (in WebKit a styled
+  scrollbar takes 8px from every list); Windows gets hairline thumbs that show while a list is
+  hovered.
 - **The floating screen-share player** sits on `--z-rail`, above the sidebars and under menus,
   popovers and dialogs. **The emoji picker** sits on `--z-dropdown`, so the menu it opens on
   right-click stays above it.
