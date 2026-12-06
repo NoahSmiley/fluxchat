@@ -19,6 +19,7 @@ use std::collections::HashMap;
 
 use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
 use livekit::e2ee::{E2eeOptions, EncryptionType};
+use livekit::prelude::Room;
 use livekit::webrtc::native::frame_cryptor::EncryptionState as LkEncryptionState;
 use serde::Serialize;
 
@@ -81,7 +82,7 @@ pub(crate) fn check_key(index: u32, key: &[u8]) -> Result<(), VoiceError> {
     Ok(())
 }
 
-pub(crate) fn check_index(index: u32) -> Result<(), VoiceError> {
+fn check_index(index: u32) -> Result<(), VoiceError> {
     if index >= KEY_RING_SIZE {
         return Err(VoiceError::E2ee(format!(
             "key index {index} is outside the ring of {KEY_RING_SIZE}"
@@ -157,8 +158,12 @@ impl FrameKeys {
         }
     }
 
-    pub fn set_send_index(&mut self, index: u32) {
+    /// Our sender switches to the key at `index`: returns the index to point the room's frame
+    /// cryptors at ([`apply_send_index`]).
+    pub fn set_send_index(&mut self, index: u32) -> Result<i32, VoiceError> {
+        check_index(index)?;
         self.send_index = Some(index);
+        Ok(self.send_index())
     }
 
     /// The index our sender uses: the protocol's, or one with no key.
@@ -179,6 +184,38 @@ impl FrameKeys {
 pub(crate) fn install(provider: &KeyProvider, identity: &str, index: u32, key: Vec<u8>) {
     let identity = livekit::prelude::ParticipantIdentity(identity.to_string());
     provider.set_key(&identity, index as i32, key);
+}
+
+/// Points every local frame cryptor (the voice room's microphone; the stream's video and audio)
+/// at the send index.
+pub(crate) fn apply_send_index(room: &Room, index: i32) {
+    let local = room.local_participant().identity();
+    for ((identity, _), cryptor) in room.e2ee_manager().frame_cryptors() {
+        if identity == local {
+            cryptor.set_key_index(index);
+        }
+    }
+}
+
+/// Whether every local publication sends through an enabled frame cryptor (pointed at the send
+/// index on the way); `None` with nothing published. LiveKit attaches a cryptor only when the
+/// server's answer marks the track encrypted, so a server that dropped the mark would otherwise
+/// get the track in clear.
+pub(crate) fn local_encrypted(room: &Room, send_index: i32) -> Option<bool> {
+    let local = room.local_participant();
+    let identity = local.identity();
+    let cryptors = room.e2ee_manager().frame_cryptors();
+    let mut published = false;
+    for (sid, publication) in local.track_publications() {
+        published = true;
+        match cryptors.get(&(identity.clone(), sid)) {
+            Some(c) if publication.encryption_type() != EncryptionType::None && c.enabled() => {
+                c.set_key_index(send_index);
+            }
+            _ => return Some(false),
+        }
+    }
+    published.then_some(true)
 }
 
 #[cfg(test)]
@@ -227,8 +264,9 @@ mod tests {
         let (_, index, key) = keys.rearm("a").expect("a has keys");
         assert_eq!((index, key), (4, vec![2; KEY_LEN]));
         assert!(keys.rearm("b").is_none());
-        keys.set_send_index(4);
+        assert_eq!(keys.set_send_index(4).unwrap(), 4);
         assert_eq!(keys.send_index(), 4);
+        assert!(keys.set_send_index(16).is_err());
     }
 
     #[test]
@@ -237,7 +275,7 @@ mod tests {
         let (old, generation) = keys.provider();
         install(&old, "a", 0, vec![1; KEY_LEN]);
         keys.record(generation, "a", 0, vec![1; KEY_LEN]);
-        keys.set_send_index(0);
+        keys.set_send_index(0).unwrap();
         keys.reset();
         let (new, _) = keys.provider();
         let a = livekit::prelude::ParticipantIdentity("a".into());

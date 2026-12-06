@@ -57,6 +57,7 @@ use std::sync::Arc;
 use std::thread::Thread;
 use std::time::{Duration, Instant};
 
+use flux_audio::dsp::limiter::Limiter;
 use flux_audio::RenderSink;
 use parking_lot::Mutex;
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -64,7 +65,6 @@ use rubato::{
     Resampler, SincFixedOut, SincInterpolationParameters, SincInterpolationType, WindowFunction,
 };
 
-use crate::limiter::OutputLimiter;
 use crate::rt::{self, RtParams};
 use crate::stretch::{self, Plan, Stretcher};
 use crate::RATE;
@@ -143,39 +143,13 @@ pub enum SourceKind {
     Loopback,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct PlayoutConfig {
-    /// Lowest target fill of each source buffer, ms. The target adapts
-    /// above it to the jitter each source shows (see the module docs).
-    pub target_ms: f32,
-    /// Fault injection for the headless harness: holds back decoded remote
-    /// blocks the way a busy scheduler would. `None` in the app.
-    pub receive_jitter: Option<ReceiveJitter>,
-}
-
-/// Each decoded 10 ms block is, with `probability`, held back for a
-/// uniformly drawn `min_ms..=max_ms` (later blocks queue behind it).
-#[derive(Clone, Copy, Debug)]
-pub struct ReceiveJitter {
-    pub probability: f32,
-    pub min_ms: u32,
-    pub max_ms: u32,
-    pub seed: u64,
-}
-
-impl Default for PlayoutConfig {
-    fn default() -> Self {
-        Self {
-            target_ms: 10.0,
-            receive_jitter: None,
-        }
-    }
-}
+/// Lowest target fill of each source buffer: 10 ms. The target adapts
+/// above it to the jitter each source shows (see the module docs).
+const FLOOR: usize = RATE as usize / 100;
 
 /// Lock-free statistics, readable from any thread.
 #[derive(Default)]
 pub struct PlayoutStats {
-    pub callbacks: AtomicU64,
     /// Times a source ran dry (each concealed, not silent).
     pub underruns: AtomicU64,
     /// Samples (48 kHz) synthesized while sources were dry.
@@ -193,18 +167,10 @@ pub struct PlayoutStats {
     /// Average (adaptive) target of the remote sources, in microseconds.
     pub target_us: AtomicU32,
     pub drift_ppm: AtomicI32,
-    /// Level of what is played, dBFS (f32 bits).
-    pub output_dbfs: AtomicU32,
-    /// Total samples (48 kHz) that went to the echo reference.
-    pub reference_samples: AtomicU64,
     /// How far ahead of each callback the thread renders, microseconds.
     pub lead_us: AtomicU32,
     /// Blocks in which the limiter reduced the gain.
     pub limited_blocks: AtomicU64,
-    /// Pulls of libwebrtc's remote audio clock, and the remote sources fed
-    /// that way.
-    pub pulls: AtomicU64,
-    pub pulled_sources: AtomicU32,
 }
 
 /// Lets a puller travel through the `Any + Send` garbage queue.
@@ -311,7 +277,6 @@ impl Targeter {
         pulled: usize,
         concealed: u64,
         short: bool,
-        floor: usize,
     ) -> usize {
         self.window_min = self.window_min.min(fill);
         self.window_pulled += pulled;
@@ -342,7 +307,7 @@ impl Targeter {
             self.lift = self.lift.max(dip + TARGET_MARGIN_MS * ms);
         }
         let want = (q_bins as f32 * ms + TARGET_MARGIN_MS * ms).max(self.lift);
-        self.target = (want as usize).clamp(floor, (TARGET_MAX_MS * ms) as usize);
+        self.target = (want as usize).clamp(FLOOR, (TARGET_MAX_MS * ms) as usize);
         self.window_min = usize::MAX;
         self.window_pulled = 0;
         self.window_concealed = concealed;
@@ -380,7 +345,6 @@ pub struct PlayoutShared {
     state: Mutex<Playout>,
     ctl: Mutex<Control>,
     next_id: AtomicU64,
-    floor: usize,
     pub params: PlayoutParams,
     pub stats: PlayoutStats,
     pub(crate) timing: DeviceTiming,
@@ -390,14 +354,13 @@ pub struct PlayoutShared {
 }
 
 impl PlayoutShared {
-    pub fn new(config: PlayoutConfig, device_rate: u32) -> Arc<Self> {
+    pub fn new(device_rate: u32) -> Arc<Self> {
         let (tx, rx) = RingBuffer::new(256);
         let (garbage_tx, garbage) = RingBuffer::new(256);
         Arc::new(Self {
             state: Mutex::new(Playout::new(device_rate, rx, garbage_tx)),
             ctl: Mutex::new(Control { tx, garbage }),
             next_id: AtomicU64::new(1),
-            floor: ms_to_samples(config.target_ms),
             params: PlayoutParams {
                 master_volume: AtomicU32::new(1f32.to_bits()),
                 deafened: AtomicBool::new(false),
@@ -456,7 +419,6 @@ impl PlayoutShared {
         }
         t.consumed.fetch_add(got as u64, Ordering::AcqRel);
         t.last_ns.store(self.now_ns().max(1), Ordering::Release);
-        self.stats.callbacks.fetch_add(1, Ordering::Relaxed);
         if got < frames && !first {
             self.stats.device_underruns.fetch_add(1, Ordering::Relaxed);
         }
@@ -474,7 +436,7 @@ impl PlayoutShared {
             st.drain_commands();
             // The first callback finds its buffer ready.
             let first = (frames + device_rate * DEVICE_MARGIN_MS / 1000) as usize;
-            st.render(first, self.floor, &self.params, &self.stats);
+            st.render(first, &self.params, &self.stats);
         }
         let t = &self.timing;
         t.rate.store(device_rate, Ordering::Relaxed);
@@ -514,7 +476,7 @@ impl PlayoutShared {
             plan: Plan::default(),
             fill_mean: 0.0,
             excess_age: 0.0,
-            targeter: Targeter::new(self.floor),
+            targeter: Targeter::new(FLOOR),
         })));
         (id, tx)
     }
@@ -563,7 +525,7 @@ impl PlayoutShared {
     pub fn render_frames(&self, frames: usize) -> usize {
         let mut st = self.state.lock();
         st.drain_commands();
-        let n = st.render(frames, self.floor, &self.params, &self.stats);
+        let n = st.render(frames, &self.params, &self.stats);
         drop(st);
         self.collect_garbage();
         n
@@ -681,12 +643,7 @@ impl PlayoutShared {
                     .written
                     .saturating_sub(t.consumed.load(Ordering::Acquire));
                 if fill < need {
-                    st.render(
-                        (need - fill) as usize,
-                        self.floor,
-                        &self.params,
-                        &self.stats,
-                    );
+                    st.render((need - fill) as usize, &self.params, &self.stats);
                 }
                 drop(st);
                 self.collect_garbage();
@@ -770,8 +727,7 @@ struct Playout {
     /// Device-rate output of one step.
     chunk: Vec<f32>,
     master: f32,
-    limiter: OutputLimiter,
-    level_db: f32,
+    limiter: Limiter,
     drift: Drift,
 }
 
@@ -836,8 +792,7 @@ impl Playout {
             src: vec![0.0; max_in],
             chunk: vec![0.0; max_out],
             master: 1.0,
-            limiter: OutputLimiter::new(LIMIT_CEILING, LIMIT_RELEASE_S, RATE, max_in),
-            level_db: -150.0,
+            limiter: Limiter::new(LIMIT_CEILING, 1.0, LIMIT_RELEASE_S, max_in),
             drift: Drift::new(),
         }
     }
@@ -850,7 +805,7 @@ impl Playout {
             self.far = vec![0.0; max_in];
             self.src = vec![0.0; max_in];
             self.chunk = vec![0.0; self.resampler.output_frames_max()];
-            self.limiter = OutputLimiter::new(LIMIT_CEILING, LIMIT_RELEASE_S, RATE, max_in);
+            self.limiter = Limiter::new(LIMIT_CEILING, 1.0, LIMIT_RELEASE_S, max_in);
             self.device_rate = device_rate;
         } else {
             self.resampler.reset();
@@ -921,7 +876,6 @@ impl Playout {
             if !puller() {
                 break;
             }
-            stats.pulls.fetch_add(1, Ordering::Relaxed);
             let mut delivered = false;
             for s in self.slots.iter_mut() {
                 if let Some((source, tx)) = s.pulled.as_mut() {
@@ -954,13 +908,7 @@ impl Playout {
 
     /// Renders at least `frames` device frames into the device ring (fewer
     /// if it fills up). Returns how many were written.
-    fn render(
-        &mut self,
-        frames: usize,
-        floor: usize,
-        params: &PlayoutParams,
-        stats: &PlayoutStats,
-    ) -> usize {
+    fn render(&mut self, frames: usize, params: &PlayoutParams, stats: &PlayoutStats) -> usize {
         let mut produced = 0;
         self.render_pull = frames * RATE as usize / self.device_rate.max(1) as usize;
         while produced < frames {
@@ -968,7 +916,7 @@ impl Playout {
             if room < self.chunk.len() {
                 break;
             }
-            let n = self.produce_chunk(floor, params, stats);
+            let n = self.produce_chunk(params, stats);
             if let Some(out) = self.out.as_mut() {
                 if let Ok(w) = out.write_chunk_uninit(n) {
                     w.fill_from_iter(self.chunk[..n].iter().copied());
@@ -982,14 +930,9 @@ impl Playout {
 
     /// Mixes one block at 48 kHz and resamples it to the device rate;
     /// returns how many device frames it left in `self.chunk`.
-    fn produce_chunk(
-        &mut self,
-        floor: usize,
-        params: &PlayoutParams,
-        stats: &PlayoutStats,
-    ) -> usize {
+    fn produce_chunk(&mut self, params: &PlayoutParams, stats: &PlayoutStats) -> usize {
         let need = self.resampler.input_frames_next().min(self.mix.len());
-        let fill_err = self.mix_sources(need, floor, stats);
+        let fill_err = self.mix_sources(need, stats);
 
         // Master volume (0 while deafened), ramped across the block.
         let target = params.master();
@@ -1012,18 +955,9 @@ impl Playout {
         {
             stats.limited_blocks.fetch_add(1, Ordering::Relaxed);
         }
-        let energy: f32 = self.mix[..need].iter().map(|v| v * v).sum();
-        let db = 10.0 * (energy / need.max(1) as f32 + 1e-15).log10();
-        self.level_db += 0.15 * (db - self.level_db);
-        stats
-            .output_dbfs
-            .store(self.level_db.to_bits(), Ordering::Relaxed);
 
         if let Some(sink) = &mut self.sink {
             sink.push(&self.far[..need]);
-            stats
-                .reference_samples
-                .fetch_add(need as u64, Ordering::Relaxed);
         }
 
         let dt = need as f32 / RATE as f32;
@@ -1054,7 +988,7 @@ impl Playout {
     /// into `mix` (and remote ones into `far`), updates each source's
     /// target and plan, and returns the remote sources' mean fill error
     /// (seconds) for the drift loop.
-    fn mix_sources(&mut self, need: usize, floor: usize, stats: &PlayoutStats) -> Option<f32> {
+    fn mix_sources(&mut self, need: usize, stats: &PlayoutStats) -> Option<f32> {
         self.pull_remote(need, stats);
         self.mix[..need].fill(0.0);
         self.far[..need].fill(0.0);
@@ -1128,9 +1062,9 @@ impl Playout {
             let fill = slot.rx.slots();
             slot.fill_mean += inserted as f32 - removed as f32;
             slot.fill_mean += (dt / FILL_MEAN_S).min(1.0) * (fill as f32 - slot.fill_mean);
-            let target =
-                slot.targeter
-                    .update(fill, slot.fill_mean, need, after.concealed, short, floor);
+            let target = slot
+                .targeter
+                .update(fill, slot.fill_mean, need, after.concealed, short);
             let excess = slot.fill_mean - target as f32;
             slot.plan.flush = if excess > FLUSH_MS * ms {
                 (excess - EXCESS_MS * ms) as usize
@@ -1164,7 +1098,6 @@ impl Playout {
                 }
             }
         }
-        stats.pulled_sources.store(pulled_n, Ordering::Relaxed);
         if remote_n + pulled_n > 0 {
             let n = (remote_n + pulled_n) as f64;
             let to_us = |v: f64| (v / n * 1e6 / RATE as f64) as u32;
@@ -1194,14 +1127,8 @@ mod tests {
     }
 
     /// A playout with a device ring attached, as the device thread does.
-    fn setup(target_ms: f32, rate: u32) -> (Arc<PlayoutShared>, Consumer<f32>) {
-        let p = PlayoutShared::new(
-            PlayoutConfig {
-                target_ms,
-                receive_jitter: None,
-            },
-            rate,
-        );
+    fn setup(rate: u32) -> (Arc<PlayoutShared>, Consumer<f32>) {
+        let p = PlayoutShared::new(rate);
         let (tx, rx) = PlayoutShared::device_ring(rate);
         p.attach(rate, tx, Some(rate / 100));
         (p, rx)
@@ -1241,7 +1168,7 @@ mod tests {
 
     #[test]
     fn mixes_sources_with_their_gains_at_48k() {
-        let (p, mut rx) = setup(10.0, RATE);
+        let (p, mut rx) = setup(RATE);
         let (_, mut a) = p.add_source(SourceKind::Remote, gain(1.0));
         let (_, mut b) = p.add_source(SourceKind::Remote, gain(0.5));
         let mut out = vec![0.0; 480];
@@ -1296,7 +1223,7 @@ mod tests {
     #[test]
     fn pulled_sources_play_on_the_device_clock_without_a_buffer() {
         for (rate, block_ms) in [(RATE, 10), (RATE, 20), (44_100, 10)] {
-            let (p, mut rx) = setup(10.0, rate);
+            let (p, mut rx) = setup(rate);
             let (puller, pending, pulls) = fake_clock();
             p.set_puller(Some(puller));
             p.add_pulled_source(gain(1.0), Box::new(FakeNetEq { pending }));
@@ -1320,13 +1247,12 @@ mod tests {
             assert_eq!(p.stats.inserted_samples.load(Ordering::Relaxed), 0);
             assert_eq!(p.stats.trimmed_samples.load(Ordering::Relaxed), 0);
             assert!(p.stats.buffer_us.load(Ordering::Relaxed) < 10_000);
-            assert_eq!(p.stats.pulled_sources.load(Ordering::Relaxed), 1);
         }
     }
 
     #[test]
     fn pulled_audio_comes_out_unchanged() {
-        let (p, mut rx) = setup(10.0, RATE);
+        let (p, mut rx) = setup(RATE);
         let (puller, pending, _) = fake_clock();
         p.set_puller(Some(puller));
         p.add_pulled_source(gain(1.0), Box::new(FakeNetEq { pending }));
@@ -1349,7 +1275,7 @@ mod tests {
 
     #[test]
     fn audio_queued_before_the_first_pull_is_not_kept_as_latency() {
-        let (p, mut rx) = setup(10.0, RATE);
+        let (p, mut rx) = setup(RATE);
         let (puller, pending, _) = fake_clock();
         // 100 ms the stream decoded before its slot existed.
         pending.lock().extend(std::iter::repeat_n(0.05f32, 4800));
@@ -1365,7 +1291,7 @@ mod tests {
 
     #[test]
     fn without_a_device_remote_audio_is_still_pulled() {
-        let p = PlayoutShared::new(PlayoutConfig::default(), RATE);
+        let p = PlayoutShared::new(RATE);
         let (puller, pending, pulls) = fake_clock();
         p.set_puller(Some(puller));
         p.add_pulled_source(gain(1.0), Box::new(FakeNetEq { pending }));
@@ -1377,27 +1303,28 @@ mod tests {
 
     #[test]
     fn deafen_silences_and_ramps() {
-        let (p, mut rx) = setup(10.0, RATE);
+        let (p, mut rx) = setup(RATE);
         let (_, mut a) = p.add_source(SourceKind::Remote, gain(1.0));
-        push_all(&mut a, &[0.3; 12000]);
-        let mut out = vec![0.0; 2400];
-        play(&p, &mut rx, &mut out);
-        p.params.set_deafened(true);
-        play(&p, &mut rx, &mut out);
-        play(&p, &mut rx, &mut out);
-        assert!(out[1200..].iter().all(|&v| v.abs() < 1e-6));
+        let mut out = vec![0.0; 480];
+        let mut heard = Vec::new();
+        for k in 0..60 {
+            if k == 30 {
+                p.params.set_deafened(true);
+            }
+            push_all(&mut a, &[0.3; 480]);
+            play(&p, &mut rx, &mut out);
+            heard.extend_from_slice(&out);
+        }
+        // Heard until deafened, silent from the block after the ramp, though it keeps coming.
+        assert!(heard[25 * 480..30 * 480]
+            .iter()
+            .all(|&v| (v - 0.3).abs() < 1e-3));
+        assert!(heard[32 * 480..].iter().all(|&v| v.abs() < 1e-6));
     }
 
     #[test]
     fn loopback_is_heard_but_not_an_echo_reference() {
-        let (p, mut rx) = setup(10.0, RATE);
-        let mut engine = flux_audio::VoiceEngine::new(flux_audio::EngineConfig {
-            echo_cancellation: false,
-            noise_model: flux_audio::NsModel::Off,
-            ..Default::default()
-        })
-        .unwrap();
-        p.set_render_sink(engine.render_sink());
+        let (p, mut rx) = setup(RATE);
         let (_, mut lb) = p.add_source(SourceKind::Loopback, gain(1.0));
         let (_, mut far) = p.add_source(SourceKind::Remote, gain(1.0));
         push_all(&mut lb, &[0.25; 4800]);
@@ -1405,15 +1332,13 @@ mod tests {
         let mut out = vec![0.0; 2400];
         play(&p, &mut rx, &mut out);
         assert!(out[1200..].iter().all(|&v| (v - 0.25).abs() < 1e-3));
-        // Everything rendered after the sink was set (attach rendered the
-        // first callback's 11 ms before it) went to the reference, all
-        // of it the far end's silence.
-        assert!(p.stats.reference_samples.load(Ordering::Relaxed) >= 1800);
+        // The echo reference holds the far end's silence, not the user's own voice.
+        assert!(p.state.lock().far.iter().all(|&v| v == 0.0));
     }
 
     #[test]
     fn resamples_to_44k1() {
-        let (p, mut rx) = setup(10.0, 44_100);
+        let (p, mut rx) = setup(44_100);
         let (_, mut a) = p.add_source(SourceKind::Remote, gain(1.0));
         // 1 kHz tone at 48 kHz.
         let tone: Vec<f32> = (0..48_000)
@@ -1437,7 +1362,7 @@ mod tests {
     fn drift_loop_holds_the_target() {
         // Producer slightly faster than the device (+300 ppm): without
         // correction the buffer would grow by ~0.3 ms per second.
-        let (p, mut rx) = setup(10.0, RATE);
+        let (p, mut rx) = setup(RATE);
         let (_, mut a) = p.add_source(SourceKind::Remote, gain(1.0));
         let mut produced = 0.0f64;
         let mut out = vec![0.0; 480];
@@ -1463,7 +1388,7 @@ mod tests {
 
     #[test]
     fn a_shortfall_is_concealed_lifts_the_target_and_it_relaxes() {
-        let (p, mut rx) = setup(10.0, RATE);
+        let (p, mut rx) = setup(RATE);
         let (_, mut a) = p.add_source(SourceKind::Remote, gain(1.0));
         let tone: Vec<f32> = (0..480 * 2100)
             .map(|i| 0.3 * (2.0 * std::f32::consts::PI * 200.0 * i as f32 / 48_000.0).sin())
@@ -1498,7 +1423,7 @@ mod tests {
 
     #[test]
     fn excess_is_removed_by_stretching_not_cut() {
-        let (p, mut rx) = setup(10.0, RATE);
+        let (p, mut rx) = setup(RATE);
         let (_, mut a) = p.add_source(SourceKind::Remote, gain(1.0));
         // 300 ms backlog of quiet-then-tone audio, then steady blocks.
         let mut backlog = vec![0.0f32; 4800];
@@ -1517,7 +1442,7 @@ mod tests {
 
     #[test]
     fn the_first_callback_does_not_set_the_period() {
-        let (p, _rx) = setup(10.0, RATE);
+        let (p, _rx) = setup(RATE);
         // WASAPI's first callback takes the whole buffer, more than was prefilled.
         p.on_callback(1056, 600);
         assert_eq!(p.timing.last_frames.load(Ordering::Relaxed), 0);

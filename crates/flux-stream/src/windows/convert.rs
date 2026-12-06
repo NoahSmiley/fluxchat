@@ -1,6 +1,6 @@
 //! Scaling and colour conversion on the GPU with the D3D11 video processor (fixed-function
-//! hardware on every GPU): desktop BGRA (or NV12) in, NV12 (BT.709, limited range) or BGRA out,
-//! any size, rotation for Desktop Duplication's rotated monitors, letterboxed when the aspect
+//! hardware on every GPU): desktop BGRA (or NV12) in, NV12 (BT.709, limited range) out, any
+//! size, rotation for Desktop Duplication's rotated monitors, letterboxed when the aspect
 //! differs.
 
 use std::mem::ManuallyDrop;
@@ -9,18 +9,18 @@ use std::sync::Arc;
 use windows::core::Interface;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D11::{
-    ID3D11Texture2D, ID3D11VideoContext1, ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator,
+    ID3D11Texture2D, ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator,
     ID3D11VideoProcessorInputView, ID3D11VideoProcessorOutputView, D3D11_BIND_RENDER_TARGET,
     D3D11_BIND_SHADER_RESOURCE, D3D11_RESOURCE_MISC_FLAG, D3D11_TEX2D_VPIV, D3D11_TEX2D_VPOV,
     D3D11_VIDEO_COLOR, D3D11_VIDEO_COLOR_0, D3D11_VIDEO_COLOR_RGBA,
-    D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE, D3D11_VIDEO_PROCESSOR_COLOR_SPACE,
-    D3D11_VIDEO_PROCESSOR_CONTENT_DESC, D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT,
-    D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT, D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC,
-    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC,
-    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_ROTATION,
-    D3D11_VIDEO_PROCESSOR_ROTATION_180, D3D11_VIDEO_PROCESSOR_ROTATION_270,
-    D3D11_VIDEO_PROCESSOR_ROTATION_90, D3D11_VIDEO_PROCESSOR_ROTATION_IDENTITY,
-    D3D11_VIDEO_PROCESSOR_STREAM, D3D11_VIDEO_USAGE_OPTIMAL_SPEED, D3D11_VPIV_DIMENSION_TEXTURE2D,
+    D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE, D3D11_VIDEO_PROCESSOR_CONTENT_DESC,
+    D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT, D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT,
+    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0,
+    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0,
+    D3D11_VIDEO_PROCESSOR_ROTATION, D3D11_VIDEO_PROCESSOR_ROTATION_180,
+    D3D11_VIDEO_PROCESSOR_ROTATION_270, D3D11_VIDEO_PROCESSOR_ROTATION_90,
+    D3D11_VIDEO_PROCESSOR_ROTATION_IDENTITY, D3D11_VIDEO_PROCESSOR_STREAM,
+    D3D11_VIDEO_USAGE_OPTIMAL_SPEED, D3D11_VPIV_DIMENSION_TEXTURE2D,
     D3D11_VPOV_DIMENSION_TEXTURE2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
@@ -74,16 +74,15 @@ pub(crate) struct Converter {
 }
 
 impl Converter {
-    /// A converter from `in_format` textures of `input` size into `output`-sized textures of
-    /// `out_format`.
+    /// A converter from `in_format` textures of `input` size into `output`-sized NV12 textures.
     pub(crate) fn new(
         gpu: &Arc<Gpu>,
         input: (u32, u32),
         in_format: SurfaceFormat,
         output: (u32, u32),
-        out_format: SurfaceFormat,
         fps: u32,
     ) -> Result<Self> {
+        let out_format = SurfaceFormat::Nv12;
         let rate = DXGI_RATIONAL {
             Numerator: fps.max(1),
             Denominator: 1,
@@ -156,24 +155,8 @@ impl Converter {
                     DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709
                 }
             };
-            if let Ok(vctx1) = vctx.cast::<ID3D11VideoContext1>() {
-                vctx1.VideoProcessorSetStreamColorSpace1(&processor, 0, space(in_format));
-                vctx1.VideoProcessorSetOutputColorSpace1(&processor, space(out_format));
-            } else {
-                // Pre-Windows 10 runtime: the legacy bitfield. Bits: Usage(0) RGB_Range(1, 0 =
-                // full) YCbCr_Matrix(2, 1 = BT.709) YCbCr_xvYCC(3) Nominal_Range(4-5, 1 = 16-235).
-                let legacy = |f: SurfaceFormat| D3D11_VIDEO_PROCESSOR_COLOR_SPACE {
-                    _bitfield: if f == SurfaceFormat::Nv12 {
-                        0b01_0100
-                    } else {
-                        0b00_0100
-                    },
-                };
-                let input = legacy(in_format);
-                let output = legacy(out_format);
-                vctx.VideoProcessorSetStreamColorSpace(&processor, 0, &input);
-                vctx.VideoProcessorSetOutputColorSpace(&processor, &output);
-            }
+            vctx.VideoProcessorSetStreamColorSpace1(&processor, 0, space(in_format));
+            vctx.VideoProcessorSetOutputColorSpace1(&processor, space(out_format));
         }
 
         Ok(Self {
@@ -252,10 +235,10 @@ impl Converter {
         }
     }
 
-    fn input_view(&mut self, src: &ID3D11Texture2D) -> Result<ID3D11VideoProcessorInputView> {
-        if let Some((_, view)) = self.inputs.iter().find(|(t, _)| t.as_raw() == src.as_raw()) {
-            return Ok(view.clone());
-        }
+    fn new_input_view(
+        &self,
+        texture: &ID3D11Texture2D,
+    ) -> windows::core::Result<Option<ID3D11VideoProcessorInputView>> {
         let desc = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
             FourCC: 0,
             ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D,
@@ -268,16 +251,23 @@ impl Converter {
         };
         let mut view = None;
         // SAFETY: valid texture, enumerator, descriptor and out-pointer.
-        let made = unsafe {
+        unsafe {
             self.gpu.video_device.CreateVideoProcessorInputView(
-                src,
+                texture,
                 &self.enumerator,
                 &desc,
                 Some(&mut view),
             )
-        };
-        match (made, view) {
-            (Ok(()), Some(view)) => {
+        }?;
+        Ok(view)
+    }
+
+    fn input_view(&mut self, src: &ID3D11Texture2D) -> Result<ID3D11VideoProcessorInputView> {
+        if let Some((_, view)) = self.inputs.iter().find(|(t, _)| t.as_raw() == src.as_raw()) {
+            return Ok(view.clone());
+        }
+        match self.new_input_view(src) {
+            Ok(Some(view)) => {
                 if self.inputs.len() >= VIEW_CACHE {
                     self.inputs.remove(0);
                 }
@@ -304,29 +294,10 @@ impl Converter {
                 D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE,
                 D3D11_RESOURCE_MISC_FLAG(0),
             )?;
-            let desc = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
-                FourCC: 0,
-                ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D,
-                Anonymous: D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0 {
-                    Texture2D: D3D11_TEX2D_VPIV {
-                        MipSlice: 0,
-                        ArraySlice: 0,
-                    },
-                },
-            };
-            let mut view = None;
-            // SAFETY: valid texture, enumerator, descriptor and out-pointer.
-            unsafe {
-                self.gpu.video_device.CreateVideoProcessorInputView(
-                    &texture,
-                    &self.enumerator,
-                    &desc,
-                    Some(&mut view),
-                )
-            }
-            .ctx("CreateVideoProcessorInputView")?;
-            let view =
-                view.ok_or_else(|| StreamError::Platform("no video processor input view".into()))?;
+            let view = self
+                .new_input_view(&texture)
+                .ctx("CreateVideoProcessorInputView")?
+                .ok_or_else(|| StreamError::Platform("no video processor input view".into()))?;
             self.staging = Some((texture, view));
         }
         let (texture, view) = self.staging.as_ref().expect("staging set above");

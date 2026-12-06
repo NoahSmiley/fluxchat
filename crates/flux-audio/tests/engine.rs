@@ -8,9 +8,8 @@ mod support;
 
 use std::sync::{Arc, Mutex};
 
-use flux_audio::analysis::power_db;
 use flux_audio::engine::{EngineConfig, VoiceEngine, AEC_FRONT_LATENCY};
-use flux_audio::frame::{Frame, FrameAssembler, FRAME_SIZE, SAMPLE_RATE};
+use flux_audio::frame::{power_db, Frame, FrameAssembler, FRAME_SIZE, SAMPLE_RATE};
 use flux_audio::ns::{CrossfadeConfig, NoiseSuppressor, NsModel, NsOptions, SuppressorSlot};
 use support::{erle_db, estimate_delay, estimate_latency, max_step, Rng};
 
@@ -261,7 +260,7 @@ fn a_call_starts_with_its_model_heard() {
         let config = EngineConfig {
             echo_cancellation: false,
             auto_gain: false,
-            limiter: None,
+            limiter: false,
             noise_model: m,
             ..Default::default()
         };
@@ -459,7 +458,7 @@ fn reported_latency_matches_measurement() {
         let reported = ns.latency_samples();
         assert_eq!(
             reported,
-            m.info().latency_samples,
+            m.latency_samples(),
             "{m}: instance and registry disagree"
         );
         let (lag, r, refined) = measured_latency(ns.as_mut());
@@ -480,7 +479,7 @@ fn engine_latency_includes_aec_front_end() {
     let mut engine = VoiceEngine::new(EngineConfig {
         echo_cancellation: true,
         auto_gain: false,
-        limiter: None,
+        limiter: false,
         noise_model: NsModel::Off,
         ..Default::default()
     })
@@ -522,7 +521,7 @@ fn echo_scenario(aec: bool) -> (f32, Vec<f32>, Vec<f32>) {
     let mut engine = VoiceEngine::new(EngineConfig {
         echo_cancellation: aec,
         auto_gain: false,
-        limiter: None,
+        limiter: false,
         noise_model: NsModel::Off,
         stream_delay_ms: 60,
         ..Default::default()
@@ -573,7 +572,7 @@ fn aec_through_render_sink_from_another_thread() {
     let mut engine = VoiceEngine::new(EngineConfig {
         echo_cancellation: true,
         auto_gain: false,
-        limiter: None,
+        limiter: false,
         noise_model: NsModel::Off,
         ..Default::default()
     })
@@ -611,7 +610,6 @@ fn aec_through_render_sink_from_another_thread() {
     assert!(erle > 20.0, "ERLE {erle:.1} dB");
     let snap = stats.snapshot();
     assert_eq!(snap.render_dropped_samples, 0);
-    assert!(snap.render_frames as usize >= n / FRAME_SIZE - 1);
     // AEC3's own figures reach the lock-free stats (for the app's echo
     // readout). Its ERL/ERLE metrics are long-term averages that lag the
     // measured reduction above, so only their presence is checked; the delay
@@ -638,18 +636,11 @@ fn default_model_is_dpdfnet2_with_a_fallback() {
     assert_eq!(engine.noise_model(), NsModel::DeepFilterNet3);
     // A model built ahead of the engine falls back the same way.
     let ahead = VoiceEngine::build_model(&EngineConfig {
-        ns_options: missing.clone(),
+        ns_options: missing,
         ..Default::default()
     })
     .unwrap();
     assert_eq!(ahead.model(), NsModel::DeepFilterNet3);
-    // With the fallback disabled the missing weights are an error.
-    assert!(VoiceEngine::new(EngineConfig {
-        ns_options: missing,
-        fallback_model: None,
-        ..Default::default()
-    })
-    .is_err());
 }
 
 #[test]

@@ -17,7 +17,6 @@
 //!
 //! Everything here is independent of Tauri.
 
-pub mod analysis;
 pub mod apm;
 pub mod dsp;
 pub mod engine;
@@ -31,5 +30,5 @@ pub use engine::{
     RenderSink, StatsSnapshot, VoiceEngine,
 };
 pub use frame::{Frame, FrameAssembler, FRAME_SIZE, SAMPLE_RATE};
-pub use ns::{ModelInfo, NoiseSuppressor, NsError, NsModel, NsOptions};
+pub use ns::{NoiseSuppressor, NsError, NsModel, NsOptions};
 pub use vad::VadConfig;

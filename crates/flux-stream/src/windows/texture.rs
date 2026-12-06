@@ -1,5 +1,5 @@
-//! GPU frames: [`Surface`] (the contract's `platform_surface::Surface` on Windows) and the
-//! texture pools that keep capture and conversion from allocating per frame.
+//! GPU frames: [`Surface`] (the contract's `Surface` on Windows), NV12 in a pool that keeps
+//! capture and conversion from allocating per frame.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -13,12 +13,12 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12, DXGI_SAMPLE_DESC,
 };
 
-use super::device::{gpu, Ctx, Gpu};
+use super::device::{Ctx, Gpu};
 use crate::{Result, StreamError};
 
-/// Pixel layout of a [`Surface`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SurfaceFormat {
+/// Pixel layout of a texture the video processor reads or writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SurfaceFormat {
     /// 4:2:0 YCbCr, BT.709 limited range: what every hardware encoder takes natively.
     Nv12,
     /// 8-bit BGRA, sRGB: the desktop's own format.
@@ -32,28 +32,17 @@ impl SurfaceFormat {
             SurfaceFormat::Bgra => DXGI_FORMAT_B8G8R8A8_UNORM,
         }
     }
-
-    fn from_dxgi(format: DXGI_FORMAT) -> Option<Self> {
-        match format {
-            DXGI_FORMAT_NV12 => Some(SurfaceFormat::Nv12),
-            DXGI_FORMAT_B8G8R8A8_UNORM => Some(SurfaceFormat::Bgra),
-            _ => None,
-        }
-    }
 }
 
-/// A frame on the GPU: an `ID3D11Texture2D` on the backend's shared D3D11 device
-/// ([`super::d3d11_device`]). Cloning is cheap and shares the texture; a pooled texture goes back
-/// to its pool when the last clone drops, and is never written while any clone is alive.
+/// A frame on the GPU: an NV12 `ID3D11Texture2D` on the backend's shared D3D11 device. Cloning
+/// is cheap and shares the texture, which goes back to its pool when the last clone drops and is
+/// never written while any clone is alive.
 #[derive(Clone)]
 pub struct Surface(Arc<Inner>);
 
 struct Inner {
     texture: ID3D11Texture2D,
-    format: SurfaceFormat,
-    width: u32,
-    height: u32,
-    home: Option<Arc<TexturePool>>,
+    home: Arc<TexturePool>,
 }
 
 // SAFETY: D3D11 resources are free-threaded COM objects (thread-safe reference counting); the
@@ -64,9 +53,7 @@ unsafe impl Sync for Inner {}
 
 impl Drop for Inner {
     fn drop(&mut self) {
-        if let Some(pool) = self.home.take() {
-            pool.give_back(self.texture.clone());
-        }
+        self.home.give_back(self.texture.clone());
     }
 }
 
@@ -76,28 +63,9 @@ impl Surface {
         &self.0.texture
     }
 
-    pub fn format(&self) -> SurfaceFormat {
-        self.0.format
-    }
-
     pub fn size(&self) -> (u32, u32) {
-        (self.0.width, self.0.height)
-    }
-
-    /// Wraps a texture made by someone else (a test source, an effect) on the shared device.
-    /// It must be NV12 or B8G8R8A8_UNORM, single-sampled, one mip level and array slice.
-    pub fn from_texture(texture: ID3D11Texture2D) -> Result<Self> {
-        let desc = texture_desc(&texture);
-        let format = SurfaceFormat::from_dxgi(desc.Format).ok_or_else(|| {
-            StreamError::Platform(format!("unsupported surface format {:?}", desc.Format))
-        })?;
-        Ok(Self(Arc::new(Inner {
-            texture,
-            format,
-            width: desc.Width,
-            height: desc.Height,
-            home: None,
-        })))
+        let desc = &self.0.home.desc;
+        (desc.Width, desc.Height)
     }
 }
 
@@ -108,11 +76,10 @@ pub(crate) fn texture_desc(texture: &ID3D11Texture2D) -> D3D11_TEXTURE2D_DESC {
     desc
 }
 
-/// Same-size textures handed out as [`Surface`]s and taken back when they drop.
+/// Same-size NV12 textures handed out as [`Surface`]s and taken back when they drop.
 pub(crate) struct TexturePool {
     gpu: Arc<Gpu>,
     desc: D3D11_TEXTURE2D_DESC,
-    format: SurfaceFormat,
     free: Mutex<Vec<ID3D11Texture2D>>,
     created: AtomicUsize,
     max: usize,
@@ -125,42 +92,19 @@ unsafe impl Send for TexturePool {}
 unsafe impl Sync for TexturePool {}
 
 impl TexturePool {
-    /// Render-target textures (the video processor's output) of one size and format, at most
-    /// `max` alive at once.
-    pub(crate) fn new(
-        gpu: &Arc<Gpu>,
-        size: (u32, u32),
-        format: SurfaceFormat,
-        max: usize,
-    ) -> Result<Arc<Self>> {
+    /// Render-target textures (the video processor's output) of one size, at most `max` alive
+    /// at once.
+    pub(crate) fn new(gpu: &Arc<Gpu>, size: (u32, u32), max: usize) -> Result<Arc<Self>> {
         let mut bind = D3D11_BIND_RENDER_TARGET.0 as u32;
         // NVENC and some MFTs read NV12 through shader views; add the flag where it's legal.
         // SAFETY: plain capability query on the live device.
-        let support = unsafe { gpu.device.CheckFormatSupport(format.dxgi()) }.unwrap_or(0);
-        if support & D3D11_FORMAT_SUPPORT_SHADER_SAMPLE.0 as u32 != 0
-            || format == SurfaceFormat::Bgra
-        {
+        let support = unsafe { gpu.device.CheckFormatSupport(DXGI_FORMAT_NV12) }.unwrap_or(0);
+        if support & D3D11_FORMAT_SUPPORT_SHADER_SAMPLE.0 as u32 != 0 {
             bind |= D3D11_BIND_SHADER_RESOURCE.0 as u32;
         }
-        let desc = D3D11_TEXTURE2D_DESC {
-            Width: size.0,
-            Height: size.1,
-            MipLevels: 1,
-            ArraySize: 1,
-            Format: format.dxgi(),
-            SampleDesc: DXGI_SAMPLE_DESC {
-                Count: 1,
-                Quality: 0,
-            },
-            Usage: D3D11_USAGE_DEFAULT,
-            BindFlags: bind,
-            CPUAccessFlags: 0,
-            MiscFlags: D3D11_RESOURCE_MISC_FLAG(0).0 as u32,
-        };
         let mut pool = Self {
             gpu: gpu.clone(),
-            desc,
-            format,
+            desc: new_desc(size, DXGI_FORMAT_NV12, bind, 0),
             free: Mutex::new(Vec::new()),
             created: AtomicUsize::new(0),
             max,
@@ -195,10 +139,7 @@ impl TexturePool {
         };
         Ok(Some(Surface(Arc::new(Inner {
             texture,
-            format: self.format,
-            width: self.desc.Width,
-            height: self.desc.Height,
-            home: Some(self.clone()),
+            home: self.clone(),
         }))))
     }
 
@@ -223,15 +164,9 @@ impl TexturePool {
     }
 }
 
-/// A plain GPU texture (not pooled) for scratch copies.
-pub(crate) fn create_texture(
-    gpu: &Gpu,
-    size: (u32, u32),
-    format: DXGI_FORMAT,
-    bind: D3D11_BIND_FLAG,
-    misc: D3D11_RESOURCE_MISC_FLAG,
-) -> Result<ID3D11Texture2D> {
-    let desc = D3D11_TEXTURE2D_DESC {
+/// One single-sampled 2D texture in GPU memory.
+fn new_desc(size: (u32, u32), format: DXGI_FORMAT, bind: u32, misc: u32) -> D3D11_TEXTURE2D_DESC {
+    D3D11_TEXTURE2D_DESC {
         Width: size.0,
         Height: size.1,
         MipLevels: 1,
@@ -242,19 +177,24 @@ pub(crate) fn create_texture(
             Quality: 0,
         },
         Usage: D3D11_USAGE_DEFAULT,
-        BindFlags: bind.0 as u32,
+        BindFlags: bind,
         CPUAccessFlags: 0,
-        MiscFlags: misc.0 as u32,
-    };
+        MiscFlags: misc,
+    }
+}
+
+/// A plain GPU texture (not pooled) for scratch copies.
+pub(crate) fn create_texture(
+    gpu: &Gpu,
+    size: (u32, u32),
+    format: DXGI_FORMAT,
+    bind: D3D11_BIND_FLAG,
+    misc: D3D11_RESOURCE_MISC_FLAG,
+) -> Result<ID3D11Texture2D> {
+    let desc = new_desc(size, format, bind.0 as u32, misc.0 as u32);
     let mut texture = None;
     // SAFETY: valid descriptor and out-pointer; no initial data.
     unsafe { gpu.device.CreateTexture2D(&desc, None, Some(&mut texture)) }
         .ctx("CreateTexture2D")?;
     texture.ok_or_else(|| StreamError::Platform("CreateTexture2D returned nothing".into()))
-}
-
-/// The shared device, for callers that make their own textures to wrap with
-/// [`Surface::from_texture`].
-pub(crate) fn shared_device() -> Result<windows::Win32::Graphics::Direct3D11::ID3D11Device> {
-    Ok(gpu()?.device.clone())
 }

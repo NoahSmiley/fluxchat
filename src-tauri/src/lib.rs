@@ -7,12 +7,14 @@ mod app_user_model_id;
 #[cfg(windows)]
 mod global_keys;
 mod idle;
+mod logs;
 mod oauth;
 mod popout;
 mod updater;
 mod voice;
 
 pub fn run() -> tauri::Result<()> {
+    logs::install();
     let context = tauri::generate_context!();
 
     #[cfg(windows)]
@@ -29,6 +31,7 @@ pub fn run() -> tauri::Result<()> {
         .invoke_handler(tauri::generate_handler![
             activity::detect_activity,
             idle::get_system_idle_ms,
+            logs::native_logs,
             oauth::start_oauth_listener,
             popout::open_popout_window,
             updater::check_for_update,
@@ -39,14 +42,12 @@ pub fn run() -> tauri::Result<()> {
             voice::voice_leave,
             voice::voice_mic_test,
             voice::voice_models,
-            voice::voice_receive_stats,
             voice::voice_set_bitrate,
             voice::voice_set_deafened,
             voice::voice_set_e2ee_key,
             voice::voice_set_muted,
             voice::voice_set_participant_volume,
             voice::voice_set_send_key_index,
-            voice::voice_stats,
             voice::stream_caps,
             voice::stream_list_targets,
             voice::stream_open_permission_settings,
@@ -54,7 +55,6 @@ pub fn run() -> tauri::Result<()> {
             voice::stream_set_key,
             voice::stream_set_send_key_index,
             voice::stream_start,
-            voice::stream_stats,
             voice::stream_stop,
             voice::stream_thumbnails,
             #[cfg(windows)]

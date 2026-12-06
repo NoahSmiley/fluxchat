@@ -2,6 +2,7 @@
 
 use serde::Serialize;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+use ActivityKind::{Listening, Playing};
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -17,61 +18,39 @@ pub struct DetectedActivity {
     activity_type: ActivityKind,
 }
 
-struct KnownApp {
-    /// Lowercase process name without the `.exe` suffix.
-    executable: &'static str,
-    name: &'static str,
-    kind: ActivityKind,
-}
-
-const fn playing(executable: &'static str, name: &'static str) -> KnownApp {
-    KnownApp {
-        executable,
-        name,
-        kind: ActivityKind::Playing,
-    }
-}
-
-const fn listening(executable: &'static str, name: &'static str) -> KnownApp {
-    KnownApp {
-        executable,
-        name,
-        kind: ActivityKind::Listening,
-    }
-}
-
-const KNOWN_APPS: &[KnownApp] = &[
-    playing("valorant", "Valorant"),
-    playing("valorant-win64-shipping", "Valorant"),
-    playing("cs2", "Counter-Strike 2"),
-    playing("overwatch", "Overwatch 2"),
-    playing("r5apex", "Apex Legends"),
-    playing("destiny2", "Destiny 2"),
-    playing("escapefromtarkov", "Escape From Tarkov"),
-    playing("helldivers2", "Helldivers 2"),
-    playing("pubg-win64-shipping", "PUBG"),
-    playing("cod", "Call of Duty"),
-    playing("fortniteclient-win64-shipping", "Fortnite"),
-    playing("rustclient", "Rust"),
-    playing("leagueoflegends", "League of Legends"),
-    playing("dota2", "Dota 2"),
-    playing("minecraft", "Minecraft"),
-    playing("terraria", "Terraria"),
-    playing("starfield", "Starfield"),
-    playing("eldenring", "Elden Ring"),
-    playing("cyberpunk2077", "Cyberpunk 2077"),
-    playing("baldur", "Baldur's Gate 3"),
-    playing("bg3", "Baldur's Gate 3"),
-    playing("bg3_dx11", "Baldur's Gate 3"),
-    playing("palworld-win64-shipping", "Palworld"),
-    playing("rocketleague", "Rocket League"),
-    playing("forzahorizon5", "Forza Horizon 5"),
-    playing("gta5", "Grand Theft Auto V"),
-    playing("gta6", "Grand Theft Auto VI"),
-    playing("robloxplayerbeta", "Roblox"),
-    playing("tekken 8", "Tekken 8"),
-    playing("startupsimulator", "Startup Simulator"),
-    listening("spotify", "Spotify"),
+/// Lowercase process names without the `.exe` suffix, the name shown and what the user is doing.
+const KNOWN_APPS: &[(&str, &str, ActivityKind)] = &[
+    ("valorant", "Valorant", Playing),
+    ("valorant-win64-shipping", "Valorant", Playing),
+    ("cs2", "Counter-Strike 2", Playing),
+    ("overwatch", "Overwatch 2", Playing),
+    ("r5apex", "Apex Legends", Playing),
+    ("destiny2", "Destiny 2", Playing),
+    ("escapefromtarkov", "Escape From Tarkov", Playing),
+    ("helldivers2", "Helldivers 2", Playing),
+    ("pubg-win64-shipping", "PUBG", Playing),
+    ("cod", "Call of Duty", Playing),
+    ("fortniteclient-win64-shipping", "Fortnite", Playing),
+    ("rustclient", "Rust", Playing),
+    ("leagueoflegends", "League of Legends", Playing),
+    ("dota2", "Dota 2", Playing),
+    ("minecraft", "Minecraft", Playing),
+    ("terraria", "Terraria", Playing),
+    ("starfield", "Starfield", Playing),
+    ("eldenring", "Elden Ring", Playing),
+    ("cyberpunk2077", "Cyberpunk 2077", Playing),
+    ("baldur", "Baldur's Gate 3", Playing),
+    ("bg3", "Baldur's Gate 3", Playing),
+    ("bg3_dx11", "Baldur's Gate 3", Playing),
+    ("palworld-win64-shipping", "Palworld", Playing),
+    ("rocketleague", "Rocket League", Playing),
+    ("forzahorizon5", "Forza Horizon 5", Playing),
+    ("gta5", "Grand Theft Auto V", Playing),
+    ("gta6", "Grand Theft Auto VI", Playing),
+    ("robloxplayerbeta", "Roblox", Playing),
+    ("tekken 8", "Tekken 8", Playing),
+    ("startupsimulator", "Startup Simulator", Playing),
+    ("spotify", "Spotify", Listening),
 ];
 
 /// The first known app found among the running processes. The scan runs on the blocking pool:
@@ -98,10 +77,10 @@ fn identify(process_name: &str) -> Option<DetectedActivity> {
     let executable = process_name.strip_suffix(".exe").unwrap_or(&process_name);
     KNOWN_APPS
         .iter()
-        .find(|app| app.executable == executable)
-        .map(|app| DetectedActivity {
-            name: app.name,
-            activity_type: app.kind,
+        .find(|app| app.0 == executable)
+        .map(|&(_, name, activity_type)| DetectedActivity {
+            name,
+            activity_type,
         })
 }
 

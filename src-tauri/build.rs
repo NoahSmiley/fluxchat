@@ -7,7 +7,7 @@
 //!   copy is there, otherwise downloaded from a pinned revision and checked
 //!   against its SHA-256 (the same file `crates/flux-audio/scripts/
 //!   fetch-dpdfnet.sh` fetches). The app never downloads anything itself.
-//! * libwebrtc's Objective-C categories need `-ObjC` on Apple targets.
+//! * libwebrtc's Objective-C categories need `-ObjC` on macOS.
 
 use std::env;
 use std::fs;
@@ -72,7 +72,7 @@ fn ensure_dpdfnet2() {
 fn main() {
     ensure_dpdfnet2();
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    if os == "macos" || os == "ios" {
+    if os == "macos" {
         println!("cargo:rustc-link-arg=-ObjC");
     }
     tauri_build::build()

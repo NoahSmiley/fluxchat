@@ -8,8 +8,7 @@
 
 use std::f32::consts::PI;
 
-use flux_audio::analysis::power_db;
-use flux_audio::frame::SAMPLE_RATE;
+use flux_audio::frame::{power_db, SAMPLE_RATE};
 use realfft::RealFftPlanner;
 
 /// xorshift64* generator; deterministic across platforms.

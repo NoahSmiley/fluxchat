@@ -1,5 +1,5 @@
 //! The voice client: the audio runtime plus the LiveKit call, behind the API
-//! the desktop shell (and the headless harness) drives.
+//! the desktop shell drives.
 //!
 //! The client owns a small Tokio runtime for LiveKit (signalling, room
 //! events, one task per remote audio track) and a 20 Hz ticker for speaking
@@ -7,7 +7,7 @@
 //! needs it, and the ticker only while the audio runtime does.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
@@ -26,12 +26,12 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::JoinHandle;
 
-use crate::audio::{AudioConfig, AudioRuntime, DeviceNotice, DeviceNotify};
+use crate::audio::{AudioConfig, AudioRuntime, DeviceNotify};
 use crate::backend::{AudioBackend, DeviceList};
 use crate::e2ee::{self, EncryptionState, FrameKeys};
 use crate::events::{ConnectionState, EchoStats, EventSink, Participant, VoiceEvent, VoiceStats};
 use crate::models::{self, display_name, ModelEntry};
-use crate::playout::PlayoutConfig;
+use crate::playout::SourceKind;
 use crate::settings::{SettingsPatch, VoiceSettings};
 use crate::speaking::SpeakingTracker;
 use crate::{VoiceError, RATE};
@@ -40,7 +40,6 @@ pub struct ClientConfig {
     pub backend: Arc<dyn AudioBackend>,
     pub settings: VoiceSettings,
     pub ns_options: NsOptions,
-    pub playout: PlayoutConfig,
     pub events: EventSink,
 }
 
@@ -77,7 +76,6 @@ pub struct JoinInfo {
 
 struct RemoteSource {
     identity: String,
-    track: RemoteAudioTrack,
     source_id: u64,
     level: Arc<AtomicU32>,
     /// The receive task, when libwebrtc's own timer drives the track.
@@ -91,7 +89,6 @@ struct PulledTrack {
     stream: NativeAudioStream,
     level: Arc<AtomicU32>,
     peak_db: f32,
-    dropped: Arc<AtomicU64>,
 }
 
 impl crate::playout::PulledSource for PulledTrack {
@@ -101,7 +98,7 @@ impl crate::playout::PulledSource for PulledTrack {
         while let std::task::Poll::Ready(Some(frame)) =
             futures_util::Stream::poll_next(std::pin::Pin::new(&mut self.stream), &mut cx)
         {
-            let (db, wrote) = write_frame(&frame.data, out, &self.dropped);
+            let (db, wrote) = write_frame(&frame.data, out);
             written += wrote;
             self.peak_db = level_step(self.peak_db, db);
             self.level.store(self.peak_db.to_bits(), Ordering::Relaxed);
@@ -112,23 +109,12 @@ impl crate::playout::PulledSource for PulledTrack {
 
 /// Writes one decoded frame into a playout ring (dropping it when full);
 /// returns its level in dBFS and how many samples went in.
-fn write_frame(data: &[i16], tx: &mut Producer<f32>, dropped: &AtomicU64) -> (f32, usize) {
+fn write_frame(data: &[i16], tx: &mut Producer<f32>) -> (f32, usize) {
     let n = data.len();
-    let mut energy = 0.0f32;
-    let mut wrote = 0;
-    if tx.slots() >= n {
-        if let Ok(chunk) = tx.write_chunk_uninit(n) {
-            chunk.fill_from_iter(data.iter().map(|&s| {
-                let v = s as f32 / 32768.0;
-                energy += v * v;
-                v
-            }));
-            wrote = n;
-        }
-    } else {
-        dropped.fetch_add(n as u64, Ordering::Relaxed);
-        energy = data.iter().map(|&s| (s as f32 / 32768.0).powi(2)).sum();
-    }
+    let energy: f32 = data.iter().map(|&s| (s as f32 / 32768.0).powi(2)).sum();
+    let wrote = tx.write_chunk_uninit(n).map_or(0, |chunk| {
+        chunk.fill_from_iter(data.iter().map(|&s| s as f32 / 32768.0))
+    });
     (10.0 * (energy / n.max(1) as f32 + 1e-15).log10(), wrote)
 }
 
@@ -140,56 +126,6 @@ fn level_step(peak_db: f32, db: f32) -> f32 {
     } else {
         (peak_db - 1.0).max(db)
     }
-}
-
-/// libwebrtc's receive-side figures for the remote audio tracks, summed:
-/// what the network and NetEq (the jitter buffer) did before playout.
-#[derive(Clone, Debug, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ReceiveStats {
-    pub tracks: u32,
-    pub packets_received: u64,
-    pub packets_lost: i64,
-    pub total_samples_received: u64,
-    /// Samples NetEq had to synthesize (loss or late packets)...
-    pub concealed_samples: u64,
-    /// ...of which during silence (inaudible).
-    pub silent_concealed_samples: u64,
-    pub concealment_events: u64,
-    /// Time stretching NetEq applied to manage its buffer.
-    pub accelerate_removed_samples: u64,
-    pub decelerate_inserted_samples: u64,
-    /// Mean jitter buffer delay, ms.
-    pub jitter_buffer_ms: f64,
-    /// Network jitter, ms.
-    pub jitter_ms: f64,
-    /// Decoded samples the playout ring had no room for.
-    pub playout_dropped_samples: u64,
-    /// NACKs this client sent for remote audio, and the retransmissions
-    /// that came back.
-    pub nack_count: u64,
-    pub retransmitted_packets: u64,
-}
-
-/// What libwebrtc reports for the microphone's outgoing stream: the codec
-/// negotiated (its SDP format line shows Opus's mode: no `stereo=1` means
-/// mono, which libwebrtc encodes in VoIP mode; `useinbandfec=1` and
-/// `usedtx=1` show FEC and DTX) and the packets sent.
-#[derive(Clone, Debug, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SendStats {
-    /// "audio/opus", or "audio/red" when redundancy is negotiated.
-    pub mime_type: String,
-    pub sdp_fmtp_line: String,
-    pub channels: u32,
-    /// The Opus codec's own format line when RED wraps it.
-    pub opus_fmtp_line: String,
-    pub packets_sent: u64,
-    pub bytes_sent: u64,
-    pub target_bitrate: f64,
-    /// NACKs the server sent for the microphone, and packets resent.
-    pub nack_count: u64,
-    pub retransmitted_packets: u64,
 }
 
 struct Call {
@@ -209,7 +145,6 @@ struct Call {
     events_task: Mutex<Option<JoinHandle<()>>>,
     closing: AtomicBool,
     state: Mutex<ConnectionState>,
-    dropped_samples: Arc<AtomicU64>,
     /// Frame encryption as last reported, by identity (ours included).
     encryption: Mutex<HashMap<String, EncryptionState>>,
 }
@@ -217,15 +152,14 @@ struct Call {
 struct Inner {
     backend: Arc<dyn AudioBackend>,
     events: EventSink,
-    playout: PlayoutConfig,
     settings: Mutex<VoiceSettings>,
-    ns_options: Mutex<NsOptions>,
+    ns_options: NsOptions,
     audio: Mutex<Option<Arc<AudioRuntime>>>,
     /// The noise model the next audio runtime starts with, in its built
     /// state: built ahead ([`VoiceClient::prepare_noise_model`]) or the one
     /// the last runtime ran, kept for the rest of the session so a call or
     /// the mic test starts without building it (DPDFNet-2: about 0.5 s).
-    /// Dropped when the model setting or the models directory changes.
+    /// Dropped when the model setting changes.
     kept_model: Mutex<Option<Box<dyn NoiseSuppressor>>>,
     /// Building the noise model ahead of the next runtime; `prepared` wakes
     /// a runtime start waiting for that build. Taken before `kept_model` and
@@ -260,8 +194,8 @@ struct Prepare {
     /// The model being built in the background, and the generation it was
     /// asked for in.
     building: Option<(NsModel, u64)>,
-    /// Counts changes of the model setting and of the models directory: a
-    /// build asked for before the latest is not kept.
+    /// Counts changes of the model setting: a build asked for before the
+    /// latest is not kept.
     generation: u64,
 }
 
@@ -289,9 +223,8 @@ impl VoiceClient {
         let inner = Arc::new(Inner {
             backend: config.backend,
             events: config.events,
-            playout: config.playout,
             settings: Mutex::new(config.settings),
-            ns_options: Mutex::new(config.ns_options),
+            ns_options: config.ns_options,
             audio: Mutex::new(None),
             kept_model: Mutex::new(None),
             prepare: Mutex::new(Prepare::default()),
@@ -335,29 +268,20 @@ impl VoiceClient {
     }
 
     pub fn models(&self) -> Vec<ModelEntry> {
-        models::catalog(&self.inner.ns_options.lock())
+        models::catalog(&self.inner.ns_options)
     }
 
     pub fn settings(&self) -> VoiceSettings {
         self.inner.settings.lock().clone()
     }
 
-    pub fn set_ns_options(&self, opts: NsOptions) {
-        if let Some(a) = self.inner.audio() {
-            a.set_ns_options(opts.clone());
-        }
-        *self.inner.ns_options.lock() = opts;
-        // A kept model may have been loaded from the old directory.
-        self.inner.forget_model();
-    }
-
     /// Builds the noise model the settings call for in the background, off
     /// the calling, UI and audio threads, and keeps it, so the next call or
     /// mic test starts without building it (DPDFNet-2: about 0.5 s); from
-    /// then on a change of model or models directory builds the new one the
-    /// same way. Returns at once. Nothing is built while a call or the mic
-    /// test runs (the engine has its model and hands it back after) or when
-    /// the model is built or being built already.
+    /// then on a change of model builds the new one the same way. Returns at
+    /// once. Nothing is built while a call or the mic test runs (the engine
+    /// has its model and hands it back after) or when the model is built or
+    /// being built already.
     ///
     /// The desktop app calls it once the web client has sent the user's
     /// settings, as it starts.
@@ -390,11 +314,41 @@ impl VoiceClient {
     }
 
     pub fn set_muted(&self, muted: bool) {
-        self.inner.set_muted(muted);
+        let inner = &self.inner;
+        inner.muted.store(muted, Ordering::Relaxed);
+        if let Some(a) = inner.audio() {
+            a.set_transmit(!muted);
+        }
+        if let Some(call) = inner.call() {
+            let mic = call.mic.lock().clone();
+            // LiveKit signals the mute from a Tokio task; callers (UI
+            // commands, the global key hook) need not be on a runtime.
+            let _rt = inner.rt.enter();
+            if muted {
+                mic.mute();
+            } else {
+                mic.unmute();
+            }
+            inner.emit_participants(&call);
+        }
     }
 
     pub fn set_deafened(&self, deafened: bool) {
-        self.inner.set_deafened(deafened);
+        let inner = &self.inner;
+        inner.deafened.store(deafened, Ordering::Relaxed);
+        if let Some(a) = inner.audio() {
+            a.set_deafened(deafened);
+        }
+        if let Some(call) = inner.call() {
+            let local = call.room.local_participant();
+            let metadata = serde_json::json!({ "deafened": deafened }).to_string();
+            inner.rt.spawn(async move {
+                if let Err(e) = local.set_metadata(metadata).await {
+                    log::warn!("publishing deafen state failed: {e}");
+                }
+            });
+            inner.emit_participants(&call);
+        }
     }
 
     pub fn is_deafened(&self) -> bool {
@@ -436,14 +390,9 @@ impl VoiceClient {
     /// Kept for every microphone published later in the call: republishing,
     /// LiveKit's own reconnects. Until it is set, nothing is sent.
     pub fn set_send_key_index(&self, index: u32) -> Result<(), VoiceError> {
-        e2ee::check_index(index)?;
-        let send = {
-            let mut keys = self.inner.e2ee.lock();
-            keys.set_send_index(index);
-            keys.send_index()
-        };
+        let send = self.inner.e2ee.lock().set_send_index(index)?;
         if let Some(call) = self.inner.call() {
-            apply_send_index(&call.room, send);
+            e2ee::apply_send_index(&call.room, send);
         }
         Ok(())
     }
@@ -452,7 +401,7 @@ impl VoiceClient {
     /// Opus ceiling (LiveKit offers no way to change it in place).
     pub async fn set_bitrate(&self, bitrate: u32) -> Result<(), VoiceError> {
         let inner = self.inner.clone();
-        self.run(async move { inner.set_bitrate(bitrate).await })
+        self.run(async move { inner.republish(Some(bitrate)).await })
             .await
     }
 
@@ -460,67 +409,6 @@ impl VoiceClient {
     pub async fn set_mic_test(&self, on: bool) -> Result<(), VoiceError> {
         let inner = self.inner.clone();
         self.blocking(move || inner.set_mic_test(on)).await
-    }
-
-    pub fn stats(&self) -> VoiceStats {
-        self.inner.stats()
-    }
-
-    /// Makes LiveKit act as if the connection broke (`SignalReconnect`: a
-    /// resume; `FullReconnect`: a new session that republishes the
-    /// microphone). For the interop harness.
-    #[doc(hidden)]
-    pub async fn simulate_scenario(
-        &self,
-        scenario: livekit::SimulateScenario,
-    ) -> Result<(), VoiceError> {
-        let Some(call) = self.inner.call() else {
-            return Err(VoiceError::LiveKit("not in a call".into()));
-        };
-        self.run(async move { call.room.simulate_scenario(scenario).await })
-            .await
-            .map_err(|e| VoiceError::LiveKit(e.to_string()))
-    }
-
-    /// Receive-side WebRTC statistics of the current call's remote audio.
-    pub async fn receive_stats(&self) -> ReceiveStats {
-        let inner = self.inner.clone();
-        self.run(async move { inner.receive_stats().await }).await
-    }
-
-    /// The microphone's outgoing stream as libwebrtc reports it.
-    pub async fn send_stats(&self) -> SendStats {
-        let inner = self.inner.clone();
-        self.run(async move { inner.send_stats().await }).await
-    }
-
-    /// Copies every processed frame before the gate into `frames`, and the
-    /// gate's verdict on each into `verdicts` (1 sent live, 2 sent as
-    /// pre-roll, 0 replaced by silence).
-    pub async fn set_ungated_tap(
-        &self,
-        frames: Producer<f32>,
-        verdicts: Producer<f32>,
-    ) -> Result<(), VoiceError> {
-        let inner = self.inner.clone();
-        self.blocking(move || {
-            inner
-                .ensure_audio()?
-                .set_ungated_tap(Some(crate::capture::GateTap { frames, verdicts }));
-            Ok(())
-        })
-        .await
-    }
-
-    /// Records every frame as it is sent (silence while muted) into `tx`.
-    /// For measurements; starts the audio runtime if needed.
-    pub async fn set_send_tap(&self, tx: Option<Producer<f32>>) -> Result<(), VoiceError> {
-        let inner = self.inner.clone();
-        self.blocking(move || {
-            inner.ensure_audio()?.set_tap(tx);
-            Ok(())
-        })
-        .await
     }
 
     pub fn shutdown(&mut self) {
@@ -559,7 +447,7 @@ impl Drop for VoiceClient {
 /// sender (`e2ee`, the per-participant key provider of [`FrameKeys`]), the
 /// keys the call's MLS group hands in through [`VoiceClient::set_e2ee_key`]:
 /// the same 32 bytes the web client gives its `FluxKeyProvider`
-/// (src/lib/e2ee/livekit-keys.ts) and iOS its key provider, so all derive the
+/// (src/lib/e2ee/livekit-keys.ts), so both derive the
 /// same AES key (PBKDF2 with LiveKit's default salt). Nothing else in the
 /// audio path changes: frame encryption sits between the Opus encoder and
 /// the packetizer, after all of flux-audio's processing, and decryption
@@ -612,41 +500,6 @@ fn is_deafened(metadata: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Points every local frame cryptor at the send index.
-fn apply_send_index(room: &Room, index: i32) {
-    let local = room.local_participant().identity();
-    for ((identity, _), cryptor) in room.e2ee_manager().frame_cryptors() {
-        if identity == local {
-            cryptor.set_key_index(index);
-        }
-    }
-}
-
-/// Whether every local audio publication sends through an enabled frame
-/// cryptor (pointed at the send index on the way); `None` with nothing
-/// published. LiveKit attaches a cryptor only when the server's answer marks
-/// the track encrypted, so a server that dropped the mark would otherwise get
-/// the microphone in clear.
-fn local_audio_encrypted(room: &Room, send_index: i32) -> Option<bool> {
-    let local = room.local_participant();
-    let identity = local.identity();
-    let cryptors = room.e2ee_manager().frame_cryptors();
-    let mut published = false;
-    for (sid, publication) in local.track_publications() {
-        if publication.kind() != TrackKind::Audio {
-            continue;
-        }
-        published = true;
-        match cryptors.get(&(identity.clone(), sid)) {
-            Some(c) if publication.encryption_type() != EncryptionType::None && c.enabled() => {
-                c.set_key_index(send_index);
-            }
-            _ => return Some(false),
-        }
-    }
-    published.then_some(true)
-}
-
 /// Whether a remote track will be decrypted: marked encrypted, with a frame
 /// cryptor attached. Anything else is not played.
 fn remote_audio_encrypted(
@@ -690,12 +543,11 @@ impl Inner {
         self.e2ee.lock().record(generation, identity, index, key);
     }
 
-    /// Feeds the microphone to LiveKit only while every local audio
-    /// publication is encrypted; otherwise nothing is sent and the UI hears
-    /// why. Returns whether it is fed.
+    /// Feeds the microphone to LiveKit only while its publication (the room's only one) is
+    /// encrypted; otherwise nothing is sent and the UI hears why. Returns whether it is fed.
     fn secure_mic(&self, call: &Call) -> bool {
         let send_index = self.e2ee.lock().send_index();
-        let encrypted = local_audio_encrypted(&call.room, send_index);
+        let encrypted = e2ee::local_encrypted(&call.room, send_index);
         let secure = encrypted == Some(true);
         if let Some(a) = self.audio() {
             a.set_publisher(secure.then(|| call.source.clone()));
@@ -763,11 +615,19 @@ impl Inner {
 
     /// What an audio runtime started now runs with.
     fn audio_config(&self) -> AudioConfig {
-        let settings = self.settings.lock().clone();
-        let mut config = settings.audio_config(self.playout);
-        config.noise_model = self.effective_model(&settings);
-        config.ns_options = self.ns_options.lock().clone();
-        config
+        let s = self.settings.lock().clone();
+        AudioConfig {
+            noise_model: self.effective_model(&s),
+            ns_options: self.ns_options.clone(),
+            vad: s.vad(),
+            input_device: s.input_device,
+            output_device: s.output_device,
+            echo_cancellation: s.echo_cancellation,
+            auto_gain: s.auto_gain_control,
+            voice_gating: s.voice_gating,
+            mic_gain: s.mic_volume,
+            master_volume: s.speaker_volume,
+        }
     }
 
     /// Starts the audio runtime if it is not running. Blocking.
@@ -794,23 +654,17 @@ impl Inner {
             .take()
             .filter(|m| fits(m.model(), config.noise_model, &config.ns_options));
         let weak = Arc::downgrade(self);
-        let notify: DeviceNotify = Arc::new(move |notice| {
+        let notify: DeviceNotify = Arc::new(move |devices, status| {
             if let Some(me) = weak.upgrade() {
-                let DeviceNotice::Changed { devices, status } = notice;
                 me.emit(VoiceEvent::Devices { devices, status });
             }
         });
         let rt = AudioRuntime::start(self.backend.clone(), &config, notify, kept)?;
-        log::info!(
-            "voice engine: {} noise model, {} speech detector",
-            rt.engine_stats().snapshot().model,
-            rt.vad_backend()
-        );
         rt.set_transmit(!self.muted.load(Ordering::Relaxed));
         rt.set_deafened(self.deafened.load(Ordering::Relaxed));
         // The engine falls back on its own when a model cannot be built
         // (DPDFNet-2 without its weights file); say so.
-        let running = rt.engine_stats().snapshot().model;
+        let running = rt.engine_stats.snapshot().model;
         if running != config.noise_model {
             let msg = format!(
                 "Using {}: the {} model file is missing",
@@ -855,7 +709,7 @@ impl Inner {
         log::warn!("{msg}");
         let me = self.clone();
         self.rt
-            .spawn_blocking(move || match audio.replace_noise_model(light) {
+            .spawn_blocking(move || match audio.set_noise_model(light, true) {
                 Ok(()) => me.emit(VoiceEvent::Model {
                     model: light.id().to_string(),
                     error: None,
@@ -895,10 +749,10 @@ impl Inner {
         self.prepare_model();
     }
 
-    /// Drops the kept model (the next runtime runs another one, or loads it
-    /// from another directory), and a build of it under way is not kept
-    /// either; with [`VoiceClient::prepare_noise_model`] on, builds the one
-    /// the settings call for now.
+    /// Drops the kept model (the next runtime runs another one), and a build
+    /// of it under way is not kept either; with
+    /// [`VoiceClient::prepare_noise_model`] on, builds the one the settings
+    /// call for now.
     fn forget_model(self: &Arc<Self>) {
         {
             let mut p = self.prepare.lock();
@@ -1061,7 +915,7 @@ impl Inner {
         audio.set_mic_gain(after.mic_volume);
         audio.set_master_volume(after.speaker_volume);
         if model_after != model_before {
-            match audio.set_noise_model(model_after) {
+            match audio.set_noise_model(model_after, false) {
                 Ok(()) => self.emit(VoiceEvent::Model {
                     model: model_after.id().to_string(),
                     error: None,
@@ -1101,42 +955,6 @@ impl Inner {
             self.release_audio();
         }
         Ok(())
-    }
-
-    fn set_muted(&self, muted: bool) {
-        self.muted.store(muted, Ordering::Relaxed);
-        if let Some(a) = self.audio() {
-            a.set_transmit(!muted);
-        }
-        if let Some(call) = self.call() {
-            let mic = call.mic.lock().clone();
-            // LiveKit signals the mute from a Tokio task; callers (UI
-            // commands, the global key hook) need not be on a runtime.
-            let _rt = self.rt.enter();
-            if muted {
-                mic.mute();
-            } else {
-                mic.unmute();
-            }
-            self.emit_participants(&call);
-        }
-    }
-
-    fn set_deafened(&self, deafened: bool) {
-        self.deafened.store(deafened, Ordering::Relaxed);
-        if let Some(a) = self.audio() {
-            a.set_deafened(deafened);
-        }
-        if let Some(call) = self.call() {
-            let local = call.room.local_participant();
-            let metadata = serde_json::json!({ "deafened": deafened }).to_string();
-            self.rt.spawn(async move {
-                if let Err(e) = local.set_metadata(metadata).await {
-                    log::warn!("publishing deafen state failed: {e}");
-                }
-            });
-            self.emit_participants(&call);
-        }
     }
 
     async fn join(self: &Arc<Self>, req: JoinRequest) -> Result<JoinInfo, VoiceError> {
@@ -1204,7 +1022,7 @@ impl Inner {
                 return Err(self.join_failed(VoiceError::LiveKit(e.to_string())).await);
             }
         };
-        if local_audio_encrypted(&room, self.e2ee.lock().send_index()) != Some(true) {
+        if e2ee::local_encrypted(&room, self.e2ee.lock().send_index()) != Some(true) {
             let _ = room.close().await;
             let e = VoiceError::E2ee("the server did not take an encrypted microphone".into());
             return Err(self.join_failed(e).await);
@@ -1231,12 +1049,11 @@ impl Inner {
             events_task: Mutex::new(None),
             closing: AtomicBool::new(false),
             state: Mutex::new(ConnectionState::Connected),
-            dropped_samples: Arc::new(AtomicU64::new(0)),
             encryption: Mutex::new(HashMap::new()),
         });
         *self.call.lock() = Some(call.clone());
         // A send index set while the call was being stored.
-        apply_send_index(&call.room, self.e2ee.lock().send_index());
+        e2ee::apply_send_index(&call.room, self.e2ee.lock().send_index());
         let task = self
             .rt
             .spawn(run_events(Arc::downgrade(self), call.clone(), events));
@@ -1301,7 +1118,7 @@ impl Inner {
                 t.abort();
             }
             if let Some(a) = &audio {
-                a.remove_source(r.source_id);
+                a.playout.remove_source(r.source_id);
             }
         }
         let _ = call.room.close().await;
@@ -1316,10 +1133,6 @@ impl Inner {
         self.emit(VoiceEvent::Participants {
             participants: Vec::new(),
         });
-    }
-
-    async fn set_bitrate(self: &Arc<Self>, bitrate: u32) -> Result<(), VoiceError> {
-        self.republish(Some(bitrate)).await
     }
 
     /// Publishes the microphone again when its bitrate or its DTX (on
@@ -1446,32 +1259,28 @@ impl Inner {
         };
         let identity = participant.identity().0;
         let level = Arc::new(AtomicU32::new((-150f32).to_bits()));
-        let (source_id, task) = if audio.pulls_remote() {
+        let (source_id, task) = if audio.pulls_remote {
             let stream = NativeAudioStream::new(track.rtc_track(), RATE as i32, 1);
             let source = PulledTrack {
                 stream,
                 level: level.clone(),
                 peak_db: -150.0,
-                dropped: call.dropped_samples.clone(),
             };
-            let id = audio.add_pulled_source(self.gain_for(&identity), Box::new(source));
+            let id = audio
+                .playout
+                .add_pulled_source(self.gain_for(&identity), Box::new(source));
             (id, None)
         } else {
-            let (id, tx) = audio.add_remote_source(self.gain_for(&identity));
-            let task = self.rt.spawn(receive(
-                track.clone(),
-                tx,
-                level.clone(),
-                call.dropped_samples.clone(),
-                self.playout.receive_jitter,
-            ));
+            let (id, tx) = audio
+                .playout
+                .add_source(SourceKind::Remote, self.gain_for(&identity));
+            let task = self.rt.spawn(receive(track, tx, level.clone()));
             (id, Some(task))
         };
         let old = call.remote.lock().insert(
             publication.sid(),
             RemoteSource {
                 identity,
-                track,
                 source_id,
                 level,
                 task,
@@ -1481,7 +1290,7 @@ impl Inner {
             if let Some(t) = old.task {
                 t.abort();
             }
-            audio.remove_source(old.source_id);
+            audio.playout.remove_source(old.source_id);
         }
     }
 
@@ -1491,100 +1300,9 @@ impl Inner {
                 t.abort();
             }
             if let Some(a) = self.audio() {
-                a.remove_source(r.source_id);
+                a.playout.remove_source(r.source_id);
             }
         }
-    }
-
-    async fn receive_stats(&self) -> ReceiveStats {
-        let Some(call) = self.call() else {
-            return ReceiveStats::default();
-        };
-        let tracks: Vec<RemoteAudioTrack> = call
-            .remote
-            .lock()
-            .values()
-            .map(|r| r.track.clone())
-            .collect();
-        let mut out = ReceiveStats {
-            playout_dropped_samples: call.dropped_samples.load(Ordering::Relaxed),
-            ..ReceiveStats::default()
-        };
-        let (mut jb_delay, mut jb_emitted) = (0.0f64, 0u64);
-        for track in tracks {
-            let Ok(stats) = track.get_stats().await else {
-                continue;
-            };
-            for s in stats {
-                let livekit::webrtc::stats::RtcStats::InboundRtp(rtp) = s else {
-                    continue;
-                };
-                if rtp.stream.kind != "audio" {
-                    continue;
-                }
-                out.tracks += 1;
-                out.packets_received += rtp.received.packets_received;
-                out.packets_lost += rtp.received.packets_lost;
-                out.jitter_ms = out.jitter_ms.max(rtp.received.jitter * 1000.0);
-                out.nack_count += rtp.inbound.nack_count as u64;
-                out.retransmitted_packets += rtp.inbound.retransmitted_packets_received;
-                let i = &rtp.inbound;
-                out.total_samples_received += i.total_samples_received;
-                out.concealed_samples += i.concealed_samples;
-                out.silent_concealed_samples += i.silent_concealed_samples;
-                out.concealment_events += i.concealment_events;
-                out.accelerate_removed_samples += i.removed_samples_for_acceleration;
-                out.decelerate_inserted_samples += i.inserted_samples_for_deceleration;
-                jb_delay += i.jitter_buffer_delay;
-                jb_emitted += i.jitter_buffer_emitted_count;
-            }
-        }
-        if jb_emitted > 0 {
-            out.jitter_buffer_ms = jb_delay / jb_emitted as f64 * 1000.0;
-        }
-        out
-    }
-
-    async fn send_stats(&self) -> SendStats {
-        let Some(call) = self.call() else {
-            return SendStats::default();
-        };
-        let mic = call.mic.lock().clone();
-        let Ok(stats) = mic.get_stats().await else {
-            return SendStats::default();
-        };
-        use livekit::webrtc::stats::RtcStats;
-        let mut out = SendStats::default();
-        let mut codecs = HashMap::new();
-        let mut codec_id = None;
-        for s in &stats {
-            match s {
-                RtcStats::Codec(c) => {
-                    codecs.insert(c.rtc.id.clone(), c.codec.clone());
-                }
-                RtcStats::OutboundRtp(o) if o.stream.kind == "audio" => {
-                    out.packets_sent += o.sent.packets_sent;
-                    out.bytes_sent += o.sent.bytes_sent;
-                    out.target_bitrate = o.outbound.target_bitrate;
-                    out.nack_count += o.outbound.nack_count as u64;
-                    out.retransmitted_packets += o.outbound.retransmitted_packets_sent;
-                    codec_id = Some(o.stream.codec_id.clone());
-                }
-                _ => {}
-            }
-        }
-        if let Some(c) = codec_id.and_then(|id| codecs.get(&id)) {
-            out.mime_type = c.mime_type.clone();
-            out.sdp_fmtp_line = c.sdp_fmtp_line.clone();
-            out.channels = c.channels;
-        }
-        if let Some(opus) = codecs
-            .values()
-            .find(|c| c.mime_type.eq_ignore_ascii_case("audio/opus"))
-        {
-            out.opus_fmtp_line = opus.sdp_fmtp_line.clone();
-        }
-        out
     }
 
     fn stats(&self) -> VoiceStats {
@@ -1596,13 +1314,11 @@ impl Inner {
             connection: call.as_ref().map(|c| *c.state.lock()),
             input_dbfs: -150.0,
             processed_dbfs: -150.0,
-            playback_dbfs: -150.0,
             model: self
                 .effective_model(&self.settings.lock().clone())
                 .id()
                 .to_string(),
             noise_fallback: self.fallback.lock().clone(),
-            transmitting: !self.muted.load(Ordering::Relaxed),
             ..VoiceStats::default()
         };
         if let Some(call) = &call {
@@ -1611,21 +1327,17 @@ impl Inner {
         let Some(a) = audio else {
             return s;
         };
-        let e = a.engine_stats().snapshot();
+        let e = a.engine_stats.snapshot();
         s.input_dbfs = e.input_dbfs;
         s.processed_dbfs = e.output_dbfs;
         s.speech_probability = e.speech_probability;
-        s.voice_active = e.voice_active;
         s.model = e.model.id().to_string();
         s.switching = e.switching;
         s.capture_latency_ms = e.latency_samples as f32 / 48.0;
         s.echo = EchoStats {
-            erl_db: e.echo.erl_db,
             erle_db: e.echo.erle_db,
             delay_ms: e.echo.delay_ms,
-            residual_echo_likelihood: e.echo.residual_echo_likelihood,
         };
-        s.echo_reference_dropped = e.render_dropped_samples;
         let c = &a.capture;
         s.process_ms = c.process_us.load(Ordering::Relaxed) as f32 / 1000.0;
         s.process_max_ms = c.process_max_us.load(Ordering::Relaxed) as f32 / 1000.0;
@@ -1644,45 +1356,22 @@ impl Inner {
         s.playout_target_ms = p.target_us.load(Ordering::Relaxed) as f32 / 1000.0;
         s.playout_lead_ms = p.lead_us.load(Ordering::Relaxed) as f32 / 1000.0;
         s.device_underruns = p.device_underruns.load(Ordering::Relaxed);
-        s.playout_pulls = p.pulls.load(Ordering::Relaxed);
-        s.pulled_sources = p.pulled_sources.load(Ordering::Relaxed);
         s.limiter_blocks = p.limited_blocks.load(Ordering::Relaxed);
         s.gate_open = c.gate_open.load(Ordering::Relaxed);
         s.gate_openings = c.gate_openings.load(Ordering::Relaxed);
-        s.preroll_frames = c.preroll_frames.load(Ordering::Relaxed);
-        s.playback_dbfs = f32::from_bits(p.output_dbfs.load(Ordering::Relaxed));
-        s.devices = a.device_status();
-        s.aec_delay_ms = s.devices.aec_delay_ms;
+        s.devices = a.status.lock().clone();
         s
     }
 }
 
 /// Decodes one remote track into its playout ring and tracks its level,
 /// when libwebrtc's own 10 ms timer drives remote audio (another client in
-/// the process holds the device clock, or the pull is switched off).
-async fn receive(
-    track: RemoteAudioTrack,
-    mut tx: Producer<f32>,
-    level: Arc<AtomicU32>,
-    dropped: Arc<AtomicU64>,
-    jitter: Option<crate::playout::ReceiveJitter>,
-) {
+/// the process holds the device clock).
+async fn receive(track: RemoteAudioTrack, mut tx: Producer<f32>, level: Arc<AtomicU32>) {
     let mut stream = NativeAudioStream::new(track.rtc_track(), RATE as i32, 1);
     let mut peak_db = -150.0f32;
-    let mut rng = jitter.map(|j| j.seed | 1).unwrap_or(1);
     while let Some(frame) = stream.next().await {
-        if let Some(j) = jitter {
-            // xorshift64: a fixed sequence per seed.
-            rng ^= rng << 13;
-            rng ^= rng >> 7;
-            rng ^= rng << 17;
-            if (rng % 1_000_000) as f32 / 1e6 < j.probability {
-                let span = (j.max_ms.max(j.min_ms) - j.min_ms + 1) as u64;
-                let ms = j.min_ms as u64 + (rng >> 32) % span;
-                tokio::time::sleep(Duration::from_millis(ms)).await;
-            }
-        }
-        let (db, _) = write_frame(&frame.data, &mut tx, &dropped);
+        let (db, _) = write_frame(&frame.data, &mut tx);
         peak_db = level_step(peak_db, db);
         level.store(peak_db.to_bits(), Ordering::Relaxed);
     }
@@ -1883,8 +1572,10 @@ async fn ticker(inner: Weak<Inner>, wake: Arc<tokio::sync::Notify>) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicU64;
+
     use super::*;
-    use crate::sim::{SimBackend, SimConfig};
+    use crate::sim::SimBackend;
 
     /// Stands for DeepFilterNet3 and counts the frames it processes.
     struct Counting(Arc<AtomicU64>);
@@ -1903,14 +1594,13 @@ mod tests {
 
     fn client_with(model: &str) -> VoiceClient {
         VoiceClient::new(ClientConfig {
-            backend: Arc::new(SimBackend::new(SimConfig::default())),
+            backend: Arc::new(SimBackend),
             settings: VoiceSettings {
                 noise_model: model.into(),
                 noise_model_manual: true,
                 ..VoiceSettings::default()
             },
             ns_options: NsOptions::default(),
-            playout: PlayoutConfig::default(),
             events: Arc::new(|_| {}),
         })
         .unwrap()
@@ -1998,7 +1688,7 @@ mod tests {
         rt.block_on(client.set_mic_test(true)).unwrap();
         assert_eq!(kept(&client), None, "in use");
         assert_eq!(
-            client.stats().model,
+            client.inner.stats().model,
             NsModel::DeepFilterNet3.id(),
             "the run's model"
         );
@@ -2060,14 +1750,13 @@ mod tests {
     fn the_ticker_runs_only_while_audio_does() {
         let stats = Arc::new(AtomicU64::new(0));
         let client = VoiceClient::new(ClientConfig {
-            backend: Arc::new(SimBackend::new(SimConfig::default())),
+            backend: Arc::new(SimBackend),
             settings: VoiceSettings {
                 noise_model: "off".into(),
                 noise_model_manual: true,
                 ..VoiceSettings::default()
             },
             ns_options: NsOptions::default(),
-            playout: PlayoutConfig::default(),
             events: {
                 let stats = stats.clone();
                 Arc::new(move |e| {

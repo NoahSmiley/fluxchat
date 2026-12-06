@@ -20,14 +20,7 @@ use crate::backend::{
 /// Preferred device buffer: 10 ms at 48 kHz.
 const PREFERRED_BUFFER_FRAMES: u32 = 480;
 
-#[derive(Default)]
 pub struct CpalBackend;
-
-impl CpalBackend {
-    pub fn new() -> Self {
-        Self
-    }
-}
 
 fn device_id(d: &Device) -> Option<String> {
     d.id().ok().map(|id| id.to_string())
@@ -153,10 +146,6 @@ macro_rules! dispatch {
 }
 
 impl AudioBackend for CpalBackend {
-    fn name(&self) -> &'static str {
-        "cpal"
-    }
-
     fn devices(&self) -> DeviceList {
         let host = cpal::default_host();
         let default_in = host.default_input_device().as_ref().and_then(device_id);
@@ -181,32 +170,12 @@ impl AudioBackend for CpalBackend {
     ) -> Result<OpenStream, AudioError> {
         let host = cpal::default_host();
         let dev = match device {
-            Some(id) => find(&host, id).ok_or(AudioError::NoDevice("input"))?,
-            None => host
-                .default_input_device()
-                .ok_or(AudioError::NoDevice("input"))?,
-        };
+            Some(id) => find(&host, id),
+            None => host.default_input_device(),
+        }
+        .ok_or(AudioError::NoDevice("input"))?;
         let supported = dev.default_input_config().map_err(backend_err)?;
-        let buffer = buffer_size(&supported);
-        let format = StreamFormat {
-            device_id: device_id(&dev).unwrap_or_default(),
-            device_name: device_name(&dev),
-            sample_rate: supported.sample_rate(),
-            channels: supported.channels(),
-            buffer_frames: match buffer {
-                BufferSize::Fixed(n) => Some(n),
-                BufferSize::Default => None,
-            },
-        };
-        let mut format = format;
-        let mut config = StreamConfig {
-            channels: supported.channels(),
-            sample_rate: supported.sample_rate(),
-            buffer_size: buffer,
-        };
-        // Some drivers refuse a fixed buffer they advertised; fall back to
-        // the device's own size rather than failing.
-        let mut attempt = |config: StreamConfig, format: &StreamFormat| {
+        open(&dev, &supported, |config, format| {
             let handler = make(format);
             let on_fault = on_fault.clone();
             dispatch!(
@@ -217,23 +186,6 @@ impl AudioBackend for CpalBackend {
                 handler,
                 on_fault
             )
-            .map_err(|e| (e.kind(), backend_err(e)))
-        };
-        let stream = match attempt(config, &format) {
-            Ok(s) => s,
-            Err((ErrorKind::UnsupportedConfig | ErrorKind::InvalidInput, _))
-                if config.buffer_size != BufferSize::Default =>
-            {
-                config.buffer_size = BufferSize::Default;
-                format.buffer_frames = None;
-                attempt(config, &format).map_err(|(_, e)| e)?
-            }
-            Err((_, e)) => return Err(e),
-        };
-        Ok(OpenStream {
-            format,
-            stream: Box::new(stream),
-            keep_alive: None,
         })
     }
 
@@ -245,32 +197,12 @@ impl AudioBackend for CpalBackend {
     ) -> Result<OpenStream, AudioError> {
         let host = cpal::default_host();
         let dev = match device {
-            Some(id) => find(&host, id).ok_or(AudioError::NoDevice("output"))?,
-            None => host
-                .default_output_device()
-                .ok_or(AudioError::NoDevice("output"))?,
-        };
+            Some(id) => find(&host, id),
+            None => host.default_output_device(),
+        }
+        .ok_or(AudioError::NoDevice("output"))?;
         let supported = dev.default_output_config().map_err(backend_err)?;
-        let buffer = buffer_size(&supported);
-        let format = StreamFormat {
-            device_id: device_id(&dev).unwrap_or_default(),
-            device_name: device_name(&dev),
-            sample_rate: supported.sample_rate(),
-            channels: supported.channels(),
-            buffer_frames: match buffer {
-                BufferSize::Fixed(n) => Some(n),
-                BufferSize::Default => None,
-            },
-        };
-        let mut format = format;
-        let mut config = StreamConfig {
-            channels: supported.channels(),
-            sample_rate: supported.sample_rate(),
-            buffer_size: buffer,
-        };
-        // Some drivers refuse a fixed buffer they advertised; fall back to
-        // the device's own size rather than failing.
-        let mut attempt = |config: StreamConfig, format: &StreamFormat| {
+        open(&dev, &supported, |config, format| {
             let handler = make(format);
             let on_fault = on_fault.clone();
             dispatch!(
@@ -281,23 +213,50 @@ impl AudioBackend for CpalBackend {
                 handler,
                 on_fault
             )
-            .map_err(|e| (e.kind(), backend_err(e)))
-        };
-        let stream = match attempt(config, &format) {
-            Ok(s) => s,
-            Err((ErrorKind::UnsupportedConfig | ErrorKind::InvalidInput, _))
-                if config.buffer_size != BufferSize::Default =>
-            {
-                config.buffer_size = BufferSize::Default;
-                format.buffer_frames = None;
-                attempt(config, &format).map_err(|(_, e)| e)?
-            }
-            Err((_, e)) => return Err(e),
-        };
-        Ok(OpenStream {
-            format,
-            stream: Box::new(stream),
-            keep_alive: None,
         })
     }
+}
+
+/// Builds a stream on `dev` in its default format, with a 10 ms buffer where the device allows
+/// one. Some drivers refuse a fixed buffer they advertised; then it is built with the device's
+/// own size rather than failing.
+fn open(
+    dev: &Device,
+    supported: &SupportedStreamConfig,
+    mut build: impl FnMut(StreamConfig, &StreamFormat) -> Result<cpal::Stream, cpal::Error>,
+) -> Result<OpenStream, AudioError> {
+    let buffer = buffer_size(supported);
+    let mut format = StreamFormat {
+        device_id: device_id(dev).unwrap_or_default(),
+        device_name: device_name(dev),
+        sample_rate: supported.sample_rate(),
+        channels: supported.channels(),
+        buffer_frames: match buffer {
+            BufferSize::Fixed(n) => Some(n),
+            BufferSize::Default => None,
+        },
+    };
+    let mut config = StreamConfig {
+        channels: supported.channels(),
+        sample_rate: supported.sample_rate(),
+        buffer_size: buffer,
+    };
+    let stream = match build(config, &format) {
+        Ok(s) => s,
+        Err(e)
+            if matches!(
+                e.kind(),
+                ErrorKind::UnsupportedConfig | ErrorKind::InvalidInput
+            ) && config.buffer_size != BufferSize::Default =>
+        {
+            config.buffer_size = BufferSize::Default;
+            format.buffer_frames = None;
+            build(config, &format).map_err(backend_err)?
+        }
+        Err(e) => return Err(backend_err(e)),
+    };
+    Ok(OpenStream {
+        format,
+        stream: Box::new(stream),
+    })
 }

@@ -109,10 +109,6 @@ impl Apm {
         }
     }
 
-    pub fn config(&self) -> ApmConfig {
-        self.config
-    }
-
     /// Delay hint for AEC3 between a render frame being analyzed and its
     /// echo reaching the capture side (output + input device latency). AEC3
     /// estimates the delay itself; the hint only speeds up convergence.

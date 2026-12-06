@@ -2196,7 +2196,6 @@ version = "0.1.0"
 dependencies = [
  "block2",
  "dispatch2",
- "libc",
  "log",
  "objc2",
  "objc2-core-foundation",
@@ -2217,6 +2216,7 @@ dependencies = [
  "flux-audio",
  "flux-stream",
  "flux-voice",
+ "log",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2239,13 +2239,10 @@ dependencies = [
  "flux-audio",
  "flux-stream",
  "futures-util",
- "hound",
  "libc",
  "livekit",
- "livekit-api",
  "log",
  "parking_lot",
- "realfft",
  "rtrb",
  "rubato",
  "serde",
@@ -3021,12 +3018,6 @@ checksum = "cc627f471c528ff0c4a49e1d5e60450c8f6461dd6d10ba9dcd3a61d3dff7728d"
 dependencies = [
  "windows-sys 0.61.2",
 ]
-
-[[package]]
-name = "hound"
-version = "3.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "62adaabb884c94955b19907d60019f4e145d091c75345379e70d1ee696f7854f"
 
 [[package]]
 name = "hpke-rs"

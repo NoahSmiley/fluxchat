@@ -4,7 +4,7 @@
 //! `cf.rs`, `surface.rs` and `encoder.rs`. Every pointer here is a CoreFoundation object
 //! (retain/release semantics) unless noted.
 
-#![allow(non_upper_case_globals, non_snake_case, dead_code)]
+#![allow(non_upper_case_globals, non_snake_case)]
 
 use std::ffi::{c_char, c_void};
 
@@ -30,21 +30,16 @@ pub type CVReturn = i32;
 pub type VTCompressionSessionRef = *mut c_void;
 
 /// `CFNumberType` values used here.
-pub const kCFNumberSInt32Type: CFIndex = 3;
 pub const kCFNumberSInt64Type: CFIndex = 4;
 pub const kCFNumberFloat64Type: CFIndex = 6;
 
 pub const kCMVideoCodecType_H264: u32 = u32::from_be_bytes(*b"avc1");
 pub const kCMVideoCodecType_HEVC: u32 = u32::from_be_bytes(*b"hvc1");
-pub const kCMVideoCodecType_AV1: u32 = u32::from_be_bytes(*b"av01");
 
 /// NV12, video range: what ScreenCaptureKit delivers and the hardware encoders take as is.
 pub const kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange: u32 = u32::from_be_bytes(*b"420v");
-pub const kCVPixelFormatType_32BGRA: u32 = u32::from_be_bytes(*b"BGRA");
-pub const kCVPixelBufferLock_ReadOnly: u64 = 1;
 pub const kCVAttachmentMode_ShouldPropagate: u32 = 1;
 
-pub const kVTEncodeInfo_Asynchronous: u32 = 1 << 0;
 pub const kVTEncodeInfo_FrameDropped: u32 = 1 << 1;
 
 pub const kCMTimeFlags_Valid: u32 = 1;
@@ -153,7 +148,6 @@ extern "C" {
         encoding: u32,
         external: Boolean,
     ) -> CFStringRef;
-    pub fn CFDictionaryGetTypeID() -> CFTypeID;
     pub fn CFDictionaryCreateMutable(
         allocator: CFAllocatorRef,
         capacity: CFIndex,
@@ -187,6 +181,9 @@ extern "C" {
         buffer_size: CFIndex,
         encoding: u32,
     ) -> Boolean;
+    pub fn CFDataCreateMutable(allocator: CFAllocatorRef, capacity: CFIndex) -> *mut c_void;
+    pub fn CFDataGetLength(data: CFTypeRef) -> CFIndex;
+    pub fn CFDataGetBytePtr(data: CFTypeRef) -> *const u8;
 }
 
 pub const kCFStringEncodingUTF8: u32 = 0x0800_0100;
@@ -204,7 +201,6 @@ extern "C" {
     pub fn CMSampleBufferGetImageBuffer(sbuf: CMSampleBufferRef) -> CVPixelBufferRef;
     pub fn CMSampleBufferGetPresentationTimeStamp(sbuf: CMSampleBufferRef) -> CMTime;
     pub fn CMSampleBufferGetNumSamples(sbuf: CMSampleBufferRef) -> CFIndex;
-    pub fn CMSampleBufferIsValid(sbuf: CMSampleBufferRef) -> Boolean;
     pub fn CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
         sbuf: CMSampleBufferRef,
         buffer_list_size_needed_out: *mut usize,
@@ -243,10 +239,6 @@ extern "C" {
     ) -> OSStatus;
     pub fn CMVideoFormatDescriptionGetDimensions(desc: CMFormatDescriptionRef)
         -> CMVideoDimensions;
-    pub fn CMFormatDescriptionGetExtension(
-        desc: CMFormatDescriptionRef,
-        extension_key: CFStringRef,
-    ) -> CFTypeRef;
     pub fn CMClockConvertHostTimeToSystemUnits(host_time: CMTime) -> u64;
 }
 
@@ -265,14 +257,6 @@ extern "C" {
     pub static kCVImageBufferColorPrimaries_ITU_R_709_2: CFStringRef;
     pub static kCVImageBufferTransferFunction_ITU_R_709_2: CFStringRef;
 
-    pub fn CVPixelBufferCreate(
-        allocator: CFAllocatorRef,
-        width: usize,
-        height: usize,
-        pixel_format_type: u32,
-        pixel_buffer_attributes: CFDictionaryRef,
-        pixel_buffer_out: *mut CVPixelBufferRef,
-    ) -> CVReturn;
     pub fn CVPixelBufferPoolCreate(
         allocator: CFAllocatorRef,
         pool_attributes: CFDictionaryRef,
@@ -289,13 +273,9 @@ extern "C" {
     pub fn CVPixelBufferGetWidth(pb: CVPixelBufferRef) -> usize;
     pub fn CVPixelBufferGetHeight(pb: CVPixelBufferRef) -> usize;
     pub fn CVPixelBufferGetPixelFormatType(pb: CVPixelBufferRef) -> u32;
-    pub fn CVPixelBufferGetPlaneCount(pb: CVPixelBufferRef) -> usize;
     pub fn CVPixelBufferGetBaseAddressOfPlane(pb: CVPixelBufferRef, plane: usize) -> *mut c_void;
     pub fn CVPixelBufferGetBytesPerRowOfPlane(pb: CVPixelBufferRef, plane: usize) -> usize;
     pub fn CVPixelBufferGetHeightOfPlane(pb: CVPixelBufferRef, plane: usize) -> usize;
-    pub fn CVPixelBufferGetWidthOfPlane(pb: CVPixelBufferRef, plane: usize) -> usize;
-    pub fn CVPixelBufferGetBaseAddress(pb: CVPixelBufferRef) -> *mut c_void;
-    pub fn CVPixelBufferGetBytesPerRow(pb: CVPixelBufferRef) -> usize;
     pub fn CVPixelBufferGetIOSurface(pb: CVPixelBufferRef) -> *const c_void;
     pub fn CVBufferSetAttachment(
         buffer: CVPixelBufferRef,
@@ -317,7 +297,6 @@ extern "C" {
     pub static kVTCompressionPropertyKey_MaxKeyFrameInterval: CFStringRef;
     pub static kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: CFStringRef;
     pub static kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality: CFStringRef;
-    pub static kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder: CFStringRef;
     pub static kVTCompressionPropertyKey_MaximizePowerEfficiency: CFStringRef;
     pub static kVTCompressionPropertyKey_ColorPrimaries: CFStringRef;
     pub static kVTCompressionPropertyKey_TransferFunction: CFStringRef;
@@ -327,18 +306,14 @@ extern "C" {
     pub static kVTCompressionPropertyKey_AllowOpenGOP: CFStringRef;
 
     pub static kVTProfileLevel_H264_ConstrainedHigh_AutoLevel: CFStringRef;
-    pub static kVTProfileLevel_H264_High_AutoLevel: CFStringRef;
     pub static kVTProfileLevel_HEVC_Main_AutoLevel: CFStringRef;
 
     pub static kVTVideoEncoderSpecification_EnableLowLatencyRateControl: CFStringRef;
     pub static kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: CFStringRef;
-    pub static kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: CFStringRef;
-    pub static kVTVideoEncoderSpecification_EncoderID: CFStringRef;
 
     pub static kVTEncodeFrameOptionKey_ForceKeyFrame: CFStringRef;
 
     pub static kVTVideoEncoderList_CodecType: CFStringRef;
-    pub static kVTVideoEncoderList_EncoderID: CFStringRef;
     pub static kVTVideoEncoderList_DisplayName: CFStringRef;
     pub static kVTVideoEncoderList_IsHardwareAccelerated: CFStringRef;
 
@@ -374,12 +349,6 @@ extern "C" {
         property_key: CFStringRef,
         property_value: CFTypeRef,
     ) -> OSStatus;
-    pub fn VTSessionCopyProperty(
-        session: VTCompressionSessionRef,
-        property_key: CFStringRef,
-        allocator: CFAllocatorRef,
-        property_value_out: *mut CFTypeRef,
-    ) -> OSStatus;
     pub fn VTCopyVideoEncoderList(
         options: CFDictionaryRef,
         list_of_video_encoders_out: *mut CFArrayRef,
@@ -396,9 +365,4 @@ extern "C" {
     pub fn CGDisplayIsBuiltin(display: u32) -> Boolean;
     pub fn CGMainDisplayID() -> u32;
     pub fn CGPreflightScreenCaptureAccess() -> bool;
-}
-
-// mach_absolute_time: the host clock ScreenCaptureKit stamps frames with.
-extern "C" {
-    pub fn mach_absolute_time() -> u64;
 }

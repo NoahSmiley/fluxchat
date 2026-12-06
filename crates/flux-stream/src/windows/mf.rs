@@ -14,13 +14,12 @@
 
 use std::collections::VecDeque;
 use std::mem::ManuallyDrop;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::JoinHandle;
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::Arc;
 use std::time::Instant;
 
 use windows::core::{implement, Interface, Ref, GUID, HRESULT, PWSTR};
-use windows::Win32::Foundation::{E_NOTIMPL, VARIANT_BOOL};
+use windows::Win32::Foundation::E_NOTIMPL;
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Media::MediaFoundation::{
     eAVEncAV1VProfile_Main_420_8, eAVEncCommonRateControlMode_CBR, eAVEncH264VProfile_High,
@@ -49,18 +48,13 @@ use windows::Win32::Media::MediaFoundation::{
     MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
-use windows::Win32::System::Variant::{VARIANT, VT_BOOL, VT_UI4};
+use windows::Win32::System::Variant::VARIANT;
 
 use super::bitstream::Normalizer;
 use super::device::{Ctx, Gpu};
-use super::input::InputStage;
-use super::stats::StatsWindow;
+use super::session::{trim, EncoderThread, InputStage, Msg, Pending, Shared};
 use super::texture::Surface;
-use super::thread::{Com, Mmcss};
-use crate::{
-    Codec, EncodedFrame, EncodedSink, Encoder, EncoderConfig, EncoderStats, Frame, Result,
-    StreamError,
-};
+use crate::{Codec, EncodedFrame, EncodedSink, EncoderConfig, Result, StreamError};
 
 /// Frames waiting for the encoder to ask for input. Beyond this the oldest is dropped (and
 /// counted): queueing more would only add latency.
@@ -69,138 +63,24 @@ const QUEUE_MAX: usize = 3;
 /// second at 60 fps), so the caller can open another session rather than stream nothing.
 const MAX_CONSECUTIVE_FAILURES: u32 = 30;
 
-pub(crate) struct MfEncoder {
-    tx: Sender<Msg>,
-    thread: Option<JoinHandle<()>>,
-    shared: Arc<Shared>,
-    name: String,
-}
-
-#[derive(Default)]
-struct Shared {
-    stats: Mutex<StatsWindow>,
-    failed: Mutex<Option<String>>,
-}
-
-enum Msg {
-    Frame {
-        surface: Surface,
-        timestamp_us: i64,
-        keyframe: bool,
-        submitted: Instant,
-    },
-    Event {
-        kind: i32,
-        status: HRESULT,
-    },
-    PumpFailed(HRESULT),
-    Rate {
-        bitrate: u64,
-        fps: u32,
-    },
-    Stop,
-}
-
-impl MfEncoder {
-    pub(crate) fn new(gpu: &Arc<Gpu>, config: &EncoderConfig, out: EncodedSink) -> Result<Self> {
-        let (tx, rx) = mpsc::channel::<Msg>();
-        let (ready_tx, ready_rx) = mpsc::channel::<Result<String>>();
-        let shared = Arc::new(Shared::default());
-        let (gpu, config, pump_tx, thread_shared) =
-            (gpu.clone(), config.clone(), tx.clone(), shared.clone());
-        let thread = std::thread::Builder::new()
-            .name("flux-encode-mf".into())
-            .spawn(move || {
-                let _com = Com::init();
-                let _mmcss = Mmcss::join("Capture");
-                let _mf = MfRuntime::start();
-                match Session::open(&gpu, &config, pump_tx) {
-                    Ok(session) => {
-                        let _ = ready_tx.send(Ok(session.name.clone()));
-                        session.run(rx, out, &thread_shared);
-                    }
-                    Err(e) => {
-                        let _ = ready_tx.send(Err(e));
-                    }
-                }
-            })
-            .map_err(|e| StreamError::Platform(format!("encoder thread: {e}")))?;
-        match ready_rx.recv() {
-            Ok(Ok(name)) => Ok(Self {
-                tx,
-                thread: Some(thread),
-                shared,
-                name,
-            }),
-            Ok(Err(e)) => {
-                let _ = thread.join();
-                Err(e)
-            }
-            Err(_) => {
-                let _ = thread.join();
-                Err(StreamError::Platform(
-                    "encoder thread exited during setup".into(),
-                ))
-            }
-        }
-    }
-}
-
-impl Encoder for MfEncoder {
-    fn encode(&mut self, frame: &Frame, force_keyframe: bool) -> Result<()> {
-        if let Some(e) = self
-            .shared
-            .failed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-        {
-            return Err(StreamError::Platform(e));
-        }
-        self.shared
-            .stats
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .frame_in();
-        self.tx
-            .send(Msg::Frame {
-                surface: frame.surface.clone(),
-                timestamp_us: frame.timestamp_us,
-                keyframe: force_keyframe,
-                submitted: Instant::now(),
-            })
-            .map_err(|_| StreamError::Platform("encoder stopped".into()))
-    }
-
-    fn set_rate(&mut self, bitrate_bps: u64, fps: u32) -> Result<()> {
-        self.tx
-            .send(Msg::Rate {
-                bitrate: bitrate_bps,
-                fps: fps.max(1),
-            })
-            .map_err(|_| StreamError::Platform("encoder stopped".into()))
-    }
-
-    fn stats(&self) -> EncoderStats {
-        self.shared
-            .stats
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .snapshot(Instant::now())
-    }
-
-    fn name(&self) -> String {
-        self.name.clone()
-    }
-}
-
-impl Drop for MfEncoder {
-    fn drop(&mut self) {
-        let _ = self.tx.send(Msg::Stop);
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
-    }
+/// A session on its own thread (MMCSS "Capture") with Media Foundation started there.
+pub(crate) fn open(
+    gpu: &Arc<Gpu>,
+    config: &EncoderConfig,
+    out: EncodedSink,
+) -> Result<EncoderThread> {
+    let (gpu, config) = (gpu.clone(), config.clone());
+    EncoderThread::start(
+        "flux-encode-mf",
+        move |events| {
+            let mf = MfRuntime::start();
+            let session = Session::open(&gpu, &config, events)?;
+            let name = session.name.clone();
+            Ok(((session, mf), name))
+        },
+        // The session goes before Media Foundation shuts down.
+        move |(session, _mf): (Session, MfRuntime), rx, shared| session.run(rx, out, shared),
+    )
 }
 
 /// MFStartup / MFShutdown for the encoder thread (reference counted by Media Foundation).
@@ -283,13 +163,6 @@ struct InFlight {
     submitted: Instant,
     /// Holds the texture so nothing reuses it while the encoder reads it.
     _surface: Surface,
-}
-
-struct Pending {
-    surface: Surface,
-    timestamp_us: i64,
-    keyframe: bool,
-    submitted: Instant,
 }
 
 enum Submitted {
@@ -413,36 +286,10 @@ fn attr_string(attrs: &IMFAttributes, key: &GUID) -> Option<String> {
     }
 }
 
-fn variant_u32(value: u32) -> VARIANT {
-    let mut v = VARIANT::default();
-    // SAFETY: writes the VT_UI4 arm of a zeroed VARIANT (nothing to free).
-    unsafe {
-        let inner = &mut *v.Anonymous.Anonymous;
-        inner.vt = VT_UI4;
-        inner.Anonymous.ulVal = value;
-    }
-    v
-}
-
-fn variant_bool(value: bool) -> VARIANT {
-    let mut v = VARIANT::default();
-    // SAFETY: writes the VT_BOOL arm of a zeroed VARIANT (nothing to free).
-    unsafe {
-        let inner = &mut *v.Anonymous.Anonymous;
-        inner.vt = VT_BOOL;
-        inner.Anonymous.boolVal = VARIANT_BOOL(if value { -1 } else { 0 });
-    }
-    v
-}
-
-fn set_u32(api: &ICodecAPI, key: &GUID, value: u32) -> windows::core::Result<()> {
+/// A codec property: a `u32` (VT_UI4) or `bool` (VT_BOOL).
+fn set(api: &ICodecAPI, key: &GUID, value: impl Into<VARIANT>) -> windows::core::Result<()> {
     // SAFETY: valid key and VARIANT.
-    unsafe { api.SetValue(key, &variant_u32(value)) }
-}
-
-fn set_bool(api: &ICodecAPI, key: &GUID, value: bool) -> windows::core::Result<()> {
-    // SAFETY: valid key and VARIANT.
-    unsafe { api.SetValue(key, &variant_bool(value)) }
+    unsafe { api.SetValue(key, &value.into()) }
 }
 
 /// The encoder's own GOP: an hour, i.e. never in practice. Keyframes come when requested, and
@@ -522,14 +369,14 @@ impl Session {
             // Some encoders take the rate control mode and GOP only before the types are set,
             // others only after: set them on both sides. (NVIDIA's MFTs accept a GOP size after
             // the types without error but keep their default, a keyframe every second.)
-            let _ = set_u32(
-                &codec_api,
-                &CODECAPI_AVEncCommonRateControlMode,
-                eAVEncCommonRateControlMode_CBR.0 as u32,
-            );
-            let _ = set_bool(&codec_api, &CODECAPI_AVLowLatencyMode, true);
-            let _ = set_u32(&codec_api, &CODECAPI_AVEncMPVDefaultBPictureCount, 0);
-            let _ = set_u32(&codec_api, &CODECAPI_AVEncMPVGOPSize, gop_frames(config));
+            let rate_control = || {
+                let cbr = eAVEncCommonRateControlMode_CBR.0 as u32;
+                let _ = set(&codec_api, &CODECAPI_AVEncCommonRateControlMode, cbr);
+                let _ = set(&codec_api, &CODECAPI_AVLowLatencyMode, true);
+                let _ = set(&codec_api, &CODECAPI_AVEncMPVDefaultBPictureCount, 0u32);
+                let _ = set(&codec_api, &CODECAPI_AVEncMPVGOPSize, gop_frames(config));
+            };
+            rate_control();
 
             let output = MFCreateMediaType().ctx("MFCreateMediaType")?;
             output
@@ -557,15 +404,8 @@ impl Session {
                 .SetInputType(0, &input, 0)
                 .ctx("SetInputType (NV12)")?;
 
-            let _ = set_u32(
-                &codec_api,
-                &CODECAPI_AVEncCommonRateControlMode,
-                eAVEncCommonRateControlMode_CBR.0 as u32,
-            );
-            let _ = set_bool(&codec_api, &CODECAPI_AVLowLatencyMode, true);
-            let _ = set_u32(&codec_api, &CODECAPI_AVEncMPVDefaultBPictureCount, 0);
-            let _ = set_u32(&codec_api, &CODECAPI_AVEncMPVGOPSize, gop_frames(config));
-            set_u32(
+            rate_control();
+            set(
                 &codec_api,
                 &CODECAPI_AVEncCommonMeanBitRate,
                 config.bitrate_bps.min(u64::from(u32::MAX)) as u32,
@@ -656,38 +496,13 @@ impl Session {
         let mut in_flight: VecDeque<InFlight> = VecDeque::new();
         let mut last_sample_time = i64::MIN;
         let mut consecutive_failures = 0u32;
-        let fail = |msg: String| {
-            *shared.failed.lock().unwrap_or_else(PoisonError::into_inner) = Some(msg);
-        };
+        let fail = |msg: String| shared.fail(msg);
 
         while let Ok(msg) = rx.recv() {
             match msg {
-                Msg::Frame {
-                    surface,
-                    timestamp_us,
-                    keyframe,
-                    submitted,
-                } => {
-                    queue.push_back(Pending {
-                        surface,
-                        timestamp_us,
-                        keyframe,
-                        submitted,
-                    });
-                    while queue.len() > QUEUE_MAX {
-                        let dropped = queue.pop_front().expect("non-empty");
-                        // A keyframe request must survive its frame being dropped.
-                        if dropped.keyframe {
-                            if let Some(next) = queue.front_mut() {
-                                next.keyframe = true;
-                            }
-                        }
-                        shared
-                            .stats
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .dropped(1);
-                    }
+                Msg::Frame(p) => {
+                    queue.push_back(p);
+                    trim(&mut queue, QUEUE_MAX, shared);
                 }
                 Msg::Event { kind, status } => {
                     if status.is_err() {
@@ -738,11 +553,7 @@ impl Session {
                         queue.push_front(p);
                     }
                     Err(e) => {
-                        shared
-                            .stats
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .dropped(1);
+                        shared.stats().dropped(1);
                         consecutive_failures += 1;
                         // A lost device, or a session that fails every frame, is reported to
                         // the caller (which can open another) instead of going dark.
@@ -771,7 +582,7 @@ impl Session {
             .last_keyframe
             .is_some_and(|t| !interval.is_zero() && t.elapsed() >= interval);
         if (p.keyframe || safety_due) && self.last_keyframe.is_some() {
-            let _ = set_u32(&self.codec_api, &CODECAPI_AVEncVideoForceKeyFrame, 1);
+            let _ = set(&self.codec_api, &CODECAPI_AVEncVideoForceKeyFrame, 1u32);
             // Counted from the request, so a slow keyframe isn't asked for twice.
             self.last_keyframe = Some(Instant::now());
         }
@@ -866,13 +677,7 @@ impl Session {
         let matched = match in_flight.iter().position(|f| f.sample_time == time) {
             Some(skipped) => {
                 in_flight.drain(..skipped);
-                if skipped > 0 {
-                    shared
-                        .stats
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .dropped(skipped as u64);
-                }
+                shared.stats().dropped(skipped as u64);
                 in_flight.pop_front()
             }
             None => in_flight.pop_front(),
@@ -891,11 +696,7 @@ impl Session {
         if au.keyframe {
             self.last_keyframe = Some(now);
         }
-        shared
-            .stats
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .frame_out(now, encode_us, au.keyframe);
+        shared.stats().frame_out(now, encode_us);
         sink(EncodedFrame {
             codec: self.config.codec,
             data: au.data,
@@ -903,7 +704,6 @@ impl Session {
             width: self.config.width,
             height: self.config.height,
             timestamp_us,
-            encode_us,
         });
         Ok(())
     }
@@ -927,7 +727,7 @@ impl Session {
         // (detail mode, a still screen) scale the target so each still gets bitrate / fps.
         let effective = (u128::from(bitrate) * u128::from(self.type_fps) / u128::from(fps.max(1)))
             .min(u128::from(u32::MAX)) as u32;
-        let _ = set_u32(&self.codec_api, &CODECAPI_AVEncCommonMeanBitRate, effective);
+        let _ = set(&self.codec_api, &CODECAPI_AVEncCommonMeanBitRate, effective);
         self.config.bitrate_bps = bitrate;
         self.config.fps = fps;
     }

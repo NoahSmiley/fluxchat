@@ -7,7 +7,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::device::gpu;
-use super::texture::{SurfaceFormat, TexturePool};
+use super::texture::TexturePool;
 use crate::{Codec, ContentMode, EncoderCaps, EncoderConfig, Frame};
 
 /// Sizes tried, largest first; the first that opens and encodes is the maximum reported.
@@ -24,7 +24,9 @@ const MIN_OUTPUTS: u32 = 5;
 /// The adapter (LUID low, high) the caps were probed on, and the caps.
 type Probed = ((u32, i32), Vec<EncoderCaps>);
 
-pub(crate) fn encoder_caps() -> Vec<EncoderCaps> {
+/// What this machine encodes in hardware, best codec last; cached after the first call (about
+/// a second).
+pub fn encoder_caps() -> Vec<EncoderCaps> {
     static CACHE: Mutex<Option<Probed>> = Mutex::new(None);
     let Ok(gpu) = gpu() else { return Vec::new() };
     let key = (gpu.luid.LowPart, gpu.luid.HighPart);
@@ -78,7 +80,7 @@ fn timed(codec: Codec, w: u32, h: u32) -> Option<(u32, String)> {
     )
     .ok()?;
     let name = encoder.name();
-    let pool = TexturePool::new(&gpu, (w, h), SurfaceFormat::Nv12, 1).ok()?;
+    let pool = TexturePool::new(&gpu, (w, h), 1).ok()?;
     let surface = pool.take().ok()??;
 
     // Keep up to IN_FLIGHT frames outstanding (an encoder may hold one before its first output);

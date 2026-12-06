@@ -44,14 +44,14 @@ join get a picture ("zero hertz").
 | | macOS | Windows |
 | --- | --- | --- |
 | API | VideoToolbox (`VTCompressionSession`) | Media Foundation hardware MFTs (NVIDIA, AMD, Intel), with NVENC used directly where present |
-| Codecs | AV1 (on chips with a hardware AV1 encoder), HEVC, H.264 | AV1, HEVC, H.264, as the GPU offers |
+| Codecs | HEVC, H.264 (no Apple chip encodes AV1 in hardware) | AV1, HEVC, H.264, as the GPU offers |
 | Low latency | `RealTime`, no frame reordering, `MaxFrameDelayCount` 0; H.264 with `EnableLowLatencyRateControl`, HEVC in the normal mode with speed priority and a hard data rate limit (below) | `CODECAPI_AVLowLatencyMode`, no B-frames, CBR/low-delay VBR; NVENC ultra-low-latency tuning |
 
 - No B-frames, one frame in, one access unit out, as soon as it's ready. Up to two frames are
   in the encoder at once: Apple's engines encode two at the same time, so a frame's own time in
   the encoder stays the same while twice as many get through.
-- macOS, measured on an M4 Pro with `crates/flux-stream/examples/vt_bench.rs`: HEVC in the
-  normal mode with speed priority takes 4.9 ms per 2560 x 1440 frame and 9.2 ms at 3456 x 2234,
+- macOS, measured on an M4 Pro (with `vt_bench`, a VideoToolbox benchmark since removed): HEVC in
+  the normal mode with speed priority takes 4.9 ms per 2560 x 1440 frame and 9.2 ms at 3456 x 2234,
   half the low-latency mode's 8.4 and 19.4 ms, and with a data rate limit of 1.5x the target over
   a quarter second it follows a falling target within a second (30 to 4 Mbps: 3.8, 4.2, 3.9
   Mbps the next seconds) while spending only what the content needs below it. H.264 is no
@@ -67,7 +67,7 @@ join get a picture ("zero hertz").
   for the keyframe alone stays in force for the frames after it. The ceiling also holds the frames
   between keyframes at that quality (33 to 19 KB at 30 Mbps): the harness's decoded picture
   measured 46.5 to 47.1 dB PSNR against 47.2 to 49.6 without, all well past where a difference
-  shows. `FLUX_STREAM_VT_MINQP` overrides it (0: none).
+  shows.
 - Keyframes only when asked (a viewer joins or loses packets) plus a long safety interval; a
   keyframe carries its parameter sets (SPS/PPS/VPS, or the AV1 sequence header). Viewers' requests
   are served at most every 250 ms (viewers joining together get one keyframe, not one each);
@@ -100,37 +100,6 @@ with two frames in flight (measured once per run, about a second). On an M4 Pro,
 3456 x 2234 holds 60 fps in HEVC (9.2 ms per frame, 2x headroom) and in H.264 (the engine's
 limit, about 62 fps), and 2560 x 1440 holds 120 fps in both.
 
-### Quality levels (simulcast)
-
-`StreamRequest::layers` (2 or 3; 1 by default) also streams smaller copies: about 1080p and
-720p under a larger stream, 720p and 360p under 1080p. Every capture goes to one encoder session
-per layer (VideoToolbox scales the same surface on the GPU), and the layers of a capture go to
-WebRTC together as one access unit; the pass-through encoder (webrtc-sys) sends each layer as
-its own simulcast stream, takes each layer's share of the estimate from WebRTC's allocation,
-forwards keyframe requests per layer, and a layer WebRTC pauses (dynacast: no viewer takes it;
-or the uplink carries only the lower ones) is not encoded at all. The server gives each viewer
-the layer their connection takes. Without `layers` the single-layer path (with its resolution
-ladder) is unchanged.
-
-All layers share one engine, so when they would take more than 90% of a frame interval the
-largest steps down a size: H.264 at 3456 x 2234 is the engine's whole capacity alone, so a
-three-layer H.264 stream of that display is 2228 x 1440, 1670 x 1080 and 1114 x 720. A top
-layer that stepped down gets its own size's bitrate (18 Mbps), not the display's (34.8): H.264's
-low-latency rate control spends its whole target, and a new viewer gets the top layer until the
-server has measured each layer (it reports a screen share's layer bitrates every 4 s). At 34.8
-Mbps a viewer on a 6 Mbps link took six times its link, decoded one frame in 20 s, and the
-server never moved it down (three runs of three). At 18 Mbps it moved that viewer down in every
-run, to 1670 x 1080 (306 to 834 frames in 20 s; longest freeze 5.4 to 7.0 s, 6.4 to 14.5 s
-frozen in all).
-
-How fast it finds out is the server's congestion control: LiveKit's default for subscribers
-(estimates from the viewer's REMB, congestion called from their downward trend or from repeated
-retransmission requests over 2 to 3 s) took 5 to 14 s here. With
-`rtc.congestion_control.use_send_side_bwe: true` (estimates from transport-wide feedback) the
-same viewer was moved down in every run with a longest freeze of 3.9 to 4.6 s (44 to 47 fps),
-and with the old 34.8 Mbps top layer in 4.0 to 4.7 s. That changes congestion control for every subscription, voice and
-browser streams included, which this harness does not cover, so `livekit.yaml` keeps the default.
-
 ## Codec choice
 
 Every client reports what it can decode in hardware (AV1, HEVC, H.264). The streamer uses the
@@ -161,10 +130,9 @@ first has a fix:
   viewers (214 of 214 frames). Fixing this needs AV1-aware frame encryption in libwebrtc's and
   livekit-client's cryptors (OBU headers left in the clear), not something Flux can do.
 
-To check again, publish AV1 from a machine with a hardware AV1 encoder (Windows NVENC) with
-`FLUX_HARNESS_TRIALS="WebRTC-DependencyDescriptorAdvertised=Enabled"` set for the harness, and
-watch with `--native-viewer --browser`. (The measurements above used a software AV1 encoder,
-rav1e, from a harness branch that is not kept: see commit fb377e8.)
+The measurements above used a software AV1 encoder (rav1e) in the stream harness; neither is kept.
+To check again, commit fb377e8 has the encoder and `git log --grep 'native measurement examples'`
+finds the harness.
 
 How it is reported (`src/stores/voice/decode-caps.ts`, `codec-choice.ts`): every screen room member
 (the webview and the pop-out) sets the participant attribute `flux.decode` (`"hevc,h264"`). A
@@ -215,7 +183,7 @@ or with a 0-100 ms one).
   crossed it whenever a window came out a little higher and the estimate fell (harness, 5%
   random uplink loss: from 34.8 to between 5.2 and 13.9 Mbps at 3456 x 2234@60, from 33.6 to
   between 12.4 and 20.8 at 1440p120, in nine runs of ten). With both offsets at 10%
-  (`WebRTC-Bwe-LossBasedBweV2`, `FLUX_STREAM_LOSS_BWE` overrides it) ten runs of the same held the
+  (`WebRTC-Bwe-LossBasedBweV2`) ten runs of the same held the
   full rate throughout, and a real bottleneck still sets it (the delay signal, and loss over
   10%): an 8 Mbps uplink holds 8.1 to 8.9 Mbps either way, and a 4 Mbps one 1.7 to 3.5. Like the
   other trials here it is set for the whole process (`StreamClient::new`), so the voice
@@ -240,7 +208,7 @@ or with a 0-100 ms one).
   unsent 207 KB and a sent 130 KB (1440p60 HEVC; H.264 100 instead of 182 and 129). The first
   second is no faster for it on a slow link: what a viewer waits for there is the keyframe its
   own subscription asks for 100 to 250 ms in (190 to 260 KB, a quarter second at 8 Mbps), which
-  comes either way. `FLUX_STREAM_PRIME=0` starts without it, for measurements.
+  comes either way.
 - An ICE route change resets the estimator to the lower of the start and its current estimate
   (`WebRTC-Bwe-SafeResetOnRouteChange`), not back above a slow link.
 - The congestion window lowers the encoder's target instead of dropping frames before it
@@ -249,19 +217,12 @@ or with a 0-100 ms one).
 
 ## Measured, not assumed
 
-`crates/flux-stream` ships a synthetic source that stamps a frame counter and capture time into
-every frame, and the interop harness decodes them on the receiving side. It reports glass-to-glass
-latency, frames lost (and where: capture, encode, network, decode), and quality against the
-source. Changes to the pipeline are judged by these numbers.
-
-`crates/flux-voice/examples/stream_e2e.rs` (`--features harness`) also simulates the network in
-webrtc-sys (`FLUX_NET_SIM`): random or bursty (Gilbert-Elliott) loss on the publisher's uplink
-or the native viewer's downlink, and bottleneck links with a tail-drop queue (`--uplink-kbps`,
-`--downlink-kbps`); it reports freezes (gaps of 100 ms and more), latency over the first two
-seconds on its own (`startLatencyMs`), the viewers' receive stats and the native viewer's
-decryption state, and per-layer encoder figures with `--layers`.
-`crates/flux-stream/examples/vt_bench.rs` measures VideoToolbox alone in real time (mode, frames
-in flight, a falling target, keyframe sizes with `--key-every`).
+The pipeline was tuned with a stream harness, removed once the work was done
+(`git log --grep 'native measurement examples'` finds it): a synthetic source stamped a frame
+counter and capture time into every frame, native and Chromium viewers decoded them and reported
+glass-to-glass latency, frames lost (and where: capture, encode, network, decode), freezes and
+quality against the source, and a network simulator in webrtc-sys (removed with it) added random
+or bursty loss and bottleneck links. `vt_bench` measured VideoToolbox alone.
 
 Measured on an M4 Pro against LiveKit 1.9.11 on the same machine, synthetic source, end-to-end
 encrypted, before and after the loss, start-of-stream and encoder work (native viewer):
@@ -277,8 +238,8 @@ encrypted, before and after the loss, start-of-stream and encoder work (native v
 | 1440p60 HEVC, 8 Mbps uplink | 41 fps, 271 lost, p95 738 ms, four rung changes | 2560x1440, 59 fps, 0 lost, steady p95 25 ms |
 | Source 3456x2234@60 HEVC, 45 Mbps uplink | - | 3456x2234, 59 fps, 0 lost, p50 17 ms |
 
-And before and after the loss estimator, keyframe, stream start and layer plan work (same setup;
-each row two to five runs):
+And before and after the loss estimator, keyframe and stream start work (same setup; each row
+two to five runs):
 
 | | before | after |
 | --- | --- | --- |
@@ -287,7 +248,6 @@ each row two to five runs):
 | 8 Mbps uplink, 1440p60 HEVC, estimate | 8.1 to 8.6 Mbps | 8.2 to 8.8 Mbps |
 | HEVC keyframe at 30 Mbps, 2560x1440 (vt_bench) | 641 to 731 KB | 453 to 564 KB |
 | Stream start, 1440p60 HEVC | three keyframes (207 KB encoded and dropped), two frames dropped in WebRTC | two keyframes (first 105 KB), none dropped |
-| Source H.264, three layers, a viewer capped at 6 Mbps | 1 frame decoded in 20 s, three runs of three | moved to 1670x1080 in every run, 306 to 834 frames |
 | Encrypted AV1 (software, 640x360@30) | nothing forwarded | forwarded with the dependency descriptor; neither viewer can decrypt it |
 
 ## Rooms and identities
@@ -339,13 +299,12 @@ or Detail, and audio, and remembers them.
 
 `crates/flux-stream/src/windows.rs` and `src/windows/`. One D3D11 device (video support,
 multithread protected) is shared by capture, conversion and every encoder; it's the system's
-default adapter (the one driving the primary display), or `FLUX_STREAM_ADAPTER=<index>` for
-testing another GPU.
+default adapter (the one driving the primary display).
 
 | Needs | For |
 | --- | --- |
 | Windows 10 1803 | Windows.Graphics.Capture (monitors and windows). Older: Desktop Duplication, monitors only |
-| Windows 10 2004 | cursor on/off in WGC; process loopback audio. Older: the whole system mix, Flux included (noted in `CaptureStats::notes`) |
+| Windows 10 2004 | cursor on/off in WGC; process loopback audio (older: no stream audio) |
 | Windows 11 | no yellow capture border (24H2: menus of a shared window, and the system thinning frames to the fps cap) |
 | NVIDIA driver 522.25+ | NVENC driven directly (API 12.0, `nvEncodeAPI64.dll` from System32); AV1 needs an RTX 40 / Ada GPU or newer |
 | GPU vendor's driver | Media Foundation hardware MFTs: NVIDIA, AMD (AMF; AV1 on RX 7000), Intel (Quick Sync; AV1 on Arc and Core Ultra) |
@@ -363,19 +322,15 @@ testing another GPU.
   won't open, e.g. the consumer driver's limit on concurrent sessions) and the MFT elsewhere. Both
   run CBR without B-frames, IDR on request plus a time-based safety keyframe, and drop (and count)
   the oldest waiting frame rather than queue more than two or three. A session that fails every
-  frame for half a second makes `encode` return an error, so the caller can open another
-  (for instance with `EncoderBackend::MediaFoundation`). `encoder_caps` opens real
-  sessions from 4K down and times encodes (about a second, then cached).
-- Windows-only extras: `start_capture_with` (`CaptureOptions`: BGRA output, repeat rate, forcing
-  Desktop Duplication), `create_encoder_with` (`EncoderOptions`: backend, NVENC intra refresh),
-  `Surface::from_texture` and `d3d11_device` for other sources, `adapter_name`.
-- Contract additions (additive, with defaults): `Capturer::stats` / `CaptureStats`, and
-  `Encoder::name`.
+  frame for half a second makes `encode` return an error, so the caller can open another.
+  `encoder_caps` opens real sessions from 4K down and times encodes (about a second, then
+  cached).
+- Contract addition (additive, with a default): `Encoder::name`.
 
-What's verified, and how: written on a Mac, then run with `win_capture_encode` on one NVIDIA
-system (RTX 5090, driver 621.14, Windows 11 build 26200, a 5120x1440 240 Hz display), with
-something moving on screen for 10 s per run. Mean encode time and frames dropped (capture plus
-encoder):
+What's verified, and how: written on a Mac, then run with a capture-and-encode harness (since
+removed with the stream harness) on one NVIDIA system (RTX 5090, driver 621.14, Windows 11 build
+26200, a 5120x1440 240 Hz display), with something moving on screen for 10 s per run. Mean encode
+time and frames dropped (capture plus encoder):
 
 | Source, backend | H.264 | HEVC | AV1 |
 | --- | --- | --- | --- |
@@ -402,8 +357,7 @@ signalled. A window share's audio held only that app (another app playing at the
 43 dB down, at the noise floor); a display share held both. Still unproven: AMD and Intel, and
 Flux's own voice kept out of a share's audio in a real call. The platform-free parts (bitstream
 clean-up, stats, scaling geometry, clock rebasing, NVENC presets) are unit-tested on any host
-(`cargo test -p flux-stream --test windows_pure`); see the header of
-`crates/flux-stream/examples/win_capture_encode.rs` to run the rest.
+(`cargo test -p flux-stream --test windows_pure`).
 
 In a call, the Windows desktop app (dev build) streaming to a Mac viewer through LiveKit 1.9.11
 on the LAN, end-to-end encrypted: the display at Source, 5120x1440 at 144, HEVC on P2, with a

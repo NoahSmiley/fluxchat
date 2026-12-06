@@ -30,12 +30,11 @@ use std::sync::Arc;
 
 use rtrb::{Consumer, Producer, RingBuffer};
 
-use crate::analysis::power_db;
 use crate::apm::{Apm, ApmConfig};
 use crate::dsp::biquad::HighPass;
 use crate::dsp::denormal::FlushDenormals;
-use crate::dsp::limiter::{Limiter, LimiterConfig};
-use crate::frame::{sanitize, Frame, FRAME_SIZE, SAMPLE_RATE};
+use crate::dsp::limiter::Limiter;
+use crate::frame::{power_db, sanitize, Frame, FRAME_SIZE, SAMPLE_RATE};
 use crate::ns::{CrossfadeConfig, NoiseSuppressor, NsError, NsModel, NsOptions, SuppressorSlot};
 use crate::vad::{SpeechDetector, VadConfig};
 
@@ -55,19 +54,13 @@ pub struct EngineConfig {
     pub echo_cancellation: bool,
     /// WebRTC AGC2 adaptive digital gain (includes its own limiter).
     pub auto_gain: bool,
-    /// Final safety limiter.
-    pub limiter: Option<LimiterConfig>,
+    /// Final safety limiter: -1 dBFS, 60 ms release.
+    pub limiter: bool,
     pub noise_model: NsModel,
-    /// Built instead when `noise_model` cannot be (its weights file is
-    /// missing).
-    pub fallback_model: Option<NsModel>,
     pub ns_options: NsOptions,
-    pub crossfade: CrossfadeConfig,
     pub vad: VadConfig,
     /// AEC3 delay hint (playback + capture device latency), in ms.
     pub stream_delay_ms: i32,
-    /// Capacity of the far-end queue, in ms.
-    pub render_queue_ms: u32,
 }
 
 impl Default for EngineConfig {
@@ -75,14 +68,11 @@ impl Default for EngineConfig {
         Self {
             echo_cancellation: true,
             auto_gain: true,
-            limiter: Some(LimiterConfig::default()),
+            limiter: true,
             noise_model: default_model(),
-            fallback_model: Some(fallback_model()),
             ns_options: NsOptions::default(),
-            crossfade: CrossfadeConfig::default(),
             vad: VadConfig::default(),
             stream_delay_ms: 0,
-            render_queue_ms: 500,
         }
     }
 }
@@ -175,7 +165,6 @@ struct StatsInner {
     model: AtomicU32,
     switching: AtomicBool,
     latency_samples: AtomicU32,
-    render_frames: AtomicU64,
     render_dropped_samples: AtomicU64,
     /// Echo statistics; NaN (or `i32::MIN` for the delay) when unknown.
     echo_erl_db: AtomicU32,
@@ -211,7 +200,6 @@ pub struct StatsSnapshot {
     pub model: NsModel,
     pub switching: bool,
     pub latency_samples: usize,
-    pub render_frames: u64,
     pub render_dropped_samples: u64,
     pub echo: EchoSnapshot,
 }
@@ -230,7 +218,6 @@ impl EngineStats {
             model: NsModel::ALL[s.model.load(Ordering::Relaxed) as usize % NsModel::ALL.len()],
             switching: s.switching.load(Ordering::Relaxed),
             latency_samples: s.latency_samples.load(Ordering::Relaxed) as usize,
-            render_frames: s.render_frames.load(Ordering::Relaxed),
             render_dropped_samples: s.render_dropped_samples.load(Ordering::Relaxed),
             echo: EchoSnapshot {
                 erl_db: opt(&s.echo_erl_db),
@@ -311,14 +298,11 @@ impl EngineController {
     }
 
     /// Frees models and APM instances the engine has finished with.
-    /// Called automatically by every command; returns how many were freed.
-    pub fn collect_garbage(&mut self) -> usize {
-        let mut n = 0;
+    /// Called automatically by every command.
+    pub fn collect_garbage(&mut self) {
         while let Ok(g) = self.garbage.pop() {
             drop(g);
-            n += 1;
         }
-        n
     }
 }
 
@@ -350,24 +334,23 @@ impl VoiceEngine {
     }
 
     /// Builds the noise model [`VoiceEngine::new`] starts with:
-    /// `config.noise_model`, or `config.fallback_model` when that cannot be
-    /// built (its weights file is missing). Blocking, up to a few hundred ms:
+    /// `config.noise_model`, or [`fallback_model`] when that cannot be built
+    /// (its weights file is missing). Blocking, up to a few hundred ms:
     /// done ahead on a control thread, it lets an engine start without
     /// waiting for it ([`VoiceEngine::with_suppressor`]).
     pub fn build_model(config: &EngineConfig) -> Result<Box<dyn NoiseSuppressor>, EngineError> {
+        let fallback = fallback_model();
         match config.noise_model.build(&config.ns_options) {
             Ok(ns) => Ok(ns),
-            Err(e) => match config.fallback_model.filter(|&m| m != config.noise_model) {
-                Some(fallback) => {
-                    log::warn!(
-                        "flux-audio: {} unavailable ({e}); using {}",
-                        config.noise_model,
-                        fallback
-                    );
-                    Ok(fallback.build(&config.ns_options)?)
-                }
-                None => Err(e.into()),
-            },
+            Err(e) if config.noise_model != fallback => {
+                log::warn!(
+                    "flux-audio: {} unavailable ({e}); using {}",
+                    config.noise_model,
+                    fallback
+                );
+                Ok(fallback.build(&config.ns_options)?)
+            }
+            Err(e) => Err(e.into()),
         }
     }
 
@@ -382,10 +365,9 @@ impl VoiceEngine {
     /// removes noise from the start.
     pub fn with_suppressor(config: EngineConfig, ns: Box<dyn NoiseSuppressor>) -> Self {
         let front = build_front(config.echo_cancellation, config.stream_delay_ms);
-        let ns = SuppressorSlot::new(ns, config.crossfade);
-        let render_cap = (config.render_queue_ms.max(20) as usize * SAMPLE_RATE as usize / 1000)
-            .max(FRAME_SIZE * 2);
-        let (render_tx, render_rx) = RingBuffer::new(render_cap);
+        let ns = SuppressorSlot::new(ns, CrossfadeConfig::default());
+        // The far-end queue holds 500 ms.
+        let (render_tx, render_rx) = RingBuffer::new(SAMPLE_RATE as usize / 2);
         let (cmd_tx, cmd_rx) = RingBuffer::new(32);
         let (garbage_tx, garbage_rx) = RingBuffer::new(64);
         let stats = Arc::new(StatsInner::default());
@@ -393,7 +375,10 @@ impl VoiceEngine {
             front,
             agc: build_agc(config.auto_gain),
             ns,
-            limiter: config.limiter.map(Limiter::new),
+            limiter: config.limiter.then(|| {
+                let ceiling = 10f32.powf(-1.0 / 20.0);
+                Limiter::new(ceiling, ceiling, 60.0 * 1e-3, FRAME_SIZE)
+            }),
             detector: SpeechDetector::new(config.vad),
             stream_delay_ms: config.stream_delay_ms,
             render_rx,
@@ -473,11 +458,8 @@ impl VoiceEngine {
 
     fn process_render_frame(&mut self, frame: &Frame) {
         if let Front::Apm(apm) = &mut self.front {
-            if apm.config().echo_cancellation {
-                apm.process_render(frame);
-            }
+            apm.process_render(frame);
         }
-        self.stats.render_frames.fetch_add(1, Ordering::Relaxed);
     }
 
     fn drain_render(&mut self) {
@@ -551,7 +533,7 @@ impl VoiceEngine {
             agc.process_capture(frame);
         }
         if let Some(l) = &mut self.limiter {
-            l.process(frame);
+            l.process(frame, &mut []);
         }
         // Speech is judged on what would be sent.
         let speech_probability = self.detector.process(frame);
@@ -591,7 +573,7 @@ impl VoiceEngine {
     /// [`ECHO_STATS_INTERVAL`] frames) and publishes them.
     fn publish_echo(&mut self) {
         let echo = match &mut self.front {
-            Front::Apm(apm) if apm.config().echo_cancellation => {
+            Front::Apm(apm) => {
                 let e = apm.echo_stats();
                 EchoSnapshot {
                     erl_db: e.echo_return_loss_db.map(|v| v as f32),

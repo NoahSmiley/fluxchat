@@ -478,3 +478,22 @@ fn join_config() -> MlsGroupJoinConfig {
 fn parse(bytes: &[u8]) -> Result<MlsMessageIn, Error> {
     MlsMessageIn::tls_deserialize_exact(bytes).map_err(|e| Error::Malformed(text(e)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every app version in a call must derive the same frame keys: the secret is
+    /// MLS-Exporter("flux/e2ee/v1/frame", purpose || 0x00 || user id, 32), as docs/E2EE.md has it.
+    #[test]
+    fn frame_secrets_use_the_documented_exporter_input() {
+        let mut m = CallMember::new(DeviceIdentity::generate().unwrap(), "alice");
+        m.create_group().unwrap();
+        let group = m.group.as_ref().unwrap();
+        for (purpose, context) in [(Purpose::Voice, "voice\0bob"), (Purpose::Screen, "screen\0bob")] {
+            let label = "flux/e2ee/v1/frame";
+            let expected = group.export_secret(m.provider.crypto(), label, context.as_bytes(), 32);
+            assert_eq!(m.frame_secret("bob", purpose).unwrap().to_vec(), expected.unwrap());
+        }
+    }
+}

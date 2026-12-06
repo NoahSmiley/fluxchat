@@ -5,9 +5,9 @@ WORKDIR /build
 
 # Build the dependencies against stub sources first, so the layer is reused until the manifests
 # change. Cargo loads the whole workspace even to build one package, so every member needs its
-# manifest and a stub source (flux-voice also its declared example); src-tauri gets a stub manifest,
-# as the desktop app's dependencies have no place here. A member missing below fails this step,
-# rather than leaving every build to compile all the dependencies again.
+# manifest and a stub source; src-tauri gets a stub manifest, as the desktop app's dependencies
+# have no place here. A member missing below fails this step, rather than leaving every build to
+# compile all the dependencies again.
 COPY Cargo.toml Cargo.lock ./
 COPY crates/server/Cargo.toml crates/server/
 COPY crates/flux-audio/Cargo.toml crates/flux-audio/
@@ -17,14 +17,14 @@ COPY crates/flux-stream/Cargo.toml crates/flux-stream/
 # The workspace patches webrtc-sys with its vendored copy (Cargo.toml, [patch.crates-io]), so cargo
 # needs that copy to load the workspace, though the server does not link it.
 COPY third_party/webrtc-sys/ third_party/webrtc-sys/
-RUN mkdir -p src-tauri/src crates/server/src crates/flux-voice/examples \
+COPY third_party/tract-linalg/ third_party/tract-linalg/
+RUN mkdir -p src-tauri/src crates/server/src \
     && printf '[package]\nname = "flux-tauri"\nversion = "0.1.0"\nedition = "2021"\n' > src-tauri/Cargo.toml \
     && echo 'fn main() {}' > src-tauri/src/main.rs \
     && echo 'fn main() {}' > crates/server/src/main.rs \
     && for member in flux-audio flux-voice flux-e2ee flux-stream; do \
         mkdir -p crates/$member/src && touch crates/$member/src/lib.rs; \
     done \
-    && echo 'fn main() {}' > crates/flux-voice/examples/stream_e2e.rs \
     && cargo build --release -p flux-server
 
 # Only the server's crate: changes to the desktop app's leave this layer cached.

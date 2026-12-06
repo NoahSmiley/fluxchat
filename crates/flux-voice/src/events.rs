@@ -31,10 +31,8 @@ pub struct Participant {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EchoStats {
-    pub erl_db: Option<f32>,
     pub erle_db: Option<f32>,
     pub delay_ms: Option<i32>,
-    pub residual_echo_likelihood: Option<f32>,
 }
 
 /// A snapshot of the whole pipeline.
@@ -47,11 +45,7 @@ pub struct VoiceStats {
     /// Microphone level before and after processing, dBFS.
     pub input_dbfs: f32,
     pub processed_dbfs: f32,
-    /// What is played, dBFS.
-    pub playback_dbfs: f32,
     pub speech_probability: f32,
-    pub voice_active: bool,
-    pub transmitting: bool,
     /// The model heard now, and whether a switch is crossfading.
     pub model: String,
     pub switching: bool,
@@ -64,7 +58,6 @@ pub struct VoiceStats {
     pub process_ms: f32,
     pub process_max_ms: f32,
     pub echo: EchoStats,
-    pub aec_delay_ms: i32,
     pub input_latency_ms: f32,
     pub output_latency_ms: f32,
     /// Remote audio buffered before playback, and the clock drift the
@@ -83,20 +76,12 @@ pub struct VoiceStats {
     pub playout_lead_ms: f32,
     /// Callbacks that found nothing rendered (not concealed).
     pub device_underruns: u64,
-    /// Remote audio pulled on the output device's clock: the pulls made
-    /// and the remote sources fed that way (0 while libwebrtc's own timer
-    /// drives remote audio).
-    pub playout_pulls: u64,
-    pub pulled_sources: u32,
     /// Blocks the output limiter reduced.
     pub limiter_blocks: u64,
-    /// Voice gating: the gate is open; times it opened; frames sent as
-    /// pre-roll.
+    /// Voice gating: the gate is open, and the times it opened.
     pub gate_open: bool,
     pub gate_openings: u64,
-    pub preroll_frames: u64,
     pub input_overflows: u64,
-    pub echo_reference_dropped: u64,
     pub frames_sent: u64,
     pub send_failures: u64,
     pub remote_tracks: u32,

@@ -6,12 +6,11 @@
 //! driven by the `stream_*` commands and reports on the same channel (`streamState`,
 //! `streamStats` once a second, `streamEncryption`). The webview still watches screen shares.
 
-use flux_voice::client::ReceiveStats;
 use flux_voice::models::ModelEntry;
 use flux_voice::{
-    ClientConfig, CpalBackend, DeviceList, EncryptionState, JoinInfo, JoinRequest, PlayoutConfig,
-    SettingsPatch, StreamCaps, StreamClient, StreamCodec, StreamInfo, StreamRequest, StreamStats,
-    StreamTarget, VoiceClient, VoiceEvent, VoiceSettings, VoiceStats,
+    ClientConfig, CpalBackend, DeviceList, EncryptionState, JoinInfo, JoinRequest, SettingsPatch,
+    StreamCaps, StreamClient, StreamCodec, StreamInfo, StreamRequest, StreamTarget, VoiceClient,
+    VoiceEvent, VoiceSettings,
 };
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -32,7 +31,7 @@ fn models_dir(app: &AppHandle) -> Option<std::path::PathBuf> {
         .into_iter()
         .flatten()
         .map(|d| d.join("models"))
-        .find(|d| d.join("dpdfnet/dpdfnet2_48khz_hr.onnx").is_file())
+        .find(|d| d.join(flux_audio::ns::DPDFNET2_WEIGHTS).is_file())
 }
 
 /// Creates the voice client. The audio devices open only when a call or the mic test starts.
@@ -43,12 +42,12 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
             VoiceEvent::Model {
                 fallback: Some(reason),
                 ..
-            } => eprintln!("voice: {reason}"),
+            } => log::warn!("voice: {reason}"),
             VoiceEvent::Model {
                 model,
                 error: Some(e),
                 ..
-            } => eprintln!("voice: switching to {model} failed: {e}"),
+            } => log::warn!("voice: switching to {model} failed: {e}"),
             VoiceEvent::Encryption {
                 identity,
                 state:
@@ -57,11 +56,11 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
                     | EncryptionState::InternalError
                     | EncryptionState::Unencrypted),
                 ..
-            } => eprintln!("voice: frame encryption for {identity}: {state:?}"),
+            } => log::warn!("voice: frame encryption for {identity}: {state:?}"),
             VoiceEvent::StreamState {
                 state,
                 error: Some(e),
-            } => eprintln!("stream: {state:?}: {e}"),
+            } => log::warn!("stream: {state:?}: {e}"),
             _ => {}
         }
         let _ = handle.emit(EVENT, &event);
@@ -70,10 +69,9 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
     app.manage(Stream(stream));
     let models_dir = models_dir(app);
     let client = VoiceClient::new(ClientConfig {
-        backend: Arc::new(CpalBackend::new()),
+        backend: Arc::new(CpalBackend),
         settings: VoiceSettings::default(),
         ns_options: flux_audio::ns::NsOptions { models_dir },
-        playout: PlayoutConfig::default(),
         events,
     })
     .map_err(|e| e.to_string())?;
@@ -196,16 +194,6 @@ pub async fn voice_mic_test(voice: State<'_, Voice>, enabled: bool) -> Result<()
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-pub fn voice_stats(voice: State<'_, Voice>) -> VoiceStats {
-    voice.0.stats()
-}
-
-#[tauri::command]
-pub async fn voice_receive_stats(voice: State<'_, Voice>) -> Result<ReceiveStats, String> {
-    Ok(voice.0.receive_stats().await)
-}
-
 /// Displays, windows and applications the native stream can capture (asks for Screen Recording
 /// permission the first time on macOS).
 #[tauri::command]
@@ -226,45 +214,37 @@ pub struct StreamThumbnail {
 
 /// Pictures of the targets `ids` (from `stream_list_targets`), each fitted inside `max_size`
 /// pixels square. macOS 14 and later (ScreenCaptureKit's screenshots) and Windows (GDI and
-/// WIC); elsewhere, and for targets that can't be captured, none: the picker shows the target's
-/// icon and name instead.
+/// WIC); before that, and for targets that can't be captured, none: the picker shows the
+/// target's icon and name instead.
 /// Fails only when screen capture isn't allowed at all.
 #[tauri::command]
 pub async fn stream_thumbnails(
     ids: Vec<String>,
     max_size: u32,
 ) -> Result<Vec<StreamThumbnail>, String> {
-    #[cfg(any(target_os = "macos", windows))]
-    {
-        use base64::Engine;
-        let shots = tauri::async_runtime::spawn_blocking(move || {
-            #[cfg(target_os = "macos")]
-            use flux_stream::mac::thumbnails::thumbnails;
-            #[cfg(windows)]
-            use flux_stream::windows::thumbnails::thumbnails;
-            thumbnails(&ids, max_size)
+    use base64::Engine;
+    let shots = tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        use flux_stream::mac::thumbnails::thumbnails;
+        #[cfg(windows)]
+        use flux_stream::windows::thumbnails::thumbnails;
+        thumbnails(&ids, max_size)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    Ok(shots
+        .into_iter()
+        .map(|t| StreamThumbnail {
+            data_url: format!(
+                "data:image/jpeg;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(&t.jpeg)
+            ),
+            id: t.id,
+            width: t.width,
+            height: t.height,
         })
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
-        Ok(shots
-            .into_iter()
-            .map(|t| StreamThumbnail {
-                data_url: format!(
-                    "data:image/jpeg;base64,{}",
-                    base64::engine::general_purpose::STANDARD.encode(&t.jpeg)
-                ),
-                id: t.id,
-                width: t.width,
-                height: t.height,
-            })
-            .collect())
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        let _ = (ids, max_size);
-        Ok(Vec::new())
-    }
+        .collect())
 }
 
 /// Opens the system's Screen Recording privacy settings, where Flux is allowed to capture the
@@ -351,12 +331,6 @@ pub fn stream_set_send_key_index(stream: State<'_, Stream>, index: u32) -> Resul
         .0
         .set_stream_send_key_index(index)
         .map_err(|e| e.to_string())
-}
-
-/// The stream pipeline's stats now (they also arrive once a second as `streamStats`).
-#[tauri::command]
-pub async fn stream_stats(stream: State<'_, Stream>) -> Result<StreamStats, String> {
-    Ok(stream.0.stats().await)
 }
 
 /// Moves the running stream to another codec (a viewer who can't decode the current one

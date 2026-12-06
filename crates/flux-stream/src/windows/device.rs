@@ -11,17 +11,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use windows::core::Interface;
 use windows::Win32::Foundation::{HMODULE, LUID};
 use windows::Win32::Graphics::Direct3D::{
-    D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_10_0,
-    D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
+    D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1,
+    D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
 };
 use windows::Win32::Graphics::Direct3D10::ID3D10Multithread;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11VideoContext, ID3D11VideoDevice,
+    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11VideoContext1, ID3D11VideoDevice,
     D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION,
 };
-use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, IDXGIAdapter, IDXGIAdapter1, IDXGIDevice, IDXGIFactory1,
-};
+use windows::Win32::Graphics::Dxgi::{IDXGIAdapter, IDXGIDevice};
 
 use crate::{Result, StreamError};
 
@@ -43,7 +41,7 @@ pub(crate) struct Gpu {
     /// protection; take [`Gpu::lock`] around a sequence that must not interleave.
     pub context: ID3D11DeviceContext,
     pub video_device: ID3D11VideoDevice,
-    pub video_context: ID3D11VideoContext,
+    pub video_context: ID3D11VideoContext1,
     pub adapter: IDXGIAdapter,
     pub luid: LUID,
     /// PCI vendor: 0x10DE NVIDIA, 0x1002 AMD, 0x8086 Intel.
@@ -85,27 +83,22 @@ impl Gpu {
         unsafe { self.device.GetDeviceRemovedReason() }.is_ok()
     }
 
+    /// On the system's default adapter: the one driving the primary display.
     fn create() -> Result<Self> {
-        let adapter = chosen_adapter()?;
         let levels = [
             D3D_FEATURE_LEVEL_11_1,
             D3D_FEATURE_LEVEL_11_0,
             D3D_FEATURE_LEVEL_10_1,
             D3D_FEATURE_LEVEL_10_0,
         ];
-        let driver = if adapter.is_some() {
-            D3D_DRIVER_TYPE_UNKNOWN
-        } else {
-            D3D_DRIVER_TYPE_HARDWARE
-        };
         let mut device = None;
         let mut context = None;
         let mut level = D3D_FEATURE_LEVEL::default();
-        // SAFETY: out-pointers are valid locals; the adapter (if any) outlives the call.
+        // SAFETY: out-pointers are valid locals.
         unsafe {
             D3D11CreateDevice(
-                adapter.as_ref(),
-                driver,
+                None::<&IDXGIAdapter>,
+                D3D_DRIVER_TYPE_HARDWARE,
                 HMODULE::default(),
                 D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
                 Some(&levels),
@@ -126,7 +119,7 @@ impl Gpu {
             let _ = multithread.SetMultithreadProtected(true);
         }
         let video_device: ID3D11VideoDevice = device.cast().ctx("ID3D11VideoDevice")?;
-        let video_context: ID3D11VideoContext = context.cast().ctx("ID3D11VideoContext")?;
+        let video_context: ID3D11VideoContext1 = context.cast().ctx("ID3D11VideoContext1")?;
 
         let dxgi: IDXGIDevice = device.cast().ctx("IDXGIDevice")?;
         // SAFETY: plain getters on live objects.
@@ -151,23 +144,6 @@ impl Gpu {
             adapter_name: String::from_utf16_lossy(&desc.Description[..name_len]),
             multithread,
         })
-    }
-}
-
-/// `FLUX_STREAM_ADAPTER=<index>` picks a DXGI adapter by index (for testing on machines with
-/// more than one GPU); otherwise the system default (the one driving the primary display).
-fn chosen_adapter() -> Result<Option<IDXGIAdapter>> {
-    let Some(index) = std::env::var("FLUX_STREAM_ADAPTER")
-        .ok()
-        .and_then(|v| v.trim().parse::<u32>().ok())
-    else {
-        return Ok(None);
-    };
-    // SAFETY: factory creation and enumeration with valid arguments.
-    unsafe {
-        let factory: IDXGIFactory1 = CreateDXGIFactory1().ctx("CreateDXGIFactory1")?;
-        let adapter: IDXGIAdapter1 = factory.EnumAdapters1(index).ctx("FLUX_STREAM_ADAPTER")?;
-        Ok(Some(adapter.cast().ctx("IDXGIAdapter")?))
     }
 }
 

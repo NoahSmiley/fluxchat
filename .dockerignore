@@ -1,7 +1,8 @@
 # The image only builds the server, so the build context is just the Cargo workspace files and
-# the two server crates, plus the vendored webrtc-sys the workspace patches in.
+# the two server crates, plus the vendored webrtc-sys and tract-linalg the workspace patches in.
 *
 !Cargo.toml
 !Cargo.lock
 !crates/
 !third_party/webrtc-sys/
+!third_party/tract-linalg/

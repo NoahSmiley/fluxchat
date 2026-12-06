@@ -16,14 +16,6 @@ unsafe impl Send for Surface {}
 unsafe impl Sync for Surface {}
 
 impl Surface {
-    /// Takes over a +1 reference.
-    ///
-    /// # Safety
-    /// `pb` must be a valid CVPixelBuffer the caller owns one reference to.
-    pub unsafe fn from_owned(pb: CVPixelBufferRef) -> Surface {
-        Surface { pb }
-    }
-
     /// Retains a pixel buffer the caller does not own.
     ///
     /// # Safety
@@ -59,25 +51,12 @@ impl Surface {
         unsafe { !CVPixelBufferGetIOSurface(self.pb).is_null() }
     }
 
-    /// Maps the pixels for reading (tests and the harness: the pipeline itself never does).
-    pub fn read(&self) -> Mapped<'_> {
-        // SAFETY: a read-only lock on our buffer; unlocked by Mapped's drop.
-        unsafe { CVPixelBufferLockBaseAddress(self.pb, kCVPixelBufferLock_ReadOnly) };
-        Mapped {
-            surface: self,
-            flags: kCVPixelBufferLock_ReadOnly,
-        }
-    }
-
-    /// Maps the pixels for writing. Only for a buffer nobody else holds yet (the synthetic
-    /// source, filling a buffer fresh from its pool).
+    /// Maps the pixels for writing. Only for a buffer nobody else holds yet (the encoder probe,
+    /// filling a buffer fresh from its pool).
     pub fn write(&mut self) -> Mapped<'_> {
         // SAFETY: a read-write lock on our buffer; unlocked by Mapped's drop.
         unsafe { CVPixelBufferLockBaseAddress(self.pb, 0) };
-        Mapped {
-            surface: self,
-            flags: 0,
-        }
+        Mapped { surface: self }
     }
 }
 
@@ -95,66 +74,35 @@ impl Drop for Surface {
     }
 }
 
-/// A locked pixel buffer's planes.
+/// A locked NV12 pixel buffer's planes.
 pub struct Mapped<'a> {
     surface: &'a Surface,
-    flags: u64,
 }
 
 impl Mapped<'_> {
-    pub fn plane_count(&self) -> usize {
-        // SAFETY: the buffer is valid and locked.
-        unsafe { CVPixelBufferGetPlaneCount(self.surface.pb) }
-    }
-
-    /// Plane `i` (0 = luma for NV12, the only plane for BGRA) and its stride.
-    pub fn plane(&self, i: usize) -> (&[u8], usize) {
-        // SAFETY: the buffer is locked, so its base address is stable, and the slice covers
-        // exactly the plane's rows.
+    /// Plane `i` (0 luma, 1 chroma) and its stride.
+    pub fn plane_mut(&mut self, i: usize) -> (&mut [u8], usize) {
+        // SAFETY: the buffer is locked for writing, so its base address is stable; the slice
+        // covers exactly the plane's rows and is the only one (`&mut self`).
         unsafe {
             let pb = self.surface.pb;
-            let (base, stride, rows) = if CVPixelBufferGetPlaneCount(pb) == 0 {
-                (
-                    CVPixelBufferGetBaseAddress(pb),
-                    CVPixelBufferGetBytesPerRow(pb),
-                    CVPixelBufferGetHeight(pb),
-                )
-            } else {
-                (
-                    CVPixelBufferGetBaseAddressOfPlane(pb, i),
-                    CVPixelBufferGetBytesPerRowOfPlane(pb, i),
-                    CVPixelBufferGetHeightOfPlane(pb, i),
-                )
-            };
-            (
-                std::slice::from_raw_parts(base as *const u8, stride * rows),
-                stride,
-            )
+            let stride = CVPixelBufferGetBytesPerRowOfPlane(pb, i);
+            let rows = CVPixelBufferGetHeightOfPlane(pb, i);
+            let base = CVPixelBufferGetBaseAddressOfPlane(pb, i) as *mut u8;
+            (std::slice::from_raw_parts_mut(base, stride * rows), stride)
         }
-    }
-
-    pub fn plane_mut(&mut self, i: usize) -> (&mut [u8], usize) {
-        assert_eq!(self.flags, 0, "mapped read-only");
-        let (p, stride) = self.plane(i);
-        // SAFETY: mapped for writing (flags 0) and exclusively borrowed through `&mut self`.
-        let p = unsafe { std::slice::from_raw_parts_mut(p.as_ptr() as *mut u8, p.len()) };
-        (p, stride)
     }
 }
 
 impl Drop for Mapped<'_> {
     fn drop(&mut self) {
         // SAFETY: balances the lock taken when this was created.
-        unsafe { CVPixelBufferUnlockBaseAddress(self.surface.pb, self.flags) };
+        unsafe { CVPixelBufferUnlockBaseAddress(self.surface.pb, 0) };
     }
 }
 
 /// A pool of IOSurface-backed NV12 (video range) buffers, BT.709.
-pub struct Pool {
-    pool: CVPixelBufferPoolRef,
-    pub width: u32,
-    pub height: u32,
-}
+pub struct Pool(CVPixelBufferPoolRef);
 
 // SAFETY: CVPixelBufferPool is thread-safe.
 unsafe impl Send for Pool {}
@@ -196,59 +144,46 @@ impl Pool {
                 "CVPixelBufferPoolCreate failed ({r})"
             )));
         }
-        Ok(Pool {
-            pool,
-            width,
-            height,
-        })
+        Ok(Pool(pool))
     }
 
     /// A buffer from the pool, tagged BT.709 video range.
     pub fn get(&self) -> Result<Surface> {
         let mut pb = std::ptr::null_mut();
         // SAFETY: the pool is valid; the buffer comes back +1.
-        let r =
-            unsafe { CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, self.pool, &mut pb) };
+        let r = unsafe { CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, self.0, &mut pb) };
         if r != 0 || pb.is_null() {
             return Err(StreamError::Platform(format!(
                 "CVPixelBufferPoolCreatePixelBuffer failed ({r})"
             )));
         }
-        // SAFETY: pb is ours (+1).
-        let s = unsafe { Surface::from_owned(pb) };
-        tag_bt709(&s);
-        Ok(s)
+        // Tagged BT.709 so the encoder writes matching colour information.
+        // SAFETY: CoreVideo constants on the buffer we now own (+1).
+        unsafe {
+            for (key, value) in [
+                (
+                    kCVImageBufferYCbCrMatrixKey,
+                    kCVImageBufferYCbCrMatrix_ITU_R_709_2,
+                ),
+                (
+                    kCVImageBufferColorPrimariesKey,
+                    kCVImageBufferColorPrimaries_ITU_R_709_2,
+                ),
+                (
+                    kCVImageBufferTransferFunctionKey,
+                    kCVImageBufferTransferFunction_ITU_R_709_2,
+                ),
+            ] {
+                CVBufferSetAttachment(pb, key, value, kCVAttachmentMode_ShouldPropagate);
+            }
+        }
+        Ok(Surface { pb })
     }
 }
 
 impl Drop for Pool {
     fn drop(&mut self) {
         // SAFETY: we own the pool.
-        unsafe { CFRelease(self.pool as CFTypeRef) }
-    }
-}
-
-/// Marks a buffer as BT.709 so the encoder writes matching colour information.
-pub fn tag_bt709(s: &Surface) {
-    // SAFETY: CoreVideo constants on a valid buffer.
-    unsafe {
-        CVBufferSetAttachment(
-            s.as_ptr(),
-            kCVImageBufferYCbCrMatrixKey,
-            kCVImageBufferYCbCrMatrix_ITU_R_709_2,
-            kCVAttachmentMode_ShouldPropagate,
-        );
-        CVBufferSetAttachment(
-            s.as_ptr(),
-            kCVImageBufferColorPrimariesKey,
-            kCVImageBufferColorPrimaries_ITU_R_709_2,
-            kCVAttachmentMode_ShouldPropagate,
-        );
-        CVBufferSetAttachment(
-            s.as_ptr(),
-            kCVImageBufferTransferFunctionKey,
-            kCVImageBufferTransferFunction_ITU_R_709_2,
-            kCVAttachmentMode_ShouldPropagate,
-        );
+        unsafe { CFRelease(self.0 as CFTypeRef) }
     }
 }

@@ -23,7 +23,7 @@ use crate::frame::{Frame, FRAME_SIZE};
 pub struct CrossfadeConfig {
     /// Fewest frames an incoming model runs before it is heard.
     pub warmup_frames: usize,
-    /// Frames over which the output crossfades (0 = hard cut).
+    /// Frames over which the output crossfades.
     pub fade_frames: usize,
 }
 
@@ -144,7 +144,7 @@ impl SuppressorSlot {
         let k = pending.frames_done;
         let warmup = pending.warmup;
         let fade = self.config.fade_frames;
-        if k >= warmup && fade > 0 {
+        if k >= warmup {
             let fade_len = (fade * FRAME_SIZE) as f32;
             let base = (k - warmup) * FRAME_SIZE;
             for (i, (out, &wet)) in frame.iter_mut().zip(self.wet.iter()).enumerate() {
@@ -155,9 +155,6 @@ impl SuppressorSlot {
         }
         pending.frames_done += 1;
         if pending.frames_done >= warmup + fade {
-            if fade == 0 {
-                *frame = self.wet;
-            }
             let pending = self.pending.take().expect("pending");
             let old = std::mem::replace(&mut self.active, pending.ns);
             self.retire(old);

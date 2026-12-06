@@ -80,17 +80,9 @@ cargo test -p flux-voice    # native voice client (playout, concealment, stretch
 cargo test -p flux-audio    # voice processing (models, switching, latency, echo cancellation)
 ```
 
-The native voice path also has an end-to-end check that needs a LiveKit server (any port; keep it off
-the dev stack's):
-
-```sh
-FLUX_AUDIO_MODELS_DIR=<dir with dpdfnet/> cargo run --release -p flux-voice --example voice_e2e -- \
-  --url ws://127.0.0.1:7890 --clips <wav dir> [--gating] [--scenario 48k-jitter]
-```
-
-On a new machine or OS, `cargo run -p flux-voice --example device_check` runs the mic test on the real
-devices at zero volume for 20 s and prints what the device and worker threads did (late renders,
-concealment, engine time, overflows).
+The native voice and stream paths were measured end to end with harnesses (a LiveKit server, simulated
+devices, Chromium receivers) that were removed once the work was done;
+`git log --grep 'native measurement examples'` finds them.
 
 ## Releasing the desktop app
 

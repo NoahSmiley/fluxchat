@@ -14,7 +14,6 @@ use windows::Graphics::Capture::{
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
-use windows::Security::Authorization::AppCapabilityAccess::AppCapabilityAccessStatus;
 use windows::Win32::Foundation::{E_ACCESSDENIED, RECT};
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
@@ -24,13 +23,12 @@ use windows::Win32::System::WinRT::Direct3D11::{
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 
 use super::capture::{Next, Source, SourceFrame};
-use super::clock;
 use super::convert::Rotation;
 use super::device::{Ctx, Gpu};
 use super::targets::Resolved;
 use super::texture::texture_desc;
 use super::thread::{Signal, WAKE_CLOSED, WAKE_FRAME};
-use crate::{Result, StreamError};
+use crate::{clock, Result, StreamError};
 
 /// Frame pool depth: one frame being converted while the next one lands.
 const BUFFERS: i32 = 2;
@@ -53,15 +51,13 @@ pub(crate) struct WgcSource {
 
 impl WgcSource {
     /// Starts capturing `target`. `min_interval` (Windows 11 24H2+) lets the system skip
-    /// frames the stream would drop anyway. Lines describing what was and wasn't available go
-    /// into `notes`.
+    /// frames the stream would drop anyway.
     pub(crate) fn open(
         gpu: &Gpu,
         target: &Resolved,
         cursor: bool,
         min_interval: Option<Duration>,
         signal: Arc<Signal>,
-        notes: &mut Vec<String>,
     ) -> Result<Self> {
         let dxgi: IDXGIDevice = gpu.device.cast().ctx("IDXGIDevice")?;
         // SAFETY: wraps the live DXGI device in its WinRT projection (adds a reference).
@@ -123,20 +119,13 @@ impl WgcSource {
         let session = pool
             .CreateCaptureSession(&item)
             .ctx("CreateCaptureSession")?;
-        if session.SetIsCursorCaptureEnabled(cursor).is_err() && !cursor {
-            notes.push("capture: the cursor can't be hidden before Windows 10 2004".into());
-        }
+        // The cursor can't be hidden before Windows 10 2004.
+        let _ = session.SetIsCursorCaptureEnabled(cursor);
         // No yellow border. Unpackaged apps are granted this without a prompt; the call is absent
         // before Windows 11, where the border can't be turned off.
-        let borderless =
-            GraphicsCaptureAccess::RequestAccessAsync(GraphicsCaptureAccessKind::Borderless)
-                .and_then(|op| op.join())
-                .is_ok_and(|status| status == AppCapabilityAccessStatus::Allowed);
-        if session.SetIsBorderRequired(false).is_err() || !borderless {
-            notes.push(
-                "capture: Windows draws a border around the captured area (Windows 10)".into(),
-            );
-        }
+        let _ = GraphicsCaptureAccess::RequestAccessAsync(GraphicsCaptureAccessKind::Borderless)
+            .and_then(|op| op.join());
+        let _ = session.SetIsBorderRequired(false);
         if let Some(interval) = min_interval {
             let _ = session.SetMinUpdateInterval(TimeSpan {
                 Duration: (interval.as_nanos() / 100) as i64,
@@ -149,7 +138,6 @@ impl WgcSource {
         session
             .StartCapture()
             .ctx("GraphicsCaptureSession::StartCapture")?;
-        notes.push("capture: Windows.Graphics.Capture".into());
 
         Ok(Self {
             device,
@@ -162,16 +150,16 @@ impl WgcSource {
             closed_token,
         })
     }
+}
 
-    pub(crate) fn native_size(&self) -> (u32, u32) {
+impl Source for WgcSource {
+    fn native_size(&self) -> (u32, u32) {
         (
             self.pool_size.Width.max(2) as u32,
             self.pool_size.Height.max(2) as u32,
         )
     }
-}
 
-impl Source for WgcSource {
     fn next(
         &mut self,
         timeout: Duration,

@@ -1,7 +1,6 @@
 //! System-wide input idle time, which drives automatic "idle" presence.
 
-/// Milliseconds since the last keyboard or mouse input anywhere on the system
-/// (always 0 where the platform offers no way to ask).
+/// Milliseconds since the last keyboard or mouse input anywhere on the system.
 #[tauri::command]
 pub fn get_system_idle_ms() -> u64 {
     platform::idle_ms()
@@ -45,12 +44,5 @@ mod platform {
             CGEventSourceSecondsSinceLastEventType(COMBINED_SESSION_STATE, ANY_INPUT_EVENT)
         };
         (seconds.max(0.0) * 1000.0) as u64
-    }
-}
-
-#[cfg(not(any(windows, target_os = "macos")))]
-mod platform {
-    pub fn idle_ms() -> u64 {
-        0
     }
 }
