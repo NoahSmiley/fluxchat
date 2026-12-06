@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { dumpLogs, getDebugEnabled, setDebugEnabled } from "@/lib/debug.js";
 import { isTauri } from "@/lib/tauri.js";
 import { API_BASE } from "@/lib/serverUrl.js";
@@ -59,7 +60,12 @@ export function DebugTab() {
   const stats = useNativeVoiceStore((s) => s.stats);
 
   async function copyLogs() {
-    await navigator.clipboard.writeText(dumpLogs());
+    let text = dumpLogs();
+    if (isTauri) {
+      const native = await invoke<string[]>("native_logs").catch((e: unknown) => [`(unavailable: ${String(e)})`]);
+      text += `\n\n=== Desktop app (native) ===\n${native.join("\n")}`;
+    }
+    await navigator.clipboard.writeText(text);
     setLogsCopied(true);
     setTimeout(() => setLogsCopied(false), 2000);
   }

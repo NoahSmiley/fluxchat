@@ -7,12 +7,14 @@ mod app_user_model_id;
 #[cfg(windows)]
 mod global_keys;
 mod idle;
+mod logs;
 mod oauth;
 mod popout;
 mod updater;
 mod voice;
 
 pub fn run() -> tauri::Result<()> {
+    logs::install();
     let context = tauri::generate_context!();
 
     #[cfg(windows)]
@@ -29,6 +31,7 @@ pub fn run() -> tauri::Result<()> {
         .invoke_handler(tauri::generate_handler![
             activity::detect_activity,
             idle::get_system_idle_ms,
+            logs::native_logs,
             oauth::start_oauth_listener,
             popout::open_popout_window,
             updater::check_for_update,

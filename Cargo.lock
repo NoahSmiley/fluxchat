@@ -2219,6 +2219,7 @@ dependencies = [
  "flux-audio",
  "flux-stream",
  "flux-voice",
+ "log",
  "serde",
  "serde_json",
  "sha2 0.10.9",

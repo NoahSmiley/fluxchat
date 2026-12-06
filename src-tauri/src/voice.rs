@@ -42,12 +42,12 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
             VoiceEvent::Model {
                 fallback: Some(reason),
                 ..
-            } => eprintln!("voice: {reason}"),
+            } => log::warn!("voice: {reason}"),
             VoiceEvent::Model {
                 model,
                 error: Some(e),
                 ..
-            } => eprintln!("voice: switching to {model} failed: {e}"),
+            } => log::warn!("voice: switching to {model} failed: {e}"),
             VoiceEvent::Encryption {
                 identity,
                 state:
@@ -56,11 +56,11 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
                     | EncryptionState::InternalError
                     | EncryptionState::Unencrypted),
                 ..
-            } => eprintln!("voice: frame encryption for {identity}: {state:?}"),
+            } => log::warn!("voice: frame encryption for {identity}: {state:?}"),
             VoiceEvent::StreamState {
                 state,
                 error: Some(e),
-            } => eprintln!("stream: {state:?}: {e}"),
+            } => log::warn!("stream: {state:?}: {e}"),
             _ => {}
         }
         let _ = handle.emit(EVENT, &event);
