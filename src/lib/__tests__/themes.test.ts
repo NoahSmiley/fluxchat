@@ -21,6 +21,12 @@ const PAPER: ThemeColors = {
 };
 
 describe("themes", () => {
+  it("keeps the design doc's palette table equal to what ships", () => {
+    const doc = readFileSync(resolve(__dirname, "../../../docs/DESIGN.md"), "utf8");
+    const table = Object.fromEntries([...doc.matchAll(/^\| `(--[a-z0-9-]+)` \| `([^`]+)` \|/gm)].map((m) => [m[1], m[2]]));
+    for (const key of THEME_KEYS) expect(table[key], key).toBe(LIMINAL_THEME.colors[key]);
+  });
+
   it("keeps the Liminal preset equal to the stylesheet's defaults", () => {
     const tokens = rootTokens();
     for (const key of THEME_KEYS) expect(tokens[key], key).toBe(LIMINAL_THEME.colors[key]);

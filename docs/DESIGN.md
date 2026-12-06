@@ -11,23 +11,24 @@ talking, how good the connection is. The engine measures all of it, and the UI s
 ## Color
 
 The theme API is the 14 variables in `src/lib/themes.ts` (custom themes set them). Everything else
-derives from them, so a custom theme re-skins the whole app.
+derives from them, so a custom theme re-skins the whole app. This table is what ships: a test
+(`src/lib/__tests__/themes.test.ts`) holds it to the stylesheet.
 
 | Token | Liminal value | Use |
 |---|---|---|
-| `--bg-primary` | `#0f1012` | Chat and main content |
-| `--bg-secondary` | `#141518` | Sidebars, rail, settings nav |
-| `--bg-tertiary` | `#1a1b1f` | Raised: menus, popovers, modals, cards |
-| `--bg-hover` | `#212227` | Hovered rows on raised surfaces |
-| `--bg-input` | `#17181c` | Fields, composer |
-| `--border` | `#26282d` | Hairlines (1px) |
+| `--bg-primary` | `#090a0b` | Chat and main content |
+| `--bg-secondary` | `#0d0e10` | Sidebars, rail, settings nav |
+| `--bg-tertiary` | `#121316` | Raised: menus, popovers, modals, cards |
+| `--bg-hover` | `#191a1e` | Hovered rows on raised surfaces |
+| `--bg-input` | `#0f1013` | Fields, composer |
+| `--border` | `#1c1e22` | Hairlines (1px) |
 | `--text-primary` | `#ededef` | Body, names, titles |
 | `--text-secondary` | `#a3a6ad` | Descriptions, meta |
 | `--text-muted` | `#82858e` | Placeholders, disabled, timestamps |
 | `--accent` | `#22d3ee` | Primary actions, selection, focus, speaking |
 | `--accent-hover` | `#67e8f9` | Hover on accent |
 | `--danger` | `#f2555a` | Destructive actions, errors, disconnect |
-| `--radius` | `10px` | Cards, popovers, menus |
+| `--radius` | `10px` | Cards (room cards, the channel-start tile), popovers, menus |
 | `--radius-lg` | `14px` | Modals and sheets |
 
 Derived, defined once in `src/styles/base.css`:

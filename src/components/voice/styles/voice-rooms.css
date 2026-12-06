@@ -59,7 +59,7 @@
   margin: 0 var(--space-2) var(--space-1-5);
   --frame-bg: var(--bg-tertiary);
   --frame-border: var(--border);
-  --frame-radius: var(--radius-lg);
+  --frame-radius: var(--radius);
 
   position: relative;
   /* The surface is the GlideSurface inside; the padding includes its 1px border. */
