@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Lock, ShieldAlert } from "lucide-react";
 import type { DMChannel } from "@/types/shared.js";
+import type { KeyNotice } from "@/lib/dm-keys/account.js";
 import { useCryptoStore } from "@/stores/crypto.js";
 import { Button, Dialog } from "@/components/ui/index.js";
 import { RecoveryKeyField, unlockError } from "./RecoveryKeyField.js";
@@ -69,16 +70,69 @@ function UnlockPanel() {
   );
 }
 
-/** "Alice's encryption key changed", above the composer, until the person here looks at it. */
-function KeyChangeNotice({ other, onCompare }: { other: DMChannel["otherUser"]; onCompare: () => void }) {
+/**
+ * "Alice's encryption key changed", in place of the composer: nothing is sent to her until the
+ * person here accepts the new key, after comparing codes or not. Accepting takes the key this
+ * notice shows, and no later one.
+ */
+function KeyChangeNotice({ other, notice, onCompare }: { other: DMChannel["otherUser"]; notice: KeyNotice; onCompare: () => void }) {
   return (
     <div className="dm-keys-notice" role="status">
       <ShieldAlert aria-hidden="true" />
       <span className="dm-keys-notice-text">
-        {other.username}'s encryption key changed. That happens when someone starts over or removes a computer.
+        {other.username}'s encryption key changed. That happens when someone starts over or removes a computer. To send
+        again, compare codes with {other.username}, or accept the new key.
       </span>
-      <Button size="sm" variant="ghost" onClick={() => void useCryptoStore.getState().acknowledge(other.id)}>Got it</Button>
+      <Button size="sm" variant="ghost" onClick={() => void useCryptoStore.getState().acknowledge(other.id, notice.contact.keyId)}>
+        Accept new key
+      </Button>
       <Button size="sm" variant="secondary" onClick={onCompare}>Compare codes</Button>
+    </div>
+  );
+}
+
+/** A message that claimed to be theirs opened only with a key never seen for them: it wasn't shown. */
+function UnknownKeyNotice({ other, notice }: { other: DMChannel["otherUser"]; notice: KeyNotice }) {
+  return (
+    <div className="dm-keys-notice" role="status">
+      <ShieldAlert aria-hidden="true" />
+      <span className="dm-keys-notice-text">
+        A message said to be from {other.username} was sealed with a key {other.username} hasn't used, so Flux didn't
+        show it. Someone may be pretending to be them.
+      </span>
+      <Button size="sm" variant="ghost" onClick={() => void useCryptoStore.getState().acknowledge(other.id, notice.contact.keyId)}>
+        Got it
+      </Button>
+    </div>
+  );
+}
+
+/** A newer version of the key backup this computer couldn't trust: it kept its keys. */
+function BackupAlert() {
+  const [open, setOpen] = useState(false);
+  const { unlock } = useCryptoStore.getState();
+  return (
+    <div className="dm-keys-notice" role="status">
+      <ShieldAlert aria-hidden="true" />
+      <span className="dm-keys-notice-text">
+        Your key backup changed in a way this computer couldn't check, so it kept its keys. If you started over on another
+        computer, enter your new recovery key here.
+      </span>
+      <Button size="sm" variant="ghost" onClick={() => useCryptoStore.getState().dismissAlert()}>Got it</Button>
+      <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>Enter recovery key</Button>
+      <Dialog open={open} onClose={() => setOpen(false)} size="md" title="Enter your recovery key">
+        <div className="dm-keys-steps">
+          <RecoveryKeyField
+            action="Unlock"
+            autoFocus
+            onSubmit={async (input) => {
+              const error = unlockError(await unlock(input));
+              if (!error) setOpen(false);
+              return error;
+            }}
+          />
+        </div>
+      </Dialog>
     </div>
   );
 }
@@ -89,7 +143,9 @@ function KeyChangeNotice({ other, onCompare }: { other: DMChannel["otherUser"]; 
  */
 export function DMKeysGate({ dm, children }: { dm: DMChannel | undefined; children: ReactNode }) {
   const locked = useCryptoStore((s) => s.mode === "locked");
-  const changed = useCryptoStore((s) => (dm ? !!s.notices[dm.otherUser.id] : false));
+  const notice = useCryptoStore((s) => (dm ? s.notices[dm.otherUser.id] : undefined));
+  const alert = useCryptoStore((s) => s.alert);
+  const changed = notice?.kind === "changed";
   const mode = useCryptoStore((s) => s.mode);
   // Opened from the notice, it goes on to offer a re-share once the codes match. It lives here,
   // not in the notice, which goes away as soon as the new key is accepted.
@@ -104,8 +160,9 @@ export function DMKeysGate({ dm, children }: { dm: DMChannel | undefined; childr
   if (!dm) return children;
   return (
     <>
-      {changed && !locked && <KeyChangeNotice other={dm.otherUser} onCompare={() => setComparing(true)} />}
-      {locked ? <UnlockPanel /> : children}
+      {alert && !locked && <BackupAlert />}
+      {notice?.kind === "unknown-key" && !locked && <UnknownKeyNotice other={dm.otherUser} notice={notice} />}
+      {locked ? <UnlockPanel /> : changed ? <KeyChangeNotice other={dm.otherUser} notice={notice} onCompare={() => setComparing(true)} /> : children}
       <SafetyCodeDialog open={comparing} afterChange={changed} onClose={() => setComparing(false)} dmChannelId={dm.id} other={dm.otherUser} />
     </>
   );

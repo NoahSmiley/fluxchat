@@ -55,6 +55,65 @@ export function generateEcdhPair(): Promise<CryptoKeyPair> {
   return crypto.subtle.generateKey(ECDH, true, ["deriveKey", "deriveBits"]);
 }
 
+/**
+ * One of this computer's own keys: the public half as a JWK, the private half a CryptoKey that
+ * can't be exported, so script that runs in the page can use it while it runs but not take it.
+ */
+export interface DeviceKeyPair {
+  publicKey: JsonWebKey;
+  privateKey: CryptoKey;
+}
+
+const ECDSA = { name: "ECDSA", namedCurve: "P-256" } as const;
+const SIGNATURE = { name: "ECDSA", hash: "SHA-256" } as const;
+
+/** This computer's key that receives backup keys (ring.ts sealForDevice). */
+export async function generateDeviceKey(): Promise<DeviceKeyPair> {
+  const pair = await crypto.subtle.generateKey(ECDH, false, ["deriveKey", "deriveBits"]);
+  return { publicKey: await crypto.subtle.exportKey("jwk", pair.publicKey), privateKey: pair.privateKey };
+}
+
+/** This computer's key that signs the backup versions it writes (versions.ts). */
+export async function generateSigningKey(): Promise<DeviceKeyPair> {
+  const pair = await crypto.subtle.generateKey(ECDSA, false, ["sign", "verify"]);
+  return { publicKey: await crypto.subtle.exportKey("jwk", pair.publicKey), privateKey: pair.privateKey };
+}
+
+/** A device key kept as a JWK before, made one that can't be exported. */
+export function importDevicePrivate(jwk: JsonWebKey): Promise<CryptoKey> {
+  return crypto.subtle.importKey("jwk", jwk, ECDH, false, ["deriveKey", "deriveBits"]);
+}
+
+/** An ECDSA P-256 / SHA-256 signature, base64 of r || s. */
+export async function sign(privateKey: CryptoKey, data: Uint8Array): Promise<string> {
+  return toBase64(new Uint8Array(await crypto.subtle.sign(SIGNATURE, privateKey, concat(data))));
+}
+
+export async function verify(publicKey: JsonWebKey, signature: string, data: Uint8Array): Promise<boolean> {
+  try {
+    const { kty, crv, x, y } = publicKey;
+    const key = await crypto.subtle.importKey("jwk", { kty, crv, x, y }, ECDSA, false, ["verify"]);
+    return await crypto.subtle.verify(SIGNATURE, key, fromBase64(signature), concat(data));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether a stored key pair's private half belongs to its public half: an agreement with a
+ * temporary key comes out the same from either side only if it does.
+ */
+export async function pairMatches(pair: KeyPairJwk): Promise<boolean> {
+  try {
+    const temporary = await generateEcdhPair();
+    const ours = await ecdh(await importPrivate(pair.privateKey), temporary.publicKey);
+    const theirs = await ecdh(temporary.privateKey, await importPublic(pair.publicKey));
+    return ours.length === theirs.length && ours.every((v, i) => v === theirs[i]);
+  } catch {
+    return false;
+  }
+}
+
 export async function exportPair(pair: CryptoKeyPair): Promise<KeyPairJwk> {
   return {
     publicKey: await crypto.subtle.exportKey("jwk", pair.publicKey),

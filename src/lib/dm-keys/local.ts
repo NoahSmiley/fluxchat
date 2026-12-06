@@ -1,9 +1,12 @@
 // What each computer keeps of an account's DM keys, in IndexedDB `flux-dm-keys`, one record per
-// user id: the ring as last opened here, the backup key, this computer's device key and its
-// own key from before the account was set up. The 0.6 apps' `flux-crypto` database (one key
-// per install, whoever signs in) is only ever read: 0.6 can still open it.
+// user id: the ring as last opened here, the backup key, this computer's device keys and its
+// own key from before the account was set up. The device keys' private halves are CryptoKeys
+// that can't be exported. The 0.6 apps' `flux-crypto` database (one key per install, whoever
+// signs in) is only ever read: 0.6 can still open it.
 import type { ContactKey, Ring, StoredKey } from "./ring.js";
-import { exportPair, generateEcdhPair, randomBytes, toBase64Url, type KeyPairJwk } from "./primitives.js";
+import {
+  generateDeviceKey, generateSigningKey, importDevicePrivate, randomBytes, toBase64Url, type DeviceKeyPair, type KeyPairJwk,
+} from "./primitives.js";
 
 const DB_NAME = "flux-dm-keys";
 const ACCOUNTS = "accounts";
@@ -15,18 +18,27 @@ export interface LocalAccount {
   /** This computer's id in the account's ring. */
   deviceId: string;
   /** Receives the backup key when it changes (ring.ts sealForDevice). */
-  deviceKey: KeyPairJwk;
+  deviceKey: DeviceKeyPair;
+  /** Signs the backup versions this computer writes (versions.ts). */
+  signingKey: DeviceKeyPair;
   /** This computer's key for the account from before it was set up: the 0.6 identity, or a new one. */
   installKey: StoredKey | null;
-  /** The ring as last opened or written here, also kept while this computer can't open the latest. */
+  /**
+   * The install's 0.6 key, when another account signed in here carried it into its ring first
+   * (0.6 had one key per install): this account reads its 0.6 messages with it, here only.
+   */
+  legacyKey: StoredKey | null;
+  /** The ring of the newest version trusted here, kept while this computer can't open the latest. */
   ring: Ring | null;
   /** base64 of the backup key that opens `version`. */
   backupKey: string | null;
-  /** The newest backup version seen here; an older one offered later is not taken. */
+  /** The backup key as the recovery key seals it, in `version`. */
+  sealedKey: string | null;
+  /** The newest backup version trusted here; an older one offered later is not taken. */
   version: number;
-  /** Keys seen for other people before the account had a ring. */
+  /** Keys seen for other people that no version holds yet (they go into the next one). */
   contacts: Record<string, ContactKey>;
-  /** Conversation keys others re-shared while this computer had no ring, by DM channel id. */
+  /** Conversation keys others re-shared that no version holds yet, by DM channel id. */
   conversationKeys: Record<string, string[]>;
   /** "Save your recovery key" was offered here. */
   askedSetup: boolean;
@@ -63,31 +75,57 @@ async function transact<T>(idb: IDBFactory, store: string, mode: IDBTransactionM
   }
 }
 
-export async function newDevice(): Promise<Pick<LocalAccount, "deviceId" | "deviceKey">> {
-  return { deviceId: toBase64Url(randomBytes(12)), deviceKey: await exportPair(await generateEcdhPair()) };
+export async function newDevice(): Promise<Pick<LocalAccount, "deviceId" | "deviceKey" | "signingKey">> {
+  return { deviceId: toBase64Url(randomBytes(12)), deviceKey: await generateDeviceKey(), signingKey: await generateSigningKey() };
+}
+
+type StoredRecord = Omit<LocalAccount, "deviceKey" | "signingKey" | "legacyKey" | "sealedKey"> & {
+  deviceKey: DeviceKeyPair | KeyPairJwk;
+  signingKey?: DeviceKeyPair;
+  legacyKey?: StoredKey | null;
+  sealedKey?: string | null;
+};
+
+/** A record from before: its device key made unextractable, a signing key, the fields added since. */
+async function upgraded(stored: StoredRecord): Promise<{ account: LocalAccount; changed: boolean }> {
+  const device = stored.deviceKey;
+  const jwk = typeof (device.privateKey as JsonWebKey).d === "string" ? (device.privateKey as JsonWebKey) : null;
+  const account: LocalAccount = {
+    ...stored,
+    deviceKey: jwk ? { publicKey: device.publicKey, privateKey: await importDevicePrivate(jwk) } : (device as DeviceKeyPair),
+    signingKey: stored.signingKey ?? (await generateSigningKey()),
+    legacyKey: stored.legacyKey ?? null,
+    sealedKey: stored.sealedKey ?? null,
+  };
+  return { account, changed: !!jwk || !stored.signingKey || stored.legacyKey === undefined || stored.sealedKey === undefined };
 }
 
 /** The account's record on this computer, made on first use. */
 export async function loadAccount(idb: IDBFactory, userId: string): Promise<LocalAccount> {
   const stored = await transact(idb, ACCOUNTS, "readonly", (s) => {
     const req = s.get(userId);
-    return () => req.result as LocalAccount | undefined;
+    return () => req.result as StoredRecord | undefined;
   });
-  if (stored) return stored;
+  if (stored) {
+    const { account, changed } = await upgraded(stored);
+    if (changed) await saveAccount(idb, account);
+    return account;
+  }
   const fresh: LocalAccount = {
-    userId, ...(await newDevice()), installKey: null, ring: null, backupKey: null, version: 0, contacts: {}, conversationKeys: {},
-    askedSetup: false,
+    userId, ...(await newDevice()), installKey: null, legacyKey: null, ring: null, backupKey: null, sealedKey: null, version: 0,
+    contacts: {}, conversationKeys: {}, askedSetup: false,
   };
   // Two windows starting at once keep whichever was written first.
-  return transact(idb, ACCOUNTS, "readwrite", (s) => {
-    let kept = fresh;
+  const kept = await transact(idb, ACCOUNTS, "readwrite", (s) => {
+    let found: StoredRecord | null = null;
     const req = s.get(userId);
     req.onsuccess = () => {
-      if (req.result) kept = req.result as LocalAccount;
+      if (req.result) found = req.result as StoredRecord;
       else s.put(fresh, userId);
     };
-    return () => kept;
+    return () => found;
   });
+  return kept ? (await upgraded(kept)).account : fresh;
 }
 
 export async function saveAccount(idb: IDBFactory, account: LocalAccount): Promise<void> {

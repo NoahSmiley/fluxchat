@@ -8,7 +8,9 @@ import {
   type UnlockResult,
 } from "@/lib/dm-keys/account.js";
 import { deviceInfo } from "@/lib/dm-keys/device.js";
-import { LINK_TIMEOUT_MS, LinkCommitmentMismatch, LinkRequester, LinkResponder, type LinkMessage } from "@/lib/dm-keys/link.js";
+import {
+  LINK_TIMEOUT_MS, LinkCodeMismatch, LinkCommitmentMismatch, LinkRequester, LinkResponder, parseLinkMessage, type LinkMessage,
+} from "@/lib/dm-keys/link.js";
 import { generateRecoveryKey } from "@/lib/dm-keys/recovery-key.js";
 import { openExternal } from "@/lib/tauri.js";
 import { useAuthStore } from "@/stores/auth.js";
@@ -40,9 +42,24 @@ export interface RecoveryDialog {
   finishWhenApproved?: boolean;
 }
 
+/**
+ * Linking (docs/E2EE.md, "Linking a computer"). The new computer waits for one of the account's
+ * computers where Add a computer is open, then shows its code. The old one, once asked, waits
+ * for a request, then for the person to type that code (`attempts` wrong ones so far).
+ */
 export type LinkState =
   | { role: "new"; step: "waiting" | "code" | "done" | "failed"; code: string | null; error: string | null }
-  | { role: "old"; step: "checking" | "code" | "sending" | "done" | "refused" | "failed"; name: string; platform: string; code: string | null; error: string | null };
+  | { role: "old"; step: "listening" | "connecting" | "code" | "sending" | "done" | "refused" | "failed"; attempts: number; error: string | null };
+
+/** Sending to someone whose key changed waits until the person here accepts the new key. */
+export class SendHeld extends Error {
+  constructor() {
+    super("Their encryption key changed. Compare codes or accept the new key before sending.");
+  }
+}
+
+/** Wrong codes typed on the old computer before linking stops. */
+const LINK_CODE_ATTEMPTS = 3;
 
 /**
  * DM keys (docs/E2EE.md, "Direct messages"): the signed-in account's key ring on this computer,
@@ -54,6 +71,9 @@ interface CryptoState {
   /** Bumps whenever keys change, so open conversations decrypt again. */
   keysVersion: number;
   notices: Record<string, KeyNotice>;
+  /** A newer key backup version this computer couldn't trust: it kept its keys (docs/E2EE.md, "Trusting a version"). */
+  alert: "untrusted-backup" | null;
+  dismissAlert: () => void;
   recovery: RecoveryDialog | null;
   link: LinkState | null;
 
@@ -78,13 +98,24 @@ interface CryptoState {
   addOlderRecoveryKey: (input: string) => Promise<"ok" | "format" | "mismatch">;
   devices: () => Promise<AccountDevice[]>;
 
-  acknowledge: (userId: string) => Promise<void>;
+  /**
+   * Accepts `keyId` for them: the key they were shown with (a notice's, or the code's). `verified`
+   * when the codes were compared and matched. False if that isn't their key any more.
+   */
+  acknowledge: (userId: string, keyId: string, verified?: boolean) => Promise<boolean>;
   safetyCode: (otherUserId: string) => Promise<string | null>;
-  reshare: (dmChannelId: string, otherUserId: string) => Promise<void>;
+  /** The safety code with the key of theirs it is for, and whether codes were compared for that key. */
+  safetyCodeFor: (otherUserId: string) => Promise<{ code: string; keyId: string; verified: boolean } | null>;
+  /** Re-shares earlier messages, sealed to `keyId`, which must be the key accepted for them. */
+  reshare: (dmChannelId: string, otherUserId: string, keyId: string) => Promise<void>;
   receiveShares: (dmChannelId: string, otherUserId: string) => Promise<void>;
 
+  /** The new computer: asks the account's computers where Add a computer is open. */
   startLink: () => Promise<void>;
-  confirmLink: () => Promise<void>;
+  /** The old computer: Add a computer, answering one request for the next five minutes. */
+  listenForLink: () => void;
+  /** The old computer: the code typed from the new one. */
+  confirmLink: (code: string) => Promise<void>;
   cancelLink: () => void;
 }
 
@@ -160,7 +191,7 @@ let approvalAttempt = 0;
 export const useCryptoStore = create<CryptoState>((set, get) => {
   const sync = () => {
     if (!account) return;
-    set((s) => ({ mode: account!.mode, notices: Object.fromEntries(account!.notices), keysVersion: s.keysVersion + 1 }));
+    set((s) => ({ mode: account!.mode, notices: Object.fromEntries(account!.notices), alert: account!.alert, keysVersion: s.keysVersion + 1 }));
     if (askWhenStarted && account.mode !== "starting") {
       askWhenStarted = false;
       get().dmsOpened();
@@ -193,6 +224,7 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
     mode: "starting",
     keysVersion: 0,
     notices: {},
+    alert: null,
     recovery: null,
     link: null,
 
@@ -211,7 +243,7 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
       account = null;
       askWhenStarted = false;
       endLink();
-      set({ mode: "starting", notices: {}, recovery: null, keysVersion: get().keysVersion + 1 });
+      set({ mode: "starting", notices: {}, alert: null, recovery: null, keysVersion: get().keysVersion + 1 });
     },
 
     retry: async () => {
@@ -229,6 +261,7 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
     encryptDM: async (dmChannelId, otherUserId, text) => {
       const a = current();
       if (!a) throw new Error("Not signed in");
+      if (get().notices[otherUserId]?.kind === "changed") throw new SendHeld();
       return a.encrypt(dmChannelId, otherUserId, text);
     },
 
@@ -323,19 +356,23 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
 
     devices: async () => current()?.devices() ?? [],
 
-    acknowledge: async (userId) => {
-      await current()?.acknowledge(userId);
+    acknowledge: async (userId, keyId, verified = false) => {
+      const accepted = (await current()?.acknowledge(userId, keyId, verified)) ?? false;
       sync();
+      return accepted;
     },
 
     safetyCode: async (otherUserId) => current()?.safetyCode(otherUserId) ?? null,
 
-    reshare: async (dmChannelId, otherUserId) => {
-      const a = current();
-      if (!a) return;
-      await a.reshare(dmChannelId, otherUserId);
-      await a.acknowledge(otherUserId);
-      sync();
+    dismissAlert: () => {
+      current()?.dismissAlert();
+      set({ alert: null });
+    },
+
+    safetyCodeFor: async (otherUserId) => current()?.safetyCodeFor(otherUserId) ?? null,
+
+    reshare: async (dmChannelId, otherUserId, keyId) => {
+      await current()?.reshare(dmChannelId, otherUserId, keyId);
     },
 
     receiveShares: async (dmChannelId, otherUserId) => {
@@ -349,28 +386,46 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
       endLink({ role: "new", step: "waiting", code: null, error: null });
       const r = new LinkRequester(sendLink, a.userId);
       requester = r;
-      const info = await deviceInfo();
-      await r.start(info.name, info.platform);
+      await r.start();
       linkTimer = setTimeout(() => {
         if (requester === r) {
           sendLink({ kind: "cancel", requestId: r.requestId });
-          endLink({ role: "new", step: "failed", code: null, error: "No other computer answered. Open Flux on a computer where you're signed in, then try again." });
+          endLink({ role: "new", step: "failed", code: null, error: "No other computer answered. On a computer where you're signed in, open Settings > Privacy and choose Add a computer, then try again." });
         }
       }, LINK_TIMEOUT_MS);
     },
 
-    confirmLink: async () => {
+    listenForLink: () => {
+      if (current()?.mode !== "ready") return;
+      endLink({ role: "old", step: "listening", attempts: 0, error: null });
+      linkTimer = setTimeout(() => {
+        const link = get().link;
+        if (link?.role === "old" && link.step === "listening") endLink({ ...link, step: "failed", error: "No new computer asked to link. Try again when it is ready." });
+      }, LINK_TIMEOUT_MS);
+    },
+
+    confirmLink: async (code) => {
       const a = current();
       const r = responder;
       const link = get().link;
       const payload = a?.backupKeyForLink();
       if (!r || !payload || link?.role !== "old" || link.step !== "code") return;
-      // Done once the new computer says it opened the backup.
-      set({ link: { ...link, step: "sending" } });
+      set({ link: { ...link, step: "sending", error: null } });
       try {
-        await r.confirm(payload);
+        // Done once the new computer says it opened the backup.
+        await r.confirm(payload, code);
       } catch (e) {
-        endLink({ ...link, step: "failed", error: errorText(e) });
+        if (!(e instanceof LinkCodeMismatch)) {
+          endLink({ ...link, step: "failed", error: errorText(e) });
+          return;
+        }
+        const attempts = link.attempts + 1;
+        if (attempts < LINK_CODE_ATTEMPTS) {
+          set({ link: { ...link, step: "code", attempts, error: e.message } });
+          return;
+        }
+        sendLink({ kind: "cancel", requestId: r.requestId }, r.requester);
+        endLink({ ...link, step: "refused", attempts, error: null });
       }
     },
 
@@ -382,19 +437,23 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
   };
 });
 
-/** Linking messages from the account's other connections (docs/E2EE.md, "Linking a computer"). */
-async function onLink(from: number, message: LinkMessage) {
+/**
+ * Linking messages from the account's other connections (docs/E2EE.md, "Linking a computer"),
+ * checked for shape first: they come through the server. A request is answered only while Add a
+ * computer is open here.
+ */
+async function onLink(from: number, raw: unknown) {
   const store = useCryptoStore;
   const a = account;
-  if (!a) return;
+  const message = parseLinkMessage(raw);
+  if (!a || !message) return;
   const link = store.getState().link;
   try {
     if (message.kind === "request") {
-      // Only a computer that holds the ring can answer; one request at a time.
-      if (a.mode !== "ready" || link) return;
+      if (a.mode !== "ready" || link?.role !== "old" || link.step !== "listening") return;
       const r = new LinkResponder(sendLink, a.userId, from, message);
       responder = r;
-      store.setState({ link: { role: "old", step: "checking", name: message.name, platform: message.platform, code: null, error: null } });
+      store.setState({ link: { ...link, step: "connecting" } });
       await r.accept();
       clearTimeout(linkTimer);
       linkTimer = setTimeout(() => responder === r && store.getState().cancelLink(), LINK_TIMEOUT_MS);
@@ -403,19 +462,19 @@ async function onLink(from: number, message: LinkMessage) {
       if (code) store.setState({ link: { role: "new", step: "code", code, error: null } });
     } else if (message.kind === "reveal" && responder?.requestId === message.requestId && link?.role === "old") {
       try {
-        const code = await responder.revealed(from, message.publicKey);
-        store.setState({ link: { ...link, step: "code", code } });
+        await responder.revealed(from, message.publicKey);
+        store.setState({ link: { ...link, step: "code" } });
       } catch (e) {
         if (!(e instanceof LinkCommitmentMismatch)) throw e;
         sendLink({ kind: "cancel", requestId: message.requestId }, from);
         clearTimeout(linkTimer);
         responder = null;
-        store.setState({ link: { ...link, step: "refused", code: null, error: null } });
+        store.setState({ link: { ...link, step: "refused", error: null } });
       }
     } else if (message.kind === "payload" && requester?.requestId === message.requestId) {
       const r = requester;
-      const { backupKey } = await r.received(from, message.sealed);
-      await a.joinWithBackupKey(new Uint8Array(backupKey));
+      const { backupKey, version } = await r.received(from, message.sealed);
+      await a.joinWithBackupKey(new Uint8Array(backupKey), version);
       sendLink({ kind: "done", requestId: r.requestId });
       clearTimeout(linkTimer);
       requester = null;
@@ -456,7 +515,7 @@ gateway.on((event) => {
       void a.backupChanged(event.version).catch((e) => dbg("crypto", "Reading the new key backup failed:", e));
       return;
     case "dm_link":
-      void onLink(event.from, event.payload as LinkMessage);
+      void onLink(event.from, event.payload);
       return;
   }
 });

@@ -1,0 +1,167 @@
+// The DM keys after the security review (docs/E2EE.md, "Trusting a version"): what the review's
+// own proofs (review-poc.test.ts) don't already pin down.
+import { describe, expect, it } from "vitest";
+import { IDBFactory } from "fake-indexeddb";
+import { ApiError } from "@/lib/api/base.js";
+import { loadAccount, saveAccount } from "../local.js";
+import { exportPair, generateEcdhPair, keyId, parseWireKey, randomBytes, toBase64 } from "../primitives.js";
+import { generateRecoveryKey, openBackupKey } from "../recovery-key.js";
+import { openRing } from "../ring.js";
+import { verifyVersion } from "../versions.js";
+import { Computer } from "./computers.js";
+import { FakeServer } from "./fake-server.js";
+
+const DM = "dm-ab";
+
+function setting() {
+  const server = new FakeServer();
+  server.dm(DM, "alice", "bob");
+  return server;
+}
+
+describe("DM keys, hardened", () => {
+  it("keeps this computer's device keys where page script can use them but not take them, upgrading older records", async () => {
+    const idb = new IDBFactory();
+    const fresh = await loadAccount(idb, "alice");
+    for (const pair of [fresh.deviceKey, fresh.signingKey]) {
+      expect(pair.privateKey).toBeInstanceOf(CryptoKey);
+      expect(pair.privateKey.extractable).toBe(false);
+      await expect(crypto.subtle.exportKey("jwk", pair.privateKey)).rejects.toThrow();
+    }
+    // A record from before kept its device key as a JWK and had no signing key.
+    const jwk = await exportPair(await generateEcdhPair());
+    const { signingKey: _gone, legacyKey: _l, sealedKey: _s, ...older } = fresh;
+    await saveAccount(idb, { ...older, userId: "bob", deviceKey: jwk } as unknown as typeof fresh);
+    const upgraded = await loadAccount(idb, "bob");
+    expect(upgraded.deviceKey.publicKey).toEqual(jwk.publicKey);
+    expect(upgraded.deviceKey.privateKey.extractable).toBe(false);
+    expect(upgraded.signingKey.privateKey.extractable).toBe(false);
+    // Saved that way: the JWK is gone from the record.
+    expect(JSON.stringify(await loadAccount(idb, "bob"))).not.toContain(jwk.privateKey.d);
+  });
+
+  it("signs every version it writes, as the computer that wrote it", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    const [version] = server.user("alice").backups;
+    expect(version.writer).toBe(mac.account.local!.deviceId);
+    const signingKey = mac.account.ring!.devices.find((d) => d.id === version.writer)!.signingKey!;
+    const signed = { ...version, userId: "alice", writer: version.writer! };
+    expect(await verifyVersion(signed, version.signature!, signingKey)).toBe(true);
+    expect(await verifyVersion({ ...signed, data: version.data.slice(1) }, version.signature!, signingKey)).toBe(false);
+  });
+
+  it("after a version it can't trust: stays ready, says so, and writes the account's own over it", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    const thief = server.apiFor("alice");
+    const latest = (await thief.getKeyBackup()).backup!;
+    await thief.putKeyBackup({
+      expectedVersion: latest.version, publicKey: latest.publicKey, sealedKey: toBase64(randomBytes(60)), deviceKeys: {},
+      data: toBase64(randomBytes(100)), pastPublicKeys: [],
+    });
+    await server.settle();
+    expect(mac.account.mode).toBe("ready");
+    expect(mac.account.alert).toBe("untrusted-backup");
+    // The newest version is the account's again: the recovery key opens it.
+    const backups = server.user("alice").backups;
+    const newest = backups[backups.length - 1];
+    expect(newest.version).toBe(latest.version + 2);
+    const backupKey = await openBackupKey(newest.sealedKey, recovery, "alice");
+    const current = await keyId(parseWireKey(newest.publicKey)!);
+    await expect(openRing(newest.data, backupKey, "alice", newest.version, current)).resolves.toMatchObject({ userId: "alice" });
+  });
+
+  it("won't write over versions it can't check when some between are gone", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const win = new Computer(server, "Windows");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await win.signIn("alice");
+    await win.account.unlock(recovery);
+    win.goOffline();
+    // While Windows is away, Mac replaces the recovery key (a new backup key, signed by Mac)
+    // and nine more versions follow: the server keeps the newest eight.
+    await mac.account.replaceRecoveryKey(generateRecoveryKey());
+    const thief = server.apiFor("alice");
+    for (let i = 0; i < 9; i++) {
+      const latest = (await thief.getKeyBackup()).backup!;
+      await thief.putKeyBackup({
+        expectedVersion: latest.version, publicKey: latest.publicKey, sealedKey: latest.sealedKey, deviceKeys: latest.deviceKeys,
+        data: toBase64(randomBytes(100)), pastPublicKeys: [],
+      });
+    }
+    const before = server.user("alice").backups.length;
+    await win.signIn("alice");
+    // It can't tell the newer versions from forgeries: it keeps its keys and writes nothing.
+    expect(win.account.mode).toBe("ready");
+    expect(win.account.alert).toBe("untrusted-backup");
+    expect(server.user("alice").backups.length).toBe(before);
+  });
+
+  it("counts a version as written when only the answer was lost", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    await mac.signIn("alice");
+    const honest = server.apiFor.bind(server);
+    let lose = true;
+    server.apiFor = (userId: string) => {
+      const api = honest(userId);
+      return {
+        ...api,
+        putKeyBackup: async (write, grant) => {
+          const answer = await api.putKeyBackup(write, grant);
+          if (lose) {
+            lose = false;
+            throw new TypeError("Failed to fetch");
+          }
+          return answer;
+        },
+      };
+    };
+    await mac.signIn("alice");
+    await expect(mac.account.setUp(generateRecoveryKey())).resolves.toBeUndefined();
+    expect(server.user("alice").backups.length).toBe(1);
+    expect(mac.account.mode).toBe("ready");
+  });
+
+  it("won't join from a link when the server's backup is older than the linking computer's", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const fresh = new Computer(server, "New PC");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    await fresh.signIn("alice");
+    const { backupKey, version } = mac.account.backupKeyForLink()!;
+    await expect(fresh.account.joinWithBackupKey(new Uint8Array(backupKey), version + 3)).rejects.toThrow(/older than your other computer/);
+    expect(fresh.account.mode).toBe("locked");
+    await fresh.account.joinWithBackupKey(new Uint8Array(backupKey), version);
+    expect(fresh.account.mode).toBe("ready");
+  });
+
+  it("reads a contact's keys one by one: a malformed one is skipped, the rest still work", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const pc = new Computer(server, "Bob's PC");
+    await mac.signIn("alice");
+    await pc.signIn("bob");
+    const hello = await pc.send(DM, "alice", "hello");
+    server.user("bob").history.set(btoa(JSON.stringify({ kty: "EC", crv: "P-256", x: "AAAA", y: "AAAA" })), { firstSeen: "", lastSeen: "9" });
+    mac.account.clearCaches();
+    expect(await mac.read(hello, "bob")).toBe("hello");
+  });
+
+  it("refuses a public key that isn't a point on P-256, as the server does", async () => {
+    const server = setting();
+    const bad = btoa(JSON.stringify({ kty: "EC", crv: "P-256", x: "A".repeat(43), y: "A".repeat(43) }));
+    await expect(server.apiFor("bob").setPublicKey(bad)).rejects.toBeInstanceOf(ApiError);
+    expect(server.user("bob").history.size).toBe(0);
+  });
+});

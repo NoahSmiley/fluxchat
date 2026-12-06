@@ -5,6 +5,7 @@ import { ApiError } from "@/lib/api/base.js";
 import type { DeviceSeen, KeyBackup, KeyBackupWrite, KeyShare, PublicKeyHistory } from "@/lib/api/dmKeys.js";
 import type { DMMessage } from "@/types/shared.js";
 import type { DMKeysApi } from "../account.js";
+import { importPublic, parseWireKey } from "../primitives.js";
 
 type Event =
   | { type: "dm_key_changed"; userId: string }
@@ -16,17 +17,32 @@ interface User {
   history: Map<string, { firstSeen: string; lastSeen: string }>;
   backups: KeyBackup[];
   devices: Map<string, DeviceSeen>;
+  removedDevices: Set<string>;
 }
 
 let clock = Date.parse("2026-12-06T12:00:00Z");
 const tick = () => new Date((clock += 1000)).toISOString();
 
 // keys.rs's limits.
-const validKey = (key: string) => key.length > 0 && key.length <= 1024;
+const MAX_HISTORY = 256;
+const KEPT_VERSIONS = 8;
+const KEPT_EARLIER_SEALS = 8;
+const KEPT_SHARES = 16;
+/** A public key as the apps send it: base64 of a JWK for a point on P-256. */
+async function validKey(key: string): Promise<boolean> {
+  const jwk = key.length > 0 && key.length <= 1024 ? parseWireKey(key) : null;
+  return !!jwk && (await importPublic(jwk).then(() => true, () => false));
+}
 const validDeviceId = (id: string) => /^[A-Za-z0-9_-]{1,64}$/.test(id);
-function validBackup(w: KeyBackupWrite): boolean {
+async function validBackup(w: KeyBackupWrite): Promise<boolean> {
+  const keys = await Promise.all([w.publicKey, ...w.pastPublicKeys].map(validKey));
+  return keys.every(Boolean) && shapeOk(w);
+}
+function shapeOk(w: KeyBackupWrite): boolean {
   const devices = Object.entries(w.deviceKeys);
-  return w.expectedVersion >= 0 && validKey(w.publicKey) && w.pastPublicKeys.length <= 256 && w.pastPublicKeys.every(validKey)
+  return w.expectedVersion >= 0 && w.pastPublicKeys.length <= 256 && (w.writer === undefined || validDeviceId(w.writer))
+    && (w.signature === undefined || (w.signature.length > 0 && w.signature.length <= 256))
+    && (w.removeDevices ?? []).every(validDeviceId)
     && w.sealedKey.length > 0 && w.sealedKey.length <= 1024 && w.data.length > 0 && w.data.length <= 1 << 20
     && devices.length <= 64 && devices.every(([id, sealed]) => validDeviceId(id) && typeof sealed === "string" && sealed.length > 0 && sealed.length <= 1024);
 }
@@ -58,7 +74,7 @@ export class FakeServer {
   user(id: string): User {
     let u = this.users.get(id);
     if (!u) {
-      u = { current: null, history: new Map(), backups: [], devices: new Map() };
+      u = { current: null, history: new Map(), backups: [], devices: new Map(), removedDevices: new Set() };
       this.users.set(id, u);
     }
     return u;
@@ -119,6 +135,24 @@ export class FakeServer {
     user.history.set(key, { firstSeen: known?.firstSeen ?? now, lastSeen: now });
   }
 
+  /** The most recently seen MAX_HISTORY keys, and the current one. */
+  private trimHistory(userId: string) {
+    const user = this.user(userId);
+    const keep = new Set([...user.history].sort(([, a], [, b]) => b.lastSeen.localeCompare(a.lastSeen)).slice(0, MAX_HISTORY).map(([k]) => k));
+    for (const key of user.history.keys()) if (!keep.has(key) && key !== user.current) user.history.delete(key);
+  }
+
+  /** The newest KEPT_VERSIONS, and the newest version of up to KEPT_EARLIER_SEALS older sealed keys. */
+  private pruneVersions(userId: string) {
+    const user = this.user(userId);
+    const newest = user.backups.slice(-KEPT_VERSIONS);
+    const recent = new Set(newest.map((b) => b.sealedKey));
+    const earlier = new Map<string, KeyBackup>();
+    for (const b of user.backups.slice(0, -KEPT_VERSIONS)) if (!recent.has(b.sealedKey)) earlier.set(b.sealedKey, b);
+    const kept = [...earlier.values()].sort((a, b) => b.version - a.version).slice(0, KEPT_EARLIER_SEALS);
+    user.backups = [...kept.sort((a, b) => a.version - b.version), ...newest];
+  }
+
   private setCurrent(userId: string, key: string, firstBackup = false) {
     const user = this.user(userId);
     const previous = user.current;
@@ -143,16 +177,18 @@ export class FakeServer {
     return {
       setPublicKey: async (publicKey) => {
         call("setPublicKey");
-        if (!validKey(publicKey)) throw new ApiError(400, { error: "Invalid public key" });
-        this.record(userId, publicKey);
+        if (!(await validKey(publicKey))) throw new ApiError(400, { error: "Invalid public key" });
+        // Once set up, nothing a 0.6 app (or a stolen session) uploads goes into the history.
         if (!this.legacy && this.user(userId).backups.length > 0) throw new ApiError(409, { error: "This account's DM key comes from its key backup" });
+        this.record(userId, publicKey);
         this.setCurrent(userId, publicKey);
+        this.trimHistory(userId);
       },
       getPublicKey: async (id) => ({ publicKey: this.user(id).current }),
       getPublicKeys: async (id): Promise<PublicKeyHistory> => {
         notFound();
         const u = this.user(id);
-        const keys = [...u.history].map(([publicKey, seen]) => ({ publicKey, ...seen })).sort((a, b) => b.lastSeen.localeCompare(a.lastSeen));
+        const keys = [...u.history].sort(([, a], [, b]) => b.lastSeen.localeCompare(a.lastSeen)).slice(0, MAX_HISTORY).map(([publicKey]) => ({ publicKey }));
         return { current: u.current, setUp: u.backups.length > 0, keys };
       },
       getKeyBackup: async (version) => {
@@ -170,32 +206,41 @@ export class FakeServer {
       putKeyBackup: async (write: KeyBackupWrite, grant?: string) => {
         notFound();
         call("putKeyBackup");
-        if (!validBackup(write)) throw new ApiError(400, { error: "Invalid key backup" });
+        if (!(await validBackup(write))) throw new ApiError(400, { error: "Invalid key backup" });
         if (this.held && this.holding === userId) await new Promise<void>((go) => this.held!.push(go));
         const user = this.user(userId);
-        const latest = user.backups.length;
+        const latest = user.backups[user.backups.length - 1]?.version ?? 0;
         if (write.expectedVersion !== latest) {
           this.conflicts++;
           throw new ApiError(409, { error: "The key backup changed meanwhile", version: latest });
         }
         // Once set up, a new key needs a fresh approval, used up by the change.
-        if (latest > 0 && user.current !== null && user.current !== write.publicKey) {
-          if (!grant || this.grants.get(grant) !== userId) {
-            throw new ApiError(403, { error: "Changing your encryption key needs you to approve it in Athion first", reauth: true });
-          }
-          this.grants.delete(grant);
+        const changesKey = latest > 0 && user.current !== null && user.current !== write.publicKey;
+        const approved = changesKey && !!grant && this.grants.get(grant) === userId;
+        if (changesKey && !approved) {
+          throw new ApiError(403, { error: "Changing your encryption key needs you to approve it in Athion first", reauth: true });
         }
+        if ((write.removeDevices ?? []).length > 0 && !approved) throw new ApiError(400, { error: "Removing a computer gives the account a new key" });
+        if (approved) this.grants.delete(grant!);
         const version = latest + 1;
-        const { publicKey, sealedKey, deviceKeys, data } = write;
-        user.backups.push({ version, publicKey, sealedKey, deviceKeys, data, createdAt: tick() });
-        for (const key of [...write.pastPublicKeys, publicKey]) this.record(userId, key);
+        const { publicKey, sealedKey, deviceKeys, data, writer, signature } = write;
+        user.backups.push({ version, publicKey, sealedKey, deviceKeys, data, createdAt: tick(), writer: writer ?? null, signature: signature ?? null });
+        // Keys others read with: the first backup's and approved changes' only.
+        for (const key of [...write.pastPublicKeys, publicKey]) if (latest === 0 || approved || user.history.has(key)) this.record(userId, key);
+        for (const id of write.removeDevices ?? []) {
+          user.removedDevices.add(id);
+          user.devices.delete(id);
+        }
+        this.pruneVersions(userId);
         this.setCurrent(userId, publicKey, latest === 0);
+        this.trimHistory(userId);
         this.emit(userId, { type: "dm_key_backup_changed", version });
         return { version };
       },
       touchDevice: async (id) => {
         notFound();
         if (!validDeviceId(id)) throw new ApiError(400, { error: "Invalid device id" });
+        if (this.user(userId).removedDevices.has(id)) throw new ApiError(410, { error: "This computer was removed from your account" });
         const now = tick();
         const devices = this.user(userId).devices;
         devices.set(id, { id, createdAt: devices.get(id)?.createdAt ?? now, lastSeen: now });
@@ -214,6 +259,8 @@ export class FakeServer {
         if (!pair?.includes(userId)) throw new ApiError(403, { error: "Not a participant in this DM" });
         const recipientId = pair[0] === userId ? pair[1] : pair[0];
         this.shares.push({ id: `s${this.shares.length + 1}`, dmChannelId, senderId: userId, recipientId, data, createdAt: tick() });
+        const mine = this.shares.filter((share) => share.dmChannelId === dmChannelId && share.senderId === userId);
+        for (const old of mine.slice(0, -KEPT_SHARES)) this.shares.splice(this.shares.indexOf(old), 1);
         this.emit(recipientId, { type: "dm_key_share", dmChannelId });
       },
       getKeyShares: async (dmChannelId) => {

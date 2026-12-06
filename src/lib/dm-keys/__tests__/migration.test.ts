@@ -182,7 +182,9 @@ describe("from 0.6 to key backups", () => {
     expect(code).toMatch(/^\d{5}( \d{5}){5}$/);
     expect(await pc.account.safetyCode("alice")).toBe(code);
 
-    // Having compared them, she re-shares: he reads everything again; nothing else could open it.
+    // Having compared them, she accepts the key the code was for and re-shares to it: he reads
+    // everything again; nothing else could open it.
+    expect(await mac.account.acknowledge("bob")).toBe(true);
     await mac.account.reshare(DM, "bob");
     expect(await pc.account.receiveShares(DM, "alice")).toBe(true);
     await readsAll(pc, "alice", [...messages, later], [...texts, "sent before the data was cleared"]);

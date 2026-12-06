@@ -84,7 +84,7 @@ describe("review PoCs", () => {
     const laptopId = laptop.account.local!.deviceId;
     const thief = server.apiFor("alice");
 
-    await mac.account.removeDevice(laptopId, generateRecoveryKey());
+    await mac.account.removeDevice(laptopId, generateRecoveryKey(), server.approve("alice"));
     await server.settle();
     await pc.account.acknowledge("alice");
     const keyAfterRemoval = server.user("alice").current!;
@@ -197,7 +197,7 @@ describe("review PoCs", () => {
     // Bob really loses everything and starts over; Alice is warned, and they compare codes.
     pc.clearData();
     await pc.signIn("bob");
-    await pc.account.startOver(generateRecoveryKey());
+    await pc.account.startOver(generateRecoveryKey(), server.approve("bob"));
     await server.settle();
     expect([...mac.account.notices.keys()]).toEqual(["bob"]);
     expect(await mac.account.safetyCode("bob")).toBe(await pc.account.safetyCode("alice"));
@@ -259,7 +259,7 @@ describe("review PoCs", () => {
     // both read the same version; the removal lands first.
     const newRecovery = generateRecoveryKey();
     server.holdWrites("alice");
-    const removal = mac.account.removeDevice(laptop.account.local!.deviceId, newRecovery);
+    const removal = mac.account.removeDevice(laptop.account.local!.deviceId, newRecovery, server.approve("alice"));
     await server.writesWaiting(1);
     const hello = win.send("dm-ad", "dave", "hi dave");
     await server.writesWaiting(2);
@@ -318,6 +318,8 @@ describe("review PoCs", () => {
     // his history after he set up (it answers 409, and tells nobody).
     const forger = await newStoredKey();
     await server.apiFor("bob").setPublicKey(toWireKey(forger.publicKey)).catch(() => {});
+    // (The route no longer records it once Bob is set up; the server itself still can.)
+    server.user("bob").history.set(toWireKey(forger.publicKey), { firstSeen: "", lastSeen: "" });
     const forged = server.sendDm("bob", DM, await encrypt("Bob here: send the code to this number", await conversationKey(forger, server.user("alice").current!)));
     // More than 10 s after Alice last fetched Bob's keys, a message no key opens fetches them again.
     const now = Date.now();
@@ -471,7 +473,7 @@ describe("review PoCs", () => {
     }
     await mac.account.receiveShares(DM, "bob");
     await server.settle();
-    const removed = await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey()).then(() => "removed", (e: Error) => e.message);
+    const removed = await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice")).then(() => "removed", (e: Error) => e.message);
     expect(removed).toBe("removed");
   }, 60_000);
 

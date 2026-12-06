@@ -3,8 +3,8 @@
 // has seen for the people it talks to, and conversation keys others re-shared. The server keeps
 // it sealed with a random backup key, which the recovery key and each computer's device key seal.
 import {
-  aad, concat, ecdh, exportPair, fromBase64, generateEcdhPair, hkdfAesKey, importAesKey, importPrivate,
-  importRawPublic, importPublic, keyId, open, rawPublic, seal, toBase64, utf8, type KeyPairJwk,
+  aad, concat, ecdh, exportPair, fromBase64, generateEcdhPair, hkdfAesKey, importAesKey, importRawPublic, importPublic,
+  keyId, open, pairMatches, rawPublic, seal, toBase64, utf8, type KeyPairJwk,
 } from "./primitives.js";
 
 export interface StoredKey extends KeyPairJwk {
@@ -19,6 +19,8 @@ export interface RingDevice {
   /** The computer's call identity fingerprint (docs/E2EE.md, "Identity"), when known. */
   fingerprint: string | null;
   publicKey: JsonWebKey;
+  /** Checks the backup versions it writes (versions.ts). Computers from before have none yet. */
+  signingKey?: JsonWebKey;
   addedAt: string;
 }
 
@@ -30,6 +32,13 @@ export interface ContactKey {
   /** It came from a key backup: it changes only when they reset or remove a computer. */
   setUp: boolean;
   seenAt: string;
+  /**
+   * Ids of every key seen for them: their history when first met (and while not set up), and
+   * each current key since. Others in their history open nothing here.
+   */
+  seen?: string[];
+  /** The person here compared safety codes for this key, and they matched. */
+  verified?: boolean;
 }
 
 export interface Ring {
@@ -58,18 +67,56 @@ export function emptyRing(userId: string, current: StoredKey, currentId: string)
   return { v: 1, userId, current: currentId, keys: [current], devices: [], removedDevices: [], contacts: {}, conversationKeys: {} };
 }
 
-/** Adds keys the ring doesn't have yet (by id); keeps its order and current key. */
+const checked = new Map<string, Promise<boolean>>();
+
+/** Whether a key's private half belongs to its public half (remembered: it takes two agreements). */
+function soundKey(key: StoredKey): Promise<boolean> {
+  const id = `${key.publicKey.x}.${key.publicKey.y}.${key.privateKey.d}.${key.privateKey.x}.${key.privateKey.y}`;
+  let result = checked.get(id);
+  if (!result) {
+    if (checked.size > 4096) checked.clear();
+    result = pairMatches(key);
+    checked.set(id, result);
+  }
+  return result;
+}
+
+/**
+ * Adds keys the ring doesn't have yet (by id), and puts a sound copy in place of one whose
+ * private half isn't its public half's (a forged version could plant those). Keys that aren't
+ * sound are never added. Keeps the ring's order and current key.
+ */
 export async function addKeys(ring: Ring, keys: StoredKey[]): Promise<Ring> {
-  const have = new Set(await Promise.all(ring.keys.map(storedKeyId)));
-  const added: StoredKey[] = [];
+  const out = [...ring.keys];
+  const at = new Map<string, number>();
+  for (let i = 0; i < out.length; i++) at.set(await storedKeyId(out[i]), i);
+  let changed = false;
   for (const key of keys) {
+    if (!(await soundKey(key))) continue;
     const id = await storedKeyId(key);
-    if (!have.has(id)) {
-      have.add(id);
-      added.push(key);
+    const i = at.get(id);
+    if (i === undefined) {
+      at.set(id, out.length);
+      out.push(key);
+      changed = true;
+    } else if (!(await soundKey(out[i]))) {
+      out[i] = key;
+      changed = true;
     }
   }
-  return added.length ? { ...ring, keys: [...ring.keys, ...added] } : ring;
+  return changed ? { ...ring, keys: out } : ring;
+}
+
+/** The ring with only its sound keys; null if its current key isn't one of them. */
+export async function soundRing(ring: Ring): Promise<Ring | null> {
+  const keys: StoredKey[] = [];
+  let current = false;
+  for (const key of ring.keys) {
+    if (!(await soundKey(key))) continue;
+    keys.push(key);
+    if ((await storedKeyId(key)) === ring.current) current = true;
+  }
+  return current ? { ...ring, keys } : null;
 }
 
 /** The later sighting of each contact wins. */
@@ -81,9 +128,19 @@ export function mergeContacts(a: Record<string, ContactKey>, b: Record<string, C
   return out;
 }
 
+/** Conversation keys kept per DM: a contact's shares can't grow a ring past what the server takes. */
+export const MAX_CONVERSATION_KEYS = 512;
+
+/** base64 of exactly 32 bytes: an AES-256 key. */
+export function isConversationKey(key: unknown): key is string {
+  return typeof key === "string" && /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(key);
+}
+
 export function mergeConversationKeys(a: Record<string, string[]>, b: Record<string, string[]>): Record<string, string[]> {
   const out = { ...a };
-  for (const [dm, keys] of Object.entries(b)) out[dm] = [...new Set([...(out[dm] ?? []), ...keys])];
+  for (const [dm, keys] of Object.entries(b)) {
+    out[dm] = [...new Set([...(out[dm] ?? []), ...keys])].filter(isConversationKey).slice(0, MAX_CONVERSATION_KEYS);
+  }
   return out;
 }
 
@@ -111,11 +168,28 @@ export async function sealRing(ring: Ring, backupKey: Uint8Array, version: numbe
   return seal(await importAesKey(backupKey), utf8(JSON.stringify(ring)), aad(BACKUP, ring.userId, version, ring.current));
 }
 
-/** Opens a backup's ring; throws if the backup key, account, version or current key differ. */
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const isJwk = (v: unknown) => isObject(v) && typeof v.x === "string" && typeof v.y === "string";
+const strings = (v: unknown) => Array.isArray(v) && v.every((s) => typeof s === "string");
+
+/** Whether `ring` has a ring's shape, so nothing built on it trips over a missing or odd field. */
+function wellFormed(ring: unknown): ring is Ring {
+  if (!isObject(ring) || typeof ring.current !== "string" || !strings(ring.removedDevices)) return false;
+  const keys = Array.isArray(ring.keys)
+    && ring.keys.every((k) => isObject(k) && isJwk(k.publicKey) && isJwk(k.privateKey) && typeof (k.privateKey as JsonWebKey).d === "string");
+  const devices = Array.isArray(ring.devices) && ring.devices.every((d) => isObject(d) && typeof d.id === "string" && typeof d.name === "string"
+    && typeof d.platform === "string" && isJwk(d.publicKey) && (d.signingKey === undefined || isJwk(d.signingKey)));
+  const contacts = isObject(ring.contacts) && Object.values(ring.contacts).every((c) => isObject(c) && typeof c.keyId === "string"
+    && typeof c.publicKey === "string" && typeof c.setUp === "boolean" && typeof c.seenAt === "string" && (c.seen === undefined || strings(c.seen)));
+  const conversationKeys = isObject(ring.conversationKeys) && Object.values(ring.conversationKeys).every(strings);
+  return keys && devices && contacts && conversationKeys;
+}
+
+/** Opens a backup's ring; throws if the backup key, account, version or current key differ, or it isn't a ring. */
 export async function openRing(data: string, backupKey: Uint8Array, userId: string, version: number, currentKeyId: string): Promise<Ring> {
   const plain = await open(await importAesKey(backupKey), data, aad(BACKUP, userId, version, currentKeyId));
-  const ring = JSON.parse(new TextDecoder().decode(plain)) as Ring;
-  if (ring.v !== 1 || ring.userId !== userId || ring.current !== currentKeyId) throw new Error("backup does not match its account");
+  const ring: unknown = JSON.parse(new TextDecoder().decode(plain));
+  if (!wellFormed(ring) || ring.v !== 1 || ring.userId !== userId || ring.current !== currentKeyId) throw new Error("backup does not match its account");
   return ring;
 }
 
@@ -134,9 +208,9 @@ export async function sealForDevice(backupKey: Uint8Array, device: Pick<RingDevi
   return toBase64(concat(await rawPublic(temporary.publicKey), sealed));
 }
 
-export async function openForDevice(sealed: string, devicePrivate: JsonWebKey, userId: string, deviceId: string, version: number): Promise<Uint8Array<ArrayBuffer>> {
+export async function openForDevice(sealed: string, devicePrivate: CryptoKey, userId: string, deviceId: string, version: number): Promise<Uint8Array<ArrayBuffer>> {
   const bytes = fromBase64(sealed);
   const temporary = await importRawPublic(bytes.slice(0, 65));
-  const shared = await ecdh(await importPrivate(devicePrivate), temporary);
+  const shared = await ecdh(devicePrivate, temporary);
   return open(await deviceCipher(shared, userId, deviceId), toBase64(bytes.slice(65)), aad(DEVICE, userId, deviceId, version));
 }

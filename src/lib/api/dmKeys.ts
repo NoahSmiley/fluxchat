@@ -7,8 +7,8 @@ export interface PublicKeyHistory {
   current: string | null;
   /** The current key comes from a key backup: it changes only when they reset or remove a computer. */
   setUp: boolean;
-  /** Every key they have had, most recently seen first. */
-  keys: { publicKey: string; firstSeen: string; lastSeen: string }[];
+  /** Keys they have had, most recently seen first (the server keeps 256). */
+  keys: { publicKey: string; firstSeen?: string; lastSeen?: string }[];
 }
 
 export interface KeyBackup {
@@ -22,6 +22,9 @@ export interface KeyBackup {
   /** The ring sealed by the backup key. */
   data: string;
   createdAt: string;
+  /** The computer that wrote it, and its signature over it (dm-keys/versions.ts). */
+  writer?: string | null;
+  signature?: string | null;
 }
 
 export interface KeyBackupWrite {
@@ -32,6 +35,10 @@ export interface KeyBackupWrite {
   deviceKeys: Record<string, string>;
   data: string;
   pastPublicKeys: string[];
+  writer?: string;
+  signature?: string;
+  /** Computers this version removes: the server signs their sessions out (needs a grant). */
+  removeDevices?: string[];
 }
 
 export interface DeviceSeen {

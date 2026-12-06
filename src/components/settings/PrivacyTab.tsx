@@ -55,8 +55,10 @@ function Computers() {
       ))}
       <SettingsRow
         label="Add a computer"
-        description="Sign in to Flux on it and choose Link from another computer. A code appears on both, to check they match."
-      />
+        description="On the new computer, sign in to Flux and choose Link from another computer. Then type here the code it shows."
+      >
+        <Button onClick={() => useCryptoStore.getState().listenForLink()}>Add a computer</Button>
+      </SettingsRow>
       <Dialog
         open={!!removing}
         onClose={() => setRemoving(null)}

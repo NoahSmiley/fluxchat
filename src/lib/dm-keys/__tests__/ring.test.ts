@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { exportPair, generateEcdhPair } from "../primitives.js";
+import { exportPair, generateEcdhPair, importPrivate, toBase64 } from "../primitives.js";
 import {
-  addKeys, emptyRing, mergeRings, newStoredKey, openForDevice, openRing, sealForDevice, sealRing, storedKeyId, type ContactKey, type Ring,
+  addKeys, emptyRing, MAX_CONVERSATION_KEYS, mergeConversationKeys, mergeRings, newStoredKey, openForDevice, openRing, sealForDevice,
+  sealRing, storedKeyId, type ContactKey, type Ring,
 } from "../ring.js";
+
+/** Conversation keys: base64 of 32 bytes. */
+const [K1, K2, K3] = [1, 2, 3].map((n) => toBase64(new Uint8Array(32).fill(n)));
 
 async function ring(): Promise<Ring> {
   const key = await newStoredKey();
@@ -31,9 +35,9 @@ describe("key backup", () => {
     const stranger = await exportPair(await generateEcdhPair());
     const backupKey = crypto.getRandomValues(new Uint8Array(32));
     const sealed = await sealForDevice(backupKey, { id: "d1", publicKey: device.publicKey }, "user-1", 3);
-    expect([...(await openForDevice(sealed, device.privateKey, "user-1", "d1", 3))]).toEqual([...backupKey]);
-    await expect(openForDevice(sealed, stranger.privateKey, "user-1", "d1", 3)).rejects.toThrow();
-    await expect(openForDevice(sealed, device.privateKey, "user-1", "d1", 4)).rejects.toThrow();
+    expect([...(await openForDevice(sealed, await importPrivate(device.privateKey), "user-1", "d1", 3))]).toEqual([...backupKey]);
+    await expect(openForDevice(sealed, await importPrivate(stranger.privateKey), "user-1", "d1", 3)).rejects.toThrow();
+    await expect(openForDevice(sealed, await importPrivate(device.privateKey), "user-1", "d1", 4)).rejects.toThrow();
   });
 
   it("merges keys, people and re-shared keys, and never brings a removed computer back", async () => {
@@ -44,12 +48,13 @@ describe("key backup", () => {
       ...base,
       devices: [device("mac"), device("pc")],
       contacts: { bob: contact("b1", "2026-01-01"), carol: contact("c2", "2026-03-01") },
-      conversationKeys: { dm1: ["k1"] },
+      conversationKeys: { dm1: [K1] },
     };
     const merged = await mergeRings(withDevices, {
       keys: [older, base.keys[0]],
       contacts: { bob: contact("b2", "2026-02-01"), carol: contact("c1", "2026-02-01"), dave: contact("d1", "2026-01-01") },
-      conversationKeys: { dm1: ["k1", "k2"], dm2: ["k3"] },
+      // Only AES-256 keys are kept: a share's junk goes nowhere.
+      conversationKeys: { dm1: [K1, K2, "AAAA"], dm2: [K3, 5 as unknown as string] },
       removedDevices: ["pc"],
     });
     expect(merged.keys.length).toBe(2);
@@ -60,7 +65,10 @@ describe("key backup", () => {
     expect(merged.contacts.bob.keyId).toBe("b2");
     expect(merged.contacts.carol.keyId).toBe("c2");
     expect(merged.contacts.dave.keyId).toBe("d1");
-    expect(merged.conversationKeys).toEqual({ dm1: ["k1", "k2"], dm2: ["k3"] });
+    expect(merged.conversationKeys).toEqual({ dm1: [K1, K2], dm2: [K3] });
+    // And only so many per conversation.
+    const many = Array.from({ length: MAX_CONVERSATION_KEYS + 10 }, (_, i) => toBase64(new Uint8Array(32).fill(i % 256).map((b, j) => (j === 0 ? i >> 8 : b))));
+    expect(mergeConversationKeys({}, { dm1: many }).dm1.length).toBe(MAX_CONVERSATION_KEYS);
 
     // Merging the same again changes nothing.
     expect(await addKeys(merged, [older])).toBe(merged);

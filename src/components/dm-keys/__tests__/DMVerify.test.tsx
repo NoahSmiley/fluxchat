@@ -14,7 +14,10 @@ const verify = () => document.querySelector<HTMLButtonElement>('button[aria-labe
 
 beforeEach(() => {
   useCryptoStore.setState(initial, true);
-  useCryptoStore.setState({ safetyCode: async () => "36241 29770 31650 93957 75827 55670", acknowledge: vi.fn(async () => {}) });
+  useCryptoStore.setState({
+    safetyCodeFor: async () => ({ code: "36241 29770 31650 93957 75827 55670", keyId: "k1", verified: false }),
+    acknowledge: vi.fn(async () => true),
+  });
 });
 
 describe("Verify in a conversation's header", () => {

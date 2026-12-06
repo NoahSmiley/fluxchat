@@ -1,0 +1,55 @@
+// The keys kept for the people one talks to (docs/E2EE.md, "Key changes and the safety code").
+// A first sighting is kept quietly, with every key in their history then. While someone isn't
+// set up (0.6), their computers take turns, so each key they show is kept. Once they are set
+// up, that is for good, and their key changes only when they start over or remove a computer:
+// a different key is a change for the person here to accept, whatever else the server says.
+import type { ContactKey } from "./ring.js";
+
+/** Keys remembered per person. */
+const MAX_SEEN = 256;
+
+export interface Sighting {
+  currentId: string;
+  /** The current key as the server hands it out (base64 JWK). */
+  currentWire: string;
+  setUp: boolean;
+  /** Every key in their history, as fetched. */
+  historyIds: string[];
+  at: string;
+}
+
+export type Observation =
+  /** Keep this for them: a first sighting, or a 0.6 contact's key moving. */
+  | { kind: "pin"; contact: ContactKey }
+  /** A set-up contact's key isn't the one accepted here: `contact` waits for the person; `pin`, if any, records it as seen. */
+  | { kind: "changed"; contact: ContactKey; pin: ContactKey | null }
+  | { kind: "same" };
+
+const unique = (ids: string[]) => [...new Set(ids)].slice(-MAX_SEEN);
+
+export function observe(known: ContactKey | undefined, s: Sighting): Observation {
+  if (!known) {
+    return {
+      kind: "pin",
+      contact: { keyId: s.currentId, publicKey: s.currentWire, setUp: s.setUp, seenAt: s.at, seen: unique([...s.historyIds, s.currentId]) },
+    };
+  }
+  const seen = known.seen ?? [known.keyId];
+  if (known.setUp) {
+    if (s.currentId === known.keyId) return { kind: "same" };
+    const withNew = seen.includes(s.currentId) ? null : { ...known, seen: unique([...seen, s.currentId]), seenAt: s.at };
+    return {
+      kind: "changed",
+      contact: { keyId: s.currentId, publicKey: s.currentWire, setUp: true, seenAt: s.at, seen: withNew?.seen ?? seen },
+      pin: withNew,
+    };
+  }
+  const merged = unique([...seen, ...s.historyIds, s.currentId]);
+  if (known.keyId === s.currentId && known.setUp === s.setUp && merged.length === seen.length) return { kind: "same" };
+  return { kind: "pin", contact: { keyId: s.currentId, publicKey: s.currentWire, setUp: s.setUp, seenAt: s.at, seen: merged } };
+}
+
+/** Ids of the keys of theirs that may open messages here. */
+export function trustedIds(contact: ContactKey | undefined): Set<string> | null {
+  return contact ? new Set([...(contact.seen ?? []), contact.keyId]) : null;
+}

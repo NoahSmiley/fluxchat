@@ -23,12 +23,17 @@ export class Conversation {
   private readonly derived = new Map<string, Promise<CryptoKey>>();
   private lastWorking: string | null = null;
 
-  /** `mine` and `theirs` in order of likelihood: current keys first. */
+  /**
+   * `mine` and `theirs` in order of likelihood: current keys first. `untrusted` are keys in their
+   * history never seen for them here (docs/E2EE.md, "Reading"): a message only they open isn't
+   * shown as theirs.
+   */
   constructor(
     readonly dmChannelId: string,
     private readonly mine: MyKey[],
     private readonly theirs: TheirKey[],
     private readonly direct: CryptoKey[] = [],
+    private readonly untrusted: TheirKey[] = [],
   ) {}
 
   /** The conversation key for one of my keys and one of theirs. */
@@ -60,6 +65,20 @@ export class Conversation {
         return text;
       } catch {
         // Not this key.
+      }
+    }
+    return null;
+  }
+
+  /** A message that only one of the untrusted keys opens: its text, and which key it was. */
+  async openUntrusted(sealed: string): Promise<{ text: string; keyId: string } | null> {
+    for (const m of this.mine) {
+      for (const t of this.untrusted) {
+        try {
+          return { text: await decrypt(sealed, await this.pairKey(m, t)), keyId: t.id };
+        } catch {
+          // Not this key.
+        }
       }
     }
     return null;

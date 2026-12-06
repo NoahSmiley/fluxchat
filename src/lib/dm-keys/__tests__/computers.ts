@@ -60,24 +60,27 @@ export class Computer {
   }
 }
 
-/** Links `fresh` from `linked` through a relay that passes messages along unchanged. */
-export async function link(fresh: Computer, linked: Computer): Promise<{ newCode: string | null; oldCode: string }> {
+/**
+ * Links `fresh` from `linked` through a relay that passes messages along unchanged, the person
+ * typing on `linked` the code `fresh` shows.
+ */
+export async function link(fresh: Computer, linked: Computer): Promise<{ newCode: string | null }> {
   const inbox: { from: number; message: LinkMessage; to?: number }[] = [];
   const requester = new LinkRequester((message, to) => inbox.push({ from: 1, message, to }), fresh.account.userId);
-  await requester.start(fresh.name, "Windows");
+  await requester.start();
   const request = inbox.shift()!.message as Extract<LinkMessage, { kind: "request" }>;
   const responder = new LinkResponder((message, to) => inbox.push({ from: 2, message, to }), linked.account.userId, 1, request);
   await responder.accept();
   const accept = inbox.shift()!.message as Extract<LinkMessage, { kind: "accept" }>;
   const newCode = await requester.accepted(2, accept.publicKey);
   const reveal = inbox.shift()!.message as Extract<LinkMessage, { kind: "reveal" }>;
-  const oldCode = await responder.revealed(1, reveal.publicKey);
-  await responder.confirm(linked.account.backupKeyForLink()!);
+  await responder.revealed(1, reveal.publicKey);
+  await responder.confirm(linked.account.backupKeyForLink()!, newCode!);
   const payload = inbox.shift()!.message as Extract<LinkMessage, { kind: "payload" }>;
-  const { backupKey } = await requester.received(2, payload.sealed);
-  await fresh.account.joinWithBackupKey(new Uint8Array(backupKey));
+  const { backupKey, version } = await requester.received(2, payload.sealed);
+  await fresh.account.joinWithBackupKey(new Uint8Array(backupKey), version);
   await fresh.server.settle();
-  return { newCode, oldCode };
+  return { newCode };
 }
 
 // ---- The 0.6.1 app (its src/lib/crypto.ts and src/stores/crypto.ts, as released) ----

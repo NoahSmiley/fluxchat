@@ -1,9 +1,9 @@
 // Linking a computer through a relay that may be hostile (docs/E2EE.md, "Linking a computer").
 import { describe, expect, it } from "vitest";
 import {
-  LinkCommitmentMismatch, linkCommitment, LinkRequester, LinkResponder, type LinkMessage, type LinkSend,
+  LinkCodeMismatch, LinkCommitmentMismatch, linkCommitment, LinkRequester, LinkResponder, parseLinkMessage, type LinkMessage,
+  type LinkSend,
 } from "../link.js";
-import { linkCode } from "../codes.js";
 import { generateEcdhPair, rawPublic, toBase64 } from "../primitives.js";
 
 const NEW = 1;
@@ -20,17 +20,18 @@ function mailbox() {
     if (i < 0) throw new Error(`no ${kind}`);
     return sent.splice(i, 1)[0];
   };
-  return { sender, take };
+  return { sender, take, sent };
 }
 
 describe("linking", () => {
-  it("shows the same code on both computers and hands over the backup key", async () => {
+  it("hands over the backup key once the new computer's code is typed on the old one", async () => {
     const box = mailbox();
     const requester = new LinkRequester(box.sender(NEW), USER);
-    await requester.start("Noah's MacBook", "macOS");
+    await requester.start();
     const request = box.take("request");
     expect(request.to).toBeUndefined();
-    expect(request.message).toMatchObject({ kind: "request", name: "Noah's MacBook", platform: "macOS" });
+    // Nothing about the computer travels in the clear: its name goes into the ring, sealed.
+    expect(Object.keys(request.message).sort()).toEqual(["commitment", "kind", "requestId"]);
 
     const responder = new LinkResponder(box.sender(OLD), USER, NEW, request.message as Extract<LinkMessage, { kind: "request" }>);
     await responder.accept();
@@ -39,11 +40,14 @@ describe("linking", () => {
     const newCode = await requester.accepted(OLD, (accept.message as { publicKey: string }).publicKey);
     const reveal = box.take("reveal");
     expect(reveal.to).toBe(OLD);
-    const oldCode = await responder.revealed(NEW, (reveal.message as { publicKey: string }).publicKey);
+    await responder.revealed(NEW, (reveal.message as { publicKey: string }).publicKey);
     expect(newCode).toMatch(/^\d{5} \d{5}$/);
-    expect(oldCode).toBe(newCode);
 
-    await responder.confirm({ backupKey, version: 4 });
+    // A wrong code sends nothing; the right one, typed any way, sends the key.
+    const wrong = newCode!.replace(/\d$/, (d) => String((Number(d) + 1) % 10));
+    await expect(responder.confirm({ backupKey, version: 4 }, wrong)).rejects.toBeInstanceOf(LinkCodeMismatch);
+    expect(() => box.take("payload")).toThrow();
+    await responder.confirm({ backupKey, version: 4 }, newCode!.replace(" ", "-"));
     const payload = box.take("payload");
     expect(payload.to).toBe(NEW);
     const received = await requester.received(OLD, (payload.message as { sealed: string }).sealed);
@@ -56,10 +60,10 @@ describe("linking", () => {
     await expect(requester.received(3, (payload.message as { sealed: string }).sealed)).rejects.toThrow();
   });
 
-  it("shows different codes when someone in the middle swaps the keys", async () => {
+  it("sends nothing when someone in the middle swaps the keys: the code typed isn't the old computer's", async () => {
     const box = mailbox();
     const requester = new LinkRequester(box.sender(NEW), USER);
-    await requester.start("New", "Windows");
+    await requester.start();
     const request = box.take("request").message as Extract<LinkMessage, { kind: "request" }>;
 
     // The relay answers the new computer with a key of its own, and asks the old computer
@@ -72,20 +76,19 @@ describe("linking", () => {
     box.take("accept");
     const newCode = await requester.accepted(OLD, toBase64(towardNew));
     box.take("reveal");
-    const oldCode = await responder.revealed(NEW, toBase64(towardOld));
+    await responder.revealed(NEW, toBase64(towardOld));
 
-    // Each side's code comes from the keys it saw; the relay fixed its keys before seeing the
-    // other side's, so the two codes match only by chance (1 in 10^10).
-    expect(newCode).toMatch(/^\d{5} \d{5}$/);
-    expect(oldCode).toMatch(/^\d{5} \d{5}$/);
-    expect(newCode).not.toBe(oldCode);
-    expect(oldCode).not.toBe(await linkCode(towardOld, towardNew, request.requestId));
+    // The person types what the new computer shows; the old one worked its code out from the
+    // keys it saw, which the relay fixed before seeing the other side's: they differ, but for
+    // a 1 in 10^10 chance.
+    await expect(responder.confirm({ backupKey, version: 1 }, newCode!)).rejects.toBeInstanceOf(LinkCodeMismatch);
+    expect(() => box.take("payload")).toThrow();
   });
 
   it("refuses a revealed key that isn't the one committed to, before any code", async () => {
     const box = mailbox();
     const requester = new LinkRequester(box.sender(NEW), USER);
-    await requester.start("New", "Windows");
+    await requester.start();
     const request = box.take("request").message as Extract<LinkMessage, { kind: "request" }>;
     const responder = new LinkResponder(box.sender(OLD), USER, NEW, request);
     await responder.accept();
@@ -96,8 +99,24 @@ describe("linking", () => {
     await expect(responder.revealed(NEW, toBase64(swapped))).rejects.toBeInstanceOf(LinkCommitmentMismatch);
     // A reveal from another connection is refused too.
     await expect(responder.revealed(5, toBase64(swapped))).rejects.toBeInstanceOf(LinkCommitmentMismatch);
-    // Nothing can be handed over without a code compared.
-    await expect(responder.confirm({ backupKey, version: 1 })).rejects.toThrow();
+    // Nothing can be handed over without the new computer's code.
+    await expect(responder.confirm({ backupKey, version: 1 }, "00000 00000")).rejects.toThrow();
     expect(() => box.take("payload")).toThrow();
+  });
+
+  it("takes only messages of the right shape from the relay", () => {
+    const id = "aBc_-9";
+    const key = toBase64(new Uint8Array(65));
+    expect(parseLinkMessage({ kind: "request", requestId: id, commitment: toBase64(new Uint8Array(32)), name: { toString: 1 } }))
+      .toEqual({ kind: "request", requestId: id, commitment: toBase64(new Uint8Array(32)) });
+    expect(parseLinkMessage({ kind: "accept", requestId: id, publicKey: key })).toEqual({ kind: "accept", requestId: id, publicKey: key });
+    expect(parseLinkMessage({ kind: "done", requestId: id })).toEqual({ kind: "done", requestId: id });
+    for (const bad of [
+      null, "request", { kind: "hello", requestId: id }, { kind: "cancel", requestId: "not an id!" }, { kind: "cancel" },
+      { kind: "accept", requestId: id, publicKey: 5 }, { kind: "accept", requestId: id, publicKey: "x".repeat(200) },
+      { kind: "request", requestId: id }, { kind: "payload", requestId: id, sealed: "not base64!" },
+    ]) {
+      expect(parseLinkMessage(bad)).toBeNull();
+    }
   });
 });

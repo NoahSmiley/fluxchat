@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { digitGroups, linkCode, safetyCode } from "../codes.js";
 import { linkCommitment } from "../link.js";
-import { fromBase64, keyId, parseWireKey, toBase64, toWireKey } from "../primitives.js";
+import { fromBase64, importPrivate, keyId, parseWireKey, toBase64, toWireKey } from "../primitives.js";
 import { openBackupKey } from "../recovery-key.js";
 import { openForDevice, openRing } from "../ring.js";
 import { ALICE_PUBLIC, BOB_PRIVATE, KAT } from "./vectors.js";
@@ -45,9 +45,10 @@ describe("DM key formats", () => {
   });
 
   it("opens a backup key sealed for a computer's device key", async () => {
-    expect([...(await openForDevice(KAT.deviceSealed, BOB_PRIVATE, "user-alice", "device-1", 5))]).toEqual([...BACKUP_KEY]);
-    await expect(openForDevice(KAT.deviceSealed, BOB_PRIVATE, "user-alice", "device-2", 5)).rejects.toThrow();
-    await expect(openForDevice(KAT.deviceSealed, BOB_PRIVATE, "user-alice", "device-1", 6)).rejects.toThrow();
+    const device = await importPrivate(BOB_PRIVATE);
+    expect([...(await openForDevice(KAT.deviceSealed, device, "user-alice", "device-1", 5))]).toEqual([...BACKUP_KEY]);
+    await expect(openForDevice(KAT.deviceSealed, device, "user-alice", "device-2", 5)).rejects.toThrow();
+    await expect(openForDevice(KAT.deviceSealed, device, "user-alice", "device-1", 6)).rejects.toThrow();
   });
 
   it("gives both people the same safety code", async () => {

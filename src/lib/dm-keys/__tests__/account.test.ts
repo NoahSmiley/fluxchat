@@ -118,12 +118,14 @@ describe("DM keys on one computer", () => {
     // The removed laptop can't open the backup any more; it still reads what it could.
     expect(old.account.mode).toBe("locked");
     expect(await old.read(before, "bob")).toBe("before the removal");
+    // Bob is told her key changed; his app sends nothing to her until he accepts the new one.
+    expect([...pc.account.notices.keys()]).toEqual(["alice"]);
+    expect(await pc.account.acknowledge("alice", pc.account.notices.get("alice")!.contact.keyId)).toBe(true);
     const after = await pc.send(DM, "alice", "after the removal");
     expect(await old.read(after, "bob")).toBe(DECRYPTION_FAILED);
     for (const c of [mac, win]) expect(await c.read(after, "bob")).toBe("after the removal");
     await expect(old.send(DM, "bob", "still here?")).rejects.toThrow();
-    // Bob is told her key changed. The old recovery key no longer opens the backup.
-    expect([...pc.account.notices.keys()]).toEqual(["alice"]);
+    // The old recovery key no longer opens the backup.
     expect(await old.account.unlock(recovery)).toMatchObject({ ok: false, reason: "older" });
     // The new one brings the laptop back as a new computer.
     expect(await old.account.unlock(newRecovery)).toEqual({ ok: true });
@@ -145,8 +147,8 @@ describe("DM keys on one computer", () => {
     expect(fresh.account.mode).toBe("locked");
     expect(await fresh.read(message, "bob")).toBe("[encrypted message - key unavailable]");
 
-    const { newCode, oldCode } = await link(fresh, mac);
-    expect(newCode).toBe(oldCode);
+    const { newCode } = await link(fresh, mac);
+    expect(newCode).toMatch(/^\d{5} \d{5}$/);
     expect(fresh.account.mode).toBe("ready");
     expect(await fresh.read(message, "bob")).toBe("before the new computer");
     expect((await mac.account.devices()).map((d) => d.name).sort()).toEqual(["Mac", "New PC"]);
@@ -207,14 +209,13 @@ describe("DM keys on one computer", () => {
     expect(await keyId(BOB_PUBLIC)).toBe(KAT.bobKeyId);
   });
 
-  it("shows DMs from before encryption as text, and only those", async () => {
+  it("never shows a DM as text: the server could make one up, dated whenever it likes", async () => {
     const server = setting("alice", "bob");
     const mac = new Computer(server, "Mac");
     await mac.signIn("alice");
     const text = toBase64(new TextEncoder().encode("from February, before encryption"));
     const old = { id: "m0", dmChannelId: DM, senderId: "bob", ciphertext: text, mlsEpoch: 0, createdAt: "2026-02-03T10:00:00.000000+00:00" };
-    expect(await mac.read(old, "bob")).toBe("from February, before encryption");
-    // A plaintext message dated after Flux encrypted DMs is not shown: only the server could have made it.
+    expect(await mac.read(old, "bob")).toBe(DECRYPTION_FAILED);
     expect(await mac.read({ ...old, createdAt: "2026-12-01T10:00:00Z" }, "bob")).toBe(DECRYPTION_FAILED);
   });
 

@@ -25,34 +25,84 @@ beforeEach(() => {
 });
 
 describe("a conversation's keys around its composer", () => {
-  it("after the other person's key changed: compare codes, accept the key, then share the earlier messages", async () => {
+  it("after the other person's key changed: sending waits; compare codes, accept that key, then share the earlier messages", async () => {
     const reshare = vi.fn(async () => {});
-    const acknowledge = vi.fn(async () => useCryptoStore.setState({ notices: {} }));
+    const acknowledge = vi.fn(async () => {
+      useCryptoStore.setState({ notices: {} });
+      return true;
+    });
     useCryptoStore.setState({
       mode: "ready",
-      notices: { "u-maya": { userId: "u-maya", contact: { keyId: "k2", publicKey: "", setUp: true, seenAt: "" } } },
-      safetyCode: async () => "11111 22222 33333 44444 55555 66666",
+      notices: { "u-maya": { userId: "u-maya", kind: "changed", contact: { keyId: "k2", publicKey: "", setUp: true, seenAt: "" } } },
+      safetyCodeFor: async () => ({ code: "11111 22222 33333 44444 55555 66666", keyId: "k2", verified: false }),
       acknowledge,
       reshare,
     });
     render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
     expect(document.querySelector(".dm-keys-notice")?.textContent).toContain("maya's encryption key changed");
-    expect(document.querySelector(".composer-stand-in")).not.toBeNull();
+    // Nothing goes to the new key until it is accepted here.
+    expect(document.querySelector(".composer-stand-in")).toBeNull();
 
     act(() => button("Compare codes")!.click());
     await flush();
     expect(heading()).toBe("Compare codes with maya");
     expect(document.querySelector('[aria-label^="Safety code"]')?.textContent).toBe("11111 22222 3333344444 55555 66666");
 
-    // Accepting the key ends the notice; the dialog goes on to the re-share, which waits for a yes.
+    // Accepting the key the code was for ends the notice and brings the composer back; the dialog
+    // goes on to the re-share, which waits for a yes, sealed to that same key.
     await act(async () => button("The codes match")!.click());
-    expect(acknowledge).toHaveBeenCalledWith("u-maya");
+    expect(acknowledge).toHaveBeenCalledWith("u-maya", "k2", true);
     expect(document.querySelector(".dm-keys-notice")).toBeNull();
+    expect(document.querySelector(".composer-stand-in")).not.toBeNull();
     expect(heading()).toBe("Share earlier messages?");
     expect(reshare).not.toHaveBeenCalled();
     await act(async () => button("Share")!.click());
-    expect(reshare).toHaveBeenCalledWith("dm-1", "u-maya");
+    expect(reshare).toHaveBeenCalledWith("dm-1", "u-maya", "k2");
     expect(heading()).toBe("Messages shared");
+  });
+
+  it("accepts only the key it showed: Accept new key takes the notice's, and a key that changed meanwhile isn't taken", async () => {
+    const acknowledge = vi.fn(async () => false);
+    useCryptoStore.setState({
+      mode: "ready",
+      notices: { "u-maya": { userId: "u-maya", kind: "changed", contact: { keyId: "k2", publicKey: "", setUp: true, seenAt: "" } } },
+      safetyCodeFor: async () => ({ code: "11111 22222 33333 44444 55555 66666", keyId: "k3", verified: false }),
+      acknowledge,
+    });
+    render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
+    await act(async () => button("Accept new key")!.click());
+    expect(acknowledge).toHaveBeenLastCalledWith("u-maya", "k2");
+    act(() => button("Compare codes")!.click());
+    await flush();
+    await act(async () => button("The codes match")!.click());
+    expect(acknowledge).toHaveBeenLastCalledWith("u-maya", "k3", true);
+    expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain("maya's key changed again");
+    expect(heading()).toBe("Compare codes with maya");
+  });
+
+  it("says a message sealed with a key they never used wasn't shown, and that a backup change couldn't be checked", async () => {
+    const acknowledge = vi.fn(async () => true);
+    useCryptoStore.setState({
+      mode: "ready",
+      alert: "untrusted-backup",
+      notices: { "u-maya": { userId: "u-maya", kind: "unknown-key", contact: { keyId: "kx", publicKey: "", setUp: true, seenAt: "" } } },
+      acknowledge,
+    });
+    render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
+    const notices = [...document.querySelectorAll(".dm-keys-notice")].map((n) => n.textContent ?? "");
+    expect(notices.some((n) => n.includes("sealed with a key maya hasn't used"))).toBe(true);
+    expect(notices.some((n) => n.includes("couldn't check, so it kept its keys"))).toBe(true);
+    // Sending to maya's own key is fine meanwhile.
+    expect(document.querySelector(".composer-stand-in")).not.toBeNull();
+    const unknown = [...document.querySelectorAll(".dm-keys-notice")].find((n) => n.textContent?.includes("hasn't used"))!;
+    await act(async () => [...unknown.querySelectorAll("button")].find((b) => b.textContent === "Got it")!.click());
+    expect(acknowledge).toHaveBeenCalledWith("u-maya", "kx");
+    // The alert stays until it is dismissed.
+    const dismissAlert = vi.fn(() => useCryptoStore.setState({ alert: null }));
+    useCryptoStore.setState({ dismissAlert });
+    const alertBar = [...document.querySelectorAll(".dm-keys-notice")].find((n) => n.textContent?.includes("couldn't check"))!;
+    await act(async () => [...alertBar.querySelectorAll("button")].find((b) => b.textContent === "Got it")!.click());
+    expect(dismissAlert).toHaveBeenCalled();
   });
 
   it("puts the unlock panel in the composer's place while locked, with a clear message for a wrong key", async () => {

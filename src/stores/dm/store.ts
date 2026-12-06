@@ -5,7 +5,7 @@ import { DMKeysLocked, KEY_UNAVAILABLE } from "@/lib/dm-keys/account.js";
 import { gateway } from "@/lib/ws.js";
 import { dbg } from "@/lib/debug.js";
 import { useChatStore } from "@/stores/chat/store.js";
-import { useCryptoStore } from "@/stores/crypto.js";
+import { SendHeld, useCryptoStore } from "@/stores/crypto.js";
 
 const SEARCH_RESULT_LIMIT = 50;
 
@@ -154,7 +154,7 @@ export const useDMStore = create<DMState>((set, get) => ({
       ciphertext = await crypto.encryptDM(activeDMChannelId, dm.otherUser.id, content);
     } catch (e) {
       dbg("chat", "DM encryption failed:", e);
-      set({ dmError: e instanceof DMKeysLocked ? e.message : "Failed to encrypt message. Try reinitializing encryption." });
+      set({ dmError: e instanceof DMKeysLocked || e instanceof SendHeld ? e.message : "Failed to encrypt message. Try reinitializing encryption." });
       return;
     }
     set({ dmError: null });
