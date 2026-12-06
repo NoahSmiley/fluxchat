@@ -19,6 +19,7 @@ import { buildListItems } from "./messageGroups.js";
 import { renderMessageCached } from "./renderMessage.js";
 import { useScrollAnchor } from "./useScrollAnchor.js";
 import { useChatUi } from "./chatUiStore.js";
+import { DMKeysGate } from "@/components/dm-keys/DMKeysGate.js";
 
 const LOAD_MORE_PX = 400;
 const STATUS_LABELS: Record<string, string> = { online: "Online", idle: "Idle", dnd: "Do not disturb", offline: "Offline", invisible: "Offline" };
@@ -251,15 +252,17 @@ export function DMChatView() {
         </div>
       )}
 
-      <Composer
-        draftKey={activeDMChannelId}
-        placeholder={other ? `Message @${other.username}` : "Message"}
-        onSend={async (text) => {
-          await sendDM(text);
-          if (useDMStore.getState().dmError) return false;
-        }}
-        memberNames={memberNames}
-      />
+      <DMKeysGate dm={dm}>
+        <Composer
+          draftKey={activeDMChannelId}
+          placeholder={other ? `Message @${other.username}` : "Message"}
+          onSend={async (text) => {
+            await sendDM(text);
+            if (useDMStore.getState().dmError) return false;
+          }}
+          memberNames={memberNames}
+        />
+      </DMKeysGate>
 
       {menu && menuMsg && (
         <ContextMenu

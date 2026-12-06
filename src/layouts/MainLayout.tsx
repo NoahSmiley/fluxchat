@@ -18,6 +18,7 @@ import { DMChatView } from "@/components/chat/DMChatView.js";
 import { VoiceChannelView } from "@/components/voice/VoiceChannelView.js";
 import { VoiceStatusBar } from "@/components/voice/VoiceStatusBar.js";
 import { RoomToasts } from "@/components/voice/RoomToasts.js";
+import { DMKeysDialogs } from "@/components/dm-keys/DMKeysDialogs.js";
 import { PinnedStreamFloating } from "@/components/voice/PinnedStreamFloating.js";
 
 const SettingsModal = lazy(() => import("@/components/SettingsModal.js").then((m) => ({ default: m.SettingsModal })));
@@ -195,6 +196,7 @@ export function MainLayout() {
       <main className="app-main main-content"><MainView showingDMs={showingDMs} /></main>
       <Suspense fallback={null}><SettingsModal /></Suspense>
       <RoomToasts />
+      <DMKeysDialogs />
       <FloatingStream viewingVoice={!showingDMs && viewingVoice} />
     </div>
   );
