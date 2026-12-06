@@ -9,10 +9,19 @@ import { OwnStreamPreview } from "./OwnStreamPreview.js";
 import { useScreenShareVideo } from "./useScreenShareVideo.js";
 import { formatVideoStats, useVideoStats, videoStatsDetail } from "./useVideoStats.js";
 
-function openScreenSharePopout() {
-  import("@tauri-apps/api/core")
-    .then(({ invoke }) => invoke("open_popout_window", { windowType: "screenshare" }))
-    .catch(() => {});
+/**
+ * Opens the pinned stream in its own window, titled after whose screen it is from the start (the
+ * window keeps its title current as the pin changes).
+ */
+async function openScreenSharePopout(username: string) {
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("open_popout_window", { windowType: "screenshare" });
+    const { Window } = await import("@tauri-apps/api/window");
+    await (await Window.getByLabel("popout-screenshare"))?.setTitle(`${username}'s screen`);
+  } catch {
+    // No desktop window here (tests), or it couldn't open.
+  }
 }
 
 interface StreamTileProps {
@@ -24,8 +33,8 @@ interface StreamTileProps {
   isPinned: boolean;
 }
 
-/** The pinned tile's controls: theatre mode, pop-out, unpin. */
-function TileActions({ popout }: { popout: boolean }) {
+/** The pinned tile's controls: theatre mode, pop-out (for someone else's stream), unpin. */
+function TileActions({ popout }: { popout?: string }) {
   const { theatreMode, toggleTheatreMode, unpinScreenShare } = useVoiceStore(useShallow((s) => ({
     theatreMode: s.theatreMode,
     toggleTheatreMode: s.toggleTheatreMode,
@@ -41,7 +50,7 @@ function TileActions({ popout }: { popout: boolean }) {
         tooltipSide="bottom"
         onClick={toggleTheatreMode}
       />
-      {popout && <IconButton size="sm" label="Pop out" icon={<ArrowUpRight />} tooltipSide="bottom" onClick={openScreenSharePopout} />}
+      {popout && <IconButton size="sm" label="Pop out" icon={<ArrowUpRight />} tooltipSide="bottom" onClick={() => void openScreenSharePopout(popout)} />}
       <IconButton size="sm" label="Unpin" icon={<PinOff />} tooltipSide="bottom" onClick={unpinScreenShare} />
     </>
   );
@@ -78,7 +87,7 @@ function OwnStreamTile({ isPinned, participantId }: { isPinned: boolean; partici
         </span>
         {/* What the stream sends is in the stream bar below; this is only a picture of it. */}
         <div className="stream-chip stream-tile-actions">
-          <TileActions popout={false} />
+          <TileActions />
         </div>
       </div>
       <span className="stream-chip own-stream-note">Preview, every 2 seconds. Viewers see you live.</span>
@@ -131,7 +140,7 @@ function VideoStreamTile({ participantId, identity, username, isPinned }: Stream
               {formatVideoStats(stats)}
             </span>
           )}
-          <TileActions popout />
+          <TileActions popout={username} />
         </div>
       </div>
     </div>

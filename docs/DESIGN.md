@@ -138,6 +138,9 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
 - **Toasts and the floating stream** stay above the open view's bottom bar (the composer, or the
   call's controls), which MainLayout reports as `--main-floor`, so they never cover Send or
   Disconnect.
+- **The pop-out viewer** is titled after whose screen it shows ("maya's screen") in the system's
+  title bar, with no strip of its own under it. Its bar (Live, the figures, full screen) shows
+  only while there is a stream, and a failed or dropped connection offers Retry.
 - **Lists that scroll with a hidden scrollbar** (the call grid) fade
   their end edge while more lies past it: a mask on the content, not a painted gradient.
 
