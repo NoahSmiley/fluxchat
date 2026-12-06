@@ -4,6 +4,7 @@
 mod activity;
 #[cfg(windows)]
 mod app_user_model_id;
+mod dm_keys;
 #[cfg(windows)]
 mod global_keys;
 mod idle;
@@ -30,6 +31,8 @@ pub fn run() -> tauri::Result<()> {
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
             activity::detect_activity,
+            dm_keys::device_name,
+            dm_keys::save_recovery_key,
             idle::get_system_idle_ms,
             logs::native_logs,
             oauth::start_oauth_listener,
