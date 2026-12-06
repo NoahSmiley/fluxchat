@@ -123,6 +123,15 @@ describe("a conversation's keys around its composer", () => {
     expect(document.querySelector(".composer-stand-in")).not.toBeNull();
   });
 
+  it("says, where the person chooses to start over, that it signs them out everywhere else", async () => {
+    useCryptoStore.setState({ mode: "locked", notices: {} });
+    render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
+    await act(async () => button("I don't have my recovery key")!.click());
+    expect(heading()).toBe("No recovery key?");
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Flux signs you out everywhere else.");
+    expect(button("Start over")).toBeTruthy();
+  });
+
   it("says what was wrong with a recovery key", () => {
     expect(unlockError({ ok: true })).toBeNull();
     expect(unlockError({ ok: false, reason: "format" })).toBe("A recovery key is 40 digits.");

@@ -30,7 +30,7 @@ function intro(purpose: RecoveryPurpose): string {
     case "replace":
       return "It replaces your current recovery key, which stops working. Save this one somewhere safe.";
     case "start-over":
-      return "Flux makes you a new encryption key and this recovery key for it, and signs you out of Flux everywhere else. Save the key somewhere safe.";
+      return "Flux makes you a new encryption key, and this recovery key for it. Save it somewhere safe.";
     case "remove":
       return `Removing ${purpose.deviceName} gives your account a new encryption key and this new recovery key. Your old recovery key stops working.`;
   }
