@@ -36,7 +36,10 @@ function useImagePicker(onPicked: (dataUrl: string, file: File) => void, onError
 
 type ErrorPlace = "avatar" | "header" | "username";
 
-/** The username, with an inline editor: Enter saves, Escape cancels. */
+/**
+ * The username, with an inline editor: Enter saves, Escape cancels. The name itself shows in the
+ * preview at the top of the page, so the row doesn't repeat it.
+ */
 function UsernameRow({ username, saving, error, onSave }: {
   username: string;
   saving: boolean;
@@ -54,7 +57,7 @@ function UsernameRow({ username, saving, error, onSave }: {
 
   if (draft === null) {
     return (
-      <SettingsRow label="Username" description={username} below={error && <SettingsError>{error}</SettingsError>}>
+      <SettingsRow label="Username" below={error && <SettingsError>{error}</SettingsError>}>
         <Button onClick={() => setDraft(username)}>Edit</Button>
       </SettingsRow>
     );

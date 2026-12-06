@@ -10,9 +10,10 @@ import { useScreenShareVideo } from "./useScreenShareVideo.js";
 const MIN_WIDTH = 200;
 const MAX_WIDTH = 800;
 
-function nearestCorner(x: number, y: number): FloatingCorner {
-  const vertical = y < window.innerHeight / 2 ? "top" : "bottom";
-  const horizontal = x < window.innerWidth / 2 ? "left" : "right";
+/** The corner of `area` (the main view the picture floats in) nearest a point. */
+function nearestCorner(x: number, y: number, area: DOMRect): FloatingCorner {
+  const vertical = y < area.top + area.height / 2 ? "top" : "bottom";
+  const horizontal = x < area.left + area.width / 2 ? "left" : "right";
   return `${vertical}-${horizontal}`;
 }
 
@@ -41,9 +42,9 @@ interface Props {
 }
 
 /**
- * Picture-in-picture of the pinned stream: drag to snap to a corner, resize from the inner corner,
- * double-click to open it in the call. Its controls show on hover. Our own native stream shows
- * its local preview.
+ * Picture-in-picture of the pinned stream, in a corner of the main view: drag to snap to another
+ * corner, resize from the inner corner, double-click to open it in the call. Its controls show on
+ * hover. Our own native stream shows its local preview.
  */
 export function PinnedStreamFloating({ participantId, identity, username, onGoToStreams }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -83,7 +84,8 @@ export function PinnedStreamFloating({ participantId, identity, username, onGoTo
     dragStart.current = null;
     setDragging(false);
     setDragPosition(null);
-    setFloatingCorner(nearestCorner(e.clientX, e.clientY));
+    const area = containerRef.current?.parentElement?.getBoundingClientRect() ?? new DOMRect(0, 0, window.innerWidth, window.innerHeight);
+    setFloatingCorner(nearestCorner(e.clientX, e.clientY, area));
   }, [setFloatingCorner]);
 
   const onResizeMouseDown = useCallback((e: React.MouseEvent) => {

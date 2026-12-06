@@ -1,37 +1,51 @@
-import twemoji from "twemoji";
+import twemoji, { type TwemojiOptions } from "twemoji";
 import data, { type EmojiMartData } from "@emoji-mart/data";
 import type { CustomEmoji } from "@/types/shared.js";
 import { findLinks } from "./links.js";
 import { API_BASE } from "./serverUrl.js";
+import { TWEMOJI_FILES } from "./twemojiFiles.js";
 
 /** The package types its JSON but doesn't declare it as the default export. */
 export const emojiData = data as EmojiMartData;
 
 export const nativeToId = new Map(Object.entries(emojiData.emojis).map(([id, entry]) => [entry.skins[0].native, id]));
 
+// ── The images: Twemoji, bundled ──
+//
+// Every standard emoji is an image from public/emoji: Twemoji 15.0.3, jdecked's maintained
+// release, the one the "twemoji" parser in package.json comes from, at the picker's Unicode
+// version (Emoji 15.0). scripts/twemoji.mjs copies the images and lists them in twemojiFiles.ts.
+// Only what is listed becomes an image (anything newer stays text), so nothing is fetched from the
+// network and no image is ever missing.
+
+let bundled: Set<string> | undefined;
+/** Whether public/emoji has the image Twemoji names `icon` ("1f600", "1f44d-1f3fd"). */
+const isBundled = (icon: string) => (bundled ??= new Set(TWEMOJI_FILES.split(" "))).has(icon);
+
+/** Twemoji's name for an emoji's image: its code points, without U+FE0F unless it has a joiner. */
+const iconOf = (text: string) => twemoji.convert.toCodePoint(text.includes("\u200D") ? text : text.replace(/\uFE0F/g, ""));
+
+/** The bundled image of one emoji (as the picker lists them), or null when there is none. */
+export function emojiIcon(native: string): string | null {
+  const icon = iconOf(native);
+  return isBundled(icon) ? icon : null;
+}
+
+/** The URL of a bundled image (from emojiIcon). */
+export function emojiImageUrl(icon: string): string {
+  return `${import.meta.env.BASE_URL}emoji/${icon}.svg`;
+}
+
 export const TWEMOJI_OPTIONS: TwemojiOptions = {
-  folder: "svg",
-  ext: ".svg",
-  base: "https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/",
+  // Only what is bundled becomes an image; anything else stays text.
+  callback: (icon) => (isBundled(icon) ? emojiImageUrl(icon) : false),
   // twemoji passes the matched text first (its typings call it the icon). The emoji id feeds
-  // the hover tooltip; crossorigin is required under COEP.
+  // the hover tooltip.
   attributes: (rawText: string) => {
     const id = nativeToId.get(rawText);
-    return { crossorigin: "anonymous", ...(id && { "data-emoji-id": `:${id}:` }) };
+    return id ? { "data-emoji-id": `:${id}:` } : {};
   },
 };
-
-const twemojiCache = new Map<string, string>();
-
-/** twemoji <img> HTML for a native emoji, memoized. */
-export function twemojiHtml(native: string): string {
-  let html = twemojiCache.get(native);
-  if (html === undefined) {
-    html = twemoji.parse(native, TWEMOJI_OPTIONS);
-    twemojiCache.set(native, html);
-  }
-  return html;
-}
 
 export function customEmojiUrl(emoji: CustomEmoji, apiBase = API_BASE): string {
   return `${apiBase}/files/${emoji.attachmentId}/${emoji.filename}`;
@@ -53,20 +67,23 @@ export function escapeHtml(text: string): string {
 
 const MENTION_REGEX = /@([a-zA-Z0-9_-]+)/g;
 const CUSTOM_EMOJI_REGEX = /:([a-zA-Z0-9_]+):/g;
-const EMOJI_SEQUENCE_REGEX = /\p{Extended_Pictographic}(‍\p{Extended_Pictographic}|️|⃣|[\u{1F3FB}-\u{1F3FF}])*/gu;
+/** What can sit between the emoji of an emoji-only message: spaces, and selectors or joiners the parser leaves. */
+const BETWEEN_EMOJI = /[\s\uFE0F\u200D]/g;
 
-/** True if `text` is only whitespace and 1 to 10 emoji (standard or known custom). */
+/** True if `text` is only whitespace and 1 to 10 emoji drawn as images (standard or known custom). */
 export function isEmojiOnly(text: string, customEmojis: CustomEmoji[]): boolean {
-  let customCount = 0;
+  let count = 0;
   const withoutCustom = text.replace(CUSTOM_EMOJI_REGEX, (match, name: string) => {
     if (!customEmojis.some((e) => e.name === name)) return match;
-    customCount++;
+    count++;
     return "";
   });
-  const standardCount = withoutCustom.match(EMOJI_SEQUENCE_REGEX)?.length ?? 0;
-  if (withoutCustom.replace(EMOJI_SEQUENCE_REGEX, "").trim()) return false;
-  const total = customCount + standardCount;
-  return total > 0 && total <= 10;
+  const rest = twemoji.replace(withoutCustom, (raw: string) => {
+    if (!isBundled(iconOf(raw))) return raw;
+    count++;
+    return "";
+  });
+  return count > 0 && count <= 10 && rest.replace(BETWEEN_EMOJI, "") === "";
 }
 
 function customEmojiImg(emoji: CustomEmoji, apiBase: string, uploader?: string): string {

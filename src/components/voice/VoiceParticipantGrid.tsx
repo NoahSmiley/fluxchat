@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useVoiceStore } from "@/stores/voice/index.js";
+import { useScrollMore } from "@/hooks/useScrollMore.js";
 import type { MemberWithUser } from "@/types/shared.js";
 import type { VoiceUser } from "@/stores/voice/types.js";
 import { ParticipantTile } from "./ParticipantTile.js";
@@ -19,7 +20,10 @@ interface VoiceParticipantGridProps {
   onWatch: (participantId: string) => void;
 }
 
-/** Everyone in the call as equal tiles, sized to fill the view: one large tile alone, up to a dozen at once. */
+/**
+ * Everyone in the call as equal tiles, sized to fill the view: one large tile alone, a dozen at
+ * once in a large window. When they don't all fit, the grid scrolls and fades at its foot.
+ */
 export function VoiceParticipantGrid({ participants, members, screenSharerIds, onWatch }: VoiceParticipantGridProps) {
   const { localIdentity, participantVolumes, setParticipantVolume } = useVoiceStore(useShallow((s) => ({
     localIdentity: s.localIdentity,
@@ -29,6 +33,7 @@ export function VoiceParticipantGrid({ participants, members, screenSharerIds, o
   const gridRef = useRef<HTMLDivElement>(null);
   const { columns, tileWidth, tileHeight } = useTileLayout(gridRef, participants.length);
   const avatarSize = avatarSizeFor(tileWidth);
+  useScrollMore(gridRef);
 
   return (
     <div ref={gridRef} className="call-grid">
@@ -50,6 +55,7 @@ export function VoiceParticipantGrid({ participants, members, screenSharerIds, o
                 userId={user.userId}
                 username={user.username}
                 image={members.find((m) => m.userId === user.userId)?.image}
+                isSelf={isLocal}
                 isMuted={user.isMuted}
                 isDeafened={user.isDeafened}
                 connecting={!!user.connecting}

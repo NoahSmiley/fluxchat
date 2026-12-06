@@ -54,7 +54,7 @@ export function LoginPage() {
           <div className="auth-waiting" aria-live="polite">
             <div className="auth-waiting-line">
               <Spinner size={16} label="Waiting for sign-in" />
-              <span>Finish signing in in your browser, then come back here.</span>
+              <span>Continue in your browser, then come back here.</span>
             </div>
             <Button variant="secondary" size="lg" fullWidth onClick={cancelSSO}>Cancel</Button>
           </div>

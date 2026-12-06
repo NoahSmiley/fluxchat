@@ -11,28 +11,29 @@ talking, how good the connection is. The engine measures all of it, and the UI s
 ## Color
 
 The theme API is the 14 variables in `src/lib/themes.ts` (custom themes set them). Everything else
-derives from them, so a custom theme re-skins the whole app.
+derives from them, so a custom theme re-skins the whole app. This table is what ships: a test
+(`src/lib/__tests__/themes.test.ts`) holds it to the stylesheet.
 
 | Token | Liminal value | Use |
 |---|---|---|
-| `--bg-primary` | `#0f1012` | Chat and main content |
-| `--bg-secondary` | `#141518` | Sidebars, rail, settings nav |
-| `--bg-tertiary` | `#1a1b1f` | Raised: menus, popovers, modals, cards |
-| `--bg-hover` | `#212227` | Hovered rows on raised surfaces |
-| `--bg-input` | `#17181c` | Fields, composer |
-| `--border` | `#26282d` | Hairlines (1px) |
+| `--bg-primary` | `#090a0b` | Chat and main content |
+| `--bg-secondary` | `#0d0e10` | Sidebars, rail, settings nav |
+| `--bg-tertiary` | `#121316` | Raised: menus, popovers, modals, cards |
+| `--bg-hover` | `#191a1e` | Hovered rows on raised surfaces |
+| `--bg-input` | `#0f1013` | Fields, composer |
+| `--border` | `#1c1e22` | Hairlines (1px) |
 | `--text-primary` | `#ededef` | Body, names, titles |
 | `--text-secondary` | `#a3a6ad` | Descriptions, meta |
-| `--text-muted` | `#6e717a` | Placeholders, disabled, timestamps |
+| `--text-muted` | `#82858e` | Placeholders, disabled, timestamps |
 | `--accent` | `#22d3ee` | Primary actions, selection, focus, speaking |
 | `--accent-hover` | `#67e8f9` | Hover on accent |
 | `--danger` | `#f2555a` | Destructive actions, errors, disconnect |
-| `--radius` | `10px` | Cards, popovers, menus |
+| `--radius` | `10px` | Cards (room cards, the channel-start tile), popovers, menus |
 | `--radius-lg` | `14px` | Modals and sheets |
 
 Derived, defined once in `src/styles/base.css`:
 
-- `--accent-soft`: accent at 14% (selected rows, accent chips); `--accent-line`: accent at 45% (focus rings, active borders); `--on-accent`: `#031419` (text on accent fills).
+- `--accent-soft`: accent at 14% (selected rows, accent chips); `--accent-line`: accent at 45% (focus rings, active borders); `--on-accent`: `#031419` (text on accent fills); `--on-danger`: `#1d0a0b` (text on danger fills, 5.6:1 where white was 3.4:1).
 - `--mention`: `#60a5fa`, a blue apart from the cyan accent, and `--mention-soft` (10%): mentions
   of you, nothing else.
 - `--status-online` `#3ecf8e`, `--status-idle` `#f5b544`, `--status-dnd` `#f2555a`, `--status-offline` `var(--text-muted)`.
@@ -42,10 +43,24 @@ Derived, defined once in `src/styles/base.css`:
 Rules: no raw color literals in component CSS (use tokens; `color-mix()` on tokens for tints). Separation
 comes from tone steps and hairlines, not shadows. Shadows exist only on floating layers.
 
+Contrast: text reads at WCAG AA (4.5:1) on every surface it sits on, muted text included; only
+disabled controls go below. Liminal's muted text is 4.7 to 5.4:1 on its five surfaces. A custom theme gets the same floor from
+`themeVariables` (`src/lib/themes.ts`): when its muted color falls short, the nearest step from it
+toward its body text color that passes is used instead. The hues that aren't theme variables
+(`--mention` and the presence colors, made for dark grounds) move toward its text color the same
+way until the mention reads as text (also on its own tint) and the dots at 3:1, so a light theme
+gets a darker blue and darker dots. The labels on its accent, danger and mention fills are a
+near-black tinted with the fill or white, whichever reads better.
+
 ## Type
 
 Inter (variable, bundled, never fetched). Numbers that update or align use `font-variant-numeric:
 tabular-nums` (timestamps, counters, latency, volumes).
+
+Emoji are Twemoji 15.0.3 images, bundled and never fetched: jdecked's maintained release that matches
+the picker's data (Emoji 15.0), one SVG per emoji in `public/emoji`, copied and listed by
+`scripts/twemoji.mjs`. The picker offers only listed emoji, and only those become images; an emoji
+newer than the set stays text. Settings, Updates credits the graphics (CC-BY 4.0).
 
 | Token | Size / line | Weight | Use |
 |---|---|---|---|
@@ -65,7 +80,7 @@ labels. No emoji in UI copy, no exclamation marks.
 
 - Spacing on a 4px grid: 4, 8, 12, 16, 20, 24, 32, 40, 48 (`--space-1` ... `--space-12`). 2 and 6 only
   inside dense controls.
-- Radii derive from the theme so Minimal stays square: `--radius-xs` = 0.4 x `--radius` (badges, kbd),
+- Radii derive from the theme's `--radius`: `--radius-xs` = 0.4 x `--radius` (badges, kbd),
   `--radius-sm` = 0.6x (menu items, small buttons), `--radius-md` = 0.8x (buttons, inputs, rows),
   `--radius` (cards, popovers, menus), `--radius-lg` (modals), `999px` (avatars, pills).
 - Elevation: `--shadow-popover`: `0 0 0 1px var(--border), 0 8px 24px rgba(0,0,0,.45)`;
@@ -89,9 +104,10 @@ labels. No emoji in UI copy, no exclamation marks.
   `cubic-bezier(0.4, 0, 0.2, 1)`, so they move as one at the display's rate however busy the app
   is. Joining, the voice panel slides up from the sidebar's bottom edge and your room rides up
   from behind it, covering "Create room"; leaving, both slide back down out of the edge and
-  uncover it. Nothing in that swap fades. Elsewhere new pieces fade in rising 8px and leaving ones
-  fade out in place (140ms), showing what they last showed; a room card's surface stretches in
-  three pieces and clips its rows at its edge. Never animate height there.
+  uncover it. Opening your connected room slides the panel away the same way, and looking
+  elsewhere brings it back up. Nothing in that swap fades. Elsewhere new pieces fade in rising
+  8px and leaving ones fade out in place (140ms), showing what they last showed; a room card's
+  surface stretches in three pieces and clips its rows at its edge. Never animate height there.
 - Speaking is the only continuous motion: a ring that eases in while someone speaks and out when
   they stop, never a canned pulse. Also allowed: typing dots, a loading spinner.
 - `prefers-reduced-motion`: no transforms; fades of 90ms or less.
@@ -116,20 +132,41 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
 - **Composer**: one field with attach on the left and emoji plus send inside on the right; send is an
   icon that enables with text. Enter sends.
 - **Sidebar**: rooms live with the channels and show who is in them and who is speaking, not a card
-  pinned to the bottom. When connected, the voice panel at the bottom shows the room, connection
-  quality (the jitter buffer in ms on hover), mute, deafen and disconnect.
+  pinned to the bottom. When connected, the voice panel at the bottom shows the room, the
+  connection's grade (the figures on hover), mute, deafen and disconnect. While your connected
+  room is on screen the panel slides away, since the call's header and controls say the same.
+  The rail rings people in your room only in the DM view, where no room card shows them.
 - **Settings**: a centered sheet (up to 1000 x 760) over the scrim, not a full-window takeover. Left
   nav, page title, 11px section labels, rows with label and description on the left and the control
   on the right, hairlines between rows, no card per group. Small choice sets are segmented controls,
   not big tiles.
 - **Voice**: tiles on raised surfaces with the speaking ring, name, and mute and deafen state.
-  Connection details are available, in tabular numbers.
+  Tiles shrink to 176px before the grid scrolls, so nine people fit the smallest window. Other
+  people's mute and deafen marks are `--text-muted`; your own muted mic is the one in danger. A
+  live stream's badge is the accent (an active state). Leaving is one control everywhere: a red
+  icon on the danger tint when pointed at, in the tray and the voice panel alike, never a slab.
+- **Connection**: one grade, the worse of the round trip to the voice server and how deep jitter
+  pushes the engine's playout buffer, in one vocabulary (Good, Fair, Poor, Measuring,
+  Reconnecting) and one set of three bars, in the call header and the voice panel alike. The
+  figures are in the details, in tabular numbers. Below about 1040px of window width the
+  header's readouts keep their icons and drop their words (a problem keeps its words).
+- **Toasts and the floating stream** stay above the open view's bottom bar (the composer, or the
+  call's controls), which MainLayout reports as `--main-floor`, so they never cover Send or
+  Disconnect.
+- **Go live** in a short window (740px or less) puts the targets, smaller and two across, beside
+  the choices, so every choice shows without scrolling.
+- **The pop-out viewer** is titled after whose screen it shows ("maya's screen") in the system's
+  title bar, with no strip of its own under it. Its bar (Live, the figures, full screen) shows
+  only while there is a stream, and a failed or dropped connection offers Retry.
+- **Lists that scroll with a hidden scrollbar** (the call grid, the rail, Go Live's targets) fade
+  their end edge while more lies past it: a mask on the content, not a painted gradient.
 
 ## Removed
 
 The animated app border and avatar ring styles (the server no longer stores the ring fields either),
 and every decorative keyframe: glows, neon, border flow, ring spin and wave, vinyl spin, sidebar
-glow pulse.
+glow pulse. The Minimal theme, whose blanket overrides hid the speaking ring and slider halos;
+settings that had it open on Liminal.
 
 ## Using the primitives
 
@@ -179,9 +216,6 @@ Rules for screens:
   topmost layer only. Hand-rolled `position: fixed` panels get none of this.
 - **z-index takes only the seven layer tokens.** For stacking inside a component, use DOM order and
   `isolation: isolate`.
-- **Minimal theme** turns off animation and transition, and box-shadows except on floating layers
-  (whose shadows become hairlines). Exits then finish at once, and focus rings and the speaking ring
-  still show, because they are outlines.
 
 ## Decisions made while building the foundation
 
@@ -195,6 +229,8 @@ Rules for screens:
   no longer sets them.
 - **Initials avatars are graphite**, not a color per person: cyan is the only color, and identity is
   not one of its jobs. Profile headers are uploaded images only (`bannerBackground` in `src/lib/banner.ts`).
+- **Brand colors stay out.** Link embeds are a hairline card like any other: no site's color on
+  their edge.
 - **Speaking rings.** The native engine reports who is speaking but not how loud, so a ring sits at
   a steady 0.5 while someone speaks, until the engine sends levels. Under reduced motion the ring
   is simply on or off.
@@ -206,10 +242,18 @@ Rules for screens:
 - **Input and Spinner** were added as primitives: every screen needs a text field and the spec
   allows a loading spinner.
 - **Modals leave the titlebar uncovered**, so the window can still be dragged and closed while a
-  dialog is open.
-- **The floating screen-share player** sits on `--z-rail`, above the sidebars and under menus,
-  popovers and dialogs. **The emoji picker** sits on `--z-dropdown`, so the menu it opens on
-  right-click stays above it.
+  dialog is open. Menus, popovers, pickers and tooltips stay below it too (`placeFloating` in
+  `src/components/ui/internal/position.ts`), and a Select's list stays inside the dialog it opens
+  in: no wider than the room there, and aligned to the control's end when its start would run past
+  the sheet.
+- **Platform chrome is one switch:** `<html data-platform>` (`mac`, `windows` or `linux`, set in
+  `src/main.tsx`). macOS keeps its native overlay scrollbars, which take no room (in WebKit a styled
+  scrollbar takes 8px from every list); Windows gets hairline thumbs that show while a list is
+  hovered.
+- **The floating screen-share player** floats inside the main view, in its corners inset by
+  `--space-4`, below the 48px header and above the bottom bar, so it never covers the rail or the
+  sidebar. It sits on `--z-rail`, under menus, popovers and dialogs. **The emoji picker** sits on
+  `--z-dropdown`, so the menu it opens on right-click stays above it.
 - **Reduced motion** sets `--motion: 0` and clamps durations to 90ms. Animations not built on the
   tokens finish at once (primitives opt out with `.ui-motion`).
 - **lucide icons** are drawn at stroke 1.75 everywhere by one rule in base.css (`svg.lucide`).

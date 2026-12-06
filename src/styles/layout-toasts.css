@@ -1,8 +1,12 @@
-/* ── Toasts: one stack in the bottom-right corner, clear of the rail, on the toast layer ── */
+/* ── Toasts: one stack in the bottom-right corner, on the toast layer ──
+   Clear of the rail, and above the open view's bottom bar (the composer or the call's controls),
+   which MainLayout reports as --main-floor; the stack moves when the bar does. */
 .toast-viewport {
+  --toast-bottom: calc(var(--main-floor, 0px) + var(--space-4));
+
   position: fixed;
   right: var(--space-4);
-  bottom: var(--space-4);
+  bottom: var(--toast-bottom);
   z-index: var(--z-toast);
   display: flex;
   flex-direction: column;
@@ -10,12 +14,13 @@
   gap: var(--space-2);
   width: min(340px, calc(100vw - var(--space-8)));
   pointer-events: none;
+  transition: bottom var(--dur-4) var(--ease-in-out);
 }
 :root[data-rail="right"] .toast-viewport {
   right: calc(var(--rail-size) + var(--space-4));
 }
 :root[data-rail="bottom"] .toast-viewport {
-  bottom: calc(var(--rail-bar-size) + var(--space-4));
+  bottom: calc(var(--rail-bar-size) + var(--toast-bottom));
 }
 
 .toast {
@@ -37,9 +42,6 @@
   --ui-y: 0px;
   animation: ui-out var(--dur-2-exit) var(--ease-in) forwards;
   pointer-events: none;
-}
-[data-theme="minimal"] .toast[data-state="closed"] {
-  display: none;
 }
 
 .toast-icon {

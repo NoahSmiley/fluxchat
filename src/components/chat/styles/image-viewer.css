@@ -14,7 +14,6 @@
   align-items: flex-start;
   gap: var(--space-2);
   min-height: 0;
-  margin: 0;
 }
 
 .image-viewer-image {
@@ -28,7 +27,15 @@
   cursor: zoom-out;
 }
 
-.image-viewer-caption a {
+/* Under the image, as wide as it: the original on the left, Close on the right. */
+.image-viewer-bar {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  gap: var(--space-2);
+}
+
+.image-viewer-original {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
@@ -36,11 +43,15 @@
   line-height: var(--leading-sm);
   color: var(--text-secondary);
 }
-.image-viewer-caption a:hover {
+.image-viewer-original:hover {
   color: var(--text-primary);
   text-decoration: underline;
 }
-.image-viewer-caption svg {
+.image-viewer-original svg {
   width: 14px;
   height: 14px;
+}
+
+.image-viewer-close {
+  margin-left: auto;
 }

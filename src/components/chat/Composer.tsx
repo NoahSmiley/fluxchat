@@ -428,7 +428,7 @@ export function Composer({
         >
           <SuggestionList
             id={listId}
-            label={trigger.trigger.kind === "mention" ? "Members" : `Emoji matching :${trigger.trigger.query}`}
+            label={trigger.trigger.kind === "mention" ? "Members" : "Emoji"}
             items={options}
             active={Math.min(active, options.length - 1)}
             onActive={setActive}

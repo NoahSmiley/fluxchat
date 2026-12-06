@@ -80,7 +80,7 @@
   right: -4px;
   bottom: 0;
   z-index: var(--z-rail);
-  width: 7px;
+  width: var(--space-2);
   cursor: col-resize;
   touch-action: none;
 }
@@ -89,7 +89,7 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 3px;
+  left: var(--space-1);
   width: 1px;
   background: transparent;
   transition: background-color var(--dur-2) var(--ease-out);

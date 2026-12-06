@@ -2,7 +2,7 @@ import { afterEach, describe, it, expect, vi } from "vitest";
 import type { Embed, EmbedMedia } from "@/types/shared.js";
 import {
   BARE_MEDIA, CARD_MEDIA, coverWidth, fieldRows, fit, footerTime, galleryCell, imageSrc, layoutEmbed,
-  linkify, mediaSrc, replacesLink, safeColor, safeHref, viewerSrc, type CardLayout,
+  linkify, mediaSrc, replacesLink, safeHref, viewerSrc, type CardLayout,
 } from "../layout.js";
 
 const media = (id: string, width?: number, height?: number): EmbedMedia => ({ id, url: `https://cdn.example/${id}`, width, height });
@@ -74,17 +74,15 @@ describe("layoutEmbed", () => {
     expect(layout.thumbnail?.id).toBe("cover");
   });
 
-  it("drops players off their provider's embed host, colors that aren't hex, and unsafe links", () => {
+  it("drops players off their provider's embed host, and unsafe links", () => {
     const layout = card({
       url: "https://x.example",
       kind: "video",
       title: "T",
       titleUrl: "javascript:alert(1)",
-      color: "red; background: url(x)",
       player: { kind: "youtube", src: "https://evil.example/embed/x", width: 16, height: 9 },
     });
     expect(layout.player).toBeUndefined();
-    expect(layout.color).toBeUndefined();
     expect(layout.titleHref).toBe("https://x.example/");
     expect(layoutEmbed({ url: "javascript:alert(1)", kind: "link", title: "T" })).toBeNull();
   });
@@ -113,9 +111,7 @@ describe("helpers", () => {
     expect(mediaSrc(media("abc123"))).toBe("/api/embed-media/abc123");
   });
 
-  it("accepts only hex colors and web links", () => {
-    expect(safeColor("#1DB954")).toBe("#1DB954");
-    expect(safeColor("#123")).toBeUndefined();
+  it("accepts only web links", () => {
     expect(safeHref("https://a.example/x")).toBe("https://a.example/x");
     expect(safeHref("data:text/html,hi")).toBeUndefined();
   });

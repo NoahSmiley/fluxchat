@@ -23,6 +23,15 @@
   background: var(--border);
 }
 
+/* Leaving the call, in the tray and the voice panel alike: the one destructive control, a red
+   icon on the danger tint while pointed at, never a slab. */
+.call-leave.ui-icon-btn {
+  --ib-fg: var(--danger);
+  --ib-fg-hover: var(--danger);
+  --ib-bg-hover: var(--danger-soft);
+  --ib-bg-active: color-mix(in srgb, var(--danger) 26%, transparent);
+}
+
 /* ── Strips under the grid: waiting-room music, the jam session's track ── */
 .call-strips {
   display: flex;

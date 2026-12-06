@@ -22,37 +22,44 @@ async function withWindow(action: (win: TauriWindow) => Promise<unknown>) {
 const closeWindow = () => withWindow((win) => win.close());
 const minimizeWindow = () => withWindow((win) => win.minimize());
 
-/** A small titlebar control; its label shows as a tooltip. */
-function TitlebarButton({ label, shortcut, className, onClick, disabled, children }: {
+/**
+ * A small titlebar control; its label shows as a tooltip. Window buttons stay out of the tab order,
+ * as the system's own never take focus: Tab from the app would reach Close, where Space quits.
+ */
+function TitlebarButton({ label, shortcut, className, onClick, disabled, windowButton = false, children }: {
   label: string;
   shortcut?: string;
   className?: string;
   onClick: () => void;
   disabled?: boolean;
+  windowButton?: boolean;
   children: ReactNode;
 }) {
   return (
     <Tooltip content={label} shortcut={shortcut} side="bottom" describe={false}>
-      <button type="button" className={`titlebar-btn ${className ?? ""}`} aria-label={label} onClick={onClick} disabled={disabled}>
+      <button type="button" className={`titlebar-btn ${className ?? ""}`} aria-label={label} onClick={onClick} disabled={disabled} tabIndex={windowButton ? -1 : undefined}>
         {children}
       </button>
     </Tooltip>
   );
 }
 
-/** macOS window buttons: graphite at rest, in the system colors while the pointer is over them. */
+/**
+ * macOS window buttons: graphite at rest, in the system colors while the pointer is over them.
+ * Out of the tab order, like the system's.
+ */
 function MacWindowControls() {
   const toggleFullscreen = () => withWindow(async (win) => win.setFullscreen(!(await win.isFullscreen())));
 
   return (
     <div className="mac-window-controls">
-      <button type="button" className="mac-dot" data-action="close" onClick={closeWindow} aria-label="Close">
+      <button type="button" className="mac-dot" data-action="close" onClick={closeWindow} aria-label="Close" tabIndex={-1}>
         <svg width="6" height="6" viewBox="0 0 6 6" aria-hidden="true"><path d="M0.5 0.5L5.5 5.5M5.5 0.5L0.5 5.5" /></svg>
       </button>
-      <button type="button" className="mac-dot" data-action="minimize" onClick={minimizeWindow} aria-label="Minimize">
+      <button type="button" className="mac-dot" data-action="minimize" onClick={minimizeWindow} aria-label="Minimize" tabIndex={-1}>
         <svg width="6" height="2" viewBox="0 0 6 2" aria-hidden="true"><path d="M0.5 1H5.5" /></svg>
       </button>
-      <button type="button" className="mac-dot" data-action="fullscreen" onClick={toggleFullscreen} aria-label="Full screen">
+      <button type="button" className="mac-dot" data-action="fullscreen" onClick={toggleFullscreen} aria-label="Full screen" tabIndex={-1}>
         <svg width="6" height="6" viewBox="0 0 6 6" aria-hidden="true"><path d="M0.5 2L3 0.5L5.5 2V5.5H0.5V2Z" data-fill="" /></svg>
       </button>
     </div>
@@ -76,11 +83,11 @@ function WindowsWindowControls() {
 
   return (
     <div className="window-controls">
-      <TitlebarButton label="Minimize" className="window-control" onClick={minimizeWindow}><Minus /></TitlebarButton>
-      <TitlebarButton label={maximized ? "Restore" : "Maximize"} className="window-control" onClick={toggleMaximize}>
+      <TitlebarButton label="Minimize" className="window-control" onClick={minimizeWindow} windowButton><Minus /></TitlebarButton>
+      <TitlebarButton label={maximized ? "Restore" : "Maximize"} className="window-control" onClick={toggleMaximize} windowButton>
         {maximized ? <Copy /> : <Square />}
       </TitlebarButton>
-      <TitlebarButton label="Close" className="window-control window-control-close" onClick={closeWindow}><X /></TitlebarButton>
+      <TitlebarButton label="Close" className="window-control window-control-close" onClick={closeWindow} windowButton><X /></TitlebarButton>
     </div>
   );
 }
@@ -155,7 +162,7 @@ function ZoomControls() {
 /** The app draws its own titlebar (the native one is hidden), with platform-styled window controls. */
 export function Titlebar() {
   return (
-    <div className="titlebar" data-platform={isMac ? "mac" : "other"} data-tauri-drag-region>
+    <div className="titlebar" data-tauri-drag-region>
       {isMac && <MacWindowControls />}
       <div className="titlebar-drag" data-tauri-drag-region />
       <ZoomControls />

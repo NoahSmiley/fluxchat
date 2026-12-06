@@ -10,7 +10,10 @@ import { renderEmoji } from "@/lib/emoji.js";
 import { getSoundboardVolume, playSoundboardClip, setSoundboardVolume, soundboardAudioUrl } from "@/lib/soundboard.js";
 import { IconButton, Slider, Spinner } from "@/components/ui/index.js";
 
-/** Favorites, then our own sounds, then everyone else's by who added them; each by name. */
+/**
+ * Favorites, then our own sounds, then everyone else's by who added them; each by name. `by` is
+ * who added a group: shown as spelled, since usernames are case-sensitive.
+ */
 function groupSounds(sounds: SoundboardSound[], myUsername: string | undefined) {
   const sorted = [...sounds].sort((a, b) => a.name.localeCompare(b.name));
   const byCreator = new Map<string, SoundboardSound[]>();
@@ -23,11 +26,11 @@ function groupSounds(sounds: SoundboardSound[], myUsername: string | undefined) 
   const favorites = sorted.filter((s) => s.favorited);
   const own = myUsername ? sorted.filter((s) => s.creatorUsername === myUsername) : [];
   return [
-    ...(favorites.length > 0 ? [{ key: "favorites", label: "Favorites", sounds: favorites, prefix: "fav-" }] : []),
-    ...(own.length > 0 && myUsername ? [{ key: "own", label: myUsername, sounds: own, prefix: "" }] : []),
+    ...(favorites.length > 0 ? [{ key: "favorites", label: "Favorites", by: null, sounds: favorites, prefix: "fav-" }] : []),
+    ...(own.length > 0 && myUsername ? [{ key: "own", label: "Added by you", by: null, sounds: own, prefix: "" }] : []),
     ...[...byCreator.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([username, group]) => ({ key: `by-${username}`, label: username, sounds: group, prefix: "" })),
+      .map(([username, group]) => ({ key: `by-${username}`, label: `Added by ${username}`, by: username, sounds: group, prefix: "" })),
   ];
 }
 
@@ -144,7 +147,9 @@ export function SoundboardPanel({ serverId, channelId }: { serverId: string; cha
         </div>
         {groups.map((group) => (
           <section key={group.key} className="soundboard-group" aria-label={group.label}>
-            <h3 className="soundboard-group-label type-2xs">{group.label}</h3>
+            <h3 className="soundboard-group-label type-2xs">
+              {group.by === null ? group.label : <>Added by <span className="type-as-typed">{group.by}</span></>}
+            </h3>
             <ul className="soundboard-grid">
               {group.sounds.map((sound) => renderSound(sound, group.prefix))}
             </ul>

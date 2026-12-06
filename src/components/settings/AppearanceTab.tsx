@@ -65,16 +65,18 @@ function ThemePicker() {
     setActiveTheme({ type: "custom", id: newId });
   }
 
+  // Liminal alone needs no picker: there is nothing to pick until you make a theme.
   return (
     <SettingsRow
       label="Theme"
-      description="Liminal is graphite with cyan. Minimal is black, square and still."
+      description="Liminal is graphite with cyan."
       htmlFor={themes.length > MAX_THEME_SEGMENTS ? id : undefined}
     >
       <div className="settings-actions">
-        {themes.length <= MAX_THEME_SEGMENTS ? (
+        {themes.length > 1 && themes.length <= MAX_THEME_SEGMENTS && (
           <SegmentedControl aria-label="Theme" value={themeKey(activeTheme)} onChange={choose} options={options} />
-        ) : (
+        )}
+        {themes.length > MAX_THEME_SEGMENTS && (
           <Select id={id} aria-label="Theme" value={themeKey(activeTheme)} onChange={choose} options={options} width={200} />
         )}
         <Button icon={<Plus />} onClick={createTheme}>New theme</Button>
@@ -201,8 +203,8 @@ export function AppearanceTab() {
       {activeTheme.type === "custom" && <CustomThemeEditor themeId={activeTheme.id} />}
 
       <SettingsSection label="Layout">
-        <SettingsRow label="Sidebar position" description="The edge of the window the avatar rail sits on.">
-          <SegmentedControl aria-label="Sidebar position" value={sidebarPosition} onChange={setSidebarPosition} options={SIDEBAR_POSITIONS} />
+        <SettingsRow label="Rail position" description="The edge of the window the avatar rail sits on.">
+          <SegmentedControl aria-label="Rail position" value={sidebarPosition} onChange={setSidebarPosition} options={SIDEBAR_POSITIONS} />
         </SettingsRow>
       </SettingsSection>
 

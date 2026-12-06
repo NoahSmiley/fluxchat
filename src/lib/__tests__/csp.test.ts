@@ -5,7 +5,7 @@
 import { readFileSync } from "fs";
 import { resolve } from "path";
 import { describe, expect, it } from "vitest";
-import { TWEMOJI_OPTIONS } from "@/lib/emoji.js";
+import { emojiImageUrl } from "@/lib/emoji.js";
 
 type Policy = Record<string, string | string[]>;
 const root = resolve(__dirname, "../../..");
@@ -40,9 +40,12 @@ describe("the Content Security Policy", () => {
     expect(new Set(sources(csp, "frame-src"))).toEqual(new Set([spotifySdk, ...playerHosts]));
   });
 
-  it("loads images and media from the server, emoji from the emoji CDN, and Spotify's and YouTube's artwork", () => {
+  it("loads images and media from the server, emoji from the app itself, and Spotify's and YouTube's artwork", () => {
+    // The emoji images ship with the app (public/emoji): 'self' covers them.
+    const app = "http://app.test";
+    expect(new URL(emojiImageUrl("1f600"), app).origin).toBe(app);
     expect(sources(csp, "img-src")).toEqual(expect.arrayContaining([
-      "'self'", "data:", "blob:", server, new URL(TWEMOJI_OPTIONS.base!).origin, "https://i.scdn.co", "https://i.ytimg.com",
+      "'self'", "data:", "blob:", server, "https://i.scdn.co", "https://i.ytimg.com",
     ]));
     expect(sources(csp, "media-src")).toEqual(expect.arrayContaining(["'self'", "blob:", server]));
   });

@@ -186,7 +186,7 @@ describe("right-clicking someone in a room", () => {
     expect(slider).not.toBeNull();
     expect(document.body.textContent).toContain("50%");
     // No moving people for a member.
-    expect(document.body.textContent).not.toContain("Move Trevor to");
+    expect(document.body.textContent).not.toContain("Move to");
 
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(slider, "55");
@@ -205,7 +205,9 @@ describe("right-clicking someone in a room", () => {
     expect(overlay).toMatchObject({ kind: "userMenu", userId: "carol", roomId: "r2" });
     await showOverlay(true);
     expect(document.body.querySelector('[aria-label="Volume for Carol"]')).toBeNull();
-    expect(document.body.textContent).toContain("Move Carol to");
+    // The label is fixed words; the list still names the person for screen readers.
+    expect(document.body.textContent).toContain("Move to");
+    expect(document.body.querySelector('[aria-label="Move Carol"]')).not.toBeNull();
     expect(document.body.textContent).toContain("Room 1");
   });
 
@@ -213,6 +215,6 @@ describe("right-clicking someone in a room", () => {
     await rightClick("Trevor", true);
     await showOverlay(true);
     expect(document.body.querySelector('[aria-label="Volume for Trevor"]')).not.toBeNull();
-    expect(document.body.textContent).toContain("Move Trevor to");
+    expect(document.body.querySelector('[aria-label="Move Trevor"]')?.textContent).toContain("Move to");
   });
 });

@@ -3,7 +3,7 @@ import type { MemberRole, ServerWithRole } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
-import { Avatar, Badge, Button } from "@/components/ui/index.js";
+import { Avatar, Button } from "@/components/ui/index.js";
 import { SettingsSection } from "./SettingsSection.js";
 
 const ROLE_ORDER: Record<MemberRole, number> = { owner: 0, admin: 1, member: 2 };
@@ -17,6 +17,10 @@ async function toggleAdmin(userId: string, role: MemberRole) {
   }
 }
 
+/**
+ * Everyone on the server with their role as text. Promote or Demote shows on the row you point at
+ * or tab to, the way channel rows show their gear, instead of a button on every row.
+ */
 export function ServerMembersTab({ server }: { server: ServerWithRole }) {
   const selfId = useAuthStore((s) => s.user?.id);
   const members = useChatStore(useShallow((s) => s.members.filter((m) => m.serverId === server.id)));
@@ -29,13 +33,15 @@ export function ServerMembersTab({ server }: { server: ServerWithRole }) {
           <div className="member-row-who">
             <Avatar name={m.username} src={m.image} size={32} decorative />
             <span className="settings-row-label">{m.username}{m.userId === selfId && <span className="member-row-you"> (you)</span>}</span>
-            {m.role !== "member" && <Badge>{ROLE_LABELS[m.role]}</Badge>}
           </div>
-          {m.role !== "owner" && m.userId !== selfId && (
-            <Button size="sm" onClick={() => toggleAdmin(m.userId, m.role)}>
-              {m.role === "admin" ? "Demote" : "Promote"}
-            </Button>
-          )}
+          <div className="member-row-end">
+            {m.role !== "owner" && m.userId !== selfId && (
+              <Button size="sm" className="member-row-action" onClick={() => toggleAdmin(m.userId, m.role)}>
+                {m.role === "admin" ? "Demote" : "Promote"}
+              </Button>
+            )}
+            <span className="member-row-role">{ROLE_LABELS[m.role]}</span>
+          </div>
         </div>
       ))}
       <p className="settings-footnote">

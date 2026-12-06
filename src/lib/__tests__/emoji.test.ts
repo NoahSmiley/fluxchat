@@ -1,6 +1,15 @@
+import { existsSync, readdirSync } from "fs";
+import { resolve } from "path";
 import { describe, it, expect } from "vitest";
-import { getEmojiLabel, renderEmoji, renderMessageContent, isEmojiOnly } from "@/lib/emoji.js";
+import { emojiData, getEmojiLabel, renderEmoji, renderMessageContent, isEmojiOnly } from "@/lib/emoji.js";
+import { TWEMOJI_FILES } from "@/lib/twemojiFiles.js";
+import { buildSections, searchSections } from "@/components/emojiPickerData.js";
 import type { CustomEmoji } from "@/types/shared.js";
+
+const PUBLIC = resolve(__dirname, "../../../public");
+
+/** The src of every <img> in some HTML. */
+const sources = (html: string) => [...html.matchAll(/<img [^>]*src="([^"]*)"/g)].map((m) => m[1]);
 
 function makeCustomEmoji(name: string): CustomEmoji {
   return {
@@ -43,6 +52,60 @@ describe("isEmojiOnly", () => {
     expect(isEmojiOnly("hello \u{1F600}", [])).toBe(false);
     expect(isEmojiOnly(":unknown:", [])).toBe(false);
     expect(isEmojiOnly("   ", [])).toBe(false);
+  });
+
+  it("counts only emoji drawn as images, so a large one is never text", () => {
+    expect(isEmojiOnly("🫨 🪿 👍🏽 ❤️‍🔥 #️⃣ 🇯🇵", [])).toBe(true);
+    // Emoji 16.0, newer than the bundled Twemoji: it stays text, at text size.
+    expect(isEmojiOnly("🫩", [])).toBe(false);
+    expect(isEmojiOnly("🫨🫩", [])).toBe(false);
+  });
+});
+
+describe("standard emoji images", () => {
+  it("are the app's own files, never the network", () => {
+    const html = renderMessageContent("ok 🔥🫶🏼 🇧🇷 ❤️ 1️⃣", [], API_BASE);
+    expect(sources(html)).toEqual(["/emoji/1f525.svg", "/emoji/1faf6-1f3fc.svg", "/emoji/1f1e7-1f1f7.svg", "/emoji/2764.svg", "/emoji/31-20e3.svg"]);
+    for (const src of sources(html)) expect(existsSync(`${PUBLIC}${src}`), src).toBe(true);
+  });
+
+  it("include Emoji 15.0, the picker's version", () => {
+    for (const emoji of ["🫨", "🩷", "🪿", "🫎", "🪼", "🫸🏽"]) expect(sources(renderEmoji(emoji, [], API_BASE))).toHaveLength(1);
+  });
+
+  it("leave an emoji the app has no image for as text", () => {
+    expect(renderEmoji("🫩", [], API_BASE)).toBe("🫩");
+  });
+
+  it("are listed exactly as public/emoji has them", () => {
+    const files = readdirSync(`${PUBLIC}/emoji`).map((f) => f.replace(/\.svg$/, "")).sort();
+    expect(TWEMOJI_FILES.split(" ").sort()).toEqual(files);
+    expect(files).toHaveLength(3720);
+  });
+
+  it("each draw the text they stand for", () => {
+    for (const id of TWEMOJI_FILES.split(" ")) {
+      const text = id.split("-").map((cp) => String.fromCodePoint(parseInt(cp, 16))).join("");
+      // ©, ®, ™ and ♟ are text unless asked for as emoji (U+FE0F).
+      const html = sources(renderEmoji(text, [], API_BASE)).length ? renderEmoji(text, [], API_BASE) : renderEmoji(`${text}\uFE0F`, [], API_BASE);
+      expect(sources(html), id).toHaveLength(1);
+    }
+  });
+});
+
+describe("the picker", () => {
+  const sections = () => buildSections({ customEmojis: [], standardFavorites: new Set(), customFavoriteIds: new Set(), recents: [], selfId: undefined });
+
+  it("offers only emoji drawn as one bundled image", () => {
+    const cells = sections().flatMap((s) => s.cells);
+    for (const cell of cells) expect(sources(renderEmoji(cell.value, [], API_BASE)), cell.shortcode).toHaveLength(1);
+    // Of emoji-mart's 1,870, only the eye in a speech bubble is left out: Twemoji splits it in two.
+    expect(Object.keys(emojiData.emojis).length - cells.length).toBe(1);
+    expect(cells.some((c) => c.shortcode === ":eye-in-speech-bubble:")).toBe(false);
+  });
+
+  it("finds nothing for a search nothing matches, in one empty section", () => {
+    expect(searchSections("zzzqx", [])).toEqual([{ id: "results", title: "Results", cells: [] }]);
   });
 });
 

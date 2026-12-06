@@ -6,6 +6,8 @@ import { openExternal } from "@/lib/tauri.js";
 
 const SSO_POLL_INTERVAL_MS = 2_000;
 const SSO_TIMEOUT_MS = 10 * 60_000;
+/** How long the session check at launch may take before sign-in says the server is out of reach. */
+const SESSION_CHECK_TIMEOUT_MS = 10_000;
 
 interface AuthState {
   user: SessionUser | null;
@@ -30,12 +32,25 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   ssoPolling: false,
   ssoCode: null,
 
+  // A server that takes the connection but never answers would keep the loading screen up for
+  // good: after SESSION_CHECK_TIMEOUT_MS the app lands on sign-in and says why. A late answer is
+  // dropped, so it can't sign you in from under the sign-in page.
   initialize: async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), SESSION_CHECK_TIMEOUT_MS);
+    });
     try {
-      set({ user: (await api.getSession()) ?? null, loading: false });
+      const session = await Promise.race([api.getSession(), timedOut]);
+      if (session === "timeout") dbg("auth", "the session check got no answer");
+      set(session === "timeout"
+        ? { user: null, loading: false, error: "Can't reach the server" }
+        : { user: session ?? null, loading: false });
     } catch (err) {
       dbg("auth", "initialize failed", err);
-      set({ user: null, loading: false });
+      set({ user: null, loading: false, error: "Can't reach the server" });
+    } finally {
+      clearTimeout(timer);
     }
   },
 

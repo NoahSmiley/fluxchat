@@ -1,15 +1,15 @@
 import { memo, useCallback, useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
-import { customEmojiUrl, twemojiHtml } from "@/lib/emoji.js";
+import { customEmojiUrl, emojiImageUrl } from "@/lib/emoji.js";
 import { CELL_SIZE, GRID_COLUMNS, type PickerCell, type PickerSection } from "./emojiPickerData.js";
 
 export function cellId(pickerId: string, key: string) {
   return `${pickerId}-${key.replace(/[^A-Za-z0-9_-]/g, (ch) => ch.codePointAt(0)!.toString(16))}`;
 }
 
-/** The emoji itself at any size: twemoji for standard, the uploaded image for custom. */
+/** The emoji itself at any size: its bundled Twemoji image for standard, the uploaded image for custom. */
 export function EmojiGlyph({ cell, className }: { cell: PickerCell; className?: string }) {
-  if (cell.custom) return <img className={`custom-emoji ${className ?? ""}`} src={customEmojiUrl(cell.custom)} alt={cell.shortcode} draggable={false} />;
-  return <span className={className} dangerouslySetInnerHTML={{ __html: twemojiHtml(cell.native ?? cell.value) }} />;
+  const [kind, src] = cell.custom ? ["custom-emoji", customEmojiUrl(cell.custom)] : ["emoji", emojiImageUrl(cell.icon!)];
+  return <img className={className ? `${kind} ${className}` : kind} src={src} alt={cell.custom ? cell.shortcode : cell.value} draggable={false} />;
 }
 
 const Cell = memo(function Cell({ cell, id, active, onPick, onHover, onMenu }: {

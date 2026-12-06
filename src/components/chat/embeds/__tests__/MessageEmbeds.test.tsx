@@ -23,7 +23,6 @@ describe("MessageEmbeds", () => {
   it("renders the server's embeds as cards, text as text, at the media's final size", () => {
     render(<MessageEmbeds links={[article.url]} embeds={[article]} />);
     const card = container.querySelector<HTMLElement>(".embed")!;
-    expect(card.style.getPropertyValue("--embed-color")).toBe("#0a3d62");
     const title = card.querySelector<HTMLAnchorElement>(".embed-title")!;
     expect(title.textContent).toBe("A <b>story</b>");
     expect(title.getAttribute("href")).toBe("https://news.example/story");

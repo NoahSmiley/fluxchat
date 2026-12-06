@@ -137,7 +137,7 @@
   width: 64px;
   height: 64px;
   margin-bottom: var(--space-2);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius);
   background: var(--accent-soft);
   color: var(--accent);
 }
@@ -255,7 +255,7 @@
   background: color-mix(in srgb, var(--text-primary) 4.5%, transparent);
 }
 
-/* Mentions of you: an amber bar and tint. A pseudo-element, not a shadow, so Minimal keeps it. */
+/* Mentions of you: a blue bar and tint. */
 .msg[data-mention] {
   background: var(--mention-soft);
 }
@@ -381,10 +381,6 @@
 }
 .msg-jump .ui-btn {
   margin-left: auto;
-}
-
-[data-theme="minimal"] .msg-jump {
-  outline: 1px solid var(--border);
 }
 
 /* ── Dropping files ── */

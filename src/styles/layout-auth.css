@@ -1,10 +1,13 @@
-/* ── Sign in ── */
+/* ── Sign in ──
+   The panel hangs from a fixed top, so the logo and title stay put while a line comes and goes
+   under them (the wait for the browser, an error). The top is where the panel sat when it was
+   centered a little high: 46vh less 174px puts the logo 218px down a 1280x800 window. */
 .auth-page {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
   height: 100%;
-  padding: var(--space-8) var(--space-4);
+  padding: max(var(--space-8), calc(46vh - 174px)) var(--space-4) var(--space-8);
   overflow-y: auto;
   background: var(--bg-primary);
 }
@@ -14,8 +17,6 @@
   flex-direction: column;
   width: 100%;
   max-width: 360px;
-  /* Sit a little above center, where the eye lands. */
-  margin-bottom: 8vh;
 }
 
 .auth-mark {

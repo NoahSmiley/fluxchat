@@ -23,7 +23,7 @@
   --border: #1c1e22;
   --text-primary: #ededef;
   --text-secondary: #a3a6ad;
-  --text-muted: #6e717a;
+  --text-muted: #82858e;
   --accent: #22d3ee;
   --accent-hover: #67e8f9;
   --danger: #f2555a;
@@ -36,7 +36,7 @@
   --on-accent: #031419;
   --danger-soft: color-mix(in srgb, var(--danger) 14%, transparent);
   --danger-line: color-mix(in srgb, var(--danger) 45%, transparent);
-  --on-danger: #ffffff;
+  --on-danger: #1d0a0b;
   --mention: #60a5fa;
   --mention-soft: color-mix(in srgb, var(--mention) 10%, transparent);
   --on-mention: #04111f;
@@ -83,7 +83,7 @@
   --space-10: 40px;
   --space-12: 48px;
 
-  /* Radius: derived from the theme, so Minimal stays square */
+  /* Radius: derived from the theme's --radius */
   --radius-xs: calc(var(--radius) * 0.4);  /* badges, kbd */
   --radius-sm: calc(var(--radius) * 0.6);  /* menu items, small buttons */
   --radius-md: calc(var(--radius) * 0.8);  /* buttons, inputs, rows */
@@ -239,70 +239,36 @@ svg.lucide { stroke-width: 1.75; }
 /* ── Type utilities ── */
 .type-2xs { font-size: var(--font-2xs); line-height: var(--leading-2xs); font-weight: var(--weight-semibold); letter-spacing: var(--tracking-2xs); text-transform: uppercase; }
 .type-3xl { font-size: var(--font-3xl); line-height: var(--leading-3xl); font-weight: var(--weight-semibold); letter-spacing: var(--tracking-3xl); }
+/* A name or typed text inside an uppercase label keeps its case: noah and Noah are different people. */
+.type-as-typed { text-transform: none; letter-spacing: normal; }
 .tabular-nums { font-variant-numeric: tabular-nums; }
 .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* ── Scrollbars: hairline thumbs that appear while the container is hovered ── */
-::-webkit-scrollbar {
+/* ── Scrollbars ──
+   macOS keeps its native overlay scrollbars, which take no room: in WebKit a styled one would take
+   8px from every list. Windows gets hairline thumbs that appear while the container is hovered.
+   <html data-platform> comes from main.tsx. */
+[data-platform="windows"] ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
-::-webkit-scrollbar-track,
-::-webkit-scrollbar-corner {
+[data-platform="windows"] ::-webkit-scrollbar-track,
+[data-platform="windows"] ::-webkit-scrollbar-corner {
   background: transparent;
 }
 
-::-webkit-scrollbar-thumb {
+[data-platform="windows"] ::-webkit-scrollbar-thumb {
   background-color: transparent;
   background-clip: padding-box;
   border: 2px solid transparent;
   border-radius: var(--radius-pill);
 }
 
-*:hover::-webkit-scrollbar-thumb {
+[data-platform="windows"] *:hover::-webkit-scrollbar-thumb {
   background-color: var(--scrollbar-thumb);
 }
 
-*:hover::-webkit-scrollbar-thumb:hover {
+[data-platform="windows"] *:hover::-webkit-scrollbar-thumb:hover {
   background-color: var(--scrollbar-thumb-hover);
-}
-
-/* ── Minimal theme ── */
-
-[data-theme="minimal"] {
-  --shadow-popover: 0 0 0 1px var(--border);
-  --shadow-modal: 0 0 0 1px var(--border);
-}
-
-/* Kill ALL animations and transitions */
-[data-theme="minimal"] *,
-[data-theme="minimal"] *::before,
-[data-theme="minimal"] *::after {
-  animation: none !important;
-  transition: none !important;
-}
-
-/* Kill shadows, except the hairline that outlines floating layers (see the tokens above) */
-[data-theme="minimal"] *:not([data-ui-layer] *, [data-ui-layer]) {
-  box-shadow: none !important;
-  text-shadow: none !important;
-}
-
-/* Compact spacing — settings */
-[data-theme="minimal"] .settings-row {
-  padding: 6px 0 !important;
-}
-
-/* Compact spacing — sidebar */
-[data-theme="minimal"] .settings-nav {
-  padding: 8px 8px 12px !important;
-}
-[data-theme="minimal"] .settings-nav-item {
-  padding: 6px 10px !important;
-}
-
-/* Performance rendering */
-[data-theme="minimal"] body {
-  text-rendering: optimizeSpeed;
 }

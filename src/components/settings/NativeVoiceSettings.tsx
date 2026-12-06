@@ -37,7 +37,7 @@ function modelLabel(m: NativeModel) {
 }
 
 function modelCost(m: NativeModel) {
-  const delay = m.latencyMs > 0 ? `${ms(m.latencyMs)} ms delay` : "no added delay";
+  const delay = m.latencyMs > 0 ? `${ms(m.latencyMs)} ms delay` : "No added delay";
   return `${delay}, ${ms(m.cpuMs)} ms per 10 ms of audio`;
 }
 

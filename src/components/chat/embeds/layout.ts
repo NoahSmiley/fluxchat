@@ -7,7 +7,7 @@ import { daysAgo, formatClock } from "../time.js";
  * loads and nothing moves when it does.
  *
  * - A link straight to an image, a GIF (Tenor, Giphy) or a video file is the media alone.
- * - Everything else is a card: an edge in the site's color; provider, author, the title as a link,
+ * - Everything else is a card: provider, author, the title as a link,
  *   the description; a small thumbnail beside the text, or large images under it; a player; a
  *   footer.
  */
@@ -69,10 +69,6 @@ export function safeHref(url: string | undefined): string | undefined {
   }
 }
 
-export function safeColor(color: string | undefined): string | undefined {
-  return color && /^#[0-9a-f]{6}$/i.test(color) ? color : undefined;
-}
-
 /** A video (or anything played as it is) from the proxy. Images use `imageSrc`. */
 export function mediaSrc(media: EmbedMedia): string {
   return `${API_BASE}/embed-media/${encodeURIComponent(media.id)}`;
@@ -115,7 +111,6 @@ type PlayerStyle = "frame" | "strip";
 export interface CardLayout {
   kind: "card";
   embed: Embed;
-  color?: string;
   href: string;
   titleHref: string;
   thumbnail?: EmbedMedia;
@@ -184,7 +179,6 @@ export function layoutEmbed(embed: Embed): EmbedLayout | null {
   const layout: CardLayout = {
     kind: "card",
     embed,
-    color: safeColor(embed.color),
     href,
     titleHref: safeHref(embed.titleUrl) ?? href,
     thumbnail,

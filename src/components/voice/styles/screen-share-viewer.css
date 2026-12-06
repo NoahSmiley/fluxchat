@@ -186,11 +186,29 @@ div.own-stream-empty {
 }
 
 /* ── Picture-in-picture ──
-   Floats over the app chrome (it renders after the sidebars), under menus, popovers and dialogs. */
+   Floats inside the main view, under menus, popovers and dialogs: its corners are inset by the
+   spacing step from the view's edges, below the 48px header and above the composer or the call's
+   controls (--main-floor, from MainLayout), so it never covers the rail, the sidebar or Send.
+   Outside the call it floats on a stage that shares the main view's grid area; in the call, on
+   the call view itself. */
+.floating-stream-stage {
+  grid-area: main;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  pointer-events: none;
+}
+
 .floating-stream-pip {
-  position: fixed;
+  --pip-top: calc(48px + var(--space-4));
+  --pip-bottom: calc(var(--main-floor, 0px) + var(--space-4));
+
+  position: absolute;
   z-index: var(--z-rail);
+  max-width: calc(100% - 2 * var(--space-4));
+  max-height: calc(100% - var(--pip-top) - var(--pip-bottom));
   overflow: hidden;
+  pointer-events: auto;
   background: var(--bg-secondary);
   border-radius: var(--radius);
   box-shadow: var(--shadow-popover);
@@ -208,11 +226,11 @@ div.own-stream-empty {
   transition: none;
 }
 
-/* Corners, clear of the window's edges and chrome */
-.floating-stream-pip.corner-bottom-right { bottom: 80px; right: 16px; top: auto; left: auto; }
-.floating-stream-pip.corner-bottom-left  { bottom: 80px; left: 16px;  top: auto; right: auto; }
-.floating-stream-pip.corner-top-right    { top: 60px;    right: 16px; bottom: auto; left: auto; }
-.floating-stream-pip.corner-top-left     { top: 60px;    left: 80px;  bottom: auto; right: auto; }
+/* The main view's corners */
+.floating-stream-pip.corner-bottom-right { bottom: var(--pip-bottom); right: var(--space-4); top: auto; left: auto; }
+.floating-stream-pip.corner-bottom-left  { bottom: var(--pip-bottom); left: var(--space-4);  top: auto; right: auto; }
+.floating-stream-pip.corner-top-right    { top: var(--pip-top);       right: var(--space-4); bottom: auto; left: auto; }
+.floating-stream-pip.corner-top-left     { top: var(--pip-top);       left: var(--space-4);  bottom: auto; right: auto; }
 
 .floating-stream-video {
   display: block;

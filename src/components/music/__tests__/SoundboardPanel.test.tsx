@@ -56,7 +56,9 @@ describe("SoundboardPanel", () => {
     await act(async () => root.render(<SoundboardPanel serverId="srv" channelId="ch" />));
 
     const labels = [...container.querySelectorAll(".soundboard-group-label")].map((el) => el.textContent);
-    expect(labels).toEqual(["Favorites", "me", "bob"]);
+    expect(labels).toEqual(["Favorites", "Added by you", "Added by bob"]);
+    // Only the fixed words are uppercased: the name keeps its case.
+    expect(container.querySelector('[aria-label="Added by bob"] .type-as-typed')?.textContent).toBe("bob");
     expect(container.querySelector('[aria-label="Favorites"] .soundboard-btn-name')?.textContent).toBe("Theirs");
     expect(container.querySelectorAll(".soundboard-btn")).toHaveLength(3);
   });

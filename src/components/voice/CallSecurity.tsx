@@ -5,6 +5,7 @@ import { Button, Popover, Spinner } from "@/components/ui/index.js";
 import type { E2EEStatus } from "@/lib/e2ee/call.js";
 import type { NewDeviceKey } from "@/lib/e2ee/known-keys.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
+import { HeaderReadout } from "./HeaderReadout.js";
 
 /** "a1b2c3…" as groups of four. */
 function formatFingerprint(fingerprint: string): string {
@@ -211,8 +212,11 @@ function useLasting(ids: string[], ms: number): string[] {
   return ids.filter((id) => now - (since.current.get(id) ?? now) >= ms);
 }
 
-/** The call's encryption in the header: a lock, and on click the call code and who holds the keys. */
-export function CallSecurity() {
+/**
+ * The call's encryption in the header: a lock, and on click the call code and who holds the keys.
+ * In a narrow header an encrypted or securing call shows only its icon; a problem keeps its word.
+ */
+export function CallSecurity({ compact = false }: { compact?: boolean }) {
   const { status, selfId, participants, unreadable, newKeys, dismiss } = useVoiceStore(useShallow((s) => ({
     status: s.e2ee,
     selfId: s.localIdentity,
@@ -236,16 +240,17 @@ export function CallSecurity() {
       align="end"
       aria-label="Call encryption"
       trigger={
-        <button
-          type="button"
+        <HeaderReadout
           className="call-security"
           data-look={look}
           data-flagged={flagged || undefined}
           aria-label={`${HEADLINE[look]}. Show call code and who can hear`}
-        >
-          <TriggerIcon look={look} />
-          <span>{TRIGGER_LABEL[look]}</span>
-        </button>
+          icon={<TriggerIcon look={look} />}
+          word={TRIGGER_LABEL[look]}
+          detail={HEADLINE[look]}
+          compact={compact}
+          alert={look === "failed" || look === "warning"}
+        />
       }
     >
       <CallSecurityDetails model={model} onDismissNewKeys={dismiss} />
