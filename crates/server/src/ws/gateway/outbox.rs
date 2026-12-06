@@ -2,7 +2,7 @@
 //! reading (a frozen app, a network the socket hasn't noticed is gone) would otherwise have the
 //! server keep every event sent to it, without end.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use axum::extract::ws::Utf8Bytes;
@@ -34,6 +34,8 @@ struct Shared {
     queued: AtomicUsize,
     limit: usize,
     overflowed: Notify,
+    /// Closed on purpose (its session was revoked), not for falling behind.
+    revoked: AtomicBool,
 }
 
 impl Outbox {
@@ -43,6 +45,7 @@ impl Outbox {
             queued: AtomicUsize::new(0),
             limit,
             overflowed: Notify::new(),
+            revoked: AtomicBool::new(false),
         });
         let receiver = OutboxReceiver {
             rx,
@@ -75,7 +78,13 @@ impl Outbox {
 
     /// Closes the connection, as an overflow does (its session was revoked).
     pub fn close(&self) {
+        self.shared.revoked.store(true, Ordering::Relaxed);
         self.shared.overflowed.notify_one();
+    }
+
+    /// Whether close() ended it.
+    pub fn revoked(&self) -> bool {
+        self.shared.revoked.load(Ordering::Relaxed)
     }
 }
 

@@ -105,10 +105,14 @@ async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser, session: S
         _ = &mut send_task => recv_task.abort(),
         _ = &mut recv_task => send_task.abort(),
         () = outbox.overflowed() => {
-            tracing::warn!(
-                "Closing a connection of {}: it stopped reading its events",
-                conn.user.id
-            );
+            if outbox.revoked() {
+                tracing::info!("Closing a connection of {}: its session was signed out", conn.user.id);
+            } else {
+                tracing::warn!(
+                    "Closing a connection of {}: it stopped reading its events",
+                    conn.user.id
+                );
+            }
             send_task.abort();
             recv_task.abort();
         }
