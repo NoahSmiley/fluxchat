@@ -21,6 +21,16 @@ interface User {
 let clock = Date.parse("2026-12-06T12:00:00Z");
 const tick = () => new Date((clock += 1000)).toISOString();
 
+// keys.rs's limits.
+const validKey = (key: string) => key.length > 0 && key.length <= 1024;
+const validDeviceId = (id: string) => /^[A-Za-z0-9_-]{1,64}$/.test(id);
+function validBackup(w: KeyBackupWrite): boolean {
+  const devices = Object.entries(w.deviceKeys);
+  return w.expectedVersion >= 0 && validKey(w.publicKey) && w.pastPublicKeys.length <= 256 && w.pastPublicKeys.every(validKey)
+    && w.sealedKey.length > 0 && w.sealedKey.length <= 1024 && w.data.length > 0 && w.data.length <= 1 << 20
+    && devices.length <= 64 && devices.every(([id, sealed]) => validDeviceId(id) && typeof sealed === "string" && sealed.length > 0 && sealed.length <= 1024);
+}
+
 export class FakeServer {
   readonly users = new Map<string, User>();
   readonly dms = new Map<string, [string, string]>();
@@ -124,6 +134,7 @@ export class FakeServer {
     return {
       setPublicKey: async (publicKey) => {
         call("setPublicKey");
+        if (!validKey(publicKey)) throw new ApiError(400, { error: "Invalid public key" });
         this.record(userId, publicKey);
         if (!this.legacy && this.user(userId).backups.length > 0) throw new ApiError(409, { error: "This account's DM key comes from its key backup" });
         this.setCurrent(userId, publicKey);
@@ -150,6 +161,7 @@ export class FakeServer {
       putKeyBackup: async (write: KeyBackupWrite) => {
         notFound();
         call("putKeyBackup");
+        if (!validBackup(write)) throw new ApiError(400, { error: "Invalid key backup" });
         if (this.held && this.holding === userId) await new Promise<void>((go) => this.held!.push(go));
         const user = this.user(userId);
         const latest = user.backups.length;
@@ -167,6 +179,7 @@ export class FakeServer {
       },
       touchDevice: async (id) => {
         notFound();
+        if (!validDeviceId(id)) throw new ApiError(400, { error: "Invalid device id" });
         const now = tick();
         const devices = this.user(userId).devices;
         devices.set(id, { id, createdAt: devices.get(id)?.createdAt ?? now, lastSeen: now });

@@ -367,11 +367,13 @@ async fn dm_partners(db: &sqlx::SqlitePool, user_id: &str) -> sqlx::Result<HashS
     Ok(ids.into_iter().filter(|id| id != user_id).collect())
 }
 
-/// Device ids are made by the apps: short, and letters, digits and dashes only.
+/// Device ids are made by the apps: short, and base64url (letters, digits, `-` and `_`).
 fn valid_device_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= MAX_DEVICE_ID_LEN
-        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 #[derive(Serialize, sqlx::FromRow)]

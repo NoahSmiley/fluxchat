@@ -539,7 +539,8 @@ async fn computers_are_seen_per_account() {
                 .json::<Value>()
         }
     };
-    for id in ["mac-1", "windows-2", "mac-1"] {
+    // The apps make ids as base64url.
+    for id in ["mac-1", "win_dows-2", "mac-1"] {
         server
             .put(&format!("/api/users/me/dm-devices/{id}"))
             .authorization_bearer(&alice)
@@ -561,7 +562,7 @@ async fn computers_are_seen_per_account() {
         ids.sort();
         ids
     };
-    assert_eq!(ids(&list(alice.clone()).await), ["mac-1", "windows-2"]);
+    assert_eq!(ids(&list(alice.clone()).await), ["mac-1", "win_dows-2"]);
     assert!(ids(&list(bob.clone()).await).is_empty());
     // Bob can't forget Alice's computers.
     server
@@ -571,7 +572,7 @@ async fn computers_are_seen_per_account() {
         .assert_status(StatusCode::NO_CONTENT);
     assert_eq!(ids(&list(alice.clone()).await).len(), 2);
     server
-        .delete("/api/users/me/dm-devices/windows-2")
+        .delete("/api/users/me/dm-devices/win_dows-2")
         .authorization_bearer(&alice)
         .await
         .assert_status(StatusCode::NO_CONTENT);
