@@ -38,9 +38,6 @@
   animation: ui-out var(--dur-2-exit) var(--ease-in) forwards;
   pointer-events: none;
 }
-[data-theme="minimal"] .toast[data-state="closed"] {
-  display: none;
-}
 
 .toast-icon {
   display: inline-flex;

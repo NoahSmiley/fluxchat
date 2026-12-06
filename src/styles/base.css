@@ -83,7 +83,7 @@
   --space-10: 40px;
   --space-12: 48px;
 
-  /* Radius: derived from the theme, so Minimal stays square */
+  /* Radius: derived from the theme's --radius */
   --radius-xs: calc(var(--radius) * 0.4);  /* badges, kbd */
   --radius-sm: calc(var(--radius) * 0.6);  /* menu items, small buttons */
   --radius-md: calc(var(--radius) * 0.8);  /* buttons, inputs, rows */
@@ -266,43 +266,4 @@ svg.lucide { stroke-width: 1.75; }
 
 *:hover::-webkit-scrollbar-thumb:hover {
   background-color: var(--scrollbar-thumb-hover);
-}
-
-/* ── Minimal theme ── */
-
-[data-theme="minimal"] {
-  --shadow-popover: 0 0 0 1px var(--border);
-  --shadow-modal: 0 0 0 1px var(--border);
-}
-
-/* Kill ALL animations and transitions */
-[data-theme="minimal"] *,
-[data-theme="minimal"] *::before,
-[data-theme="minimal"] *::after {
-  animation: none !important;
-  transition: none !important;
-}
-
-/* Kill shadows, except the hairline that outlines floating layers (see the tokens above) */
-[data-theme="minimal"] *:not([data-ui-layer] *, [data-ui-layer]) {
-  box-shadow: none !important;
-  text-shadow: none !important;
-}
-
-/* Compact spacing — settings */
-[data-theme="minimal"] .settings-row {
-  padding: 6px 0 !important;
-}
-
-/* Compact spacing — sidebar */
-[data-theme="minimal"] .settings-nav {
-  padding: 8px 8px 12px !important;
-}
-[data-theme="minimal"] .settings-nav-item {
-  padding: 6px 10px !important;
-}
-
-/* Performance rendering */
-[data-theme="minimal"] body {
-  text-rendering: optimizeSpeed;
 }

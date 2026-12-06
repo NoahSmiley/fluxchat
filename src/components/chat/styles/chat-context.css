@@ -170,9 +170,6 @@ img.custom-emoji {
   box-shadow: var(--shadow-popover);
   animation: ui-fade-in var(--dur-1) var(--ease-out);
 }
-[data-theme="minimal"] .msg-toolbar {
-  outline: 1px solid var(--border);
-}
 /* On a raised surface, buttons hover with the raised hover tone. */
 .msg-toolbar .ui-icon-btn {
   --ib-bg-hover: var(--bg-hover);

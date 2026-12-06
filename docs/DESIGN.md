@@ -65,7 +65,7 @@ labels. No emoji in UI copy, no exclamation marks.
 
 - Spacing on a 4px grid: 4, 8, 12, 16, 20, 24, 32, 40, 48 (`--space-1` ... `--space-12`). 2 and 6 only
   inside dense controls.
-- Radii derive from the theme so Minimal stays square: `--radius-xs` = 0.4 x `--radius` (badges, kbd),
+- Radii derive from the theme's `--radius`: `--radius-xs` = 0.4 x `--radius` (badges, kbd),
   `--radius-sm` = 0.6x (menu items, small buttons), `--radius-md` = 0.8x (buttons, inputs, rows),
   `--radius` (cards, popovers, menus), `--radius-lg` (modals), `999px` (avatars, pills).
 - Elevation: `--shadow-popover`: `0 0 0 1px var(--border), 0 8px 24px rgba(0,0,0,.45)`;
@@ -129,7 +129,8 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
 
 The animated app border and avatar ring styles (the server no longer stores the ring fields either),
 and every decorative keyframe: glows, neon, border flow, ring spin and wave, vinyl spin, sidebar
-glow pulse.
+glow pulse. The Minimal theme, whose blanket overrides hid the speaking ring and slider halos;
+settings that had it open on Liminal.
 
 ## Using the primitives
 
@@ -179,9 +180,6 @@ Rules for screens:
   topmost layer only. Hand-rolled `position: fixed` panels get none of this.
 - **z-index takes only the seven layer tokens.** For stacking inside a component, use DOM order and
   `isolation: isolate`.
-- **Minimal theme** turns off animation and transition, and box-shadows except on floating layers
-  (whose shadows become hairlines). Exits then finish at once, and focus rings and the speaking ring
-  still show, because they are outlines.
 
 ## Decisions made while building the foundation
 

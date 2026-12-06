@@ -70,4 +70,20 @@ describe("useUIStore", () => {
     await useUIStore.persist.rehydrate();
     expect(useUIStore.getState().sidebarPosition).toBe("top");
   });
+
+  it("puts anyone who had picked the removed Minimal theme on Liminal, keeping their custom themes", async () => {
+    const custom = { type: "custom", id: "custom-1", name: "Paper", colors: {} };
+    localStorage.setItem("flux-ui", JSON.stringify({
+      version: 2,
+      state: { activeTheme: { type: "preset", id: "minimal" }, customThemes: [custom], spellcheck: false },
+    }));
+    await useUIStore.persist.rehydrate();
+    expect(useUIStore.getState()).toMatchObject({ activeTheme: { type: "preset", id: "liminal" }, customThemes: [custom], spellcheck: false });
+  });
+
+  it("keeps a custom theme that was active", async () => {
+    localStorage.setItem("flux-ui", JSON.stringify({ version: 2, state: { activeTheme: { type: "custom", id: "custom-1" } } }));
+    await useUIStore.persist.rehydrate();
+    expect(useUIStore.getState().activeTheme).toEqual({ type: "custom", id: "custom-1" });
+  });
 });

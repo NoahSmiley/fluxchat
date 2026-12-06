@@ -12,8 +12,10 @@ const DEFAULT_THEME: ActiveTheme = { type: "preset", id: "liminal" };
  *
  * Version 2 moved the rail's default from the left edge to the right. Settings saved before it
  * that still have the old default move with it.
+ *
+ * Version 3 removed the Minimal theme. Anyone who had picked it lands on Liminal.
  */
-const PERSIST_VERSION = 2;
+const PERSIST_VERSION = 3;
 const REMOVED_KEYS = ["appBorderStyle"];
 
 function migratePersistedUI(persisted: unknown, version: number): Partial<UIState> {
@@ -22,6 +24,7 @@ function migratePersistedUI(persisted: unknown, version: number): Partial<UIStat
     Object.entries(persisted).filter(([key]) => !REMOVED_KEYS.includes(key)),
   ) as Partial<UIState>;
   if (version < 2 && kept.sidebarPosition === "left") kept.sidebarPosition = "right";
+  if (kept.activeTheme?.type === "preset" && kept.activeTheme.id !== "liminal") kept.activeTheme = DEFAULT_THEME;
   return kept;
 }
 

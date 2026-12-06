@@ -1,7 +1,5 @@
 import { useUIStore } from "@/stores/ui.js";
 
-type PresetId = "liminal" | "minimal";
-
 /** The default theme's colors: the stylesheet's :root values (src/styles/base.css); keep them equal. */
 const LIMINAL_COLORS = {
   "--bg-primary": "#090a0b",
@@ -21,48 +19,23 @@ const LIMINAL_COLORS = {
 };
 
 export type ThemeColors = Record<keyof typeof LIMINAL_COLORS, string>;
-interface PresetTheme { type: "preset"; id: PresetId; name: string; colors: ThemeColors }
+interface PresetTheme { type: "preset"; id: "liminal"; name: string; colors: ThemeColors }
 export interface CustomTheme { type: "custom"; id: string; name: string; colors: ThemeColors }
-export type ActiveTheme = { type: "preset"; id: PresetId } | { type: "custom"; id: string };
+export type ActiveTheme = { type: "preset"; id: "liminal" } | { type: "custom"; id: string };
 
 export const LIMINAL_THEME: PresetTheme = { type: "preset", id: "liminal", name: "Liminal", colors: LIMINAL_COLORS };
 
-const MINIMAL_THEME: PresetTheme = {
-  type: "preset",
-  id: "minimal",
-  name: "Minimal",
-  colors: {
-    "--bg-primary": "#000000",
-    "--bg-secondary": "#000000",
-    "--bg-tertiary": "#0a0a0a",
-    "--bg-hover": "#0f0f0f",
-    "--bg-input": "#050505",
-    "--text-primary": "#f5f5f5",
-    "--text-secondary": "#777777",
-    "--text-muted": "#444444",
-    "--accent": "#ffffff",
-    "--accent-hover": "#cccccc",
-    "--danger": "#ff4444",
-    "--border": "#0f0f0f",
-    "--radius": "2px",
-    "--radius-lg": "4px",
-  },
-};
-
-export const PRESET_THEMES = [LIMINAL_THEME, MINIMAL_THEME];
+export const PRESET_THEMES = [LIMINAL_THEME];
 export const THEME_KEYS = Object.keys(LIMINAL_COLORS) as (keyof ThemeColors)[];
 
 /**
- * Sets the theme's 14 variables on <html>, or clears them to fall back to the stylesheet (Liminal).
- * Every other token (soft and line tints, hover modifiers, radii) derives from these in
- * src/styles/base.css, so nothing else needs setting here.
+ * Sets a custom theme's 14 variables on <html>, or clears them to fall back to the stylesheet
+ * (Liminal, the only preset). Every other token (soft and line tints, hover modifiers, radii)
+ * derives from these in src/styles/base.css, so nothing else needs setting here.
  */
 function applyTheme({ activeTheme, customThemes }: { activeTheme: ActiveTheme; customThemes: CustomTheme[] }) {
   const root = document.documentElement;
-  root.dataset.theme = activeTheme.type === "preset" ? activeTheme.id : "custom";
-  const colors = activeTheme.type === "custom"
-    ? customThemes.find((t) => t.id === activeTheme.id)?.colors
-    : activeTheme.id === "minimal" ? MINIMAL_THEME.colors : undefined;
+  const colors = activeTheme.type === "custom" ? customThemes.find((t) => t.id === activeTheme.id)?.colors : undefined;
   for (const key of THEME_KEYS) {
     if (colors) root.style.setProperty(key, colors[key]);
     else root.style.removeProperty(key);
