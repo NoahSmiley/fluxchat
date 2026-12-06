@@ -1,14 +1,13 @@
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { ArrowUpRight, Gauge, Maximize2, Minimize2, Pin, PinOff } from "lucide-react";
+import { ArrowUpRight, Maximize2, Minimize2, Pin, PinOff } from "lucide-react";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useGoLiveStore } from "@/stores/voice/native-stream.js";
-import { Badge, DropdownMenu, IconButton } from "@/components/ui/index.js";
+import { Badge, IconButton } from "@/components/ui/index.js";
 import { PHASE_LABEL, streamPhase } from "./nativeStreamText.js";
 import { OwnStreamPreview } from "./OwnStreamPreview.js";
 import { useScreenShareVideo } from "./useScreenShareVideo.js";
 import { formatVideoStats, useVideoStats, videoStatsDetail } from "./useVideoStats.js";
-import { hasLayers, loadViewQuality, saveViewQuality, VIEW_QUALITIES, type ViewQuality } from "./viewQuality.js";
 
 function openScreenSharePopout() {
   import("@tauri-apps/api/core")
@@ -45,24 +44,6 @@ function TileActions({ popout }: { popout: boolean }) {
       {popout && <IconButton size="sm" label="Pop out" icon={<ArrowUpRight />} tooltipSide="bottom" onClick={openScreenSharePopout} />}
       <IconButton size="sm" label="Unpin" icon={<PinOff />} tooltipSide="bottom" onClick={unpinScreenShare} />
     </>
-  );
-}
-
-/**
- * Which layer of a stream to ask for (when it has several): Auto, Source, 1080p, 720p.
- * Remembered per sharer.
- */
-export function ViewQualityMenu({ quality, onChange }: { quality: ViewQuality; onChange: (quality: ViewQuality) => void }) {
-  return (
-    <DropdownMenu
-      aria-label="Stream quality"
-      align="end"
-      trigger={<IconButton size="sm" label="Stream quality" icon={<Gauge />} tooltipSide="bottom" />}
-      items={[
-        { type: "label", label: "Quality" },
-        ...VIEW_QUALITIES.map((q) => ({ label: q.label, checked: q.value === quality, onClick: () => onChange(q.value) })),
-      ]}
-    />
   );
 }
 
@@ -118,15 +99,13 @@ export function StreamTile({ participantId, identity, username, isPinned }: Stre
 
 function VideoStreamTile({ participantId, identity, username, isPinned }: StreamTileProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const [quality, setQuality] = useState<ViewQuality>(() => loadViewQuality(participantId));
   const { room, pinScreenShare, toggleTheatreMode } = useVoiceStore(useShallow((s) => ({
     room: s.screenRoom,
     pinScreenShare: s.pinScreenShare,
     toggleTheatreMode: s.toggleTheatreMode,
   })));
-  const publication = useScreenShareVideo(videoRef, room, identity, isPinned ? "full" : "preview", quality);
+  const publication = useScreenShareVideo(videoRef, room, identity, isPinned ? "full" : "preview");
   const stats = useVideoStats(videoRef, isPinned, publication?.track ?? null);
-  const layered = !!publication && hasLayers(publication);
 
   if (!isPinned) {
     return (
@@ -151,15 +130,6 @@ function VideoStreamTile({ participantId, identity, username, isPinned }: Stream
             <span className="stream-tile-stats" title={videoStatsDetail(stats)}>
               {formatVideoStats(stats)}
             </span>
-          )}
-          {layered && (
-            <ViewQualityMenu
-              quality={quality}
-              onChange={(next) => {
-                setQuality(next);
-                saveViewQuality(participantId, next);
-              }}
-            />
           )}
           <TileActions popout />
         </div>

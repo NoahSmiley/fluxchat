@@ -10,10 +10,7 @@ import { playScreenShareAtOnce } from "@/stores/voice/playout.js";
 import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
 import { Badge, IconButton, Spinner } from "@/components/ui/index.js";
-import { ViewQualityMenu } from "@/components/voice/StreamTile.js";
-import { useLayerRequest } from "@/components/voice/useScreenShareVideo.js";
 import { formatVideoStats, useVideoStats, videoStatsDetail } from "@/components/voice/useVideoStats.js";
-import { hasLayers, loadViewQuality, saveViewQuality, type ViewQuality } from "@/components/voice/viewQuality.js";
 
 const CLOSE_AFTER_END_MS = 2000;
 
@@ -58,7 +55,7 @@ function useFullscreen() {
 
 /**
  * Pop-out window for the main window's pinned screen share: who is sharing, live state and the
- * measured video, quality (when the stream has layers), and fullscreen. It joins the room on its
+ * measured video, and fullscreen. It joins the room on its
  * own connection as a viewer, since joining as the user would kick the main window out. A native
  * stream is published by `<userId>-stream`; the main window says which identity to watch and
  * passes every sender's `screen` key, under both identities.
@@ -67,19 +64,10 @@ export function PopoutScreenShareView() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [phase, setPhase] = useState<ViewerPhase>("waiting");
   const [sharerName, setSharerName] = useState<string | null>(null);
-  const [sharerId, setSharerId] = useState<string | null>(null);
   const [publication, setPublication] = useState<RemoteTrackPublication | null>(null);
-  const [quality, setQuality] = useState<ViewQuality>("auto");
   const [fullscreen, setFullscreen] = useFullscreen();
   const live = phase === "live";
   const stats = useVideoStats(videoRef, live, publication?.track ?? null);
-  const layered = live && !!publication && hasLayers(publication);
-  useLayerRequest(videoRef, publication, "full", quality);
-
-  // The quality picked for this sharer before.
-  useEffect(() => {
-    if (sharerId) setQuality(loadViewQuality(sharerId));
-  }, [sharerId]);
 
   useEffect(() => {
     let room: Room | null = null;
@@ -165,7 +153,6 @@ export function PopoutScreenShareView() {
       if (closeTimer) clearTimeout(closeTimer);
       closeTimer = null;
       setSharerName(screenSharerUsername);
-      setSharerId(member);
       if (connecting || (watching?.channelId === channelId && watching.identity === identity)) return;
       void watch(channelId, identity);
     });
@@ -179,11 +166,6 @@ export function PopoutScreenShareView() {
     };
   }, []);
 
-  const changeQuality = (next: ViewQuality) => {
-    setQuality(next);
-    if (sharerId) saveViewQuality(sharerId, next);
-  };
-
   return (
     <div className="popout-viewer" data-fullscreen={fullscreen || undefined}>
       <header className="popout-viewer-bar">
@@ -193,7 +175,6 @@ export function PopoutScreenShareView() {
         </div>
         <div className="popout-viewer-end">
           {live && stats && <span className="popout-viewer-stats" title={videoStatsDetail(stats)}>{formatVideoStats(stats)}</span>}
-          {layered && <ViewQualityMenu quality={quality} onChange={changeQuality} />}
           <IconButton
             label={fullscreen ? "Exit full screen" : "Full screen"}
             icon={fullscreen ? <Minimize /> : <Maximize />}

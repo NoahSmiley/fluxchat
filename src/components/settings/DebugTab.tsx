@@ -57,12 +57,8 @@ export function DebugTab() {
   const stats = useNativeVoiceStore((s) => s.stats);
 
   async function copyLogs() {
-    let text = dumpLogs();
-    if (isTauri) {
-      const native = await invoke<string[]>("native_logs").catch((e: unknown) => [`(unavailable: ${String(e)})`]);
-      text += `\n\n=== Desktop app (native) ===\n${native.join("\n")}`;
-    }
-    await navigator.clipboard.writeText(text);
+    const native = await invoke<string[]>("native_logs").catch((e: unknown) => [`(unavailable: ${String(e)})`]);
+    await navigator.clipboard.writeText(`${dumpLogs()}\n\n=== Desktop app (native) ===\n${native.join("\n")}`);
     setLogsCopied(true);
     setTimeout(() => setLogsCopied(false), 2000);
   }

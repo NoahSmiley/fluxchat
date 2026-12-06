@@ -291,9 +291,6 @@ or Detail, and audio, and remembers them.
 - Screen share video and its audio are received with `jitterBufferTarget = 0` where supported.
 - Stopping: the stop button, leaving the call, switching rooms, a webview reload (and any stream
   left over from one) and quitting the app (`RunEvent::Exit`) all stop the stream.
-- A stream with several layers gets a viewer quality menu (Auto, Source, 1080p, 720p, remembered
-  per sharer). Every choice is a ceiling and the server picks the layer by bandwidth; Auto follows
-  the size the stream is shown at.
 
 ## Windows
 

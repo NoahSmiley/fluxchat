@@ -1,57 +1,20 @@
 import { useEffect, useState, type RefObject } from "react";
 import { RoomEvent, Track, type RemoteTrackPublication, type Room } from "livekit-client";
 import { noteFullView } from "@/stores/voice/watching.js";
-import { applyViewQuality, shownSize, type StreamView, type ViewQuality } from "./viewQuality.js";
 
-export type { StreamView } from "./viewQuality.js";
-
-/** How long a resize settles before the server is asked for another layer. */
-const RESIZE_SETTLE_MS = 300;
-
-/**
- * Asks the server for the layer of `publication` that fits `quality` and how it is shown,
- * following the element's size for Auto. Every request is a ceiling: below it the server picks
- * the layer by this viewer's bandwidth.
- */
-export function useLayerRequest(
-  videoRef: RefObject<HTMLVideoElement | null>,
-  publication: RemoteTrackPublication | null,
-  view: StreamView,
-  quality: ViewQuality,
-) {
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!publication || !video) return;
-    const request = () => applyViewQuality(publication, quality, view, shownSize(video));
-    const frame = requestAnimationFrame(request);
-    if (view !== "full" || quality !== "auto" || typeof ResizeObserver === "undefined") {
-      return () => cancelAnimationFrame(frame);
-    }
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const observer = new ResizeObserver(() => {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(request, RESIZE_SETTLE_MS);
-    });
-    observer.observe(video);
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-      if (timer) clearTimeout(timer);
-    };
-  }, [videoRef, publication, view, quality]);
-}
+/** How a stream is shown: in full (the pinned tile, the pop-out) or small (thumbnails, picture in picture). */
+export type StreamView = "full" | "preview";
 
 /**
  * Keeps `videoRef` showing the screen share `identity` publishes (a member, or a member's
- * `<userId>-stream`), picking up tracks that arrive later, and asks the server for the layer
- * that fits `view` and `quality`. Returns the publication shown, for its layers and stats.
+ * `<userId>-stream`), picking up tracks that arrive later. Returns the publication shown, for its
+ * stats.
  */
 export function useScreenShareVideo(
   videoRef: RefObject<HTMLVideoElement | null>,
   room: Room | null,
   identity: string,
   view: StreamView,
-  quality: ViewQuality = "auto",
 ): RemoteTrackPublication | null {
   const [publication, setPublication] = useState<RemoteTrackPublication | null>(null);
 
@@ -91,6 +54,5 @@ export function useScreenShareVideo(
     return () => noteFullView(identity, local, -1);
   }, [view, room, identity]);
 
-  useLayerRequest(videoRef, publication, view, quality);
   return publication;
 }

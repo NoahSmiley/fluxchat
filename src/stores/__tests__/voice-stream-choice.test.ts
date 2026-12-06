@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import {
   chooseStreamCodec, formatDecodeAttribute, parseDecodeAttribute, viewerDecoders, DECODE_ATTRIBUTE,
 } from "@/stores/voice/codec-choice.js";
@@ -9,7 +9,6 @@ import {
 } from "@/stores/voice/go-live.js";
 import type { NativeStreamCaps, NativeStreamTarget } from "@/stores/voice/native.js";
 import { isStreamIdentity, memberOf, screenKeyIdentities, streamIdentity } from "@/stores/voice/stream-identity.js";
-import { applyViewQuality, hasLayers, loadViewQuality, saveViewQuality } from "@/components/voice/viewQuality.js";
 
 describe("screen room identities", () => {
   it("maps the native stream and pop-out identities back to their member", () => {
@@ -197,44 +196,5 @@ describe("Go Live choices", () => {
     expect(loadGoLiveChoice()).toEqual(DEFAULT_CHOICE);
     localStorage.setItem("flux-go-live", JSON.stringify({ resolution: "8k", mode: "fast", tab: "tv" }));
     expect(loadGoLiveChoice()).toMatchObject({ resolution: "1080p", mode: "motion", tab: "display", audio: true });
-  });
-});
-
-describe("viewer quality", () => {
-  const publication = () => ({ setVideoQuality: vi.fn(), setVideoDimensions: vi.fn() });
-
-  it("lets the server pick by bandwidth under the size the stream is shown at (Auto)", () => {
-    const p = publication();
-    applyViewQuality(p, "auto", "full", { width: 2400, height: 1350 });
-    expect(p.setVideoDimensions).toHaveBeenCalledWith({ width: 2400, height: 1350 });
-    expect(p.setVideoQuality).not.toHaveBeenCalled();
-  });
-
-  it("asks for the top layer for Source, and caps 1080p and 720p", () => {
-    const source = publication();
-    applyViewQuality(source, "source", "full", { width: 800, height: 450 });
-    expect(source.setVideoQuality).toHaveBeenCalledWith(2);
-    const capped = publication();
-    applyViewQuality(capped, "720p", "full", null);
-    expect(capped.setVideoDimensions).toHaveBeenCalledWith({ width: 1280, height: 720 });
-  });
-
-  it("keeps thumbnails small whatever was picked", () => {
-    const p = publication();
-    applyViewQuality(p, "source", "preview", null);
-    expect(p.setVideoDimensions).toHaveBeenCalledWith({ width: 640, height: 360 });
-  });
-
-  it("offers a choice only when the stream has layers", () => {
-    expect(hasLayers({ simulcasted: false, trackInfo: undefined })).toBe(false);
-    expect(hasLayers({ simulcasted: true, trackInfo: undefined })).toBe(true);
-  });
-
-  it("is remembered per sharer", () => {
-    saveViewQuality("bob", "720p");
-    expect(loadViewQuality("bob")).toBe("720p");
-    expect(loadViewQuality("carol")).toBe("auto");
-    saveViewQuality("bob", "auto");
-    expect(loadViewQuality("bob")).toBe("auto");
   });
 });
