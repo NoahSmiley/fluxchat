@@ -1,6 +1,5 @@
 mod oauth;
 mod sessions;
-mod token;
 
 pub use oauth::{init_auth, spotify_callback_get};
 pub use sessions::{add_to_queue, create_session, delete_session, get_session, remove_from_queue};
@@ -17,7 +16,7 @@ use std::sync::Arc;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::AppState;
-use token::{valid_token, TokenError};
+use oauth::valid_token;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -83,14 +82,13 @@ pub async fn search_tracks(
     };
 
     let token = match valid_token(&state, &user.id).await {
-        Ok(token) => token,
-        Err(TokenError::Unavailable(reason)) => {
+        Err(AppError::Client(_, reason)) => {
             tracing::error!("Spotify token error for search: {reason}");
             return Err(AppError::unauthorized(format!(
                 "Spotify token error: {reason}"
             )));
         }
-        Err(e) => return Err(e.into()),
+        token => token?,
     };
 
     if let Some(link) = q.split("open.spotify.com/track/").nth(1) {

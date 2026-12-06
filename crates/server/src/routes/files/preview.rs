@@ -62,7 +62,7 @@ pub async fn embed_media(
         return Err(not_found());
     }
     let media = &state.embeds.media;
-    let row = media.row(&id).await.ok_or_else(not_found)?;
+    let row = media.row("id", &id).await.ok_or_else(not_found)?;
 
     if row.kind == "video" {
         return stream_video(&state, &row.url, row.content_type.as_deref(), &headers).await;

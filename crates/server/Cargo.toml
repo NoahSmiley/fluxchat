@@ -4,9 +4,9 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-flux-shared = { path = "../shared" }
-
 axum = { version = "0.8", features = ["ws", "multipart"] }
+# Profile images: data URLs from clients, and the SHA-256 that names their files.
+base64 = "0.22"
 chrono = "0.4"
 dotenvy = "0.15"
 # Decodes link-preview pages that are not UTF-8.
@@ -25,6 +25,7 @@ livekit-api = "0.4"
 reqwest = { version = "0.12", features = ["rustls-tls", "json", "stream"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite"] }
 # Bundled so the server always has FTS5, which message search depends on.
 libsqlite3-sys = { version = "0.30", features = ["bundled"] }

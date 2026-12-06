@@ -93,10 +93,6 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(messages::list_messages),
         )
         .route(
-            "/channels/{channelId}/messages/search",
-            get(messages::search_messages),
-        )
-        .route(
             "/servers/{serverId}/messages/search",
             get(messages::search_server_messages),
         )
@@ -116,10 +112,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             post(files::upload).layer(DefaultBodyLimit::max(upload_limit)),
         )
         .route("/files/{id}/{filename}", get(files::serve_file))
-        .route(
-            "/profile-images/{name}",
-            get(files::serve_profile_image),
-        )
+        .route("/profile-images/{name}", get(files::serve_profile_image))
         .route("/link-preview", get(files::link_preview))
         .route("/embed-media/{id}", get(files::embed_media))
         .route("/spotify/auth-info", get(spotify::get_auth_info))

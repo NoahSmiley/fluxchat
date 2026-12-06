@@ -14,7 +14,7 @@ pub(super) async fn join_dm(
         return Ok(());
     };
     if conn.user.id == user1 || conn.user.id == user2 {
-        state.gateway.subscribe_dm(conn.id, &dm_channel_id).await;
+        state.gateway.dm_subs.add(&dm_channel_id, conn.id).await;
     }
     Ok(())
 }

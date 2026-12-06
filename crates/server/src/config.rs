@@ -20,12 +20,8 @@ pub struct Config {
     pub upload_dir: String,
     pub max_upload_bytes: u64,
     pub room_cleanup_delay_secs: u64,
-    /// docs/E2EE.md: from a call's winning commit to `e2ee_execute` when
-    /// someone never says ready. Fixed by the protocol; tests shorten it.
-    pub e2ee_ready_deadline_ms: u64,
-    /// docs/E2EE.md: from a call's proposals to sending them again when no
-    /// commit has come.
-    pub e2ee_repropose_ms: u64,
+    /// The e2ee relay's waits (docs/E2EE.md). Fixed by the protocol; tests shorten them.
+    pub e2ee: crate::e2ee::E2eeTiming,
     /// Bytes of events a gateway connection may have waiting before it is closed
     /// for not reading them (ws::gateway::outbox). Fixed; tests lower it.
     pub gateway_outbox_limit: usize,
@@ -66,8 +62,7 @@ impl Default for Config {
             upload_dir: "./uploads".into(),
             max_upload_bytes: 1024 * 1024 * 1024,
             room_cleanup_delay_secs: 120,
-            e2ee_ready_deadline_ms: 1500,
-            e2ee_repropose_ms: 3000,
+            e2ee: Default::default(),
             gateway_outbox_limit: crate::ws::gateway::DEFAULT_OUTBOX_LIMIT,
             athion_url: "https://www.athion.me".into(),
             spotify_client_id: None,
@@ -102,8 +97,7 @@ impl Config {
                 "ROOM_CLEANUP_DELAY_SECS",
                 defaults.room_cleanup_delay_secs,
             ),
-            e2ee_ready_deadline_ms: defaults.e2ee_ready_deadline_ms,
-            e2ee_repropose_ms: defaults.e2ee_repropose_ms,
+            e2ee: defaults.e2ee,
             gateway_outbox_limit: defaults.gateway_outbox_limit,
             athion_url: string("ATHION_URL", defaults.athion_url),
             spotify_client_id: non_empty("SPOTIFY_CLIENT_ID"),

@@ -36,6 +36,15 @@ use crate::ws::gateway::{ClientId, Outbox};
 /// The call protocol a voice join must declare (`e2ee` on `voice_state_update`).
 pub const PROTOCOL: u32 = 1;
 
+/// The longest MLS message relayed. Far above a real one (a welcome into a
+/// call of a hundred is tens of KB); it stops a participant from parking
+/// megabytes in the server's memory or everyone else's.
+const MAX_MESSAGE_LEN: usize = 1 << 20;
+
+fn relayable(message: &str) -> bool {
+    !message.is_empty() && message.len() <= MAX_MESSAGE_LEN
+}
+
 /// How long the relay waits. The defaults are the ones in docs/E2EE.md.
 #[derive(Debug, Clone, Copy)]
 pub struct E2eeTiming {
@@ -56,11 +65,12 @@ impl Default for E2eeTiming {
 
 /// Orders the group changes of every call. Its lock is only ever held alone:
 /// every method takes it, finishes without awaiting, and releases it.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct E2eeRelay {
     shared: Arc<Shared>,
 }
 
+#[derive(Default)]
 struct Shared {
     calls: Mutex<HashMap<String, Call>>,
     timing: E2eeTiming,
@@ -186,6 +196,9 @@ impl E2eeRelay {
         client_id: ClientId,
         key_package: String,
     ) {
+        if !relayable(&key_package) {
+            return;
+        }
         self.with_call(channel_id, false, |call| {
             if call.is_voice_connection(user_id, client_id) {
                 call.key_package(channel_id, user_id, client_id, key_package);
@@ -203,6 +216,9 @@ impl E2eeRelay {
         commit: String,
         welcome: Option<String>,
     ) {
+        if !relayable(&commit) || !welcome.as_deref().is_none_or(relayable) {
+            return;
+        }
         self.with_call(channel_id, false, |call| {
             if call.is_voice_connection(user_id, client_id) {
                 call.commit(channel_id, user_id, epoch, commit, welcome);
@@ -688,6 +704,22 @@ mod tests {
         assert_eq!(events[1]["type"], "e2ee_proposals");
         assert_eq!(events[1]["remove"], serde_json::json!(["bob"]));
         assert_eq!(events[1]["add"][0]["keyPackage"], "kp-b2");
+    }
+
+    #[test]
+    fn a_joiner_who_reset_meanwhile_is_not_welcomed_on_the_old_key_package() {
+        let mut call = Call::default();
+        let mut alice = join(&mut call, "alice", 1);
+        kp(&mut call, "alice", &alice, "kp-a");
+        let mut bob = join(&mut call, "bob", 2);
+        kp(&mut call, "bob", &bob, "kp-b");
+        // His add is in flight when his state breaks.
+        kp(&mut call, "bob", &bob, "kp-b2");
+        alice.events();
+
+        call.commit(CH, "alice", 0, "c1".into(), Some("w1".into()));
+        assert_eq!(alice.types(), ["e2ee_commit"]);
+        assert!(bob.events().is_empty(), "the welcome is for kp-b");
     }
 
     #[test]

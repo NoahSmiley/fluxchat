@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::Arc;
 
-use super::provision::{self, DefaultServer};
+use super::provision;
 use super::{SessionResponse, SessionUser};
 use crate::auth;
 use crate::error::{AppError, AppResult};
@@ -141,29 +141,26 @@ pub async fn sso_poll(
         None => {
             let username = provision::unique_username(&mut tx, display_name).await?;
             let user = provision::create_user(&mut tx, &email, display_name, &username).await?;
-            let server = provision::join_default_server(&mut tx, &user.id).await?;
-            if let DefaultServer::Founded(server_id) = &server {
-                create_lobby(&mut tx, server_id).await?;
+            let (server_id, role) = provision::join_default_server(&mut tx, &user.id).await?;
+            if role == "owner" {
+                create_lobby(&mut tx, &server_id).await?;
             }
-            (user, Some(server))
+            (user, Some((server_id, role)))
         }
     };
     link_athion_account(&mut tx, &user.id, &email).await?;
     tx.commit().await?;
 
-    if let Some(server) = new_membership {
+    if let Some((server_id, role)) = new_membership {
         state
             .gateway
-            .broadcast_all(
-                &ServerEvent::MemberJoined {
-                    server_id: server.id().to_string(),
-                    user_id: user.id.clone(),
-                    username: user.username.clone(),
-                    image: None,
-                    role: server.role().to_string(),
-                },
-                None,
-            )
+            .broadcast_all(&ServerEvent::MemberJoined {
+                server_id,
+                user_id: user.id.clone(),
+                username: user.username.clone(),
+                image: None,
+                role: role.to_string(),
+            })
             .await;
     }
 

@@ -1,8 +1,32 @@
+//! What answers carry whatever the route: CORS for the desktop app, brotli for JSON.
+
 mod common;
 
+use axum::{routing::get, Router};
+use axum_test::TestServer;
 use common::ws_helpers::start_server;
+use flux_server::config::Config;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
+
+#[tokio::test]
+async fn only_the_desktop_app_may_read_responses() {
+    let origins = Config::default().cors_origins;
+    let router = Router::new()
+        .route("/api/ping", get(|| async { "pong" }))
+        .layer(flux_server::cors::layer(&origins));
+    let app = TestServer::new(router).unwrap();
+    for origin in ["tauri://localhost", "http://tauri.localhost"] {
+        let res = app.get("/api/ping").add_header("origin", origin).await;
+        assert_eq!(res.header("access-control-allow-origin"), origin);
+        assert_eq!(res.header("access-control-allow-credentials"), "true");
+    }
+    let res = app
+        .get("/api/ping")
+        .add_header("origin", "https://evil.example")
+        .await;
+    assert!(res.maybe_header("access-control-allow-origin").is_none());
+}
 
 /// JSON answers go out brotli-compressed to clients that accept it (the desktop
 /// webviews over TLS), and unchanged to those that don't.
@@ -38,9 +62,10 @@ async fn gateway_upgrade_is_not_compressed() {
     let (_user_id, token) = common::create_test_user(&pool, "alice").await;
     let url = format!("{}/gateway?token={token}", base.replace("http://", "ws://"));
     let mut request = url.into_client_request().unwrap();
-    request
-        .headers_mut()
-        .insert("accept-encoding", HeaderValue::from_static("gzip, deflate, br"));
+    request.headers_mut().insert(
+        "accept-encoding",
+        HeaderValue::from_static("gzip, deflate, br"),
+    );
 
     let (_ws, response) = tokio_tungstenite::connect_async(request).await.unwrap();
     assert!(response.headers().get("content-encoding").is_none());

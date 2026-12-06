@@ -23,7 +23,7 @@ impl GatewayState {
         exclude: Option<ClientId>,
     ) {
         let Some(text) = encode(event) else { return };
-        let subs = self.channel_subs.read().await;
+        let subs = self.channel_subs.0.read().await;
         let clients = self.clients.read().await;
         for id in subs.get(channel_id).into_iter().flatten() {
             if Some(*id) != exclude {
@@ -37,7 +37,7 @@ impl GatewayState {
     /// Sends to the clients that have a DM channel open.
     pub async fn broadcast_dm(&self, dm_channel_id: &str, event: &ServerEvent) {
         let Some(text) = encode(event) else { return };
-        let subs = self.dm_subs.read().await;
+        let subs = self.dm_subs.0.read().await;
         let clients = self.clients.read().await;
         for id in subs.get(dm_channel_id).into_iter().flatten() {
             if let Some(client) = clients.get(id) {
@@ -63,12 +63,10 @@ impl GatewayState {
         true
     }
 
-    pub async fn broadcast_all(&self, event: &ServerEvent, exclude: Option<ClientId>) {
+    pub async fn broadcast_all(&self, event: &ServerEvent) {
         let Some(text) = encode(event) else { return };
-        for (id, client) in self.clients.read().await.iter() {
-            if Some(*id) != exclude {
-                client.outbox.send(text.clone());
-            }
+        for client in self.clients.read().await.values() {
+            client.outbox.send(text.clone());
         }
     }
 

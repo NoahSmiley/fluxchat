@@ -147,3 +147,25 @@ async fn an_activity_passes_to_the_connection_that_stays() {
     assert_eq!(shown[0]["name"], "Spotify");
     assert!(presence_of(&events, &user_id).is_empty());
 }
+
+/// An invisible user stays unseen when they connect, though they see their own status.
+#[tokio::test]
+async fn an_invisible_user_connects_unseen() {
+    let (base, pool) = start_server().await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
+    let (_, observer_token) = common::create_test_user(&pool, "bob").await;
+    sqlx::query(r#"UPDATE "user" SET status = 'invisible' WHERE id = ?"#)
+        .bind(&user_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut observer = ws_connect(&base, &observer_token).await;
+    drain_messages(&mut observer).await;
+
+    let mut alice = ws_connect(&base, &token).await;
+    assert!(presence_of(&drain_messages(&mut observer).await, &user_id).is_empty());
+    assert_eq!(
+        presence_of(&drain_messages(&mut alice).await, &user_id),
+        ["invisible"]
+    );
+}

@@ -61,7 +61,7 @@ pub async fn update_server(
         .ok_or_else(|| AppError::not_found("Server not found"))?;
 
     if let Some(name) = body.name {
-        flux_shared::validation::validate_server_name(&name).map_err(AppError::bad_request)?;
+        crate::validation::validate_server_name(&name).map_err(AppError::bad_request)?;
         server.name = name.trim().to_string();
         sqlx::query("UPDATE servers SET name = ? WHERE id = ?")
             .bind(&server.name)
@@ -72,13 +72,10 @@ pub async fn update_server(
 
     state
         .gateway
-        .broadcast_all(
-            &ServerEvent::ServerUpdated {
-                server_id,
-                name: server.name.clone(),
-            },
-            None,
-        )
+        .broadcast_all(&ServerEvent::ServerUpdated {
+            server_id,
+            name: server.name.clone(),
+        })
         .await;
     Ok(Json(server))
 }
@@ -104,13 +101,10 @@ pub async fn leave_server(
 
     state
         .gateway
-        .broadcast_all(
-            &ServerEvent::MemberLeft {
-                server_id,
-                user_id: user.id,
-            },
-            None,
-        )
+        .broadcast_all(&ServerEvent::MemberLeft {
+            server_id,
+            user_id: user.id,
+        })
         .await;
     Ok(StatusCode::NO_CONTENT)
 }

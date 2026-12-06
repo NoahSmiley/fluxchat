@@ -1,7 +1,6 @@
 //! Local accounts for people signing in for the first time.
 
-use flux_shared::constants::{MAX_USERNAME_LENGTH, MIN_USERNAME_LENGTH};
-use flux_shared::validation::is_username_char;
+use crate::validation::{is_username_char, MAX_USERNAME_LENGTH, MIN_USERNAME_LENGTH};
 use sqlx::SqliteConnection;
 
 #[derive(sqlx::FromRow)]
@@ -48,42 +47,20 @@ pub(super) async fn create_user(
     })
 }
 
-/// The server a new user was added to.
-pub(super) enum DefaultServer {
-    Joined(String),
-    /// No server existed yet, so the user now owns a new one.
-    Founded(String),
-}
-
-impl DefaultServer {
-    pub fn id(&self) -> &str {
-        match self {
-            Self::Joined(id) | Self::Founded(id) => id,
-        }
-    }
-
-    pub fn role(&self) -> &'static str {
-        match self {
-            Self::Joined(_) => "member",
-            Self::Founded(_) => "owner",
-        }
-    }
-}
-
-/// Adds the user to the oldest server. If there is none, founds a "flux" server
-/// with a #general channel.
+/// Adds the user to the oldest server and returns its id and their role there. If there is none,
+/// founds a "flux" server with a #general channel, which they own.
 pub(super) async fn join_default_server(
     conn: &mut SqliteConnection,
     user_id: &str,
-) -> sqlx::Result<DefaultServer> {
+) -> sqlx::Result<(String, &'static str)> {
     let now = chrono::Utc::now().to_rfc3339();
     let oldest: Option<String> =
         sqlx::query_scalar("SELECT id FROM servers ORDER BY created_at ASC LIMIT 1")
             .fetch_optional(&mut *conn)
             .await?;
 
-    let server = match oldest {
-        Some(id) => DefaultServer::Joined(id),
+    let (server_id, role) = match oldest {
+        Some(id) => (id, "member"),
         None => {
             let id = uuid::Uuid::new_v4().to_string();
             sqlx::query("INSERT INTO servers (id, name, owner_id, invite_code, created_at) VALUES (?, 'flux', ?, 'none', ?)")
@@ -101,7 +78,7 @@ pub(super) async fn join_default_server(
             .bind(&now)
             .execute(&mut *conn)
             .await?;
-            DefaultServer::Founded(id)
+            (id, "owner")
         }
     };
 
@@ -110,13 +87,13 @@ pub(super) async fn join_default_server(
          VALUES (?, ?, ?, ?, ?)",
     )
     .bind(user_id)
-    .bind(server.id())
-    .bind(server.role())
+    .bind(&server_id)
+    .bind(role)
     .bind(&now)
     .bind(&now)
     .execute(&mut *conn)
     .await?;
-    Ok(server)
+    Ok((server_id, role))
 }
 
 /// A valid username derived from a display name: its username characters, cut
@@ -198,7 +175,7 @@ mod tests {
         let name = "張".repeat(40) + &"x".repeat(40);
         let username = unique_username(&mut conn, &name).await.unwrap();
         assert_eq!(username, "x".repeat(MAX_USERNAME_LENGTH));
-        assert!(flux_shared::validation::validate_username(&username).is_ok());
+        assert!(crate::validation::validate_username(&username).is_ok());
 
         let fallback = unique_username(&mut conn, "張三").await.unwrap();
         assert!(fallback.starts_with("user-"), "{fallback}");

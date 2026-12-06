@@ -1,0 +1,215 @@
+use serde::{Deserialize, Serialize};
+use sqlx::{sqlite::SqliteRow, FromRow, SqlitePool};
+
+/// Messages in a page.
+const PAGE_SIZE: usize = 50;
+
+/// A page of a time-ordered list, oldest item first. `cursor` is the oldest
+/// item's timestamp; pass it back to fetch the page before this one.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaginatedResponse<T> {
+    pub items: Vec<T>,
+    pub cursor: Option<String>,
+    pub has_more: bool,
+}
+
+/// Which page to fetch: the newest, or the one before `cursor`.
+#[derive(Deserialize)]
+pub struct PageQuery {
+    pub cursor: Option<String>,
+}
+
+impl<T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin> PaginatedResponse<T> {
+    /// The page of `table`'s rows whose `column` is `id`, before `cursor` or the newest.
+    pub async fn load(
+        db: &SqlitePool,
+        (table, column, id): (&str, &str, &str),
+        cursor: Option<&str>,
+        created_at: impl Fn(&T) -> &str,
+    ) -> sqlx::Result<Self> {
+        // Two statements, not `? IS NULL OR created_at < ?`: with the OR, SQLite can't start at
+        // the cursor in the (column, created_at) index and reads every newer row first.
+        let before = if cursor.is_some() {
+            " AND created_at < ?"
+        } else {
+            ""
+        };
+        let sql = format!(
+            "SELECT * FROM {table} WHERE {column} = ?{before} ORDER BY created_at DESC LIMIT {}",
+            PAGE_SIZE + 1
+        );
+        let mut query = sqlx::query_as(&sql).bind(id);
+        if let Some(cursor) = cursor {
+            query = query.bind(cursor);
+        }
+        let mut rows: Vec<T> = query.fetch_all(db).await?;
+        // The extra row only says that there are older ones.
+        let has_more = rows.len() > PAGE_SIZE;
+        rows.truncate(PAGE_SIZE);
+        rows.reverse();
+        Ok(Self {
+            cursor: rows.first().map(|row| created_at(row).to_string()),
+            items: rows,
+            has_more,
+        })
+    }
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct ListeningSession {
+    pub id: String,
+    pub voice_channel_id: String,
+    pub host_user_id: String,
+    pub current_track_uri: Option<String>,
+    pub current_track_position_ms: i64,
+    pub is_playing: i64,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// Where a queued track plays from when a client doesn't say: `spotify` (the
+/// other source is `youtube`).
+pub fn default_track_source() -> String {
+    "spotify".to_string()
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueItem {
+    pub id: String,
+    pub session_id: String,
+    pub track_uri: String,
+    pub track_name: String,
+    pub track_artist: String,
+    pub track_album: Option<String>,
+    pub track_image_url: Option<String>,
+    pub track_duration_ms: i64,
+    pub added_by_user_id: String,
+    pub position: i64,
+    pub created_at: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct Message {
+    pub id: String,
+    pub channel_id: String,
+    pub sender_id: String,
+    pub content: String,
+    pub created_at: String,
+    pub edited_at: Option<String>,
+    /// The link embeds, once unfurled; absent until then (clients then ask per link).
+    #[sqlx(json(nullable))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub embeds: Option<Vec<serde_json::Value>>,
+    /// The author removed the embeds.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub suppress_embeds: bool,
+}
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct Reaction {
+    pub id: String,
+    pub message_id: String,
+    pub user_id: String,
+    pub emoji: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct DmMessage {
+    pub id: String,
+    pub dm_channel_id: String,
+    pub sender_id: String,
+    pub ciphertext: String,
+    pub mls_epoch: i64,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct Attachment {
+    pub id: String,
+    pub message_id: Option<String>,
+    pub uploader_id: String,
+    pub filename: String,
+    pub content_type: String,
+    pub size: i64,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct Server {
+    pub id: String,
+    pub name: String,
+    pub owner_id: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerWithRole {
+    pub id: String,
+    pub name: String,
+    pub owner_id: String,
+    pub created_at: String,
+    pub role: String,
+}
+
+/// A text, voice or category channel. Rooms are voice channels that any
+/// member can create; they are deleted once they have been empty for a while.
+/// A database may still hold `game` channels, which could be made in early
+/// 2026; they are served like any other.
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct Channel {
+    pub id: String,
+    pub server_id: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    #[sqlx(rename = "type")]
+    pub channel_type: String,
+    pub bitrate: Option<i64>,
+    pub parent_id: Option<String>,
+    pub position: i64,
+    pub is_room: i64,
+    pub creator_id: Option<String>,
+    pub is_locked: i64,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberWithUser {
+    pub user_id: String,
+    pub server_id: String,
+    pub role: String,
+    pub joined_at: String,
+    pub username: String,
+    pub image: Option<String>,
+    pub banner_css: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceParticipant {
+    pub user_id: String,
+    pub username: String,
+}
+
+/// SQL selecting `intro_sound_url` and `exit_sound_url`, the paths clients fetch
+/// a user's voice join/leave sounds from, for the user aliased `u`. Needs
+/// [`SOUND_URL_JOINS`] in the FROM clause.
+pub const SOUND_URL_COLUMNS: &str =
+    "'/files/' || intro_sound.id || '/' || intro_sound.filename AS intro_sound_url, \
+     '/files/' || exit_sound.id || '/' || exit_sound.filename AS exit_sound_url";
+
+pub const SOUND_URL_JOINS: &str =
+    "LEFT JOIN attachments intro_sound ON intro_sound.id = u.intro_sound_attachment_id \
+     LEFT JOIN attachments exit_sound ON exit_sound.id = u.exit_sound_attachment_id";

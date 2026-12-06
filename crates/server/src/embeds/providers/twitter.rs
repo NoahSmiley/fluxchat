@@ -16,16 +16,8 @@ const QUOTE_MAX: usize = 300;
 /// the "fixed" mirrors people paste).
 pub fn status(url: &url::Url) -> Option<(String, String)> {
     let host = url.host_str()?;
-    let known = [
-        "x.com",
-        "twitter.com",
-        "fxtwitter.com",
-        "vxtwitter.com",
-        "fixupx.com",
-        "fixvx.com",
-        "nitter.net",
-    ];
-    if !known.iter().any(|d| host_is(host, d)) {
+    let known = "x.com twitter.com fxtwitter.com vxtwitter.com fixupx.com fixvx.com nitter.net";
+    if !known.split(' ').any(|d| host_is(host, d)) {
         return None;
     }
     let segments: Vec<&str> = url.path_segments()?.filter(|s| !s.is_empty()).collect();
@@ -100,13 +92,6 @@ pub struct Video {
     pub height: Option<u32>,
 }
 
-fn web_url(raw: &str) -> Option<String> {
-    url::Url::parse(raw)
-        .ok()
-        .filter(text::is_web_url)
-        .map(String::from)
-}
-
 pub fn embed(url: &str, post: &Post) -> Embed {
     let author = &post.author;
     let media = post.media.as_ref();
@@ -144,11 +129,11 @@ pub fn embed(url: &str, post: &Post) -> Embed {
         )
         .map(|name| Author {
             name,
-            url: author.url.as_deref().and_then(web_url),
+            url: author.url.as_deref().and_then(text::web_url),
             icon: author
                 .avatar_url
                 .as_deref()
-                .and_then(web_url)
+                .and_then(text::web_url)
                 .map(|u| Media::at(u, None, None)),
         }),
         description: text::clean(&post.text, TEXT_MAX, true),
@@ -158,17 +143,19 @@ pub fn embed(url: &str, post: &Post) -> Embed {
                 m.photos
                     .iter()
                     .take(4)
-                    .filter_map(|p| Some(Media::at(web_url(&large(&p.url))?, p.width, p.height)))
+                    .filter_map(|p| {
+                        Some(Media::at(text::web_url(&large(&p.url))?, p.width, p.height))
+                    })
                     .collect()
             })
             .unwrap_or_default(),
         video: media.and_then(|m| m.videos.first()).and_then(|v| {
-            let mut video = Media::at(web_url(&v.url)?, v.width, v.height);
+            let mut video = Media::at(text::web_url(&v.url)?, v.width, v.height);
             video.content_type = Some("video/mp4".into());
             video.poster = v
                 .thumbnail_url
                 .as_deref()
-                .and_then(web_url)
+                .and_then(text::web_url)
                 .map(|u| Box::new(Media::at(u, v.width, v.height)));
             Some(video)
         }),

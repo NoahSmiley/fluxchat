@@ -1,33 +1,23 @@
 mod common;
 
 use axum::http::StatusCode;
-use axum_test::TestServer;
 
-async fn setup() -> (TestServer, sqlx::SqlitePool) {
-    let pool = common::setup_test_db().await;
-    let server = TestServer::new(common::create_test_app(pool.clone())).unwrap();
-    (server, pool)
-}
-
+/// `<audio>` can't send headers, so the session may also come as `?token=`; without one, no
+/// audio.
 #[tokio::test]
-async fn audio_stream_requires_a_session() {
-    let (server, _pool) = setup().await;
-
-    server
-        .get("/api/youtube/audio/dQw4w9WgXcQ")
-        .await
-        .assert_status(StatusCode::UNAUTHORIZED);
-    server
-        .get("/api/youtube/audio/dQw4w9WgXcQ?token=not-a-session")
-        .await
-        .assert_status(StatusCode::UNAUTHORIZED);
-}
-
-#[tokio::test]
-async fn audio_stream_accepts_a_session_token_in_the_query() {
-    let (server, pool) = setup().await;
+async fn audio_streams_need_a_session_from_a_header_or_the_query() {
+    let (server, pool) = common::setup().await;
     let (_user_id, token) = common::create_test_user(&pool, "alice").await;
 
+    for path in [
+        "/api/youtube/audio/dQw4w9WgXcQ".to_string(),
+        "/api/youtube/audio/dQw4w9WgXcQ?token=not-a-session".to_string(),
+    ] {
+        server
+            .get(&path)
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+    }
     // Authenticated, so the request gets as far as video id validation.
     server
         .get(&format!("/api/youtube/audio/bad%20id?token={token}"))

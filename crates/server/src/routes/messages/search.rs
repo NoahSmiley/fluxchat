@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{QueryBuilder, Sqlite};
 use std::sync::Arc;
 
-use super::{require_channel_access, with_attachments, MessageWithAttachments};
+use super::{with_attachments, MessageWithAttachments};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::membership;
@@ -47,40 +47,6 @@ impl SearchQuery {
 #[derive(Serialize)]
 pub struct SearchResults<T> {
     items: Vec<T>,
-}
-
-/// GET /api/channels/{channelId}/messages/search?q=...
-pub async fn search_messages(
-    State(state): State<Arc<AppState>>,
-    user: AuthUser,
-    Path(channel_id): Path<String>,
-    Query(query): Query<SearchQuery>,
-) -> AppResult<Json<SearchResults<Message>>> {
-    let text = query
-        .text()
-        .ok_or_else(|| AppError::bad_request("Missing query"))?;
-    require_channel_access(&state.db, &user.id, &channel_id, "Not a member").await?;
-
-    let fts_query = fts_query(text);
-    if fts_query.is_empty() {
-        return Ok(Json(SearchResults { items: Vec::new() }));
-    }
-
-    let _slot = state.search_slots.acquire().await?;
-    let items = sqlx::query_as(
-        "SELECT m.* FROM messages m
-         JOIN (SELECT message_id, rank FROM messages_fts WHERE messages_fts MATCH ?) fts
-           ON fts.message_id = m.id
-         WHERE m.channel_id = ?
-         ORDER BY fts.rank
-         LIMIT ?",
-    )
-    .bind(&fts_query)
-    .bind(&channel_id)
-    .bind(MAX_RESULTS)
-    .fetch_all(&state.db)
-    .await?;
-    Ok(Json(SearchResults { items }))
 }
 
 /// GET /api/servers/{serverId}/messages/search?q=...&sender_id=...

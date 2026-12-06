@@ -2164,11 +2164,11 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "axum-test",
+ "base64 0.22.1",
  "chrono",
  "dotenvy",
  "encoding_rs",
  "fast_image_resize",
- "flux-shared",
  "futures",
  "image",
  "imagesize",
@@ -2178,6 +2178,7 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "sqlx",
  "tokio",
  "tokio-tungstenite 0.26.2",
@@ -2188,10 +2189,6 @@ dependencies = [
  "url",
  "uuid",
 ]
-
-[[package]]
-name = "flux-shared"
-version = "0.1.0"
 
 [[package]]
 name = "flux-stream"

@@ -45,73 +45,33 @@ pub(super) async fn playback_control(
     Ok(())
 }
 
+/// Stores a playback change for clients that load the session later. Play and skip start
+/// playing (a skip from the top, its track out of the queue), pause stops, and a seek without a
+/// position changes nothing.
 async fn record(db: &sqlx::SqlitePool, playback: &PlaybackControl) -> sqlx::Result<()> {
-    let now = chrono::Utc::now().to_rfc3339();
-    let session_id = &playback.session_id;
-    match playback.action.as_str() {
-        "play" => {
-            sqlx::query(
-                r#"UPDATE "listening_sessions" SET is_playing = 1,
-                     current_track_uri = COALESCE(?, current_track_uri),
-                     current_track_position_ms = COALESCE(?, current_track_position_ms),
-                     updated_at = ?
-                   WHERE id = ?"#,
-            )
-            .bind(&playback.track_uri)
-            .bind(playback.position_ms)
-            .bind(&now)
-            .bind(session_id)
+    sqlx::query(
+        r#"UPDATE "listening_sessions" SET
+             is_playing = CASE ?1 WHEN 'pause' THEN 0 WHEN 'seek' THEN is_playing ELSE 1 END,
+             current_track_uri = CASE ?1 WHEN 'skip' THEN ?2
+                 WHEN 'play' THEN COALESCE(?2, current_track_uri) ELSE current_track_uri END,
+             current_track_position_ms = CASE ?1 WHEN 'skip' THEN 0
+                 ELSE COALESCE(?3, current_track_position_ms) END,
+             updated_at = ?4
+           WHERE id = ?5 AND (?1 != 'seek' OR ?3 IS NOT NULL)"#,
+    )
+    .bind(&playback.action)
+    .bind(&playback.track_uri)
+    .bind(playback.position_ms)
+    .bind(chrono::Utc::now().to_rfc3339())
+    .bind(&playback.session_id)
+    .execute(db)
+    .await?;
+    if let ("skip", Some(track_uri)) = (playback.action.as_str(), &playback.track_uri) {
+        sqlx::query(r#"DELETE FROM "session_queue" WHERE session_id = ? AND track_uri = ?"#)
+            .bind(&playback.session_id)
+            .bind(track_uri)
             .execute(db)
             .await?;
-        }
-        "pause" => {
-            sqlx::query(
-                r#"UPDATE "listening_sessions" SET is_playing = 0,
-                     current_track_position_ms = COALESCE(?, current_track_position_ms),
-                     updated_at = ?
-                   WHERE id = ?"#,
-            )
-            .bind(playback.position_ms)
-            .bind(&now)
-            .bind(session_id)
-            .execute(db)
-            .await?;
-        }
-        "seek" => {
-            if let Some(position) = playback.position_ms {
-                sqlx::query(
-                    r#"UPDATE "listening_sessions" SET current_track_position_ms = ?, updated_at = ? WHERE id = ?"#,
-                )
-                .bind(position)
-                .bind(&now)
-                .bind(session_id)
-                .execute(db)
-                .await?;
-            }
-        }
-        "skip" => {
-            sqlx::query(
-                r#"UPDATE "listening_sessions" SET current_track_uri = ?, current_track_position_ms = 0,
-                     is_playing = 1, updated_at = ?
-                   WHERE id = ?"#,
-            )
-            .bind(&playback.track_uri)
-            .bind(&now)
-            .bind(session_id)
-            .execute(db)
-            .await?;
-            // The skipped-to track leaves the queue.
-            if let Some(track_uri) = &playback.track_uri {
-                sqlx::query(
-                    r#"DELETE FROM "session_queue" WHERE session_id = ? AND track_uri = ?"#,
-                )
-                .bind(session_id)
-                .bind(track_uri)
-                .execute(db)
-                .await?;
-            }
-        }
-        _ => {}
     }
     Ok(())
 }

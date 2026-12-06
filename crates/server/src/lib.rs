@@ -10,6 +10,7 @@ pub mod models;
 pub mod profile_images;
 pub mod rooms;
 pub mod routes;
+pub mod validation;
 pub mod ws;
 
 use std::collections::HashMap;
@@ -24,7 +25,6 @@ use tokio::sync::{RwLock, Semaphore};
 pub const SEARCHES_AT_ONCE: usize = 2;
 
 use config::Config;
-use e2ee::E2eeTiming;
 use ws::gateway::GatewayState;
 
 pub struct AppState {
@@ -49,10 +49,6 @@ impl AppState {
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .build()?;
-        let e2ee_timing = E2eeTiming {
-            ready_deadline: Duration::from_millis(config.e2ee_ready_deadline_ms),
-            repropose_after: Duration::from_millis(config.e2ee_repropose_ms),
-        };
         let embeds = Arc::new(embeds::Unfurler::new(
             db.clone(),
             std::path::Path::new(&config.upload_dir).join("embed-media"),
@@ -61,9 +57,9 @@ impl AppState {
         ));
         Ok(Self {
             db,
+            gateway: Arc::new(GatewayState::new(config.e2ee)),
             config,
             embeds,
-            gateway: Arc::new(GatewayState::with_e2ee_timing(e2ee_timing)),
             http,
             spotify_auth_pending: RwLock::default(),
             youtube_url_cache: RwLock::default(),

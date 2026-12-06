@@ -1,24 +1,21 @@
 mod search;
 
-pub use search::{search_messages, search_server_messages};
+pub use search::search_server_messages;
 
 use axum::{
     extract::{Path, Query, State},
     Json,
 };
-use flux_shared::constants::MESSAGE_PAGE_SIZE;
 use serde::{Deserialize, Serialize};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::auth::AuthUser;
-use crate::error::{AppError, AppResult};
+use crate::error::AppResult;
 use crate::membership;
-use crate::models::{Attachment, Message, PaginatedResponse, Reaction};
+use crate::models::{Attachment, Message, PageQuery, PaginatedResponse, Reaction};
 use crate::AppState;
-
-const MAX_PAGE_SIZE: i64 = 100;
 
 #[derive(Serialize)]
 pub struct MessageWithAttachments {
@@ -29,29 +26,9 @@ pub struct MessageWithAttachments {
 }
 
 #[derive(Deserialize)]
-pub struct MessageQuery {
-    cursor: Option<String>,
-    limit: Option<i64>,
-}
-
-#[derive(Deserialize)]
 pub struct ReactionQuery {
     /// Comma-separated message ids.
     ids: Option<String>,
-}
-
-/// Fails unless the channel exists and the user is a member of its server.
-async fn require_channel_access(
-    db: &SqlitePool,
-    user_id: &str,
-    channel_id: &str,
-    not_member: &'static str,
-) -> AppResult<()> {
-    match membership::can_access_channel(db, user_id, channel_id).await? {
-        None => Err(AppError::not_found("Channel not found")),
-        Some(false) => Err(AppError::forbidden(not_member)),
-        Some(true) => Ok(()),
-    }
 }
 
 /// Pairs each message with its attachments, loaded in one query.
@@ -89,40 +66,16 @@ pub async fn list_messages(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(channel_id): Path<String>,
-    Query(query): Query<MessageQuery>,
+    Query(query): Query<PageQuery>,
 ) -> AppResult<Json<PaginatedResponse<MessageWithAttachments>>> {
-    require_channel_access(
+    membership::require_channel_access(&state.db, &user.id, &channel_id).await?;
+    let page = PaginatedResponse::load(
         &state.db,
-        &user.id,
-        &channel_id,
-        "Not a member of this server",
+        ("messages", "channel_id", &channel_id),
+        query.cursor.as_deref(),
+        |m: &Message| &m.created_at,
     )
     .await?;
-
-    let limit = query
-        .limit
-        .unwrap_or(MESSAGE_PAGE_SIZE)
-        .clamp(1, MAX_PAGE_SIZE);
-    // Two statements, not `?2 IS NULL OR created_at < ?2`: with the OR, SQLite can't start at the
-    // cursor in idx_messages_channel_time and reads every newer message of the channel first.
-    let rows: Vec<Message> = match &query.cursor {
-        Some(cursor) => sqlx::query_as(
-            "SELECT * FROM messages WHERE channel_id = ? AND created_at < ?
-             ORDER BY created_at DESC LIMIT ?",
-        )
-        .bind(&channel_id)
-        .bind(cursor)
-        .bind(limit + 1),
-        None => sqlx::query_as(
-            "SELECT * FROM messages WHERE channel_id = ? ORDER BY created_at DESC LIMIT ?",
-        )
-        .bind(&channel_id)
-        .bind(limit + 1),
-    }
-    .fetch_all(&state.db)
-    .await?;
-
-    let page = PaginatedResponse::from_newest_first(rows, limit, |m| &m.created_at);
     Ok(Json(PaginatedResponse {
         items: with_attachments(&state.db, page.items).await?,
         cursor: page.cursor,
@@ -159,13 +112,7 @@ pub async fn get_reactions(
     binds.push_unseparated(")");
     let channel_ids: Vec<String> = channels.build_query_scalar().fetch_all(&state.db).await?;
     for channel_id in &channel_ids {
-        require_channel_access(
-            &state.db,
-            &user.id,
-            channel_id,
-            "Not a member of this server",
-        )
-        .await?;
+        membership::require_channel_access(&state.db, &user.id, channel_id).await?;
     }
 
     let mut sql = QueryBuilder::<Sqlite>::new("SELECT * FROM reactions WHERE message_id IN (");

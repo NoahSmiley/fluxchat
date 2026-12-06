@@ -1,7 +1,5 @@
 mod chat;
 mod dm;
-mod e2ee;
-mod lifecycle;
 mod presence;
 mod spotify;
 mod voice;
@@ -75,7 +73,7 @@ async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser) {
     };
     let (sink, mut stream) = socket.split();
     let (outbox, rx) = Outbox::new(state.config.gateway_outbox_limit);
-    lifecycle::connect(&state, &conn, outbox.clone()).await;
+    presence::connect(&state, &conn, outbox.clone()).await;
 
     let mut send_task = tokio::spawn(write_events(sink, rx));
     let mut recv_task = tokio::spawn({
@@ -111,7 +109,7 @@ async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser) {
             recv_task.abort();
         }
     }
-    lifecycle::disconnect(&state, &conn).await;
+    presence::disconnect(&state, &conn).await;
 }
 
 /// Writes the connection's queued events to its socket. What is already queued
@@ -142,13 +140,14 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
         ClientEvent::LeaveChannel { channel_id } => {
             state
                 .gateway
-                .unsubscribe_channel(conn.id, &channel_id)
+                .channel_subs
+                .remove(&channel_id, conn.id)
                 .await;
             Ok(())
         }
         ClientEvent::JoinDm { dm_channel_id } => dm::join_dm(state, conn, dm_channel_id).await,
         ClientEvent::LeaveDm { dm_channel_id } => {
-            state.gateway.unsubscribe_dm(conn.id, &dm_channel_id).await;
+            state.gateway.dm_subs.remove(&dm_channel_id, conn.id).await;
             Ok(())
         }
         ClientEvent::SendMessage {
@@ -212,7 +211,8 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
             channel_id,
             key_package,
         } => {
-            e2ee::key_package(state, conn, &channel_id, key_package);
+            let relay = &state.gateway.e2ee;
+            relay.key_package(&channel_id, &conn.user.id, conn.id, key_package);
             Ok(())
         }
         ClientEvent::E2eeCommit {
@@ -221,11 +221,13 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
             commit,
             welcome,
         } => {
-            e2ee::commit(state, conn, &channel_id, epoch, commit, welcome);
+            let relay = &state.gateway.e2ee;
+            relay.commit(&channel_id, &conn.user.id, conn.id, epoch, commit, welcome);
             Ok(())
         }
         ClientEvent::E2eeReady { channel_id, epoch } => {
-            e2ee::ready(state, conn, &channel_id, epoch);
+            let relay = &state.gateway.e2ee;
+            relay.ready(&channel_id, &conn.user.id, conn.id, epoch);
             Ok(())
         }
         ClientEvent::Ping => Ok(()),

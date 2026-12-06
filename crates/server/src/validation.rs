@@ -1,4 +1,8 @@
-use crate::constants::*;
+pub const MAX_MESSAGE_LENGTH: usize = 4000;
+pub const MAX_SERVER_NAME_LENGTH: usize = 100;
+pub const MAX_CHANNEL_NAME_LENGTH: usize = 100;
+pub const MAX_USERNAME_LENGTH: usize = 32;
+pub const MIN_USERNAME_LENGTH: usize = 2;
 
 pub fn validate_server_name(name: &str) -> Result<(), String> {
     let trimmed = name.trim();

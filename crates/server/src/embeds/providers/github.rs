@@ -12,41 +12,10 @@ use crate::embeds::text::{self, NAME_MAX};
 const BODY_MAX: usize = 300;
 
 /// First path segments that are GitHub's own pages, not owners.
-const RESERVED: &[&str] = &[
-    "about",
-    "account",
-    "apps",
-    "blog",
-    "codespaces",
-    "collections",
-    "contact",
-    "customer-stories",
-    "enterprise",
-    "explore",
-    "features",
-    "issues",
-    "login",
-    "logout",
-    "marketplace",
-    "new",
-    "notifications",
-    "orgs",
-    "organizations",
-    "pricing",
-    "pulls",
-    "readme",
-    "search",
-    "security",
-    "settings",
-    "signup",
-    "site",
-    "sponsors",
-    "team",
-    "topics",
-    "trending",
-    "users",
-    "models",
-];
+const RESERVED: &str = "about account apps blog codespaces collections contact customer-stories \
+    enterprise explore features issues login logout marketplace new notifications orgs organizations \
+    pricing pulls readme search security settings signup site sponsors team topics trending users \
+    models";
 
 #[derive(Debug, PartialEq)]
 pub enum Target {
@@ -73,7 +42,9 @@ pub fn target(url: &url::Url) -> Option<Target> {
                 .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
     };
     let (owner, repo) = match segments.as_slice() {
-        [owner, repo, ..] if name_ok(owner) && name_ok(repo) && !RESERVED.contains(owner) => {
+        [owner, repo, ..]
+            if name_ok(owner) && name_ok(repo) && !RESERVED.split(' ').any(|r| r == *owner) =>
+        {
             (owner.to_string(), repo.trim_end_matches(".git").to_string())
         }
         _ => return None,
@@ -141,28 +112,14 @@ pub struct Issue {
     pub draft: bool,
 }
 
-fn provider() -> Option<Provider> {
-    Some(Provider {
-        name: "GitHub".into(),
-        url: Some("https://github.com".into()),
-        icon: None,
-    })
-}
-
 fn author(user: &User) -> Option<Author> {
     Some(Author {
         name: text::clean(&user.login, NAME_MAX, false)?,
-        url: user
-            .html_url
-            .as_deref()
-            .and_then(|u| url::Url::parse(u).ok())
-            .filter(text::is_web_url)
-            .map(String::from),
+        url: user.html_url.as_deref().and_then(text::web_url),
         icon: user
             .avatar_url
             .as_deref()
-            .and_then(|u| url::Url::parse(u).ok())
-            .filter(text::is_web_url)
+            .and_then(text::web_url)
             .map(|u| Media::at(u, None, None)),
     })
 }
@@ -186,7 +143,7 @@ pub fn repo_embed(url: &str, repo: &Repo) -> Embed {
     Embed {
         url: url.to_string(),
         kind: EmbedKind::Rich,
-        provider: provider(),
+        provider: Provider::known("GitHub", "https://github.com"),
         author: author(&repo.owner),
         title: text::clean(&repo.full_name, NAME_MAX, false),
         description: repo
@@ -236,7 +193,7 @@ pub fn issue_embed(url: &str, owner: &str, repo: &str, issue: &Issue) -> Embed {
     Embed {
         url: url.to_string(),
         kind: EmbedKind::Rich,
-        provider: provider(),
+        provider: Provider::known("GitHub", "https://github.com"),
         author: author(&issue.user),
         title: text::clean(
             &format!("#{} {}", issue.number, issue.title),

@@ -117,14 +117,11 @@ pub async fn update_member_role(
 
     state
         .gateway
-        .broadcast_all(
-            &ServerEvent::MemberRoleUpdated {
-                server_id,
-                user_id: target_user_id,
-                role: body.role,
-            },
-            None,
-        )
+        .broadcast_all(&ServerEvent::MemberRoleUpdated {
+            server_id,
+            user_id: target_user_id,
+            role: body.role,
+        })
         .await;
     Ok(StatusCode::NO_CONTENT)
 }

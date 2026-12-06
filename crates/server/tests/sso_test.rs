@@ -6,7 +6,7 @@ use axum::{
     Json, Router,
 };
 use axum_test::TestServer;
-use flux_server::{config::Config, routes};
+use flux_server::config::Config;
 use serde_json::{json, Value};
 
 const ATHION_TOKEN: &str = "athion-token";
@@ -56,12 +56,7 @@ async fn setup() -> (TestServer, sqlx::SqlitePool) {
         athion_url: mock_athion().await,
         ..common::test_config()
     };
-    let server = TestServer::new(routes::build_router(common::test_state(
-        pool.clone(),
-        config,
-    )))
-    .unwrap();
-    (server, pool)
+    (common::serve(pool.clone(), config), pool)
 }
 
 async fn count(pool: &sqlx::SqlitePool, sql: &str) -> i64 {

@@ -18,50 +18,26 @@ use crate::ws::events::ServerEvent;
 use crate::AppState;
 
 /// A voice room as the rules see it.
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Occupancy {
-    pub id: String,
     pub name: String,
     pub is_locked: bool,
     pub user_ids: Vec<String>,
 }
 
-/// Why a new room can't be opened right now.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum OpenRoomBlock {
-    /// You're alone in a room already; a new one would only move you.
-    YouAreAlone { room_name: String },
-    /// Someone is alone in an unlocked room; join them instead.
-    SomeoneAlone { room_name: String },
-}
-
-impl OpenRoomBlock {
-    pub fn message(&self) -> String {
-        match self {
-            Self::YouAreAlone { room_name } => {
-                format!(
-                    "You're already alone in {room_name}. Invite someone in, or leave it first."
-                )
-            }
-            Self::SomeoneAlone { room_name } => {
-                format!("Someone is alone in {room_name}. Join them instead of opening a new room.")
-            }
-        }
-    }
-}
-
-/// Whether `self_id` may open a new room among `rooms`.
-pub fn open_room_block(rooms: &[Occupancy], self_id: &str) -> Option<OpenRoomBlock> {
+/// Why `self_id` can't open a new room among `rooms` right now, if they can't.
+pub fn open_room_block(rooms: &[Occupancy], self_id: &str) -> Option<String> {
     let mut solo = rooms.iter().filter(|r| r.user_ids.len() == 1);
+    // A new room would only move you.
     if let Some(mine) = solo.clone().find(|r| r.user_ids[0] == self_id) {
-        return Some(OpenRoomBlock::YouAreAlone {
-            room_name: mine.name.clone(),
-        });
+        let name = &mine.name;
+        return Some(format!(
+            "You're already alone in {name}. Invite someone in, or leave it first."
+        ));
     }
-    solo.find(|r| !r.is_locked)
-        .map(|r| OpenRoomBlock::SomeoneAlone {
-            room_name: r.name.clone(),
-        })
+    solo.find(|r| !r.is_locked).map(|r| {
+        let name = &r.name;
+        format!("Someone is alone in {name}. Join them instead of opening a new room.")
+    })
 }
 
 /// The server's voice channels with who is in each.
@@ -82,7 +58,6 @@ async fn occupancy(state: &AppState, server_id: &str) -> sqlx::Result<Vec<Occupa
             .map(|p| p.user_id)
             .collect();
         rooms.push(Occupancy {
-            id,
             name,
             is_locked: is_locked == 1,
             user_ids,
@@ -94,10 +69,7 @@ async fn occupancy(state: &AppState, server_id: &str) -> sqlx::Result<Vec<Occupa
 /// Refuses (409) a new room the opening rule doesn't allow.
 pub async fn check_can_open(state: &AppState, server_id: &str, user_id: &str) -> AppResult<()> {
     match open_room_block(&occupancy(state, server_id).await?, user_id) {
-        Some(block) => Err(AppError::new(
-            axum::http::StatusCode::CONFLICT,
-            block.message(),
-        )),
+        Some(block) => Err(AppError::new(axum::http::StatusCode::CONFLICT, block)),
         None => Ok(()),
     }
 }
@@ -164,15 +136,12 @@ pub async fn hand_over(state: &AppState, channel_id: &str, leaver_id: &str) -> s
         .await?;
     state
         .gateway
-        .broadcast_all(
-            &ServerEvent::RoomCreatorChanged {
-                channel_id: channel_id.to_string(),
-                server_id,
-                creator_id: next.user_id,
-                creator_username: next.username,
-            },
-            None,
-        )
+        .broadcast_all(&ServerEvent::RoomCreatorChanged {
+            channel_id: channel_id.to_string(),
+            server_id,
+            creator_id: next.user_id,
+            creator_username: next.username,
+        })
         .await;
     Ok(())
 }
@@ -183,7 +152,6 @@ mod tests {
 
     fn room(id: &str, users: &[&str], is_locked: bool) -> Occupancy {
         Occupancy {
-            id: id.into(),
             name: format!("Room {id}"),
             is_locked,
             user_ids: users.iter().map(|u| u.to_string()).collect(),
@@ -198,10 +166,10 @@ mod tests {
 
     #[test]
     fn blocks_you_while_you_are_alone_even_locked() {
-        assert!(matches!(
-            open_room_block(&[room("1", &["me"], true)], "me"),
-            Some(OpenRoomBlock::YouAreAlone { .. })
-        ));
+        assert_eq!(
+            open_room_block(&[room("1", &["me"], true)], "me").as_deref(),
+            Some("You're already alone in Room 1. Invite someone in, or leave it first.")
+        );
     }
 
     #[test]
@@ -214,9 +182,7 @@ mod tests {
                 ],
                 "me"
             ),
-            Some(OpenRoomBlock::SomeoneAlone {
-                room_name: "Room 2".into()
-            })
+            Some("Someone is alone in Room 2. Join them instead of opening a new room.".into())
         );
         assert_eq!(open_room_block(&[room("2", &["kai"], true)], "me"), None);
     }

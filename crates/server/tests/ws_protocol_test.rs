@@ -1,5 +1,4 @@
-//! Pins the gateway's JSON wire format, which the web, desktop and iOS clients
-//! all depend on.
+//! Pins the gateway's JSON wire format, which the web and desktop clients depend on.
 
 use flux_server::models::{Attachment, Channel, DmMessage, Message, QueueItem, VoiceParticipant};
 use flux_server::ws::events::{ActivityInfo, ClientEvent, E2eeAdd, PlaybackControl, ServerEvent};
@@ -98,10 +97,9 @@ fn server_events() {
             participants: vec![VoiceParticipant {
                 user_id: s("u1"),
                 username: s("al"),
-                drink_count: 0
             }],
         }),
-        json!({"type": "voice_state", "channelId": "v1", "participants": [{"userId": "u1", "username": "al", "drinkCount": 0}]})
+        json!({"type": "voice_state", "channelId": "v1", "participants": [{"userId": "u1", "username": "al"}]})
     );
     assert_eq!(
         encode(ServerEvent::VoiceJoinLeave {

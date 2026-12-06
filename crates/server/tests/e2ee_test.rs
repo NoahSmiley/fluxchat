@@ -6,6 +6,7 @@ mod common;
 
 use common::ws_helpers::{drain_messages, send_json, start_server_with, ws_connect, WsStream};
 use flux_server::config::Config;
+use flux_server::e2ee::E2eeTiming;
 use flux_server::ws::gateway::{GatewayState, Outbox, OutboxReceiver, DEFAULT_OUTBOX_LIMIT};
 use futures::StreamExt;
 use serde_json::{json, Value};
@@ -54,13 +55,18 @@ impl Setup {
     }
 
     /// Relay timings in milliseconds.
-    async fn timed(ready_deadline_ms: u64, repropose_ms: u64) -> Self {
-        Self::new(Config {
-            e2ee_ready_deadline_ms: ready_deadline_ms,
-            e2ee_repropose_ms: repropose_ms,
+    fn config(ready_deadline_ms: u64, repropose_ms: u64) -> Config {
+        Config {
+            e2ee: E2eeTiming {
+                ready_deadline: Duration::from_millis(ready_deadline_ms),
+                repropose_after: Duration::from_millis(repropose_ms),
+            },
             ..common::test_config()
-        })
-        .await
+        }
+    }
+
+    async fn timed(ready_deadline_ms: u64, repropose_ms: u64) -> Self {
+        Self::new(Self::config(ready_deadline_ms, repropose_ms)).await
     }
 
     fn token(&self, name: &str) -> &str {
@@ -647,10 +653,8 @@ async fn a_join_without_e2ee_is_refused() {
 #[tokio::test]
 async fn moving_rooms_leaves_the_old_room_and_its_call() {
     let s = Setup::new(Config {
-        e2ee_ready_deadline_ms: NEVER,
-        e2ee_repropose_ms: NEVER,
         room_cleanup_delay_secs: 0,
-        ..common::test_config()
+        ..Setup::config(NEVER, NEVER)
     })
     .await;
     let alice_id = s.tokens[0].1.clone();
@@ -784,7 +788,7 @@ async fn gateway_call(gw: &GatewayState) -> (u64, u64) {
     let (bob, _) = connection(gw, "bob").await;
     gw.voice_join(alice, "vc1", None).await;
     gw.voice_join(bob, "vc1", None).await;
-    let relay = gw.e2ee();
+    let relay = &gw.e2ee;
     relay.key_package("vc1", "alice", alice, "kp-a".into());
     relay.key_package("vc1", "bob", bob, "kp-b".into());
     relay.commit("vc1", "alice", alice, 0, "c".into(), Some("w".into()));
@@ -797,39 +801,39 @@ async fn gateway_call(gw: &GatewayState) -> (u64, u64) {
 
 #[tokio::test]
 async fn deleting_a_voice_channel_ends_its_call() {
-    let gw = GatewayState::new();
+    let gw = GatewayState::default();
     gateway_call(&gw).await;
     gw.clear_voice_channel("vc1").await;
-    assert_eq!(gw.e2ee().group("vc1"), None);
+    assert_eq!(gw.e2ee.group("vc1"), None);
 }
 
 #[tokio::test]
 async fn leaving_by_any_way_ends_the_call_with_the_last_one() {
-    let gw = GatewayState::new();
+    let gw = GatewayState::default();
     let (alice, bob) = gateway_call(&gw).await;
     // A move to another channel, then a dropped connection.
     let left = gw.voice_join(alice, "vc2", None).await.expect("left vc1");
     assert_eq!(left.channel_id, "vc1");
-    assert!(gw.e2ee().group("vc1").is_some());
+    assert!(gw.e2ee.group("vc1").is_some());
     gw.unregister(bob).await;
-    assert_eq!(gw.e2ee().group("vc1"), None);
+    assert_eq!(gw.e2ee.group("vc1"), None);
 }
 
 #[tokio::test]
 async fn a_rejoin_of_the_same_channel_is_not_a_leave() {
-    let gw = GatewayState::new();
+    let gw = GatewayState::default();
     let (alice, _) = gateway_call(&gw).await;
     assert!(gw.voice_join(alice, "vc1", None).await.is_none());
-    assert_eq!(gw.e2ee().group("vc1").unwrap().0.len(), 2);
+    assert_eq!(gw.e2ee.group("vc1").unwrap().0.len(), 2);
 }
 
 #[tokio::test]
 async fn closing_the_last_connection_ends_the_call() {
-    let gw = GatewayState::new();
+    let gw = GatewayState::default();
     let (alice, _) = connection(&gw, "alice").await;
     gw.voice_join(alice, "vc1", None).await;
-    gw.e2ee().key_package("vc1", "alice", alice, "kp-a".into());
-    assert!(gw.e2ee().group("vc1").is_some());
+    gw.e2ee.key_package("vc1", "alice", alice, "kp-a".into());
+    assert!(gw.e2ee.group("vc1").is_some());
     gw.voice_leave(alice).await;
-    assert_eq!(gw.e2ee().group("vc1"), None);
+    assert_eq!(gw.e2ee.group("vc1"), None);
 }

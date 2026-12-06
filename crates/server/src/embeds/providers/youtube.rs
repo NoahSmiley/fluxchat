@@ -2,8 +2,9 @@
 //! heavy and often sit behind a consent page), the thumbnail by id, and the
 //! privacy-enhanced embed player.
 
+use super::players::oembed_author;
 use crate::embeds::build::{host_is, OEmbed};
-use crate::embeds::model::{Author, Embed, EmbedKind, Player, PlayerKind, Provider};
+use crate::embeds::model::{Embed, EmbedKind, Player, PlayerKind, Provider};
 use crate::embeds::text::{self, NAME_MAX};
 
 pub struct Video {
@@ -77,26 +78,14 @@ pub fn embed(url: &str, video: &Video, oembed: Option<&OEmbed>) -> Embed {
     if let Some(start) = video.start {
         src.push_str(&format!("&start={start}"));
     }
-    let field = |pick: fn(&OEmbed) -> Option<&String>| oembed.and_then(pick).map(String::as_str);
     Embed {
         url: url.to_string(),
         kind: EmbedKind::Video,
-        provider: Some(Provider {
-            name: "YouTube".into(),
-            url: Some("https://www.youtube.com".into()),
-            icon: None,
-        }),
-        author: field(|o| o.author_name.as_ref())
-            .and_then(|n| text::clean(n, NAME_MAX, false))
-            .map(|name| Author {
-                name,
-                url: field(|o| o.author_url.as_ref())
-                    .and_then(|u| url::Url::parse(u).ok())
-                    .filter(text::is_web_url)
-                    .map(String::from),
-                icon: None,
-            }),
-        title: field(|o| o.title.as_ref()).and_then(|t| text::clean(t, NAME_MAX, false)),
+        provider: Provider::known("YouTube", "https://www.youtube.com"),
+        author: oembed.and_then(oembed_author),
+        title: oembed
+            .and_then(|o| o.title.as_deref())
+            .and_then(|t| text::clean(t, NAME_MAX, false)),
         color: Some("#ff0000".into()),
         player: Some(Player {
             kind: PlayerKind::Youtube,

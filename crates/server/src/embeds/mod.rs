@@ -334,14 +334,8 @@ impl Unfurler {
         };
         let images = futures::future::join_all(embed.images.iter().map(|m| store.image(m)));
         let video = async {
-            let mut video = match embed.video.take() {
-                Some(video) => store.video(&video, None).await?,
-                None => return None,
-            };
-            video.poster = match video.poster.take() {
-                Some(poster) => store.image(&poster).await.map(Box::new),
-                None => None,
-            };
+            let mut video = store.video(&embed.video.take()?, None).await?;
+            video.poster = image(video.poster.take().map(|p| *p)).await.map(Box::new);
             Some(video)
         };
         let (images, video, thumbnail, author_icon, provider_icon, footer_icon) = tokio::join!(

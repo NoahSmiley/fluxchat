@@ -9,6 +9,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
@@ -52,31 +53,20 @@ pub async fn log_yt_dlp_version() {
     }
 }
 
-enum YtDlpError {
-    NotAvailable(std::io::Error),
-    TimedOut,
-}
-
-impl std::fmt::Display for YtDlpError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NotAvailable(e) => write!(f, "yt-dlp not available: {e}"),
-            Self::TimedOut => write!(f, "yt-dlp timed out after {}s", YT_DLP_TIMEOUT.as_secs()),
-        }
-    }
-}
-
 /// Runs yt-dlp with `options`, then `--` and `target`, so a target that starts
-/// with "-" can't be taken for an option.
-async fn yt_dlp(options: &[&str], target: &str) -> Result<std::process::Output, YtDlpError> {
+/// with "-" can't be taken for an option. Only running out of time is a `TimedOut` error.
+async fn yt_dlp(options: &[&str], target: &str) -> io::Result<std::process::Output> {
     let output = tokio::process::Command::new(&*YT_DLP)
         .args(options)
         .arg("--")
         .arg(target)
         .output();
     match tokio::time::timeout(YT_DLP_TIMEOUT, output).await {
-        Ok(result) => result.map_err(YtDlpError::NotAvailable),
-        Err(_) => Err(YtDlpError::TimedOut),
+        Ok(result) => result.map_err(|e| io::Error::other(format!("yt-dlp not available: {e}"))),
+        Err(_) => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("yt-dlp timed out after {}s", YT_DLP_TIMEOUT.as_secs()),
+        )),
     }
 }
 
@@ -137,11 +127,10 @@ pub async fn search(_user: AuthUser, Query(query): Query<SearchQuery>) -> AppRes
     .await
     .map_err(|e| {
         tracing::error!("YouTube search for \"{q}\": {e}");
-        match e {
-            YtDlpError::TimedOut => {
-                AppError::new(StatusCode::GATEWAY_TIMEOUT, "YouTube search timed out")
-            }
-            e => AppError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        if e.kind() == io::ErrorKind::TimedOut {
+            AppError::new(StatusCode::GATEWAY_TIMEOUT, "YouTube search timed out")
+        } else {
+            AppError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
         }
     })?;
     if !output.status.success() {

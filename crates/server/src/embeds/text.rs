@@ -64,43 +64,8 @@ fn is_unsafe_char(c: char) -> bool {
 }
 
 /// Tags of ordinary HTML markup, which some sites leave in descriptions.
-const MARKUP_TAGS: &[&str] = &[
-    "a",
-    "abbr",
-    "b",
-    "blockquote",
-    "br",
-    "code",
-    "div",
-    "em",
-    "font",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "hr",
-    "i",
-    "iframe",
-    "img",
-    "li",
-    "mark",
-    "ol",
-    "p",
-    "pre",
-    "q",
-    "s",
-    "script",
-    "small",
-    "span",
-    "strong",
-    "style",
-    "sub",
-    "sup",
-    "u",
-    "ul",
-];
+const MARKUP_TAGS: &str = "a abbr b blockquote br code div em font h1 h2 h3 h4 h5 h6 hr i iframe \
+    img li mark ol p pre q s script small span strong style sub sup u ul";
 
 /// Text with HTML markup tags (and comments) removed. Other angle brackets are
 /// text ("a < b", "Vec<u8>") and stay.
@@ -119,7 +84,7 @@ fn strip_tags(raw: &str) -> String {
             .take_while(|c| c.is_ascii_alphanumeric())
             .collect::<String>()
             .to_ascii_lowercase();
-        let is_markup = after.starts_with("!--") || MARKUP_TAGS.contains(&name.as_str());
+        let is_markup = after.starts_with("!--") || MARKUP_TAGS.split(' ').any(|tag| tag == name);
         match after.find('>').filter(|_| is_markup) {
             Some(end) => {
                 // Block-level breaks read as line breaks.
@@ -244,6 +209,14 @@ pub fn absolute_url(base: &url::Url, raw: &str) -> Option<url::Url> {
     }
     let url = base.join(&raw).ok()?;
     is_web_url(&url).then_some(url)
+}
+
+/// `raw` if it is a web URL (`is_web_url`).
+pub fn web_url(raw: &str) -> Option<String> {
+    url::Url::parse(raw)
+        .ok()
+        .filter(is_web_url)
+        .map(String::from)
 }
 
 /// http(s), with a host and no credentials.

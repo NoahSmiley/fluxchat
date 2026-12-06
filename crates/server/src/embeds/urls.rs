@@ -224,7 +224,7 @@ mod tests {
             ["https://a.example"]
         );
         let many: Vec<String> = (0..8).map(|i| format!("https://site{i}.example")).collect();
-        assert_eq!(message_links(&many.join(" ")).len(), MAX_EMBEDS);
+        assert_eq!(message_links(&many.join(" ")).len(), 5);
     }
 
     #[test]

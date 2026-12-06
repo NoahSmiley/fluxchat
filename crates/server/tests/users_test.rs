@@ -1,146 +1,77 @@
 mod common;
 
-use common::setup;
-
 use axum::http::StatusCode;
-use serde_json::json;
+use serde_json::{json, Value};
 
 #[tokio::test]
-async fn update_without_auth_returns_401() {
-    let (server, _pool) = setup().await;
+async fn an_update_answers_with_the_whole_profile() {
+    let (server, pool) = common::setup().await;
+    let (user_id, token) = common::create_test_user(&pool, "alice").await;
 
-    let res = server
+    server
         .patch("/api/users/me")
         .json(&json!({ "username": "nobody" }))
-        .await;
-
-    res.assert_status(StatusCode::UNAUTHORIZED);
-}
-
-#[tokio::test]
-async fn update_username() {
-    let (server, pool) = setup().await;
-
-    let (_, token) = common::create_test_user(&pool, "alice").await;
-
-    let res = server
-        .patch("/api/users/me")
-        .authorization_bearer(&token)
-        .json(&json!({ "username": "newname" }))
-        .await;
-
-    res.assert_status_ok();
-    let body: serde_json::Value = res.json();
-    assert_eq!(body["username"], "newname");
-}
-
-#[tokio::test]
-async fn update_username_too_short() {
-    let (server, pool) = setup().await;
-
-    let (_, token) = common::create_test_user(&pool, "alice").await;
-
-    let res = server
-        .patch("/api/users/me")
-        .authorization_bearer(&token)
-        .json(&json!({ "username": "a" }))
-        .await;
-
-    res.assert_status(StatusCode::BAD_REQUEST);
-    let body: serde_json::Value = res.json();
-    assert_eq!(body["error"], "Username must be 2-32 characters");
-}
-
-#[tokio::test]
-async fn update_username_invalid_chars() {
-    let (server, pool) = setup().await;
-
-    let (_, token) = common::create_test_user(&pool, "alice").await;
-
-    let res = server
-        .patch("/api/users/me")
-        .authorization_bearer(&token)
-        .json(&json!({ "username": "bad name!" }))
-        .await;
-
-    res.assert_status(StatusCode::BAD_REQUEST);
-    let body: serde_json::Value = res.json();
-    assert_eq!(
-        body["error"],
-        "Username can only contain letters, numbers, hyphens, and underscores"
-    );
-}
-
-#[tokio::test]
-async fn update_username_already_taken() {
-    let (server, pool) = setup().await;
-
-    common::create_test_user(&pool, "alice").await;
-    let (_, token2) = common::create_test_user(&pool, "bob").await;
-
-    let res = server
-        .patch("/api/users/me")
-        .authorization_bearer(&token2)
-        .json(&json!({ "username": "alice" }))
-        .await;
-
-    res.assert_status(StatusCode::CONFLICT);
-    let body: serde_json::Value = res.json();
-    assert_eq!(body["error"], "Username already taken");
-}
-
-/// An update answers with the whole profile.
-#[tokio::test]
-async fn update_image_to_null() {
-    let (server, pool) = setup().await;
-
-    let (user_id, token) = common::create_test_user(&pool, "alice").await;
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
 
     let res = server
         .patch("/api/users/me")
         .authorization_bearer(&token)
         .json(&json!({ "image": null }))
         .await;
-
     res.assert_status_ok();
-    let body: serde_json::Value = res.json();
+    let body: Value = res.json();
     assert!(body["image"].is_null());
     assert_eq!(body["id"], user_id);
     assert_eq!(body["username"], "alice");
     assert_eq!(body["email"], "alice@test.com");
     assert_eq!(body["status"], "online");
-}
 
-#[tokio::test]
-async fn update_no_fields_returns_400() {
-    let (server, pool) = setup().await;
-
-    let (_, token) = common::create_test_user(&pool, "alice").await;
-
-    let res = server
+    let body: Value = server
         .patch("/api/users/me")
         .authorization_bearer(&token)
-        .json(&json!({}))
-        .await;
-
-    res.assert_status(StatusCode::BAD_REQUEST);
-    let body: serde_json::Value = res.json();
-    assert_eq!(body["error"], "No fields to update");
+        .json(&json!({ "username": "newname" }))
+        .await
+        .json();
+    assert_eq!(body["username"], "newname");
 }
 
+/// A bad field refuses the whole update.
 #[tokio::test]
-async fn rejected_update_changes_nothing() {
-    let (server, pool) = setup().await;
+async fn bad_updates_are_refused_and_change_nothing() {
+    let (server, pool) = common::setup().await;
     let (_, token) = common::create_test_user(&pool, "alice").await;
+    common::create_test_user(&pool, "bob").await;
 
-    let res = server
-        .patch("/api/users/me")
-        .authorization_bearer(&token)
-        .json(&json!({ "username": "renamed", "introSoundAttachmentId": "not-mine" }))
-        .await;
-    res.assert_status(StatusCode::BAD_REQUEST);
+    for (body, status, error) in [
+        (
+            json!({ "username": "a" }),
+            400,
+            "Username must be 2-32 characters",
+        ),
+        (
+            json!({ "username": "bad name!" }),
+            400,
+            "Username can only contain letters, numbers, hyphens, and underscores",
+        ),
+        (json!({ "username": "bob" }), 409, "Username already taken"),
+        (json!({}), 400, "No fields to update"),
+        (
+            json!({ "username": "renamed", "introSoundAttachmentId": "not-mine" }),
+            400,
+            "Invalid attachment",
+        ),
+    ] {
+        let res = server
+            .patch("/api/users/me")
+            .authorization_bearer(&token)
+            .json(&body)
+            .await;
+        res.assert_status(StatusCode::from_u16(status).unwrap());
+        assert_eq!(res.json::<Value>()["error"], error, "{body}");
+    }
 
-    let session: serde_json::Value = server
+    let session: Value = server
         .get("/api/auth/get-session")
         .authorization_bearer(&token)
         .await
@@ -150,39 +81,30 @@ async fn rejected_update_changes_nothing() {
 
 #[tokio::test]
 async fn update_sound_fields() {
-    let (server, pool) = setup().await;
+    let (server, pool) = common::setup().await;
     let (user_id, token) = common::create_test_user(&pool, "alice").await;
     let (other_id, _) = common::create_test_user(&pool, "bob").await;
     let mine = common::create_test_attachment(&pool, &user_id, "hi.mp3", "audio/mpeg").await;
     let theirs = common::create_test_attachment(&pool, &other_id, "yo.mp3", "audio/mpeg").await;
+    let update = |body: Value| {
+        server
+            .patch("/api/users/me")
+            .authorization_bearer(&token)
+            .json(&body)
+    };
 
-    let res = server
-        .patch("/api/users/me")
-        .authorization_bearer(&token)
-        .json(&json!({ "introSoundAttachmentId": mine }))
-        .await;
-    res.assert_status_ok();
-    let body: serde_json::Value = res.json();
+    let body: Value = update(json!({ "introSoundAttachmentId": mine }))
+        .await
+        .json();
     assert_eq!(body["introSoundUrl"], format!("/files/{mine}/hi.mp3"));
     assert!(body["exitSoundUrl"].is_null());
 
-    let res = server
-        .patch("/api/users/me")
-        .authorization_bearer(&token)
-        .json(&json!({ "exitSoundAttachmentId": theirs }))
-        .await;
+    let res = update(json!({ "exitSoundAttachmentId": theirs })).await;
     res.assert_status(StatusCode::BAD_REQUEST);
-    assert_eq!(
-        res.json::<serde_json::Value>()["error"],
-        "Invalid attachment"
-    );
+    assert_eq!(res.json::<Value>()["error"], "Invalid attachment");
 
-    let res = server
-        .patch("/api/users/me")
-        .authorization_bearer(&token)
-        .json(&json!({ "introSoundAttachmentId": null }))
-        .await;
-    res.assert_status_ok();
-    let body: serde_json::Value = res.json();
+    let body: Value = update(json!({ "introSoundAttachmentId": null }))
+        .await
+        .json();
     assert!(body["introSoundUrl"].is_null());
 }

@@ -40,11 +40,7 @@ pub fn spotify_embed(mut embed: Embed, url: &str, item: &SpotifyItem) -> Embed {
     };
     embed.url = url.to_string();
     embed.kind = EmbedKind::Rich;
-    embed.provider = Some(Provider {
-        name: "Spotify".into(),
-        url: Some("https://open.spotify.com".into()),
-        icon: None,
-    });
+    embed.provider = Provider::known("Spotify", "https://open.spotify.com");
     // Spotify's cover art is square and reads best beside the text.
     if embed.thumbnail.is_none() && !embed.images.is_empty() {
         embed.thumbnail = Some(embed.images.remove(0));
@@ -88,11 +84,7 @@ pub fn vimeo_embed(url: &str, id: &str, oembed: &OEmbed) -> Embed {
     Embed {
         url: url.to_string(),
         kind: EmbedKind::Video,
-        provider: Some(Provider {
-            name: "Vimeo".into(),
-            url: Some("https://vimeo.com".into()),
-            icon: None,
-        }),
+        provider: Provider::known("Vimeo", "https://vimeo.com"),
         author: oembed_author(oembed),
         title: oembed
             .title
@@ -125,18 +117,8 @@ pub fn soundcloud(url: &url::Url) -> bool {
         .path_segments()
         .map(|s| s.filter(|s| !s.is_empty()).collect())
         .unwrap_or_default();
-    let reserved = [
-        "discover",
-        "stream",
-        "search",
-        "you",
-        "upload",
-        "charts",
-        "pages",
-        "terms-of-use",
-        "settings",
-    ];
-    segments.len() >= 2 && !reserved.contains(&segments[0])
+    let reserved = "discover stream search you upload charts pages terms-of-use settings";
+    segments.len() >= 2 && !reserved.split(' ').any(|r| r == segments[0])
 }
 
 pub fn soundcloud_embed(url: &url::Url, oembed: &OEmbed) -> Embed {
@@ -145,11 +127,7 @@ pub fn soundcloud_embed(url: &url::Url, oembed: &OEmbed) -> Embed {
     Embed {
         url: url.to_string(),
         kind: EmbedKind::Rich,
-        provider: Some(Provider {
-            name: "SoundCloud".into(),
-            url: Some("https://soundcloud.com".into()),
-            icon: None,
-        }),
+        provider: Provider::known("SoundCloud", "https://soundcloud.com"),
         author: oembed_author(oembed),
         title: oembed.title.as_deref().and_then(|t| text::clean(t, NAME_MAX, false)),
         description: oembed.description.as_deref().and_then(|d| text::clean(d, DESCRIPTION_MAX, false)),
@@ -167,23 +145,16 @@ pub fn soundcloud_embed(url: &url::Url, oembed: &OEmbed) -> Embed {
     }
 }
 
-fn oembed_author(oembed: &OEmbed) -> Option<Author> {
+pub fn oembed_author(oembed: &OEmbed) -> Option<Author> {
     Some(Author {
         name: text::clean(oembed.author_name.as_deref()?, NAME_MAX, false)?,
-        url: oembed
-            .author_url
-            .as_deref()
-            .and_then(|u| url::Url::parse(u).ok())
-            .filter(text::is_web_url)
-            .map(String::from),
+        url: oembed.author_url.as_deref().and_then(text::web_url),
         icon: None,
     })
 }
 
 fn oembed_thumbnail(oembed: &OEmbed) -> Option<Media> {
-    let url = url::Url::parse(oembed.thumbnail_url.as_deref()?)
-        .ok()
-        .filter(text::is_web_url)?;
+    let url = text::web_url(oembed.thumbnail_url.as_deref()?)?;
     Some(Media::at(
         url,
         oembed.thumbnail_width,

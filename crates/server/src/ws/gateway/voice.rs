@@ -39,7 +39,6 @@ fn to_participants(participants: &HashMap<String, Participant>) -> Vec<VoicePart
         .map(|(user_id, p)| VoiceParticipant {
             user_id: user_id.clone(),
             username: p.username.clone(),
-            drink_count: 0,
         })
         .collect()
 }
@@ -64,14 +63,15 @@ impl GatewayState {
             .unwrap_or_default()
     }
 
-    /// The connection `user_id` is in `channel_id` with.
-    pub async fn voice_connection(&self, channel_id: &str, user_id: &str) -> Option<ClientId> {
-        self.voice_participants
-            .read()
-            .await
-            .get(channel_id)?
-            .get(user_id)
-            .map(|p| p.client_id)
+    /// The connection `user_id` is in `channel_id` with, and their name there.
+    pub async fn voice_connection(
+        &self,
+        channel_id: &str,
+        user_id: &str,
+    ) -> Option<(ClientId, String)> {
+        let voice = self.voice_participants.read().await;
+        let participant = voice.get(channel_id)?.get(user_id)?;
+        Some((participant.client_id, participant.username.clone()))
     }
 
     /// Puts the client in `channel_id`, out of any voice channel it was in,
@@ -132,7 +132,8 @@ impl GatewayState {
         if let Some(left) = &left {
             self.e2ee.voice_left(&left.channel_id, &user_id, client_id);
         }
-        self.e2ee.voice_joined(channel_id, &user_id, client_id, outbox);
+        self.e2ee
+            .voice_joined(channel_id, &user_id, client_id, outbox);
         left
     }
 

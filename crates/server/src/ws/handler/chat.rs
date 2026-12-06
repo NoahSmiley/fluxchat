@@ -1,4 +1,3 @@
-use flux_shared::validation::validate_message_content;
 use sqlx::{SqliteConnection, SqlitePool};
 use std::sync::Arc;
 
@@ -6,6 +5,7 @@ use super::Connection;
 use crate::embeds::urls::message_links;
 use crate::membership;
 use crate::models::{Attachment, Message};
+use crate::validation::validate_message_content;
 use crate::ws::events::ServerEvent;
 use crate::AppState;
 
@@ -58,7 +58,7 @@ pub(super) async fn join_channel(
     channel_id: String,
 ) -> sqlx::Result<()> {
     if membership::can_access_channel(&state.db, &conn.user.id, &channel_id).await? == Some(true) {
-        state.gateway.subscribe_channel(conn.id, &channel_id).await;
+        state.gateway.channel_subs.add(&channel_id, conn.id).await;
     }
     Ok(())
 }
