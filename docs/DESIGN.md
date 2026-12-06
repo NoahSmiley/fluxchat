@@ -116,15 +116,18 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
 - **Composer**: one field with attach on the left and emoji plus send inside on the right; send is an
   icon that enables with text. Enter sends.
 - **Sidebar**: rooms live with the channels and show who is in them and who is speaking, not a card
-  pinned to the bottom. When connected, the voice panel at the bottom shows the room, connection
-  quality (the jitter buffer in ms on hover), mute, deafen and disconnect.
+  pinned to the bottom. When connected, the voice panel at the bottom shows the room, the
+  connection's grade (the figures on hover), mute, deafen and disconnect.
 - **Settings**: a centered sheet (up to 1000 x 760) over the scrim, not a full-window takeover. Left
   nav, page title, 11px section labels, rows with label and description on the left and the control
   on the right, hairlines between rows, no card per group. Small choice sets are segmented controls,
   not big tiles.
 - **Voice**: tiles on raised surfaces with the speaking ring, name, and mute and deafen state.
   Tiles shrink to 176px before the grid scrolls, so nine people fit the smallest window.
-  Connection details are available, in tabular numbers.
+- **Connection**: one grade, the worse of the round trip to the voice server and how deep jitter
+  pushes the engine's playout buffer, in one vocabulary (Good, Fair, Poor, Measuring,
+  Reconnecting) and one set of three bars, in the call header and the voice panel alike. The
+  figures are in the details, in tabular numbers.
 - **Lists that scroll with a hidden scrollbar** (the call grid) fade
   their end edge while more lies past it: a mask on the content, not a painted gradient.
 

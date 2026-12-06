@@ -103,10 +103,9 @@
   min-width: 0;
 }
 
-/* The round trip lives in the tooltip; the panel stays one line wide. */
+/* The connection in the call header's bars and words (callQuality.ts); the figures are in the
+   tooltip, so the panel stays one line wide. */
 .voice-panel-status {
-  --quality: var(--text-muted);
-
   white-space: nowrap;
   display: inline-flex;
   align-items: center;
@@ -118,30 +117,16 @@
   color: var(--text-secondary);
   border-radius: var(--radius-xs);
 }
-.voice-panel-status[data-quality="excellent"],
-.voice-panel-status[data-quality="good"] { --quality: var(--status-online); }
-.voice-panel-status[data-quality="poor"] { --quality: var(--status-idle); }
-.voice-panel-status[data-quality="lost"] { --quality: var(--danger); }
-.voice-panel-status[data-quality="lost"] .voice-panel-state { color: var(--danger); }
-.voice-panel-status[data-encryption="failed"] .voice-panel-state { color: var(--danger); }
+.voice-panel-status[data-grade="poor"] .voice-panel-state,
+.voice-panel-status[data-encryption="failed"] .voice-panel-state {
+  color: var(--danger);
+}
 .voice-panel-lock {
   width: 11px;
   height: 11px;
   flex: none;
   color: var(--text-muted);
 }
-
-.voice-panel-bars {
-  flex-shrink: 0;
-}
-.voice-panel-bars rect {
-  fill: color-mix(in srgb, var(--text-primary) 16%, transparent);
-  transition: fill var(--dur-2) var(--ease-out);
-}
-.voice-panel-bars rect[data-lit] {
-  fill: var(--quality);
-}
-
 
 .voice-panel-room {
   align-self: flex-start;

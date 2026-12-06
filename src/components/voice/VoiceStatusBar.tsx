@@ -8,31 +8,26 @@ import { useVoiceStore } from "@/stores/voice/index.js";
 import { IconButton, Tooltip } from "@/components/ui/index.js";
 import { AnimatedList } from "@/components/AnimatedList.js";
 import { ROW_MOTION_MS } from "@/components/sidebar/JoinVoiceHelpers.js";
-import { useConnectionQuality, type ConnectionReading } from "@/components/sidebar/useConnectionQuality.js";
+import { qualityDetail, qualityLabel, useCallQuality, type CallQuality } from "./callQuality.js";
+import { SignalBars } from "./ConnectionReadout.js";
 
-const BARS = 3;
-const LIT_BARS: Record<ConnectionReading["quality"], number> = { excellent: 3, good: 2, poor: 1, lost: 0, unknown: 0 };
-
-/** Three bars, lit by quality. */
-function QualityBars({ quality }: { quality: ConnectionReading["quality"] }) {
-  const lit = LIT_BARS[quality];
-  return (
-    <svg className="voice-panel-bars" width="14" height="12" viewBox="0 0 14 12" aria-hidden="true">
-      {Array.from({ length: BARS }, (_, i) => {
-        const height = 4 + i * 4;
-        return <rect key={i} x={i * 5} y={12 - height} width="3" height={height} rx="1" data-lit={i < lit || undefined} />;
-      })}
-    </svg>
-  );
-}
-
-const MEASURING: ConnectionReading = { quality: "unknown", reconnecting: false, detail: "Measuring the connection" };
+const MEASURING: CallQuality = { grade: "unknown", reconnecting: false, rttMs: null, jitterMs: null };
 
 /** Room names by id, so the panel keeps its label while the DM view has the channels unloaded. */
 const knownRooms = new Map<string, { name: string; serverId: string }>();
 
 function useKeybindLabel(action: KeybindAction) {
   return useKeybindsStore((s) => s.keybinds.find((k) => k.action === action)?.label ?? undefined);
+}
+
+/**
+ * The panel's word for the call: the connection's grade, in the call header's words. Encryption
+ * that failed or is still being set up says so instead, unless the call is reconnecting.
+ */
+function panelState(quality: CallQuality, encryption: E2EEState | null): string {
+  if (!quality.reconnecting && encryption === "failed") return "Not encrypted";
+  if (!quality.reconnecting && encryption === "securing") return "Securing";
+  return qualityLabel(quality);
 }
 
 /**
@@ -47,25 +42,26 @@ function LiveVoicePanel() {
     })));
   const room = useChatStore((s) => s.channels.find((c) => c.id === connectedChannelId));
   if (room) knownRooms.set(room.id, { name: room.name, serverId: room.serverId });
-  const live = useConnectionQuality();
+  const quality = useCallQuality();
   // While the panel slides away after leaving, it keeps showing what it last showed: leaving
   // resets mute, deafen and encryption, and the panel shouldn't change as it goes.
   const last = useRef<{
     known?: { name: string; serverId: string };
-    reading: ConnectionReading;
+    quality: CallQuality;
     muted: boolean;
     deafened: boolean;
     encryption: E2EEState | null;
-  }>({ reading: MEASURING, muted: isMuted, deafened: isDeafened, encryption });
+  }>({ quality: MEASURING, muted: isMuted, deafened: isDeafened, encryption });
   if (connectedChannelId) {
     last.current.known = knownRooms.get(connectedChannelId);
+    last.current.quality = quality;
     last.current.muted = isMuted;
     last.current.deafened = isDeafened;
     last.current.encryption = encryption;
   }
-  if (live) last.current.reading = live;
   // The call's end-to-end encryption; a lock shows once it's in place.
-  const { known, reading, muted, deafened, encryption: shownEncryption } = last.current;
+  const { known, quality: shownQuality, muted, deafened, encryption: shownEncryption } = last.current;
+  const detail = qualityDetail(shownQuality);
   const muteShortcut = useKeybindLabel("toggle-mute");
   const deafenShortcut = useKeybindLabel("toggle-deafen");
 
@@ -79,12 +75,10 @@ function LiveVoicePanel() {
   return (
     <section className="voice-panel" aria-label="Voice connection">
       <div className="voice-panel-info">
-        <Tooltip content={shownEncryption === "encrypted" ? `${reading.detail}. End-to-end encrypted` : reading.detail} side="top" align="start">
-          <span className="voice-panel-status" data-quality={reading.quality} data-encryption={shownEncryption ?? undefined} tabIndex={0}>
-            <QualityBars quality={reading.quality} />
-            <span className="voice-panel-state">
-              {reading.reconnecting ? "Reconnecting" : shownEncryption === "failed" ? "Not encrypted" : shownEncryption === "securing" ? "Securing" : "Connected"}
-            </span>
+        <Tooltip content={shownEncryption === "encrypted" ? `${detail}. End-to-end encrypted` : detail} side="top" align="start">
+          <span className="voice-panel-status" data-grade={shownQuality.grade} data-encryption={shownEncryption ?? undefined} tabIndex={0}>
+            <SignalBars grade={shownQuality.grade} />
+            <span className="voice-panel-state">{panelState(shownQuality, shownEncryption)}</span>
             {shownEncryption === "encrypted" && <Lock className="voice-panel-lock" aria-label="End-to-end encrypted" />}
           </span>
         </Tooltip>

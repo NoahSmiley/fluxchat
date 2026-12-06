@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { gradeOf, readRtt } from "../callQuality.js";
+import type { NativeStats } from "@/stores/voice/native.js";
+import { gradeOf, qualityDetail, readRtt, voiceGrade, worseOf } from "../callQuality.js";
 import { avatarSizeFor, TILE_GAP, tileLayout } from "../tileLayout.js";
 
 describe("readRtt", () => {
@@ -18,6 +19,44 @@ describe("gradeOf", () => {
     expect(gradeOf(180)).toBe("fair");
     expect(gradeOf(342)).toBe("poor");
     expect(gradeOf(null)).toBe("unknown");
+  });
+});
+
+describe("voiceGrade", () => {
+  const stats = (connection: NativeStats["connection"], playoutTargetMs: number) => ({ connection, playoutTargetMs }) as NativeStats;
+
+  it("grades the voice engine by how deep jitter pushes its playout buffer", () => {
+    expect(voiceGrade(stats("connected", 20), false)).toBe("good");
+    expect(voiceGrade(stats("connected", 45), false)).toBe("fair");
+    expect(voiceGrade(stats("connected", 72), false)).toBe("poor");
+    // Audio that arrived too late since the last report is poor however shallow the buffer.
+    expect(voiceGrade(stats("connected", 20), true)).toBe("poor");
+  });
+
+  it("knows nothing while connecting and calls a dropped link poor", () => {
+    expect(voiceGrade(null, false)).toBe("unknown");
+    expect(voiceGrade(stats("connecting", 20), false)).toBe("unknown");
+    expect(voiceGrade(stats("reconnecting", 20), false)).toBe("poor");
+    expect(voiceGrade(stats("disconnected", 20), false)).toBe("poor");
+  });
+});
+
+describe("worseOf", () => {
+  it("takes the worse of two grades, ignoring one not measured yet", () => {
+    expect(worseOf("good", "poor")).toBe("poor");
+    expect(worseOf("fair", "good")).toBe("fair");
+    expect(worseOf("unknown", "fair")).toBe("fair");
+    expect(worseOf("good", "unknown")).toBe("good");
+    expect(worseOf("unknown", "unknown")).toBe("unknown");
+  });
+});
+
+describe("qualityDetail", () => {
+  it("says the grade with the figures behind it, in the readout's words", () => {
+    expect(qualityDetail({ grade: "good", reconnecting: false, rttMs: 24.4, jitterMs: 20 })).toBe("Good connection: 24 ms round trip, 20 ms jitter buffer");
+    expect(qualityDetail({ grade: "fair", reconnecting: false, rttMs: null, jitterMs: 45 })).toBe("Fair connection: 45 ms jitter buffer");
+    expect(qualityDetail({ grade: "unknown", reconnecting: false, rttMs: null, jitterMs: null })).toBe("Measuring the connection");
+    expect(qualityDetail({ grade: "poor", reconnecting: true, rttMs: null, jitterMs: null })).toBe("Reconnecting");
   });
 });
 

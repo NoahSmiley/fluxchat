@@ -115,9 +115,11 @@
   color: var(--danger);
 }
 
-/* Three bars filled to the grade; unfilled bars stay as faint marks so the scale reads. */
+/* Three bars filled to the grade, here and in the voice panel; unfilled bars stay as faint marks so
+   the scale reads. */
 .call-signal {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: flex-end;
   gap: 2px;
   height: 12px;
@@ -126,6 +128,7 @@
   width: 3px;
   border-radius: 1px;
   background: color-mix(in srgb, var(--text-primary) 16%, transparent);
+  transition: background-color var(--dur-2) var(--ease-out);
 }
 .call-signal > span:nth-child(1) { height: 5px; }
 .call-signal > span:nth-child(2) { height: 8px; }

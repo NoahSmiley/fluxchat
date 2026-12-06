@@ -1,14 +1,15 @@
 import { Popover } from "@/components/ui/index.js";
-import { useCallQuality, useNativePlayout, type CallQuality, type QualityGrade } from "./callQuality.js";
-
-const GRADE_LABELS: Record<QualityGrade, string> = {
-  good: "Good",
-  fair: "Fair",
-  poor: "Poor",
-  unknown: "Not measured",
-};
+import { qualityLabel, useCallQuality, useNativePlayout, type CallQuality, type QualityGrade } from "./callQuality.js";
 
 const ms = (v: number) => `${Math.round(v)} ms`;
+
+/**
+ * Three bars filled to the grade: all three when good, two when fair, one (in danger) when poor,
+ * none while measuring. The call header and the voice panel both show the connection with these.
+ */
+export function SignalBars({ grade }: { grade: QualityGrade }) {
+  return <span className="call-signal" data-grade={grade} aria-hidden="true"><span /><span /><span /></span>;
+}
 
 function Row({ label, value }: { label: string; value: string | null }) {
   return (
@@ -20,15 +21,13 @@ function Row({ label, value }: { label: string; value: string | null }) {
 }
 
 function Details({ quality }: { quality: CallQuality }) {
-  const { rttMs, reconnecting } = quality;
+  const { rttMs } = quality;
   const playout = useNativePlayout();
   return (
     <div className="call-quality-details">
       <div className="call-quality-head">
         <span className="type-2xs call-quality-heading">Connection</span>
-        <span className="call-quality-grade" data-grade={quality.grade}>
-          {reconnecting ? "Reconnecting" : GRADE_LABELS[quality.grade]}
-        </span>
+        <span className="call-quality-grade" data-grade={quality.grade}>{qualityLabel(quality)}</span>
       </div>
       <dl>
         <Row label="Round trip" value={rttMs === null ? null : ms(rttMs)} />
@@ -41,17 +40,17 @@ function Details({ quality }: { quality: CallQuality }) {
         )}
       </dl>
       <p className="call-quality-note">
-        Round trip to the voice server, measured every 2 seconds. The voice engine reports its playout buffer; it does not report loss.
+        The grade is the worse of two measurements: the round trip to the voice server, every 2 seconds, and
+        how deep jitter pushes the voice engine's playout buffer. The engine does not report loss.
       </p>
     </div>
   );
 }
 
-/** The call's connection in the header: signal bars and the round trip, with details on click. */
+/** The call's connection in the header: the bars and the grade, with the figures on click. */
 export function ConnectionReadout() {
   const quality = useCallQuality();
-  const { rttMs, grade, reconnecting } = quality;
-  const summary = reconnecting ? "Reconnecting" : rttMs !== null ? ms(rttMs) : GRADE_LABELS[grade];
+  const label = qualityLabel(quality);
 
   return (
     <Popover
@@ -59,10 +58,9 @@ export function ConnectionReadout() {
       align="end"
       aria-label="Connection details"
       trigger={
-        <button type="button" className="call-quality" data-grade={grade} aria-label={`Connection: ${summary}. Show details`}>
-          {/* Three bars, filled to the grade: all three when good, one (in danger) when poor. */}
-          <span className="call-signal" data-grade={grade} aria-hidden="true"><span /><span /><span /></span>
-          <span className="call-quality-figure">{summary}</span>
+        <button type="button" className="call-quality" data-grade={quality.grade} aria-label={`Connection: ${label}. Show details`}>
+          <SignalBars grade={quality.grade} />
+          <span className="call-quality-figure">{label}</span>
         </button>
       }
     >
