@@ -1,57 +1,364 @@
 import { create } from "zustand";
-import * as crypto from "@/lib/crypto.js";
+import type { DMMessage } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
+import { gateway } from "@/lib/ws.js";
+import {
+  DMKeyAccount, KEY_UNAVAILABLE, type AccountDevice, type DMKeyMode, type DMKeysApi, type KeyNotice, type UnlockResult,
+} from "@/lib/dm-keys/account.js";
+import { deviceInfo } from "@/lib/dm-keys/device.js";
+import { LINK_TIMEOUT_MS, LinkCommitmentMismatch, LinkRequester, LinkResponder, type LinkMessage } from "@/lib/dm-keys/link.js";
+import { generateRecoveryKey } from "@/lib/dm-keys/recovery-key.js";
+import { useAuthStore } from "@/stores/auth.js";
 
-/** DM encryption: this device's identity key and the derived key per DM. Calls have their own (docs/E2EE.md). */
+/** What a freshly made recovery key is for, once the person has saved it. */
+export type RecoveryPurpose =
+  | { kind: "setup" }
+  | { kind: "replace" }
+  | { kind: "start-over" }
+  | { kind: "remove"; deviceId: string; deviceName: string };
+
+export interface RecoveryDialog {
+  purpose: RecoveryPurpose;
+  digits: string;
+  busy: boolean;
+  error: string | null;
+}
+
+export type LinkState =
+  | { role: "new"; step: "waiting" | "code" | "done" | "failed"; code: string | null; error: string | null }
+  | { role: "old"; step: "checking" | "code" | "sending" | "done" | "refused" | "failed"; name: string; platform: string; code: string | null; error: string | null };
+
+/**
+ * DM keys (docs/E2EE.md, "Direct messages"): the signed-in account's key ring on this computer,
+ * reading and sending, the recovery key, linking, computers, and other people's key changes.
+ * Calls have their own keys (src/lib/e2ee/).
+ */
 interface CryptoState {
-  keyPair: CryptoKeyPair | null;
-  /** Derived DM keys, by DM channel id. */
-  dmKeys: Record<string, CryptoKey>;
-  initialized: boolean;
+  mode: DMKeyMode;
+  /** Bumps whenever keys change, so open conversations decrypt again. */
+  keysVersion: number;
+  notices: Record<string, KeyNotice>;
+  recovery: RecoveryDialog | null;
+  link: LinkState | null;
 
   initialize: () => Promise<void>;
-  getDMKey: (dmChannelId: string, otherUserId: string) => Promise<CryptoKey>;
+  /** Signing out: forget the account's keys in memory (they stay on this computer). */
+  reset: () => void;
+  /** Retry after an error: fetch everyone's keys again and start over from the server. */
+  retry: () => Promise<void>;
+  decryptDM: (dmChannelId: string, otherUserId: string, message: Pick<DMMessage, "ciphertext" | "mlsEpoch" | "createdAt">) => Promise<string>;
+  encryptDM: (dmChannelId: string, otherUserId: string, text: string) => Promise<string>;
+  /** DMs were opened: the first time after the update, offer to save a recovery key. */
+  dmsOpened: () => void;
+
+  openRecovery: (purpose: RecoveryPurpose) => void;
+  closeRecovery: () => void;
+  confirmRecovery: () => Promise<void>;
+  unlock: (input: string) => Promise<UnlockResult>;
+  addOlderRecoveryKey: (input: string) => Promise<"ok" | "format" | "mismatch">;
+  devices: () => Promise<AccountDevice[]>;
+
+  acknowledge: (userId: string) => Promise<void>;
+  safetyCode: (otherUserId: string) => Promise<string | null>;
+  reshare: (dmChannelId: string, otherUserId: string) => Promise<void>;
+  receiveShares: (dmChannelId: string, otherUserId: string) => Promise<void>;
+
+  startLink: () => Promise<void>;
+  confirmLink: () => Promise<void>;
+  cancelLink: () => void;
 }
 
-async function fetchPublicKey(userId: string): Promise<CryptoKey | null> {
-  const { publicKey } = await api.getPublicKey(userId);
-  return publicKey ? crypto.importPublicKey(publicKey) : null;
+const realApi: DMKeysApi = {
+  setPublicKey: (key) => api.setPublicKey(key),
+  getPublicKey: (userId) => api.getPublicKey(userId),
+  getPublicKeys: (userId) => api.getPublicKeys(userId),
+  getKeyBackup: (version) => api.getKeyBackup(version),
+  listKeyBackups: () => api.listKeyBackups(),
+  putKeyBackup: (write) => api.putKeyBackup(write),
+  touchDevice: (id) => api.touchDevice(id),
+  listDevices: () => api.listDevices(),
+  forgetDevice: (id) => api.forgetDevice(id),
+  shareKeys: (dm, data) => api.shareKeys(dm, data),
+  getKeyShares: (dm) => api.getKeyShares(dm),
+};
+
+let account: DMKeyAccount | null = null;
+let askWhenStarted = false;
+let requester: LinkRequester | null = null;
+let responder: LinkResponder | null = null;
+let linkTimer: ReturnType<typeof setTimeout> | undefined;
+
+const sendLink = (message: LinkMessage, to?: number) => gateway.send({ type: "dm_link", payload: message, ...(to !== undefined && { to }) });
+
+function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : "Something went wrong. Try again.";
 }
 
-export const useCryptoStore = create<CryptoState>((set, get) => ({
-  keyPair: null,
-  dmKeys: {},
-  initialized: false,
-
-  initialize: async () => {
-    if (get().initialized) return;
-
-    let keyPair = await crypto.loadKeyPair();
-    if (!keyPair) {
-      keyPair = await crypto.generateKeyPair();
-      await crypto.storeKeyPair(keyPair);
+export const useCryptoStore = create<CryptoState>((set, get) => {
+  const sync = () => {
+    if (!account) return;
+    set((s) => ({ mode: account!.mode, notices: Object.fromEntries(account!.notices), keysVersion: s.keysVersion + 1 }));
+    if (askWhenStarted && account.mode !== "starting") {
+      askWhenStarted = false;
+      get().dmsOpened();
     }
-    set({ keyPair, initialized: true });
+  };
 
-    try {
-      await api.setPublicKey(await crypto.exportPublicKey(keyPair.publicKey));
-    } catch (e) {
-      dbg("crypto", "Failed to upload public key:", e);
+  /** The account of whoever is signed in, made on first use. */
+  const current = (): DMKeyAccount | null => {
+    const userId = useAuthStore.getState().user?.id;
+    if (!userId) return null;
+    if (account?.userId !== userId) account = new DMKeyAccount(userId, realApi, indexedDB, deviceInfo, sync);
+    return account;
+  };
+
+  const endLink = (link: LinkState | null = null) => {
+    clearTimeout(linkTimer);
+    requester = null;
+    responder = null;
+    set({ link });
+  };
+
+  const run: Record<RecoveryPurpose["kind"], (a: DMKeyAccount, digits: string, p: RecoveryPurpose) => Promise<void>> = {
+    setup: (a, digits) => a.setUp(digits),
+    replace: (a, digits) => a.replaceRecoveryKey(digits),
+    "start-over": (a, digits) => a.startOver(digits),
+    remove: (a, digits, p) => a.removeDevice(p.kind === "remove" ? p.deviceId : "", digits),
+  };
+
+  return {
+    mode: "starting",
+    keysVersion: 0,
+    notices: {},
+    recovery: null,
+    link: null,
+
+    initialize: async () => {
+      const a = current();
+      if (!a) return;
+      try {
+        await a.start();
+      } catch (e) {
+        dbg("crypto", "DM keys failed to start:", e);
+      }
+      sync();
+    },
+
+    reset: () => {
+      account = null;
+      askWhenStarted = false;
+      endLink();
+      set({ mode: "starting", notices: {}, recovery: null, keysVersion: get().keysVersion + 1 });
+    },
+
+    retry: async () => {
+      const a = current();
+      if (!a) return;
+      a.clearCaches();
+      await get().initialize();
+    },
+
+    decryptDM: async (dmChannelId, otherUserId, message) => {
+      const a = current();
+      return a ? a.decrypt(dmChannelId, otherUserId, message) : KEY_UNAVAILABLE;
+    },
+
+    encryptDM: async (dmChannelId, otherUserId, text) => {
+      const a = current();
+      if (!a) throw new Error("Not signed in");
+      return a.encrypt(dmChannelId, otherUserId, text);
+    },
+
+    dmsOpened: () => {
+      const a = current();
+      if (!a) return;
+      if (a.mode === "starting") {
+        askWhenStarted = true;
+        return;
+      }
+      if (a.mode === "unset" && a.local && !a.local.askedSetup && !get().recovery) {
+        get().openRecovery({ kind: "setup" });
+        a.markAskedSetup().catch((e) => dbg("crypto", "Saving the setup prompt failed:", e));
+      }
+    },
+
+    openRecovery: (purpose) => set({ recovery: { purpose, digits: generateRecoveryKey(), busy: false, error: null } }),
+
+    closeRecovery: () => set({ recovery: null }),
+
+    confirmRecovery: async () => {
+      const a = current();
+      const dialog = get().recovery;
+      if (!a || !dialog || dialog.busy) return;
+      set({ recovery: { ...dialog, busy: true, error: null } });
+      try {
+        await run[dialog.purpose.kind](a, dialog.digits, dialog.purpose);
+        set({ recovery: null });
+      } catch (e) {
+        dbg("crypto", "Recovery key step failed:", e);
+        set({ recovery: { ...dialog, busy: false, error: errorText(e) } });
+      }
+      sync();
+    },
+
+    unlock: async (input) => {
+      const a = current();
+      if (!a) return { ok: false, reason: "mismatch" };
+      const result = await a.unlock(input);
+      sync();
+      return result;
+    },
+
+    addOlderRecoveryKey: async (input) => {
+      const a = current();
+      if (!a) return "mismatch";
+      const result = await a.addOlderRecoveryKey(input);
+      sync();
+      return result;
+    },
+
+    devices: async () => current()?.devices() ?? [],
+
+    acknowledge: async (userId) => {
+      await current()?.acknowledge(userId);
+      sync();
+    },
+
+    safetyCode: async (otherUserId) => current()?.safetyCode(otherUserId) ?? null,
+
+    reshare: async (dmChannelId, otherUserId) => {
+      const a = current();
+      if (!a) return;
+      await a.reshare(dmChannelId, otherUserId);
+      await a.acknowledge(otherUserId);
+      sync();
+    },
+
+    receiveShares: async (dmChannelId, otherUserId) => {
+      const a = current();
+      if (a && (await a.receiveShares(dmChannelId, otherUserId))) sync();
+    },
+
+    startLink: async () => {
+      const a = current();
+      if (!a) return;
+      endLink({ role: "new", step: "waiting", code: null, error: null });
+      const r = new LinkRequester(sendLink, a.userId);
+      requester = r;
+      const info = await deviceInfo();
+      await r.start(info.name, info.platform);
+      linkTimer = setTimeout(() => {
+        if (requester === r) {
+          sendLink({ kind: "cancel", requestId: r.requestId });
+          endLink({ role: "new", step: "failed", code: null, error: "No other computer answered. Open Flux on a computer where you're signed in, then try again." });
+        }
+      }, LINK_TIMEOUT_MS);
+    },
+
+    confirmLink: async () => {
+      const a = current();
+      const r = responder;
+      const link = get().link;
+      const payload = a?.backupKeyForLink();
+      if (!r || !payload || link?.role !== "old" || link.step !== "code") return;
+      // Done once the new computer says it opened the backup.
+      set({ link: { ...link, step: "sending" } });
+      try {
+        await r.confirm(payload);
+      } catch (e) {
+        endLink({ ...link, step: "failed", error: errorText(e) });
+      }
+    },
+
+    cancelLink: () => {
+      const id = requester?.requestId ?? responder?.requestId;
+      if (id) sendLink({ kind: "cancel", requestId: id }, responder?.requester);
+      endLink();
+    },
+  };
+});
+
+/** Linking messages from the account's other connections (docs/E2EE.md, "Linking a computer"). */
+async function onLink(from: number, message: LinkMessage) {
+  const store = useCryptoStore;
+  const a = account;
+  if (!a) return;
+  const link = store.getState().link;
+  try {
+    if (message.kind === "request") {
+      // Only a computer that holds the ring can answer; one request at a time.
+      if (a.mode !== "ready" || link) return;
+      const r = new LinkResponder(sendLink, a.userId, from, message);
+      responder = r;
+      store.setState({ link: { role: "old", step: "checking", name: message.name, platform: message.platform, code: null, error: null } });
+      await r.accept();
+      clearTimeout(linkTimer);
+      linkTimer = setTimeout(() => responder === r && store.getState().cancelLink(), LINK_TIMEOUT_MS);
+    } else if (message.kind === "accept" && requester?.requestId === message.requestId) {
+      const code = await requester.accepted(from, message.publicKey);
+      if (code) store.setState({ link: { role: "new", step: "code", code, error: null } });
+    } else if (message.kind === "reveal" && responder?.requestId === message.requestId && link?.role === "old") {
+      try {
+        const code = await responder.revealed(from, message.publicKey);
+        store.setState({ link: { ...link, step: "code", code } });
+      } catch (e) {
+        if (!(e instanceof LinkCommitmentMismatch)) throw e;
+        sendLink({ kind: "cancel", requestId: message.requestId }, from);
+        clearTimeout(linkTimer);
+        responder = null;
+        store.setState({ link: { ...link, step: "refused", code: null, error: null } });
+      }
+    } else if (message.kind === "payload" && requester?.requestId === message.requestId) {
+      const r = requester;
+      const { backupKey } = await r.received(from, message.sealed);
+      await a.joinWithBackupKey(new Uint8Array(backupKey));
+      sendLink({ kind: "done", requestId: r.requestId });
+      clearTimeout(linkTimer);
+      requester = null;
+      store.setState({ link: { role: "new", step: "done", code: null, error: null }, mode: a.mode });
+    } else if (message.kind === "done" && responder?.requestId === message.requestId && link?.role === "old") {
+      clearTimeout(linkTimer);
+      responder = null;
+      store.setState({ link: link.step === "sending" ? { ...link, step: "done" } : null });
+    } else if (message.kind === "cancel" && requester?.requestId === message.requestId && requester.peer === from) {
+      // The other computer's person chose Not mine, or the codes didn't check out there.
+      clearTimeout(linkTimer);
+      requester = null;
+      store.setState({ link: { role: "new", step: "failed", code: null, error: "Your other computer didn't link this one. Try again, and check the codes match." } });
+    } else if ((message.kind === "done" || message.kind === "cancel") && responder?.requestId === message.requestId) {
+      // Another computer answered first, or the new one gave up.
+      clearTimeout(linkTimer);
+      responder = null;
+      store.setState({ link: null });
     }
-  },
+  } catch (e) {
+    dbg("crypto", "Linking failed:", e);
+    clearTimeout(linkTimer);
+    requester = null;
+    responder = null;
+    const failed = "Linking didn't finish. Try again.";
+    store.setState({ link: link?.role === "old" ? { ...link, step: "failed", error: failed } : { role: "new", step: "failed", code: null, error: failed } });
+  }
+}
 
-  getDMKey: async (dmChannelId, otherUserId) => {
-    const cached = get().dmKeys[dmChannelId];
-    if (cached) return cached;
+gateway.on((event) => {
+  const a = account;
+  if (!a) return;
+  switch (event.type) {
+    case "dm_key_changed":
+      void a.theirKeyChanged(event.userId);
+      return;
+    case "dm_key_backup_changed":
+      void a.backupChanged(event.version).catch((e) => dbg("crypto", "Reading the new key backup failed:", e));
+      return;
+    case "dm_link":
+      void onLink(event.from, event.payload as LinkMessage);
+      return;
+  }
+});
 
-    const { keyPair } = get();
-    if (!keyPair) throw new Error("Crypto not initialized");
-    const theirPublic = await fetchPublicKey(otherUserId);
-    if (!theirPublic) throw new Error("Other user has no public key");
-
-    const dmKey = await crypto.deriveDMKey(keyPair.privateKey, theirPublic, dmChannelId);
-    set((s) => ({ dmKeys: { ...s.dmKeys, [dmChannelId]: dmKey } }));
-    return dmKey;
-  },
-}));
+// Signing out forgets the keys in memory; another account signing in gets its own ring.
+useAuthStore.subscribe((state, prev) => {
+  if (prev.user && state.user?.id !== prev.user.id) useCryptoStore.getState().reset();
+});

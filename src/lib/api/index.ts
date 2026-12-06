@@ -8,6 +8,7 @@ import { API_BASE } from "@/lib/serverUrl.js";
 import { authHeaders, cursorQuery, del, get, getStoredToken, patch, post, put, setStoredToken } from "./base.js";
 
 export { getStoredToken } from "./base.js";
+export * from "./dmKeys.js";
 export * from "./voice.js";
 
 interface SsoInitiateResponse {
@@ -61,10 +62,6 @@ export async function getSession(): Promise<SessionUser | null> {
 }
 
 export const updateUserProfile = (update: ProfileUpdate) => patch<UserProfile>("/users/me", update);
-
-export const setPublicKey = (publicKey: string) => put("/users/me/public-key", { publicKey });
-
-export const getPublicKey = (userId: string) => get<{ publicKey: string | null }>(`/users/${userId}/public-key`);
 
 export const getServers = () => get<ServerWithRole[]>("/servers");
 

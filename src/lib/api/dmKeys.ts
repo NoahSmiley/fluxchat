@@ -1,0 +1,69 @@
+// DM keys on the server (docs/E2EE.md, "Direct messages"). Servers before 0.7 answer 404 to
+// all of these but the two public-key routes.
+import { del, get, post, put } from "./base.js";
+
+export interface PublicKeyHistory {
+  /** The key the person sends with now (base64 JWK). */
+  current: string | null;
+  /** The current key comes from a key backup: it changes only when they reset or remove a computer. */
+  setUp: boolean;
+  /** Every key they have had, most recently seen first. */
+  keys: { publicKey: string; firstSeen: string; lastSeen: string }[];
+}
+
+export interface KeyBackup {
+  version: number;
+  /** The ring's current key (base64 JWK). */
+  publicKey: string;
+  /** The backup key sealed by the recovery key. */
+  sealedKey: string;
+  /** The backup key sealed for each computer, by device id. */
+  deviceKeys: Record<string, string>;
+  /** The ring sealed by the backup key. */
+  data: string;
+  createdAt: string;
+}
+
+export interface KeyBackupWrite {
+  /** The version this one replaces (0 for the first); 409 if another was written meanwhile. */
+  expectedVersion: number;
+  publicKey: string;
+  sealedKey: string;
+  deviceKeys: Record<string, string>;
+  data: string;
+  pastPublicKeys: string[];
+}
+
+export interface DeviceSeen {
+  id: string;
+  createdAt: string;
+  lastSeen: string;
+}
+
+export interface KeyShare {
+  id: string;
+  senderId: string;
+  data: string;
+  createdAt: string;
+}
+
+/** The 0.6 routes: the current key only, and an upload that replaces it until the account has a backup. */
+export const setPublicKey = (publicKey: string) => put("/users/me/public-key", { publicKey });
+export const getPublicKey = (userId: string) => get<{ publicKey: string | null }>(`/users/${userId}/public-key`);
+
+export const getPublicKeys = (userId: string) => get<PublicKeyHistory>(`/users/${userId}/public-keys`);
+
+export const getKeyBackup = (version?: number) =>
+  get<{ backup: KeyBackup | null }>(`/users/me/dm-key-backup${version === undefined ? "" : `?version=${version}`}`);
+
+export const listKeyBackups = () =>
+  get<{ versions: { version: number; sealedKey: string; createdAt: string }[] }>("/users/me/dm-key-backups");
+
+export const putKeyBackup = (write: KeyBackupWrite) => put<{ version: number }>("/users/me/dm-key-backup", write);
+
+export const touchDevice = (deviceId: string) => put(`/users/me/dm-devices/${encodeURIComponent(deviceId)}`);
+export const listDevices = () => get<DeviceSeen[]>("/users/me/dm-devices");
+export const forgetDevice = (deviceId: string) => del(`/users/me/dm-devices/${encodeURIComponent(deviceId)}`);
+
+export const shareKeys = (dmChannelId: string, data: string) => post(`/dms/${dmChannelId}/key-shares`, { data });
+export const getKeyShares = (dmChannelId: string) => get<{ items: KeyShare[] }>(`/dms/${dmChannelId}/key-shares`);

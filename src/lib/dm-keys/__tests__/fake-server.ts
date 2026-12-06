@@ -1,0 +1,198 @@
+// The server's DM key rules (crates/server/src/routes/keys.rs, ws/handler/dm.rs) in memory, for
+// tests that run several computers against one server. crates/server/tests/dm_keys_test.rs holds
+// the real server to the same rules. `legacy` answers as a server from before key backups.
+import { ApiError } from "@/lib/api/base.js";
+import type { DeviceSeen, KeyBackup, KeyBackupWrite, KeyShare, PublicKeyHistory } from "@/lib/api/dmKeys.js";
+import type { DMMessage } from "@/types/shared.js";
+import type { DMKeysApi } from "../account.js";
+
+type Event =
+  | { type: "dm_key_changed"; userId: string }
+  | { type: "dm_key_backup_changed"; version: number }
+  | { type: "dm_key_share"; dmChannelId: string };
+
+interface User {
+  current: string | null;
+  history: Map<string, { firstSeen: string; lastSeen: string }>;
+  backups: KeyBackup[];
+  devices: Map<string, DeviceSeen>;
+}
+
+let clock = Date.parse("2026-12-06T12:00:00Z");
+const tick = () => new Date((clock += 1000)).toISOString();
+
+export class FakeServer {
+  readonly users = new Map<string, User>();
+  readonly dms = new Map<string, [string, string]>();
+  readonly messages: DMMessage[] = [];
+  readonly shares: (KeyShare & { dmChannelId: string; recipientId: string })[] = [];
+  private readonly listeners = new Map<string, Set<(event: Event) => Promise<unknown> | unknown>>();
+  private pending: Promise<unknown>[] = [];
+  private held: (() => void)[] | null = null;
+  private holding: string | null = null;
+  calls: string[] = [];
+  /** Backup writes refused because another was written first. */
+  conflicts = 0;
+
+  constructor(public legacy = false) {}
+
+  user(id: string): User {
+    let u = this.users.get(id);
+    if (!u) {
+      u = { current: null, history: new Map(), backups: [], devices: new Map() };
+      this.users.set(id, u);
+    }
+    return u;
+  }
+
+  dm(id: string, a: string, b: string) {
+    this.dms.set(id, [a, b]);
+    this.user(a);
+    this.user(b);
+  }
+
+  /** A gateway connection of `userId`: gets the events the server sends that user. */
+  connect(userId: string, handler: (event: Event) => Promise<unknown> | unknown): () => void {
+    let set = this.listeners.get(userId);
+    if (!set) this.listeners.set(userId, (set = new Set()));
+    set.add(handler);
+    return () => set.delete(handler);
+  }
+
+  private emit(userId: string, event: Event) {
+    for (const handler of this.listeners.get(userId) ?? []) this.pending.push(Promise.resolve().then(() => handler(event)));
+  }
+
+  /** `userId`'s backup writes wait at the door until releaseWrites(): for writers that race. */
+  holdWrites(userId: string) {
+    this.held = [];
+    this.holding = userId;
+  }
+
+  async writesWaiting(count: number): Promise<void> {
+    for (let i = 0; i < 2000 && (this.held?.length ?? 0) < count; i++) await new Promise((r) => setTimeout(r, 1));
+    if ((this.held?.length ?? 0) < count) throw new Error(`only ${this.held?.length} writes arrived`);
+  }
+
+  releaseWrites() {
+    const held = this.held ?? [];
+    this.held = null;
+    for (const go of held) go();
+  }
+
+  /** Waits until every event sent so far, and the work it started, is done. */
+  async settle(): Promise<void> {
+    while (this.pending.length) {
+      const now = this.pending;
+      this.pending = [];
+      await Promise.all(now);
+    }
+  }
+
+  private partners(userId: string): string[] {
+    return [...this.dms.values()].filter((p) => p.includes(userId)).map(([a, b]) => (a === userId ? b : a)).filter((id) => id !== userId);
+  }
+
+  private record(userId: string, key: string) {
+    const user = this.user(userId);
+    const now = tick();
+    const known = user.history.get(key);
+    user.history.set(key, { firstSeen: known?.firstSeen ?? now, lastSeen: now });
+  }
+
+  private setCurrent(userId: string, key: string, firstBackup = false) {
+    const user = this.user(userId);
+    const previous = user.current;
+    user.current = key;
+    if (firstBackup || previous !== key) for (const partner of this.partners(userId)) this.emit(partner, { type: "dm_key_changed", userId });
+  }
+
+  sendDm(senderId: string, dmChannelId: string, ciphertext: string, mlsEpoch = 1): DMMessage {
+    const pair = this.dms.get(dmChannelId);
+    if (!pair?.includes(senderId)) throw new Error("not in this DM");
+    const message = { id: `m${this.messages.length + 1}`, dmChannelId, senderId, ciphertext, mlsEpoch, createdAt: tick() };
+    this.messages.push(message);
+    return message;
+  }
+
+  /** The routes as `userId` calls them. */
+  apiFor(userId: string): DMKeysApi {
+    const notFound = () => {
+      if (this.legacy) throw new ApiError(404, {});
+    };
+    const call = (name: string) => this.calls.push(`${userId}:${name}`);
+    return {
+      setPublicKey: async (publicKey) => {
+        call("setPublicKey");
+        this.record(userId, publicKey);
+        if (!this.legacy && this.user(userId).backups.length > 0) throw new ApiError(409, { error: "This account's DM key comes from its key backup" });
+        this.setCurrent(userId, publicKey);
+      },
+      getPublicKey: async (id) => ({ publicKey: this.user(id).current }),
+      getPublicKeys: async (id): Promise<PublicKeyHistory> => {
+        notFound();
+        const u = this.user(id);
+        const keys = [...u.history].map(([publicKey, seen]) => ({ publicKey, ...seen })).sort((a, b) => b.lastSeen.localeCompare(a.lastSeen));
+        return { current: u.current, setUp: u.backups.length > 0, keys };
+      },
+      getKeyBackup: async (version) => {
+        notFound();
+        const backups = this.user(userId).backups;
+        if (version === undefined) return { backup: backups[backups.length - 1] ?? null };
+        const found = backups.find((b) => b.version === version);
+        if (!found) throw new ApiError(404, { error: "No such backup version" });
+        return { backup: found };
+      },
+      listKeyBackups: async () => {
+        notFound();
+        return { versions: [...this.user(userId).backups].reverse().map(({ version, sealedKey, createdAt }) => ({ version, sealedKey, createdAt })) };
+      },
+      putKeyBackup: async (write: KeyBackupWrite) => {
+        notFound();
+        call("putKeyBackup");
+        if (this.held && this.holding === userId) await new Promise<void>((go) => this.held!.push(go));
+        const user = this.user(userId);
+        const latest = user.backups.length;
+        if (write.expectedVersion !== latest) {
+          this.conflicts++;
+          throw new ApiError(409, { error: "The key backup changed meanwhile", version: latest });
+        }
+        const version = latest + 1;
+        const { publicKey, sealedKey, deviceKeys, data } = write;
+        user.backups.push({ version, publicKey, sealedKey, deviceKeys, data, createdAt: tick() });
+        for (const key of [...write.pastPublicKeys, publicKey]) this.record(userId, key);
+        this.setCurrent(userId, publicKey, latest === 0);
+        this.emit(userId, { type: "dm_key_backup_changed", version });
+        return { version };
+      },
+      touchDevice: async (id) => {
+        notFound();
+        const now = tick();
+        const devices = this.user(userId).devices;
+        devices.set(id, { id, createdAt: devices.get(id)?.createdAt ?? now, lastSeen: now });
+      },
+      listDevices: async () => {
+        notFound();
+        return [...this.user(userId).devices.values()];
+      },
+      forgetDevice: async (id) => {
+        notFound();
+        this.user(userId).devices.delete(id);
+      },
+      shareKeys: async (dmChannelId, data) => {
+        notFound();
+        const pair = this.dms.get(dmChannelId);
+        if (!pair?.includes(userId)) throw new ApiError(403, { error: "Not a participant in this DM" });
+        const recipientId = pair[0] === userId ? pair[1] : pair[0];
+        this.shares.push({ id: `s${this.shares.length + 1}`, dmChannelId, senderId: userId, recipientId, data, createdAt: tick() });
+        this.emit(recipientId, { type: "dm_key_share", dmChannelId });
+      },
+      getKeyShares: async (dmChannelId) => {
+        notFound();
+        const pair = this.dms.get(dmChannelId);
+        if (!pair?.includes(userId)) throw new ApiError(403, { error: "Not a participant in this DM" });
+        return { items: this.shares.filter((s) => s.dmChannelId === dmChannelId && s.recipientId === userId) };
+      },
+    };
+  }
+}

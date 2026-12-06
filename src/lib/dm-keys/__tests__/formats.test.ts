@@ -1,0 +1,65 @@
+// Known answers for every stored and wire format of DM keys (docs/E2EE.md), computed
+// independently in Python (`cryptography`) from the format as written down, not from this
+// code. A change that breaks one makes existing backups, links or codes unusable.
+import { describe, expect, it } from "vitest";
+import { digitGroups, linkCode, safetyCode } from "../codes.js";
+import { linkCommitment } from "../link.js";
+import { fromBase64, keyId, parseWireKey, toBase64, toWireKey } from "../primitives.js";
+import { openBackupKey } from "../recovery-key.js";
+import { openForDevice, openRing } from "../ring.js";
+import { ALICE_PUBLIC, BOB_PRIVATE, KAT } from "./vectors.js";
+
+const point = (jwk: JsonWebKey) => new Uint8Array([4, ...fromBase64Url(jwk.x!), ...fromBase64Url(jwk.y!)]);
+function fromBase64Url(s: string): Uint8Array {
+  return fromBase64(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (s.length % 4)) % 4));
+}
+const BACKUP_KEY = Uint8Array.from({ length: 32 }, (_, i) => i);
+
+describe("DM key formats", () => {
+  it("names a key by its point, however its JWK is written", async () => {
+    expect(await keyId(ALICE_PUBLIC)).toBe(KAT.aliceKeyId);
+    expect(await keyId(BOB_PRIVATE)).toBe(KAT.bobKeyId);
+    // Extra members and another member order are the same key.
+    expect(await keyId({ y: ALICE_PUBLIC.y, x: ALICE_PUBLIC.x, kty: "EC", crv: "P-256", ext: true, key_ops: [] })).toBe(KAT.aliceKeyId);
+    const wire = btoa(JSON.stringify({ key_ops: [], ext: true, ...ALICE_PUBLIC }));
+    expect(await keyId(parseWireKey(wire)!)).toBe(KAT.aliceKeyId);
+    expect(parseWireKey(toWireKey(ALICE_PUBLIC))).toEqual(ALICE_PUBLIC);
+    for (const junk of ["", "not base64!", btoa("[]"), btoa(JSON.stringify({ kty: "RSA" }))]) expect(parseWireKey(junk)).toBeNull();
+  });
+
+  it("uses the call code's formula for its codes", async () => {
+    // crates/flux-e2ee/src/code.rs's known answer.
+    expect(await digitGroups(Uint8Array.from({ length: 32 }, (_, i) => i), 6)).toBe("97037 54593 04436 82166 47746 11492");
+  });
+
+  it("opens a backup key sealed by a recovery key", async () => {
+    expect([...(await openBackupKey(KAT.sealedKey, "0123456789".repeat(4), "user-alice"))]).toEqual([...BACKUP_KEY]);
+  });
+
+  it("opens a sealed ring, bound to its account, version and current key", async () => {
+    const ring = await openRing(KAT.ringData, BACKUP_KEY, "user-alice", 3, KAT.aliceKeyId);
+    expect(ring).toMatchObject({ v: 1, userId: "user-alice", current: KAT.aliceKeyId, keys: [] });
+    await expect(openRing(KAT.ringData, BACKUP_KEY, "user-alice", 4, KAT.aliceKeyId)).rejects.toThrow();
+    await expect(openRing(KAT.ringData, BACKUP_KEY, "user-bob", 3, KAT.aliceKeyId)).rejects.toThrow();
+    await expect(openRing(KAT.ringData, BACKUP_KEY, "user-alice", 3, KAT.bobKeyId)).rejects.toThrow();
+  });
+
+  it("opens a backup key sealed for a computer's device key", async () => {
+    expect([...(await openForDevice(KAT.deviceSealed, BOB_PRIVATE, "user-alice", "device-1", 5))]).toEqual([...BACKUP_KEY]);
+    await expect(openForDevice(KAT.deviceSealed, BOB_PRIVATE, "user-alice", "device-2", 5)).rejects.toThrow();
+    await expect(openForDevice(KAT.deviceSealed, BOB_PRIVATE, "user-alice", "device-1", 6)).rejects.toThrow();
+  });
+
+  it("gives both people the same safety code", async () => {
+    const alice = { userId: "alice", key: point(ALICE_PUBLIC) };
+    const bob = { userId: "bob", key: point(BOB_PRIVATE) };
+    expect(await safetyCode(alice, bob)).toBe(KAT.safetyCode);
+    expect(await safetyCode(bob, alice)).toBe(KAT.safetyCode);
+    expect(KAT.safetyCode).toMatch(/^\d{5}( \d{5}){5}$/);
+  });
+
+  it("makes the linking code and commitment from both keys and the request", async () => {
+    expect(await linkCode(point(ALICE_PUBLIC), point(BOB_PRIVATE), "req-123")).toBe(KAT.linkCode);
+    expect(toBase64(await linkCommitment("req-123", point(ALICE_PUBLIC)))).toBe(KAT.linkCommitment);
+  });
+});

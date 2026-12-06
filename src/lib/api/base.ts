@@ -19,7 +19,17 @@ export function authHeaders(init?: HeadersInit): Headers {
   return headers;
 }
 
-/** JSON request against the API; throws with the server's `error` message on failure. */
+/** A failed request: the server's `error` message, its status and the rest of its answer. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly body: Record<string, unknown>,
+  ) {
+    super(typeof body.error === "string" ? body.error : `Request failed: ${status}`);
+  }
+}
+
+/** JSON request against the API; throws an ApiError on failure. */
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers = authHeaders();
   if (body !== undefined) headers.set("Content-Type", "application/json");
@@ -31,8 +41,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     ...(body !== undefined && { body: JSON.stringify(body) }),
   });
   if (!res.ok) {
-    const error: { error?: string } = await res.json().catch(() => ({}));
-    throw new Error(error.error ?? `Request failed: ${res.status}`);
+    const error: unknown = await res.json().catch(() => ({}));
+    throw new ApiError(res.status, typeof error === "object" && error !== null ? (error as Record<string, unknown>) : {});
   }
   if (res.status === 204) return undefined as T;
   return res.json();

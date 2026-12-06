@@ -1,10 +1,10 @@
 import type { DMMessage } from "@/types/shared.js";
-import { decryptMessage } from "@/lib/crypto.js";
 import { gateway } from "@/lib/ws.js";
 import { playMessageSound, showDesktopNotification } from "@/lib/notifications.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/store.js";
-import { dmSnapshots, getDMKey, rememberDecrypted, useDMStore } from "./store.js";
+import { useCryptoStore } from "@/stores/crypto.js";
+import { decryptDM, dmSnapshots, rememberDecrypted, useDMStore } from "./store.js";
 
 async function receiveDM(message: DMMessage) {
   const { activeDMChannelId, dmChannels } = useDMStore.getState();
@@ -22,7 +22,7 @@ async function receiveDM(message: DMMessage) {
     await useDMStore.getState().loadDMChannels();
     dm = useDMStore.getState().dmChannels.find((d) => d.id === message.dmChannelId);
   }
-  const text = await decryptMessage(message.ciphertext, dm ? await getDMKey(dm.id, dm.otherUser.id) : null);
+  const text = await decryptDM(dm, message);
   rememberDecrypted({ [message.id]: text });
 
   const self = useAuthStore.getState().user;
@@ -34,6 +34,18 @@ async function receiveDM(message: DMMessage) {
 
 gateway.on((event) => {
   if (event.type === "dm_message") receiveDM(event.message);
+  // The other person re-shared earlier conversation keys (docs/E2EE.md, "Re-sharing history").
+  if (event.type === "dm_key_share") {
+    const dm = useDMStore.getState().dmChannels.find((d) => d.id === event.dmChannelId);
+    if (dm) void useCryptoStore.getState().receiveShares(dm.id, dm.otherUser.id);
+  }
+});
+
+// Signing out: nothing one account read stays in memory for the next.
+useAuthStore.subscribe((state, prev) => {
+  if (!prev.user || state.user?.id === prev.user.id) return;
+  dmSnapshots.clear();
+  useDMStore.setState({ showingDMs: false, dmChannels: [], activeDMChannelId: null, dmMessages: [], decrypted: {}, dmSearchResults: null, dmSearchQuery: "" });
 });
 
 gateway.onConnect(() => {

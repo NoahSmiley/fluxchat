@@ -336,6 +336,8 @@ export type WSClientEvent =
   | { type: "update_status"; status: string }
   | { type: "play_sound"; channelId: string; soundId: string }
   | { type: "room_knock"; channelId: string }
+  /** Linking a computer (docs/E2EE.md): to one of this account's connections, or to all its others. */
+  | { type: "dm_link"; to?: number; payload: object }
   | { type: "ping" };
 
 export type WSServerEvent =
@@ -372,6 +374,11 @@ export type WSServerEvent =
   | { type: "room_invite"; channelId: string; channelName: string; inviterUsername: string; serverId: string }
   | { type: "room_force_move"; targetChannelId: string; targetChannelName: string }
   | { type: "voice_join_leave"; channelId: string; userId: string; username: string; action: "join" | "leave"; soundUrl?: string }
+  // DM keys (docs/E2EE.md, "Direct messages").
+  | { type: "dm_key_changed"; userId: string }
+  | { type: "dm_key_backup_changed"; version: number }
+  | { type: "dm_key_share"; dmChannelId: string }
+  | { type: "dm_link"; from: number; payload: unknown }
   | { type: "error"; message: string };
 
 export type WSServerEventOf<T extends WSServerEvent["type"]> = Extract<WSServerEvent, { type: T }>;
