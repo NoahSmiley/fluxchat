@@ -23,7 +23,7 @@ derives from them, so a custom theme re-skins the whole app.
 | `--border` | `#26282d` | Hairlines (1px) |
 | `--text-primary` | `#ededef` | Body, names, titles |
 | `--text-secondary` | `#a3a6ad` | Descriptions, meta |
-| `--text-muted` | `#6e717a` | Placeholders, disabled, timestamps |
+| `--text-muted` | `#82858e` | Placeholders, disabled, timestamps |
 | `--accent` | `#22d3ee` | Primary actions, selection, focus, speaking |
 | `--accent-hover` | `#67e8f9` | Hover on accent |
 | `--danger` | `#f2555a` | Destructive actions, errors, disconnect |
@@ -32,7 +32,7 @@ derives from them, so a custom theme re-skins the whole app.
 
 Derived, defined once in `src/styles/base.css`:
 
-- `--accent-soft`: accent at 14% (selected rows, accent chips); `--accent-line`: accent at 45% (focus rings, active borders); `--on-accent`: `#031419` (text on accent fills).
+- `--accent-soft`: accent at 14% (selected rows, accent chips); `--accent-line`: accent at 45% (focus rings, active borders); `--on-accent`: `#031419` (text on accent fills); `--on-danger`: `#1d0a0b` (text on danger fills, 5.6:1 where white was 3.4:1).
 - `--mention`: `#60a5fa`, a blue apart from the cyan accent, and `--mention-soft` (10%): mentions
   of you, nothing else.
 - `--status-online` `#3ecf8e`, `--status-idle` `#f5b544`, `--status-dnd` `#f2555a`, `--status-offline` `var(--text-muted)`.
@@ -41,6 +41,12 @@ Derived, defined once in `src/styles/base.css`:
 
 Rules: no raw color literals in component CSS (use tokens; `color-mix()` on tokens for tints). Separation
 comes from tone steps and hairlines, not shadows. Shadows exist only on floating layers.
+
+Contrast: text reads at WCAG AA (4.5:1) on every surface it sits on, muted text included; only
+disabled controls go below. Liminal's muted text is 4.7 to 5.4:1 on its five surfaces. A custom theme gets the same floor from
+`themeVariables` (`src/lib/themes.ts`): when its muted color falls short, the nearest step from it
+toward its body text color that passes is used instead, and the labels on its accent and danger
+fills are a near-black tinted with the fill or white, whichever reads better.
 
 ## Type
 
