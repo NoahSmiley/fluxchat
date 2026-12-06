@@ -45,8 +45,11 @@ comes from tone steps and hairlines, not shadows. Shadows exist only on floating
 Contrast: text reads at WCAG AA (4.5:1) on every surface it sits on, muted text included; only
 disabled controls go below. Liminal's muted text is 4.7 to 5.4:1 on its five surfaces. A custom theme gets the same floor from
 `themeVariables` (`src/lib/themes.ts`): when its muted color falls short, the nearest step from it
-toward its body text color that passes is used instead, and the labels on its accent and danger
-fills are a near-black tinted with the fill or white, whichever reads better.
+toward its body text color that passes is used instead. The hues that aren't theme variables
+(`--mention` and the presence colors, made for dark grounds) move toward its text color the same
+way until the mention reads as text (also on its own tint) and the dots at 3:1, so a light theme
+gets a darker blue and darker dots. The labels on its accent, danger and mention fills are a
+near-black tinted with the fill or white, whichever reads better.
 
 ## Type
 

@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "fs";
 import { resolve } from "path";
-import { LIMINAL_THEME, THEME_KEYS, contrast, labelOn, themeVariables, type ThemeColors } from "@/lib/themes.js";
+import { FIXED_HUES, LIMINAL_THEME, THEME_KEYS, contrast, labelOn, themeVariables, type ThemeColors } from "@/lib/themes.js";
 
 /** The first :root block of base.css, as { "--name": "value" }. */
 function rootTokens(): Record<string, string> {
@@ -24,6 +24,7 @@ describe("themes", () => {
   it("keeps the Liminal preset equal to the stylesheet's defaults", () => {
     const tokens = rootTokens();
     for (const key of THEME_KEYS) expect(tokens[key], key).toBe(LIMINAL_THEME.colors[key]);
+    for (const [key, value] of Object.entries(FIXED_HUES)) expect(tokens[key], key).toBe(value);
   });
 
   it("gives Liminal muted text that passes AA on every surface, still below secondary text", () => {
@@ -60,5 +61,25 @@ describe("themes", () => {
     const vars = themeVariables(PAPER);
     expect(contrast(vars["--on-accent"], PAPER["--accent"])).toBeGreaterThanOrEqual(4.5);
     expect(contrast(vars["--on-danger"], PAPER["--danger"])).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("moves the mention color and the presence dots onto a light theme's grounds", () => {
+    const vars = themeVariables(PAPER);
+    // As shipped they read 2.3 to 1.8:1 on white.
+    expect(contrast(FIXED_HUES["--mention"], PAPER["--bg-primary"])).toBeLessThan(3);
+    expect(contrast(FIXED_HUES["--status-idle"], PAPER["--bg-primary"])).toBeLessThan(2);
+    for (const surface of SURFACES) {
+      expect(contrast(vars["--mention"], PAPER[surface]), `mention on ${surface}`).toBeGreaterThanOrEqual(4.5);
+      for (const dot of ["--status-online", "--status-idle", "--status-dnd"]) {
+        expect(contrast(vars[dot], PAPER[surface]), `${dot} on ${surface}`).toBeGreaterThanOrEqual(3);
+      }
+    }
+    expect(contrast(vars["--on-mention"], vars["--mention"])).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("leaves the fixed hues alone on a dark theme where they already read", () => {
+    const vars = themeVariables(LIMINAL_THEME.colors);
+    for (const [key, value] of Object.entries(FIXED_HUES)) expect(vars[key], key).toBe(value);
+    expect(vars["--status-dnd"]).toBe(LIMINAL_THEME.colors["--danger"]);
   });
 });

@@ -28,6 +28,16 @@ export const LIMINAL_THEME: PresetTheme = { type: "preset", id: "liminal", name:
 export const PRESET_THEMES = [LIMINAL_THEME];
 export const THEME_KEYS = Object.keys(LIMINAL_COLORS) as (keyof ThemeColors)[];
 
+/**
+ * The hues that aren't theme variables, as the stylesheet defines them (src/styles/base.css; keep
+ * them equal): mentions of you, and presence. A custom theme gets them adjusted to its surfaces.
+ */
+export const FIXED_HUES = {
+  "--mention": "#60a5fa",
+  "--status-online": "#3ecf8e",
+  "--status-idle": "#f5b544",
+};
+
 // ── Color math: WCAG 2 contrast on #rrggbb values ──
 
 type Rgb = [number, number, number];
@@ -48,41 +58,39 @@ function luminance(c: Rgb): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
+function ratio(a: Rgb, b: Rgb): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((p, q) => q - p);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
 /** The WCAG contrast ratio of two #rrggbb colors, 1 to 21; null if either isn't one. */
 export function contrast(a: string, b: string): number | null {
   const x = parseHex(a);
   const y = parseHex(b);
-  if (!x || !y) return null;
-  const [hi, lo] = [luminance(x), luminance(y)].sort((p, q) => q - p);
-  return (hi + 0.05) / (lo + 0.05);
+  return x && y ? ratio(x, y) : null;
 }
 
-/** WCAG AA for body-size text. */
-const AA = 4.5;
+/** WCAG AA: 4.5:1 for text, 3:1 for marks such as status dots (1.4.11). */
+const AA_TEXT = 4.5;
+const AA_MARK = 3;
 /** The surfaces text sits on: the page, sidebars, raised layers, hovered rows on them, fields. */
 const SURFACES: (keyof ThemeColors)[] = ["--bg-primary", "--bg-secondary", "--bg-tertiary", "--bg-hover", "--bg-input"];
 const WHITE: Rgb = [255, 255, 255];
 const BLACK: Rgb = [0, 0, 0];
 
-/** The lowest contrast `color` has against any of the theme's surfaces. */
-function worstContrast(color: Rgb, colors: ThemeColors): number {
-  const ratios = SURFACES.map((key) => contrast(toHex(color), colors[key]) ?? Infinity);
-  return Math.min(...ratios);
-}
-
 /**
- * Muted text that reads at AA on every surface: the theme's own color when it does, or else the
- * nearest step from it toward the body text color that does.
+ * `color` when `reads` holds for it, or else the nearest step from it toward `toward` (the
+ * theme's body text) for which it does: darker on a light theme, lighter on a dark one.
  */
-function readableMuted(colors: ThemeColors): string {
-  const muted = parseHex(colors["--text-muted"]);
-  const text = parseHex(colors["--text-primary"]);
-  if (!muted || !text) return colors["--text-muted"];
+function nearestReadable(color: string, toward: string, reads: (c: Rgb) => boolean): string {
+  const from = parseHex(color);
+  const to = parseHex(toward);
+  if (!from || !to) return color;
   for (let step = 0; step <= 20; step++) {
-    const candidate = mix(muted, text, step / 20);
-    if (worstContrast(candidate, colors) >= AA) return toHex(candidate);
+    const candidate = mix(from, to, step / 20);
+    if (reads(candidate)) return step === 0 ? color : toHex(candidate);
   }
-  return colors["--text-primary"];
+  return toward;
 }
 
 /**
@@ -92,25 +100,46 @@ function readableMuted(colors: ThemeColors): string {
 export function labelOn(fill: string): string | null {
   const rgb = parseHex(fill);
   if (!rgb) return null;
-  const dark = toHex(mix(BLACK, rgb, 0.12));
-  return (contrast(dark, fill) ?? 0) >= (contrast("#ffffff", fill) ?? 0) ? dark : toHex(WHITE);
+  const dark = mix(BLACK, rgb, 0.12);
+  return ratio(dark, rgb) >= ratio(WHITE, rgb) ? toHex(dark) : toHex(WHITE);
 }
 
 /**
- * Every variable a custom theme sets on <html>: its 14 values, with muted text lifted to AA when
- * it falls short, and the labels on accent and danger fills worked out from those fills.
+ * Every variable a custom theme sets on <html>: its 14 values, then what the stylesheet can't work
+ * out for it. Muted text is lifted to AA on its surfaces when it falls short; the mention color
+ * and the presence dots, fixed hues made for dark grounds, are moved toward its text color until
+ * they read on its surfaces (the mention as text, also on its own tint; the dots at 3:1); and the
+ * labels on accent, danger and mention fills are whichever of a tinted near-black or white reads
+ * better.
  */
 export function themeVariables(colors: ThemeColors): Record<string, string> {
-  const vars: Record<string, string> = { ...colors, "--text-muted": readableMuted(colors) };
-  const onAccent = labelOn(colors["--accent"]);
-  const onDanger = labelOn(colors["--danger"]);
-  if (onAccent) vars["--on-accent"] = onAccent;
-  if (onDanger) vars["--on-danger"] = onDanger;
+  const text = colors["--text-primary"];
+  const surfaces = SURFACES.map((key) => parseHex(colors[key])).filter((s): s is Rgb => s !== null);
+  const on = (min: number) => (c: Rgb) => surfaces.every((s) => ratio(c, s) >= min);
+  // A mention pill in a message sits on its own tint: about a quarter strength inside a mention row.
+  const page = parseHex(colors["--bg-primary"]);
+  const mentionReads = (c: Rgb) => on(AA_TEXT)(c) && (!page || ratio(c, mix(page, c, 0.28)) >= AA_TEXT);
+
+  const mention = nearestReadable(FIXED_HUES["--mention"], text, mentionReads);
+  const vars: Record<string, string> = {
+    ...colors,
+    "--text-muted": nearestReadable(colors["--text-muted"], text, on(AA_TEXT)),
+    "--mention": mention,
+    "--status-online": nearestReadable(FIXED_HUES["--status-online"], text, on(AA_MARK)),
+    "--status-idle": nearestReadable(FIXED_HUES["--status-idle"], text, on(AA_MARK)),
+    "--status-dnd": nearestReadable(colors["--danger"], text, on(AA_MARK)),
+  };
+  for (const [key, fill] of [["--on-accent", colors["--accent"]], ["--on-danger", colors["--danger"]], ["--on-mention", mention]]) {
+    const label = labelOn(fill);
+    if (label) vars[key] = label;
+  }
   return vars;
 }
 
 /** Everything applyTheme may set, so switching back to Liminal clears it all. */
-const APPLIED_KEYS = [...THEME_KEYS, "--on-accent", "--on-danger"];
+const APPLIED_KEYS = [
+  ...THEME_KEYS, ...Object.keys(FIXED_HUES), "--status-dnd", "--on-accent", "--on-danger", "--on-mention",
+];
 
 /**
  * Sets a custom theme's variables on <html> (themeVariables), or clears them to fall back to the
