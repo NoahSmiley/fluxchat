@@ -168,9 +168,7 @@ PeerConnectionFactory::PeerConnectionFactory(
   dependencies.network_thread = rtc_runtime_->network_thread();
   dependencies.worker_thread = rtc_runtime_->worker_thread();
   dependencies.signaling_thread = rtc_runtime_->signaling_thread();
-  // Flux: the network simulator wraps the sockets when FLUX_NET_SIM is set.
-  dependencies.socket_factory = flux::SocketFactoryFor(
-      rtc_runtime_->network_thread()->socketserver());
+  dependencies.socket_factory = rtc_runtime_->network_thread()->socketserver();
   dependencies.event_log_factory = std::make_unique<webrtc::RtcEventLogFactory>();
   dependencies.env = env_;
 

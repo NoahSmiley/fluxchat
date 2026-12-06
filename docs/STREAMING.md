@@ -254,8 +254,8 @@ The pipeline was tuned with a stream harness, removed once the work was done
 (`git log --grep 'native measurement examples'` finds it): a synthetic source stamped a frame
 counter and capture time into every frame, native and Chromium viewers decoded them and reported
 glass-to-glass latency, frames lost (and where: capture, encode, network, decode), freezes and
-quality against the source, and webrtc-sys's network simulator (`FLUX_NET_SIM`) added random or
-bursty loss and bottleneck links. `vt_bench` measured VideoToolbox alone.
+quality against the source, and a network simulator in webrtc-sys (removed with it) added random
+or bursty loss and bottleneck links. `vt_bench` measured VideoToolbox alone.
 
 Measured on an M4 Pro against LiveKit 1.9.11 on the same machine, synthetic source, end-to-end
 encrypted, before and after the loss, start-of-stream and encoder work (native viewer):

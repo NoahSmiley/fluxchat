@@ -219,8 +219,8 @@ panic = "abort"
 
 # webrtc-sys 0.3.55 with Flux's additions to its C++ glue (third_party/
 # webrtc-sys/src/flux.cpp): Opus FEC from the first packet, NetEq's resume
-# rule, remote audio pulled on the output device's clock, DSCP, and a test
-# network simulator. Same prebuilt libwebrtc; only the glue is rebuilt.
+# rule, remote audio pulled on the output device's clock, and DSCP. Same
+# prebuilt libwebrtc; only the glue is rebuilt.
 [patch.crates-io]
 webrtc-sys = { path = "third_party/webrtc-sys" }
 # tract-linalg 0.21.4 (the version libDF pins) with its NEON kernels on macOS instead of Apple

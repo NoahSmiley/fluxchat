@@ -9,10 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
-#include <cstdlib>
 #include <cstring>
-#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -25,15 +22,12 @@
 #include "absl/strings/match.h"
 #include "api/audio_codecs/audio_encoder.h"
 #include "api/environment/environment.h"
-#include "api/environment/environment_factory.h"
 #include "api/field_trials_view.h"
 #include "api/neteq/default_neteq_controller_factory.h"
 #include "api/neteq/neteq.h"
 #include "api/neteq/neteq_controller.h"
 #include "api/neteq/neteq_controller_factory.h"
-#include "api/task_queue/pending_task_safety_flag.h"
 #include "api/units/time_delta.h"
-#include "api/units/timestamp.h"
 #include "pc/rtp_media_utils.h"
 #include "livekit/synthetic_audio_device.h"
 #include "media/base/codec.h"
@@ -43,115 +37,17 @@
 // CustomNetEqFactory, which this prebuilt library does not contain; the
 // implementation class it would build is exported, so it is built directly.
 #include "modules/audio_coding/neteq/neteq_impl.h"
-#include "rtc_base/async_socket.h"
-#include "rtc_base/socket.h"
-#include "rtc_base/thread.h"
 
 // (std::max)(...) is parenthesized below so that windows.h's max macro cannot
 // expand there.
 
 namespace {
 
-using Clock = std::chrono::steady_clock;
-
 // ---------------------------------------------------------------------------
 // Opus FEC floor
 
-std::atomic<float> g_loss_floor{0.30f};
-
-std::atomic<uint64_t> g_opus_packets{0};
-std::atomic<uint64_t> g_opus_bytes{0};
-std::atomic<uint64_t> g_opus_silk{0};
-std::atomic<uint64_t> g_opus_lbrr{0};
-std::atomic<uint64_t> g_opus_voiced{0};
-std::atomic<uint64_t> g_opus_celt{0};
-
-// The range decoder of RFC 6716 section 4.1, just enough of it to read the
-// first SILK header bits of a packet.
-class RangeDecoder {
- public:
-  RangeDecoder(const uint8_t* data, size_t len) : data_(data), len_(len) {
-    rem_ = Next();
-    rng_ = 128;
-    val_ = 127 - (rem_ >> 1);
-    Normalize();
-  }
-
-  // One symbol with probability 1 / 2^logp of being 1.
-  bool BitLogp(unsigned logp) {
-    uint32_t s = rng_ >> logp;
-    bool one = val_ < s;
-    if (one) {
-      rng_ = s;
-    } else {
-      val_ -= s;
-      rng_ -= s;
-    }
-    Normalize();
-    return one;
-  }
-
- private:
-  int Next() { return pos_ < len_ ? data_[pos_++] : 0; }
-
-  void Normalize() {
-    while (rng_ <= (1u << 23)) {
-      rng_ <<= 8;
-      int sym = rem_;
-      rem_ = Next();
-      sym = ((sym << 8) | rem_) >> 1;
-      val_ = ((val_ << 8) + (255 & ~static_cast<uint32_t>(sym))) & 0x7FFFFFFFu;
-    }
-  }
-
-  const uint8_t* data_;
-  size_t len_;
-  size_t pos_ = 0;
-  int rem_ = 0;
-  uint32_t rng_ = 0;
-  uint32_t val_ = 0;
-};
-
-// Classifies one Opus packet (RFC 6716 sections 3.1 and 4.2.3): SILK and
-// hybrid frames start with one VAD bit per 20 ms of SILK frame and then the
-// LBRR (in-band FEC) flag.
-void CountOpusPacket(const uint8_t* data, size_t len) {
-  if (len < 2) {
-    return;  // DTX or empty
-  }
-  g_opus_packets.fetch_add(1, std::memory_order_relaxed);
-  g_opus_bytes.fetch_add(len, std::memory_order_relaxed);
-  const uint8_t toc = data[0];
-  const int config = toc >> 3;
-  if (config >= 16) {
-    g_opus_celt.fetch_add(1, std::memory_order_relaxed);
-    return;
-  }
-  g_opus_silk.fetch_add(1, std::memory_order_relaxed);
-  if ((toc & 3) != 0) {
-    return;  // several frames: not what libwebrtc produces
-  }
-  // SILK frame sizes per config (10, 20, 40, 60 ms); hybrid is 10 or 20.
-  int frame_ms;
-  if (config < 12) {
-    static const int kSilkMs[4] = {10, 20, 40, 60};
-    frame_ms = kSilkMs[config & 3];
-  } else {
-    frame_ms = (config & 1) ? 20 : 10;
-  }
-  const int silk_frames = (std::max)(1, frame_ms / 20);
-  RangeDecoder dec(data + 1, len - 1);
-  bool voiced = false;
-  for (int i = 0; i < silk_frames; ++i) {
-    voiced |= dec.BitLogp(1);  // VAD flag
-  }
-  if (voiced) {
-    g_opus_voiced.fetch_add(1, std::memory_order_relaxed);
-  }
-  if (dec.BitLogp(1)) {
-    g_opus_lbrr.fetch_add(1, std::memory_order_relaxed);
-  }
-}
+// Loss rate Opus encoders plan for at least.
+constexpr float kLossFloor = 0.30f;
 
 // An Opus encoder that plans for at least the floor's packet loss, so it
 // spends part of its bits on LBRR (the previous frame at low rate) from the
@@ -233,17 +129,12 @@ class LossFloorEncoder : public webrtc::AudioEncoder {
   EncodedInfo EncodeImpl(uint32_t rtp_timestamp,
                          std::span<const int16_t> audio,
                          webrtc::Buffer* encoded) override {
-    const size_t before = encoded->size();
-    EncodedInfo info = inner_->Encode(rtp_timestamp, audio, encoded);
-    if (encoded->size() > before) {
-      CountOpusPacket(encoded->data() + before, encoded->size() - before);
-    }
-    return info;
+    return inner_->Encode(rtp_timestamp, audio, encoded);
   }
 
  private:
   static float Floor(float fraction) {
-    return (std::max)(fraction, g_loss_floor.load(std::memory_order_relaxed));
+    return (std::max)(fraction, kLossFloor);
   }
 
   std::unique_ptr<webrtc::AudioEncoder> inner_;
@@ -277,40 +168,6 @@ class FecFloorEncoderFactory : public webrtc::AudioEncoderFactory {
 };
 
 // ---------------------------------------------------------------------------
-// NetEq: resume after a concealment only at the full target delay
-
-std::atomic<uint32_t> g_resume_percent{100};
-std::atomic<uint64_t> g_postponed{0};
-
-// NetEq's delay manager settings, in the format of libwebrtc's
-// WebRTC-Audio-NetEqDelayManagerConfig field trial ("" leaves them alone).
-std::mutex g_delay_mu;
-std::string g_delay_config;
-
-constexpr char kDelayManagerTrial[] = "WebRTC-Audio-NetEqDelayManagerConfig";
-
-// The factory's field trials with the delay manager's entry replaced.
-class DelayManagerTrials : public webrtc::FieldTrialsView {
- public:
-  DelayManagerTrials(const webrtc::Environment& base, std::string value)
-      : base_(base), value_(std::move(value)) {}
-
-  std::string Lookup(absl::string_view key) const override {
-    if (key == kDelayManagerTrial) {
-      return value_;
-    }
-    return base_.field_trials().Lookup(key);
-  }
-
-  std::unique_ptr<webrtc::FieldTrialsView> CreateCopy() const override {
-    return std::make_unique<DelayManagerTrials>(base_, value_);
-  }
-
- private:
-  webrtc::Environment base_;  // keeps the factory's own trials alive
-  std::string value_;
-};
-
 // Simulcast of the pre-encoded stream (flux.h).
 std::mutex g_simulcast_mu;
 FluxSimulcastRates g_simulcast_rates{};
@@ -321,9 +178,6 @@ uint32_t ReadLe32(const uint8_t* p) {
          (static_cast<uint32_t>(p[2]) << 16) |
          (static_cast<uint32_t>(p[3]) << 24);
 }
-
-// Whether video codec preferences get RTX (flux_set_video_rtx).
-std::atomic<bool> g_video_rtx{true};
 
 // Start and max bitrate for video senders, kbps (flux_set_video_start_bitrate,
 // flux_set_video_max_bitrate).
@@ -367,26 +221,15 @@ class FluxFieldTrials final : public webrtc::FieldTrialsView {
   std::unique_ptr<webrtc::FieldTrialsView> base_;
 };
 
-webrtc::Environment WithDelayConfig(const webrtc::Environment& env) {
-  std::string value;
-  {
-    std::lock_guard<std::mutex> lock(g_delay_mu);
-    value = g_delay_config;
-  }
-  if (value.empty()) {
-    return env;
-  }
-  webrtc::EnvironmentFactory factory(env);
-  factory.Set(std::make_unique<DelayManagerTrials>(env, std::move(value)));
-  return factory.Create();
-}
+// ---------------------------------------------------------------------------
+// NetEq: resume after a concealment only at the full target delay
 
 class ResumeAtTargetController : public webrtc::NetEqController {
  public:
   ResumeAtTargetController(const webrtc::Environment& env,
                            const webrtc::NetEqController::Config& config,
                            const webrtc::NetEqControllerFactory& inner)
-      : env_(WithDelayConfig(env)), inner_(inner.Create(env_, config)) {}
+      : env_(env), inner_(inner.Create(env_, config)) {}
 
   void Reset() override { inner_->Reset(); }
   void SoftReset() override { inner_->SoftReset(); }
@@ -399,7 +242,6 @@ class ResumeAtTargetController : public webrtc::NetEqController {
     if ((op == Op::kNormal || op == Op::kMerge) &&
         !(reset_decoder != nullptr && *reset_decoder) &&
         KeepConcealing(status)) {
-      g_postponed.fetch_add(1, std::memory_order_relaxed);
       return Op::kExpand;  // libwebrtc picks codec PLC itself when it can
     }
     return op;
@@ -461,15 +303,11 @@ class ResumeAtTargetController : public webrtc::NetEqController {
  private:
   // The same test libwebrtc applies after an expansion that has faded far
   // enough to be heard (mute factor under one half, Q14), with the buffer
-  // required to reach `percent` of the target instead of half of it. With
-  // the buffer back at the full target, the next late packet does not run
-  // it dry again at once.
+  // required to reach the whole target instead of half of it. With the
+  // buffer back at the full target, the next late packet does not run it dry
+  // again at once.
   bool KeepConcealing(const NetEqStatus& status) const {
     using Mode = webrtc::NetEq::Mode;
-    const uint32_t percent = g_resume_percent.load(std::memory_order_relaxed);
-    if (percent <= 50) {
-      return false;  // libwebrtc's own rule already applied
-    }
     if (status.last_mode != Mode::kExpand &&
         status.last_mode != Mode::kCodecPlc) {
       return false;
@@ -479,7 +317,7 @@ class ResumeAtTargetController : public webrtc::NetEqController {
       return false;
     }
     const size_t required = static_cast<size_t>(inner_->TargetLevelMs()) *
-                            static_cast<size_t>(fs_khz_) * percent / 100;
+                            static_cast<size_t>(fs_khz_);
     return status.packet_buffer_info.span_samples_wait_time < required;
   }
 
@@ -532,330 +370,6 @@ livekit_ffi::SyntheticAudioDevice* g_synthetic = nullptr;
 std::atomic<bool> g_external{false};
 std::atomic<bool> g_clock_claimed{false};
 
-// ---------------------------------------------------------------------------
-// Network simulator (tests)
-
-std::atomic<uint32_t> g_loss_model{0};
-std::atomic<float> g_loss_p{0.0f};
-std::atomic<float> g_loss_r{0.0f};
-std::atomic<float> g_delay_prob{0.0f};
-std::atomic<uint32_t> g_delay_min_ms{0};
-std::atomic<uint32_t> g_delay_max_ms{0};
-std::atomic<uint64_t> g_seed{0x9e3779b97f4a7c15ull};
-
-// Bottleneck links (flux_net_sim_rate).
-std::atomic<uint32_t> g_up_kbps{0};
-std::atomic<uint32_t> g_down_kbps{0};
-std::atomic<uint32_t> g_queue_ms{200};
-std::atomic<uint64_t> g_up_queue_dropped{0};
-std::atomic<uint64_t> g_down_queue_dropped{0};
-// When each link is free again (network thread only).
-Clock::time_point g_up_free{};
-Clock::time_point g_down_free{};
-
-// Schedules `bytes` on a link at `kbps` from `now`: when it has left, or
-// nothing when the queue is full (tail drop).
-std::optional<Clock::time_point> Schedule(Clock::time_point& free_at,
-                                          Clock::time_point now,
-                                          size_t bytes,
-                                          uint32_t kbps) {
-  const auto start = (std::max)(now, free_at);
-  const auto done =
-      start + std::chrono::microseconds(bytes * 8 * 1000 / (std::max)(1u, kbps));
-  if (done - now >
-      std::chrono::milliseconds(g_queue_ms.load(std::memory_order_relaxed))) {
-    return std::nullopt;
-  }
-  free_at = done;
-  return done;
-}
-
-std::atomic<uint32_t> g_up_model{1};
-std::atomic<float> g_up_loss{0.0f};
-std::atomic<float> g_up_r{0.0f};
-
-std::atomic<uint64_t> g_rtp_in{0};
-std::atomic<uint64_t> g_rtp_dropped{0};
-std::atomic<uint64_t> g_rtp_out{0};
-std::atomic<uint64_t> g_rtp_out_dropped{0};
-std::atomic<uint64_t> g_rtp_delayed{0};
-std::atomic<int32_t> g_max_dscp{-1};
-std::atomic<bool> g_offer_opus_nack{true};
-std::atomic<int32_t> g_socket_tos{-1};
-std::atomic<bool> g_sim_installed{false};
-
-// State shared by every simulated socket (they all run on the network
-// thread): the random sequence and the Gilbert-Elliott channel state.
-struct SimState {
-  uint64_t rng = 0;
-  uint64_t seed_seen = 0;
-  bool bad = false;
-};
-SimState g_sim;
-
-double Uniform() {
-  uint64_t seed = g_seed.load(std::memory_order_relaxed);
-  if (seed != g_sim.seed_seen) {
-    g_sim.seed_seen = seed;
-    g_sim.rng = seed | 1;
-    g_sim.bad = false;
-  }
-  // xorshift64*
-  g_sim.rng ^= g_sim.rng >> 12;
-  g_sim.rng ^= g_sim.rng << 25;
-  g_sim.rng ^= g_sim.rng >> 27;
-  return static_cast<double>((g_sim.rng * 0x2545F4914F6CDD1Dull) >> 11) /
-         static_cast<double>(1ull << 53);
-}
-
-bool IsRtp(const uint8_t* data, size_t len) {
-  if (len < 12 || (data[0] & 0xC0) != 0x80) {
-    return false;
-  }
-  // RTCP packet types 192-223 share the first byte's layout.
-  return !(data[1] >= 192 && data[1] <= 223);
-}
-
-// Gilbert-Elliott: move between the states, lose while bad.
-bool GilbertElliott(bool& bad, float p, float r) {
-  const double u = Uniform();
-  if (bad) {
-    if (u < r) {
-      bad = false;
-    }
-  } else if (u < p) {
-    bad = true;
-  }
-  return bad;
-}
-
-// The uplink's channel state (network thread only, like g_sim).
-bool g_up_bad = false;
-
-bool LoseUp() {
-  const float p = g_up_loss.load(std::memory_order_relaxed);
-  switch (g_up_model.load(std::memory_order_relaxed)) {
-    case 1:
-      return p > 0.0f && Uniform() < p;
-    case 2:
-      return GilbertElliott(g_up_bad, p,
-                            g_up_r.load(std::memory_order_relaxed));
-    default:
-      return false;
-  }
-}
-
-bool Lose() {
-  switch (g_loss_model.load(std::memory_order_relaxed)) {
-    case 1:
-      return Uniform() < g_loss_p.load(std::memory_order_relaxed);
-    case 2:
-      return GilbertElliott(g_sim.bad,
-                            g_loss_p.load(std::memory_order_relaxed),
-                            g_loss_r.load(std::memory_order_relaxed));
-    default:
-      return false;
-  }
-}
-
-class SimulatedSocket : public webrtc::AsyncSocketAdapter {
- public:
-  explicit SimulatedSocket(webrtc::Socket* socket)
-      : webrtc::AsyncSocketAdapter(socket) {}
-
-  int RecvFrom(ReceiveBuffer& buffer) override {
-    const Clock::time_point now = Clock::now();
-    if (!held_.empty() && held_.front().release <= now) {
-      Held packet = std::move(held_.front());
-      held_.pop_front();
-      buffer.payload.SetData(packet.data.data(), packet.data.size());
-      buffer.source_address = packet.from;
-      buffer.ecn = packet.ecn;
-      if (packet.arrival) {
-        buffer.arrival_time = *packet.arrival + packet.delay;
-      }
-      // The inner socket was not read, so its read notifications stay
-      // off until it is: ask for another read, which gets the next held
-      // packet or reads the socket.
-      PostRead(webrtc::TimeDelta::Zero());
-      return static_cast<int>(packet.data.size());
-    }
-    if (!held_.empty()) {
-      // Make sure the next held packet is read when due, whatever woke us.
-      PostRead(webrtc::TimeDelta::Micros(
-          std::chrono::duration_cast<std::chrono::microseconds>(
-              held_.front().release - now)
-              .count() +
-          50));
-    }
-    int n = GetSocket()->RecvFrom(buffer);
-    if (n <= 0 || !IsRtp(buffer.payload.data(), buffer.payload.size())) {
-      return n;
-    }
-    g_rtp_in.fetch_add(1, std::memory_order_relaxed);
-    if (Lose()) {
-      g_rtp_dropped.fetch_add(1, std::memory_order_relaxed);
-      SetError(EWOULDBLOCK);
-      return -1;
-    }
-    if (const uint32_t kbps = g_down_kbps.load(std::memory_order_relaxed)) {
-      const auto at = Schedule(g_down_free, now, static_cast<size_t>(n), kbps);
-      if (!at) {
-        g_down_queue_dropped.fetch_add(1, std::memory_order_relaxed);
-        SetError(EWOULDBLOCK);
-        return -1;
-      }
-      if (*at > now + std::chrono::microseconds(100) || !held_.empty()) {
-        // Behind the bottleneck: delivered once it has crossed the link.
-        Held packet;
-        packet.data.assign(buffer.payload.data(),
-                           buffer.payload.data() + buffer.payload.size());
-        packet.from = buffer.source_address;
-        packet.ecn = buffer.ecn;
-        packet.arrival = buffer.arrival_time;
-        const auto wait = *at - now;
-        packet.delay = webrtc::TimeDelta::Micros(
-            std::chrono::duration_cast<std::chrono::microseconds>(wait)
-                .count());
-        packet.release = (std::max)(*at, held_.empty() ? *at
-                                                       : held_.back().release);
-        held_.push_back(std::move(packet));
-        PostRead(webrtc::TimeDelta::Micros(
-            std::chrono::duration_cast<std::chrono::microseconds>(
-                held_.front().release - now)
-                .count() +
-            50));
-        SetError(EWOULDBLOCK);
-        return -1;
-      }
-    }
-    if (now >= holdback_until_ &&
-        Uniform() < g_delay_prob.load(std::memory_order_relaxed)) {
-      const uint32_t lo = g_delay_min_ms.load(std::memory_order_relaxed);
-      const uint32_t hi =
-          (std::max)(lo, g_delay_max_ms.load(std::memory_order_relaxed));
-      const uint32_t ms =
-          lo + static_cast<uint32_t>(Uniform() * (hi - lo + 1)) % (hi - lo + 1);
-      holdback_until_ = now + std::chrono::milliseconds(ms);
-    }
-    if (now < holdback_until_) {
-      // Held back, and everything behind it with it.
-      g_rtp_delayed.fetch_add(1, std::memory_order_relaxed);
-      const auto wait = holdback_until_ - now;
-      Held packet;
-      packet.data.assign(buffer.payload.data(),
-                         buffer.payload.data() + buffer.payload.size());
-      packet.from = buffer.source_address;
-      packet.ecn = buffer.ecn;
-      packet.arrival = buffer.arrival_time;
-      packet.delay = webrtc::TimeDelta::Micros(
-          std::chrono::duration_cast<std::chrono::microseconds>(wait).count());
-      packet.release = holdback_until_;
-      held_.push_back(std::move(packet));
-      PostRead(webrtc::TimeDelta::Micros(
-          std::chrono::duration_cast<std::chrono::microseconds>(wait).count() +
-          100));
-      SetError(EWOULDBLOCK);
-      return -1;
-    }
-    return n;
-  }
-
-  int SendTo(const void* pv,
-             size_t cb,
-             const webrtc::SocketAddress& addr) override {
-    if (IsRtp(static_cast<const uint8_t*>(pv), cb)) {
-      g_rtp_out.fetch_add(1, std::memory_order_relaxed);
-      if (LoseUp()) {
-        // Lost on the way out: the sender believes it went.
-        g_rtp_out_dropped.fetch_add(1, std::memory_order_relaxed);
-        return static_cast<int>(cb);
-      }
-    }
-    if (const uint32_t kbps = g_up_kbps.load(std::memory_order_relaxed)) {
-      const Clock::time_point now = Clock::now();
-      const auto at = Schedule(g_up_free, now, cb, kbps);
-      if (!at) {
-        g_up_queue_dropped.fetch_add(1, std::memory_order_relaxed);
-        return static_cast<int>(cb);
-      }
-      webrtc::Thread* thread = webrtc::Thread::Current();
-      if (*at > now + std::chrono::microseconds(100) && thread != nullptr) {
-        // Leaves once the link has carried everything before it.
-        std::vector<uint8_t> data(static_cast<const uint8_t*>(pv),
-                                  static_cast<const uint8_t*>(pv) + cb);
-        thread->PostDelayedHighPrecisionTask(
-            webrtc::SafeTask(safety_.flag(),
-                             [this, data = std::move(data), addr] {
-                               webrtc::AsyncSocketAdapter::SendTo(
-                                   data.data(), data.size(), addr);
-                             }),
-            webrtc::TimeDelta::Micros(
-                std::chrono::duration_cast<std::chrono::microseconds>(*at -
-                                                                      now)
-                    .count()));
-        return static_cast<int>(cb);
-      }
-    }
-    return webrtc::AsyncSocketAdapter::SendTo(pv, cb, addr);
-  }
-
-  int SetOption(Option opt, int value) override {
-    int result = webrtc::AsyncSocketAdapter::SetOption(opt, value);
-    if (opt == OPT_DSCP) {
-      // Several channels share the process (send and receive, audio and
-      // data); the highest marking asked for is the audio sender's.
-      if (value > g_max_dscp.load(std::memory_order_relaxed)) {
-        g_max_dscp.store(value, std::memory_order_relaxed);
-        int tos = -1;
-        if (GetSocket()->GetOption(OPT_DSCP, &tos) == 0) {
-          g_socket_tos.store(tos, std::memory_order_relaxed);
-        }
-      }
-    }
-    return result;
-  }
-
- private:
-  void PostRead(webrtc::TimeDelta delay) {
-    if (webrtc::Thread* thread = webrtc::Thread::Current()) {
-      thread->PostDelayedTask(
-          webrtc::SafeTask(safety_.flag(), [this] { NotifyReadEvent(this); }),
-          delay);
-    }
-  }
-
-  struct Held {
-    std::vector<uint8_t> data;
-    webrtc::SocketAddress from;
-    webrtc::EcnMarking ecn = webrtc::EcnMarking::kNotEct;
-    std::optional<webrtc::Timestamp> arrival;
-    webrtc::TimeDelta delay = webrtc::TimeDelta::Zero();
-    Clock::time_point release;
-  };
-
-  std::deque<Held> held_;
-  Clock::time_point holdback_until_{};
-  webrtc::ScopedTaskSafety safety_;
-};
-
-class SimulatedSocketFactory : public webrtc::SocketFactory {
- public:
-  explicit SimulatedSocketFactory(webrtc::SocketFactory* inner)
-      : inner_(inner) {}
-
-  webrtc::Socket* CreateSocket(int family, int type) override {
-    webrtc::Socket* socket = inner_->CreateSocket(family, type);
-    if (socket == nullptr || type != SOCK_DGRAM) {
-      return socket;
-    }
-    return new SimulatedSocket(socket);
-  }
-
- private:
-  webrtc::SocketFactory* inner_;
-};
-
 }  // namespace
 
 namespace livekit_ffi {
@@ -868,26 +382,6 @@ webrtc::scoped_refptr<webrtc::AudioEncoderFactory> WrapAudioEncoderFactory(
 
 std::unique_ptr<webrtc::NetEqFactory> CreateNetEqFactory() {
   return std::make_unique<FluxNetEqFactory>();
-}
-
-webrtc::SocketFactory* SocketFactoryFor(webrtc::SocketFactory* inner) {
-  const char* sim = std::getenv("FLUX_NET_SIM");
-  if (sim == nullptr || sim[0] == '\0' || sim[0] == '0') {
-    return inner;
-  }
-  g_sim_installed.store(true);
-  // One wrapper per socket server, kept for the life of the process: the
-  // network thread that uses it can outlive the PeerConnectionFactory, and a
-  // later runtime gets a new socket server (a wrapper holds only the
-  // pointer, so a server reborn at the same address is wrapped correctly).
-  static std::mutex mu;
-  static std::map<webrtc::SocketFactory*, SimulatedSocketFactory*> wrappers;
-  std::lock_guard<std::mutex> lock(mu);
-  SimulatedSocketFactory*& wrapper = wrappers[inner];
-  if (wrapper == nullptr) {
-    wrapper = new SimulatedSocketFactory(inner);
-  }
-  return wrapper;
 }
 
 void RaiseAudioPriority(std::vector<webrtc::RtpEncodingParameters>& encodings) {
@@ -943,7 +437,7 @@ void RequestSimulcastKeyframe(int index) {
 }
 
 bool AddVideoRtx(std::vector<webrtc::RtpCodecCapability>& codecs) {
-  if (!g_video_rtx.load() || codecs.empty()) {
+  if (codecs.empty()) {
     return false;
   }
   for (const auto& codec : codecs) {
@@ -962,7 +456,7 @@ bool AddVideoRtx(std::vector<webrtc::RtpCodecCapability>& codecs) {
 
 void AddOpusNack(webrtc::SessionDescriptionInterface* desc) {
   if (desc == nullptr || desc->GetType() != webrtc::SdpType::kOffer ||
-      desc->description() == nullptr || !g_offer_opus_nack.load()) {
+      desc->description() == nullptr) {
     return;
   }
   const webrtc::FeedbackParam nack(webrtc::kRtcpFbParamNack,
@@ -1060,33 +554,6 @@ std::unique_ptr<webrtc::FieldTrialsView> WithFluxFieldTrials(
 
 extern "C" {
 
-void flux_set_opus_loss_floor(float fraction) {
-  g_loss_floor.store(std::clamp(fraction, 0.0f, 1.0f));
-}
-
-void flux_opus_stats(FluxOpusStats* out) {
-  out->packets = g_opus_packets.load();
-  out->bytes = g_opus_bytes.load();
-  out->silk_packets = g_opus_silk.load();
-  out->lbrr_packets = g_opus_lbrr.load();
-  out->voiced_packets = g_opus_voiced.load();
-  out->celt_packets = g_opus_celt.load();
-  out->loss_floor = g_loss_floor.load();
-}
-
-void flux_set_neteq_delay_config(const char* config) {
-  std::lock_guard<std::mutex> lock(g_delay_mu);
-  g_delay_config = config != nullptr ? config : "";
-}
-
-void flux_set_neteq_resume_percent(uint32_t percent) {
-  g_resume_percent.store(std::clamp<uint32_t>(percent, 0, 200));
-}
-
-uint64_t flux_neteq_postponed() {
-  return g_postponed.load();
-}
-
 bool flux_claim_playout_clock() {
   bool expected = false;
   if (!g_clock_claimed.compare_exchange_strong(expected, true)) {
@@ -1107,55 +574,6 @@ bool flux_pull_playout() {
   return g_synthetic != nullptr && g_synthetic->PullPlayout();
 }
 
-void flux_net_sim_configure(uint32_t loss_model,
-                            float p,
-                            float r,
-                            float delay_prob,
-                            uint32_t delay_min_ms,
-                            uint32_t delay_max_ms,
-                            uint64_t seed) {
-  g_loss_model.store(loss_model);
-  g_loss_p.store(p);
-  g_loss_r.store(r);
-  g_delay_prob.store(delay_prob);
-  g_delay_min_ms.store(delay_min_ms);
-  g_delay_max_ms.store(delay_max_ms);
-  g_seed.store(seed == 0 ? 1 : seed);
-}
-
-void flux_net_stats(FluxNetStats* out) {
-  out->rtp_in = g_rtp_in.load();
-  out->rtp_dropped = g_rtp_dropped.load();
-  out->rtp_out = g_rtp_out.load();
-  out->rtp_out_dropped = g_rtp_out_dropped.load();
-  out->rtp_delayed = g_rtp_delayed.load();
-  out->max_dscp = g_max_dscp.load();
-  out->socket_tos = g_socket_tos.load();
-  out->installed = g_sim_installed.load() ? 1 : 0;
-  out->up_queue_dropped = g_up_queue_dropped.load();
-  out->down_queue_dropped = g_down_queue_dropped.load();
-}
-
-void flux_set_offer_opus_nack(bool enabled) {
-  g_offer_opus_nack.store(enabled);
-}
-
-void flux_net_sim_uplink_loss(float p) {
-  flux_net_sim_uplink(1, p, 0.0f);
-}
-
-void flux_net_sim_rate(uint32_t up_kbps, uint32_t down_kbps, uint32_t queue_ms) {
-  g_up_kbps.store(up_kbps);
-  g_down_kbps.store(down_kbps);
-  g_queue_ms.store((std::max)(1u, queue_ms));
-}
-
-void flux_net_sim_uplink(uint32_t loss_model, float p, float r) {
-  g_up_loss.store(std::clamp(p, 0.0f, 1.0f));
-  g_up_r.store(std::clamp(r, 0.0f, 1.0f));
-  g_up_model.store(loss_model);
-}
-
 void flux_simulcast_rates(FluxSimulcastRates* out) {
   std::lock_guard<std::mutex> lock(g_simulcast_mu);
   *out = g_simulcast_rates;
@@ -1163,10 +581,6 @@ void flux_simulcast_rates(FluxSimulcastRates* out) {
 
 uint32_t flux_take_simulcast_keyframes() {
   return g_simulcast_keyframes.exchange(0);
-}
-
-void flux_set_video_rtx(bool enabled) {
-  g_video_rtx.store(enabled);
 }
 
 void flux_set_video_start_bitrate(uint32_t kbps) {
