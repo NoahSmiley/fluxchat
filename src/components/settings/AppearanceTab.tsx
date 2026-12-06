@@ -203,8 +203,8 @@ export function AppearanceTab() {
       {activeTheme.type === "custom" && <CustomThemeEditor themeId={activeTheme.id} />}
 
       <SettingsSection label="Layout">
-        <SettingsRow label="Sidebar position" description="The edge of the window the avatar rail sits on.">
-          <SegmentedControl aria-label="Sidebar position" value={sidebarPosition} onChange={setSidebarPosition} options={SIDEBAR_POSITIONS} />
+        <SettingsRow label="Rail position" description="The edge of the window the avatar rail sits on.">
+          <SegmentedControl aria-label="Rail position" value={sidebarPosition} onChange={setSidebarPosition} options={SIDEBAR_POSITIONS} />
         </SettingsRow>
       </SettingsSection>
 

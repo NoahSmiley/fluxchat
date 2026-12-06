@@ -70,7 +70,7 @@ describe("SegmentedControl", () => {
     const [value, setValue] = useState<"left" | "top" | "right">("left");
     return (
       <SegmentedControl
-        aria-label="Sidebar position"
+        aria-label="Rail position"
         value={value}
         onChange={setValue}
         options={[
@@ -86,7 +86,7 @@ describe("SegmentedControl", () => {
     render(<Harness />);
     const group = container.querySelector('[role="radiogroup"]')!;
     const radios = () => [...container.querySelectorAll<HTMLElement>('[role="radio"]')];
-    expect(group.getAttribute("aria-label")).toBe("Sidebar position");
+    expect(group.getAttribute("aria-label")).toBe("Rail position");
     expect(radios().map((r) => r.tabIndex)).toEqual([0, -1, -1]);
 
     keyOn(radios()[0], "ArrowRight");
