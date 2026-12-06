@@ -135,7 +135,7 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   Reconnecting) and one set of three bars, in the call header and the voice panel alike. The
   figures are in the details, in tabular numbers. Below about 1040px of window width the
   header's readouts keep their icons and drop their words (a problem keeps its words).
-- **Toasts** stay above the open view's bottom bar (the composer, or the
+- **Toasts and the floating stream** stay above the open view's bottom bar (the composer, or the
   call's controls), which MainLayout reports as `--main-floor`, so they never cover Send or
   Disconnect.
 - **Lists that scroll with a hidden scrollbar** (the call grid) fade
@@ -225,9 +225,10 @@ Rules for screens:
   allows a loading spinner.
 - **Modals leave the titlebar uncovered**, so the window can still be dragged and closed while a
   dialog is open.
-- **The floating screen-share player** sits on `--z-rail`, above the sidebars and under menus,
-  popovers and dialogs. **The emoji picker** sits on `--z-dropdown`, so the menu it opens on
-  right-click stays above it.
+- **The floating screen-share player** floats inside the main view, in its corners inset by
+  `--space-4`, below the 48px header and above the bottom bar, so it never covers the rail or the
+  sidebar. It sits on `--z-rail`, under menus, popovers and dialogs. **The emoji picker** sits on
+  `--z-dropdown`, so the menu it opens on right-click stays above it.
 - **Reduced motion** sets `--motion: 0` and clamps durations to 90ms. Animations not built on the
   tokens finish at once (primitives opt out with `.ui-motion`).
 - **lucide icons** are drawn at stroke 1.75 everywhere by one rule in base.css (`svg.lucide`).

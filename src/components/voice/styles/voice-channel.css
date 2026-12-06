@@ -3,7 +3,9 @@
    that moves. Cyan marks what is actionable, active (a live stream) and speaking; danger marks
    your own muted mic, a poor connection and failures. */
 
+/* Positioned: the floating stream (screen-share-viewer.css) floats in its corners. */
 .voice-channel-view {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
