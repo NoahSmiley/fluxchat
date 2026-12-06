@@ -10,6 +10,7 @@ pub mod models;
 pub mod profile_images;
 pub mod rooms;
 pub mod routes;
+pub mod validation;
 pub mod ws;
 
 use std::collections::HashMap;

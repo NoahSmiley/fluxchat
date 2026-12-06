@@ -1,7 +1,6 @@
 //! Local accounts for people signing in for the first time.
 
-use flux_shared::constants::{MAX_USERNAME_LENGTH, MIN_USERNAME_LENGTH};
-use flux_shared::validation::is_username_char;
+use crate::validation::{is_username_char, MAX_USERNAME_LENGTH, MIN_USERNAME_LENGTH};
 use sqlx::SqliteConnection;
 
 #[derive(sqlx::FromRow)]
@@ -176,7 +175,7 @@ mod tests {
         let name = "張".repeat(40) + &"x".repeat(40);
         let username = unique_username(&mut conn, &name).await.unwrap();
         assert_eq!(username, "x".repeat(MAX_USERNAME_LENGTH));
-        assert!(flux_shared::validation::validate_username(&username).is_ok());
+        assert!(crate::validation::validate_username(&username).is_ok());
 
         let fallback = unique_username(&mut conn, "張三").await.unwrap();
         assert!(fallback.starts_with("user-"), "{fallback}");

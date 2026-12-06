@@ -117,7 +117,7 @@ pub async fn create_channel(
         if !CHANNEL_TYPES.contains(&channel_type) {
             return Err(AppError::bad_request("Invalid channel type"));
         }
-        flux_shared::validation::validate_channel_name(name).map_err(AppError::bad_request)?;
+        crate::validation::validate_channel_name(name).map_err(AppError::bad_request)?;
         if let Some(parent_id) = &body.parent_id {
             let parent = find_channel(&state.db, &server_id, parent_id)
                 .await?
@@ -204,7 +204,7 @@ pub async fn update_channel(
     }
 
     if let Some(name) = &body.name {
-        flux_shared::validation::validate_channel_name(name).map_err(AppError::bad_request)?;
+        crate::validation::validate_channel_name(name).map_err(AppError::bad_request)?;
     }
     if body.bitrate.is_some() && channel.channel_type != "voice" {
         return Err(AppError::bad_request(

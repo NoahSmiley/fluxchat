@@ -1,4 +1,3 @@
-use flux_shared::validation::validate_message_content;
 use sqlx::{SqliteConnection, SqlitePool};
 use std::sync::Arc;
 
@@ -6,6 +5,7 @@ use super::Connection;
 use crate::embeds::urls::message_links;
 use crate::membership;
 use crate::models::{Attachment, Message};
+use crate::validation::validate_message_content;
 use crate::ws::events::ServerEvent;
 use crate::AppState;
 

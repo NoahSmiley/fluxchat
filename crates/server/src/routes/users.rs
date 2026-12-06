@@ -76,7 +76,7 @@ impl<'a> ProfileChanges<'a> {
         let mut changes = Self::default();
 
         if let Some(username) = body.username.as_deref().map(str::trim) {
-            flux_shared::validation::validate_username(username).map_err(AppError::bad_request)?;
+            crate::validation::validate_username(username).map_err(AppError::bad_request)?;
             let owner: Option<String> =
                 sqlx::query_scalar(r#"SELECT id FROM "user" WHERE username = ?"#)
                     .bind(username)

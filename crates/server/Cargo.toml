@@ -4,8 +4,6 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-flux-shared = { path = "../shared" }
-
 axum = { version = "0.8", features = ["ws", "multipart"] }
 # Profile images: data URLs from clients, and the SHA-256 that names their files.
 base64 = "0.22"

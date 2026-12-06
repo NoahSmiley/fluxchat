@@ -13,7 +13,6 @@ How the pieces fit together, the encryption design and the deployment model are 
 | Path | What it is |
 | --- | --- |
 | `crates/server` | `flux-server`: Axum REST API, WebSocket gateway, SQLite storage, LiveKit token signing |
-| `crates/shared` | Limits and validation helpers used by the server |
 | `crates/flux-audio` | The desktop app's voice processing: echo cancellation, noise models, gain control |
 | `crates/flux-voice` | The desktop app's native voice client: devices, mixing, the LiveKit transport |
 | `src/` | Web client: React 19, TypeScript, Zustand, Vite |
