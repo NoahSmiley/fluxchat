@@ -213,7 +213,10 @@ Rules for screens:
 - **Input and Spinner** were added as primitives: every screen needs a text field and the spec
   allows a loading spinner.
 - **Modals leave the titlebar uncovered**, so the window can still be dragged and closed while a
-  dialog is open.
+  dialog is open. Menus, popovers, pickers and tooltips stay below it too (`placeFloating` in
+  `src/components/ui/internal/position.ts`), and a Select's list stays inside the dialog it opens
+  in: no wider than the room there, and aligned to the control's end when its start would run past
+  the sheet.
 - **Platform chrome is one switch:** `<html data-platform>` (`mac`, `windows` or `linux`, set in
   `src/main.tsx`). macOS keeps its native overlay scrollbars, which take no room (in WebKit a styled
   scrollbar takes 8px from every list); Windows gets hairline thumbs that show while a list is

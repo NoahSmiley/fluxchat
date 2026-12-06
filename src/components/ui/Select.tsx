@@ -1,8 +1,8 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { LayerPortal } from "./internal/LayerPortal.js";
 import { pushLayer } from "./internal/layers.js";
-import { rectOf } from "./internal/position.js";
+import { maxFloatingWidth, rectOf } from "./internal/position.js";
 import { floatingStyle, useFloating } from "./internal/useFloating.js";
 import "./Select.css";
 
@@ -157,7 +157,11 @@ function SelectListbox<T extends string>({ id, options, selectedIndex, active, t
 }) {
   const listRef = useRef<HTMLDivElement>(null);
   const layerRef = useRef<HTMLDivElement>(null);
-  const placement = useFloating(listRef, () => (trigger.current ? rectOf(trigger.current) : null), { side: "bottom", align: "start", offset: 4, track: true }, options.length);
+  // In a dialog (settings), the list stays inside the sheet: no wider than the room in it, and
+  // aligned to the control's end when its start would run past the sheet's edge.
+  const sheet = trigger.current?.closest(".ui-dialog") ?? null;
+  const getBounds = () => (sheet ? rectOf(sheet) : null);
+  const placement = useFloating(listRef, () => (trigger.current ? rectOf(trigger.current) : null), { side: "bottom", align: "start", offset: 4, track: true, getBounds }, options.length);
   const onDismissRef = useRef(onDismiss);
   useLayoutEffect(() => {
     onDismissRef.current = onDismiss;
@@ -183,7 +187,7 @@ function SelectListbox<T extends string>({ id, options, selectedIndex, active, t
         className="ui-select-list ui-motion"
         data-side={placement?.side ?? "bottom"}
         data-state="open"
-        style={{ ...floatingStyle(placement), minWidth: trigger.current?.offsetWidth }}
+        style={{ ...floatingStyle(placement), minWidth: trigger.current?.offsetWidth, ...(sheet && { "--select-room": `${maxFloatingWidth(getBounds())}px` }) } as CSSProperties}
         // Keep focus on the trigger while clicking an option.
         onMouseDown={(e) => e.preventDefault()}
       >
