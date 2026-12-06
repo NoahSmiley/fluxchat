@@ -4,11 +4,13 @@ import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
 import { gateway } from "@/lib/ws.js";
 import {
-  DMKeyAccount, KEY_UNAVAILABLE, type AccountDevice, type DMKeyMode, type DMKeysApi, type KeyNotice, type UnlockResult,
+  ApprovalNeeded, DMKeyAccount, KEY_UNAVAILABLE, type AccountDevice, type DMKeyMode, type DMKeysApi, type KeyNotice,
+  type UnlockResult,
 } from "@/lib/dm-keys/account.js";
 import { deviceInfo } from "@/lib/dm-keys/device.js";
 import { LINK_TIMEOUT_MS, LinkCommitmentMismatch, LinkRequester, LinkResponder, type LinkMessage } from "@/lib/dm-keys/link.js";
 import { generateRecoveryKey } from "@/lib/dm-keys/recovery-key.js";
+import { openExternal } from "@/lib/tauri.js";
 import { useAuthStore } from "@/stores/auth.js";
 
 /** What a freshly made recovery key is for, once the person has saved it. */
@@ -18,11 +20,24 @@ export type RecoveryPurpose =
   | { kind: "start-over" }
   | { kind: "remove"; deviceId: string; deviceName: string };
 
+/**
+ * The fresh Athion approval a key change needs (starting over, removing a computer; docs/E2EE.md,
+ * "A fresh sign-in"): asking, waiting for the browser, or given, with the server's grant.
+ */
+export type Approval =
+  | { step: "ask"; error: string | null }
+  | { step: "waiting" }
+  | { step: "approved"; grant: string };
+
 export interface RecoveryDialog {
   purpose: RecoveryPurpose;
   digits: string;
   busy: boolean;
   error: string | null;
+  /** For a key change, its approval, asked for first; null for the rest. */
+  approval: Approval | null;
+  /** The approval ran out by the end: finish as soon as it is given again. */
+  finishWhenApproved?: boolean;
 }
 
 export type LinkState =
@@ -54,6 +69,10 @@ interface CryptoState {
 
   openRecovery: (purpose: RecoveryPurpose) => void;
   closeRecovery: () => void;
+  /** Gets the key change's approval: through Athion in the browser, or `locally` in dev builds. */
+  approve: (locally?: boolean) => Promise<void>;
+  /** Stops waiting for the browser. */
+  cancelApproval: () => void;
   confirmRecovery: () => Promise<void>;
   unlock: (input: string) => Promise<UnlockResult>;
   addOlderRecoveryKey: (input: string) => Promise<"ok" | "format" | "mismatch">;
@@ -75,7 +94,7 @@ const realApi: DMKeysApi = {
   getPublicKeys: (userId) => api.getPublicKeys(userId),
   getKeyBackup: (version) => api.getKeyBackup(version),
   listKeyBackups: () => api.listKeyBackups(),
-  putKeyBackup: (write) => api.putKeyBackup(write),
+  putKeyBackup: (write, grant) => api.putKeyBackup(write, grant),
   touchDevice: (id) => api.touchDevice(id),
   listDevices: () => api.listDevices(),
   forgetDevice: (id) => api.forgetDevice(id),
@@ -94,6 +113,49 @@ const sendLink = (message: LinkMessage, to?: number) => gateway.send({ type: "dm
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : "Something went wrong. Try again.";
 }
+
+const APPROVAL_POLL_MS = 2_000;
+const APPROVAL_TIMEOUT_MS = 10 * 60_000;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Starting over and removing a computer change the account's key: they need a fresh approval. */
+const changesKey = (purpose: RecoveryPurpose) => purpose.kind === "start-over" || purpose.kind === "remove";
+
+/**
+ * The approval through Athion, as signing in: its page opens in the browser, the person approves
+ * Flux there, and the server hands over a grant. Null once `still()` is false (cancelled).
+ */
+async function athionGrant(still: () => boolean): Promise<string | null> {
+  const { code, loginUrl } = await api.ssoInitiate();
+  if (!still()) return null;
+  await openExternal(loginUrl);
+  const deadline = Date.now() + APPROVAL_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    await sleep(APPROVAL_POLL_MS);
+    if (!still()) return null;
+    let result: api.ApprovalStatus;
+    try {
+      result = await api.reauthenticate(code);
+    } catch (e) {
+      // Another Athion account approved it; anything else is worth asking again.
+      if ((e as { status?: number } | null)?.status === 403) throw e;
+      dbg("crypto", "Approval poll failed, retrying", e);
+      continue;
+    }
+    if (result.grant) return result.grant;
+    if (result.status === "expired") throw new Error("The approval page expired. Try again.");
+  }
+  throw new Error("The approval timed out. Try again.");
+}
+
+/** Dev builds, against a server with a `test-` secret, as signing in locally. */
+async function localGrant(): Promise<string> {
+  const { grant } = await api.localReauthenticate();
+  if (!grant) throw new Error("The server gave no approval");
+  return grant;
+}
+
+let approvalAttempt = 0;
 
 export const useCryptoStore = create<CryptoState>((set, get) => {
   const sync = () => {
@@ -120,11 +182,11 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
     set({ link });
   };
 
-  const run: Record<RecoveryPurpose["kind"], (a: DMKeyAccount, digits: string, p: RecoveryPurpose) => Promise<void>> = {
+  const run: Record<RecoveryPurpose["kind"], (a: DMKeyAccount, digits: string, p: RecoveryPurpose, grant?: string) => Promise<void>> = {
     setup: (a, digits) => a.setUp(digits),
     replace: (a, digits) => a.replaceRecoveryKey(digits),
-    "start-over": (a, digits) => a.startOver(digits),
-    remove: (a, digits, p) => a.removeDevice(p.kind === "remove" ? p.deviceId : "", digits),
+    "start-over": (a, digits, _p, grant) => a.startOver(digits, grant),
+    remove: (a, digits, p, grant) => a.removeDevice(p.kind === "remove" ? p.deviceId : "", digits, grant),
   };
 
   return {
@@ -183,21 +245,62 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
       }
     },
 
-    openRecovery: (purpose) => set({ recovery: { purpose, digits: generateRecoveryKey(), busy: false, error: null } }),
+    openRecovery: (purpose) => set({
+      recovery: {
+        purpose, digits: generateRecoveryKey(), busy: false, error: null,
+        approval: changesKey(purpose) ? { step: "ask", error: null } : null,
+      },
+    }),
 
-    closeRecovery: () => set({ recovery: null }),
+    closeRecovery: () => {
+      approvalAttempt++;
+      set({ recovery: null });
+    },
+
+    approve: async (locally = false) => {
+      const dialog = get().recovery;
+      if (!dialog?.approval || dialog.approval.step === "waiting") return;
+      const attempt = ++approvalAttempt;
+      const still = () => attempt === approvalAttempt && get().recovery?.digits === dialog.digits;
+      const setApproval = (approval: Approval) => {
+        const now = get().recovery;
+        if (now && still()) set({ recovery: { ...now, approval } });
+      };
+      setApproval({ step: "waiting" });
+      try {
+        const grant = locally ? await localGrant() : await athionGrant(still);
+        if (!grant || !still()) return;
+        setApproval({ step: "approved", grant });
+        if (get().recovery?.finishWhenApproved) await get().confirmRecovery();
+      } catch (e) {
+        dbg("crypto", "Approval failed:", e);
+        setApproval({ step: "ask", error: errorText(e) });
+      }
+    },
+
+    cancelApproval: () => {
+      approvalAttempt++;
+      const dialog = get().recovery;
+      if (dialog?.approval?.step === "waiting") set({ recovery: { ...dialog, approval: { step: "ask", error: null } } });
+    },
 
     confirmRecovery: async () => {
       const a = current();
       const dialog = get().recovery;
       if (!a || !dialog || dialog.busy) return;
-      set({ recovery: { ...dialog, busy: true, error: null } });
+      const grant = dialog.approval?.step === "approved" ? dialog.approval.grant : undefined;
+      set({ recovery: { ...dialog, busy: true, error: null, finishWhenApproved: false } });
       try {
-        await run[dialog.purpose.kind](a, dialog.digits, dialog.purpose);
+        await run[dialog.purpose.kind](a, dialog.digits, dialog.purpose, grant);
         set({ recovery: null });
       } catch (e) {
         dbg("crypto", "Recovery key step failed:", e);
-        set({ recovery: { ...dialog, busy: false, error: errorText(e) } });
+        set({
+          recovery: e instanceof ApprovalNeeded
+            // Approvals last five minutes and work once: ask again, then finish straight away.
+            ? { ...dialog, busy: false, finishWhenApproved: true, approval: { step: "ask", error: "That approval ran out. Approve again to finish." } }
+            : { ...dialog, busy: false, error: errorText(e) },
+        });
       }
       sync();
     },

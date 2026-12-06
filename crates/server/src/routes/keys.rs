@@ -5,7 +5,7 @@
 
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -14,8 +14,9 @@ use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::auth::AuthUser;
+use crate::auth::{self, AuthUser};
 use crate::error::{AppError, AppResult};
+use crate::reauth;
 use crate::routes::dms::dm_participants;
 use crate::ws::events::ServerEvent;
 use crate::AppState;
@@ -304,9 +305,17 @@ impl PutBackupRequest {
 /// it lists goes into the history. People with DMs with the user hear `dm_key_changed` when
 /// the current key changes and on the first backup; the user's own connections hear
 /// `dm_key_backup_changed`.
+///
+/// Once the account is set up (it has a backup), a version that changes its current key
+/// (starting over, removing a computer) needs a grant from a fresh Athion approval in
+/// `x-flux-reauth` (crate::reauth); without one it is refused with 403 `{"reauth": true}`, so
+/// a stolen session token alone can't change the key. The first backup needs none: until then
+/// the key is 0.6's, which any of the person's installs may replace, and setting up may keep
+/// another of their computers' keys.
 pub async fn put_backup(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
+    headers: HeaderMap,
     Json(body): Json<PutBackupRequest>,
 ) -> AppResult<Response> {
     body.check()?;
@@ -320,6 +329,30 @@ pub async fn put_backup(
         return Ok((
             StatusCode::CONFLICT,
             Json(json!({ "error": "The key backup changed meanwhile", "version": latest })),
+        )
+            .into_response());
+    }
+    let current: Option<String> =
+        sqlx::query_scalar(r#"SELECT public_key FROM "user" WHERE id = ?"#)
+            .bind(&user.id)
+            .fetch_one(&mut *tx)
+            .await?;
+    let changes_key = latest > 0
+        && current
+            .as_deref()
+            .is_some_and(|key| key != body.public_key);
+    let grant = headers
+        .get(reauth::HEADER)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    let session = auth::session_token(&headers).unwrap_or_default();
+    if changes_key && !state.reauth.is_valid(grant, &user.id, session) {
+        return Ok((
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": "Changing your encryption key needs you to approve it in Athion first",
+                "reauth": true,
+            })),
         )
             .into_response());
     }
@@ -342,6 +375,9 @@ pub async fn put_backup(
         record_public_key(&mut tx, &user.id, key).await?;
     }
     tx.commit().await?;
+    if changes_key {
+        state.reauth.consume(grant);
+    }
 
     // The first backup changes what the key is even when it keeps it: from then on it changes
     // only when the person resets or removes a computer, so others start watching it.

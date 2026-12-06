@@ -30,8 +30,8 @@ export class ApiError extends Error {
 }
 
 /** JSON request against the API; throws an ApiError on failure. */
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const headers = authHeaders();
+async function request<T>(method: string, path: string, body?: unknown, extra?: Record<string, string>): Promise<T> {
+  const headers = authHeaders(extra);
   if (body !== undefined) headers.set("Content-Type", "application/json");
 
   const res = await fetch(`${API_BASE}${path}`, {
@@ -54,6 +54,7 @@ export function cursorQuery(cursor?: string) {
 
 export const get = <T>(path: string) => request<T>("GET", path);
 export const post = <T = void>(path: string, body?: unknown) => request<T>("POST", path, body);
-export const put = <T = void>(path: string, body?: unknown) => request<T>("PUT", path, body);
+export const put = <T = void>(path: string, body?: unknown, headers?: Record<string, string>) =>
+  request<T>("PUT", path, body, headers);
 export const patch = <T = void>(path: string, body?: unknown) => request<T>("PATCH", path, body);
 export const del = <T = void>(path: string, body?: unknown) => request<T>("DELETE", path, body);

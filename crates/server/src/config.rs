@@ -26,6 +26,9 @@ pub struct Config {
     /// for not reading them (ws::gateway::outbox). Fixed; tests lower it.
     pub gateway_outbox_limit: usize,
     pub athion_url: String,
+    /// How long a fresh Athion approval allows a DM key change (crate::reauth). Fixed; tests
+    /// shorten it.
+    pub reauth_window: std::time::Duration,
     pub spotify_client_id: Option<String>,
     pub spotify_redirect_uri: String,
     /// Browser origins allowed to make credentialed cross-origin requests:
@@ -65,6 +68,7 @@ impl Default for Config {
             e2ee: Default::default(),
             gateway_outbox_limit: crate::ws::gateway::DEFAULT_OUTBOX_LIMIT,
             athion_url: "https://www.athion.me".into(),
+            reauth_window: std::time::Duration::from_secs(5 * 60),
             spotify_client_id: None,
             spotify_redirect_uri: "http://127.0.0.1:3001/api/spotify/callback".into(),
             cors_origins: DEFAULT_CORS_ORIGINS.iter().map(|o| o.to_string()).collect(),
@@ -100,6 +104,7 @@ impl Config {
             e2ee: defaults.e2ee,
             gateway_outbox_limit: defaults.gateway_outbox_limit,
             athion_url: string("ATHION_URL", defaults.athion_url),
+            reauth_window: defaults.reauth_window,
             spotify_client_id: non_empty("SPOTIFY_CLIENT_ID"),
             spotify_redirect_uri: string("SPOTIFY_REDIRECT_URI", defaults.spotify_redirect_uri),
             cors_origins: match non_empty("CORS_ORIGINS") {

@@ -8,6 +8,7 @@ pub mod error;
 pub mod membership;
 pub mod models;
 pub mod profile_images;
+pub mod reauth;
 pub mod rooms;
 pub mod routes;
 pub mod validation;
@@ -42,6 +43,8 @@ pub struct AppState {
     pub youtube_url_cache: RwLock<HashMap<String, (String, Instant)>>,
     /// Message searches in progress, at most [`SEARCHES_AT_ONCE`]; the rest wait their turn.
     pub search_slots: Semaphore,
+    /// Fresh Athion approvals for DM key changes, not yet used.
+    pub reauth: reauth::Grants,
 }
 
 impl AppState {
@@ -64,6 +67,7 @@ impl AppState {
             spotify_auth_pending: RwLock::default(),
             youtube_url_cache: RwLock::default(),
             search_slots: Semaphore::new(SEARCHES_AT_ONCE),
+            reauth: reauth::Grants::default(),
         })
     }
 }

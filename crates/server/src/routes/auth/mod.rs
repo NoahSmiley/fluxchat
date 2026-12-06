@@ -3,9 +3,13 @@ mod session;
 mod sso;
 
 pub use session::{get_session, sign_out};
-pub use sso::{sso_initiate, sso_poll};
+pub use sso::{sso_initiate, sso_poll, sso_reauth};
 
-use axum::{extract::State, http::StatusCode, Json};
+use axum::{
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    Json,
+};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -39,6 +43,27 @@ pub struct TestSignupRequest {
 /// 1.5% of the time), and this endpoint signs anyone in as any email.
 fn is_test_deployment(auth_secret: &str) -> bool {
     auth_secret.starts_with("e2e-") || auth_secret.starts_with("test-")
+}
+
+/// POST /api/auth/test-reauth
+///
+/// A grant for a DM key change (crate::reauth) without going through Athion, for end-to-end
+/// tests and local development. Only exists in test deployments, like test-signup.
+pub async fn test_reauth(
+    State(state): State<Arc<AppState>>,
+    user: auth::AuthUser,
+    headers: HeaderMap,
+) -> AppResult<Json<serde_json::Value>> {
+    if !is_test_deployment(&state.config.auth_secret) {
+        return Err(AppError::new(StatusCode::NOT_FOUND, "not found"));
+    }
+    let session = auth::session_token(&headers).unwrap_or_default();
+    let grant = state
+        .reauth
+        .issue(&user.id, session, state.config.reauth_window);
+    Ok(Json(
+        serde_json::json!({ "status": "complete", "grant": grant }),
+    ))
 }
 
 /// POST /api/auth/test-signup

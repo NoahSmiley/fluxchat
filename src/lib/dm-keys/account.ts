@@ -36,7 +36,8 @@ export interface DMKeysApi {
   getPublicKeys(userId: string): Promise<PublicKeyHistory>;
   getKeyBackup(version?: number): Promise<{ backup: KeyBackup | null }>;
   listKeyBackups(): Promise<{ versions: { version: number; sealedKey: string; createdAt: string }[] }>;
-  putKeyBackup(write: KeyBackupWrite): Promise<{ version: number }>;
+  /** `grant`: a fresh Athion approval, which a version that changes the account's key needs. */
+  putKeyBackup(write: KeyBackupWrite, grant?: string): Promise<{ version: number }>;
   touchDevice(deviceId: string): Promise<void>;
   listDevices(): Promise<DeviceSeen[]>;
   forgetDevice(deviceId: string): Promise<void>;
@@ -83,6 +84,16 @@ export class DMKeysLocked extends Error {
   }
 }
 
+/**
+ * The server wants a fresh Athion approval for this key change (starting over, removing a
+ * computer): there was none, or it ran out (they last five minutes) or was used.
+ */
+export class ApprovalNeeded extends Error {
+  constructor() {
+    super("Changing your encryption key needs you to approve it in Athion first");
+  }
+}
+
 interface Mine extends MyKey {
   stored: StoredKey;
   publicKey: CryptoKey;
@@ -104,6 +115,8 @@ interface Written {
 }
 
 const statusOf = (e: unknown) => (typeof e === "object" && e !== null ? (e as { status?: number }).status : undefined);
+const wantsApproval = (e: unknown) =>
+  statusOf(e) === 403 && (e as { body?: { reauth?: unknown } }).body?.reauth === true;
 
 function decodeBase64Text(b64: string): string {
   try {
@@ -437,16 +450,19 @@ export class DMKeyAccount {
    * returns the ring to store and its backup key. If another computer wrote first (409), it
    * runs again on the newer version.
    */
-  private write(build: (base: Ring, latest: KeyBackup) => Promise<Written>): Promise<void> {
+  private write(build: (base: Ring, latest: KeyBackup) => Promise<Written>, grant?: string): Promise<void> {
     return this.writeOver(async (latest) => {
       const opened = latest && (await this.openBackup(latest));
       if (!latest || !opened) throw new DMKeysLocked();
       return build(opened.ring, latest);
-    });
+    }, grant);
   }
 
-  /** Like write(), for a ring that replaces whatever the latest version holds (setting up, starting over). */
-  private async writeOver(build: (latest: KeyBackup | null) => Promise<Written>): Promise<void> {
+  /**
+   * Like write(), for a ring that replaces whatever the latest version holds (setting up,
+   * starting over). `grant` is the fresh approval a key change needs; ApprovalNeeded without.
+   */
+  private async writeOver(build: (latest: KeyBackup | null) => Promise<Written>, grant?: string): Promise<void> {
     for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
       const latest = (await this.api.getKeyBackup()).backup;
       const next = await build(latest);
@@ -463,9 +479,10 @@ export class DMKeyAccount {
         pastPublicKeys: next.ring.keys.filter((k) => k !== current).map((k) => toWireKey(k.publicKey)),
       };
       try {
-        await this.api.putKeyBackup(write);
+        await this.api.putKeyBackup(write, grant);
       } catch (e) {
         if (statusOf(e) === 409) continue;
+        if (wantsApproval(e)) throw new ApprovalNeeded();
         throw e;
       }
       const local = this.state;
@@ -576,7 +593,7 @@ export class DMKeyAccount {
    * recovery key. Others keep reading earlier messages; this account's earlier keys come back
    * when an old computer is unlocked or an old recovery key is added.
    */
-  startOver(digits: string): Promise<void> {
+  startOver(digits: string, grant?: string): Promise<void> {
     return this.serial(async () => {
       if (this.mode !== "locked") throw new Error("Only a computer that can't open the backup starts over");
       const account = await newStoredKey();
@@ -585,7 +602,7 @@ export class DMKeyAccount {
       await this.writeOver(async () => {
         const ring = await this.mergeLocal(emptyRing(this.userId, account, await storedKeyId(account)), [this.state.ring]);
         return { ring: await this.withThisDevice({ ...ring, devices: [], removedDevices: [] }), backupKey, sealedKey };
-      });
+      }, grant);
       this.api.touchDevice(this.state.deviceId).catch(() => {});
     });
   }
@@ -603,7 +620,7 @@ export class DMKeyAccount {
    * Removes a computer: a new account key, backup key and recovery key. The removed computer
    * keeps what it could read but opens nothing written after.
    */
-  removeDevice(deviceId: string, digits: string): Promise<void> {
+  removeDevice(deviceId: string, digits: string, grant?: string): Promise<void> {
     return this.serial(async () => {
       if (deviceId === this.state.deviceId) throw new Error("A computer can't remove itself");
       const account = await newStoredKey();
@@ -622,7 +639,7 @@ export class DMKeyAccount {
           backupKey,
           sealedKey,
         };
-      });
+      }, grant);
       this.api.forgetDevice(deviceId).catch(() => {});
     });
   }

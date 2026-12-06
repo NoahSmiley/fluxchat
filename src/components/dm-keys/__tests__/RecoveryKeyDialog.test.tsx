@@ -15,7 +15,7 @@ const notes = () => [...document.querySelectorAll(".dm-keys-note")].map((n) => n
 beforeEach(() => {
   vi.mocked(invoke).mockReset();
   useAuthStore.setState({ user: { id: "u-noah", email: "noah@example.com", username: "noah" } });
-  useCryptoStore.setState({ recovery: { purpose: { kind: "setup" }, digits: DIGITS, busy: false, error: null } });
+  useCryptoStore.setState({ recovery: { purpose: { kind: "setup" }, digits: DIGITS, busy: false, error: null, approval: null } });
 });
 
 describe("saving the recovery key to a file", () => {

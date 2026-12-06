@@ -3,7 +3,7 @@
 
 use axum::{
     extract::State,
-    http::{header::SET_COOKIE, StatusCode},
+    http::{header::SET_COOKIE, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -95,20 +95,14 @@ pub async fn sso_initiate(State(state): State<Arc<AppState>>) -> AppResult<Json<
     }))
 }
 
-/// POST /api/auth/sso/poll
-///
-/// While the user has not finished signing in, responds `{"status": ...}` with
-/// Athion's status. Once they have, finds or creates their local account and
-/// starts a Flux session.
-pub async fn sso_poll(
-    State(state): State<Arc<AppState>>,
-    Json(body): Json<PollRequest>,
-) -> AppResult<Response> {
+/// Asks Athion about `code`: its status while the person hasn't approved, else the Athion
+/// account that did.
+async fn poll_athion(state: &AppState, code: &str) -> AppResult<Result<AthionUser, String>> {
     let athion = &state.config.athion_url;
     let response = state
         .http
         .post(format!("{athion}/api/auth/ide/poll"))
-        .json(&json!({ "code": body.code }))
+        .json(&json!({ "code": code }))
         .send()
         .await
         .map_err(|e| {
@@ -122,7 +116,7 @@ pub async fn sso_poll(
     })?;
     if poll.status != "complete" {
         tracing::debug!("Athion poll status: {}", poll.status);
-        return Ok(Json(json!({ "status": poll.status })).into_response());
+        return Ok(Err(poll.status));
     }
     let athion_token = poll.token.ok_or_else(|| {
         AppError::new(
@@ -130,8 +124,22 @@ pub async fn sso_poll(
             "Auth completed but no token received",
         )
     })?;
+    Ok(Ok(athion_user(state, &athion_token).await?))
+}
 
-    let athion_user = athion_user(&state, &athion_token).await?;
+/// POST /api/auth/sso/poll
+///
+/// While the user has not finished signing in, responds `{"status": ...}` with
+/// Athion's status. Once they have, finds or creates their local account and
+/// starts a Flux session.
+pub async fn sso_poll(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<PollRequest>,
+) -> AppResult<Response> {
+    let athion_user = match poll_athion(&state, &body.code).await? {
+        Ok(athion_user) => athion_user,
+        Err(status) => return Ok(Json(json!({ "status": status })).into_response()),
+    };
     let email = athion_user.email.trim().to_lowercase();
     let display_name = athion_user.display_name.trim();
 
@@ -176,6 +184,39 @@ pub async fn sso_poll(
         token,
     };
     Ok(([(SET_COOKIE, cookie)], Json(body)).into_response())
+}
+
+/// POST /api/auth/sso/reauth {code}
+///
+/// A signed-in user approves Flux again through Athion, with a code from `initiate`, as when
+/// signing in, before changing their DM key (crate::reauth). Until they have, responds
+/// `{"status": ...}` with Athion's status. Then, if the Athion account that approved is this
+/// user's (the same email sign-in matches on), `{"status": "complete", "grant": ...}`: one key
+/// change, for this session, for a few minutes.
+pub async fn sso_reauth(
+    State(state): State<Arc<AppState>>,
+    user: auth::AuthUser,
+    headers: HeaderMap,
+    Json(body): Json<PollRequest>,
+) -> AppResult<Json<serde_json::Value>> {
+    let athion_user = match poll_athion(&state, &body.code).await? {
+        Ok(athion_user) => athion_user,
+        Err(status) => return Ok(Json(json!({ "status": status }))),
+    };
+    let email: String = sqlx::query_scalar(r#"SELECT email FROM "user" WHERE id = ?"#)
+        .bind(&user.id)
+        .fetch_one(&state.db)
+        .await?;
+    if athion_user.email.trim().to_lowercase() != email.trim().to_lowercase() {
+        return Err(AppError::forbidden(
+            "That Athion account isn't the one this Flux account signs in with",
+        ));
+    }
+    let session = auth::session_token(&headers).unwrap_or_default();
+    let grant = state
+        .reauth
+        .issue(&user.id, session, state.config.reauth_window);
+    Ok(Json(json!({ "status": "complete", "grant": grant })))
 }
 
 /// The Athion account behind a token, which also proves the token is genuine.

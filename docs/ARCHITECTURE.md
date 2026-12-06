@@ -56,6 +56,13 @@ Flux does not restrict who may join: anyone Athion lets through gets an account 
 `BETTER_AUTH_SECRET` starts with `test-` or `e2e-`; local development and the dev-only "Sign in
 locally" field on the login screen rely on it.
 
+Changing an account's DM key (starting over, removing a computer) needs a fresh approval through
+Athion: the same code from `initiate`, polled with `POST /api/auth/sso/reauth` by the signed-in client
+until the person approves, gives a grant for one key change by that session within five minutes, if
+the approving Athion account has this user's email. The client sends it in the `x-flux-reauth` header,
+which CORS allows. `POST /api/auth/test-reauth` gives one without Athion on test deployments, as
+test-signup does. docs/E2EE.md, "A fresh sign-in", has the details.
+
 ## Web client (`src/`)
 
 - React 19 with one Zustand store per domain under `src/stores/` (auth, chat, dm, voice, spotify, crypto,

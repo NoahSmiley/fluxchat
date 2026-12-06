@@ -43,8 +43,17 @@ export class FakeServer {
   calls: string[] = [];
   /** Backup writes refused because another was written first. */
   conflicts = 0;
+  /** Fresh Athion approvals not yet used: grant to the user it was given to. */
+  private readonly grants = new Map<string, string>();
 
   constructor(public legacy = false) {}
+
+  /** As the server after `userId` approved Flux in Athion: a grant for one key change. */
+  approve(userId: string): string {
+    const grant = `grant-${this.grants.size + 1}-${userId}`;
+    this.grants.set(grant, userId);
+    return grant;
+  }
 
   user(id: string): User {
     let u = this.users.get(id);
@@ -158,7 +167,7 @@ export class FakeServer {
         notFound();
         return { versions: [...this.user(userId).backups].reverse().map(({ version, sealedKey, createdAt }) => ({ version, sealedKey, createdAt })) };
       },
-      putKeyBackup: async (write: KeyBackupWrite) => {
+      putKeyBackup: async (write: KeyBackupWrite, grant?: string) => {
         notFound();
         call("putKeyBackup");
         if (!validBackup(write)) throw new ApiError(400, { error: "Invalid key backup" });
@@ -168,6 +177,13 @@ export class FakeServer {
         if (write.expectedVersion !== latest) {
           this.conflicts++;
           throw new ApiError(409, { error: "The key backup changed meanwhile", version: latest });
+        }
+        // Once set up, a new key needs a fresh approval, used up by the change.
+        if (latest > 0 && user.current !== null && user.current !== write.publicKey) {
+          if (!grant || this.grants.get(grant) !== userId) {
+            throw new ApiError(403, { error: "Changing your encryption key needs you to approve it in Athion first", reauth: true });
+          }
+          this.grants.delete(grant);
         }
         const version = latest + 1;
         const { publicKey, sealedKey, deviceKeys, data } = write;

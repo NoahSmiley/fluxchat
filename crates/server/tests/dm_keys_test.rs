@@ -48,10 +48,23 @@ fn backup(expected: i64, key: &str) -> Value {
     })
 }
 
+/// A grant for one DM key change; test deployments hand one out without Athion. Key changes
+/// need one (tests/reauth_test.rs); these tests are about the rest, so every write carries one.
+async fn grant(server: &TestServer, token: &str) -> String {
+    let body: Value = server
+        .post("/api/auth/test-reauth")
+        .authorization_bearer(token)
+        .await
+        .json();
+    body["grant"].as_str().unwrap().to_string()
+}
+
 async fn put_backup(server: &TestServer, token: &str, body: &Value) -> (StatusCode, Value) {
+    let grant = grant(server, token).await;
     let res = server
         .put("/api/users/me/dm-key-backup")
         .authorization_bearer(token)
+        .add_header("x-flux-reauth", grant)
         .json(body)
         .await;
     (res.status_code(), res.json())
@@ -316,9 +329,20 @@ fn of_type<'a>(events: &'a [Value], kind: &str) -> Vec<&'a Value> {
 }
 
 async fn rest_put_backup(base: &str, token: &str, body: &Value) -> reqwest::StatusCode {
-    reqwest::Client::new()
+    let client = reqwest::Client::new();
+    let grant: Value = client
+        .post(format!("{base}/api/auth/test-reauth"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    client
         .put(format!("{base}/api/users/me/dm-key-backup"))
         .bearer_auth(token)
+        .header("x-flux-reauth", grant["grant"].as_str().unwrap())
         .json(body)
         .send()
         .await

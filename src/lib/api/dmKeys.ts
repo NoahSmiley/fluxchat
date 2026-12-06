@@ -59,7 +59,25 @@ export const getKeyBackup = (version?: number) =>
 export const listKeyBackups = () =>
   get<{ versions: { version: number; sealedKey: string; createdAt: string }[] }>("/users/me/dm-key-backups");
 
-export const putKeyBackup = (write: KeyBackupWrite) => put<{ version: number }>("/users/me/dm-key-backup", write);
+/** `grant` is a fresh Athion approval (reauthenticate), which a version changing the key needs. */
+export const putKeyBackup = (write: KeyBackupWrite, grant?: string) =>
+  put<{ version: number }>("/users/me/dm-key-backup", write, grant ? { "x-flux-reauth": grant } : undefined);
+
+/** Athion's status for an approval code from ssoInitiate until the person approves Flux; then a grant. */
+export interface ApprovalStatus {
+  status: string;
+  grant?: string;
+}
+
+/**
+ * Approving Flux again in Athion before a DM key change (docs/E2EE.md, "A fresh sign-in"): the
+ * code comes from ssoInitiate, as when signing in; once the person approves, a grant for one key
+ * change by this session, for five minutes. 403 when another Athion account approved.
+ */
+export const reauthenticate = (code: string) => post<ApprovalStatus>("/auth/sso/reauth", { code });
+
+/** Development only, as localSignIn: a grant without Athion, from a server with a `test-` secret. */
+export const localReauthenticate = () => post<ApprovalStatus>("/auth/test-reauth");
 
 export const touchDevice = (deviceId: string) => put(`/users/me/dm-devices/${encodeURIComponent(deviceId)}`);
 export const listDevices = () => get<DeviceSeen[]>("/users/me/dm-devices");

@@ -4,7 +4,7 @@ import { Check, Copy, Download } from "lucide-react";
 import { formatRecoveryKey, recoveryKeyGroups } from "@/lib/dm-keys/recovery-key.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useCryptoStore, type RecoveryDialog, type RecoveryPurpose } from "@/stores/crypto.js";
-import { Button, Dialog, Input } from "@/components/ui/index.js";
+import { Button, Dialog, Input, Spinner } from "@/components/ui/index.js";
 import { CallCode } from "@/components/voice/CallSecurity.js";
 import { DialogError, DialogField } from "@/components/modals/DialogField.js";
 import "./dm-keys.css";
@@ -34,6 +34,30 @@ function intro(purpose: RecoveryPurpose): string {
     case "remove":
       return `Removing ${purpose.deviceName} gives your account a new encryption key and this new recovery key. Your old recovery key stops working.`;
   }
+}
+
+/**
+ * A key change asks Athion first (the server holds it to that): the person approves Flux in
+ * their browser, as when signing in.
+ */
+function Approve({ dialog }: { dialog: RecoveryDialog }) {
+  const approval = dialog.approval;
+  const what = dialog.purpose.kind === "remove" ? `Removing ${dialog.purpose.deviceName}` : "Starting over";
+  return (
+    <div className="dm-keys-steps" aria-live="polite">
+      <p className="dialog-text">
+        {what} gives your account a new encryption key, so Flux checks with Athion that it's you. Approve Flux in your
+        browser, then come back here.
+      </p>
+      {approval?.step === "waiting" && (
+        <p className="dm-keys-waiting">
+          <Spinner size={14} label="Waiting for your approval" />
+          Waiting for you to approve Flux in your browser.
+        </p>
+      )}
+      {approval?.step === "ask" && approval.error && <DialogError>{approval.error}</DialogError>}
+    </div>
+  );
 }
 
 /** Two different groups to type back, 1-based. */
@@ -149,10 +173,13 @@ function ConfirmKey({ dialog, groups, formId, onConfirm }: {
   );
 }
 
-/** Shows a new recovery key, asks for two of its groups back, then does what it is for. */
+/**
+ * Shows a new recovery key, asks for two of its groups back, then does what it is for. A key
+ * change gets its fresh Athion approval before all that.
+ */
 export function RecoveryKeyDialog() {
   const dialog = useCryptoStore((s) => s.recovery);
-  const { closeRecovery, confirmRecovery } = useCryptoStore.getState();
+  const { closeRecovery, confirmRecovery, approve, cancelApproval } = useCryptoStore.getState();
   const [step, setStep] = useState<"show" | "confirm">("show");
   const [groups, setGroups] = useState(pickGroups);
   const [shown, setShown] = useState<string | null>(null);
@@ -166,6 +193,27 @@ export function RecoveryKeyDialog() {
   }
 
   const kind = dialog?.purpose.kind ?? "setup";
+  const approving = !!dialog?.approval && dialog.approval.step !== "approved";
+  const waiting = dialog?.approval?.step === "waiting";
+  if (dialog && approving) {
+    return (
+      <Dialog
+        open
+        onClose={closeRecovery}
+        size="md"
+        title="Confirm it's you"
+        footer={(
+          <>
+            {import.meta.env.DEV && !waiting && <Button variant="ghost" onClick={() => approve(true)}>Approve locally (dev)</Button>}
+            <Button variant="ghost" onClick={waiting ? cancelApproval : closeRecovery}>Cancel</Button>
+            <Button variant="primary" loading={waiting} onClick={() => approve()}>Continue in browser</Button>
+          </>
+        )}
+      >
+        <Approve dialog={dialog} />
+      </Dialog>
+    );
+  }
   return (
     <Dialog
       open={!!dialog}

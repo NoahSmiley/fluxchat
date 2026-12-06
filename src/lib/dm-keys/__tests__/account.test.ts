@@ -1,7 +1,7 @@
 // One account's DM keys on a computer (src/lib/dm-keys/account.ts) against the server's rules.
 import { describe, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
-import { DECRYPTION_FAILED } from "../account.js";
+import { ApprovalNeeded, DECRYPTION_FAILED } from "../account.js";
 import { readLegacyIdentity, saveAccount, loadAccount } from "../local.js";
 import { fromBase64, keyId, toBase64, toWireKey } from "../primitives.js";
 import { formatRecoveryKey, generateRecoveryKey } from "../recovery-key.js";
@@ -93,8 +93,16 @@ describe("DM keys on one computer", () => {
     const laptopBackupKey = old.account.local!.backupKey!;
 
     const newRecovery = generateRecoveryKey();
-    await mac.account.removeDevice(oldId, newRecovery);
+    // It changes the account's key, so the server wants a fresh Athion approval: refused
+    // without one, and nothing changes.
+    await expect(mac.account.removeDevice(oldId, newRecovery)).rejects.toBeInstanceOf(ApprovalNeeded);
+    expect(server.user("alice").current).toBe(keyBefore);
+    const grant = server.approve("alice");
+    await mac.account.removeDevice(oldId, newRecovery, grant);
     await server.settle();
+    // An approval works once.
+    const winId = devices.find((d) => d.name === "Windows")!.id;
+    await expect(mac.account.removeDevice(winId, generateRecoveryKey(), grant)).rejects.toBeInstanceOf(ApprovalNeeded);
     expect(server.user("alice").current).not.toBe(keyBefore);
     // Whatever the removed laptop runs, its backup key opens nothing written since, and no
     // copy of the new one is sealed for it.
@@ -159,7 +167,7 @@ describe("DM keys on one computer", () => {
     const laptop = new Computer(server, "Laptop");
     await laptop.signIn("alice");
     const second = generateRecoveryKey();
-    await laptop.account.startOver(second);
+    await laptop.account.startOver(second, server.approve("alice"));
     await server.settle();
     expect(await laptop.read(early, "bob")).toBe(DECRYPTION_FAILED);
     // Elsewhere, the first key is recognised as replaced, not as a typo.
@@ -265,7 +273,7 @@ describe("DM keys on one computer", () => {
     // Once set up, a change is: he lost everything and started over.
     pc.clearData();
     await pc.signIn("bob");
-    await pc.account.startOver(generateRecoveryKey());
+    await pc.account.startOver(generateRecoveryKey(), server.approve("bob"));
     await server.settle();
     expect([...mac.account.notices.keys()]).toEqual(["bob"]);
     await mac.account.acknowledge("bob");

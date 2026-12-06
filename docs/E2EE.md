@@ -380,6 +380,27 @@ reads them again when an old computer is unlocked with the new recovery key (it 
 when an older recovery key is added in Settings > Privacy (its version's keys are merged in), or when
 the other person re-shares them.
 
+## A fresh sign-in
+
+Starting over and removing a computer change the account's key, so they first ask Athion: "Confirm
+it's you", then Continue in browser opens Athion's page (the same code flow as signing in), where the
+person approves Flux. Athion can't be made to ask for the password again, so the bar is a fresh
+approval in the browser where they're signed in to Athion. Flux's server polls Athion with the code
+(`POST /api/auth/sso/reauth`) and, once the approving Athion account is this user's (by email, as
+sign-in matches), hands the app a grant. The app sends it in `x-flux-reauth` with the backup version
+that changes the key.
+
+The server holds that line: once an account has a backup, a version whose key differs from the
+current one is refused with 403 `{"reauth": true}` unless it carries a grant that is unused, less than
+five minutes old, and was issued to this user's same session. A grant is used up by the change it
+allowed. Grants live in the server's memory, so a restart drops them. The first backup needs none:
+until then the key is 0.6's, which any of the person's installs can replace, and setting up may keep
+another of their computers' 0.6 keys. If the grant ran out while the person saved the new recovery
+key, the dialog asks for the approval again and then finishes by itself.
+
+Dev builds also offer Approve locally (dev), as the login page offers Sign in locally: it calls
+`POST /api/auth/test-reauth`, which exists only on servers with a `test-` or `e2e-` auth secret.
+
 ## Key changes and the safety code
 
 The key last accepted for each person is kept in the ring, so it moves with the account. A first
@@ -439,7 +460,9 @@ recipient_id, data, created_at)`.
 | `GET /api/users/{id}/public-keys` | `{current, setUp, keys: [{publicKey, firstSeen, lastSeen}]}`, most recently seen first. |
 | `GET /api/users/me/dm-key-backup[?version=n]` | `{backup}`: `{version, publicKey, sealedKey, deviceKeys, data, createdAt}`, or null before the first; 404 for a version that doesn't exist. The caller's own only. |
 | `GET /api/users/me/dm-key-backups` | `{versions: [{version, sealedKey, createdAt}]}`, newest first. |
-| `PUT /api/users/me/dm-key-backup {expectedVersion, publicKey, sealedKey, deviceKeys, data, pastPublicKeys}` | `{version}`, or 409 `{error, version}` with the latest. Keys up to 1 KB, data up to 1 MB, up to 64 computers and 256 past keys; device ids base64url, up to 64 characters. |
+| `PUT /api/users/me/dm-key-backup {expectedVersion, publicKey, sealedKey, deviceKeys, data, pastPublicKeys}` | `{version}`, or 409 `{error, version}` with the latest. Keys up to 1 KB, data up to 1 MB, up to 64 computers and 256 past keys; device ids base64url, up to 64 characters. Once set up, a new `publicKey` needs a grant in `x-flux-reauth`, else 403 `{error, reauth: true}`. |
+| `POST /api/auth/sso/reauth {code}` | Athion's `{status}` until the person approves; then `{status: "complete", grant}` if the approving Athion account is the caller's, else 403. |
+| `POST /api/auth/test-reauth` | `{status: "complete", grant}` without Athion; test deployments only (404 otherwise). |
 | `GET /api/users/me/dm-devices`, `PUT` and `DELETE .../{id}` | When each computer last started. |
 | `POST /api/dms/{id}/key-shares {data}`, `GET` | The DM's two people only; `GET` gives the shares made for the caller, oldest first. |
 
