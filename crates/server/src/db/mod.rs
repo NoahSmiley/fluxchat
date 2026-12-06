@@ -44,12 +44,6 @@ const UPGRADES: &[&str] = &[
     // The seed of the old preset "doppler" headers, which no account had left
     // when they were removed: headers are uploaded images now.
     r#"ALTER TABLE "user" DROP COLUMN banner_pattern_seed"#,
-    // Server search by sender and by date (also in schema.sql). Built once, at
-    // the first start with them: about 0.6 s at 500,000 messages.
-    r#"CREATE INDEX IF NOT EXISTS idx_messages_sender_time ON messages(sender_id, created_at)"#,
-    r#"CREATE INDEX IF NOT EXISTS idx_messages_time ON messages(created_at)"#,
-    // The emoji list in upload order without a sort (also in schema.sql).
-    r#"CREATE INDEX IF NOT EXISTS idx_custom_emojis_server_time ON custom_emojis(server_id, created_at)"#,
 ];
 
 /// One-time repairs of existing data, applied in order after UPGRADES. Unlike those they are not
