@@ -19,17 +19,23 @@ export class Computer {
   /** Signs in and opens the gateway: the keys start, and the server's events reach them. */
   async signIn(userId: string): Promise<DMKeyAccount> {
     this.disconnect?.();
-    const account = new DMKeyAccount(userId, this.server.apiFor(userId), this.idb, async () => ({
+    this.account = new DMKeyAccount(userId, this.server.apiFor(userId), this.idb, async () => ({
       name: this.name, platform: "macOS", fingerprint: null,
     }));
-    this.account = account;
-    this.disconnect = this.server.connect(userId, (event) => {
+    this.goOnline();
+    await this.account.start();
+    await this.server.settle();
+    return this.account;
+  }
+
+  /** The gateway connection is up: the server's events reach the keys. */
+  goOnline() {
+    const account = this.account;
+    this.disconnect?.();
+    this.disconnect = this.server.connect(account.userId, (event) => {
       if (event.type === "dm_key_backup_changed") return account.backupChanged(event.version);
       if (event.type === "dm_key_changed") return account.theirKeyChanged(event.userId);
     });
-    await account.start();
-    await this.server.settle();
-    return account;
   }
 
   /** The gateway connection drops: events no longer arrive. */

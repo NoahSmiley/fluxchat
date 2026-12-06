@@ -3,8 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import { DECRYPTION_FAILED } from "../account.js";
 import { readLegacyIdentity, saveAccount, loadAccount } from "../local.js";
-import { keyId, toBase64, toWireKey } from "../primitives.js";
+import { fromBase64, keyId, toBase64, toWireKey } from "../primitives.js";
 import { formatRecoveryKey, generateRecoveryKey } from "../recovery-key.js";
+import { openRing } from "../ring.js";
 import { App06, Computer, link } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
 import { ALICE_PUBLIC, BOB_PRIVATE, BOB_PUBLIC, KAT } from "./vectors.js";
@@ -89,11 +90,19 @@ describe("DM keys on one computer", () => {
     expect(devices.every((d) => d.lastSeen)).toBe(true);
     const oldId = devices.find((d) => d.name === "Old laptop")!.id;
     const keyBefore = server.user("alice").current;
+    const laptopBackupKey = old.account.local!.backupKey!;
 
     const newRecovery = generateRecoveryKey();
     await mac.account.removeDevice(oldId, newRecovery);
     await server.settle();
     expect(server.user("alice").current).not.toBe(keyBefore);
+    // Whatever the removed laptop runs, its backup key opens nothing written since, and no
+    // copy of the new one is sealed for it.
+    const backups = server.user("alice").backups;
+    const latest = backups[backups.length - 1];
+    const current = await keyId(JSON.parse(atob(latest.publicKey)));
+    await expect(openRing(latest.data, fromBase64(laptopBackupKey), "alice", latest.version, current)).rejects.toThrow();
+    expect(Object.keys(latest.deviceKeys)).not.toContain(oldId);
     expect((await mac.account.devices()).map((d) => d.name).sort()).toEqual(["Mac", "Windows"]);
     expect([...server.user("alice").devices.keys()]).not.toContain(oldId);
     // Windows got the new backup key through its device key, without the person doing anything.
@@ -282,29 +291,32 @@ describe("DM keys on one computer", () => {
     await win.signIn("alice");
     await win.account.unlock(recovery);
     await server.settle();
-    // Bob and Carol set up; both her computers hear of them and write them down, each having
-    // read the same version. One write loses the race (409), reads the other's version and
-    // writes again.
-    server.holdWrites("alice");
+    // Bob and Carol set up while her computers are offline. Then the Mac writes to Bob and
+    // Windows to Carol: each meets one person and writes them down, both having read the same
+    // version. Offline, neither hears of the other's write: only the losing write's 409, read
+    // again and merged, gets both people into the backup.
+    mac.goOffline();
+    win.goOffline();
     for (const user of ["bob", "carol"]) {
       const c = new Computer(server, user);
       await c.signIn(user);
       await c.account.setUp(generateRecoveryKey());
     }
+    server.holdWrites("alice");
+    await Promise.all([mac.send(DM, "bob", "hi bob"), win.send("dm-ac", "carol", "hi carol")]);
     await server.writesWaiting(2);
     server.releaseWrites();
+    // Setting up and unlocking wrote two; the race three: the winner, the loser's 409, its retry.
+    await vi.waitFor(() => expect(server.calls.filter((c) => c === "alice:putKeyBackup").length).toBe(5));
     await server.settle();
-    await vi.waitFor(() => expect(server.conflicts).toBeGreaterThan(0));
-    // It settles: no more writes, and both computers hold the same ring with both people.
-    let writes = -1;
-    while (writes !== server.calls.length) {
-      writes = server.calls.length;
-      await new Promise((r) => setTimeout(r, 20));
-      await server.settle();
-    }
+    expect(server.conflicts).toBe(1);
     const latest = server.user("alice").backups.length;
+    const last = [mac, win].find((c) => c.account.local?.version === latest)!;
+    expect(Object.keys(last.account.ring!.contacts).sort()).toEqual(["bob", "carol"]);
+    // Back online, the other one takes the merged version.
     for (const c of [mac, win]) {
-      expect(c.account.local?.version).toBe(latest);
+      c.goOnline();
+      await c.account.start();
       expect(Object.keys(c.account.ring!.contacts).sort()).toEqual(["bob", "carol"]);
     }
   });
