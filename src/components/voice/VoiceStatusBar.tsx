@@ -3,6 +3,7 @@ import { useShallow } from "zustand/react/shallow";
 import { Headphones, HeadphoneOff, Lock, Mic, MicOff, PhoneOff } from "lucide-react";
 import type { E2EEState } from "@/lib/e2ee/call.js";
 import { useChatStore } from "@/stores/chat/index.js";
+import { useDMStore } from "@/stores/dm/index.js";
 import { useKeybindsStore, type KeybindAction } from "@/stores/keybinds.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { IconButton, Tooltip } from "@/components/ui/index.js";
@@ -15,6 +16,16 @@ const MEASURING: CallQuality = { grade: "unknown", reconnecting: false, rttMs: n
 
 /** Room names by id, so the panel keeps its label while the DM view has the channels unloaded. */
 const knownRooms = new Map<string, { name: string; serverId: string }>();
+
+/**
+ * Notes the connected room's name while the channels are loaded, also while the panel is away
+ * (your room on screen), so the panel can still name the room when it comes back in the DM view.
+ */
+function useRememberRoom() {
+  const connectedChannelId = useVoiceStore((s) => s.connectedChannelId);
+  const room = useChatStore((s) => (connectedChannelId ? s.channels.find((c) => c.id === connectedChannelId) : undefined));
+  if (room) knownRooms.set(room.id, { name: room.name, serverId: room.serverId });
+}
 
 function useKeybindLabel(action: KeybindAction) {
   return useKeybindsStore((s) => s.keybinds.find((k) => k.action === action)?.label ?? undefined);
@@ -121,13 +132,25 @@ function reserveVoicePanel(sidebar: HTMLElement, height: number) {
   if (atEnd) scroll.scrollTop = scroll.scrollHeight;
 }
 
+/** Your connected room is the open view: its header and controls show the call, mute, deafen and leave. */
+function useRoomOnScreen(): boolean {
+  const connectedChannelId = useVoiceStore((s) => s.connectedChannelId);
+  const activeChannelId = useChatStore((s) => s.activeChannelId);
+  const showingDMs = useDMStore((s) => s.showingDMs);
+  return !!connectedChannelId && !showingDMs && activeChannelId === connectedChannelId;
+}
+
 /**
  * The voice panel while connected, docked at the foot of the sidebar. It slides up from the
  * sidebar's bottom edge on joining, the rooms rising with it, and back down on leaving
- * (src/lib/glide.ts moves both).
+ * (src/lib/glide.ts moves both). While your room is on screen it slides away the same way, since
+ * the call's header and controls say all it would, and it comes back when you look elsewhere.
  */
 export function VoiceStatusBar() {
   const connected = useVoiceStore((s) => !!s.connectedChannelId);
+  const roomOnScreen = useRoomOnScreen();
+  const shown = connected && !roomOnScreen;
+  useRememberRoom();
   const slot = useRef<HTMLDivElement | null>(null);
 
   // In the same commit as the panel, so the rooms move in the same glide.
@@ -135,17 +158,17 @@ export function VoiceStatusBar() {
     const el = slot.current;
     const sidebar = el?.closest<HTMLElement>(".app-sidebar");
     if (!el || !sidebar) return;
-    const reserve = () => reserveVoicePanel(sidebar, connected ? el.offsetHeight : 0);
+    const reserve = () => reserveVoicePanel(sidebar, shown ? el.offsetHeight : 0);
     reserve();
-    if (!connected || typeof ResizeObserver !== "function") return;
+    if (!shown || typeof ResizeObserver !== "function") return;
     const resize = new ResizeObserver(reserve);
     resize.observe(el);
     return () => resize.disconnect();
-  }, [connected]);
+  }, [shown]);
 
   return (
     <AnimatedList
-      items={connected ? [{ key: "voice" }] : []}
+      items={shown ? [{ key: "voice" }] : []}
       duration={ROW_MOTION_MS}
       renderItem={(item, state) => (
         <div key={item.key} ref={slot} className="voice-panel-slot" data-state={state}>

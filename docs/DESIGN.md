@@ -89,9 +89,10 @@ labels. No emoji in UI copy, no exclamation marks.
   `cubic-bezier(0.4, 0, 0.2, 1)`, so they move as one at the display's rate however busy the app
   is. Joining, the voice panel slides up from the sidebar's bottom edge and your room rides up
   from behind it, covering "Create room"; leaving, both slide back down out of the edge and
-  uncover it. Nothing in that swap fades. Elsewhere new pieces fade in rising 8px and leaving ones
-  fade out in place (140ms), showing what they last showed; a room card's surface stretches in
-  three pieces and clips its rows at its edge. Never animate height there.
+  uncover it. Opening your connected room slides the panel away the same way, and looking
+  elsewhere brings it back up. Nothing in that swap fades. Elsewhere new pieces fade in rising
+  8px and leaving ones fade out in place (140ms), showing what they last showed; a room card's
+  surface stretches in three pieces and clips its rows at its edge. Never animate height there.
 - Speaking is the only continuous motion: a ring that eases in while someone speaks and out when
   they stop, never a canned pulse. Also allowed: typing dots, a loading spinner.
 - `prefers-reduced-motion`: no transforms; fades of 90ms or less.
@@ -117,7 +118,9 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   icon that enables with text. Enter sends.
 - **Sidebar**: rooms live with the channels and show who is in them and who is speaking, not a card
   pinned to the bottom. When connected, the voice panel at the bottom shows the room, the
-  connection's grade (the figures on hover), mute, deafen and disconnect.
+  connection's grade (the figures on hover), mute, deafen and disconnect. While your connected
+  room is on screen the panel slides away, since the call's header and controls say the same.
+  The rail rings people in your room only in the DM view, where no room card shows them.
 - **Settings**: a centered sheet (up to 1000 x 760) over the scrim, not a full-window takeover. Left
   nav, page title, 11px section labels, rows with label and description on the left and the control
   on the right, hairlines between rows, no card per group. Small choice sets are segmented controls,
