@@ -167,16 +167,10 @@ pub struct PlayoutStats {
     /// Average (adaptive) target of the remote sources, in microseconds.
     pub target_us: AtomicU32,
     pub drift_ppm: AtomicI32,
-    /// Level of what is played, dBFS (f32 bits).
-    pub output_dbfs: AtomicU32,
     /// How far ahead of each callback the thread renders, microseconds.
     pub lead_us: AtomicU32,
     /// Blocks in which the limiter reduced the gain.
     pub limited_blocks: AtomicU64,
-    /// Pulls of libwebrtc's remote audio clock, and the remote sources fed
-    /// that way.
-    pub pulls: AtomicU64,
-    pub pulled_sources: AtomicU32,
 }
 
 /// Lets a puller travel through the `Any + Send` garbage queue.
@@ -734,7 +728,6 @@ struct Playout {
     chunk: Vec<f32>,
     master: f32,
     limiter: Limiter,
-    level_db: f32,
     drift: Drift,
 }
 
@@ -800,7 +793,6 @@ impl Playout {
             chunk: vec![0.0; max_out],
             master: 1.0,
             limiter: Limiter::new(LIMIT_CEILING, 1.0, LIMIT_RELEASE_S, max_in),
-            level_db: -150.0,
             drift: Drift::new(),
         }
     }
@@ -884,7 +876,6 @@ impl Playout {
             if !puller() {
                 break;
             }
-            stats.pulls.fetch_add(1, Ordering::Relaxed);
             let mut delivered = false;
             for s in self.slots.iter_mut() {
                 if let Some((source, tx)) = s.pulled.as_mut() {
@@ -964,12 +955,6 @@ impl Playout {
         {
             stats.limited_blocks.fetch_add(1, Ordering::Relaxed);
         }
-        let energy: f32 = self.mix[..need].iter().map(|v| v * v).sum();
-        let db = 10.0 * (energy / need.max(1) as f32 + 1e-15).log10();
-        self.level_db += 0.15 * (db - self.level_db);
-        stats
-            .output_dbfs
-            .store(self.level_db.to_bits(), Ordering::Relaxed);
 
         if let Some(sink) = &mut self.sink {
             sink.push(&self.far[..need]);
@@ -1113,7 +1098,6 @@ impl Playout {
                 }
             }
         }
-        stats.pulled_sources.store(pulled_n, Ordering::Relaxed);
         if remote_n + pulled_n > 0 {
             let n = (remote_n + pulled_n) as f64;
             let to_us = |v: f64| (v / n * 1e6 / RATE as f64) as u32;
@@ -1263,7 +1247,6 @@ mod tests {
             assert_eq!(p.stats.inserted_samples.load(Ordering::Relaxed), 0);
             assert_eq!(p.stats.trimmed_samples.load(Ordering::Relaxed), 0);
             assert!(p.stats.buffer_us.load(Ordering::Relaxed) < 10_000);
-            assert_eq!(p.stats.pulled_sources.load(Ordering::Relaxed), 1);
         }
     }
 

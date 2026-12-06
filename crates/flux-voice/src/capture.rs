@@ -57,9 +57,8 @@ pub struct CaptureShared {
     pub gating: AtomicBool,
     /// The gate is open (gating on and speech detected, or gating off).
     pub gate_open: AtomicBool,
-    /// Times the gate opened and frames sent as pre-roll.
+    /// Times the gate opened.
     pub gate_openings: AtomicU64,
-    pub preroll_frames: AtomicU64,
     /// Linear gain after processing (the "microphone volume"), f32 bits.
     pub mic_gain: AtomicU32,
     /// The engine's speech decision for the last frame.
@@ -288,9 +287,6 @@ impl Processor {
                     push_frame(lb, &f);
                 }
             }
-            shared
-                .preroll_frames
-                .fetch_add(held as u64, Ordering::Relaxed);
             self.gate.clear();
             self.emit(frame, transmit);
         } else {

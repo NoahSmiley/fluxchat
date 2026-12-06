@@ -1314,13 +1314,11 @@ impl Inner {
             connection: call.as_ref().map(|c| *c.state.lock()),
             input_dbfs: -150.0,
             processed_dbfs: -150.0,
-            playback_dbfs: -150.0,
             model: self
                 .effective_model(&self.settings.lock().clone())
                 .id()
                 .to_string(),
             noise_fallback: self.fallback.lock().clone(),
-            transmitting: !self.muted.load(Ordering::Relaxed),
             ..VoiceStats::default()
         };
         if let Some(call) = &call {
@@ -1333,17 +1331,13 @@ impl Inner {
         s.input_dbfs = e.input_dbfs;
         s.processed_dbfs = e.output_dbfs;
         s.speech_probability = e.speech_probability;
-        s.voice_active = e.voice_active;
         s.model = e.model.id().to_string();
         s.switching = e.switching;
         s.capture_latency_ms = e.latency_samples as f32 / 48.0;
         s.echo = EchoStats {
-            erl_db: e.echo.erl_db,
             erle_db: e.echo.erle_db,
             delay_ms: e.echo.delay_ms,
-            residual_echo_likelihood: e.echo.residual_echo_likelihood,
         };
-        s.echo_reference_dropped = e.render_dropped_samples;
         let c = &a.capture;
         s.process_ms = c.process_us.load(Ordering::Relaxed) as f32 / 1000.0;
         s.process_max_ms = c.process_max_us.load(Ordering::Relaxed) as f32 / 1000.0;
@@ -1362,15 +1356,10 @@ impl Inner {
         s.playout_target_ms = p.target_us.load(Ordering::Relaxed) as f32 / 1000.0;
         s.playout_lead_ms = p.lead_us.load(Ordering::Relaxed) as f32 / 1000.0;
         s.device_underruns = p.device_underruns.load(Ordering::Relaxed);
-        s.playout_pulls = p.pulls.load(Ordering::Relaxed);
-        s.pulled_sources = p.pulled_sources.load(Ordering::Relaxed);
         s.limiter_blocks = p.limited_blocks.load(Ordering::Relaxed);
         s.gate_open = c.gate_open.load(Ordering::Relaxed);
         s.gate_openings = c.gate_openings.load(Ordering::Relaxed);
-        s.preroll_frames = c.preroll_frames.load(Ordering::Relaxed);
-        s.playback_dbfs = f32::from_bits(p.output_dbfs.load(Ordering::Relaxed));
         s.devices = a.status.lock().clone();
-        s.aec_delay_ms = s.devices.aec_delay_ms;
         s
     }
 }

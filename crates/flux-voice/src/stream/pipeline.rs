@@ -24,7 +24,7 @@ use std::future::Future;
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::task::{Context, Poll, Waker};
+use std::task::{Context, Waker};
 use std::time::{Duration, Instant};
 
 use flux_stream::{
@@ -138,24 +138,14 @@ impl StartGate {
 #[derive(Default)]
 pub struct Counters {
     pub captured: AtomicU64,
-    pub repeated: AtomicU64,
     /// Frames the encode thread never saw: a newer one replaced them while the encoder was
     /// busy (capture outran the encoder).
     pub dropped_queue: AtomicU64,
-    /// Frames skipped on purpose: Detail mode's lower frame rate.
-    pub skipped_rate: AtomicU64,
-    /// Frames not encoded because the tracks were not (yet) known to be encrypted.
-    pub skipped_insecure: AtomicU64,
     pub encoded: AtomicU64,
     pub sent: AtomicU64,
     /// Access units LiveKit's source refused.
     pub dropped_send: AtomicU64,
     pub bytes: AtomicU64,
-    pub keyframes: AtomicU64,
-    pub keyframe_requests: AtomicU64,
-    pub resolution_changes: AtomicU64,
-    pub encoder_errors: AtomicU64,
-    pub audio_frames: AtomicU64,
     /// The network's latest target (bits/s) and the first one it gave.
     pub target_bps: AtomicU64,
     pub first_target_bps: AtomicU64,
@@ -163,7 +153,6 @@ pub struct Counters {
     pub width: AtomicU32,
     pub height: AtomicU32,
     pub fps: AtomicU32,
-    pub encoder_bps: AtomicU64,
     /// Encoder stats of the current session (sessions change with the resolution).
     pub encode_us_mean: AtomicU32,
     pub encode_us_max: AtomicU32,
@@ -291,9 +280,7 @@ impl SlotHandle {
             return;
         };
         let c = &shared.counters;
-        if frame.repeated {
-            c.repeated.fetch_add(1, Ordering::Relaxed);
-        } else {
+        if !frame.repeated {
             c.captured.fetch_add(1, Ordering::Relaxed);
         }
         let mut q = shared.slot.frames.lock().unwrap();
@@ -311,11 +298,7 @@ impl SlotHandle {
 }
 
 /// Converts captured f32 stereo into 10 ms i16 frames for the audio source.
-pub fn audio_sink(
-    source: NativeAudioSource,
-    secure: Arc<AtomicBool>,
-    counters: Arc<Counters>,
-) -> flux_stream::AudioSink {
+pub fn audio_sink(source: NativeAudioSource, secure: Arc<AtomicBool>) -> flux_stream::AudioSink {
     let mut pending: Vec<i16> = Vec::with_capacity(960 * 4);
     Box::new(move |chunk: AudioChunk| {
         pending.extend(
@@ -339,10 +322,7 @@ pub fn audio_sink(
             };
             // With no queue the source delivers synchronously: done on the first poll.
             let mut fut = pin!(source.capture_frame(&frame));
-            let mut cx = Context::from_waker(Waker::noop());
-            if matches!(fut.as_mut().poll(&mut cx), Poll::Ready(Ok(()))) {
-                counters.audio_frames.fetch_add(1, Ordering::Relaxed);
-            }
+            let _ = fut.as_mut().poll(&mut Context::from_waker(Waker::noop()));
         }
         pending.drain(..start);
     })
@@ -449,7 +429,6 @@ fn new_encoder(
     c.width.store(width, Ordering::Relaxed);
     c.height.store(height, Ordering::Relaxed);
     c.fps.store(ladder.fps(), Ordering::Relaxed);
-    c.encoder_bps.store(ladder.bps(), Ordering::Relaxed);
     let config = EncoderConfig {
         codec: shared.codec,
         width,
@@ -498,7 +477,6 @@ fn new_layer_encoder(
         c.width.store(layer.width, Ordering::Relaxed);
         c.height.store(layer.height, Ordering::Relaxed);
         c.fps.store(config.fps, Ordering::Relaxed);
-        c.encoder_bps.store(layer.max_bps, Ordering::Relaxed);
     }
     let encoder_config = EncoderConfig {
         codec: shared.codec,
@@ -525,7 +503,6 @@ fn on_layer_encoded(shared: &Shared, index: usize, f: EncodedFrame) {
     c.bytes.fetch_add(f.data.len() as u64, Ordering::Relaxed);
     c.layer_bytes[index].fetch_add(f.data.len() as u64, Ordering::Relaxed);
     if f.keyframe {
-        c.keyframes.fetch_add(1, Ordering::Relaxed);
         log::info!(
             "stream: layer {index} keyframe {}x{}, {} KB",
             f.width,
@@ -681,14 +658,9 @@ fn encode_layers_loop(
                     }
                 }
             }
-            if let Some(top) = c.layer_target_bps.get(n - 1) {
-                c.encoder_bps
-                    .store(top.load(Ordering::Relaxed), Ordering::Relaxed);
-            }
         }
         if shared.video.take_keyframe_request() {
             log::info!("stream: keyframe requested (all layers)");
-            c.keyframe_requests.fetch_add(1, Ordering::Relaxed);
             want_key.iter_mut().for_each(|w| *w = true);
             key_asked_at = Some(now);
         }
@@ -704,7 +676,6 @@ fn encode_layers_loop(
         let asked = webrtc_sys::flux::take_simulcast_keyframes();
         if asked != 0 {
             log::info!("stream: keyframe requested (layers {asked:#b})");
-            c.keyframe_requests.fetch_add(1, Ordering::Relaxed);
             for (i, w) in want_key.iter_mut().enumerate() {
                 if asked & (1 << i) != 0 {
                     *w = true;
@@ -740,7 +711,6 @@ fn encode_layers_loop(
             continue;
         };
         if !shared.secure.load(Ordering::Relaxed) {
-            c.skipped_insecure.fetch_add(1, Ordering::Relaxed);
             must_key.iter_mut().for_each(|m| *m = true);
             continue;
         }
@@ -771,10 +741,7 @@ fn encode_layers_loop(
                         last_key_at[i] = Some(now);
                     }
                 }
-                Err(e) => {
-                    c.encoder_errors.fetch_add(1, Ordering::Relaxed);
-                    log::warn!("stream: layer {i} encode failed: {e}");
-                }
+                Err(e) => log::warn!("stream: layer {i} encode failed: {e}"),
             }
         }
         if submitted {
@@ -797,7 +764,6 @@ fn on_encoded(shared: &Shared, f: EncodedFrame) {
     c.encoded.fetch_add(1, Ordering::Relaxed);
     c.bytes.fetch_add(f.data.len() as u64, Ordering::Relaxed);
     if f.keyframe {
-        c.keyframes.fetch_add(1, Ordering::Relaxed);
         log::info!(
             "stream: keyframe {}x{}, {} KB",
             f.width,
@@ -894,7 +860,6 @@ fn encode_loop(
         }
         if shared.video.take_keyframe_request() {
             log::info!("stream: keyframe requested");
-            c.keyframe_requests.fetch_add(1, Ordering::Relaxed);
             want_key = true;
             key_asked_at = Some(now);
         }
@@ -956,7 +921,6 @@ fn encode_loop(
                 if let Err(e) = encoder.set_rate(bps, fps) {
                     log::warn!("stream: encoder rate change failed: {e}");
                 }
-                c.encoder_bps.store(bps, Ordering::Relaxed);
                 c.fps.store(fps, Ordering::Relaxed);
             }
             Change::Resize { width, height, .. } => {
@@ -971,7 +935,6 @@ fn encode_loop(
                     Ok(e) => encoder = e,
                     Err(e) => {
                         log::error!("stream: no encoder at {width}x{height}: {e}");
-                        c.encoder_errors.fetch_add(1, Ordering::Relaxed);
                         break;
                     }
                 }
@@ -979,7 +942,6 @@ fn encode_loop(
                 c.encoder_dropped_session.store(0, Ordering::Relaxed);
                 session_dropped = 0;
                 session_started = Instant::now();
-                c.resolution_changes.fetch_add(1, Ordering::Relaxed);
                 must_key = true;
                 key_asked_at = Some(now);
                 done_seen = *shared.done.0.lock().unwrap();
@@ -1009,11 +971,9 @@ fn encode_loop(
             && next_due_us != i64::MIN
             && frame.timestamp_us + interval_us / 4 < next_due_us
         {
-            c.skipped_rate.fetch_add(1, Ordering::Relaxed);
             continue;
         }
         if !shared.secure.load(Ordering::Relaxed) {
-            c.skipped_insecure.fetch_add(1, Ordering::Relaxed);
             must_key = true;
             continue;
         }
@@ -1045,10 +1005,7 @@ fn encode_loop(
                         next_due_us + interval_us
                     };
             }
-            Err(e) => {
-                c.encoder_errors.fetch_add(1, Ordering::Relaxed);
-                log::warn!("stream: encode failed: {e}");
-            }
+            Err(e) => log::warn!("stream: encode failed: {e}"),
         }
     }
     drop(capturer);
