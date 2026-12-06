@@ -9,7 +9,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cstring>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -168,25 +167,14 @@ class FecFloorEncoderFactory : public webrtc::AudioEncoderFactory {
 };
 
 // ---------------------------------------------------------------------------
-// Simulcast of the pre-encoded stream (flux.h).
-std::mutex g_simulcast_mu;
-FluxSimulcastRates g_simulcast_rates{};
-std::atomic<uint32_t> g_simulcast_keyframes{0};
-
-uint32_t ReadLe32(const uint8_t* p) {
-  return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
-         (static_cast<uint32_t>(p[2]) << 16) |
-         (static_cast<uint32_t>(p[3]) << 24);
-}
-
 // Start and max bitrate for video senders, kbps (flux_set_video_start_bitrate,
 // flux_set_video_max_bitrate).
 std::atomic<uint32_t> g_video_start_kbps{0};
 std::atomic<uint32_t> g_video_max_kbps{0};
 
-// Keyframes the pass-through needs at once (its reference chain broke): bit 0
-// for a single-layer stream, bit 1 + i for simulcast layer i.
-std::atomic<uint32_t> g_urgent_keyframes{0};
+// Whether the pass-through needs a keyframe at once (its reference chain
+// broke).
+std::atomic<bool> g_urgent_keyframe{false};
 
 // Empty access units the pass-through took and whether it had a rate for the
 // latest (NotePrimed): count << 1 | sending.
@@ -393,49 +381,6 @@ void RaiseAudioPriority(std::vector<webrtc::RtpEncodingParameters>& encodings) {
   }
 }
 
-std::optional<std::vector<SimulcastLayerData>> ParseLayers(const uint8_t* data,
-                                                           size_t size) {
-  static constexpr char kMagic[8] = {'F', 'L', 'X', 'L', 'A', 'Y', 'R', '1'};
-  if (data == nullptr || size < 9 || std::memcmp(data, kMagic, 8) != 0) {
-    return std::nullopt;
-  }
-  const size_t count = data[8];
-  if (count == 0 || count > 4 || size < 9 + count * 16) {
-    return std::nullopt;
-  }
-  std::vector<SimulcastLayerData> layers;
-  size_t offset = 9 + count * 16;
-  for (size_t i = 0; i < count; ++i) {
-    const uint8_t* h = data + 9 + i * 16;
-    const uint32_t len = ReadLe32(h + 12);
-    if (len == 0 || offset + len > size) {
-      return std::nullopt;
-    }
-    layers.push_back(SimulcastLayerData{
-        h[0], static_cast<int>(ReadLe32(h + 4)),
-        static_cast<int>(ReadLe32(h + 8)), h[1] != 0, data + offset, len});
-    offset += len;
-  }
-  return layers;
-}
-
-void SetSimulcastRates(const std::vector<uint32_t>& bps, double fps) {
-  std::lock_guard<std::mutex> lock(g_simulcast_mu);
-  g_simulcast_rates.generation++;
-  g_simulcast_rates.count =
-      static_cast<uint32_t>((std::min)(bps.size(), static_cast<size_t>(4)));
-  for (uint32_t i = 0; i < 4; ++i) {
-    g_simulcast_rates.bps[i] = i < g_simulcast_rates.count ? bps[i] : 0;
-  }
-  g_simulcast_rates.fps = fps;
-}
-
-void RequestSimulcastKeyframe(int index) {
-  if (index >= 0 && index < 32) {
-    g_simulcast_keyframes.fetch_or(1u << index);
-  }
-}
-
 bool AddVideoRtx(std::vector<webrtc::RtpCodecCapability>& codecs) {
   if (codecs.empty()) {
     return false;
@@ -481,8 +426,8 @@ void AddOpusNack(webrtc::SessionDescriptionInterface* desc) {
   }
 }
 
-void RequestUrgentKeyframe(int layer) {
-  g_urgent_keyframes.fetch_or(layer < 0 ? 1u : (2u << layer));
+void RequestUrgentKeyframe() {
+  g_urgent_keyframe.store(true);
 }
 
 void NotePrimed(bool sending) {
@@ -574,15 +519,6 @@ bool flux_pull_playout() {
   return g_synthetic != nullptr && g_synthetic->PullPlayout();
 }
 
-void flux_simulcast_rates(FluxSimulcastRates* out) {
-  std::lock_guard<std::mutex> lock(g_simulcast_mu);
-  *out = g_simulcast_rates;
-}
-
-uint32_t flux_take_simulcast_keyframes() {
-  return g_simulcast_keyframes.exchange(0);
-}
-
 void flux_set_video_start_bitrate(uint32_t kbps) {
   g_video_start_kbps.store(kbps);
 }
@@ -591,8 +527,8 @@ void flux_set_video_max_bitrate(uint32_t kbps) {
   g_video_max_kbps.store(kbps);
 }
 
-uint32_t flux_take_urgent_keyframes() {
-  return g_urgent_keyframes.exchange(0);
+bool flux_take_urgent_keyframe() {
+  return g_urgent_keyframe.exchange(false);
 }
 
 uint32_t flux_primed_state() {

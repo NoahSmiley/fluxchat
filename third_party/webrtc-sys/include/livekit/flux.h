@@ -25,7 +25,6 @@
 
 #include <cstdint>
 
-#include <optional>
 #include <vector>
 
 #include "api/audio_codecs/audio_encoder_factory.h"
@@ -88,32 +87,10 @@ void RaiseAudioPriority(std::vector<webrtc::RtpEncodingParameters>& encodings);
 // false when nothing changed.
 bool AddVideoRtx(std::vector<webrtc::RtpCodecCapability>& codecs);
 
-// Simulcast of the pre-encoded stream (one native stream per process).
-//
-// The capture side hands every layer of one capture to the source as a
-// single payload, so WebRTC sees one frame per capture (frames handed in
-// back to back would be dropped as stale): "FLXLAYR1", a layer count, then
-// per layer its index, keyframe flag, width, height and length (16 bytes,
-// little-endian), then the layers' bytes in the same order.
-struct SimulcastLayerData {
-  int index;
-  int width;
-  int height;
-  bool keyframe;
-  const uint8_t* data;
-  size_t size;
-};
-// The layers of a container payload, or nothing when it is not one.
-std::optional<std::vector<SimulcastLayerData>> ParseLayers(const uint8_t* data,
-                                                           size_t size);
-// The pass-through encoder's per-layer allocation (bits/s) and frame rate.
-void SetSimulcastRates(const std::vector<uint32_t>& bps, double fps);
-// A viewer of layer `index` asked for a keyframe.
-void RequestSimulcastKeyframe(int index);
 // The pass-through's reference chain broke (a frame WebRTC dropped before it,
-// or the first frames before it took over): layer `layer` (-1: a single-layer
-// stream) needs a keyframe now, not after any spacing between keyframes.
-void RequestUrgentKeyframe(int layer);
+// or the first frames before it took over): the stream needs a keyframe now,
+// not after any spacing between keyframes.
+void RequestUrgentKeyframe();
 // The pass-through took an empty access unit, with a rate above zero when
 // `sending`. A pre-encoded sender's first encoder is a real one (frames reaching
 // it are dropped) until its encoder selector moves it onto the pass-through,
@@ -134,17 +111,6 @@ extern "C" {
 // (e.g. key "WebRTC-ProbingScreenshareBwe", value "2.5,300,80,40,-60,3").
 void flux_set_field_trial(const char* key, const char* value);
 
-struct FluxSimulcastRates {
-  uint32_t generation;  // bumps with every allocation
-  uint32_t count;       // layers in the allocation
-  uint32_t bps[4];      // per layer, smallest first (0: paused)
-  double fps;
-};
-// The latest per-layer allocation of the pre-encoded stream.
-void flux_simulcast_rates(FluxSimulcastRates* out);
-// Layers viewers asked keyframes for since the last call (bit per index).
-uint32_t flux_take_simulcast_keyframes();
-
 // The start bitrate (kbps) for video senders negotiated from now on (0: leave
 // libwebrtc's). See ApplyVideoStartBitrate.
 void flux_set_video_start_bitrate(uint32_t kbps);
@@ -154,8 +120,9 @@ void flux_set_video_start_bitrate(uint32_t kbps);
 // replaces the estimate: a stream that starts at 18 Mbps falls to about 5
 // within a second and climbs back only slowly.
 void flux_set_video_max_bitrate(uint32_t kbps);
-// Keyframes the pass-through needs at once (RequestUrgentKeyframe), as bits.
-uint32_t flux_take_urgent_keyframes();
+// Whether the pass-through needed a keyframe at once (RequestUrgentKeyframe)
+// since the last call.
+bool flux_take_urgent_keyframe();
 // Empty access units the pass-through took so far (NotePrimed), shifted left by
 // one, with bit 0 set when it had a rate above zero for the latest.
 uint32_t flux_primed_state();

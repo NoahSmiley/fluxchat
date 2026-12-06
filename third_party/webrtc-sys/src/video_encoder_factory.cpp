@@ -660,10 +660,9 @@ std::unique_ptr<webrtc::VideoEncoder> VideoEncoderFactory::Create(
     const webrtc::SdpVideoFormat& format) {
   std::unique_ptr<webrtc::VideoEncoder> encoder;
   if (BackendFromFormat(format) == VideoEncoderBackend::PreEncoded) {
-    // Flux: the pass-through carries every simulcast layer itself (the
-    // capture side encodes them), so WebRTC talks to it directly; the
-    // adapter would split the layers over separate pass-throughs whenever
-    // only one is active.
+    // Flux: WebRTC talks to the pass-through directly. The stream is never
+    // simulcast, and SimulcastEncoderAdapter around it would only stand in
+    // for it (its own encoder info until InitEncode).
     return internal_factory_->Create(env, format);
   }
   if (format.IsCodecInList(internal_factory_->GetSupportedFormats())) {

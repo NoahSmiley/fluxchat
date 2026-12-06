@@ -101,38 +101,6 @@ with two frames in flight (measured once per run, about a second). On an M4 Pro,
 3456 x 2234 holds 60 fps in HEVC (9.2 ms per frame, 2x headroom) and in H.264 (the engine's
 limit, about 62 fps), and 2560 x 1440 holds 120 fps in both.
 
-### Quality levels (simulcast)
-
-`StreamRequest::layers` (2 or 3; 1 by default) also streams smaller copies: about 1080p and
-720p under a larger stream, 720p and 360p under 1080p. Every capture goes to one encoder session
-per layer (VideoToolbox scales the same surface on the GPU), and the layers of a capture go to
-WebRTC together as one access unit; the pass-through encoder (webrtc-sys) sends each layer as
-its own simulcast stream, takes each layer's share of the estimate from WebRTC's allocation,
-forwards keyframe requests per layer, and a layer WebRTC pauses (dynacast: no viewer takes it;
-or the uplink carries only the lower ones) is not encoded at all. The server gives each viewer
-the layer their connection takes. Without `layers` the single-layer path (with its resolution
-ladder) is unchanged.
-
-All layers share one engine, so when they would take more than 90% of a frame interval the
-largest steps down a size: H.264 at 3456 x 2234 is the engine's whole capacity alone, so a
-three-layer H.264 stream of that display is 2228 x 1440, 1670 x 1080 and 1114 x 720. A top
-layer that stepped down gets its own size's bitrate (18 Mbps), not the display's (34.8): H.264's
-low-latency rate control spends its whole target, and a new viewer gets the top layer until the
-server has measured each layer (it reports a screen share's layer bitrates every 4 s). At 34.8
-Mbps a viewer on a 6 Mbps link took six times its link, decoded one frame in 20 s, and the
-server never moved it down (three runs of three). At 18 Mbps it moved that viewer down in every
-run, to 1670 x 1080 (306 to 834 frames in 20 s; longest freeze 5.4 to 7.0 s, 6.4 to 14.5 s
-frozen in all).
-
-How fast it finds out is the server's congestion control: LiveKit's default for subscribers
-(estimates from the viewer's REMB, congestion called from their downward trend or from repeated
-retransmission requests over 2 to 3 s) took 5 to 14 s here. With
-`rtc.congestion_control.use_send_side_bwe: true` (estimates from transport-wide feedback) the
-same viewer was moved down in every run with a longest freeze of 3.9 to 4.6 s (44 to 47 fps),
-and with the old 34.8 Mbps top layer in 4.0 to 4.7 s. That changes congestion control for every subscription, voice and
-browser streams included, which these measurements did not cover, so `livekit.yaml` keeps the
-default.
-
 ## Codec choice
 
 Every client reports what it can decode in hardware (AV1, HEVC, H.264). The streamer uses the
@@ -271,8 +239,8 @@ encrypted, before and after the loss, start-of-stream and encoder work (native v
 | 1440p60 HEVC, 8 Mbps uplink | 41 fps, 271 lost, p95 738 ms, four rung changes | 2560x1440, 59 fps, 0 lost, steady p95 25 ms |
 | Source 3456x2234@60 HEVC, 45 Mbps uplink | - | 3456x2234, 59 fps, 0 lost, p50 17 ms |
 
-And before and after the loss estimator, keyframe, stream start and layer plan work (same setup;
-each row two to five runs):
+And before and after the loss estimator, keyframe and stream start work (same setup; each row
+two to five runs):
 
 | | before | after |
 | --- | --- | --- |
@@ -281,7 +249,6 @@ each row two to five runs):
 | 8 Mbps uplink, 1440p60 HEVC, estimate | 8.1 to 8.6 Mbps | 8.2 to 8.8 Mbps |
 | HEVC keyframe at 30 Mbps, 2560x1440 (vt_bench) | 641 to 731 KB | 453 to 564 KB |
 | Stream start, 1440p60 HEVC | three keyframes (207 KB encoded and dropped), two frames dropped in WebRTC | two keyframes (first 105 KB), none dropped |
-| Source H.264, three layers, a viewer capped at 6 Mbps | 1 frame decoded in 20 s, three runs of three | moved to 1670x1080 in every run, 306 to 834 frames |
 | Encrypted AV1 (software, 640x360@30) | nothing forwarded | forwarded with the dependency descriptor; neither viewer can decrypt it |
 
 ## Rooms and identities

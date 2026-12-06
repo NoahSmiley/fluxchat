@@ -10,12 +10,6 @@
 //! audio (ScreenCaptureKit's audio queue): 10 ms stereo chunks -> NativeAudioSource
 //! ```
 //!
-//! With simulcast (`PipelineConfig::layers`) each capture goes to one encoder session per
-//! layer (VideoToolbox scales on the GPU); once every layer is out, the encode thread hands
-//! them to the source together, and WebRTC sends each as its own RTP stream. Each layer
-//! follows its share of the network's estimate; a layer no viewer takes (or the network
-//! cannot carry) is not encoded at all.
-//!
 //! Nothing is sent until the publications are known to be end-to-end encrypted (`secure`).
 
 use std::borrow::Cow;
@@ -159,24 +153,6 @@ pub struct Counters {
     /// Frames the hardware encoder dropped: in earlier sessions, and in the current one.
     pub encoder_dropped: AtomicU64,
     pub encoder_dropped_session: AtomicU64,
-    /// Simulcast, per layer (smallest first): target (bits/s, 0: paused), output over the
-    /// last second (bytes, running), time in the encoder per frame (mean over the last
-    /// second).
-    pub layer_target_bps: [AtomicU64; MAX_LAYERS],
-    pub layer_bytes: [AtomicU64; MAX_LAYERS],
-    pub layer_encode_us: [AtomicU32; MAX_LAYERS],
-    pub layer_dropped: [AtomicU64; MAX_LAYERS],
-}
-
-/// Most simulcast layers a stream has.
-pub const MAX_LAYERS: usize = 3;
-
-/// One simulcast layer: its size and its bitrate ceiling.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LayerConfig {
-    pub width: u32,
-    pub height: u32,
-    pub max_bps: u64,
 }
 
 /// One slot between capture and encode: the encode thread always takes the newest frame.
@@ -193,9 +169,6 @@ pub struct PipelineConfig {
     pub fps: u32,
     pub cap_bps: u64,
     pub start_rung: usize,
-    /// Simulcast layers, smallest first (the last is the capture size); empty for one layer
-    /// that follows the ladder.
-    pub layers: Vec<LayerConfig>,
 }
 
 /// Everything the threads share.
@@ -208,8 +181,6 @@ struct Shared {
     codec: Codec,
     /// Signalled by the encoder callback: a frame came out.
     done: (Mutex<u64>, Condvar),
-    /// Simulcast: the layers of the capture in the encoders, as they come out.
-    assembly: Mutex<Vec<(u8, EncodedFrame)>>,
 }
 
 impl Shared {
@@ -357,28 +328,9 @@ impl Pipeline {
             video,
             codec: config.codec,
             done: (Mutex::new(0), Condvar::new()),
-            assembly: Mutex::new(Vec::new()),
         });
         *slot.inner.lock().unwrap() = Some(shared.clone());
         let capturer = Arc::new(Mutex::new(capturer));
-        if config.layers.len() > 1 {
-            let mut encoders = Vec::new();
-            for (i, layer) in config.layers.iter().enumerate() {
-                encoders.push(new_layer_encoder(&shared, i, layer, &config)?);
-            }
-            let s2 = shared.clone();
-            let c2 = capturer.clone();
-            let (layers, fps) = (config.layers.clone(), config.fps);
-            let encode_thread = std::thread::Builder::new()
-                .name("flux-stream-encode".into())
-                .spawn(move || encode_layers_loop(s2, c2, layers, encoders, fps))
-                .map_err(|e| e.to_string())?;
-            return Ok(Pipeline {
-                shared,
-                capturer,
-                encode_thread: Some(encode_thread),
-            });
-        }
         let mut ladder = Ladder::new(
             config.mode,
             config.codec,
@@ -465,299 +417,6 @@ fn open_encoder(
     }
 }
 
-fn new_layer_encoder(
-    shared: &Arc<Shared>,
-    index: usize,
-    layer: &LayerConfig,
-    config: &PipelineConfig,
-) -> Result<Box<dyn Encoder>, String> {
-    let c = &shared.counters;
-    c.layer_target_bps[index].store(layer.max_bps, Ordering::Relaxed);
-    if index + 1 == config.layers.len() {
-        c.width.store(layer.width, Ordering::Relaxed);
-        c.height.store(layer.height, Ordering::Relaxed);
-        c.fps.store(config.fps, Ordering::Relaxed);
-    }
-    let encoder_config = EncoderConfig {
-        codec: shared.codec,
-        width: layer.width,
-        height: layer.height,
-        fps: config.fps,
-        bitrate_bps: layer.max_bps,
-        mode: config.mode,
-        keyframe_interval: KEYFRAME_INTERVAL,
-    };
-    let s2 = shared.clone();
-    flux_stream::platform::create_encoder(
-        &encoder_config,
-        Box::new(move |f| on_layer_encoded(&s2, index, f)),
-    )
-    .map_err(|e| e.to_string())
-}
-
-/// A layer's encoder callback: count it and keep it for the encode thread, which sends the
-/// capture's layers together once all are out.
-fn on_layer_encoded(shared: &Shared, index: usize, f: EncodedFrame) {
-    let c = &shared.counters;
-    c.encoded.fetch_add(1, Ordering::Relaxed);
-    c.bytes.fetch_add(f.data.len() as u64, Ordering::Relaxed);
-    c.layer_bytes[index].fetch_add(f.data.len() as u64, Ordering::Relaxed);
-    if f.keyframe {
-        log::info!(
-            "stream: layer {index} keyframe {}x{}, {} KB",
-            f.width,
-            f.height,
-            f.data.len() / 1024
-        );
-    }
-    shared.assembly.lock().unwrap().push((index as u8, f));
-    let (lock, cv) = &shared.done;
-    *lock.lock().unwrap() += 1;
-    cv.notify_all();
-}
-
-/// Hands the encoded layers of the capture taken at `timestamp_us` to LiveKit as one access
-/// unit of layers, as a frame of the stream's full size `size` (whichever layers it holds:
-/// WebRTC reconfigures the encoder whenever the frame size changes).
-fn send_layers(shared: &Shared, timestamp_us: i64, size: (u32, u32), packed: &mut Vec<u8>) {
-    let mut layers: Vec<(u8, EncodedFrame)> = {
-        let mut all = shared.assembly.lock().unwrap();
-        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut *all)
-            .into_iter()
-            .partition(|(_, f)| f.timestamp_us == timestamp_us);
-        *all = rest;
-        mine
-    };
-    if layers.is_empty() {
-        return;
-    }
-    if !shared.secure.load(Ordering::Relaxed) {
-        return;
-    }
-    layers.sort_by_key(|(i, _)| *i);
-    let parts: Vec<(u8, bool, u32, u32, &[u8])> = layers
-        .iter()
-        .map(|(i, f)| (*i, f.keyframe, f.width, f.height, f.data.as_slice()))
-        .collect();
-    webrtc_sys::flux::pack_layers(&parts, packed);
-    let (_, top) = layers.last().expect("not empty");
-    let c = &shared.counters;
-    let ok = shared.video.capture_encoded_frame(&EncodedVideoFrame {
-        codec: encoded_codec(top.codec),
-        payload: packed.as_slice(),
-        timestamp_us: top.timestamp_us,
-        frame_type: if top.keyframe {
-            EncodedFrameType::Key
-        } else {
-            EncodedFrameType::Delta
-        },
-        resolution: VideoResolution {
-            width: size.0,
-            height: size.1,
-        },
-        frame_metadata: None,
-    });
-    if ok {
-        c.sent.fetch_add(1, Ordering::Relaxed);
-    } else {
-        c.dropped_send.fetch_add(1, Ordering::Relaxed);
-    }
-}
-
-/// The simulcast encode thread: every capture to each active layer's encoder, up to
-/// MAX_IN_FLIGHT captures at once, each sent once all its layers are out.
-fn encode_layers_loop(
-    shared: Arc<Shared>,
-    capturer: Arc<Mutex<Box<dyn Capturer>>>,
-    layers: Vec<LayerConfig>,
-    mut encoders: Vec<Box<dyn Encoder>>,
-    fps: u32,
-) {
-    let period = Duration::from_secs_f64(1.0 / fps.max(1) as f64);
-    let rt = crate::rt::promote_current_thread(crate::rt::RtParams {
-        period,
-        computation: Duration::from_millis(2),
-        constraint: period,
-    });
-    log::info!("stream encode thread ({} layers): {rt}", layers.len());
-    let c = shared.counters.clone();
-    let n = layers.len();
-    let full_size = (layers[n - 1].width, layers[n - 1].height);
-    let mut must_key = vec![true; n];
-    let mut want_key = vec![false; n];
-    let mut last_key_at: Vec<Option<Instant>> = vec![None; n];
-    let mut key_asked_at: Option<Instant> = None;
-    let mut active = vec![true; n];
-    // Requests left over from an earlier stream in this process are not ours.
-    let mut rates_seen = webrtc_sys::flux::simulcast_rates().generation;
-    webrtc_sys::flux::take_simulcast_keyframes();
-    webrtc_sys::flux::take_urgent_keyframes();
-    let mut done_seen = 0u64;
-    let mut last_stats = Instant::now();
-    let mut packed = Vec::new();
-    let mut gate = StartGate::new();
-    // Captures in the encoders, oldest first: their timestamp and, per layer, the encoder's
-    // count of frames in once it was handed in (None: not encoded).
-    let mut pending: VecDeque<(i64, Vec<Option<u64>>)> = VecDeque::new();
-    loop {
-        if shared.stop.load(Ordering::Relaxed) {
-            break;
-        }
-        // 1. Captures whose layers are all out (or dropped) go out, in order.
-        while let Some((ts, marks)) = pending.front() {
-            let complete = marks.iter().enumerate().all(|(i, m)| {
-                m.is_none_or(|n| {
-                    let st = encoders[i].stats();
-                    st.frames_out + st.frames_dropped >= n
-                })
-            });
-            if !complete {
-                break;
-            }
-            let ts = *ts;
-            pending.pop_front();
-            send_layers(&shared, ts, full_size, &mut packed);
-        }
-        if pending.len() as u64 >= MAX_IN_FLIGHT {
-            let (lock, cv) = &shared.done;
-            let mut d = lock.lock().unwrap();
-            if *d == done_seen {
-                d = cv.wait_timeout(d, Duration::from_millis(2)).unwrap().0;
-            }
-            done_seen = *d;
-            continue;
-        }
-
-        // 2. The network's allocation per layer, and keyframes viewers ask for.
-        let now = Instant::now();
-        gate.poll();
-        shared.take_target();
-        let rates = webrtc_sys::flux::simulcast_rates();
-        if rates.generation != rates_seen && rates.count as usize >= n {
-            rates_seen = rates.generation;
-            for i in 0..n {
-                let bps = (rates.bps[i] as u64).min(layers[i].max_bps);
-                let on = bps > 0;
-                if on && !active[i] {
-                    // Back from a pause: its viewers need a keyframe to start from.
-                    must_key[i] = true;
-                }
-                if on != active[i] {
-                    log::info!(
-                        "stream: layer {i} ({}x{}) {}",
-                        layers[i].width,
-                        layers[i].height,
-                        if on { "resumed" } else { "paused" }
-                    );
-                }
-                active[i] = on;
-                c.layer_target_bps[i].store(bps, Ordering::Relaxed);
-                if on {
-                    if let Err(e) = encoders[i].set_rate(bps, fps) {
-                        log::warn!("stream: layer {i} rate change failed: {e}");
-                    }
-                }
-            }
-        }
-        if shared.video.take_keyframe_request() {
-            log::info!("stream: keyframe requested (all layers)");
-            want_key.iter_mut().for_each(|w| *w = true);
-            key_asked_at = Some(now);
-        }
-        let urgent = webrtc_sys::flux::take_urgent_keyframes();
-        if urgent != 0 {
-            for (i, m) in must_key.iter_mut().enumerate() {
-                if urgent & 1 != 0 || urgent & (2 << i) != 0 {
-                    *m = true;
-                }
-            }
-            key_asked_at = Some(now);
-        }
-        let asked = webrtc_sys::flux::take_simulcast_keyframes();
-        if asked != 0 {
-            log::info!("stream: keyframe requested (layers {asked:#b})");
-            for (i, w) in want_key.iter_mut().enumerate() {
-                if asked & (1 << i) != 0 {
-                    *w = true;
-                }
-            }
-            key_asked_at = Some(now);
-        }
-        if last_stats.elapsed() >= Duration::from_secs(1) {
-            last_stats = Instant::now();
-            let mut dropped = 0;
-            for (i, e) in encoders.iter().enumerate() {
-                let st = e.stats();
-                c.layer_encode_us[i].store(st.encode_us_mean, Ordering::Relaxed);
-                c.layer_dropped[i].store(st.frames_dropped, Ordering::Relaxed);
-                dropped += st.frames_dropped;
-            }
-            let top = encoders[n - 1].stats();
-            c.encode_us_mean
-                .store(top.encode_us_mean, Ordering::Relaxed);
-            c.encode_us_max.store(top.encode_us_max, Ordering::Relaxed);
-            c.encoder_dropped_session.store(dropped, Ordering::Relaxed);
-        }
-
-        // 3. The newest frame.
-        let frame = shared.newest_frame();
-        let pending_key = (0..n).any(|i| active[i] && (must_key[i] || want_key[i]));
-        let Some(frame) = frame else {
-            if pending_key && key_asked_at.is_some_and(|t| t.elapsed() > Duration::from_millis(30))
-            {
-                capturer.lock().unwrap().request_repeat();
-                key_asked_at = Some(Instant::now());
-            }
-            continue;
-        };
-        if !shared.secure.load(Ordering::Relaxed) {
-            must_key.iter_mut().for_each(|m| *m = true);
-            continue;
-        }
-        if !gate.ready(&shared, full_size, frame.timestamp_us) {
-            // A still screen sends no frames: have the last one again for the first keyframe.
-            key_asked_at = key_asked_at.or(Some(now));
-            continue;
-        }
-
-        // 4. Encode each layer someone takes.
-        done_seen = *shared.done.0.lock().unwrap();
-        let mut submitted = false;
-        let mut marks = vec![None; n];
-        for i in 0..n {
-            if !active[i] {
-                continue;
-            }
-            let key = must_key[i]
-                || (want_key[i]
-                    && last_key_at[i].is_none_or(|t| now.duration_since(t) >= KEY_SPACING));
-            match encoders[i].encode(&frame, key) {
-                Ok(()) => {
-                    submitted = true;
-                    marks[i] = Some(encoders[i].stats().frames_in);
-                    if key {
-                        must_key[i] = false;
-                        want_key[i] = false;
-                        last_key_at[i] = Some(now);
-                    }
-                }
-                Err(e) => log::warn!("stream: layer {i} encode failed: {e}"),
-            }
-        }
-        if submitted {
-            key_asked_at = None;
-            pending.push_back((frame.timestamp_us, marks));
-        }
-    }
-    drop(capturer);
-    let mut dropped = 0;
-    for e in encoders.drain(..) {
-        dropped += e.stats().frames_dropped;
-    }
-    c.encoder_dropped.fetch_add(dropped, Ordering::Relaxed);
-    c.encoder_dropped_session.store(0, Ordering::Relaxed);
-}
-
 /// The encoder's callback thread: hand the access unit to LiveKit.
 fn on_encoded(shared: &Shared, f: EncodedFrame) {
     let c = &shared.counters;
@@ -812,7 +471,7 @@ fn encode_loop(
         constraint: period,
     });
     log::info!("stream encode thread: {rt}");
-    webrtc_sys::flux::take_urgent_keyframes();
+    webrtc_sys::flux::take_urgent_keyframe();
     let c = shared.counters.clone();
     // A keyframe the stream needs now (its start, a new rung, a broken chain) and one a viewer
     // asked for (sent at most every KEY_SPACING).
@@ -865,7 +524,7 @@ fn encode_loop(
         }
         // The pass-through lost its reference chain (its first frames, or a frame WebRTC
         // dropped): nothing is sent until a keyframe, so no spacing.
-        if webrtc_sys::flux::take_urgent_keyframes() & 1 != 0 && !must_key {
+        if webrtc_sys::flux::take_urgent_keyframe() && !must_key {
             log::info!("stream: keyframe needed (chain broken before the pass-through)");
             must_key = true;
             key_asked_at = Some(now);
