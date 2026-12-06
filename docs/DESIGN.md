@@ -126,7 +126,10 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   on the right, hairlines between rows, no card per group. Small choice sets are segmented controls,
   not big tiles.
 - **Voice**: tiles on raised surfaces with the speaking ring, name, and mute and deafen state.
-  Tiles shrink to 176px before the grid scrolls, so nine people fit the smallest window.
+  Tiles shrink to 176px before the grid scrolls, so nine people fit the smallest window. Other
+  people's mute and deafen marks are `--text-muted`; your own muted mic is the one in danger. A
+  live stream's badge is the accent (an active state). Leaving is one control everywhere: a red
+  icon on the danger tint when pointed at, in the tray and the voice panel alike, never a slab.
 - **Connection**: one grade, the worse of the round trip to the voice server and how deep jitter
   pushes the engine's playout buffer, in one vocabulary (Good, Fair, Poor, Measuring,
   Reconnecting) and one set of three bars, in the call header and the voice panel alike. The
@@ -205,6 +208,8 @@ Rules for screens:
   no longer sets them.
 - **Initials avatars are graphite**, not a color per person: cyan is the only color, and identity is
   not one of its jobs. Profile headers are uploaded images only (`bannerBackground` in `src/lib/banner.ts`).
+- **Brand colors stay out.** Link embeds are a hairline card like any other: no site's color on
+  their edge.
 - **Speaking rings.** The native engine reports who is speaking but not how loud, so a ring sits at
   a steady 0.5 while someone speaks, until the engine sends levels. Under reduced motion the ring
   is simply on or off.

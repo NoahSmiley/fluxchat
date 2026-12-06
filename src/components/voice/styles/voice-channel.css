@@ -1,7 +1,7 @@
 /* ── Call view: header, connection readout, participant grid, join card ──
    Tiles sit on --bg-tertiary; the speaking ring (Avatar, while someone speaks) is the only thing
-   that moves. Cyan marks what is actionable, active and speaking; danger marks muted,
-   deafened, live and failures. */
+   that moves. Cyan marks what is actionable, active (a live stream) and speaking; danger marks
+   your own muted mic, a poor connection and failures. */
 
 .voice-channel-view {
   display: flex;
@@ -464,9 +464,14 @@
   text-overflow: ellipsis;
 }
 
+/* Someone else's mute or deafen is a calm fact, in gray as in the room card; your own muted mic is
+   the one worth red, so you never talk into it unheard. */
 .call-tile-state {
   display: inline-flex;
   flex-shrink: 0;
+  color: var(--text-muted);
+}
+.call-tile[data-self] .call-tile-state {
   color: var(--danger);
 }
 .call-tile-state svg {

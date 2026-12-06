@@ -170,7 +170,7 @@ export function PopoutScreenShareView() {
     <div className="popout-viewer" data-fullscreen={fullscreen || undefined}>
       <header className="popout-viewer-bar">
         <div className="popout-viewer-title">
-          {live && <Badge tone="danger" variant="solid">Live</Badge>}
+          {live && <Badge tone="accent" variant="solid">Live</Badge>}
           <span className="popout-viewer-name">{sharerName ? `${sharerName}'s screen` : "Screen share"}</span>
         </div>
         <div className="popout-viewer-end">

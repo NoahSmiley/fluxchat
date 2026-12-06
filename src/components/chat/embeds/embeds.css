@@ -1,7 +1,7 @@
 /*
- * Link embeds. A card is a raised surface with a hairline and an edge in the site's own color
- * (--embed-color, set from the embed); everything else is tokens. Every image, video and player
- * has its final size before it loads (aspect-ratio boxes), so nothing moves when media arrive.
+ * Link embeds. A card is a raised surface with a hairline, in tokens only: no site's brand color
+ * on its edge. Every image, video and player has its final size before it loads (aspect-ratio
+ * boxes), so nothing moves when media arrive.
  */
 
 .msg-embeds:empty {
@@ -45,9 +45,8 @@
   min-width: 0;
   /* A plain length: a percentage here would be ignored when the slot sizes itself to the card. */
   max-width: 432px;
-  padding: var(--space-2) var(--space-4) var(--space-4) var(--space-3);
+  padding: var(--space-2) var(--space-4) var(--space-4);
   border: 1px solid var(--border);
-  border-left: 4px solid var(--embed-color, var(--border));
   border-radius: var(--radius-sm);
   background: var(--bg-tertiary);
 }

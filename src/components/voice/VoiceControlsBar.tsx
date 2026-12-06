@@ -12,8 +12,9 @@ function useKeybind(action: KeybindAction): string | undefined {
 }
 
 /**
- * The call's controls: mic, deafen, screen share and settings, then disconnect. Muted and deafened
- * show in danger, so a cut-off mic or headset is never mistaken for an active one.
+ * The call's controls: mic, deafen, screen share and settings, then disconnect, set apart and red
+ * as in the voice panel. Muted and deafened show in danger, so a cut-off mic or headset is never
+ * mistaken for an active one.
  */
 export function VoiceControlsBar() {
   const { isMuted, isDeafened, isScreenSharing, toggleMute, toggleDeafen, toggleScreenShare, leaveVoiceChannel } = useVoiceStore(useShallow((s) => ({
@@ -61,7 +62,7 @@ export function VoiceControlsBar() {
         />
         <IconButton size="lg" label="Settings" icon={<Settings />} onClick={openSettings} />
         <span className="call-controls-divider" aria-hidden="true" />
-        <IconButton size="lg" variant="danger" label="Disconnect" icon={<PhoneOff />} onClick={leaveVoiceChannel} />
+        <IconButton size="lg" label="Disconnect" icon={<PhoneOff />} className="call-leave" onClick={leaveVoiceChannel} />
       </div>
     </div>
   );

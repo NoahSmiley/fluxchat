@@ -7,6 +7,8 @@ interface ParticipantTileProps {
   userId: string;
   username: string;
   image: string | null | undefined;
+  /** You: your own muted mic shows in danger; everyone else's mute and deafen marks are muted gray. */
+  isSelf: boolean;
   isMuted: boolean;
   isDeafened: boolean;
   /** Announced by the gateway, not yet in the room. */
@@ -25,13 +27,13 @@ interface ParticipantTileProps {
  * their name, and whether they are muted or deafened. The ring is the only thing that moves.
  */
 export function ParticipantTile({
-  userId, username, image, isMuted, isDeafened, connecting, streaming, onWatch, volume, onVolumeChange, avatarSize,
+  userId, username, image, isSelf, isMuted, isDeafened, connecting, streaming, onWatch, volume, onVolumeChange, avatarSize,
 }: ParticipantTileProps) {
   const adjusted = volume !== undefined && Math.round(volume * 100) !== 100;
   const state = isDeafened ? "Deafened" : isMuted ? "Muted" : null;
 
   return (
-    <div className="call-tile" data-connecting={connecting || undefined}>
+    <div className="call-tile" data-self={isSelf || undefined} data-connecting={connecting || undefined}>
       <div className="call-tile-avatar">
         <Avatar name={username} src={image} size={avatarSize} level={connecting ? undefined : speakingLevelOf(userId)} decorative />
       </div>
@@ -51,7 +53,7 @@ export function ParticipantTile({
 
       {streaming && (
         <button type="button" className="call-tile-live" onClick={onWatch} aria-label={`Watch ${username}'s screen`}>
-          <Badge tone="danger" variant="solid">Live</Badge>
+          <Badge tone="accent" variant="solid">Live</Badge>
         </button>
       )}
 

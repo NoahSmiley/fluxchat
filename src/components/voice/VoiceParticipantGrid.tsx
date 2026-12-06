@@ -55,6 +55,7 @@ export function VoiceParticipantGrid({ participants, members, screenSharerIds, o
                 userId={user.userId}
                 username={user.username}
                 image={members.find((m) => m.userId === user.userId)?.image}
+                isSelf={isLocal}
                 isMuted={user.isMuted}
                 isDeafened={user.isDeafened}
                 connecting={!!user.connecting}

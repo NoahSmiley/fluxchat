@@ -114,7 +114,7 @@ function LiveVoicePanel() {
           icon={deafened ? <HeadphoneOff /> : <Headphones />}
           onClick={toggleDeafen}
         />
-        <IconButton label="Disconnect" variant="ghost" icon={<PhoneOff />} className="voice-panel-leave" onClick={leaveVoiceChannel} />
+        <IconButton label="Disconnect" variant="ghost" icon={<PhoneOff />} className="call-leave" onClick={leaveVoiceChannel} />
       </div>
     </section>
   );

@@ -73,7 +73,7 @@ function OwnStreamTile({ isPinned, participantId }: { isPinned: boolean; partici
       <OwnStreamPreview className="stream-tile-video" size={1280} />
       <div className="stream-tile-top">
         <span className="stream-chip">
-          <Badge tone={phase === "live" ? "danger" : "neutral"} variant={phase === "live" ? "solid" : undefined}>{PHASE_LABEL[phase]}</Badge>
+          <Badge tone={phase === "live" ? "accent" : "neutral"} variant={phase === "live" ? "solid" : undefined}>{PHASE_LABEL[phase]}</Badge>
           <span className="stream-tile-label">You</span>
         </span>
         {/* What the stream sends is in the stream bar below; this is only a picture of it. */}
@@ -122,7 +122,7 @@ function VideoStreamTile({ participantId, identity, username, isPinned }: Stream
       <video ref={videoRef} autoPlay playsInline className="stream-tile-video" onDoubleClick={toggleTheatreMode} />
       <div className="stream-tile-top">
         <span className="stream-chip">
-          <Badge tone="danger" variant="solid">Live</Badge>
+          <Badge tone="accent" variant="solid">Live</Badge>
           <span className="stream-tile-label">{username}</span>
         </span>
         <div className="stream-chip stream-tile-actions">

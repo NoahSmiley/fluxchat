@@ -157,11 +157,3 @@
   align-items: center;
   gap: var(--space-0-5);
 }
-/* Leaving is the one destructive control: red, but an icon, not a slab. */
-.voice-panel-leave.ui-icon-btn {
-  color: var(--danger);
-}
-.voice-panel-leave.ui-icon-btn:hover {
-  color: var(--danger);
-  background: var(--danger-soft);
-}
