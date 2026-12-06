@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { exportPair, generateEcdhPair, importPrivate, toBase64 } from "../primitives.js";
 import {
-  addKeys, emptyRing, MAX_CONVERSATION_KEYS, mergeConversationKeys, mergeRings, newStoredKey, openForDevice, openRing, sealForDevice,
+  addKeys, after, emptyRing, mergeContacts, MAX_CONVERSATION_KEYS, mergeConversationKeys, mergeRings, newStoredKey, openForDevice, openRing, sealForDevice,
   sealRing, storedKeyId, type ContactKey, type Ring,
 } from "../ring.js";
 
@@ -38,6 +38,20 @@ describe("key backup", () => {
     expect([...(await openForDevice(sealed, await importPrivate(device.privateKey), "user-1", "d1", 3))]).toEqual([...backupKey]);
     await expect(openForDevice(sealed, await importPrivate(stranger.privateKey), "user-1", "d1", 3)).rejects.toThrow();
     await expect(openForDevice(sealed, await importPrivate(device.privateKey), "user-1", "d1", 4)).rejects.toThrow();
+  });
+
+  it("orders sightings of a person: a new one always comes after the one it replaces; a tie goes to set up", () => {
+    const at = "2026-12-06T12:00:00.000Z";
+    const notSetUp = { ...contact("k1", at), setUp: false };
+    const setUp = { ...contact("k1", at), setUp: true };
+    // Two sightings in the same millisecond: set up is one way, whichever side it comes from.
+    expect(mergeContacts({ bob: notSetUp }, { bob: setUp }).bob.setUp).toBe(true);
+    expect(mergeContacts({ bob: setUp }, { bob: notSetUp }).bob.setUp).toBe(true);
+    // A sighting stamped right after another, in the same millisecond or one "from the future",
+    // still sorts after it.
+    const future = contact("k1", "2999-01-01T00:00:00.000Z");
+    expect(after(future) > future.seenAt).toBe(true);
+    expect(after(undefined) <= new Date(Date.now() + 1000).toISOString()).toBe(true);
   });
 
   it("merges keys, people and re-shared keys, and never brings a removed computer back", async () => {

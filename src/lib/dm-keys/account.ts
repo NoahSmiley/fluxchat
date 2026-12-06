@@ -31,7 +31,7 @@ import {
 } from "./primitives.js";
 import { openBackupKey, parseRecoveryKey, sealBackupKey } from "./recovery-key.js";
 import {
-  addKeys, emptyRing, isConversationKey, MAX_CONVERSATION_KEYS, mergeContacts, mergeConversationKeys, mergeRings, newStoredKey, nowIso,
+  addKeys, after, emptyRing, isConversationKey, MAX_CONVERSATION_KEYS, mergeContacts, mergeConversationKeys, mergeRings, newStoredKey, nowIso,
   openForDevice, openRing, sealForDevice, sealRing, soundRing, storedKeyId, type ContactKey, type Ring, type RingDevice, type StoredKey,
 } from "./ring.js";
 import { MAX_SHARES, sharedKeys } from "./shares.js";
@@ -217,7 +217,13 @@ export class DMKeyAccount {
   }
 
   private async startNow(): Promise<void> {
+    const previous = this.local;
     const local = (this.local = await loadAccount(this.idb, this.userId));
+    // What was learned about people while the record was read isn't lost: it goes on with it.
+    if (previous) {
+      local.contacts = mergeContacts(local.contacts, previous.contacts);
+      local.conversationKeys = mergeConversationKeys(local.conversationKeys, previous.conversationKeys);
+    }
     let latest: KeyBackup | null;
     try {
       latest = (await this.api.getKeyBackup()).backup;
@@ -924,8 +930,9 @@ export class DMKeyAccount {
   /** Checks a fetch of someone's keys against what is kept for them, in every mode. */
   private async observe(userId: string, info: Theirs): Promise<void> {
     if (!this.local || !info.current || userId === this.userId) return;
-    const result = observeContact(this.contacts()[userId], {
-      currentId: info.current.id, currentWire: info.current.wire, setUp: info.setUp, historyIds: info.keys.map((k) => k.id), at: nowIso(),
+    const known = this.contacts()[userId];
+    const result = observeContact(known, {
+      currentId: info.current.id, currentWire: info.current.wire, setUp: info.setUp, historyIds: info.keys.map((k) => k.id), at: after(known),
     });
     const waiting = this.notices.get(userId);
     if (result.kind === "changed") {
@@ -984,13 +991,13 @@ export class DMKeyAccount {
     if (notice) {
       if (notice.contact.keyId !== id) return false;
       this.notices.delete(userId);
-      await this.remember(userId, { ...notice.contact, verified, seenAt: nowIso() });
+      await this.remember(userId, { ...notice.contact, verified, seenAt: after(this.contacts()[userId]) });
       this.changed();
       return true;
     }
     const known = this.contacts()[userId];
     if (!known || known.keyId !== id) return false;
-    if (verified && !known.verified) await this.remember(userId, { ...known, verified: true, seenAt: nowIso() });
+    if (verified && !known.verified) await this.remember(userId, { ...known, verified: true, seenAt: after(known) });
     return true;
   }
 

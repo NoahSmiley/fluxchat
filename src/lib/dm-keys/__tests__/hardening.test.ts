@@ -1,6 +1,6 @@
 // The DM keys after the security review (docs/E2EE.md, "Trusting a version"): what the review's
 // own proofs (review-poc.test.ts) don't already pin down.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import { ApiError } from "@/lib/api/base.js";
 import { loadAccount, saveAccount } from "../local.js";
@@ -12,6 +12,20 @@ import { Computer } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
 
 const DM = "dm-ab";
+
+// Reading one account's record can be held after the read, so something can happen in between.
+const { gate } = vi.hoisted(() => ({ gate: { wait: Promise.resolve(), userId: "" } as { wait: Promise<void>; userId: string } }));
+vi.mock("../local.js", async (original) => {
+  const real = await original<typeof import("../local.js")>();
+  return {
+    ...real,
+    loadAccount: async (...args: Parameters<typeof real.loadAccount>) => {
+      const record = await real.loadAccount(...args);
+      if (args[1] === gate.userId) await gate.wait;
+      return record;
+    },
+  };
+});
 
 function setting() {
   const server = new FakeServer();
@@ -156,6 +170,35 @@ describe("DM keys, hardened", () => {
     server.user("bob").history.set(btoa(JSON.stringify({ kty: "EC", crv: "P-256", x: "AAAA", y: "AAAA" })), { firstSeen: "", lastSeen: "9" });
     mac.account.clearCaches();
     expect(await mac.read(hello, "bob")).toBe("hello");
+  });
+
+  it("keeps what it learns about someone while it restarts", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const pc = new Computer(server, "Bob's PC");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    await pc.signIn("bob");
+    await server.settle();
+    expect(mac.account.ring?.contacts.bob ?? mac.account.local!.contacts.bob).toMatchObject({ setUp: false });
+    // The Mac starts again (a new gateway connection). Its record is read, and before the start
+    // goes on with it, Bob sets up and the Mac hears so: that he did must survive the restart.
+    let release!: () => void;
+    gate.wait = new Promise<void>((go) => (release = go));
+    gate.userId = "alice";
+    const restart = mac.account.start();
+    await new Promise((r) => setTimeout(r, 50));
+    await pc.account.setUp(generateRecoveryKey());
+    // (Not settle(): the Mac's own backup event waits behind the held start.)
+    await new Promise((r) => setTimeout(r, 200));
+    release();
+    gate.wait = Promise.resolve();
+    await restart;
+    // Right after the restart, before anything reads the record again.
+    const kept = () => ({ ...mac.account.local!.ring?.contacts, ...mac.account.local!.contacts }.bob);
+    expect(kept()).toMatchObject({ setUp: true });
+    await server.settle();
+    expect(kept()).toMatchObject({ setUp: true });
   });
 
   it("refuses a public key that isn't a point on P-256, as the server does", async () => {

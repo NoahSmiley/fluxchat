@@ -119,13 +119,20 @@ export async function soundRing(ring: Ring): Promise<Ring | null> {
   return current ? { ...ring, keys } : null;
 }
 
-/** The later sighting of each contact wins. */
+/** The later sighting of each contact wins; of two at the same moment, a set-up one (that is one way). */
 export function mergeContacts(a: Record<string, ContactKey>, b: Record<string, ContactKey>): Record<string, ContactKey> {
   const out = { ...a };
   for (const [userId, contact] of Object.entries(b)) {
-    if (!out[userId] || out[userId].seenAt < contact.seenAt) out[userId] = contact;
+    const kept = out[userId];
+    if (!kept || kept.seenAt < contact.seenAt || (kept.seenAt === contact.seenAt && !kept.setUp && contact.setUp)) out[userId] = contact;
   }
   return out;
+}
+
+/** A time for a new sighting of someone: now, or just after `known`'s, so it always replaces it. */
+export function after(known: ContactKey | undefined): string {
+  const now = nowIso();
+  return known && known.seenAt >= now ? new Date(Date.parse(known.seenAt) + 1).toISOString() : now;
 }
 
 /** Conversation keys kept per DM: a contact's shares can't grow a ring past what the server takes. */
