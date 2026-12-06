@@ -70,6 +70,17 @@
   overflow-x: auto;
   overflow-y: hidden;
 }
+/* With the scrollbar hidden, the end fades while more members lie past it (ServerSidebar.tsx), so
+   the ones below don't read as absent. A mask reads only alpha; the color is any opaque one. */
+.rail-members[data-more] {
+  --rail-fade: linear-gradient(to bottom, var(--text-primary) calc(100% - var(--space-8)), transparent);
+
+  -webkit-mask-image: var(--rail-fade);
+  mask-image: var(--rail-fade);
+}
+.rail:is([data-rail="top"], [data-rail="bottom"]) .rail-members[data-more] {
+  --rail-fade: linear-gradient(to right, var(--text-primary) calc(100% - var(--space-8)), transparent);
+}
 
 .rail-member-slot {
   flex-shrink: 0;

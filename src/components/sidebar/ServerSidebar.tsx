@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState, type DragEvent, type ReactNode, type WheelEvent } from "react";
+import { memo, useCallback, useMemo, useRef, useState, type DragEvent, type ReactNode, type WheelEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { MessagesSquare, Settings } from "lucide-react";
 import type { MemberWithUser, PresenceStatus } from "@/types/shared.js";
@@ -8,6 +8,7 @@ import { useChatStore } from "@/stores/chat/index.js";
 import { useDMStore } from "@/stores/dm/index.js";
 import { useUIStore, type SidebarPosition } from "@/stores/ui.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
+import { useScrollMore } from "@/hooks/useScrollMore.js";
 import { speakingLevelOf } from "@/components/voice/speakingLevel.js";
 import { FluxLogo } from "@/components/FluxLogo.js";
 import { STATUS_LABELS, UserCard } from "./MemberList.js";
@@ -135,6 +136,9 @@ export function ServerSidebar() {
   const side = FACING[rail];
   const horizontal = rail === "top" || rail === "bottom";
   const roomOf = useVoiceRooms();
+  // The list scrolls with its scrollbar hidden: while more members lie past its end, that edge fades.
+  const membersRef = useRef<HTMLDivElement>(null);
+  useScrollMore(membersRef, horizontal ? "x" : "y");
 
   const [card, setCard] = useState<{ userId: string; anchor: HTMLElement } | null>(null);
   const [cardOpen, setCardOpen] = useState(false);
@@ -182,7 +186,7 @@ export function ServerSidebar() {
 
       <div className="rail-divider" aria-hidden="true" />
 
-      <div className="rail-members" role="list" aria-label="Members" onWheel={scrollSideways}>
+      <div ref={membersRef} className="rail-members" role="list" aria-label="Members" onWheel={scrollSideways}>
         {sortedMembers.map((m) => {
           const isSelf = m.userId === selfId;
           const room = roomOf.get(m.userId) ?? null;
