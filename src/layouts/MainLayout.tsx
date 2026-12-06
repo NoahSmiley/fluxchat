@@ -125,8 +125,8 @@ function MainView({ showingDMs }: { showingDMs: boolean }) {
   if (showingDMs) {
     if (activeDMChannelId) return <DMChatView />;
     return (
-      <EmptyState title="Direct messages">
-        Pick a conversation, or click someone on the rail to start one. Messages are end-to-end encrypted.
+      <EmptyState title="Pick a conversation">
+        Choose one on the left, or click someone on the rail to start one.
       </EmptyState>
     );
   }

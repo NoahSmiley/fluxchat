@@ -1,46 +1,12 @@
-/* ── The sidebar column's content: header, sections, empty lines, conversations ──
-   Rows sit 8px in from the column's edges; their state indicators sit on the column's edge. */
+/* ── The sidebar column's content: sections, empty lines, conversations ──
+   No header in either view, so the lists start at the same height. Rows sit 8px in from the
+   column's edges; their state indicators sit on the column's edge. */
 .channel-sidebar {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
   background: var(--bg-secondary);
-}
-
-/* 48px, the same height as the main view's header, so their hairlines meet. */
-.sidebar-header {
-  display: flex;
-  align-items: center;
-  flex-shrink: 0;
-  height: 48px;
-  padding: 0 var(--space-2);
-  border-bottom: 1px solid var(--border);
-}
-
-.sidebar-header-static {
-  display: flex;
-  align-items: center;
-  flex: 1;
-  gap: var(--space-2);
-  min-width: 0;
-  height: 32px;
-  padding: 0 var(--space-2);
-  font-size: var(--font-md);
-  line-height: var(--leading-md);
-  font-weight: var(--weight-semibold);
-  color: var(--text-primary);
-  border-radius: var(--radius-md);
-}
-
-.sidebar-header-note {
-  display: inline-flex;
-  flex-shrink: 0;
-  color: var(--text-muted);
-}
-.sidebar-header-note svg {
-  width: 14px;
-  height: 14px;
 }
 
 .sidebar-scroll {
@@ -86,6 +52,18 @@
 }
 .sidebar-section-title {
   color: var(--text-muted);
+}
+/* A mark right after the label (the DM lock), on the label's color. */
+.sidebar-section-note {
+  display: inline-flex;
+  margin-right: auto;
+  margin-left: var(--space-1-5);
+  color: var(--text-muted);
+  border-radius: var(--radius-xs);
+}
+.sidebar-section-note svg {
+  width: 12px;
+  height: 12px;
 }
 .sidebar-section-action {
   display: flex;

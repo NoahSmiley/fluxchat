@@ -87,8 +87,7 @@
 }
 
 .channel-row-name,
-.dm-row-name,
-.sidebar-header-title {
+.dm-row-name {
   flex: 1;
   min-width: 0;
 }

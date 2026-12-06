@@ -14,20 +14,21 @@ export function DMSidebar() {
   const { userStatuses, onlineUsers } = useChatStore(useShallow((s) => ({ userStatuses: s.userStatuses, onlineUsers: s.onlineUsers })));
   const conversations = [...dmChannels].sort((a, b) => a.otherUser.username.localeCompare(b.otherUser.username));
 
+  // No header, like the channel view: the list starts at the same height in both, and the lock
+  // on the section label says the conversations are end-to-end encrypted.
   return (
     <div className="channel-sidebar">
-      <header className="sidebar-header">
-        <div className="sidebar-header-static">
-          <span className="sidebar-header-title truncate">Direct messages</span>
-          <Tooltip content="End-to-end encrypted" describe={false}>
-            <span className="sidebar-header-note" role="img" aria-label="End-to-end encrypted"><Lock /></span>
-          </Tooltip>
-        </div>
-      </header>
       <div className="sidebar-scroll">
         <div className="sidebar-scroll-content">
           <section className="sidebar-section" aria-label="Conversations">
-            <SectionHeader title="Conversations" />
+            <SectionHeader
+              title="Conversations"
+              note={(
+                <Tooltip content="End-to-end encrypted" describe={false}>
+                  <span className="sidebar-section-note" role="img" aria-label="End-to-end encrypted"><Lock /></span>
+                </Tooltip>
+              )}
+            />
             {conversations.length === 0 && (
               <p className="sidebar-empty">No conversations yet. Click someone on the rail to message them.</p>
             )}
