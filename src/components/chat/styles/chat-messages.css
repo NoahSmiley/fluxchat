@@ -95,7 +95,7 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  /* useScrollAnchor holds the position itself, the same in Chromium and WebKit. */
+  /* useMessageWindow holds the position itself, the same in Chromium and WebKit. */
   overflow-anchor: none;
   outline: none;
 }
