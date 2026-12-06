@@ -1,9 +1,11 @@
 /* ── Call view: header, connection readout, participant grid, join card ──
    Tiles sit on --bg-tertiary; the speaking ring (Avatar, while someone speaks) is the only thing
-   that moves. Cyan marks what is actionable, active and speaking; danger marks muted,
-   deafened, live and failures. */
+   that moves. Cyan marks what is actionable, active (a live stream) and speaking; danger marks
+   your own muted mic, a poor connection and failures. */
 
+/* Positioned: the floating stream (screen-share-viewer.css) floats in its corners. */
 .voice-channel-view {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -19,10 +21,13 @@
   min-height: 0;
 }
 
-/* ── Header ── */
+/* ── Header ──
+   The tabs sit centered between the room and the readouts. In a narrow header the readouts drop
+   their words (CallHeader.tsx); if an alert's words still need more than half the room, the tabs
+   give way to the side rather than the readouts running under them. */
 .call-header {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
   align-items: center;
   gap: var(--space-4);
   height: 48px;
@@ -115,9 +120,11 @@
   color: var(--danger);
 }
 
-/* Three bars filled to the grade; unfilled bars stay as faint marks so the scale reads. */
+/* Three bars filled to the grade, here and in the voice panel; unfilled bars stay as faint marks so
+   the scale reads. */
 .call-signal {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: flex-end;
   gap: 2px;
   height: 12px;
@@ -126,6 +133,7 @@
   width: 3px;
   border-radius: 1px;
   background: color-mix(in srgb, var(--text-primary) 16%, transparent);
+  transition: background-color var(--dur-2) var(--ease-out);
 }
 .call-signal > span:nth-child(1) { height: 5px; }
 .call-signal > span:nth-child(2) { height: 8px; }
@@ -390,6 +398,12 @@
   padding: var(--space-6);
   overflow-y: auto;
 }
+/* More people below than fit (past nine in the smallest window): the foot fades, so the next row
+   reads as there to scroll to. A mask reads only alpha; the color is any opaque one. */
+.call-grid[data-more] {
+  -webkit-mask-image: linear-gradient(to bottom, var(--text-primary) calc(100% - var(--space-8)), transparent);
+  mask-image: linear-gradient(to bottom, var(--text-primary) calc(100% - var(--space-8)), transparent);
+}
 
 /* margin: auto centers the tiles while they fit and lets them scroll from the top when they don't. */
 .call-grid-tiles {
@@ -452,9 +466,14 @@
   text-overflow: ellipsis;
 }
 
+/* Someone else's mute or deafen is a calm fact, in gray as in the room card; your own muted mic is
+   the one worth red, so you never talk into it unheard. */
 .call-tile-state {
   display: inline-flex;
   flex-shrink: 0;
+  color: var(--text-muted);
+}
+.call-tile[data-self] .call-tile-state {
   color: var(--danger);
 }
 .call-tile-state svg {

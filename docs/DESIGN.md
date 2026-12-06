@@ -94,9 +94,10 @@ labels. No emoji in UI copy, no exclamation marks.
   `cubic-bezier(0.4, 0, 0.2, 1)`, so they move as one at the display's rate however busy the app
   is. Joining, the voice panel slides up from the sidebar's bottom edge and your room rides up
   from behind it, covering "Create room"; leaving, both slide back down out of the edge and
-  uncover it. Nothing in that swap fades. Elsewhere new pieces fade in rising 8px and leaving ones
-  fade out in place (140ms), showing what they last showed; a room card's surface stretches in
-  three pieces and clips its rows at its edge. Never animate height there.
+  uncover it. Opening your connected room slides the panel away the same way, and looking
+  elsewhere brings it back up. Nothing in that swap fades. Elsewhere new pieces fade in rising
+  8px and leaving ones fade out in place (140ms), showing what they last showed; a room card's
+  surface stretches in three pieces and clips its rows at its edge. Never animate height there.
 - Speaking is the only continuous motion: a ring that eases in while someone speaks and out when
   they stop, never a canned pulse. Also allowed: typing dots, a loading spinner.
 - `prefers-reduced-motion`: no transforms; fades of 90ms or less.
@@ -121,14 +122,34 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
 - **Composer**: one field with attach on the left and emoji plus send inside on the right; send is an
   icon that enables with text. Enter sends.
 - **Sidebar**: rooms live with the channels and show who is in them and who is speaking, not a card
-  pinned to the bottom. When connected, the voice panel at the bottom shows the room, connection
-  quality (the jitter buffer in ms on hover), mute, deafen and disconnect.
+  pinned to the bottom. When connected, the voice panel at the bottom shows the room, the
+  connection's grade (the figures on hover), mute, deafen and disconnect. While your connected
+  room is on screen the panel slides away, since the call's header and controls say the same.
+  The rail rings people in your room only in the DM view, where no room card shows them.
 - **Settings**: a centered sheet (up to 1000 x 760) over the scrim, not a full-window takeover. Left
   nav, page title, 11px section labels, rows with label and description on the left and the control
   on the right, hairlines between rows, no card per group. Small choice sets are segmented controls,
   not big tiles.
 - **Voice**: tiles on raised surfaces with the speaking ring, name, and mute and deafen state.
-  Connection details are available, in tabular numbers.
+  Tiles shrink to 176px before the grid scrolls, so nine people fit the smallest window. Other
+  people's mute and deafen marks are `--text-muted`; your own muted mic is the one in danger. A
+  live stream's badge is the accent (an active state). Leaving is one control everywhere: a red
+  icon on the danger tint when pointed at, in the tray and the voice panel alike, never a slab.
+- **Connection**: one grade, the worse of the round trip to the voice server and how deep jitter
+  pushes the engine's playout buffer, in one vocabulary (Good, Fair, Poor, Measuring,
+  Reconnecting) and one set of three bars, in the call header and the voice panel alike. The
+  figures are in the details, in tabular numbers. Below about 1040px of window width the
+  header's readouts keep their icons and drop their words (a problem keeps its words).
+- **Toasts and the floating stream** stay above the open view's bottom bar (the composer, or the
+  call's controls), which MainLayout reports as `--main-floor`, so they never cover Send or
+  Disconnect.
+- **Go live** in a short window (740px or less) puts the targets, smaller and two across, beside
+  the choices, so every choice shows without scrolling.
+- **The pop-out viewer** is titled after whose screen it shows ("maya's screen") in the system's
+  title bar, with no strip of its own under it. Its bar (Live, the figures, full screen) shows
+  only while there is a stream, and a failed or dropped connection offers Retry.
+- **Lists that scroll with a hidden scrollbar** (the call grid, the rail, Go Live's targets) fade
+  their end edge while more lies past it: a mask on the content, not a painted gradient.
 
 ## Removed
 
@@ -200,6 +221,8 @@ Rules for screens:
   no longer sets them.
 - **Initials avatars are graphite**, not a color per person: cyan is the only color, and identity is
   not one of its jobs. Profile headers are uploaded images only (`bannerBackground` in `src/lib/banner.ts`).
+- **Brand colors stay out.** Link embeds are a hairline card like any other: no site's color on
+  their edge.
 - **Speaking rings.** The native engine reports who is speaking but not how loud, so a ring sits at
   a steady 0.5 while someone speaks, until the engine sends levels. Under reduced motion the ring
   is simply on or off.
@@ -212,9 +235,10 @@ Rules for screens:
   allows a loading spinner.
 - **Modals leave the titlebar uncovered**, so the window can still be dragged and closed while a
   dialog is open.
-- **The floating screen-share player** sits on `--z-rail`, above the sidebars and under menus,
-  popovers and dialogs. **The emoji picker** sits on `--z-dropdown`, so the menu it opens on
-  right-click stays above it.
+- **The floating screen-share player** floats inside the main view, in its corners inset by
+  `--space-4`, below the 48px header and above the bottom bar, so it never covers the rail or the
+  sidebar. It sits on `--z-rail`, under menus, popovers and dialogs. **The emoji picker** sits on
+  `--z-dropdown`, so the menu it opens on right-click stays above it.
 - **Reduced motion** sets `--motion: 0` and clamps durations to 90ms. Animations not built on the
   tokens finish at once (primitives opt out with `.ui-motion`).
 - **lucide icons** are drawn at stroke 1.75 everywhere by one rule in base.css (`svg.lucide`).

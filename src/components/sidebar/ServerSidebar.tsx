@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState, type DragEvent, type ReactNode, type WheelEvent } from "react";
+import { memo, useCallback, useMemo, useRef, useState, type DragEvent, type ReactNode, type WheelEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { MessagesSquare, Settings } from "lucide-react";
 import type { MemberWithUser, PresenceStatus } from "@/types/shared.js";
@@ -8,6 +8,7 @@ import { useChatStore } from "@/stores/chat/index.js";
 import { useDMStore } from "@/stores/dm/index.js";
 import { useUIStore, type SidebarPosition } from "@/stores/ui.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
+import { useScrollMore } from "@/hooks/useScrollMore.js";
 import { speakingLevelOf } from "@/components/voice/speakingLevel.js";
 import { FluxLogo } from "@/components/FluxLogo.js";
 import { STATUS_LABELS, UserCard } from "./MemberList.js";
@@ -58,7 +59,7 @@ const RailMember = memo(function RailMember({ member, status, isSelf, isOnline, 
   isOnline: boolean;
   /** The room they're in, if any. */
   room: string | null;
-  /** In your room: their avatar rings while they talk. */
+  /** In your room, while its card is off screen: their avatar rings while they talk. */
   speaking: boolean;
   selected: boolean;
   side: Side;
@@ -111,9 +112,9 @@ const RailMember = memo(function RailMember({ member, status, isSelf, isOnline, 
 });
 
 /**
- * The rail: the Flux mark (home), direct messages, everyone on the server with their presence (and
- * a speaking ring for people in your room), and settings. It runs down the left or right edge, or
- * along the top or bottom as a bar.
+ * The rail: the Flux mark (home), direct messages, everyone on the server with their presence, and
+ * settings. It runs down the left or right edge, or along the top or bottom as a bar. In the DM
+ * view, where no room card shows who is talking, people in your room ring while they speak.
  */
 export function ServerSidebar() {
   const { servers, selectServer, members, onlineUsers, userStatuses, userActivities } = useChatStore(useShallow((s) => ({
@@ -122,18 +123,22 @@ export function ServerSidebar() {
   })));
   const selfId = useAuthStore((s) => s.user?.id);
   const showingDMs = useDMStore((s) => s.showingDMs);
-  // Who's in your room (from the voice connection, so it holds in the DM view too).
+  // Who's in your room (from the voice connection, so it holds in the DM view too). Beside the
+  // channels your room's card rings them, so the rail doesn't say it again.
   const { connected, voiceParticipants } = useVoiceStore(useShallow((s) => ({
     connected: !!s.connectedChannelId, voiceParticipants: s.participants,
   })));
-  const inYourRoom = useMemo(
-    () => new Set(connected ? voiceParticipants.map((p) => p.userId) : []),
-    [connected, voiceParticipants],
+  const ringing = useMemo(
+    () => new Set(connected && showingDMs ? voiceParticipants.map((p) => p.userId) : []),
+    [connected, showingDMs, voiceParticipants],
   );
   const rail = useUIStore((s) => s.sidebarPosition);
   const side = FACING[rail];
   const horizontal = rail === "top" || rail === "bottom";
   const roomOf = useVoiceRooms();
+  // The list scrolls with its scrollbar hidden: while more members lie past its end, that edge fades.
+  const membersRef = useRef<HTMLDivElement>(null);
+  useScrollMore(membersRef, horizontal ? "x" : "y");
 
   const [card, setCard] = useState<{ userId: string; anchor: HTMLElement } | null>(null);
   const [cardOpen, setCardOpen] = useState(false);
@@ -181,7 +186,7 @@ export function ServerSidebar() {
 
       <div className="rail-divider" aria-hidden="true" />
 
-      <div className="rail-members" role="list" aria-label="Members" onWheel={scrollSideways}>
+      <div ref={membersRef} className="rail-members" role="list" aria-label="Members" onWheel={scrollSideways}>
         {sortedMembers.map((m) => {
           const isSelf = m.userId === selfId;
           const room = roomOf.get(m.userId) ?? null;
@@ -193,7 +198,7 @@ export function ServerSidebar() {
               isSelf={isSelf}
               isOnline={onlineUsers.has(m.userId)}
               room={room?.name ?? null}
-              speaking={inYourRoom.has(m.userId)}
+              speaking={ringing.has(m.userId)}
               selected={cardOpen && card?.userId === m.userId}
               side={side}
               onOpen={openMember}

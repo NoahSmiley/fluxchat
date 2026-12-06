@@ -3,7 +3,6 @@ import { useShallow } from "zustand/react/shallow";
 import { useChatStore, teardownChatEvents } from "@/stores/chat/index.js";
 import { useDMStore } from "@/stores/dm/index.js";
 import { useUIStore } from "@/stores/ui.js";
-import { useVoiceStore } from "@/stores/voice/index.js";
 import { gateway } from "@/lib/ws.js";
 import { glide } from "@/lib/glide.js";
 import { requestNotificationPermission } from "@/lib/notifications.js";
@@ -18,7 +17,8 @@ import { DMChatView } from "@/components/chat/DMChatView.js";
 import { VoiceChannelView } from "@/components/voice/VoiceChannelView.js";
 import { VoiceStatusBar } from "@/components/voice/VoiceStatusBar.js";
 import { RoomToasts } from "@/components/voice/RoomToasts.js";
-import { PinnedStreamFloating } from "@/components/voice/PinnedStreamFloating.js";
+import { FloatingStream } from "@/components/voice/FloatingStream.js";
+import { useMainFloor } from "./mainFloor.js";
 
 const SettingsModal = lazy(() => import("@/components/SettingsModal.js").then((m) => ({ default: m.SettingsModal })));
 
@@ -94,25 +94,6 @@ function EmptyState({ title, children }: { title?: string; children?: ReactNode 
   );
 }
 
-/** While in voice but looking elsewhere, keep the pinned (or first) screen share visible. */
-function FloatingStream({ viewingVoice }: { viewingVoice: boolean }) {
-  const { screenSharers, pinnedScreenShare, connectedChannelId } = useVoiceStore(useShallow((s) => ({
-    screenSharers: s.screenSharers, pinnedScreenShare: s.pinnedScreenShare, connectedChannelId: s.connectedChannelId,
-  })));
-  const pinnedId = pinnedScreenShare ?? screenSharers[0]?.participantId;
-  const sharer = screenSharers.find((s) => s.participantId === pinnedId);
-  if (viewingVoice || !connectedChannelId || !sharer) return null;
-
-  return (
-    <PinnedStreamFloating
-      participantId={sharer.participantId}
-      identity={sharer.identity}
-      username={sharer.username}
-      onGoToStreams={() => useChatStore.getState().selectChannel(connectedChannelId)}
-    />
-  );
-}
-
 function MainView({ showingDMs }: { showingDMs: boolean }) {
   const activeDMChannelId = useDMStore((s) => s.activeDMChannelId);
   const { activeServerId, activeChannelId, activeChannelType, hasTextChannels } = useChatStore(useShallow((s) => ({
@@ -162,6 +143,8 @@ export function MainLayout() {
   })));
   const showingDMs = useDMStore((s) => s.showingDMs);
   const sidebar = useSidebarWidth();
+  const [main, setMain] = useState<HTMLElement | null>(null);
+  useMainFloor(main);
 
   useEffect(() => {
     gateway.connect();
@@ -192,7 +175,7 @@ export function MainLayout() {
           <ResizeHandle onResize={sidebar.resize} onCommit={sidebar.commit} />
         </aside>
       )}
-      <main className="app-main main-content"><MainView showingDMs={showingDMs} /></main>
+      <main ref={setMain} className="app-main main-content"><MainView showingDMs={showingDMs} /></main>
       <Suspense fallback={null}><SettingsModal /></Suspense>
       <RoomToasts />
       <FloatingStream viewingVoice={!showingDMs && viewingVoice} />

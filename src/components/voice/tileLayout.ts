@@ -2,12 +2,13 @@ import { useLayoutEffect, useState, type RefObject } from "react";
 
 /**
  * Sizes the call grid: the column count that makes tiles largest in the space available, with
- * every tile the same size. Below the minimum width tiles stop shrinking and the grid scrolls.
+ * every tile the same size. Below the minimum width tiles stop shrinking and the grid scrolls:
+ * in the smallest window that is past nine people.
  */
 
 export const TILE_GAP = 12;
 const TILE_ASPECT = 16 / 10;
-const MIN_TILE_WIDTH = 220;
+const MIN_TILE_WIDTH = 176;
 /** Larger tiles would only be more empty space around the same avatar. */
 const MAX_TILE_WIDTH = 440;
 /** Layouts whose tiles are at least this share of the largest count as just as good. */
@@ -46,11 +47,12 @@ export function tileLayout(count: number, width: number, height: number): TileLa
   return { columns, tileWidth, tileHeight: Math.round(tileWidth / TILE_ASPECT) };
 }
 
-/** The avatar for a tile this wide: 96px on large tiles, 80 on medium, 72 on the smallest. */
+/** The avatar for a tile this wide: 96px on large tiles, 80 and 72 on medium ones, 56 on the smallest. */
 export function avatarSizeFor(tileWidth: number): number {
   if (tileWidth >= 340) return 96;
   if (tileWidth >= 260) return 80;
-  return 72;
+  if (tileWidth >= 220) return 72;
+  return 56;
 }
 
 /** The layout for `count` tiles in `ref`'s content box, kept current as it resizes. */

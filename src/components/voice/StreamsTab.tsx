@@ -50,7 +50,7 @@ function NativeStreamBar({ viewers }: { viewers: number }) {
   return (
     <section className="stream-own" aria-label="Your stream">
       <div className="stream-own-status">
-        <Badge tone={phase === "live" ? "danger" : "neutral"} variant={phase === "live" ? "solid" : undefined}>{PHASE_LABEL[phase]}</Badge>
+        <Badge tone={phase === "live" ? "accent" : "neutral"} variant={phase === "live" ? "solid" : undefined}>{PHASE_LABEL[phase]}</Badge>
         <span className="stream-own-title" title={live.target.name}>Streaming {live.target.name}</span>
         <span className="stream-own-viewers" title={`${viewers} can watch`}>
           <Eye aria-hidden="true" />
