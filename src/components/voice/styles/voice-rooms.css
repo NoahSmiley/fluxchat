@@ -100,11 +100,29 @@
   transform: rotate(90deg);
 }
 
+/* The lock after a locked room's name. For the room's creator and admins it is a button that
+   toggles it (JoinVoiceSection.tsx): the same 12px lock while the room is locked, and an open
+   lock while the row is pointed at or focused and the room is open. One lock, never two. */
 .room-row-lock {
   flex-shrink: 0;
   width: 12px;
   height: 12px;
   color: var(--text-muted);
+}
+.room-row .room-row-lock-toggle {
+  --ib-size: 22px;
+  --ib-icon: 12px;
+  --ib-fg: var(--text-muted);
+  margin-left: calc(-1 * var(--space-1));
+}
+.room-row-lock-toggle:not([data-locked]) {
+  display: none;
+}
+.room-row:is(:hover, :focus-within) .room-row-lock-toggle {
+  display: inline-flex;
+}
+.room-row-lock-toggle:focus-visible {
+  outline-offset: -2px;
 }
 
 .room-row {
@@ -123,9 +141,13 @@
   color: var(--text-primary);
 }
 
-/* The rest of it is shared with a person's row (voice-sidebar.css). */
+/* The rest of it is shared with a person's row (voice-sidebar.css). It is as wide as the name, so
+   the lock sits right after it; the count (or the faces) goes to the row's end. */
 .room-row-main {
   padding: 0 var(--space-1-5);
+}
+button.room-row-main {
+  flex: 0 1 auto;
 }
 
 .room-row-name {
@@ -139,19 +161,12 @@
 .room-row-count {
   flex-shrink: 0;
   min-width: 16px;
+  margin-left: auto;
   padding: 0 var(--space-1);
   font-size: var(--font-xs);
   line-height: var(--leading-xs);
   color: var(--text-muted);
   text-align: right;
-}
-
-/* Lock and unlock (the room's creator and admins), while the row is hovered or focused. */
-.room-row-action {
-  display: none;
-}
-.room-row:is(:hover, :focus-within) .room-row-action {
-  display: inline-flex;
 }
 
 /* In it: the name reads as yours. */
@@ -185,6 +200,7 @@
   align-items: center;
   flex-shrink: 0;
   margin-right: var(--space-1);
+  margin-left: auto;
 }
 .room-stack > .ui-avatar {
   outline: 2px solid var(--bg-tertiary);
