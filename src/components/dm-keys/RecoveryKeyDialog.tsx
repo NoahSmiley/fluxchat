@@ -76,10 +76,13 @@ function ShowKey({ dialog }: { dialog: RecoveryDialog }) {
       // Clipboard access was denied; the key is still on screen.
     }
   };
+  // The shell asks where in a save dialog (Documents first) and answers with the path, or null
+  // when the person cancelled.
   const save = async () => {
     setSaveError(false);
     try {
-      setSaved((await invoke<string | null>("save_recovery_key", { contents: fileText(dialog.digits, username) })) ?? "");
+      const path = await invoke<string | null>("save_recovery_key", { contents: fileText(dialog.digits, username) });
+      if (path) setSaved(path);
     } catch {
       setSaveError(true);
     }
@@ -95,7 +98,7 @@ function ShowKey({ dialog }: { dialog: RecoveryDialog }) {
           <Button size="sm" icon={<Download />} onClick={save}>Save to file</Button>
         </div>
       </div>
-      {saved !== null && <p className="dm-keys-note">{saved ? `Saved as ${saved}` : "Saved."}</p>}
+      {saved && <p className="dm-keys-note">Saved as {saved}</p>}
       {saveError && <DialogError>The file couldn't be saved. Copy the key instead.</DialogError>}
       <p className="dm-keys-note">Keep it where you keep other important things: a password manager, or on paper.</p>
     </div>

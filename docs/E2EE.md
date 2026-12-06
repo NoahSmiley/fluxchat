@@ -316,8 +316,9 @@ opens no later version.
 ## Setting up
 
 The first time DMs are opened after the update (once per account and computer), "Save your recovery
-key", with Later. Copy; Save to file (`Flux recovery key.txt` in Downloads, never over another file,
-readable by its owner only); then two random groups of it typed back. Only then is anything written.
+key", with Later. Copy; Save to file (the system's save dialog, opening in Documents with `Flux recovery
+key.txt`; the file is readable by its owner only); then two random groups of it typed back. Only then
+is anything written.
 The account key is the install key if the account's key history has it, so nothing changes for anyone,
 else a new key. The ring starts with it and the install key, and goes up as version 1 (`expectedVersion`
 0; a 409 means another computer set the account up meanwhile, and this one becomes locked). Later is

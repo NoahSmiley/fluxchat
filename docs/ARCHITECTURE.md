@@ -74,7 +74,8 @@ locally" field on the login screen rely on it.
 
 Tauri 2 loads the Vite dev server in debug builds and the bundled `dist/` in release builds, in a
 frameless window with the client's own title bar. The shell adds the shell (open URLs), updater,
-process (relaunch) and notification plugins, plus these commands:
+process (relaunch), notification and dialog plugins, plus these commands (the dialog plugin is driven
+from Rust only, so no capability grants the webview a dialog):
 
 | Command | Purpose |
 | --- | --- |
@@ -84,7 +85,7 @@ process (relaunch) and notification plugins, plus these commands:
 | `detect_activity` | Matches running processes against known games and Spotify; the client polls it every 15 seconds while in a voice room and publishes the result as the user's activity |
 | `start_oauth_listener` | Receives the Spotify OAuth redirect on `127.0.0.1:29170` and forwards it to the server's callback |
 | `device_name` | The computer's network name, for the account's list of computers (`docs/E2EE.md`, "Computers") |
-| `save_recovery_key` | Writes the DM recovery key's text to Downloads as `Flux recovery key.txt` (never over another file, owner-only on macOS and Linux) and returns the path |
+| `save_recovery_key` | Asks where to save the DM recovery key in the system's save dialog (Documents, `Flux recovery key.txt`), writes it there owner-only on macOS and Linux, and returns the path (null if cancelled) |
 | `start_global_key_listen`, `stop_global_key_listen` | Windows only: low-level keyboard/mouse hook for push-to-talk and push-to-mute while Flux is unfocused; each press mutes or unmutes the native voice engine directly, then is reported as `global-key-down` / `global-key-up` |
 | `voice_*` | The native voice engine (next section): `voice_join`, `voice_leave`, `voice_set_muted`, `voice_set_deafened`, `voice_set_participant_volume`, `voice_set_bitrate`, `voice_configure` (devices, noise model, echo cancellation, gain control, gating, volumes), `voice_devices`, `voice_models`, `voice_mic_test`; everything it reports arrives as `voice-event` events |
 
