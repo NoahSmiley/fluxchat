@@ -230,6 +230,10 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
             relay.ready(&channel_id, &conn.user.id, conn.id, epoch);
             Ok(())
         }
+        ClientEvent::DmLink { to, payload } => {
+            dm::relay_link(state, conn, to, payload).await;
+            Ok(())
+        }
         ClientEvent::Ping => Ok(()),
     };
     if let Err(e) = result {

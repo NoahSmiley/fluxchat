@@ -124,6 +124,53 @@ CREATE TABLE IF NOT EXISTS "dm_messages" (
 );
 CREATE INDEX IF NOT EXISTS idx_dm_messages_channel_time ON dm_messages(dm_channel_id, created_at);
 
+-- DM keys (docs/E2EE.md, "Direct messages"). Every DM public key each user has uploaded, never
+-- deleted: reading an older message takes the key it was sent with.
+CREATE TABLE IF NOT EXISTS "dm_public_keys" (
+    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    public_key TEXT NOT NULL,
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    PRIMARY KEY (user_id, public_key)
+);
+
+-- Each account's DM key ring, sealed by its apps with a backup key the server never sees.
+-- public_key is the ring's current key, sealed_key the backup key sealed by the recovery
+-- key, device_keys the backup key sealed for each of the account's computers (JSON object).
+-- Versions count up from 1 and are never deleted, so an older recovery key still opens the
+-- version it sealed.
+CREATE TABLE IF NOT EXISTS "dm_key_backups" (
+    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    public_key TEXT NOT NULL,
+    sealed_key TEXT NOT NULL,
+    device_keys TEXT NOT NULL,
+    data TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, version)
+);
+
+-- When each of an account's computers last started. Their names and keys are in the ring.
+CREATE TABLE IF NOT EXISTS "dm_devices" (
+    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    PRIMARY KEY (user_id, id)
+);
+
+-- Earlier conversation keys that one person in a DM re-shared with the other after the
+-- other's key changed, sealed under their current conversation key.
+CREATE TABLE IF NOT EXISTS "dm_key_shares" (
+    id TEXT PRIMARY KEY,
+    dm_channel_id TEXT NOT NULL REFERENCES "dm_channels"(id) ON DELETE CASCADE,
+    sender_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    recipient_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    data TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_dm_key_shares_recipient ON dm_key_shares(recipient_id, dm_channel_id);
+
 CREATE TABLE IF NOT EXISTS "attachments" (
     id TEXT PRIMARY KEY,
     message_id TEXT REFERENCES "messages"(id) ON DELETE CASCADE,

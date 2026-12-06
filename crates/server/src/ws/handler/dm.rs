@@ -1,8 +1,45 @@
+use std::collections::HashSet;
+
 use super::Connection;
 use crate::models::DmMessage;
 use crate::routes::dms::dm_participants;
 use crate::ws::events::ServerEvent;
 use crate::AppState;
+
+/// The largest linking message relayed. Real ones are a few hundred bytes (keys, a code
+/// commitment) to a few KB (the sealed backup key).
+const MAX_LINK_MESSAGE_LEN: usize = 64 * 1024;
+
+/// Relays a linking message between connections of the same user only (docs/E2EE.md,
+/// "Linking a computer"): to `to` if it is one of theirs, else to all their other
+/// connections. Nothing is stored.
+pub(super) async fn relay_link(
+    state: &AppState,
+    conn: &Connection,
+    to: Option<u64>,
+    payload: serde_json::Value,
+) {
+    if !payload.is_object() || payload.to_string().len() > MAX_LINK_MESSAGE_LEN {
+        return;
+    }
+    let event = ServerEvent::DmLink {
+        from: conn.id,
+        payload,
+    };
+    let gateway = &state.gateway;
+    match to {
+        Some(to) if to != conn.id => {
+            gateway
+                .send_to_own_connection(&conn.user.id, to, &event)
+                .await;
+        }
+        Some(_) => {}
+        None => {
+            let me = HashSet::from([conn.user.id.clone()]);
+            gateway.send_to_users(&me, &event, Some(conn.id)).await;
+        }
+    }
+}
 
 /// Subscribes to a conversation's messages, if the user is one of its two people.
 pub(super) async fn join_dm(

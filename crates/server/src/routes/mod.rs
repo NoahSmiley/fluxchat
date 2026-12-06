@@ -106,6 +106,21 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/users/me", patch(users::update_me))
         .route("/users/me/public-key", put(keys::set_public_key))
         .route("/users/{userId}/public-key", get(keys::get_public_key))
+        .route("/users/{userId}/public-keys", get(keys::list_public_keys))
+        .route(
+            "/users/me/dm-key-backup",
+            get(keys::get_backup).put(keys::put_backup),
+        )
+        .route("/users/me/dm-key-backups", get(keys::list_backups))
+        .route("/users/me/dm-devices", get(keys::list_devices))
+        .route(
+            "/users/me/dm-devices/{deviceId}",
+            put(keys::touch_device).delete(keys::forget_device),
+        )
+        .route(
+            "/dms/{dmChannelId}/key-shares",
+            get(keys::list_key_shares).post(keys::share_keys),
+        )
         .route("/voice/token", post(voice::get_token))
         .route(
             "/upload",
