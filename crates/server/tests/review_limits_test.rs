@@ -40,14 +40,14 @@ async fn key_history_has_no_cap() {
         let status = server
             .put("/api/users/me/public-key")
             .authorization_bearer(&mallory)
-            .json(&json!({ "publicKey": format!("key-{i}") }))
+            .json(&json!({ "publicKey": common::public_key(i) }))
             .await
             .status_code();
         assert_eq!(status, StatusCode::NO_CONTENT);
     }
     // Set up, then keep uploading through the 0.6 route: 409, but recorded.
     let backup = json!({
-        "expectedVersion": 0, "publicKey": "key-0", "sealedKey": "c2VhbGVk",
+        "expectedVersion": 0, "publicKey": common::public_key(0), "sealedKey": "c2VhbGVk",
         "deviceKeys": {}, "data": "ring", "pastPublicKeys": [],
     });
     let status = server
@@ -61,7 +61,7 @@ async fn key_history_has_no_cap() {
         let status = server
             .put("/api/users/me/public-key")
             .authorization_bearer(&mallory)
-            .json(&json!({ "publicKey": format!("key-{i}") }))
+            .json(&json!({ "publicKey": common::public_key(i) }))
             .await
             .status_code();
         assert_eq!(status, StatusCode::CONFLICT);
@@ -108,7 +108,7 @@ async fn backup_versions_have_no_cap() {
             .put("/api/users/me/dm-key-backup")
             .authorization_bearer(&mallory)
             .json(&json!({
-                "expectedVersion": v, "publicKey": "k", "sealedKey": "c2VhbGVk",
+                "expectedVersion": v, "publicKey": common::public_key(0), "sealedKey": "c2VhbGVk",
                 "deviceKeys": {}, "data": data, "pastPublicKeys": [],
             }))
             .await

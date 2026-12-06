@@ -45,6 +45,8 @@ pub struct AppState {
     pub search_slots: Semaphore,
     /// Fresh Athion approvals for DM key changes, not yet used.
     pub reauth: reauth::Grants,
+    /// When each user's DM key change was last announced (routes::keys).
+    pub key_announcements: routes::keys::Announcements,
 }
 
 impl AppState {
@@ -68,6 +70,7 @@ impl AppState {
             youtube_url_cache: RwLock::default(),
             search_slots: Semaphore::new(SEARCHES_AT_ONCE),
             reauth: reauth::Grants::default(),
+            key_announcements: routes::keys::Announcements::default(),
         })
     }
 }

@@ -44,6 +44,10 @@ const UPGRADES: &[&str] = &[
     // The seed of the old preset "doppler" headers, which no account had left
     // when they were removed: headers are uploaded images now.
     r#"ALTER TABLE "user" DROP COLUMN banner_pattern_seed"#,
+    // DM keys: who wrote each backup version, and which computer each session is.
+    r#"ALTER TABLE "dm_key_backups" ADD COLUMN writer TEXT"#,
+    r#"ALTER TABLE "dm_key_backups" ADD COLUMN signature TEXT"#,
+    r#"ALTER TABLE "session" ADD COLUMN dm_device_id TEXT"#,
 ];
 
 /// One-time repairs of existing data, applied in order after UPGRADES. Unlike those they are not

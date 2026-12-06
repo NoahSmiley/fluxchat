@@ -9,6 +9,22 @@ use std::sync::Arc;
 
 pub const UPLOAD_DIR: &str = "/tmp/flux-test-uploads";
 
+/// A DM public key as the apps send it, base64 of a P-256 JWK: a different point for each `n`.
+pub fn public_key(n: u64) -> String {
+    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+    use base64::Engine;
+    use p256::elliptic_curve::sec1::ToEncodedPoint;
+    let point = (p256::ProjectivePoint::GENERATOR * p256::Scalar::from(n + 1)).to_affine();
+    let encoded = point.to_encoded_point(false);
+    let jwk = serde_json::json!({
+        "kty": "EC",
+        "crv": "P-256",
+        "x": URL_SAFE_NO_PAD.encode(encoded.x().expect("x")),
+        "y": URL_SAFE_NO_PAD.encode(encoded.y().expect("y")),
+    });
+    STANDARD.encode(jwk.to_string())
+}
+
 /// The app with a fresh database, driven in-process.
 pub async fn setup() -> (TestServer, SqlitePool) {
     let pool = setup_test_db().await;

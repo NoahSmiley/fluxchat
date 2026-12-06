@@ -27,7 +27,9 @@ CREATE TABLE IF NOT EXISTS "session" (
     ipAddress TEXT,
     userAgent TEXT,
     createdAt TEXT NOT NULL,
-    updatedAt TEXT NOT NULL
+    updatedAt TEXT NOT NULL,
+    -- The DM computer (docs/E2EE.md, "Computers") this session belongs to, once its app says.
+    dm_device_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS "account" (
@@ -136,9 +138,10 @@ CREATE TABLE IF NOT EXISTS "dm_public_keys" (
 
 -- Each account's DM key ring, sealed by its apps with a backup key the server never sees.
 -- public_key is the ring's current key, sealed_key the backup key sealed by the recovery
--- key, device_keys the backup key sealed for each of the account's computers (JSON object).
--- Versions count up from 1 and are never deleted, so an older recovery key still opens the
--- version it sealed.
+-- key, device_keys the backup key sealed for each of the account's computers (JSON object),
+-- writer the computer that wrote the version and signature its signature over it (the apps
+-- check both). Versions count up from 1. The newest eight are kept, and the newest version of
+-- up to eight earlier sealed keys, so an older recovery key still opens a version it sealed.
 CREATE TABLE IF NOT EXISTS "dm_key_backups" (
     user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
     version INTEGER NOT NULL,
@@ -147,6 +150,8 @@ CREATE TABLE IF NOT EXISTS "dm_key_backups" (
     device_keys TEXT NOT NULL,
     data TEXT NOT NULL,
     created_at TEXT NOT NULL,
+    writer TEXT,
+    signature TEXT,
     PRIMARY KEY (user_id, version)
 );
 
@@ -157,6 +162,15 @@ CREATE TABLE IF NOT EXISTS "dm_devices" (
     created_at TEXT NOT NULL,
     last_seen TEXT NOT NULL,
     PRIMARY KEY (user_id, id)
+);
+
+-- Computers removed from an account: their sessions were signed out, and no session may
+-- claim them again.
+CREATE TABLE IF NOT EXISTS "dm_removed_devices" (
+    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    device_id TEXT NOT NULL,
+    removed_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, device_id)
 );
 
 -- Earlier conversation keys that one person in a DM re-shared with the other after the

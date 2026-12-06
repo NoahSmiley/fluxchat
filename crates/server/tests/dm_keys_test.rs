@@ -6,14 +6,43 @@ mod common;
 
 use axum::http::StatusCode;
 use axum_test::TestServer;
-use common::ws_helpers::{drain_messages, send_json, start_server, ws_connect, WsStream};
+use common::ws_helpers::{
+    drain_messages, send_json, start_server, start_server_with, ws_connect, WsStream,
+};
+use flux_server::config::Config;
+use futures::StreamExt;
 use serde_json::{json, Value};
+use std::time::Duration;
+use tokio_tungstenite::tungstenite::Message;
+
+/// The key names these tests use, each a different valid key (common::public_key).
+const NAMES: &[&str] = &[
+    "a1", "a2", "account", "k", "k1", "k2", "k3", "k-other", "old-install-key", "alice-key",
+    "bob-key", "b1", "intruder",
+];
+
+/// The key a test calls `name`; anything else (a malformed key) as it is.
+fn k(name: &str) -> String {
+    NAMES
+        .iter()
+        .position(|n| *n == name)
+        .map_or_else(|| name.to_string(), |i| common::public_key(i as u64))
+}
+
+/// The name of a key `k` made.
+fn name(key: &Value) -> String {
+    let key = key.as_str().unwrap_or_default();
+    NAMES
+        .iter()
+        .find(|n| k(n) == key)
+        .map_or_else(|| key.to_string(), |n| n.to_string())
+}
 
 async fn put_public_key(server: &TestServer, token: &str, key: &str) -> StatusCode {
     server
         .put("/api/users/me/public-key")
         .authorization_bearer(token)
-        .json(&json!({ "publicKey": key }))
+        .json(&json!({ "publicKey": k(key) }))
         .await
         .status_code()
 }
@@ -26,12 +55,12 @@ async fn public_keys(server: &TestServer, token: &str, user_id: &str) -> Value {
         .json()
 }
 
-fn history(keys: &Value) -> Vec<&str> {
-    let mut out: Vec<&str> = keys["keys"]
+fn history(keys: &Value) -> Vec<String> {
+    let mut out: Vec<String> = keys["keys"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|k| k["publicKey"].as_str().unwrap())
+        .map(|key| name(&key["publicKey"]))
         .collect();
     out.sort_unstable();
     out
@@ -40,7 +69,7 @@ fn history(keys: &Value) -> Vec<&str> {
 fn backup(expected: i64, key: &str) -> Value {
     json!({
         "expectedVersion": expected,
-        "publicKey": key,
+        "publicKey": k(key),
         "sealedKey": "c2VhbGVk",
         "deviceKeys": { "device-1": "d3JhcHBlZA==" },
         "data": format!("ring-for-{key}"),
@@ -81,7 +110,7 @@ async fn every_uploaded_public_key_is_kept() {
         assert_eq!(put_public_key(&server, &alice, key).await, StatusCode::NO_CONTENT);
     }
     let keys = public_keys(&server, &bob, &alice_id).await;
-    assert_eq!(keys["current"], "a2");
+    assert_eq!(name(&keys["current"]), "a2");
     assert_eq!(keys["setUp"], false);
     assert_eq!(history(&keys), ["a1", "a2"]);
     // The old route still answers with the current key only.
@@ -90,7 +119,7 @@ async fn every_uploaded_public_key_is_kept() {
         .authorization_bearer(&bob)
         .await
         .json();
-    assert_eq!(current["publicKey"], "a2");
+    assert_eq!(name(&current["publicKey"]), "a2");
 
     let res = server
         .get("/api/users/nobody/public-keys")
@@ -155,18 +184,19 @@ async fn a_set_up_account_keeps_its_key_against_0_6_uploads() {
 
     let (status, _) = put_backup(&server, &alice, &backup(0, "account")).await;
     assert_eq!(status, StatusCode::OK);
-    // A 0.6 computer of hers starts: its key is kept in the history, but stays not current.
+    // A 0.6 computer of hers starts: refused, and its key isn't recorded either: once she is
+    // set up, keys others read with come only from her backups.
     assert_eq!(put_public_key(&server, &alice, "a2").await, StatusCode::CONFLICT);
     let keys = public_keys(&server, &bob, &alice_id).await;
-    assert_eq!(keys["current"], "account");
+    assert_eq!(name(&keys["current"]), "account");
     assert_eq!(keys["setUp"], true);
-    assert_eq!(history(&keys), ["a1", "a2", "account"]);
+    assert_eq!(history(&keys), ["a1", "account"]);
     let current: Value = server
         .get(&format!("/api/users/{alice_id}/public-key"))
         .authorization_bearer(&bob)
         .await
         .json();
-    assert_eq!(current["publicKey"], "account");
+    assert_eq!(name(&current["publicKey"]), "account");
 }
 
 #[tokio::test]
@@ -193,7 +223,7 @@ async fn a_backup_is_written_only_over_the_version_its_writer_read() {
     let (status, body) = put_backup(&server, &alice, &backup(0, "k-other")).await;
     assert_eq!((status, body["version"].as_i64()), (StatusCode::CONFLICT, Some(1)));
     let mut next = backup(1, "k2");
-    next["pastPublicKeys"] = json!(["k1", "old-install-key"]);
+    next["pastPublicKeys"] = json!([k("k1"), k("old-install-key")]);
     let (status, body) = put_backup(&server, &alice, &next).await;
     assert_eq!((status, body["version"].as_i64()), (StatusCode::OK, Some(2)));
     let (status, _) = put_backup(&server, &alice, &backup(1, "k3")).await;
@@ -201,7 +231,7 @@ async fn a_backup_is_written_only_over_the_version_its_writer_read() {
 
     let now = latest(alice.clone()).await;
     assert_eq!(now["version"], 2);
-    assert_eq!(now["publicKey"], "k2");
+    assert_eq!(name(&now["publicKey"]), "k2");
     assert_eq!(now["data"], "ring-for-k2");
     assert_eq!(now["sealedKey"], "c2VhbGVk");
     assert_eq!(now["deviceKeys"], json!({ "device-1": "d3JhcHBlZA==" }));
@@ -230,7 +260,7 @@ async fn a_backup_is_written_only_over_the_version_its_writer_read() {
     assert_eq!(numbers, [2, 1]);
 
     let keys = public_keys(&server, &bob, &alice_id).await;
-    assert_eq!(keys["current"], "k2");
+    assert_eq!(name(&keys["current"]), "k2");
     assert_eq!(history(&keys), ["k1", "k2", "old-install-key"]);
 }
 
@@ -370,7 +400,7 @@ async fn key_changes_reach_the_people_who_need_them() {
         client
             .put(format!("{base}/api/users/me/public-key"))
             .bearer_auth(&alice)
-            .json(&json!({ "publicKey": key }))
+            .json(&json!({ "publicKey": k(key) }))
             .send()
     };
 
@@ -415,7 +445,7 @@ async fn key_changes_reach_the_people_who_need_them() {
     let bob_upload = reqwest::Client::new()
         .put(format!("{base}/api/users/me/public-key"))
         .bearer_auth(&bob)
-        .json(&json!({ "publicKey": "b1" }))
+        .json(&json!({ "publicKey": k("b1") }))
         .send()
         .await
         .unwrap();
@@ -551,7 +581,8 @@ async fn re_shared_keys_reach_only_the_other_person() {
 #[tokio::test]
 async fn computers_are_seen_per_account() {
     let (server, pool) = common::setup().await;
-    let (_, alice) = common::create_test_user(&pool, "alice").await;
+    let (alice_id, alice) = common::create_test_user(&pool, "alice").await;
+    let windows = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
     let (_, bob) = common::create_test_user(&pool, "bob").await;
     let list = |token: String| {
         let server = &server;
@@ -563,11 +594,11 @@ async fn computers_are_seen_per_account() {
                 .json::<Value>()
         }
     };
-    // The apps make ids as base64url.
-    for id in ["mac-1", "win_dows-2", "mac-1"] {
+    // The apps make ids as base64url. Each computer signs in with a session of its own.
+    for (id, session) in [("mac-1", &alice), ("win_dows-2", &windows), ("mac-1", &alice)] {
         server
             .put(&format!("/api/users/me/dm-devices/{id}"))
-            .authorization_bearer(&alice)
+            .authorization_bearer(session)
             .await
             .assert_status(StatusCode::NO_CONTENT);
     }
@@ -601,4 +632,171 @@ async fn computers_are_seen_per_account() {
         .await
         .assert_status(StatusCode::NO_CONTENT);
     assert_eq!(ids(&list(alice).await), ["mac-1"]);
+}
+
+/// Once set up, a version that keeps the key adds nothing new to the history: keys others read
+/// with come from the first backup and approved changes only, so a stolen session token can't
+/// slip one in that would open forged messages.
+#[tokio::test]
+async fn a_version_that_keeps_the_key_adds_no_keys_to_the_history() {
+    let (server, pool) = common::setup().await;
+    let (alice_id, alice) = common::create_test_user(&pool, "alice").await;
+    let (_, bob) = common::create_test_user(&pool, "bob").await;
+    assert_eq!(put_public_key(&server, &alice, "a1").await, StatusCode::NO_CONTENT);
+    let mut first = backup(0, "account");
+    first["pastPublicKeys"] = json!([k("a1"), k("old-install-key")]);
+    assert_eq!(put_backup(&server, &alice, &first).await.0, StatusCode::OK);
+    // No approval needed for the same key, and none given.
+    let mut same = backup(1, "account");
+    same["pastPublicKeys"] = json!([k("a1"), k("intruder")]);
+    server
+        .put("/api/users/me/dm-key-backup")
+        .authorization_bearer(&alice)
+        .json(&same)
+        .await
+        .assert_status_ok();
+    assert_eq!(
+        history(&public_keys(&server, &bob, &alice_id).await),
+        ["a1", "account", "old-install-key"]
+    );
+}
+
+/// Each version names the computer that wrote it and carries its signature, for the apps to check.
+#[tokio::test]
+async fn a_version_carries_who_wrote_it() {
+    let (server, pool) = common::setup().await;
+    let (_, alice) = common::create_test_user(&pool, "alice").await;
+    let mut signed = backup(0, "k1");
+    signed["writer"] = json!("device-1");
+    signed["signature"] = json!("c2lnbmVk");
+    assert_eq!(put_backup(&server, &alice, &signed).await.0, StatusCode::OK);
+    let latest: Value = server
+        .get("/api/users/me/dm-key-backup")
+        .authorization_bearer(&alice)
+        .await
+        .json();
+    assert_eq!(latest["backup"]["writer"], "device-1");
+    assert_eq!(latest["backup"]["signature"], "c2lnbmVk");
+    for (field, value) in [
+        ("writer", json!("not a device id!")),
+        ("signature", json!("s".repeat(300))),
+        ("removeDevices", json!(["bad id!"])),
+    ] {
+        let mut bad = backup(1, "k1");
+        bad[field] = value;
+        assert_eq!(put_backup(&server, &alice, &bad).await.0, StatusCode::BAD_REQUEST, "{field}");
+    }
+}
+
+/// Whether the server closed `ws` within a second.
+async fn closed(ws: &mut WsStream) -> bool {
+    loop {
+        match tokio::time::timeout(Duration::from_secs(1), ws.next()).await {
+            Err(_) => return false,
+            Ok(None | Some(Err(_)) | Some(Ok(Message::Close(_)))) => return true,
+            Ok(Some(Ok(_))) => {}
+        }
+    }
+}
+
+/// A session is one computer. Removing the computer (an approved version with a new key that
+/// names it) signs its sessions out and closes their connections, and no session can be that
+/// computer again.
+#[tokio::test]
+async fn removing_a_computer_signs_it_out() {
+    let (base, pool) = start_server().await;
+    let (alice_id, mac) = common::create_test_user(&pool, "alice").await;
+    let laptop = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
+    let client = reqwest::Client::new();
+    let touch = |token: String, device: &'static str| {
+        let request = client
+            .put(format!("{base}/api/users/me/dm-devices/{device}"))
+            .bearer_auth(token);
+        async move { request.send().await.unwrap().status() }
+    };
+    let devices = |token: String| {
+        let request = client
+            .get(format!("{base}/api/users/me/dm-devices"))
+            .bearer_auth(token);
+        async move { request.send().await.unwrap().status() }
+    };
+    assert_eq!(touch(mac.clone(), "mac").await, 204);
+    assert_eq!(touch(laptop.clone(), "laptop").await, 204);
+    assert_eq!(touch(mac.clone(), "laptop").await, 409);
+    let mut laptop_ws = ws_connect(&base, &laptop).await;
+    drain_messages(&mut laptop_ws).await;
+    assert_eq!(rest_put_backup(&base, &mac, &backup(0, "k1")).await, 200);
+    // Only a version with a new key, approved, removes a computer.
+    let mut keep = backup(1, "k1");
+    keep["removeDevices"] = json!(["laptop"]);
+    assert_eq!(rest_put_backup(&base, &mac, &keep).await, 400);
+    assert_eq!(devices(laptop.clone()).await, 200);
+
+    let mut removal = backup(1, "k2");
+    removal["removeDevices"] = json!(["laptop"]);
+    assert_eq!(rest_put_backup(&base, &mac, &removal).await, 200);
+    assert_eq!(devices(laptop.clone()).await, 401);
+    assert!(closed(&mut laptop_ws).await, "the laptop's connection stays open");
+    assert_eq!(devices(mac.clone()).await, 200);
+    // Signed in again, it can't be that computer; as a new one, it can.
+    let again = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
+    assert_eq!(touch(again.clone(), "laptop").await, 410);
+    assert_eq!(touch(again, "laptop-2").await, 204);
+}
+
+/// The newest eight versions are kept, and the newest version of an older sealed key (an older
+/// recovery key still opens it); the rest go.
+#[tokio::test]
+async fn old_versions_go_but_an_older_recovery_key_keeps_one() {
+    let (server, pool) = common::setup().await;
+    let (_, alice) = common::create_test_user(&pool, "alice").await;
+    for v in 0..12 {
+        let mut body = backup(v, "k1");
+        body["sealedKey"] = json!(if v < 3 { "c2VhbGVkLTE=" } else { "c2VhbGVkLTI=" });
+        assert_eq!(put_backup(&server, &alice, &body).await.0, StatusCode::OK);
+    }
+    let versions: Value = server
+        .get("/api/users/me/dm-key-backups")
+        .authorization_bearer(&alice)
+        .await
+        .json();
+    let numbers: Vec<i64> = versions["versions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["version"].as_i64().unwrap())
+        .collect();
+    assert_eq!(numbers, [12, 11, 10, 9, 8, 7, 6, 5, 3]);
+}
+
+/// 0.6 apps upload their key on every start: partners hear a run of changes once at once and
+/// once at the end of the window, not once each.
+#[tokio::test]
+async fn partners_hear_a_run_of_0_6_uploads_at_most_once_a_window() {
+    let config = Config {
+        key_announce_every: Duration::from_millis(800),
+        ..common::test_config()
+    };
+    let (base, pool) = start_server_with(config).await;
+    let (alice_id, alice) = common::create_test_user(&pool, "alice").await;
+    let (bob_id, bob) = common::create_test_user(&pool, "bob").await;
+    dm_between(&pool, &alice_id, &bob_id).await;
+    let mut bob_ws = ws_connect(&base, &bob).await;
+    drain_messages(&mut bob_ws).await;
+    let client = reqwest::Client::new();
+    for i in 0..5 {
+        let status = client
+            .put(format!("{base}/api/users/me/public-key"))
+            .bearer_auth(&alice)
+            .json(&json!({ "publicKey": common::public_key(40 + i) }))
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(status, 204);
+    }
+    let at_once = of_type(&drain_messages(&mut bob_ws).await, "dm_key_changed").len();
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    let at_the_end = of_type(&drain_messages(&mut bob_ws).await, "dm_key_changed").len();
+    assert_eq!((at_once, at_the_end), (1, 1));
 }

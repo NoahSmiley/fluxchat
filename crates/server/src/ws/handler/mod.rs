@@ -55,18 +55,21 @@ pub async fn ws_handler(
         .or_else(|| auth::session_token(&headers))
         .filter(|t| !t.is_empty());
     let user = match token {
-        Some(token) => auth::authenticate(&state.db, token).await.ok(),
+        Some(token) => auth::authenticate(&state.db, token)
+            .await
+            .ok()
+            .map(|user| (user, token.to_string())),
         None => None,
     };
     ws.read_buffer_size(READ_BUFFER)
         .on_upgrade(move |socket| async move {
-            if let Some(user) = user {
-                run(socket, state, user).await;
+            if let Some((user, session)) = user {
+                run(socket, state, user, session).await;
             }
         })
 }
 
-async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser) {
+async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser, session: String) {
     let conn = Connection {
         id: state.gateway.next_client_id(),
         user,
@@ -74,6 +77,7 @@ async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser) {
     let (sink, mut stream) = socket.split();
     let (outbox, rx) = Outbox::new(state.config.gateway_outbox_limit);
     presence::connect(&state, &conn, outbox.clone()).await;
+    state.gateway.set_session(conn.id, session).await;
 
     let mut send_task = tokio::spawn(write_events(sink, rx));
     let mut recv_task = tokio::spawn({

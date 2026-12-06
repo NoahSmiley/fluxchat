@@ -82,9 +82,15 @@ async fn setup(athion: &Athion, config: Config) -> (TestServer, sqlx::SqlitePool
     (common::serve(pool.clone(), config), pool)
 }
 
+/// The key a test calls `name`: a different valid key for each.
+fn k(name: &str) -> String {
+    let names = ["a0", "a1", "a2", "a3", "old", "new"];
+    common::public_key(names.iter().position(|n| *n == name).expect("a known name") as u64)
+}
+
 fn backup(expected: i64, key: &str) -> Value {
     json!({
-        "expectedVersion": expected, "publicKey": key, "sealedKey": "c2VhbGVk",
+        "expectedVersion": expected, "publicKey": k(key), "sealedKey": "c2VhbGVk",
         "deviceKeys": {}, "data": format!("ring-for-{key}"), "pastPublicKeys": [],
     })
 }
@@ -117,7 +123,7 @@ async fn a_key_change_needs_a_fresh_approval_from_the_same_athion_account() {
     server
         .put("/api/users/me/public-key")
         .authorization_bearer(&token)
-        .json(&json!({ "publicKey": "a0" }))
+        .json(&json!({ "publicKey": k("a0") }))
         .await
         .assert_status(StatusCode::NO_CONTENT);
 
@@ -149,7 +155,7 @@ async fn a_key_change_needs_a_fresh_approval_from_the_same_athion_account() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(current.as_deref(), Some("a2"));
+    assert_eq!(current, Some(k("a2")));
 }
 
 #[tokio::test]
@@ -186,7 +192,7 @@ async fn a_grant_is_for_the_session_that_asked_and_expires() {
         server
             .put("/api/users/me/public-key")
             .authorization_bearer(t)
-            .json(&json!({ "publicKey": "old" }))
+            .json(&json!({ "publicKey": k("old") }))
             .await
             .assert_status(StatusCode::NO_CONTENT);
         assert_eq!(put(&server, t, &backup(0, "old"), None).await.0, StatusCode::OK);

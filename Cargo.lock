@@ -2175,6 +2175,7 @@ dependencies = [
  "jpeg-encoder",
  "libsqlite3-sys",
  "livekit-api",
+ "p256",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

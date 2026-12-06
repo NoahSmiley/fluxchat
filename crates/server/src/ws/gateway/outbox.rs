@@ -67,9 +67,15 @@ impl Outbox {
         }
     }
 
-    /// Resolves once an event didn't fit (at once if one already hasn't).
+    /// Resolves once an event didn't fit (at once if one already hasn't), or the connection was
+    /// told to close.
     pub async fn overflowed(&self) {
         self.shared.overflowed.notified().await;
+    }
+
+    /// Closes the connection, as an overflow does (its session was revoked).
+    pub fn close(&self) {
+        self.shared.overflowed.notify_one();
     }
 }
 

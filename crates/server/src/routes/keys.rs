@@ -1,7 +1,10 @@
-//! DM keys (docs/E2EE.md, "Direct messages"). The server keeps every DM public key each user has
+//! DM keys (docs/E2EE.md, "Direct messages"). The server keeps the DM public keys each user has
 //! had, each account's key ring sealed with a backup key it never sees, when each of the
-//! account's computers last started, and conversation keys people re-share. Private keys,
-//! backup keys and recovery keys never reach it.
+//! account's computers last started and which session is which computer, and conversation keys
+//! people re-share. Private keys, backup keys and recovery keys never reach it.
+//!
+//! What one account can store is capped: 256 keys in its history, eight backup versions (plus
+//! the newest of up to eight earlier sealed keys), sixteen key shares per DM and sender.
 
 use axum::{
     extract::{Path, Query, State},
@@ -9,10 +12,13 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::collections::HashSet;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use crate::auth::{self, AuthUser};
 use crate::error::{AppError, AppResult};
@@ -31,13 +37,50 @@ const MAX_DEVICES: usize = 64;
 const MAX_PAST_KEYS: usize = 256;
 const MAX_DEVICE_ID_LEN: usize = 64;
 const MAX_SHARE_LEN: usize = 64 * 1024;
+/// An ECDSA P-256 signature is 64 bytes, 88 characters of base64.
+const MAX_SIGNATURE_LEN: usize = 256;
+/// Keys kept in a user's history (the most recently seen; the current one always). Every
+/// partner's app tries them on a message no other key opens.
+const MAX_HISTORY_KEYS: i64 = 256;
+/// Backup versions kept: the newest ones, and the newest version of each of a few earlier
+/// sealed keys, which an older recovery key opens.
+const KEPT_VERSIONS: i64 = 8;
+const KEPT_EARLIER_SEALS: i64 = 8;
+/// Key shares kept per DM and sender, the newest.
+const KEPT_SHARES: i64 = 16;
 
 fn now() -> String {
     chrono::Utc::now().to_rfc3339()
 }
 
+/// Whether `wire` is a public key as the apps send it: base64 of a JWK for a point on P-256.
+fn valid_public_key(wire: &str) -> bool {
+    let Ok(json) = STANDARD.decode(wire) else {
+        return false;
+    };
+    let Ok(jwk) = serde_json::from_slice::<Value>(&json) else {
+        return false;
+    };
+    if jwk["kty"] != "EC" || jwk["crv"] != "P-256" {
+        return false;
+    }
+    let coordinate = |name: &str| {
+        jwk[name]
+            .as_str()
+            .and_then(|c| URL_SAFE_NO_PAD.decode(c).ok())
+            .filter(|c| c.len() == 32)
+    };
+    let (Some(x), Some(y)) = (coordinate("x"), coordinate("y")) else {
+        return false;
+    };
+    let mut point = [4u8; 65];
+    point[1..33].copy_from_slice(&x);
+    point[33..].copy_from_slice(&y);
+    p256::PublicKey::from_sec1_bytes(&point).is_ok()
+}
+
 fn check_public_key(key: &str) -> AppResult<()> {
-    if key.is_empty() || key.len() > MAX_PUBLIC_KEY_LEN {
+    if key.is_empty() || key.len() > MAX_PUBLIC_KEY_LEN || !valid_public_key(key) {
         return Err(AppError::bad_request("Invalid public key"));
     }
     Ok(())
@@ -63,6 +106,36 @@ async fn record_public_key(
     Ok(())
 }
 
+async fn known_public_key(
+    conn: &mut sqlx::SqliteConnection,
+    user_id: &str,
+    public_key: &str,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM dm_public_keys WHERE user_id = ? AND public_key = ?)",
+    )
+    .bind(user_id)
+    .bind(public_key)
+    .fetch_one(conn)
+    .await
+}
+
+/// Keeps the user's history to the most recently seen MAX_HISTORY_KEYS, and the current key.
+async fn trim_history(conn: &mut sqlx::SqliteConnection, user_id: &str) -> sqlx::Result<()> {
+    sqlx::query(
+        r#"DELETE FROM dm_public_keys WHERE user_id = ?1
+             AND public_key NOT IN (
+               SELECT public_key FROM dm_public_keys WHERE user_id = ?1
+               ORDER BY last_seen DESC, first_seen DESC LIMIT ?2)
+             AND public_key IS NOT (SELECT public_key FROM "user" WHERE id = ?1)"#,
+    )
+    .bind(user_id)
+    .bind(MAX_HISTORY_KEYS)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 async fn has_backup(conn: &mut sqlx::SqliteConnection, user_id: &str) -> sqlx::Result<bool> {
     sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM dm_key_backups WHERE user_id = ?)")
         .bind(user_id)
@@ -77,9 +150,10 @@ pub struct SetPublicKeyRequest {
 }
 
 /// PUT /api/users/me/public-key. Apps before 0.7 upload their install's key on every start.
-/// Every key goes into the history; it becomes the current key only while the account has no
-/// key backup. Once it has one, the backup alone sets the current key and this answers 409
-/// (0.6 apps only log that), which ends computers taking turns at replacing it.
+/// While the account has no key backup, the key goes into the history and becomes the current
+/// key, as in 0.6. Once it has one, the backup alone sets the keys: this answers 409 (0.6 apps
+/// only log that) and records nothing, so neither an old app nor a stolen session token can
+/// put a key into the history the person's contacts read with.
 pub async fn set_public_key(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
@@ -87,18 +161,18 @@ pub async fn set_public_key(
 ) -> AppResult<StatusCode> {
     check_public_key(&body.public_key)?;
     let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
-    record_public_key(&mut tx, &user.id, &body.public_key).await?;
     if has_backup(&mut tx, &user.id).await? {
-        tx.commit().await?;
         return Err(AppError::new(
             StatusCode::CONFLICT,
             "This account's DM key comes from its key backup",
         ));
     }
+    record_public_key(&mut tx, &user.id, &body.public_key).await?;
     let previous = replace_current_key(&mut tx, &user.id, &body.public_key).await?;
+    trim_history(&mut tx, &user.id).await?;
     tx.commit().await?;
     if previous.as_deref() != Some(body.public_key.as_str()) {
-        announce_key_change(&state, &user.id).await?;
+        announce_soon(&state, &user.id);
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -132,6 +206,52 @@ async fn announce_key_change(state: &AppState, user_id: &str) -> sqlx::Result<()
     Ok(())
 }
 
+/// When each user's key change was last announced, and whether one is waiting.
+#[derive(Default)]
+pub struct Announcements(Mutex<HashMap<String, (Instant, bool)>>);
+
+/// Announces a 0.6 upload's key change, at most once per `key_announce_every` for each user:
+/// 0.6 apps upload on every start, and an account that isn't set up may have several computers
+/// taking turns. A change inside that time is announced once, at its end.
+fn announce_soon(state: &Arc<AppState>, user_id: &str) {
+    let every = state.config.key_announce_every;
+    let now = Instant::now();
+    let wait = {
+        let mut last = state
+            .key_announcements
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match last.get(user_id).copied() {
+            Some((_, true)) => return,
+            Some((at, false)) if now.duration_since(at) < every => {
+                last.insert(user_id.to_string(), (at, true));
+                Some(every - now.duration_since(at))
+            }
+            _ => {
+                last.insert(user_id.to_string(), (now, false));
+                None
+            }
+        }
+    };
+    let state = Arc::clone(state);
+    let user_id = user_id.to_string();
+    tokio::spawn(async move {
+        if let Some(wait) = wait {
+            tokio::time::sleep(wait).await;
+            state
+                .key_announcements
+                .0
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(user_id.clone(), (Instant::now(), false));
+        }
+        if let Err(e) = announce_key_change(&state, &user_id).await {
+            tracing::error!("Announcing {user_id}'s DM key change: {e}");
+        }
+    });
+}
+
 /// GET /api/users/{userId}/public-key: the current key only, as 0.6 apps read it.
 pub async fn get_public_key(
     State(state): State<Arc<AppState>>,
@@ -151,13 +271,11 @@ pub async fn get_public_key(
 #[serde(rename_all = "camelCase")]
 struct KnownKey {
     public_key: String,
-    first_seen: String,
-    last_seen: String,
 }
 
 /// GET /api/users/{userId}/public-keys: the current key, whether it comes from a key backup
-/// (`setUp`: it changes only when the person resets or removes a computer), and every key the
-/// user has had, most recently seen first.
+/// (`setUp`: it changes only when the person resets or removes a computer), and the keys the
+/// user has had, most recently seen first (when, nobody else needs to know).
 pub async fn list_public_keys(
     State(state): State<Arc<AppState>>,
     _user: AuthUser,
@@ -171,10 +289,11 @@ pub async fn list_public_keys(
             .await?
             .ok_or_else(|| AppError::not_found("User not found"))?;
     let keys: Vec<KnownKey> = sqlx::query_as(
-        "SELECT public_key, first_seen, last_seen FROM dm_public_keys WHERE user_id = ?
-         ORDER BY last_seen DESC, first_seen DESC",
+        "SELECT public_key FROM dm_public_keys WHERE user_id = ?
+         ORDER BY last_seen DESC, first_seen DESC LIMIT ?",
     )
     .bind(&user_id)
+    .bind(MAX_HISTORY_KEYS)
     .fetch_all(&mut *conn)
     .await?;
     let set_up = has_backup(&mut conn, &user_id).await?;
@@ -198,6 +317,8 @@ struct BackupRow {
     device_keys: String,
     data: String,
     created_at: String,
+    writer: Option<String>,
+    signature: Option<String>,
 }
 
 /// `device_keys` is stored as the JSON object the app sent.
@@ -214,8 +335,9 @@ pub async fn get_backup(
     user: AuthUser,
     Query(query): Query<BackupQuery>,
 ) -> AppResult<Json<Value>> {
-    const COLUMNS: &str = "SELECT version, public_key, sealed_key, device_keys, data, created_at
-                           FROM dm_key_backups WHERE user_id = ?";
+    const COLUMNS: &str =
+        "SELECT version, public_key, sealed_key, device_keys, data, created_at, writer, signature
+         FROM dm_key_backups WHERE user_id = ?";
     let backup: Option<BackupRow> = match query.version {
         Some(version) => sqlx::query_as(&format!("{COLUMNS} AND version = ?"))
             .bind(&user.id)
@@ -242,8 +364,8 @@ struct BackupVersion {
     created_at: String,
 }
 
-/// GET /api/users/me/dm-key-backups: every version's sealed backup key, newest first, so an
-/// app can tell which version an older recovery key opens.
+/// GET /api/users/me/dm-key-backups: every kept version's sealed backup key, newest first, so
+/// an app can tell which version an older recovery key opens.
 pub async fn list_backups(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
@@ -267,9 +389,15 @@ pub struct PutBackupRequest {
     sealed_key: String,
     device_keys: Map<String, Value>,
     data: String,
-    /// The ring's earlier public keys, added to the key history.
+    /// The ring's earlier public keys, for the key history.
     #[serde(default)]
     past_public_keys: Vec<String>,
+    /// The computer that wrote this version, and its signature over it: the apps check them.
+    writer: Option<String>,
+    signature: Option<String>,
+    /// Computers this version removes: their sessions are signed out.
+    #[serde(default)]
+    remove_devices: Vec<String>,
 }
 
 impl PutBackupRequest {
@@ -290,7 +418,14 @@ impl PutBackupRequest {
                     && sealed
                         .as_str()
                         .is_some_and(|s| !s.is_empty() && s.len() <= MAX_SEALED_KEY_LEN)
-            });
+            })
+            && self.writer.as_deref().is_none_or(valid_device_id)
+            && self
+                .signature
+                .as_deref()
+                .is_none_or(|s| !s.is_empty() && s.len() <= MAX_SIGNATURE_LEN)
+            && self.remove_devices.len() <= MAX_DEVICES
+            && self.remove_devices.iter().all(|id| valid_device_id(id));
         if valid {
             Ok(())
         } else {
@@ -301,17 +436,20 @@ impl PutBackupRequest {
 
 /// PUT /api/users/me/dm-key-backup: stores the next version of the caller's key backup, if
 /// `expectedVersion` is still the latest; otherwise 409 with the latest version, and the app
-/// merges and tries again. The backup's key becomes the account's current key, and every key
-/// it lists goes into the history. People with DMs with the user hear `dm_key_changed` when
-/// the current key changes and on the first backup; the user's own connections hear
-/// `dm_key_backup_changed`.
+/// merges and tries again. The backup's key becomes the account's current key. People with DMs
+/// with the user hear `dm_key_changed` when the current key changes and on the first backup;
+/// the user's own connections hear `dm_key_backup_changed`.
 ///
 /// Once the account is set up (it has a backup), a version that changes its current key
 /// (starting over, removing a computer) needs a grant from a fresh Athion approval in
 /// `x-flux-reauth` (crate::reauth); without one it is refused with 403 `{"reauth": true}`, so
 /// a stolen session token alone can't change the key. The first backup needs none: until then
 /// the key is 0.6's, which any of the person's installs may replace, and setting up may keep
-/// another of their computers' keys.
+/// another of their computers' keys. Likewise only the first backup and approved changes add
+/// keys to the history; other versions only mark keys already there as seen.
+///
+/// An approved version may name computers it removes (`removeDevices`): their sessions are
+/// signed out and their connections closed, and no session can be that computer again.
 pub async fn put_backup(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
@@ -346,7 +484,8 @@ pub async fn put_backup(
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
     let session = auth::session_token(&headers).unwrap_or_default();
-    if changes_key && !state.reauth.is_valid(grant, &user.id, session) {
+    let approved = changes_key && state.reauth.is_valid(grant, &user.id, session);
+    if changes_key && !approved {
         return Ok((
             StatusCode::FORBIDDEN,
             Json(json!({
@@ -356,10 +495,16 @@ pub async fn put_backup(
         )
             .into_response());
     }
+    if !body.remove_devices.is_empty() && !approved {
+        return Err(AppError::bad_request(
+            "Removing a computer gives the account a new key",
+        ));
+    }
     let version = latest + 1;
     sqlx::query(
-        "INSERT INTO dm_key_backups (user_id, version, public_key, sealed_key, device_keys, data, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO dm_key_backups
+           (user_id, version, public_key, sealed_key, device_keys, data, created_at, writer, signature)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&user.id)
     .bind(version)
@@ -368,16 +513,24 @@ pub async fn put_backup(
     .bind(Value::Object(body.device_keys).to_string())
     .bind(&body.data)
     .bind(now())
+    .bind(&body.writer)
+    .bind(&body.signature)
     .execute(&mut *tx)
     .await?;
     let previous = replace_current_key(&mut tx, &user.id, &body.public_key).await?;
     for key in body.past_public_keys.iter().chain([&body.public_key]) {
-        record_public_key(&mut tx, &user.id, key).await?;
+        if latest == 0 || approved || known_public_key(&mut tx, &user.id, key).await? {
+            record_public_key(&mut tx, &user.id, key).await?;
+        }
     }
+    trim_history(&mut tx, &user.id).await?;
+    let revoked = remove_devices(&mut tx, &user.id, &body.remove_devices).await?;
+    prune_versions(&mut tx, &user.id, version).await?;
     tx.commit().await?;
-    if changes_key {
+    if approved {
         state.reauth.consume(grant);
     }
+    state.gateway.close_sessions(&revoked).await;
 
     // The first backup changes what the key is even when it keeps it: from then on it changes
     // only when the person resets or removes a computer, so others start watching it.
@@ -389,6 +542,65 @@ pub async fn put_backup(
         .send_to_user(&user.id, &ServerEvent::DmKeyBackupChanged { version })
         .await;
     Ok(Json(json!({ "version": version })).into_response())
+}
+
+/// Records removed computers, signs their sessions out and forgets when they last started.
+/// Returns the revoked session tokens, whose connections are to be closed.
+async fn remove_devices(
+    conn: &mut sqlx::SqliteConnection,
+    user_id: &str,
+    device_ids: &[String],
+) -> sqlx::Result<Vec<String>> {
+    let mut revoked = Vec::new();
+    for device_id in device_ids {
+        sqlx::query(
+            "INSERT OR IGNORE INTO dm_removed_devices (user_id, device_id, removed_at) VALUES (?, ?, ?)",
+        )
+        .bind(user_id)
+        .bind(device_id)
+        .bind(now())
+        .execute(&mut *conn)
+        .await?;
+        let tokens: Vec<String> = sqlx::query_scalar(
+            r#"DELETE FROM "session" WHERE userId = ? AND dm_device_id = ? RETURNING token"#,
+        )
+        .bind(user_id)
+        .bind(device_id)
+        .fetch_all(&mut *conn)
+        .await?;
+        revoked.extend(tokens);
+        sqlx::query("DELETE FROM dm_devices WHERE user_id = ? AND id = ?")
+            .bind(user_id)
+            .bind(device_id)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(revoked)
+}
+
+/// Keeps the newest KEPT_VERSIONS versions, and the newest version of each of up to
+/// KEPT_EARLIER_SEALS sealed keys none of those has (what older recovery keys open).
+async fn prune_versions(
+    conn: &mut sqlx::SqliteConnection,
+    user_id: &str,
+    newest: i64,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "DELETE FROM dm_key_backups WHERE user_id = ?1 AND version <= ?2 - ?3
+           AND version NOT IN (
+             SELECT MAX(version) FROM dm_key_backups
+             WHERE user_id = ?1 AND version <= ?2 - ?3
+               AND sealed_key NOT IN (
+                 SELECT sealed_key FROM dm_key_backups WHERE user_id = ?1 AND version > ?2 - ?3)
+             GROUP BY sealed_key ORDER BY MAX(version) DESC LIMIT ?4)",
+    )
+    .bind(user_id)
+    .bind(newest)
+    .bind(KEPT_VERSIONS)
+    .bind(KEPT_EARLIER_SEALS)
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 /// Everyone the user has a DM with.
@@ -434,14 +646,48 @@ pub async fn list_devices(
     Ok(Json(devices))
 }
 
-/// PUT /api/users/me/dm-devices/{deviceId}: this computer started now.
+/// PUT /api/users/me/dm-devices/{deviceId}: this computer started now. The calling session
+/// becomes that computer's, so removing the computer signs it out: 409 if it is already
+/// another computer's, 410 if the computer was removed.
 pub async fn touch_device(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
+    headers: HeaderMap,
     Path(device_id): Path<String>,
 ) -> AppResult<StatusCode> {
     if !valid_device_id(&device_id) {
         return Err(AppError::bad_request("Invalid device id"));
+    }
+    let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+    let removed: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM dm_removed_devices WHERE user_id = ? AND device_id = ?)",
+    )
+    .bind(&user.id)
+    .bind(&device_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if removed {
+        return Err(AppError::new(
+            StatusCode::GONE,
+            "This computer was removed from your account",
+        ));
+    }
+    let session = auth::session_token(&headers).unwrap_or_default();
+    let bound = sqlx::query(
+        r#"UPDATE "session" SET dm_device_id = ?1
+           WHERE token = ?2 AND userId = ?3 AND (dm_device_id IS NULL OR dm_device_id = ?1)"#,
+    )
+    .bind(&device_id)
+    .bind(session)
+    .bind(&user.id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if bound == 0 {
+        return Err(AppError::new(
+            StatusCode::CONFLICT,
+            "This session belongs to another computer",
+        ));
     }
     let now = now();
     sqlx::query(
@@ -452,13 +698,14 @@ pub async fn touch_device(
     .bind(&device_id)
     .bind(&now)
     .bind(&now)
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// DELETE /api/users/me/dm-devices/{deviceId}. Removing a computer from the account is the
-/// app's new key backup without it; this only forgets when it was last seen.
+/// DELETE /api/users/me/dm-devices/{deviceId}: forgets when a computer last started. Removing
+/// one from the account is a key backup version without it (`removeDevices`).
 pub async fn forget_device(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
@@ -491,7 +738,8 @@ pub struct ShareKeysRequest {
 }
 
 /// POST /api/dms/{dmChannelId}/key-shares: earlier conversation keys for the other person in
-/// the DM, sealed under the current conversation key. They hear `dm_key_share`.
+/// the DM, sealed under the current conversation key. They hear `dm_key_share`. Only the
+/// sender's newest KEPT_SHARES in the DM are kept.
 pub async fn share_keys(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
@@ -502,6 +750,7 @@ pub async fn share_keys(
     if body.data.is_empty() || body.data.len() > MAX_SHARE_LEN {
         return Err(AppError::bad_request("Invalid key share"));
     }
+    let mut tx = state.db.begin().await?;
     sqlx::query(
         "INSERT INTO dm_key_shares (id, dm_channel_id, sender_id, recipient_id, data, created_at)
          VALUES (?, ?, ?, ?, ?, ?)",
@@ -512,8 +761,20 @@ pub async fn share_keys(
     .bind(&recipient)
     .bind(&body.data)
     .bind(now())
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await?;
+    sqlx::query(
+        "DELETE FROM dm_key_shares WHERE dm_channel_id = ?1 AND sender_id = ?2
+           AND rowid NOT IN (
+             SELECT rowid FROM dm_key_shares WHERE dm_channel_id = ?1 AND sender_id = ?2
+             ORDER BY created_at DESC, rowid DESC LIMIT ?3)",
+    )
+    .bind(&dm_channel_id)
+    .bind(&user.id)
+    .bind(KEPT_SHARES)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     let event = ServerEvent::DmKeyShare { dm_channel_id };
     state.gateway.send_to_user(&recipient, &event).await;
     Ok(StatusCode::NO_CONTENT)
@@ -544,4 +805,23 @@ pub async fn list_key_shares(
     .fetch_all(&state.db)
     .await?;
     Ok(Json(json!({ "items": items })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_public_key;
+
+    #[test]
+    fn only_points_on_p256_are_public_keys() {
+        // A key WebCrypto exported, as 0.6 and later apps upload it.
+        let real = "eyJrZXlfb3BzIjpbXSwiZXh0Ijp0cnVlLCJrdHkiOiJFQyIsIngiOiIxNHJIMWFyVl9nZVJLUTdsWDJBa3Q0NGtFVmN3ajNRdjREM0JWdmxBZzVZIiwieSI6IlpnR2hjbmwyTnBzSVVqMDNiTGhjRktjaFlrelJyUVEzX1hQdG9CWm9MTlUiLCJjcnYiOiJQLTI1NiJ9";
+        assert!(valid_public_key(real));
+        // Zeros aren't on the curve; nor is anything that isn't a P-256 JWK.
+        let zeros = STANDARD_JWK_ZEROS;
+        assert!(!valid_public_key(zeros));
+        assert!(!valid_public_key("dGVzdC1rZXk="));
+        assert!(!valid_public_key("not base64!"));
+    }
+
+    const STANDARD_JWK_ZEROS: &str = "eyJrdHkiOiJFQyIsImNydiI6IlAtMjU2IiwieCI6IkFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJ5IjoiQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQSJ9";
 }
