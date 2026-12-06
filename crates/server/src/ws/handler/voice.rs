@@ -38,17 +38,10 @@ pub(super) async fn voice_state(
 /// Takes `user_id` out of the call in `channel_id` now, as an admin's move
 /// does, with everything a leave brings.
 pub async fn remove_from_voice(state: &AppState, channel_id: &str, user_id: &str) {
-    let Some(client_id) = state.gateway.voice_connection(channel_id, user_id).await else {
+    let Some((client_id, username)) = state.gateway.voice_connection(channel_id, user_id).await
+    else {
         return;
     };
-    let username = state
-        .gateway
-        .voice_channel_participants(channel_id)
-        .await
-        .into_iter()
-        .find(|p| p.user_id == user_id)
-        .map(|p| p.username)
-        .unwrap_or_default();
     let Some(left) = state.gateway.voice_leave(client_id).await else {
         return;
     };
@@ -155,8 +148,7 @@ pub(super) async fn announce_leave(state: &AppState, user: &AuthUser, left: Left
         if let Err(e) = crate::rooms::hand_over(state, &left.channel_id, &user.id).await {
             tracing::error!("Handing over room {}: {e}", left.channel_id);
         }
-    }
-    if participants.is_empty() {
+    } else {
         pause_listening(state, &left.channel_id).await;
         let is_room: sqlx::Result<Option<bool>> =
             sqlx::query_scalar("SELECT is_room = 1 FROM channels WHERE id = ?")

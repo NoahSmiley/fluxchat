@@ -63,14 +63,15 @@ impl GatewayState {
             .unwrap_or_default()
     }
 
-    /// The connection `user_id` is in `channel_id` with.
-    pub async fn voice_connection(&self, channel_id: &str, user_id: &str) -> Option<ClientId> {
-        self.voice_participants
-            .read()
-            .await
-            .get(channel_id)?
-            .get(user_id)
-            .map(|p| p.client_id)
+    /// The connection `user_id` is in `channel_id` with, and their name there.
+    pub async fn voice_connection(
+        &self,
+        channel_id: &str,
+        user_id: &str,
+    ) -> Option<(ClientId, String)> {
+        let voice = self.voice_participants.read().await;
+        let participant = voice.get(channel_id)?.get(user_id)?;
+        Some((participant.client_id, participant.username.clone()))
     }
 
     /// Puts the client in `channel_id`, out of any voice channel it was in,
