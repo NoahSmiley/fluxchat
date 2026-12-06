@@ -106,8 +106,6 @@ export function EmbedCard({ layout }: { layout: CardLayout }) {
     <article
       className="embed"
       data-thumbnail={thumbnail ? "" : undefined}
-      data-color={layout.color ? "" : undefined}
-      style={layout.color ? ({ "--embed-color": layout.color } as CSSProperties) : undefined}
       aria-label={label}
     >
       <div className="embed-text">
