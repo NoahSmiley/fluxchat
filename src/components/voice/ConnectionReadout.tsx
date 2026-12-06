@@ -1,5 +1,6 @@
 import { Popover } from "@/components/ui/index.js";
-import { qualityLabel, useCallQuality, useNativePlayout, type CallQuality, type QualityGrade } from "./callQuality.js";
+import { qualityDetail, qualityLabel, useCallQuality, useNativePlayout, type CallQuality, type QualityGrade } from "./callQuality.js";
+import { HeaderReadout } from "./HeaderReadout.js";
 
 const ms = (v: number) => `${Math.round(v)} ms`;
 
@@ -47,8 +48,11 @@ function Details({ quality }: { quality: CallQuality }) {
   );
 }
 
-/** The call's connection in the header: the bars and the grade, with the figures on click. */
-export function ConnectionReadout() {
+/**
+ * The call's connection in the header: the bars and the grade, with the figures on click. In a
+ * narrow header a good or fair connection shows only its bars.
+ */
+export function ConnectionReadout({ compact = false }: { compact?: boolean }) {
   const quality = useCallQuality();
   const label = qualityLabel(quality);
 
@@ -58,10 +62,16 @@ export function ConnectionReadout() {
       align="end"
       aria-label="Connection details"
       trigger={
-        <button type="button" className="call-quality" data-grade={quality.grade} aria-label={`Connection: ${label}. Show details`}>
-          <SignalBars grade={quality.grade} />
-          <span className="call-quality-figure">{label}</span>
-        </button>
+        <HeaderReadout
+          className="call-quality"
+          data-grade={quality.grade}
+          aria-label={`Connection: ${label}. Show details`}
+          icon={<SignalBars grade={quality.grade} />}
+          word={label}
+          detail={qualityDetail(quality)}
+          compact={compact}
+          alert={quality.reconnecting || quality.grade === "poor"}
+        />
       }
     >
       <Details quality={quality} />

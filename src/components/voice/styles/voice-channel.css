@@ -19,10 +19,13 @@
   min-height: 0;
 }
 
-/* ── Header ── */
+/* ── Header ──
+   The tabs sit centered between the room and the readouts. In a narrow header the readouts drop
+   their words (CallHeader.tsx); if an alert's words still need more than half the room, the tabs
+   give way to the side rather than the readouts running under them. */
 .call-header {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
   align-items: center;
   gap: var(--space-4);
   height: 48px;
