@@ -481,7 +481,9 @@ While someone isn't set up (in 0.6, computers and reinstalls take turns at the k
 is kept. Once they are set up, that is for good, and their key changes only when they start over or
 remove a computer: any other key, or a "not set up" with another key, waits for the person here. The
 conversation then says "Alice's encryption key changed" in place of the composer, with Accept new key
-and Compare codes, and nothing is sent to her until one of them accepts the key the notice shows.
+and Compare codes, and nothing is sent to her until one of them accepts the key the notice shows. The
+account itself refuses meanwhile, not only the app: it seals nothing for her, to the new key or to the
+one accepted before (which a computer she removed may still hold), and re-shares nothing to her.
 
 The safety code is 30 digits in six groups of five, by the call code's formula over SHA-256("flux-dm-
 safety-v1" 0 id1 0 key1 id2 0 key2): the two people ordered by user id, their current keys as 65-byte
