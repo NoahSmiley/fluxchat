@@ -263,7 +263,8 @@
   -webkit-user-select: text;
 }
 
-/* Members (server settings) */
+/* Members (server settings): the role as text on the right, and Promote or Demote beside it
+   while the row is hovered or has focus (it stays focusable while hidden). */
 .member-row {
   min-height: 52px;
 }
@@ -276,6 +277,23 @@
 .member-row-you {
   font-weight: var(--weight-regular);
   color: var(--text-muted);
+}
+.member-row-end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.member-row-role {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+}
+.member-row-action {
+  opacity: 0;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.member-row:is(:hover, :focus-within) .member-row-action {
+  opacity: 1;
 }
 
 /* Custom emojis (server settings) */
