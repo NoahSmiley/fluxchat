@@ -36,6 +36,10 @@
   line-height: var(--leading-sm);
   color: var(--text-muted);
 }
+/* A search with no match: one line where the first section's title would be. */
+.ep-no-match {
+  padding-top: var(--space-2);
+}
 
 .emoji-cell {
   display: flex;

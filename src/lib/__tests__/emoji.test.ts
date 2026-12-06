@@ -3,7 +3,7 @@ import { resolve } from "path";
 import { describe, it, expect } from "vitest";
 import { emojiData, getEmojiLabel, renderEmoji, renderMessageContent, isEmojiOnly } from "@/lib/emoji.js";
 import { TWEMOJI_FILES } from "@/lib/twemojiFiles.js";
-import { buildSections } from "@/components/emojiPickerData.js";
+import { buildSections, searchSections } from "@/components/emojiPickerData.js";
 import type { CustomEmoji } from "@/types/shared.js";
 
 const PUBLIC = resolve(__dirname, "../../../public");
@@ -102,6 +102,10 @@ describe("the picker", () => {
     // Of emoji-mart's 1,870, only the eye in a speech bubble is left out: Twemoji splits it in two.
     expect(Object.keys(emojiData.emojis).length - cells.length).toBe(1);
     expect(cells.some((c) => c.shortcode === ":eye-in-speech-bubble:")).toBe(false);
+  });
+
+  it("finds nothing for a search nothing matches, in one empty section", () => {
+    expect(searchSections("zzzqx", [])).toEqual([{ id: "results", title: "Results", cells: [] }]);
   });
 });
 

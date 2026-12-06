@@ -155,5 +155,5 @@ export function searchSections(query: string, customEmojis: CustomEmoji[]): Pick
     if (cell) scored.push([score, cell]);
   }
   const cells = scored.sort((a, b) => a[0] - b[0]).map(([, cell]) => cell);
-  return [{ id: "results", title: cells.length ? "Results" : "No results", cells, empty: `Nothing matches "${query.trim()}"` }];
+  return [{ id: "results", title: "Results", cells }];
 }

@@ -186,6 +186,7 @@ export default function EmojiPicker({ onSelect, onClose, placement, anchor }: Em
 
   const anchorEl = anchor ?? marker?.parentElement ?? null;
   const shownSection = visibleSection ?? sections[0]?.id ?? null;
+  const noMatch = searching && rows.length === 0;
 
   return (
     <>
@@ -243,7 +244,7 @@ export default function EmojiPicker({ onSelect, onClose, placement, anchor }: Em
             </nav>
           )}
           <div ref={scrollRef} id={gridId} className="ep-scroll" role="listbox" aria-label="Emoji" onScroll={onScroll}>
-            {sections.map((section, i) => (
+            {noMatch ? <p className="ep-empty ep-no-match">No emoji match</p> : sections.map((section, i) => (
               <EmojiSection
                 key={section.id}
                 section={section}
@@ -269,7 +270,7 @@ export default function EmojiPicker({ onSelect, onClose, placement, anchor }: Em
                 <span className="ep-footer-code">{activeNav.cell.shortcode}</span>
               </>
             ) : (
-              <span className="ep-footer-hint">Arrow keys move, Enter picks, right-click to favorite</span>
+              <span className="ep-footer-hint">Arrow keys move, Enter picks</span>
             )}
           </footer>
         </div>
