@@ -28,7 +28,7 @@ signs the tokens that admit them to a room.
   channel removes its rows there by hand). Uploaded files live on disk under `UPLOAD_DIR`, referenced from
   the `attachments` table.
 - **Routes.** `src/routes/` holds one module per area (servers and channels, rooms, messages and search,
-  DMs, users, keys, voice, files and link previews, Spotify, YouTube, soundboard, emoji, SSO). Every
+  DMs, users, DM keys, voice, files and link previews, Spotify, YouTube, soundboard, emoji, SSO). Every
   handler that needs a user takes the `AuthUser` extractor (`src/middleware/auth.rs`), which accepts the
   session token as `Authorization: Bearer`, or as the `better-auth.session_token` cookie (the name dates
   from the Better Auth days). CORS mirrors the request origin, with credentials. JSON answers go out
@@ -61,7 +61,7 @@ locally" field on the login screen rely on it.
 - React 19 with one Zustand store per domain under `src/stores/` (auth, chat, dm, voice, spotify, crypto,
   notifications, keybinds, ui). REST helpers live in `src/lib/api/`, the gateway client in
   `src/lib/ws.ts` (reconnects with exponential backoff from 1 to 30 seconds and sends a heartbeat every
-  30 seconds), and the Web Crypto code in `src/lib/crypto.ts`.
+  30 seconds), and the DM keys and their Web Crypto code in `src/lib/dm-keys/` and `src/lib/crypto.ts`.
 - `src/lib/serverUrl.ts` decides where the server is: `VITE_SERVER_URL` when it is set at build time
   (release builds get it from `.env.production`); otherwise, in the dev build, REST goes to the page's
   own origin, which the Vite dev server proxies to `localhost:3001`, and the gateway connects to the
@@ -83,6 +83,8 @@ process (relaunch) and notification plugins, plus these commands:
 | `get_system_idle_ms` | Time since the last input anywhere on the system (`GetLastInputInfo` on Windows, CoreGraphics on macOS); drives automatic idle status |
 | `detect_activity` | Matches running processes against known games and Spotify; the client polls it every 15 seconds while in a voice room and publishes the result as the user's activity |
 | `start_oauth_listener` | Receives the Spotify OAuth redirect on `127.0.0.1:29170` and forwards it to the server's callback |
+| `device_name` | The computer's network name, for the account's list of computers (`docs/E2EE.md`, "Computers") |
+| `save_recovery_key` | Writes the DM recovery key's text to Downloads as `Flux recovery key.txt` (never over another file, owner-only on macOS and Linux) and returns the path |
 | `start_global_key_listen`, `stop_global_key_listen` | Windows only: low-level keyboard/mouse hook for push-to-talk and push-to-mute while Flux is unfocused; each press mutes or unmutes the native voice engine directly, then is reported as `global-key-down` / `global-key-up` |
 | `voice_*` | The native voice engine (next section): `voice_join`, `voice_leave`, `voice_set_muted`, `voice_set_deafened`, `voice_set_participant_volume`, `voice_set_bitrate`, `voice_configure` (devices, noise model, echo cancellation, gain control, gating, volumes), `voice_devices`, `voice_models`, `voice_mic_test`; everything it reports arrives as `voice-event` events |
 
@@ -206,11 +208,12 @@ The gateway is one WebSocket per client at `/gateway`. Messages are JSON objects
 - **Client to server:** sending, editing and deleting channel messages, typing, reactions, channel
   subscriptions (`join_channel`/`leave_channel`), DMs, voice room join/leave, status and activity
   updates, room knocks, soundboard plays, Spotify playback control, the calls' MLS messages (`e2ee_*`,
-  see `docs/E2EE.md`), and `ping`.
+  see `docs/E2EE.md`), linking a computer to an account (`dm_link`), and `ping`.
 - **Server to client:** the resulting messages, edits, deletions, reactions and typing; presence; room
   occupancy (`voice_state`) and room events (created, deleted, locked, knock, invite, forced move);
   member, profile, channel and server updates; Spotify queue and playback sync; soundboard plays; the
-  calls' MLS messages, relayed in order.
+  calls' MLS messages, relayed in order; DM key changes (`dm_key_changed`, `dm_key_backup_changed`,
+  `dm_key_share`) and linking messages (`dm_link`), relayed between one user's own connections only.
 - **State.** `GatewayState` holds the connected clients, which channels each one subscribes to, who is
   in which voice room, and room cleanup timers. All of it is in memory and resets with the process.
 
@@ -247,19 +250,28 @@ them to the channel's subscribers. Loading history, search and everything else g
 
 ## End-to-end encryption
 
-All cryptography runs in the clients. DMs use Web Crypto (`src/lib/crypto.ts`, `src/stores/crypto.ts`);
-calls use MLS (`crates/flux-e2ee`, `src/lib/e2ee/`).
+All cryptography runs in the clients. DMs use Web Crypto (`src/lib/dm-keys/`, `src/lib/crypto.ts`,
+`src/stores/crypto.ts`); calls use MLS (`crates/flux-e2ee`, `src/lib/e2ee/`). The design of both, with
+every format, is in `docs/E2EE.md`.
 
-**Identity keys.** On first run each install generates an ECDH P-256 key pair and keeps it in
-IndexedDB; the private key never leaves the device. The public key is uploaded as base64 JWK
-(`PUT /api/users/me/public-key`). The server stores one public key per user, and the latest upload wins.
+**DM keys.** Each account has one ECDH P-256 DM key, held by every computer it uses, in a key ring that
+also keeps every earlier key (IndexedDB `flux-dm-keys`, a record per user id). The server keeps every
+public key each user has had (`dm_public_keys`) and each account's ring, sealed with a random backup key
+that a 40-digit recovery key seals, and each computer's device key too (`dm_key_backups`, versioned,
+written only over the version its writer read). A new computer joins with the recovery key or is
+linked from one already set up (a committed-key exchange with a 10-digit code, relayed over the
+gateway). Removing a computer gives the account a new key, backup key and recovery key. Settings >
+Privacy holds the recovery key, the computers and Start over.
 
 **Direct messages.** Both sides derive the same AES-256-GCM key: HKDF-SHA-256 over the ECDH shared
-secret, with the DM channel ID as salt and `flux-dm` as info. Each message is encrypted with a random
-12-byte IV, and `base64(iv || ciphertext || tag)` is sent and stored as `ciphertext`. The client always
-sends `mls_epoch = 1`; the field is a leftover name, there is no MLS, and nothing reads it. The key
-depends on both users' current key pairs, so a new install or cleared app data makes the DM history
-unreadable for both participants.
+secret of one key of each, with the DM channel ID as salt and `flux-dm` as info. Each message is
+encrypted with a random 12-byte IV, and `base64(iv || ciphertext || tag)` is sent and stored as
+`ciphertext`. The client always sends `mls_epoch = 1`; the field is a leftover name, and only 0 (base64
+plaintext from before February 2026) means anything. Reading tries every key that might open a
+message: each of this account's keys with each key the other person has had, plus conversation keys
+they re-shared after starting over. When a set-up contact's key changes, the conversation says so and
+offers a 30-digit safety code to compare. Servers and apps from before 0.7 keep working beside these
+(`docs/E2EE.md`, "Moving from 0.6").
 
 **Calls.** Voice and screen share are end-to-end encrypted with an MLS group per call
 (`crates/flux-e2ee`, built to WASM for the webview) and LiveKit frame encryption with a key per sender,
@@ -337,6 +349,11 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
   The plain `:3001` and `:7880` ports stay open only for clients older than 0.6.
 - Voice and screen share are end-to-end encrypted (see above and `docs/E2EE.md`). Who is in a call,
   and when, is not.
+- Direct messages are end-to-end encrypted, without forward secrecy: whoever gets a DM private key, or
+  a recovery key together with the server's data, reads what that key opened. Who writes to whom, and
+  when, is not hidden.
+- The webviews run without a Content Security Policy (`csp: null` in `tauri.conf.json`), and message
+  bodies render as HTML, so a script that got into the page could read the DM key ring.
 - Text channel messages are stored in plaintext on the server, by design.
 - Account creation is open to anyone Athion authenticates.
 - Attachment URLs grant access to whoever holds them.

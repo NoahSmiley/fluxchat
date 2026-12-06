@@ -12,8 +12,18 @@
   Screen-share audio could move into the engine as a subscribe-only screen-room participant.
 - Native voice: changing a room's bitrate republishes the microphone (LiveKit has no in-place Opus
   bitrate change), a short gap for listeners.
-- DM keys are per install and the server keeps one public key per user, so a new device or cleared
-  storage makes DM history unreadable for both sides. Needs per-device keys or key backup.
+- A 0.6 computer of an account that has set up its DM recovery key can't read DMs sealed with the
+  account key until it updates (its own sends stay readable). Older public keys from before the server
+  kept them (December 2026) can be loaded from an old flux.db into `dm_public_keys` if anyone's earlier
+  DMs turn out unreadable.
+- The webviews have no Content Security Policy (`csp: null`), and message bodies render as HTML: a
+  script that got into the page could read the DM key ring. A policy needs to allow the app's own
+  scripts and WASM (`'wasm-unsafe-eval'`), inline styles, the server and LiveKit over https/wss,
+  images and media from the server and link previews, the Spotify SDK and the YouTube audio proxy.
+- The DM safety code shows only when a contact's key changed; it could also be one click away in the
+  conversation's header.
+- Changing an account's DM key (Start over, removing a computer) could ask for a fresh Athion sign-in
+  first, so a stolen session alone can't do it.
 - Anyone with an Athion account can sign in and join; there is no invite or allow-list since the
   whitelist routes were removed.
 
