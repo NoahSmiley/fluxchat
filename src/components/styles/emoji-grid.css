@@ -52,9 +52,6 @@
 .emoji-cell[data-active] {
   background: var(--bg-hover);
 }
-.emoji-cell > span {
-  display: inline-flex;
-}
 .emoji-cell img.emoji,
 .emoji-cell img.custom-emoji {
   width: 22px;

@@ -47,6 +47,11 @@ comes from tone steps and hairlines, not shadows. Shadows exist only on floating
 Inter (variable, bundled, never fetched). Numbers that update or align use `font-variant-numeric:
 tabular-nums` (timestamps, counters, latency, volumes).
 
+Emoji are Twemoji 15.0.3 images, bundled and never fetched: jdecked's maintained release that matches
+the picker's data (Emoji 15.0), one SVG per emoji in `public/emoji`, copied and listed by
+`scripts/twemoji.mjs`. The picker offers only listed emoji, and only those become images; an emoji
+newer than the set stays text. Settings, Updates credits the graphics (CC-BY 4.0).
+
 | Token | Size / line | Weight | Use |
 |---|---|---|---|
 | `--font-2xs` | 11 / 16 | 600, uppercase, +0.06em | Section labels only |

@@ -78,9 +78,7 @@
   font-size: var(--font-sm);
   line-height: var(--leading-sm);
 }
-.ep-footer-glyph,
-.ep-footer-glyph img.emoji,
-img.ep-footer-glyph {
+.ep-footer .ep-footer-glyph {
   display: inline-flex;
   width: 24px;
   height: 24px;

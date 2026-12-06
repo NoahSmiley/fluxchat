@@ -1,5 +1,5 @@
 import type { CustomEmoji } from "@/types/shared.js";
-import { emojiData, nativeToId } from "@/lib/emoji.js";
+import { emojiData, emojiIcon, nativeToId } from "@/lib/emoji.js";
 
 /** The picker's grid: 10 cells of 32px per row. Keyboard navigation moves by this many. */
 export const GRID_COLUMNS = 10;
@@ -26,6 +26,8 @@ export interface PickerCell {
   /** "Grinning face" */
   name: string;
   native?: string;
+  /** Standard emoji: its bundled Twemoji image (lib/emoji.ts). */
+  icon?: string;
   custom?: CustomEmoji;
 }
 
@@ -40,12 +42,14 @@ export interface PickerSection {
   uploader?: { name: string; image: string | null };
 }
 
+/** A standard emoji, if it has a bundled image: the picker offers nothing that would show as text. */
 function standardCell(native: string): PickerCell | null {
   const id = nativeToId.get(native);
-  if (!id) return null;
+  const icon = emojiIcon(native);
+  if (!id || !icon) return null;
   // Sentence case for emoji-mart's names: "Grinning Face" reads "Grinning face".
   const name = emojiData.emojis[id]?.name ?? id;
-  return { key: `s:${native}`, value: native, native, shortcode: `:${id}:`, name: name[0].toUpperCase() + name.slice(1).toLowerCase() };
+  return { key: `s:${native}`, value: native, native, icon, shortcode: `:${id}:`, name: name[0].toUpperCase() + name.slice(1).toLowerCase() };
 }
 
 function customCell(emoji: CustomEmoji): PickerCell {
