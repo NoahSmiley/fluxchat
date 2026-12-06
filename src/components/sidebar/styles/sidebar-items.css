@@ -157,9 +157,13 @@
   margin-right: var(--space-2);
 }
 
-/* Edit (admins): shown while the row is hovered or focused. */
+/* Edit (admins): shown while the row is hovered or focused. Its focus ring sits inside it, as the
+   row's own does, since the row's slot clips anything past the row. */
 .channel-row-action {
   display: none;
+}
+.channel-row-action:focus-visible {
+  outline-offset: -2px;
 }
 :is(.channel-row, .channel-category):is(:hover, :focus-within) .channel-row-action {
   display: inline-flex;
