@@ -3,7 +3,9 @@
 // 0.6.1, then every message readable once the computers update, in either order; 0.6.1 computers
 // alongside; and a cleared computer with no recovery key brought back by a re-share.
 import { describe, expect, it } from "vitest";
-import { DECRYPTION_FAILED } from "../account.js";
+import { IDBFactory } from "fake-indexeddb";
+import { DECRYPTION_FAILED, FROM_OLD_APP } from "../account.js";
+import { randomBytes, toBase64 } from "../primitives.js";
 import { formatRecoveryKey, generateRecoveryKey } from "../recovery-key.js";
 import { App06, Computer } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
@@ -145,6 +147,27 @@ describe("from 0.6 to key backups", () => {
     // Windows updates: locked, then unlocked, it reads everything too.
     await win.signIn("alice");
     expect(win.account.mode).toBe("locked");
+  });
+
+  it("says plainly that a message from a 0.6 install made after setup came from an old version", async () => {
+    const server = new FakeServer();
+    server.dm(DM, "alice", "bob");
+    const mac = new Computer(server, "Alice's Mac");
+    const pc = new Computer(server, "Bob's PC");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    await pc.signIn("bob");
+    // A new computer of hers still on 0.6.1: its key isn't recorded, so nobody can open what it sends.
+    const laptop06 = new App06(server, new IDBFactory(), "alice");
+    await laptop06.start();
+    const fromLaptop06 = await laptop06.send(DM, "bob", "from a new 0.6 install");
+    expect(fromLaptop06.fromOldApp).toBe(true);
+    expect(await pc.read(fromLaptop06, "alice")).toBe(FROM_OLD_APP);
+    expect(await mac.read(fromLaptop06, "bob")).toBe(FROM_OLD_APP);
+    // Only for what doesn't open: what her computers send reads as usual, and anything else
+    // nobody can open says only that.
+    expect(await pc.read(await mac.send(DM, "bob", "from the Mac"), "alice")).toBe("from the Mac");
+    expect(await pc.read(server.sendDm("alice", DM, toBase64(randomBytes(40))), "alice")).toBe(DECRYPTION_FAILED);
   });
 
   it("brings back a cleared computer with no recovery key through a re-share", async () => {

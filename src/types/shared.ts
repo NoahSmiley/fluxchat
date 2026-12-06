@@ -198,6 +198,8 @@ export interface DMMessage {
   ciphertext: string;
   mlsEpoch: number;
   createdAt: string;
+  /** The server's word that an old app (0.6) sent it after the account set up its DM keys: nobody can read it. */
+  fromOldApp?: boolean;
 }
 
 export interface PaginatedResponse<T> {

@@ -25,7 +25,8 @@
 - DM key changes from a computer that never was one of the account's (starting over elsewhere) leave
   its old computers ready with the old key, saying they couldn't check it; they need the new recovery key.
 - A 0.6 install made after its account set up sends DMs nobody can read (the server no longer records
-  its key, which a stolen session could use to forge messages).
+  its key, which a stolen session could use to forge messages); the apps say they came from an old
+  version. Everyone is to update.
 - Anyone with an Athion account can sign in and join; there is no invite or allow-list since the
   whitelist routes were removed.
 

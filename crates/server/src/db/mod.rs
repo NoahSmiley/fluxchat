@@ -48,6 +48,8 @@ const UPGRADES: &[&str] = &[
     r#"ALTER TABLE "dm_key_backups" ADD COLUMN writer TEXT"#,
     r#"ALTER TABLE "dm_key_backups" ADD COLUMN signature TEXT"#,
     r#"ALTER TABLE "session" ADD COLUMN dm_device_id TEXT"#,
+    // DMs that an old app sent after its account set up its DM keys.
+    r#"ALTER TABLE "dm_messages" ADD COLUMN from_old_app INTEGER NOT NULL DEFAULT 0"#,
 ];
 
 /// One-time repairs of existing data, applied in order after UPGRADES. Unlike those they are not

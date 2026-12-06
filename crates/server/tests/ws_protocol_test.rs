@@ -152,10 +152,25 @@ fn server_events() {
                 sender_id: s("u1"),
                 ciphertext: s("xx"),
                 mls_epoch: 3,
-                created_at: s("t0")
+                created_at: s("t0"),
+                from_old_app: false,
             },
         }),
         json!({"type": "dm_message", "message": {"id": "d1", "dmChannelId": "dc", "senderId": "u1", "ciphertext": "xx", "mlsEpoch": 3, "createdAt": "t0"}})
+    );
+    assert_eq!(
+        encode(ServerEvent::DmMessage {
+            message: DmMessage {
+                id: s("d2"),
+                dm_channel_id: s("dc"),
+                sender_id: s("u1"),
+                ciphertext: s("xx"),
+                mls_epoch: 1,
+                created_at: s("t1"),
+                from_old_app: true,
+            },
+        }),
+        json!({"type": "dm_message", "message": {"id": "d2", "dmChannelId": "dc", "senderId": "u1", "ciphertext": "xx", "mlsEpoch": 1, "createdAt": "t1", "fromOldApp": true}})
     );
     assert_eq!(
         encode(ServerEvent::MemberJoined {

@@ -160,6 +160,6 @@ export class App06 {
 
   async send(dmChannelId: string, otherUserId: string, text: string): Promise<DMMessage> {
     const key = await this.dmKey(dmChannelId, otherUserId);
-    return this.server.sendDm(this.userId, dmChannelId, await encrypt(text, key!));
+    return this.server.sendDm(this.userId, dmChannelId, await encrypt(text, key!), 1, true);
   }
 }

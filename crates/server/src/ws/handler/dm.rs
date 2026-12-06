@@ -41,6 +41,21 @@ pub(super) async fn relay_link(
     }
 }
 
+/// Whether the connection is an old app's (0.6) on an account that set up its DM keys: the apps
+/// say which computer each session is on every start (`PUT /users/me/dm-devices/{id}`), and 0.6
+/// never does. What it sends is sealed with a key the server no longer records for the account,
+/// so nobody can open it (docs/E2EE.md, "With 0.6 apps still in use").
+async fn from_old_app(state: &AppState, conn: &Connection) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        r#"SELECT EXISTS (SELECT 1 FROM dm_key_backups WHERE user_id = ?1)
+              AND EXISTS (SELECT 1 FROM "session" WHERE token = ?2 AND dm_device_id IS NULL)"#,
+    )
+    .bind(&conn.user.id)
+    .bind(&conn.session)
+    .fetch_one(&state.db)
+    .await
+}
+
 /// Subscribes to a conversation's messages, if the user is one of its two people.
 pub(super) async fn join_dm(
     state: &AppState,
@@ -58,7 +73,8 @@ pub(super) async fn join_dm(
 
 /// Stores an encrypted DM and delivers it to the connections that have the
 /// conversation open. If none of the recipient's connections do, it is sent to
-/// all of them instead.
+/// all of them instead. DMs are never refused for their keys; one from an old app
+/// of a set-up account is marked (`from_old_app`).
 pub(super) async fn send_dm(
     state: &AppState,
     conn: &Connection,
@@ -85,10 +101,11 @@ pub(super) async fn send_dm(
         ciphertext,
         mls_epoch,
         created_at: chrono::Utc::now().to_rfc3339(),
+        from_old_app: from_old_app(state, conn).await?,
     };
     sqlx::query(
-        "INSERT INTO dm_messages (id, dm_channel_id, sender_id, ciphertext, mls_epoch, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO dm_messages (id, dm_channel_id, sender_id, ciphertext, mls_epoch, created_at, from_old_app)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&message.id)
     .bind(&message.dm_channel_id)
@@ -96,6 +113,7 @@ pub(super) async fn send_dm(
     .bind(&message.ciphertext)
     .bind(message.mls_epoch)
     .bind(&message.created_at)
+    .bind(message.from_old_app)
     .execute(&state.db)
     .await?;
 

@@ -33,6 +33,8 @@ const READ_BUFFER: usize = 16 * 1024;
 struct Connection {
     id: ClientId,
     user: AuthUser,
+    /// The session token it signed in with.
+    session: String,
 }
 
 #[derive(Deserialize)]
@@ -73,6 +75,7 @@ async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser, session: S
     let conn = Connection {
         id: state.gateway.next_client_id(),
         user,
+        session: session.clone(),
     };
     let (sink, mut stream) = socket.split();
     let (outbox, rx) = Outbox::new(state.config.gateway_outbox_limit);

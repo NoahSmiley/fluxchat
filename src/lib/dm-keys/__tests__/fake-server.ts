@@ -162,10 +162,12 @@ export class FakeServer {
     if (firstBackup || previous !== key) for (const partner of this.partners(userId)) this.emit(partner, { type: "dm_key_changed", userId });
   }
 
-  sendDm(senderId: string, dmChannelId: string, ciphertext: string, mlsEpoch = 1): DMMessage {
+  /** As the gateway stores a DM; `oldApp` for a 0.6 app's session, which never says which computer it is. */
+  sendDm(senderId: string, dmChannelId: string, ciphertext: string, mlsEpoch = 1, oldApp = false): DMMessage {
     const pair = this.dms.get(dmChannelId);
     if (!pair?.includes(senderId)) throw new Error("not in this DM");
-    const message = { id: `m${this.messages.length + 1}`, dmChannelId, senderId, ciphertext, mlsEpoch, createdAt: tick() };
+    const fromOldApp = oldApp && !this.legacy && this.user(senderId).backups.length > 0;
+    const message = { id: `m${this.messages.length + 1}`, dmChannelId, senderId, ciphertext, mlsEpoch, createdAt: tick(), ...(fromOldApp && { fromOldApp }) };
     this.messages.push(message);
     return message;
   }

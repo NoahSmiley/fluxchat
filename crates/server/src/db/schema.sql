@@ -122,7 +122,10 @@ CREATE TABLE IF NOT EXISTS "dm_messages" (
     sender_id TEXT NOT NULL REFERENCES "user"(id),
     ciphertext TEXT NOT NULL,
     mls_epoch INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    -- Sent by a sign-in that isn't one of the account's computers after it set up its DM keys: an
+    -- old app (0.6), which seals with a key nobody can open it with (docs/E2EE.md).
+    from_old_app INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_dm_messages_channel_time ON dm_messages(dm_channel_id, created_at);
 

@@ -79,6 +79,8 @@ export type AccountDevice = RingDevice & { lastSeen: string | null; current: boo
 
 export const KEY_UNAVAILABLE = "[encrypted message - key unavailable]";
 export const DECRYPTION_FAILED = "[encrypted message - decryption failed]";
+/** In place of a message no key opens that the server says an old app (0.6) sent after its account set up. */
+export const FROM_OLD_APP = "[sent from an old version of Flux, so it can't be read]";
 const RESHARE = "flux-dm-reshare-v1";
 const WRITE_ATTEMPTS = 5;
 /** How soon a message no key opens may fetch the sender's keys again. */
@@ -583,8 +585,15 @@ export class DMKeyAccount {
 
   // ---- Reading and sending ----
 
-  /** A message's text, or a placeholder when no key it may be read with opens it. */
-  async decrypt(dmChannelId: string, otherUserId: string, message: Pick<DMMessage, "ciphertext" | "mlsEpoch" | "createdAt">): Promise<string> {
+  /**
+   * A message's text, or a placeholder when no key it may be read with opens it: one that says so
+   * plainly when the server marked it as sent by an old app (0.6) after its account set up.
+   */
+  async decrypt(
+    dmChannelId: string,
+    otherUserId: string,
+    message: Pick<DMMessage, "ciphertext" | "mlsEpoch" | "createdAt" | "fromOldApp">,
+  ): Promise<string> {
     if (this.mine.length === 0) return KEY_UNAVAILABLE;
     const read = async () => {
       const conv = await this.conversation(dmChannelId, otherUserId);
@@ -604,7 +613,7 @@ export class DMKeyAccount {
       const again = await read().catch(() => null);
       if (again !== null) return again;
     }
-    return DECRYPTION_FAILED;
+    return message.fromOldApp ? FROM_OLD_APP : DECRYPTION_FAILED;
   }
 
   /**

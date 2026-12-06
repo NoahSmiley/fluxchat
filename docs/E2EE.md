@@ -520,12 +520,16 @@ With 0.6 apps still in use:
   and not recorded, so computers no longer take turns at the account's key, and a stolen session can't
   slip in a key that would open messages as the person's. What it sends stays readable when its key was
   in the history before setup (each 0.6 computer uploads its key on every start); a 0.6 install made
-  after setup sends what nobody can read until it updates. It can't read messages sealed with the
+  after setup sends what nobody can read until it updates. The server marks what a session of a set-up
+  account sends when it never said which computer it is (0.6 doesn't): the message carries `fromOldApp`,
+  and the apps show "[sent from an old version of Flux, so it can't be read]" for one no key opens,
+  rather than that it failed (one that opens shows as usual). It can't read messages sealed with the
   account key until it updates.
 - A 0.6 contact reads and is read as before: it uses the current key, which setup keeps. It keeps the
   key it fetched until its app restarts, so after a removal the removed computer may read what that
   contact sends until then.
-- DMs from 0.6 apps are never refused.
+- DMs from 0.6 apps are never refused. The mark is the server's word, like the rest of what it says
+  about who sent what: it changes only which placeholder a message no key opens shows.
 - A 0.6 contact may lose older history if setup ran on a computer other than the one that started last,
   as with any reinstall in 0.6.
 - On a computer two accounts shared in 0.6, the first to sign in takes the install's key into its ring;
