@@ -1,6 +1,5 @@
 mod chat;
 mod dm;
-mod lifecycle;
 mod presence;
 mod spotify;
 mod voice;
@@ -74,7 +73,7 @@ async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser) {
     };
     let (sink, mut stream) = socket.split();
     let (outbox, rx) = Outbox::new(state.config.gateway_outbox_limit);
-    lifecycle::connect(&state, &conn, outbox.clone()).await;
+    presence::connect(&state, &conn, outbox.clone()).await;
 
     let mut send_task = tokio::spawn(write_events(sink, rx));
     let mut recv_task = tokio::spawn({
@@ -110,7 +109,7 @@ async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser) {
             recv_task.abort();
         }
     }
-    lifecycle::disconnect(&state, &conn).await;
+    presence::disconnect(&state, &conn).await;
 }
 
 /// Writes the connection's queued events to its socket. What is already queued
