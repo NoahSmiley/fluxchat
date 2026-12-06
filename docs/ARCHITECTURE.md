@@ -280,9 +280,9 @@ room is deleted when the server starts.
 **Joining.** The client asks `POST /api/voice/token` for LiveKit access tokens. The server checks
 membership and signs two JWTs for the self-hosted LiveKit server, both with the user's ID as identity:
 one for the voice room (named after the channel ID, microphone only) and one for the screen room
-(`<channel>:screen`, screen share and its audio). The desktop app's native engine and iOS join the voice
-room; the browser client joins it with `livekit-client`. Every web client, desktop or browser, joins the
-screen room for video, so all screen shares live there. Pop-out viewer tokens only reach the screen room.
+(`<channel>:screen`, screen share and its audio). The desktop app's native engine joins the voice room
+(a plain browser has no voice). Every web client, desktop or browser, joins the screen room for video, so
+all screen shares live there. Pop-out viewer tokens only reach the screen room.
 The client then announces the join on the gateway. The gateway's occupancy list is what everyone's
 sidebar shows, and the join and leave events trigger the users' intro and exit sounds. Deafen state
 travels as LiveKit participant metadata in the voice room.
