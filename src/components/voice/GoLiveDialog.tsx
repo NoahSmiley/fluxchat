@@ -7,6 +7,7 @@ import {
   type GoLiveChoice, type GoLiveTab,
 } from "@/stores/voice/go-live.js";
 import type { NativeStreamMode, NativeStreamTarget } from "@/stores/voice/native.js";
+import { useScrollMore } from "@/hooks/useScrollMore.js";
 import { Button, Dialog, SegmentedControl, Spinner, Toggle, isMac, type SegmentOption } from "@/components/ui/index.js";
 
 /** How often the picker's pictures are retaken while it is open. */
@@ -87,6 +88,13 @@ function PermissionHelp({ onOpenSettings, onRetry }: { onOpenSettings: () => voi
       </div>
     </div>
   );
+}
+
+/** The targets, in a grid that scrolls when there are many; its foot fades while more lie below. */
+function TargetGrid({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useScrollMore(ref);
+  return <div ref={ref} className="golive-targets" role="group" aria-label="Targets">{children}</div>;
 }
 
 function SettingRow({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
@@ -187,7 +195,7 @@ export function GoLiveDialog() {
       ) : (
         <>
           <SegmentedControl aria-label="What to share" value={choice.tab} onChange={pickTab} options={TABS} fullWidth />
-          <div className="golive-targets" role="group" aria-label="Targets">
+          <TargetGrid>
             {targets === null && (
               <div className="golive-targets-status"><Spinner size={16} label="Finding screens and windows" /></div>
             )}
@@ -209,7 +217,7 @@ export function GoLiveDialog() {
                 }}
               />
             ))}
-          </div>
+          </TargetGrid>
           <div className="golive-settings">
             <SettingRow label="Resolution" hint={choice.resolution === "source" ? "As large as it is on screen, up to 4K" : undefined}>
               <SegmentedControl

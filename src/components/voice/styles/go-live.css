@@ -26,6 +26,12 @@
   overflow-y: auto;
 }
 
+/* More targets below than show: the foot fades. A mask reads only alpha; the color is any opaque one. */
+.golive-targets[data-more] {
+  -webkit-mask-image: linear-gradient(to bottom, var(--text-primary) calc(100% - var(--space-8)), transparent);
+  mask-image: linear-gradient(to bottom, var(--text-primary) calc(100% - var(--space-8)), transparent);
+}
+
 .golive-targets-status {
   grid-column: 1 / -1;
   display: flex;
@@ -157,6 +163,36 @@
   display: flex;
   justify-content: flex-end;
   flex-shrink: 0;
+}
+
+/* A short window (down to the smallest, 560px): the targets go beside the choices instead of above
+   them, as smaller pictures two across, so every choice shows without scrolling. The choices set
+   the height; the targets scroll within it when there are many. Taller, the one column fits. */
+@media (max-height: 740px) {
+  .golive .ui-dialog-body:has(> .golive-settings) {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: var(--space-4) var(--space-6);
+  }
+  .golive .ui-dialog-body > .ui-segmented {
+    grid-column: 1 / -1;
+  }
+  .golive-targets {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    min-height: 0;
+    max-height: none;
+    contain: size;
+  }
+  .golive-settings {
+    align-self: start;
+    border-top: none;
+  }
+  .golive-row:first-child {
+    padding-top: 0;
+    min-height: 44px;
+  }
 }
 
 /* The footer: what will go out (or why it didn't), then the actions. */
