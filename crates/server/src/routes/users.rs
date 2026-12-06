@@ -65,13 +65,6 @@ struct ProfileChanges<'a> {
     exit_sound_attachment_id: Option<Option<&'a str>>,
 }
 
-/// The pictures of a profile update, stored: the paths for the user's row, `None` to clear.
-#[derive(Default)]
-struct StoredPictures {
-    image: Option<Option<String>>,
-    banner_css: Option<Option<String>>,
-}
-
 impl<'a> ProfileChanges<'a> {
     /// Validates every field before anything is written, so a bad field
     /// rejects the whole request.
@@ -123,23 +116,13 @@ impl<'a> ProfileChanges<'a> {
             && self.exit_sound_attachment_id.is_none()
     }
 
-    /// Keeps the new avatar and header as files, once every field has checked out.
-    async fn store_pictures(&mut self, upload_dir: &str) -> AppResult<StoredPictures> {
-        let mut stored = StoredPictures::default();
-        if let Some(picture) = self.image.take() {
-            stored.image = Some(picture.store(upload_dir).await?);
-        }
-        if let Some(picture) = self.banner_css.take() {
-            stored.banner_css = Some(picture.store(upload_dir).await?);
-        }
-        Ok(stored)
-    }
-
+    /// `image` and `banner_css` are the stored pictures' paths, `Some(None)` to clear one.
     async fn apply(
         &self,
         db: &SqlitePool,
         user_id: &str,
-        pictures: &StoredPictures,
+        image: &Option<Option<String>>,
+        banner_css: &Option<Option<String>>,
     ) -> sqlx::Result<()> {
         let mut sql = QueryBuilder::<Sqlite>::new(r#"UPDATE "user" SET updatedAt = "#);
         sql.push_bind(chrono::Utc::now().to_rfc3339());
@@ -148,11 +131,8 @@ impl<'a> ProfileChanges<'a> {
             sql.push(", name = ").push_bind(username);
         }
         let nullable_columns = [
-            ("image", pictures.image.as_ref().map(Option::as_deref)),
-            (
-                "banner_css",
-                pictures.banner_css.as_ref().map(Option::as_deref),
-            ),
+            ("image", image.as_ref().map(Option::as_deref)),
+            ("banner_css", banner_css.as_ref().map(Option::as_deref)),
             ("intro_sound_attachment_id", self.intro_sound_attachment_id),
             ("exit_sound_attachment_id", self.exit_sound_attachment_id),
         ];
@@ -165,6 +145,14 @@ impl<'a> ProfileChanges<'a> {
         sql.build().execute(db).await?;
         Ok(())
     }
+}
+
+/// Keeps a new avatar or header as a file: the path for the user's row, `None` to clear it.
+async fn store(picture: Option<Picture>, upload_dir: &str) -> AppResult<Option<Option<String>>> {
+    Ok(match picture {
+        Some(picture) => Some(picture.store(upload_dir).await?),
+        None => None,
+    })
 }
 
 /// For a sound attachment field: the attachment must have been uploaded by the user.
@@ -227,9 +215,11 @@ pub async fn update_me(
     if changes.is_empty() {
         return Err(AppError::bad_request("No fields to update"));
     }
-    let pictures = changes.store_pictures(&state.config.upload_dir).await?;
+    // Only once every field has checked out.
+    let image = store(changes.image.take(), &state.config.upload_dir).await?;
+    let banner_css = store(changes.banner_css.take(), &state.config.upload_dir).await?;
     changes
-        .apply(&state.db, &user.id, &pictures)
+        .apply(&state.db, &user.id, &image, &banner_css)
         .await
         .map_err(|e| match e {
             // Someone else claimed the username between the check and the update.
@@ -255,9 +245,7 @@ pub async fn update_me(
         .broadcast_all(&ServerEvent::ProfileUpdate {
             user_id: user.id,
             username: changes.username.map(str::to_string),
-            image: pictures
-                .image
-                .map(|image| profile_images::public(public_url, image)),
+            image: image.map(|image| profile_images::public(public_url, image)),
         })
         .await;
 
