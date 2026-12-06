@@ -49,6 +49,42 @@ describe("useAuthStore", () => {
 
     expect(useAuthStore.getState().user).toBeNull();
     expect(useAuthStore.getState().loading).toBe(false);
+    expect(useAuthStore.getState().error).toBeNull();
+  });
+
+  it("gives up on a session check that never answers after 10 seconds, saying why", async () => {
+    vi.useFakeTimers();
+    mockedApi.getSession.mockReturnValue(new Promise(() => {}));
+
+    const check = useAuthStore.getState().initialize();
+    await vi.advanceTimersByTimeAsync(9_900);
+    expect(useAuthStore.getState().loading).toBe(true);
+    await vi.advanceTimersByTimeAsync(100);
+    await check;
+
+    expect(useAuthStore.getState()).toMatchObject({ user: null, loading: false, error: "Can't reach the server" });
+  });
+
+  it("drops a session that answers after the check gave up", async () => {
+    vi.useFakeTimers();
+    let answer: (user: SessionUser) => void = () => {};
+    mockedApi.getSession.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+
+    const check = useAuthStore.getState().initialize();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await check;
+    answer(alice);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(useAuthStore.getState().user).toBeNull();
+  });
+
+  it("says the server can't be reached when the session check fails", async () => {
+    mockedApi.getSession.mockRejectedValue(new TypeError("Load failed"));
+
+    await useAuthStore.getState().initialize();
+
+    expect(useAuthStore.getState()).toMatchObject({ user: null, loading: false, error: "Can't reach the server" });
   });
 
   it("cancelSSO stops polling", () => {

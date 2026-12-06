@@ -33,15 +33,18 @@
   max-width: 100%;
   margin-top: var(--space-3);
 }
+/* The card is the one place meant to show the whole name: it wraps to a second line before it's cut. */
 .user-card-username {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   min-width: 0;
   overflow: hidden;
+  overflow-wrap: anywhere;
   font-size: var(--font-xl);
   line-height: var(--leading-xl);
   font-weight: var(--weight-semibold);
   color: var(--text-primary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .user-card-meta {

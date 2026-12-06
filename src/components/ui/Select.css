@@ -64,10 +64,10 @@
   transform: rotate(180deg);
 }
 
-/* The list */
+/* The list. In a dialog, Select.tsx sets --select-room to the width inside the sheet. */
 .ui-select-list {
   position: absolute;
-  max-width: 360px;
+  max-width: min(360px, var(--select-room, 360px));
   max-height: min(300px, calc(100vh - var(--space-4)));
   overflow-y: auto;
   padding: var(--space-1);

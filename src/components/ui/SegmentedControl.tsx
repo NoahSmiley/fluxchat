@@ -14,7 +14,7 @@ export interface SegmentedControlProps<T extends string> {
   value: T;
   onChange: (value: T) => void;
   options: SegmentOption<T>[];
-  /** Names the group for screen readers ("Sidebar position"). */
+  /** Names the group for screen readers ("Rail position"). */
   "aria-label": string;
   /** sm 28px, md 32px tall. */
   size?: "sm" | "md";

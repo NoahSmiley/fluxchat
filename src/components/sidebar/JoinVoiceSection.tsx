@@ -120,23 +120,26 @@ function RoomItem(live: RoomItemProps) {
                 >
                   <span className="room-row-name">{room.name}</span>
                   {/* isLocked arrives from the server as 0 or 1; `0 && …` would render "0". */}
-                  {room.isLocked ? <Lock className="room-row-lock" aria-hidden="true" /> : null}
+                  {room.isLocked && !canManage ? <Lock className="room-row-lock" aria-hidden="true" /> : null}
                 </button>
               )}
-              {collapsed && count > 0 && <CollapsedAvatars participants={participants} members={props.members} />}
-              <span className="room-row-count tabular-nums" aria-hidden="true">{count}</span>
+              {/* One lock, after the name: for the room's creator and admins it is the toggle too,
+                  showing the room's state (an open lock only while pointed at or focused). */}
               {canManage && !renaming && (
                 <IconButton
                   size="sm"
                   label={room.isLocked ? "Unlock room" : "Lock room"}
-                  icon={room.isLocked ? <LockOpen /> : <Lock />}
-                  className="room-row-action"
+                  icon={room.isLocked ? <Lock /> : <LockOpen />}
+                  className="room-row-lock-toggle"
+                  data-locked={room.isLocked ? "" : undefined}
                   onClick={(e) => {
                     e.stopPropagation();
                     toggleRoomLock(room.id, props.serverId);
                   }}
                 />
               )}
+              {collapsed && count > 0 && <CollapsedAvatars participants={participants} members={props.members} />}
+              <span className="room-row-count tabular-nums" aria-hidden="true">{count}</span>
             </div>
             {!collapsed && count > 0 && (
               <div className="room-people">

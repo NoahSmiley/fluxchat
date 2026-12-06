@@ -111,10 +111,10 @@
 .zoom-level {
   min-width: 36px;
 }
-.titlebar[data-platform="mac"] .zoom-controls {
+[data-platform="mac"] .zoom-controls {
   margin-right: var(--space-1);
 }
-.titlebar[data-platform="other"] .zoom-controls {
+:root:not([data-platform="mac"]) .zoom-controls {
   margin-right: var(--space-3);
 }
 

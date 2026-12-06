@@ -13,10 +13,28 @@ const IPC_READY_DELAY_MS = 5_000;
 let unloading = false;
 window.addEventListener("beforeunload", () => { unloading = true; });
 
-const myStatus = () => {
-  const userId = useAuthStore.getState().user?.id;
-  return userId ? useChatStore.getState().userStatuses[userId] : undefined;
-};
+/**
+ * Who the app last set idle on its own. Idle is saved on the server, so it outlives a restart;
+ * remembering that it was automatic lets the first input after the next launch clear it.
+ */
+const AUTO_IDLE_KEY = "flux-auto-idle";
+
+function autoIdleWasSet(userId: string): boolean {
+  try {
+    return localStorage.getItem(AUTO_IDLE_KEY) === userId;
+  } catch {
+    return false;
+  }
+}
+
+function rememberAutoIdle(userId: string | null) {
+  try {
+    if (userId) localStorage.setItem(AUTO_IDLE_KEY, userId);
+    else localStorage.removeItem(AUTO_IDLE_KEY);
+  } catch {
+    // Not remembered: a restart then keeps the idle status until you pick another.
+  }
+}
 
 /** The OS's idle time, so activity in other apps counts. */
 function watchSystemIdle(onIdleTime: (ms: number) => void) {
@@ -50,21 +68,23 @@ function watchSystemIdle(onIdleTime: (ms: number) => void) {
 
 /**
  * Sets you idle after ten minutes without input or speaking in voice, and back to
- * online once you're active again, unless you picked the idle status yourself.
+ * online once you're active again (after a restart too), unless you picked the idle status
+ * yourself or have picked another status since.
  */
 export function useIdleDetection() {
   useEffect(() => {
-    let autoIdle = false;
-
     function onIdleTime(inputIdleMs: number) {
+      const userId = useAuthStore.getState().user?.id;
+      if (!userId) return;
+      const status = useChatStore.getState().userStatuses[userId];
       const { lastSpokeAt } = useVoiceStore.getState();
       const idleMs = Math.min(inputIdleMs, lastSpokeAt > 0 ? Date.now() - lastSpokeAt : Infinity);
-      if (idleMs >= IDLE_AFTER_MS && myStatus() === "online") {
-        autoIdle = true;
+      if (idleMs >= IDLE_AFTER_MS && status === "online") {
+        rememberAutoIdle(userId);
         useChatStore.getState().setMyStatus("idle");
-      } else if (idleMs < IDLE_AFTER_MS && autoIdle) {
-        autoIdle = false;
-        useChatStore.getState().setMyStatus("online");
+      } else if (idleMs < IDLE_AFTER_MS && status !== undefined && autoIdleWasSet(userId)) {
+        rememberAutoIdle(null);
+        if (status === "idle") useChatStore.getState().setMyStatus("online");
       }
     }
 

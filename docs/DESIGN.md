@@ -11,28 +11,29 @@ talking, how good the connection is. The engine measures all of it, and the UI s
 ## Color
 
 The theme API is the 14 variables in `src/lib/themes.ts` (custom themes set them). Everything else
-derives from them, so a custom theme re-skins the whole app.
+derives from them, so a custom theme re-skins the whole app. This table is what ships: a test
+(`src/lib/__tests__/themes.test.ts`) holds it to the stylesheet.
 
 | Token | Liminal value | Use |
 |---|---|---|
-| `--bg-primary` | `#0f1012` | Chat and main content |
-| `--bg-secondary` | `#141518` | Sidebars, rail, settings nav |
-| `--bg-tertiary` | `#1a1b1f` | Raised: menus, popovers, modals, cards |
-| `--bg-hover` | `#212227` | Hovered rows on raised surfaces |
-| `--bg-input` | `#17181c` | Fields, composer |
-| `--border` | `#26282d` | Hairlines (1px) |
+| `--bg-primary` | `#090a0b` | Chat and main content |
+| `--bg-secondary` | `#0d0e10` | Sidebars, rail, settings nav |
+| `--bg-tertiary` | `#121316` | Raised: menus, popovers, modals, cards |
+| `--bg-hover` | `#191a1e` | Hovered rows on raised surfaces |
+| `--bg-input` | `#0f1013` | Fields, composer |
+| `--border` | `#1c1e22` | Hairlines (1px) |
 | `--text-primary` | `#ededef` | Body, names, titles |
 | `--text-secondary` | `#a3a6ad` | Descriptions, meta |
-| `--text-muted` | `#6e717a` | Placeholders, disabled, timestamps |
+| `--text-muted` | `#82858e` | Placeholders, disabled, timestamps |
 | `--accent` | `#22d3ee` | Primary actions, selection, focus, speaking |
 | `--accent-hover` | `#67e8f9` | Hover on accent |
 | `--danger` | `#f2555a` | Destructive actions, errors, disconnect |
-| `--radius` | `10px` | Cards, popovers, menus |
+| `--radius` | `10px` | Cards (room cards, the channel-start tile), popovers, menus |
 | `--radius-lg` | `14px` | Modals and sheets |
 
 Derived, defined once in `src/styles/base.css`:
 
-- `--accent-soft`: accent at 14% (selected rows, accent chips); `--accent-line`: accent at 45% (focus rings, active borders); `--on-accent`: `#031419` (text on accent fills).
+- `--accent-soft`: accent at 14% (selected rows, accent chips); `--accent-line`: accent at 45% (focus rings, active borders); `--on-accent`: `#031419` (text on accent fills); `--on-danger`: `#1d0a0b` (text on danger fills, 5.6:1 where white was 3.4:1).
 - `--mention`: `#60a5fa`, a blue apart from the cyan accent, and `--mention-soft` (10%): mentions
   of you, nothing else.
 - `--status-online` `#3ecf8e`, `--status-idle` `#f5b544`, `--status-dnd` `#f2555a`, `--status-offline` `var(--text-muted)`.
@@ -41,6 +42,15 @@ Derived, defined once in `src/styles/base.css`:
 
 Rules: no raw color literals in component CSS (use tokens; `color-mix()` on tokens for tints). Separation
 comes from tone steps and hairlines, not shadows. Shadows exist only on floating layers.
+
+Contrast: text reads at WCAG AA (4.5:1) on every surface it sits on, muted text included; only
+disabled controls go below. Liminal's muted text is 4.7 to 5.4:1 on its five surfaces. A custom theme gets the same floor from
+`themeVariables` (`src/lib/themes.ts`): when its muted color falls short, the nearest step from it
+toward its body text color that passes is used instead. The hues that aren't theme variables
+(`--mention` and the presence colors, made for dark grounds) move toward its text color the same
+way until the mention reads as text (also on its own tint) and the dots at 3:1, so a light theme
+gets a darker blue and darker dots. The labels on its accent, danger and mention fills are a
+near-black tinted with the fill or white, whichever reads better.
 
 ## Type
 
@@ -70,7 +80,7 @@ labels. No emoji in UI copy, no exclamation marks.
 
 - Spacing on a 4px grid: 4, 8, 12, 16, 20, 24, 32, 40, 48 (`--space-1` ... `--space-12`). 2 and 6 only
   inside dense controls.
-- Radii derive from the theme so Minimal stays square: `--radius-xs` = 0.4 x `--radius` (badges, kbd),
+- Radii derive from the theme's `--radius`: `--radius-xs` = 0.4 x `--radius` (badges, kbd),
   `--radius-sm` = 0.6x (menu items, small buttons), `--radius-md` = 0.8x (buttons, inputs, rows),
   `--radius` (cards, popovers, menus), `--radius-lg` (modals), `999px` (avatars, pills).
 - Elevation: `--shadow-popover`: `0 0 0 1px var(--border), 0 8px 24px rgba(0,0,0,.45)`;
@@ -155,7 +165,8 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
 
 The animated app border and avatar ring styles (the server no longer stores the ring fields either),
 and every decorative keyframe: glows, neon, border flow, ring spin and wave, vinyl spin, sidebar
-glow pulse.
+glow pulse. The Minimal theme, whose blanket overrides hid the speaking ring and slider halos;
+settings that had it open on Liminal.
 
 ## Using the primitives
 
@@ -205,9 +216,6 @@ Rules for screens:
   topmost layer only. Hand-rolled `position: fixed` panels get none of this.
 - **z-index takes only the seven layer tokens.** For stacking inside a component, use DOM order and
   `isolation: isolate`.
-- **Minimal theme** turns off animation and transition, and box-shadows except on floating layers
-  (whose shadows become hairlines). Exits then finish at once, and focus rings and the speaking ring
-  still show, because they are outlines.
 
 ## Decisions made while building the foundation
 
@@ -234,7 +242,14 @@ Rules for screens:
 - **Input and Spinner** were added as primitives: every screen needs a text field and the spec
   allows a loading spinner.
 - **Modals leave the titlebar uncovered**, so the window can still be dragged and closed while a
-  dialog is open.
+  dialog is open. Menus, popovers, pickers and tooltips stay below it too (`placeFloating` in
+  `src/components/ui/internal/position.ts`), and a Select's list stays inside the dialog it opens
+  in: no wider than the room there, and aligned to the control's end when its start would run past
+  the sheet.
+- **Platform chrome is one switch:** `<html data-platform>` (`mac`, `windows` or `linux`, set in
+  `src/main.tsx`). macOS keeps its native overlay scrollbars, which take no room (in WebKit a styled
+  scrollbar takes 8px from every list); Windows gets hairline thumbs that show while a list is
+  hovered.
 - **The floating screen-share player** floats inside the main view, in its corners inset by
   `--space-4`, below the 48px header and above the bottom bar, so it never covers the rail or the
   sidebar. It sits on `--z-rail`, under menus, popovers and dialogs. **The emoji picker** sits on

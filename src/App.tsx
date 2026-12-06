@@ -24,23 +24,23 @@ export function App() {
     if (userId) prefetchEmojiFavorites();
   }, [userId]);
 
-  if (loading) {
-    return (
-      <div className="app-shell">
-        <div className="layout-empty"><Spinner size={20} label="Loading Flux" /></div>
-      </div>
-    );
-  }
-
+  // The titlebar shows from the first frame, so the window can be moved and closed while the
+  // session check runs (it gives up after 10 seconds: stores/auth.ts).
   return (
     <div className="app-shell">
       <Titlebar />
       <div className="app-body">
-        <Routes>
-          <Route path="/login" element={signedIn ? <Navigate to="/" /> : <LoginPage />} />
-          <Route path="/*" element={signedIn ? <MainLayout /> : <Navigate to="/login" />} />
-        </Routes>
-        <UpdateToast />
+        {loading ? (
+          <div className="layout-empty"><Spinner size={20} label="Loading Flux" /></div>
+        ) : (
+          <>
+            <Routes>
+              <Route path="/login" element={signedIn ? <Navigate to="/" /> : <LoginPage />} />
+              <Route path="/*" element={signedIn ? <MainLayout /> : <Navigate to="/login" />} />
+            </Routes>
+            <UpdateToast />
+          </>
+        )}
       </div>
     </div>
   );

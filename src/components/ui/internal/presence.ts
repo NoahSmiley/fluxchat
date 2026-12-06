@@ -5,7 +5,7 @@ const EXIT_TIMEOUT_MS = 600;
 
 /**
  * Calls `done` once the finite CSS animations running in `el` (and its subtree) have finished;
- * at once when there are none (Minimal theme, reduced motion, or no animation support). Returns a
+ * at once when there are none (reduced motion, or no animation support). Returns a
  * cancel function. Infinite animations (spinners, typing dots) are ignored.
  */
 function waitForExit(el: Element, done: () => void): () => void {

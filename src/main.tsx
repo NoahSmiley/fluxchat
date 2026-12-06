@@ -5,6 +5,7 @@ import { App } from "./App.js";
 import { PopoutApp } from "./PopoutApp.js";
 import { isPopout } from "./lib/broadcast.js";
 import { initThemeApplicator } from "./lib/themes.js";
+import { platform } from "./components/ui/index.js";
 import { prefetchServers } from "./stores/chat/index.js";
 // Inter, bundled (never fetched): weight and optical-size axes, so display sizes get the tighter cut.
 import "@fontsource-variable/inter/opsz.css";
@@ -41,6 +42,8 @@ import "./components/music/styles/music-search.css";
 import "./components/music/styles/music-queue.css";
 import "./components/music/styles/soundboard-panel.css";
 import "./components/music/styles/soundboard-tab.css";
+// Platform chrome keys off this: native scrollbars on macOS, the app's own on Windows (base.css).
+document.documentElement.dataset.platform = platform;
 initThemeApplicator();
 // The main window's first screen needs the server list; ask for it alongside the session check.
 if (!isPopout()) prefetchServers();

@@ -52,8 +52,6 @@ interface Box { top: number; left: number; width: number; height: number }
 const box = (r: DOMRect, up = 0): Box => ({ top: r.top - up, left: r.left, width: r.width, height: r.height });
 
 const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-/** The Minimal theme takes leaving rows away at once, as it always has. */
-const instantExits = () => reducedMotion() || document.documentElement.dataset.theme === "minimal";
 
 /** The vertical offset a running glide has `el` at now. */
 function liftOf(el: Element): number {
@@ -138,7 +136,7 @@ export function glide(root: HTMLElement): () => void {
   }
 
   function fadeOut(el: HTMLElement, onDone?: () => void) {
-    if (instantExits()) {
+    if (reducedMotion()) {
       el.style.visibility = "hidden";
       onDone?.();
       return;
@@ -402,7 +400,7 @@ export function glide(root: HTMLElement): () => void {
     }
     for (const el of leaving) {
       if (el.dataset.glide !== "panel" || !ghosts.has(el) || el.getAnimations().some((a) => a.id === MOVE_ID)) continue;
-      if (instantExits()) {
+      if (reducedMotion()) {
         el.style.visibility = "hidden";
         continue;
       }

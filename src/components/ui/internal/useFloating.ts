@@ -8,6 +8,8 @@ export interface FloatingOptions {
   alignOffset?: number;
   /** Follow the anchor while the page scrolls or the window resizes (popovers, listboxes). */
   track?: boolean;
+  /** An area to stay inside besides the window, such as the dialog a list opens in. */
+  getBounds?: () => Rect | null;
 }
 
 /**
@@ -18,20 +20,23 @@ export interface FloatingOptions {
 export function useFloating(
   ref: RefObject<HTMLElement | null>,
   getAnchor: () => Rect | null,
-  { side = "bottom", align = "start", offset = 4, alignOffset = 0, track = false }: FloatingOptions,
+  { side = "bottom", align = "start", offset = 4, alignOffset = 0, track = false, getBounds }: FloatingOptions,
   key: unknown,
 ): Placement | null {
   const [placement, setPlacement] = useState<Placement | null>(null);
   const anchorRef = useRef(getAnchor);
+  const boundsRef = useRef(getBounds);
   useLayoutEffect(() => {
     anchorRef.current = getAnchor;
+    boundsRef.current = getBounds;
   });
 
   const update = useCallback(() => {
     const el = ref.current;
     const anchor = anchorRef.current();
     if (!el || !anchor) return;
-    const next = placeFloating(anchor, { width: el.offsetWidth, height: el.offsetHeight }, { side, align, offset, alignOffset });
+    const bounds = boundsRef.current?.() ?? null;
+    const next = placeFloating(anchor, { width: el.offsetWidth, height: el.offsetHeight }, { side, align, offset, alignOffset, bounds });
     setPlacement((prev) => (prev && prev.left === next.left && prev.top === next.top && prev.side === next.side ? prev : next));
   }, [ref, side, align, offset, alignOffset]);
 

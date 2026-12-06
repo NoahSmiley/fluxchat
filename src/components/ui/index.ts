@@ -16,5 +16,5 @@ export { Slider } from "./Slider.js";
 export { Spinner } from "./Spinner.js";
 export { Toggle } from "./Toggle.js";
 export { Tooltip, TooltipBubble } from "./Tooltip.js";
-export { isMac } from "./shortcut.js";
+export { isMac, platform } from "./shortcut.js";
 export type { Side } from "./internal/position.js";

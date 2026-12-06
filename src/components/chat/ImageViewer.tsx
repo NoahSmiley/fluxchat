@@ -1,6 +1,6 @@
 import { create } from "zustand";
-import { ExternalLink } from "lucide-react";
-import { Dialog } from "@/components/ui/index.js";
+import { ExternalLink, X } from "lucide-react";
+import { Dialog, IconButton } from "@/components/ui/index.js";
 import { openExternal } from "@/lib/tauri.js";
 import "./styles/image-viewer.css";
 
@@ -21,8 +21,9 @@ export function openImage(image: ViewedImage) {
 }
 
 /**
- * The image viewer: an image at up to the window's size over the scrim, with a link to the
- * original. Esc, a click outside, or the close button dismiss it. Mounted once per chat view.
+ * The image viewer: an image at up to the window's size over the scrim, with a bar under it: a
+ * link to the original on the left, Close on the right. Esc, a click outside or on the image, or
+ * Close dismiss it; it comes and goes with the dialogs' fade and scale. Mounted once per chat view.
  */
 export function ImageViewer() {
   const image = useViewer((s) => s.image);
@@ -30,7 +31,7 @@ export function ImageViewer() {
   return (
     <Dialog open={!!image} onClose={close} bare aria-label={image?.alt || "Image"} className="image-viewer">
       {image && (
-        <figure className="image-viewer-figure">
+        <div className="image-viewer-figure">
           <img
             className="image-viewer-image"
             src={image.src}
@@ -40,9 +41,10 @@ export function ImageViewer() {
             draggable={false}
             onClick={close}
           />
-          {image.original && (
-            <figcaption className="image-viewer-caption">
+          <div className="image-viewer-bar">
+            {image.original && (
               <a
+                className="image-viewer-original"
                 href={image.original}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -53,9 +55,10 @@ export function ImageViewer() {
               >
                 Open original <ExternalLink aria-hidden="true" />
               </a>
-            </figcaption>
-          )}
-        </figure>
+            )}
+            <IconButton className="image-viewer-close" size="sm" label="Close" shortcut="Escape" icon={<X />} onClick={close} />
+          </div>
+        </div>
       )}
     </Dialog>
   );
