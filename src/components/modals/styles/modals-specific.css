@@ -13,7 +13,10 @@
 }
 
 .dialog-field-label {
-  color: var(--text-muted);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
 }
 
 .dialog-field-hint,

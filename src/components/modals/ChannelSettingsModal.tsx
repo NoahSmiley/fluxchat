@@ -69,13 +69,13 @@ export function DeleteChannelDialog({ channel, serverId, onCancel, onDeleted }: 
           {isCategory
             ? "will be deleted, with every channel inside it and all of their messages."
             : "will be deleted, with all of its messages."}{" "}
-          This can't be undone. Type its name to confirm.
+          This can't be undone.
         </p>
         <DialogField label={isCategory ? "Category name" : "Channel name"}>
           <Input
             value={confirmText}
             onChange={(e) => setConfirmText(e.target.value)}
-            placeholder={channel.name}
+            placeholder="Type the name"
             invalid={confirmText.length > 0 && !matches && !channel.name.toLowerCase().startsWith(confirmText.toLowerCase())}
             spellCheck={false}
             autoComplete="off"
@@ -100,6 +100,8 @@ export function ChannelSettingsModal({ channel, serverId, onClose }: {
   const nameRef = useRef<HTMLInputElement>(null);
   const isCategory = channel.type === "category";
   const noun = isCategory ? "category" : "channel";
+  // Save does something only once the name has changed (to something).
+  const changed = name.trim() !== "" && name.trim() !== channel.name;
 
   async function save(e: FormEvent) {
     e.preventDefault();
@@ -130,7 +132,7 @@ export function ChannelSettingsModal({ channel, serverId, onClose }: {
         footer={
           <>
             <Button variant="ghost" onClick={onClose}>Cancel</Button>
-            <Button type="submit" form={formId} variant="primary" loading={saving}>Save</Button>
+            <Button type="submit" form={formId} variant="primary" disabled={!changed} loading={saving}>Save</Button>
           </>
         }
       >
