@@ -1,6 +1,5 @@
 mod oauth;
 mod sessions;
-mod token;
 
 pub use oauth::{init_auth, spotify_callback_get};
 pub use sessions::{add_to_queue, create_session, delete_session, get_session, remove_from_queue};
@@ -17,7 +16,7 @@ use std::sync::Arc;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::AppState;
-use token::valid_token;
+use oauth::valid_token;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
