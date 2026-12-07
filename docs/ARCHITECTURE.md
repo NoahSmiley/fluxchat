@@ -97,6 +97,14 @@ on test deployments, as test-signup does. docs/E2EE.md, "A fresh sign-in", has t
   far back the reader has scrolled. Search results, at most 50, are all mounted.
 - Popout windows load the bundle with `?popout=<kind>` (`screenshare`, from a stream tile) and stay in
   sync with the main window over Tauri events and a `BroadcastChannel` (`src/lib/broadcast.ts`).
+- Unread badges follow the server's read state (`src/stores/chat/readState.ts`). On each connect the
+  sidebar's channels take theirs from `GET /api/me/read-states`, filtered by this computer's mutes as
+  live messages are (a muted channel shows no dot; its mentions count unless mentions are muted too);
+  the open channel is left out. Reading the open channel acks its newest message about a second later,
+  only while the window has focus and only when that moves the read point; Mark as read acks each
+  channel's newest message too. A `read_state` from another device clears a channel's badges when it
+  covers everything seen there, and otherwise asks for the counts again. Live messages count as before.
+  The DM list shows no unread, so DMs' read states go unused here.
 
 ## Desktop shell (`src-tauri/`)
 

@@ -10,6 +10,8 @@ import { useNotifStore } from "@/stores/notifications.js";
 // Join/leave cues and soundboard playback belong to the voice store.
 import { handleSoundboardPlay, handleVoiceJoinLeave } from "@/stores/voice/gateway-sounds.js";
 import { channelSnapshots, updateSnapshotMessages, useChatStore } from "./store.js";
+// Read state kept by the server: badges on connect, acks while reading (readState.ts).
+import { resetReadState } from "./readState.js";
 
 const { getState: get, setState: set } = useChatStore;
 
@@ -309,4 +311,5 @@ gateway.on((event) => {
 /** Stops background work started on connect; call before `gateway.disconnect()`. */
 export function teardownChatEvents() {
   stopActivityPolling();
+  resetReadState();
 }
