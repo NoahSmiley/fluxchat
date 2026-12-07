@@ -127,8 +127,8 @@ flight. Changes are strictly one at a time.
 
 1. Someone joins: they send `e2ee_key_package`. If the group has no members, the server makes
    them the only member at epoch 0 and sends `e2ee_create`. Otherwise their add waits.
-2. Someone leaves (leave, disconnect, moved to another channel, removed by an admin, room
-   deleted): their remove waits. A waiting add for someone who left is dropped.
+2. Someone leaves (leave, disconnect once its grace is over, moved to another channel, removed by
+   an admin, room deleted): their remove waits. A waiting add for someone who left is dropped.
 3. When nothing is in flight and something waits, the server sends `e2ee_proposals` with all
    waiting adds and removes to every member (minus anyone being removed).
 4. Any member may answer with `e2ee_commit`. The first commit for the current epoch wins; later
@@ -160,6 +160,33 @@ What the relay does in the cases above leave open:
 - Proposals, commits and `e2ee_execute` skip members on their way out or being added back (left,
   reset), and the ready barrier doesn't wait for them.
 - An admin's move takes the user out of the group at once, before their app moves.
+
+A dropped connection (a phone changing networks) doesn't leave at once:
+
+- A voice connection that drops, rather than leaving, being moved or having its room deleted,
+  keeps the user's seat for 15 seconds (`ws/gateway/voice.rs`, `hold_voice`). Nobody hears of it: the
+  participant list doesn't change, no leave is announced, and its leaf stays in the group. It still
+  counts as a member (proposals wait for its commit like anyone's, and the ready barrier for its
+  `e2ee_ready` until the deadline), and what the relay sends it meanwhile is kept. A connection
+  whose session was signed out leaves at once.
+- The same user joining the same channel from a new connection within those 15 seconds takes the
+  seat over, in its place in line:
+  - with `resume: true` on the join (`voice_state_update {action: "join", e2ee: 1, resume: true}`),
+    the leaf moves too: the relay's messages go to the new connection, first what was kept for the
+    old one, in order, and the new connection speaks for the leaf. Nothing is announced and nothing
+    re-keys. The client must still hold the leaf's MLS state; one that doesn't (it missed a
+    commit, or isn't the device that was in the call) sends `e2ee_reset`.
+  - without it, the old leaf is removed and the new connection sends its KeyPackage, as for any
+    takeover, but still with no leave or join announced in between.
+- A seat the user's other connection still holds (the server hasn't noticed the old socket is gone)
+  is taken over the same way, `resume` moving the leaf; without `resume` that is the takeover
+  above, announced as a join as before.
+- No rejoin within 15 seconds: the user leaves as they did at once before, announced, and their
+  remove waits. Leaving from another connection (`action: "leave"` for that channel), an admin's
+  move, a join of another channel by the user, or the room's deletion ends a held seat at once.
+- A new connection is told the voice states on connecting, so a client can see its seat is still
+  held before it asks to resume. A `resume` with no seat left to take is an ordinary join (announced,
+  so the client sees its own `voice_join_leave` join and knows to send a KeyPackage).
 
 ## Joining a call
 

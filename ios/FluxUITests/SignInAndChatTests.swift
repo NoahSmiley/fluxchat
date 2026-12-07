@@ -18,7 +18,7 @@ final class SignInAndChatTests: XCTestCase {
         try await maya.say("Morning, everyone \(tag)", in: general)
 
         let app = XCUIApplication()
-        app.launchArguments += ["-FluxSignedOut", "YES", "-FluxServerURL", server.absoluteString]
+        app.launchArguments += ["-FluxSilent", "YES", "-FluxSignedOut", "YES", "-FluxServerURL", server.absoluteString]
         app.launch()
         XCTAssertTrue(app.staticTexts["Sign in to Flux"].waitForExistence(timeout: 10))
         keep(app, "1 sign in")
@@ -76,6 +76,159 @@ final class SignInAndChatTests: XCTestCase {
         keep(app, "5 chat")
     }
 
+    /// Replying from the long-press sheet, then editing and deleting your own message.
+    func testReplyEditAndDelete() async throws {
+        let tag = String(UUID().uuidString.prefix(6))
+        let maya = try await Peer.signIn("maya", server: server)
+        defer { maya.gateway.stop() }
+        let me = try await APIClient(baseURL: server).signInLocally(username: "rae\(tag.lowercased())")
+        let general = try await maya.channel(named: "general")
+        let question = "Who has the keys \(tag)?"
+        try await maya.say(question, in: general)
+
+        let app = XCUIApplication()
+        app.launchArguments += ["-FluxSilent", "YES", "-FluxSignedOut", "YES", "-FluxServerURL", server.absoluteString,
+                                "-FluxDevToken", me.token, "-FluxOpen", "general"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts[question].waitForExistence(timeout: 15))
+
+        // Reply: the sheet's Reply puts a bar over the field; what is sent quotes the question.
+        app.staticTexts[question].press(forDuration: 0.6)
+        app.buttons["action-Reply"].tap()
+        XCTAssertTrue(app.buttons["Cancel reply"].waitForExistence(timeout: 5), "the reply bar shows")
+        let composer = app.textViews["composer"].exists ? app.textViews["composer"] : app.textFields["composer"]
+        composer.tap()
+        composer.typeText("I do")
+        app.buttons["send"].tap()
+        let sent = try await maya.message(containing: "> @maya: \(question)\nI do", in: general)
+        XCTAssertTrue(app.staticTexts["I do"].waitForExistence(timeout: 10))
+        keep(app, "6 reply")
+
+        // Edit: the field takes the reply's own text, without its quote.
+        app.staticTexts["I do"].press(forDuration: 0.6)
+        app.buttons["action-Edit message"].tap()
+        XCTAssertEqual(composer.value as? String, "I do")
+        composer.typeText(", by the door")
+        app.buttons["send"].tap()
+        // "(edited)" follows the text in the same line.
+        let edited = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "I do, by the door")).firstMatch
+        XCTAssertTrue(edited.waitForExistence(timeout: 10))
+        XCTAssertTrue(edited.label.hasSuffix("(edited)"))
+        try await waitUntil {
+            let page = try await maya.api.messages(channelId: general.id)
+            return page.items.first { $0.id == sent.id }?.content == "> @maya: \(question)\nI do, by the door"
+        }
+
+        // Delete: asked first, then gone for everyone.
+        edited.press(forDuration: 0.6)
+        app.buttons["action-Delete message"].tap()
+        let confirm = app.alerts["Delete message"].buttons["Delete"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "deleting asks first")
+        keep(app, "7 delete")
+        for _ in 0..<20 where !confirm.isHittable { try await Task.sleep(for: .milliseconds(100)) }
+        confirm.tap()
+        keep(app, "8 deleted")
+        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: edited)
+        await fulfillment(of: [gone], timeout: 10)
+        try await waitUntil {
+            try await !maya.api.messages(channelId: general.id).items.contains { $0.id == sent.id }
+        }
+    }
+
+    /// Files open where they should: a photo full screen, a document in Quick Look, a video in
+    /// the system player (muted: -FluxSilent). Typing @ offers people; search finds a message and
+    /// opens its channel.
+    func testFilesSuggestionsAndSearch() async throws {
+        let tag = String(UUID().uuidString.prefix(6)).lowercased()
+        let maya = try await Peer.signIn("maya", server: server)
+        defer { maya.gateway.stop() }
+        let me = try await APIClient(baseURL: server).signInLocally(username: "rae\(tag)")
+        let general = try await maya.channel(named: "general")
+        try await maya.share(TestMedia.png(), as: "photo-\(tag).png", type: "image/png", saying: "a photo \(tag)", in: general)
+        try await maya.share(TestMedia.pdf(), as: "plan-\(tag).pdf", type: "application/pdf", saying: "the plan \(tag)", in: general)
+        try await maya.share(try await TestMedia.clip(), as: "clip-\(tag).mp4", type: "video/mp4", saying: "a clip \(tag)", in: general)
+        try await maya.say("react to this \(tag)", in: general)
+        let plain = try await maya.message(containing: "react to this \(tag)", in: general)
+
+        let app = XCUIApplication()
+        app.launchArguments += ["-FluxSilent", "YES", "-FluxSignedOut", "YES", "-FluxServerURL", server.absoluteString,
+                                "-FluxDevToken", me.token, "-FluxOpen", "general"]
+        app.launch()
+
+        // The photo, full screen, and back.
+        let photo = app.buttons["Open image: photo-\(tag).png"]
+        try require(photo, timeout: 15)
+        photo.tap()
+        try require(app.buttons["viewer-close"], "the viewer opens", timeout: 5)
+        keep(app, "9 photo")
+        app.buttons["viewer-close"].tap()
+        try require(photo, timeout: 5)
+
+        // The whole emoji picker, from the actions sheet: search, and react.
+        // A message of text alone, the newest, so the press lands on nothing but it.
+        let caption = app.staticTexts["react to this \(tag)"]
+        try require(caption, timeout: 5)
+        let more = app.buttons["more-reactions"]
+        for _ in 0..<3 where !more.exists {
+            caption.press(forDuration: 0.6)
+            _ = more.waitForExistence(timeout: 3)
+        }
+        try require(more, "the actions sheet opens", timeout: 2)
+        more.tap()
+        let emojiSearch = app.textFields["emoji-search"]
+        try require(emojiSearch, "the picker opens", timeout: 5)
+        emojiSearch.tap()
+        emojiSearch.typeText("taco")
+        try require(app.buttons["Taco"], "the search finds it", timeout: 5)
+        app.buttons["Taco"].tap()
+        try require(app.buttons["reaction-\(plain.id)-\u{1F32E}"], "the reaction shows", timeout: 10)
+
+        // The document, in Quick Look.
+        let plan = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "plan-\(tag).pdf")).firstMatch
+        try require(plan, timeout: 5)
+        plan.tap()
+        // Quick Look's own close button (an X since iOS 26, "Done" before).
+        let close = app.buttons["QLOverlayDoneButtonAccessibilityIdentifier"]
+        try require(close, "Quick Look opens", timeout: 10)
+        keep(app, "10 document")
+        close.tap()
+
+        // The video, in the system player.
+        let clip = app.buttons["Play video: clip-\(tag).mp4"]
+        try require(clip, timeout: 5)
+        clip.tap()
+        // The player covers the list: the tile can't be reached until it closes.
+        let shown = expectation(for: NSPredicate(format: "hittable == false"), evaluatedWith: clip)
+        await fulfillment(of: [shown], timeout: 10)
+        keep(app, "11 video")
+        app.swipeDown(velocity: .fast)
+        try require(clip, timeout: 10)
+        let back = expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: clip)
+        await fulfillment(of: [back], timeout: 10)
+
+        // @ offers the people it could be; a tap writes the name.
+        let composer = app.textViews["composer"].exists ? app.textViews["composer"] : app.textFields["composer"]
+        composer.tap()
+        composer.typeText("@may")
+        let suggestion = app.buttons["suggestion-@maya"]
+        try require(suggestion, "maya is suggested", timeout: 5)
+        keep(app, "12 suggestion")
+        suggestion.tap()
+        XCTAssertEqual(composer.value as? String, "@maya ")
+
+        // Search finds the plan and opens its channel.
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons["search"].tap()
+        let field = app.textFields["search-field"]
+        try require(field, timeout: 5)
+        field.typeText("plan \(tag)")
+        let found = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'result-'")).firstMatch
+        try require(found, "search finds it", timeout: 10)
+        keep(app, "13 search")
+        found.tap()
+        try require(app.staticTexts["the plan \(tag)"], "the result opens its channel", timeout: 10)
+    }
+
     override func setUp() {
         continueAfterFailure = false
     }
@@ -99,6 +252,16 @@ final class SignInAndChatTests: XCTestCase {
         let changed = expectation(for: NSPredicate(format: "label == %@", label), evaluatedWith: element)
         await fulfillment(of: [changed], timeout: timeout)
     }
+
+    /// Waits for `element`, and ends the test if it never comes.
+    private func require(_ element: XCUIElement, _ what: String = "", timeout: TimeInterval) throws {
+        guard element.waitForExistence(timeout: timeout) else {
+            XCTFail(what.isEmpty ? "\(element) never appeared" : what)
+            throw Missing()
+        }
+    }
+
+    private struct Missing: Error {}
 
     private func keep(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
@@ -149,6 +312,17 @@ struct Peer {
     func say(_ text: String, in channel: Channel) async throws {
         XCTAssertTrue(gateway.send(.sendMessage(channelId: channel.id, content: text)))
         _ = try await message(containing: text, in: channel)
+    }
+
+    /// Uploads a file and says `text` with it, waiting until the server has the message.
+    @discardableResult
+    func share(_ data: Data, as name: String, type: String, saying text: String, in channel: Channel) async throws -> Message {
+        let file = FileManager.default.temporaryDirectory.appending(path: name)
+        try data.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let uploaded = try await api.upload(file: file, filename: name, contentType: type)
+        XCTAssertTrue(gateway.send(.sendMessage(channelId: channel.id, content: text, attachmentIds: [uploaded.id])))
+        return try await message(containing: text, in: channel)
     }
 
     /// Waits until the server has the reaction, for the same reason.

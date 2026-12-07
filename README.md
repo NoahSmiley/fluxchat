@@ -114,7 +114,10 @@ Icons are generated from `src-tauri/icons/flux-icon.svg` with `npx tauri icon sr
   up, change or remove DM keys (Athion confirms those only when Flux's server asks with it), and
   Athion counts every sign-in against the server's one address (30 a minute) instead of Flux's own
   budget (300);
-- keep `test` and `e2e` out of `BETTER_AUTH_SECRET`.
+- keep `test` and `e2e` out of `BETTER_AUTH_SECRET`;
+- optionally, for the iPhone app's notifications, set `APNS_KEY_PATH` (the .p8 key from Apple
+  Developer, mounted into the container), `APNS_KEY_ID` and `APNS_TEAM_ID`; `APNS_TOPIC` is the app's
+  bundle id, `me.athion.flux` by default. Without them push is off and the server says so at startup.
 
 ```sh
 docker compose up -d --build

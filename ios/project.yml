@@ -47,6 +47,11 @@ targets:
           UIApplicationSupportsMultipleScenes: false
         UIAppFonts:
           - InterVariable.ttf
+          - InterVariable-Italic.ttf
+        # Photos come through the system picker, which needs no permission; the camera does, and
+        # so does "Save Image" in the share sheet.
+        NSCameraUsageDescription: Flux uses the camera when you take a photo to send.
+        NSPhotoLibraryAddUsageDescription: Flux saves the pictures you choose to your photo library.
         # Debug builds reach the dev stack on this Mac; nothing else goes without TLS.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

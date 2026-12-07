@@ -1,3 +1,4 @@
+import AVFoundation
 import FluxChat
 import SwiftUI
 import UIKit
@@ -9,6 +10,8 @@ struct FluxApp: App {
     init() {
         // Profile pictures and uploads come with long cache lifetimes: keep them across launches.
         URLCache.shared = URLCache(memoryCapacity: 32 << 20, diskCapacity: 200 << 20)
+        // GIFs play muted in the list and must never stop someone's music: ambient mixes in.
+        try? AVAudioSession.sharedInstance().setCategory(.ambient)
         Self.styleNavigationBars()
     }
 

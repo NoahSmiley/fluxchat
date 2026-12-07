@@ -10,6 +10,24 @@ public protocol ChatService: Sendable {
     func customEmojis(serverId: String) async throws -> [CustomEmoji]
     func emojiFavorites() async throws -> EmojiFavorites
     func messages(channelId: String, before cursor: String?) async throws -> MessagesPage
+    func stickers(serverId: String) async throws -> [Sticker]
+    func readStates() async throws -> [ReadState]
+    func notificationSettings() async throws -> StoredNotificationSettings
+    func saveNotificationSettings(_ settings: NotificationSettings) async throws
+    func messages(channelId: String, after createdAt: String) async throws -> MessagesPage
+}
+
+/// What a test's fake service needn't say: nothing to read, and saving works.
+extension ChatService {
+    public func stickers(serverId: String) async throws -> [Sticker] { [] }
+    public func readStates() async throws -> [ReadState] { [] }
+    public func notificationSettings() async throws -> StoredNotificationSettings {
+        StoredNotificationSettings(settings: .defaults, stored: false)
+    }
+    public func saveNotificationSettings(_ settings: NotificationSettings) async throws {}
+    public func messages(channelId: String, after createdAt: String) async throws -> MessagesPage {
+        MessagesPage(items: [], cursor: nil, hasMore: false)
+    }
 }
 
 extension APIClient: ChatService {}
@@ -56,6 +74,13 @@ public final class ChatStore {
     public private(set) var channels: [Channel] = []
     public private(set) var members: [String: Member] = [:]
     public private(set) var customEmojis: [CustomEmoji] = []
+    /// The community's stickers, which `<sticker:ID>` messages show.
+    public private(set) var stickers: [String: Sticker] = [:]
+    /// Where this person has read to, by channel: the server's, kept current by the gateway.
+    public private(set) var readStates: [String: ReadState] = [:]
+    public private(set) var notificationSettings = NotificationSettings.defaults
+    /// The newest message acknowledged in each channel, so each is sent once.
+    @ObservationIgnored private var acked: [String: String] = [:]
     /// The standard emoji this person favorited, most recent first.
     public private(set) var favoriteEmoji: [String] = []
     public private(set) var state: LoadState = .loading
@@ -65,11 +90,21 @@ public final class ChatStore {
     /// What the server last refused, in its words ("Message too long"), until the next send.
     public private(set) var notice: String?
 
+    /// Something the screen couldn't do, said in the line above the field until the next send.
+    public func report(_ problem: String) {
+        notice = problem
+    }
+    /// Who is typing in each channel, other than this person, in the order they started.
+    public private(set) var typing: [String: [String]] = [:]
+    /// This person's own status (online, idle, dnd or invisible), as their own connections see it.
+    public private(set) var myStatus = "online"
+
     @ObservationIgnored private let service: any ChatService
     @ObservationIgnored private weak var gateway: (any EventSending)?
     @ObservationIgnored private var subscribed: Set<String> = []
     @ObservationIgnored private var openChannelId: String?
     @ObservationIgnored private var loading = false
+    @ObservationIgnored private var typingSentAt: [String: Date] = [:]
 
     public init(me: User, service: any ChatService, gateway: any EventSending) {
         self.me = me
@@ -119,6 +154,8 @@ public final class ChatStore {
         subscribeToText()
         // The rest only adds to what shows; the channels work without it.
         if let emojis = try? await service.customEmojis(serverId: community.id) { customEmojis = emojis }
+        await loadReadState()
+        await loadStickers()
         if let favorites = try? await service.emojiFavorites() { favoriteEmoji = favorites.standard }
     }
 
@@ -135,7 +172,7 @@ public final class ChatStore {
         let open = openChannelId
         Task { [weak self] in
             await self?.load()
-            if let open { await self?.loadNewest(open) }
+            if let open { await self?.catchUp(open) }
         }
     }
 
@@ -164,6 +201,68 @@ public final class ChatStore {
         if history == nil || history?.stale == true || history?.firstPage != .loaded {
             await loadNewest(channelId)
         }
+        markRead(channelId)
+    }
+
+    /// After the socket was down: what came since the newest message here, a page at a time (the
+    /// server takes its `createdAt`, and each page's cursor is the next). A channel too far behind
+    /// starts again from its newest page.
+    func catchUp(_ channelId: String) async {
+        guard var after = histories[channelId]?.messages.last?.createdAt else { return await loadNewest(channelId) }
+        for _ in 0..<5 {
+            guard let page = try? await service.messages(channelId: channelId, after: after) else { return await loadNewest(channelId) }
+            page.items.forEach(insert)
+            histories[channelId]?.reactions.merge(Reactions.grouped(page.reactions)) { _, fresh in fresh }
+            guard page.hasMore, let next = page.cursor ?? page.items.last?.createdAt else {
+                if openChannelId == channelId { markRead(channelId) }
+                return
+            }
+            after = next
+        }
+        await loadNewest(channelId)
+    }
+
+    public func readState(_ channelId: String) -> ReadState {
+        readStates[channelId] ?? ReadState(channelId: channelId)
+    }
+
+    public func isMuted(_ channel: Channel) -> Bool {
+        notificationSettings.isMuted(channel: channel.id, category: channel.parentId)
+    }
+
+    /// Read to the newest message: here at once, and on the server (so on this person's other
+    /// devices) by an ack.
+    public func markRead(_ channelId: String) {
+        let newest = histories[channelId]?.messages.last
+        var state = readState(channelId)
+        state.unread = false
+        state.mentions = 0
+        if let newest {
+            state.lastReadAt = newest.createdAt
+            state.lastReadMessageId = newest.id
+        }
+        readStates[channelId] = state
+        guard let newest, acked[channelId] != newest.id, let gateway, gateway.isConnected else { return }
+        if gateway.send(.ack(channelId: channelId, messageId: newest.id)) { acked[channelId] = newest.id }
+    }
+
+    /// Saves the notification settings for every device; put back as they were if that fails.
+    public func setNotificationSettings(_ settings: NotificationSettings) async {
+        let before = notificationSettings
+        notificationSettings = settings
+        do {
+            try await service.saveNotificationSettings(settings)
+        } catch {
+            notificationSettings = before
+            notice = "Couldn't save your notification settings."
+        }
+    }
+
+    private func loadReadState() async {
+        if let states = try? await service.readStates() {
+            readStates = Dictionary(states.map { ($0.channelId, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+        if let stored = try? await service.notificationSettings() { notificationSettings = stored.settings }
     }
 
     public func close(_ channelId: String) {
@@ -254,11 +353,76 @@ public final class ChatStore {
     /// Sends a message over the gateway. False when the socket is down, so the composer keeps
     /// the text; the message shows when the server sends it back.
     @discardableResult
-    public func send(_ text: String, to channelId: String) -> Bool {
-        let content = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !content.isEmpty, let gateway, gateway.isConnected else { return false }
+    public func send(_ text: String, to channelId: String, attachmentIds: [String] = []) -> Bool {
+        var content = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !content.isEmpty || !attachmentIds.isEmpty, let gateway, gateway.isConnected else { return false }
+        // The server wants some text: a message of files alone carries a single space, as the
+        // desktop sends it.
+        if content.isEmpty { content = " " }
         notice = nil
-        return gateway.send(.sendMessage(channelId: channelId, content: content))
+        // A send repeated after a reconnect carries the same nonce, and isn't stored twice.
+        return gateway.send(.sendMessage(channelId: channelId, content: content, attachmentIds: attachmentIds,
+                                         nonce: UUID().uuidString.lowercased()))
+    }
+
+    /// A reply: a quote of the original's first line, then the text, as the desktop sends them.
+    @discardableResult
+    public func reply(_ text: String, to original: Message, ping: Bool, attachmentIds: [String] = []) -> Bool {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty || !attachmentIds.isEmpty else { return false }
+        let quoted = Replies.compose(author: name(of: original.senderId), original: original.content,
+                                     body: body, ping: ping, memberNames: memberNames)
+        return send(quoted, to: original.channelId, attachmentIds: attachmentIds)
+    }
+
+    /// Changes one of this person's messages to `text`. A reply keeps its quote line: the text is
+    /// the reply's own, which is what the editor shows. False while the socket is down.
+    @discardableResult
+    public func edit(_ message: Message, to text: String) -> Bool {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard message.senderId == me.id, !body.isEmpty, let gateway, gateway.isConnected else { return false }
+        var content = body
+        if Replies.parse(message.content, memberNames: memberNames).reply != nil,
+           let newline = message.content.firstIndex(of: "\n") {
+            content = String(message.content[..<newline]) + "\n" + body
+        }
+        if content == message.content { return true }
+        notice = nil
+        return gateway.send(.editMessage(messageId: message.id, content: content))
+    }
+
+    /// Deletes one of this person's messages; it goes when the server says it went.
+    @discardableResult
+    public func delete(_ message: Message) -> Bool {
+        guard message.senderId == me.id, let gateway, gateway.isConnected else { return false }
+        return gateway.send(.deleteMessage(messageId: message.id))
+    }
+
+    /// Says this person is typing: at most every 2.5 s, as the desktop does; the server times it
+    /// out on its own.
+    public func noteTyping(in channelId: String, now: Date = Date()) {
+        if let last = typingSentAt[channelId], now.timeIntervalSince(last) < 2.5 { return }
+        guard let gateway, gateway.isConnected, gateway.send(.typingStart(channelId: channelId)) else { return }
+        typingSentAt[channelId] = now
+    }
+
+    /// The text was sent or cleared.
+    public func stopTyping(in channelId: String) {
+        guard typingSentAt.removeValue(forKey: channelId) != nil, let gateway, gateway.isConnected else { return }
+        gateway.send(.typingStop(channelId: channelId))
+    }
+
+    /// online, idle, dnd or invisible, on every device of this person's.
+    public func setStatus(_ status: String) {
+        guard let gateway, gateway.isConnected, gateway.send(.updateStatus(status: status)) else { return }
+        myStatus = status
+    }
+
+    /// The names the community's members go by, which make @mentions and reply quotes.
+    public var memberNames: Set<String> { Set(members.values.map(\.username)) }
+
+    public var markupContext: Markup.Context {
+        Markup.Context(memberNames: memberNames, customEmoji: Set(customEmojis.map(\.name)))
     }
 
     public func reactions(of message: Message) -> [ReactionGroup] {
@@ -286,6 +450,24 @@ public final class ChatStore {
         switch event {
         case .message(let message):
             insert(message)
+            // A message ends its sender's typing there.
+            typing[message.channelId]?.removeAll { $0 == message.senderId }
+            if message.senderId != me.id {
+                if message.channelId == openChannelId {
+                    markRead(message.channelId)
+                } else {
+                    var state = readState(message.channelId)
+                    state.unread = true
+                    if Replies.mentionsMe(message.content, username: me.username, memberNames: memberNames) { state.mentions += 1 }
+                    readStates[message.channelId] = state
+                }
+            }
+        case let .readState(channelId, lastReadAt, lastReadMessageId):
+            // Read here or on another device; a newer message marks it unread again.
+            readStates[channelId] = ReadState(channelId: channelId, lastReadAt: lastReadAt, lastReadMessageId: lastReadMessageId)
+            if let lastReadMessageId { acked[channelId] = lastReadMessageId }
+        case .notificationSettings(let settings):
+            notificationSettings = settings
         case let .messageEdit(messageId, content, editedAt):
             updateMessage(messageId) {
                 $0.content = content
@@ -305,6 +487,14 @@ public final class ChatStore {
             updateReactions(reaction.messageId) { Reactions.removing(reaction.userId, reaction.emoji, from: $0) }
         case let .presence(userId, status):
             presence[userId] = status
+            // Only this person's own connections hear their real status, invisible included.
+            if userId == me.id, status != "offline" { myStatus = status }
+        case let .typing(channelId, userId, active):
+            guard userId != me.id else { return }
+            var typers = typing[channelId] ?? []
+            typers.removeAll { $0 == userId }
+            if active { typers.append(userId) }
+            typing[channelId] = typers
         case let .profileUpdate(userId, username, image):
             if let username { members[userId]?.username = username }
             if let image { members[userId]?.image = image }
@@ -330,7 +520,19 @@ public final class ChatStore {
             if community?.id == serverId { community?.name = name }
         case .error(let message):
             notice = message
-        case .typing, .voiceState, .other:
+        case let .messagePin(messageId, _, pinnedAt):
+            updateMessage(messageId) { $0.pinnedAt = pinnedAt }
+        case let .pollUpdate(messageId, _, voterCount):
+            updateMessage(messageId) { $0.poll?.voterCount = voterCount }
+        case let .pollResults(messageId, _, voterCount, results, ended):
+            updateMessage(messageId) {
+                $0.poll?.voterCount = voterCount
+                $0.poll?.results = results
+                $0.poll?.ended = ended
+            }
+        case .stickersChanged(let serverId):
+            if serverId == community?.id { Task { await loadStickers() } }
+        case .voiceState, .other:
             break
         }
     }
@@ -354,6 +556,18 @@ public final class ChatStore {
         histories.first { $0.value.messages.contains { $0.id == id } }?.key
     }
 
+    private func loadStickers() async {
+        guard let community, let list = try? await service.stickers(serverId: community.id) else { return }
+        stickers = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Votes in a poll: the answer's index (a poll that takes several gets one at a time here).
+    @discardableResult
+    public func vote(_ answer: Int, in message: Message) -> Bool {
+        guard let poll = message.poll, !poll.ended, poll.answers.indices.contains(answer), let gateway else { return false }
+        return gateway.send(.pollVote(messageId: message.id, answers: [answer]))
+    }
+
     private func updateMessage(_ id: String, _ change: (inout Message) -> Void) {
         guard let channelId = channelOf(message: id),
               let index = histories[channelId]?.messages.firstIndex(where: { $0.id == id }) else { return }
@@ -372,5 +586,57 @@ public final class ChatStore {
         let ta = Timestamp.parse(a.createdAt) ?? .distantPast
         let tb = Timestamp.parse(b.createdAt) ?? .distantPast
         return ta == tb ? a.id < b.id : ta < tb
+    }
+}
+
+/// What the phone keeps between launches, so it opens on what was there, even offline: the
+/// community, its channels, members and emoji, read state, and the newest messages of each
+/// channel that was open. The server's answers replace it as they come.
+public struct ChatSnapshot: Codable, Sendable, Equatable {
+    public var community: Server
+    public var channels: [Channel]
+    public var members: [Member]
+    public var customEmojis: [CustomEmoji]
+    public var readStates: [ReadState]
+    /// Each channel's newest messages, oldest first.
+    public var messages: [String: [Message]]
+
+    /// Enough to fill a screen and some, per channel.
+    public static let messagesKept = 50
+}
+
+extension ChatStore {
+    public func snapshot() -> ChatSnapshot? {
+        guard let community, state == .loaded else { return nil }
+        return ChatSnapshot(
+            community: community,
+            channels: channels,
+            members: Array(members.values),
+            customEmojis: customEmojis,
+            readStates: Array(readStates.values),
+            messages: histories.compactMapValues { history in
+                history.messages.isEmpty ? nil : Array(history.messages.suffix(ChatSnapshot.messagesKept))
+            }
+        )
+    }
+
+    /// Shows a snapshot until the server answers: only in a store with nothing loaded yet. Its
+    /// channels count as stale, so opening one loads it again.
+    public func restore(_ snapshot: ChatSnapshot) {
+        guard community == nil else { return }
+        community = snapshot.community
+        channels = snapshot.channels
+        members = Dictionary(snapshot.members.map { ($0.userId, $0) }, uniquingKeysWith: { _, last in last })
+        customEmojis = snapshot.customEmojis
+        readStates = Dictionary(snapshot.readStates.map { ($0.channelId, $0) }, uniquingKeysWith: { first, _ in first })
+        for (channelId, messages) in snapshot.messages {
+            var history = ChannelHistory()
+            history.messages = messages
+            history.hasMore = true
+            history.firstPage = .loaded
+            history.stale = true
+            histories[channelId] = history
+        }
+        state = .loaded
     }
 }

@@ -1,0 +1,8 @@
+{
+  "activity": {
+    "activityType": "playing",
+    "name": "Factorio"
+  },
+  "type": "activity_update",
+  "userId": "00000000-0000-4000-8000-000000000008"
+}

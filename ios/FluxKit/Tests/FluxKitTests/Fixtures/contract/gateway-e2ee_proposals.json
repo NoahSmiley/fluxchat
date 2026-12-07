@@ -1,0 +1,12 @@
+{
+  "add": [
+    {
+      "keyPackage": "a3AtdGlt",
+      "userId": "00000000-0000-4000-8000-000000000008"
+    }
+  ],
+  "channelId": "00000000-0000-4000-8000-000000000007",
+  "epoch": 0,
+  "remove": [],
+  "type": "e2ee_proposals"
+}

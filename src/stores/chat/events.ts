@@ -18,6 +18,8 @@ import {
   handleThreadCreated, handleThreadDeleted, handleThreadMessage, handleThreadUpdate, reactInThread, updateThreadMessages,
 } from "./threads.js";
 import { handleMemberLeft } from "./moderation.js";
+// Read state kept by the server: badges on connect, acks while reading (readState.ts).
+import { resetReadState } from "./readState.js";
 
 const { getState: get, setState: set } = useChatStore;
 
@@ -326,4 +328,5 @@ gateway.on((event) => {
 /** Stops background work started on connect; call before `gateway.disconnect()`. */
 export function teardownChatEvents() {
   stopActivityPolling();
+  resetReadState();
 }

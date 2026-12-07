@@ -13,7 +13,7 @@ mod outbox;
 mod voice;
 
 pub use outbox::{Outbox, OutboxReceiver, DEFAULT_LIMIT as DEFAULT_OUTBOX_LIMIT};
-pub use voice::LeftVoice;
+pub use voice::{LeftVoice, VoiceJoined};
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -51,6 +51,9 @@ struct Participant {
     /// in join order and pass to whoever has been in longest.
     joined: u64,
     exit_sound_url: Option<String>,
+    /// The connection dropped and the seat is held for the grace period
+    /// (voice.rs): it is no longer registered.
+    held: bool,
 }
 
 #[derive(Default)]
@@ -174,6 +177,15 @@ impl GatewayState {
         }
         self.e2ee.connection_closed(client_id);
         Some(client)
+    }
+
+    /// Whether the user has any connection open.
+    pub async fn is_connected(&self, user_id: &str) -> bool {
+        self.clients
+            .read()
+            .await
+            .values()
+            .any(|client| client.user_id == user_id)
     }
 
     /// Takes every connection of the user off these channels: they are no longer in the server

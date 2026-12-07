@@ -14,6 +14,17 @@ enum AppConfig {
         let configured = Bundle.main.object(forInfoDictionaryKey: "FluxServerURL") as? String
         return URL(string: configured ?? "https://flux.athion.me")!
     }
+
+    /// `-FluxSilent YES` (debug builds): nothing plays sound. Tests and screenshots run with it, as
+    /// the simulator plays through the Mac's speakers: videos start muted, and web players can't
+    /// start at all.
+    static var silent: Bool {
+        #if DEBUG
+        return UserDefaults.standard.bool(forKey: "FluxSilent")
+        #else
+        return false
+        #endif
+    }
 }
 
 /// The session token and who it belongs to, in the Keychain: on this device only, readable

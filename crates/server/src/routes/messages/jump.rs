@@ -19,6 +19,8 @@ pub struct HistoryQuery {
     /// Instead of a page: every message before `cursor` back to this time (the `createdAt` of
     /// the message to jump to), and `CONTEXT` more before it.
     pub back_to: Option<String>,
+    /// Catching up instead: the up to 100 messages after this time, oldest first. Alone.
+    pub after: Option<String>,
 }
 
 /// The messages before `cursor` (or the newest) back to `back_to` and `CONTEXT` before it,

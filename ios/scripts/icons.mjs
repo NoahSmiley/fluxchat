@@ -11,7 +11,11 @@ const source = process.argv[2] ?? join(here, "../../node_modules/lucide-react/di
 const out = join(here, "../Flux/Resources/Assets.xcassets/Icons");
 
 // Each one is used somewhere in the app (Design/Icon.swift lists them).
-const names = ["circle-alert", "copy", "folder", "log-out", "message-square-text", "send-horizontal", "smile-plus"];
+const names = [
+  "at-sign", "camera", "circle-alert", "copy", "file", "file-archive", "file-audio", "file-code",
+  "file-text", "file-video", "folder", "image", "log-out", "message-square-text", "paperclip", "pencil",
+  "play", "reply", "search", "send-horizontal", "share", "smile-plus", "trash-2", "users", "x",
+];
 
 mkdirSync(out, { recursive: true });
 writeFileSync(join(out, "Contents.json"), JSON.stringify({ info: { author: "xcode", version: 1 } }, null, 2) + "\n");

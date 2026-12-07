@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+pub mod apns;
 pub mod ws_helpers;
 
 use axum_test::TestServer;
@@ -149,6 +150,9 @@ pub fn test_config() -> Config {
         dm_backup_refusals_per_minute: 1_000,
         sign_in_starts_per_minute: 1_000,
         approval_starts_per_minute: 1_000,
+        // A dropped connection's seat in a call is held this long before it leaves (15 seconds in
+        // use); voice_grace_test.rs sets its own.
+        voice_grace: std::time::Duration::from_millis(300),
         ..Config::default()
     }
 }

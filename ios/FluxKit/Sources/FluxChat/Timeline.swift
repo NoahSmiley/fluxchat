@@ -18,12 +18,14 @@ public struct TimelineItem: Identifiable, Equatable, Sendable {
 public enum Timeline {
     public static let groupWindow: TimeInterval = 5 * 60
 
-    /// The list's rows for messages ordered oldest first.
+    /// The list's rows for messages ordered oldest first. `forceHead` starts a group at a message
+    /// whatever came before (a reply shows its quote above its header).
     public static func items(
         _ messages: [Message],
         now: Date = Date(),
         calendar: Calendar = .current,
-        locale: Locale = .current
+        locale: Locale = .current,
+        forceHead: (Message) -> Bool = { _ in false }
     ) -> [TimelineItem] {
         var items: [TimelineItem] = []
         items.reserveCapacity(messages.count + 4)
@@ -41,6 +43,7 @@ public enum Timeline {
             let continues = !interrupted
                 && previous?.sender == message.senderId
                 && previous.map { time.timeIntervalSince($0.time) <= groupWindow } == true
+                && !forceHead(message)
             items.append(TimelineItem(id: message.id, kind: .message(message, head: !continues)))
             previous = (message.senderId, time)
         }

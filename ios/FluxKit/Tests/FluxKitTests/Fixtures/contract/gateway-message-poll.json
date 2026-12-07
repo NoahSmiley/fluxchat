@@ -1,0 +1,22 @@
+{
+  "message": {
+    "channelId": "00000000-0000-4000-8000-000000000004",
+    "content": "Lunch?",
+    "createdAt": "2026-12-07T12:00:16.000000+00:00",
+    "editedAt": null,
+    "id": "00000000-0000-4000-8000-000000000024",
+    "poll": {
+      "answers": [
+        "Tacos",
+        "Ramen"
+      ],
+      "ended": false,
+      "endsAt": "2026-12-07T12:00:21.000000+00:00",
+      "multi": false,
+      "question": "Lunch?",
+      "voterCount": 0
+    },
+    "senderId": "00000000-0000-4000-8000-000000000002"
+  },
+  "type": "message"
+}

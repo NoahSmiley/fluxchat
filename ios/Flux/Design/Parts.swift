@@ -4,8 +4,26 @@ import UIKit
 /// The lucide icons the app uses, drawn as the desktop draws them (ios/scripts/icons.mjs).
 enum Icon: String {
     case alert = "circle-alert"
+    case attach = "paperclip"
+    case camera
+    case close = "x"
     case copy
+    case delete = "trash-2"
+    case edit = "pencil"
+    case file
+    case fileArchive = "file-archive"
+    case fileAudio = "file-audio"
+    case fileCode = "file-code"
+    case fileText = "file-text"
+    case fileVideo = "file-video"
     case folder
+    case mention = "at-sign"
+    case members = "users"
+    case photo = "image"
+    case play
+    case reply
+    case search
+    case share
     case signOut = "log-out"
     case channelStart = "message-square-text"
     case send = "send-horizontal"
@@ -61,6 +79,10 @@ struct Avatar: View {
     let name: String
     let url: String?
     var size: CGFloat = 40
+    /// online, idle or dnd shows a dot; anything else none.
+    var status: String?
+    /// The surface behind the avatar, which the dot is cut out of.
+    var surface: Color = Theme.bgPrimary
 
     var body: some View {
         ZStack {
@@ -75,7 +97,28 @@ struct Avatar: View {
         .clipShape(Circle())
         // A hairline inside the edge keeps dark pictures from bleeding into dark surfaces.
         .overlay(Circle().strokeBorder(Theme.textPrimary.opacity(0.08), lineWidth: 1))
+        .overlay(alignment: .bottomTrailing) {
+            if let color = Self.statusColor(status) {
+                let dot = min(max(10, size * 0.3), 18)
+                Circle()
+                    .fill(color)
+                    .frame(width: dot, height: dot)
+                    .padding(2)
+                    .background(Circle().fill(surface))
+                    .offset(x: 2, y: 2)
+            }
+        }
         .accessibilityHidden(true)
+    }
+
+    /// DESIGN.md's presence colors.
+    static func statusColor(_ status: String?) -> Color? {
+        switch status {
+        case "online": Color(hex: 0x3ECF8E)
+        case "idle": Color(hex: 0xF5B544)
+        case "dnd": Color(hex: 0xF2555A)
+        default: nil
+        }
     }
 
     private var initials: some View {
@@ -101,39 +144,75 @@ final class ImageStore {
     private let cache = NSCache<NSURL, UIImage>()
     private var loading: [URL: Task<UIImage?, Never>] = [:]
 
-    func cached(_ url: URL) -> UIImage? { cache.object(forKey: url as NSURL) }
+    func cached(_ url: URL, maxPixel: CGFloat? = nil) -> UIImage? { cache.object(forKey: key(url, maxPixel)) }
 
-    func load(_ url: URL) async -> UIImage? {
-        if let image = cached(url) { return image }
-        if let task = loading[url] { return await task.value }
+    /// The picture at `url`, decoded no larger than `maxPixel` on its long side: a photo from a
+    /// phone is twelve megapixels, and the list shows it a few hundred points wide.
+    func load(_ url: URL, maxPixel: CGFloat? = nil) async -> UIImage? {
+        let key = key(url, maxPixel)
+        if let image = cache.object(forKey: key) { return image }
+        if let task = loading[key as URL] { return await task.value }
         let task = Task<UIImage?, Never> {
             guard let (data, response) = try? await URLSession.shared.data(from: url),
                   (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-            return await Task.detached(priority: .userInitiated) { UIImage(data: data)?.preparingForDisplay() }.value
+            return await Task.detached(priority: .userInitiated) { Self.decode(data, maxPixel: maxPixel) }.value
         }
-        loading[url] = task
+        loading[key as URL] = task
         let image = await task.value
-        loading[url] = nil
-        if let image { cache.setObject(image, forKey: url as NSURL) }
+        loading[key as URL] = nil
+        if let image { cache.setObject(image, forKey: key) }
         return image
+    }
+
+    /// A video's first frame, once read (Attachments.swift).
+    func cachedStill(_ url: URL) -> UIImage? { cache.object(forKey: key(url, fragment: "still")) }
+
+    func keepStill(_ still: UIImage, for url: URL) {
+        cache.setObject(still, forKey: key(url, fragment: "still"))
+    }
+
+    private func key(_ url: URL, _ maxPixel: CGFloat?) -> NSURL {
+        guard let maxPixel else { return url as NSURL }
+        return key(url, fragment: "\(Int(maxPixel))")
+    }
+
+    private func key(_ url: URL, fragment: String) -> NSURL {
+        var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+        parts.fragment = fragment
+        return parts.url! as NSURL
+    }
+
+    nonisolated static func decode(_ data: Data, maxPixel: CGFloat?) -> UIImage? {
+        guard let maxPixel, let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+            return UIImage(data: data)?.preparingForDisplay()
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: image)
     }
 }
 
 struct RemoteImage<Placeholder: View>: View {
     let url: URL
+    /// The longest side to decode, in pixels; nil keeps the picture's own size.
+    var maxPixel: CGFloat?
     @ViewBuilder var placeholder: () -> Placeholder
     @State private var image: UIImage?
 
     var body: some View {
         Group {
-            if let image = image ?? ImageStore.shared.cached(url) {
+            if let image = image ?? ImageStore.shared.cached(url, maxPixel: maxPixel) {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
                 placeholder()
             }
         }
         .task(id: url) {
-            if image == nil { image = await ImageStore.shared.load(url) }
+            if image == nil { image = await ImageStore.shared.load(url, maxPixel: maxPixel) }
         }
     }
 }

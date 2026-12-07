@@ -1,0 +1,16 @@
+{
+  "channel": {
+    "bitrate": null,
+    "createdAt": "2026-12-07T12:00:11.000000+00:00",
+    "creatorId": null,
+    "id": "00000000-0000-4000-8000-000000000016",
+    "isLocked": 0,
+    "isRoom": 0,
+    "name": "lounge",
+    "parentId": null,
+    "position": 3,
+    "serverId": "00000000-0000-4000-8000-000000000003",
+    "type": "text"
+  },
+  "type": "room_created"
+}

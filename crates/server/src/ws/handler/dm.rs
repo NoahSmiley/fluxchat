@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use super::Connection;
 use crate::models::DmMessage;
@@ -97,7 +98,7 @@ fn valid_message_id(id: &str) -> bool {
 /// names it, so the apps can tell a copy under another id), or a new one for an app
 /// from before; a malformed id, or one already used, stores nothing.
 pub(super) async fn send_dm(
-    state: &AppState,
+    state: &Arc<AppState>,
     conn: &Connection,
     dm_channel_id: String,
     ciphertext: String,
@@ -149,6 +150,10 @@ pub(super) async fn send_dm(
         return Ok(());
     }
 
+    if recipient != *sender {
+        // Ids only: the phone fetches and decrypts it (crate::push).
+        crate::push::Push::dm_message(state, &message, &recipient);
+    }
     let dm_channel_id = message.dm_channel_id.clone();
     let event = ServerEvent::DmMessage { message };
     state.gateway.broadcast_dm(&dm_channel_id, &event).await;

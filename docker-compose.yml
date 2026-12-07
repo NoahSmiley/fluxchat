@@ -24,6 +24,12 @@ services:
       LIVEKIT_URL: ${LIVEKIT_URL:?required}
       SPOTIFY_CLIENT_ID: ${SPOTIFY_CLIENT_ID:-}
       SPOTIFY_REDIRECT_URI: ${SPOTIFY_REDIRECT_URI:-http://127.0.0.1:3001/api/spotify/callback}
+      # The iPhone app's notifications, optional: the .p8 key's path inside the container (mount it
+      # read-only), its key id and the team id. Push is off without them.
+      APNS_KEY_PATH: ${APNS_KEY_PATH:-}
+      APNS_KEY_ID: ${APNS_KEY_ID:-}
+      APNS_TEAM_ID: ${APNS_TEAM_ID:-}
+      APNS_TOPIC: ${APNS_TOPIC:-me.athion.flux}
       # GIFs through KLIPY: off until GIF_PROVIDER=klipy and GIF_API_KEY are set (README, "GIFs").
       GIF_PROVIDER: ${GIF_PROVIDER:-}
       GIF_API_KEY: ${GIF_API_KEY:-}

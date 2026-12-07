@@ -37,6 +37,11 @@ final class AuthModel {
         restored = true
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "FluxSignedOut") { Keychain.clear() }
+        // A development server's session, for looking at screens (`-FluxDevToken <token>`).
+        if let token = UserDefaults.standard.string(forKey: "FluxDevToken"),
+           let user = try? await api.signedIn(as: token).currentUser() {
+            Keychain.save(.init(token: token, user: user))
+        }
         #endif
         guard let stored = Keychain.load() else {
             phase = .signedOut
@@ -121,6 +126,7 @@ final class AuthModel {
     func signOut() async {
         guard let session else { return }
         session.end()
+        session.forget()
         try? await session.api.signOut()
         Keychain.clear()
         phase = .signedOut
@@ -131,6 +137,7 @@ final class AuthModel {
             // The server no longer takes the token (signed out elsewhere, or 30 days passed).
             guard let self, let session = self.session else { return }
             session.end()
+            session.forget()
             Keychain.clear()
             self.phase = .signedOut
         }
