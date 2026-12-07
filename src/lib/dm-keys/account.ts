@@ -35,7 +35,7 @@ import {
   deviceStatement, fromTheFuture, openForDevice, openRing, samePoint, sealForDevice, sealRing, soundRing, storedKeyId, type ContactKey, type Ring, type RingDevice,
   type StoredKey,
 } from "./ring.js";
-import { MAX_SHARES, sharedKeys } from "./shares.js";
+import { MAX_SHARE_LEN, MAX_SHARES, sharedKeys } from "./shares.js";
 import { signVersion, verifyVersion, writeFields } from "./versions.js";
 
 export type DMKeyMode = "starting" | "legacy" | "unset" | "ready" | "locked";
@@ -1311,13 +1311,15 @@ export class DMKeyAccount {
     const done = this.sharesDone.get(dmChannelId) ?? new Set<string>();
     this.sharesDone.set(dmChannelId, done);
     const fresh = items.filter((i) => i.senderId === otherUserId && !done.has(i.id)).slice(-MAX_SHARES);
-    if (fresh.length === 0) return false;
+    // One longer than any this app makes is passed over, untried.
+    for (const item of fresh) if (item.data.length > MAX_SHARE_LEN) done.add(item.id);
+    if (fresh.every((i) => done.has(i.id))) return false;
     await this.their(otherUserId, true);
     const conv = await this.conversation(dmChannelId, otherUserId);
     const theirs = await this.keptKeys(otherUserId);
     const have = new Set(this.conversationKeys()[dmChannelId] ?? []);
     const added: string[] = [];
-    for (const item of fresh) {
+    for (const item of fresh.filter((i) => !done.has(i.id))) {
       done.add(item.id);
       for (const mine of this.mine) {
         for (const their of theirs) {

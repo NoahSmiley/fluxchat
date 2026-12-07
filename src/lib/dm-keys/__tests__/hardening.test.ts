@@ -5,7 +5,10 @@ import { IDBFactory } from "fake-indexeddb";
 import { ApiError } from "@/lib/api/base.js";
 import { loadAccount, saveAccount } from "../local.js";
 import { ApprovalNeeded } from "../account.js";
-import { exportPair, fromBase64, generateEcdhPair, keyId, parseWireKey, randomBytes, toBase64, toWireKey } from "../primitives.js";
+import {
+  aad, exportPair, fromBase64, generateEcdhPair, importAesKey, keyId, parseWireKey, randomBytes, seal, toBase64, toWireKey, utf8,
+} from "../primitives.js";
+import { MAX_SHARE_LEN } from "../shares.js";
 import { generateRecoveryKey, openBackupKey } from "../recovery-key.js";
 import { newStoredKey, openRing } from "../ring.js";
 
@@ -277,6 +280,24 @@ describe("DM keys, hardened", () => {
     // Sending fetches Bob's keys again first.
     await expect(mac.send(DM, "bob", "hi")).rejects.toBeInstanceOf(ApiError);
     expect(fetches).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes over shares longer than any this app makes, and the longest it makes fits", async () => {
+    const keys = Array.from({ length: 256 }, () => toBase64(randomBytes(32)));
+    const sealed = await seal(await importAesKey(randomBytes(32)), utf8(JSON.stringify({ keys })), aad("flux-dm-reshare-v1", "dm", "alice", "k"));
+    expect(sealed.length).toBeLessThanOrEqual(MAX_SHARE_LEN);
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    const pc = new Computer(server, "Bob's PC");
+    await pc.signIn("bob");
+    await mac.send(DM, "bob", "hi");
+    await server.settle();
+    await pc.api.shareKeys(DM, toBase64(randomBytes(MAX_SHARE_LEN)));
+    const keyFetches = vi.spyOn(mac.api, "getPublicKeys");
+    expect(await mac.account.receiveShares(DM, "bob")).toBe(false);
+    expect(keyFetches).not.toHaveBeenCalled();
   });
 
   it("tries each key share once, in one pass at a time per conversation", async () => {

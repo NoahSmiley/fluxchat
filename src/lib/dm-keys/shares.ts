@@ -6,6 +6,12 @@ import { isConversationKey } from "./ring.js";
 const MAX_SHARED_KEYS = 256;
 /** Shares read per conversation, the newest (the server keeps 16 per sender). */
 export const MAX_SHARES = 16;
+/**
+ * The longest share this app makes, sealed and in base64: MAX_SHARED_KEYS keys of 44 characters in
+ * JSON is about 12 KB, about 16 KB sealed. A longer one isn't tried: it can't be one this app sent,
+ * and trying it costs work.
+ */
+export const MAX_SHARE_LEN = 20 * 1024;
 
 /** The keys in an opened share, or null when it isn't a share this app takes. */
 export function sharedKeys(plain: Uint8Array): string[] | null {
