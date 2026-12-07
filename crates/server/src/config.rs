@@ -65,6 +65,8 @@ pub struct Config {
     pub music_upload_kbps: u32,
     /// The yt-dlp to run (`YT_DLP`); by default the one beside the binary or on PATH.
     pub yt_dlp: Option<String>,
+    /// ffmpeg, for the copies of library tracks (`FFMPEG`; `ffmpeg` on PATH otherwise).
+    pub ffmpeg: Option<String>,
     /// Browser origins allowed to make credentialed cross-origin requests:
     /// the desktop app's webviews by default. Native clients send no Origin
     /// header and the Vite dev server proxies the API, so neither needs one.
@@ -118,8 +120,9 @@ impl Default for Config {
             jellyfin_token: None,
             athion_books_url: None,
             musicbrainz_url: "https://musicbrainz.org".into(),
-            music_upload_kbps: 12_000,
+            music_upload_kbps: 10_000,
             yt_dlp: None,
+            ffmpeg: None,
             cors_origins: DEFAULT_CORS_ORIGINS.iter().map(|o| o.to_string()).collect(),
             link_preview_allow: Vec::new(),
             link_preview_endpoints: crate::embeds::Endpoints::default(),
@@ -172,6 +175,7 @@ impl Config {
             musicbrainz_url: string("MUSICBRAINZ_URL", defaults.musicbrainz_url),
             music_upload_kbps: parsed("MUSIC_UPLOAD_KBPS", defaults.music_upload_kbps),
             yt_dlp: non_empty("YT_DLP"),
+            ffmpeg: non_empty("FFMPEG"),
             cors_origins: match non_empty("CORS_ORIGINS") {
                 // Extra origins (e.g. a hosted web client) on top of the defaults.
                 Some(extra) => defaults

@@ -25,6 +25,9 @@ pub const URL_LIFETIME_MS: i64 = 6 * 3600 * 1000;
 /// A preload of the next entry gets this much of its start.
 pub const HEAD_SECONDS: u64 = 15;
 pub const BURST_SECONDS: u64 = 3;
+/// The least a request gets at once: enough for a browser seeking in an Ogg file (which has no
+/// index, so it bisects with a request a step) to find its place in 0.2 s rather than 2.5.
+pub const BURST_FLOOR: u64 = 256 * 1024;
 pub const PACE: f64 = 1.25;
 /// The most bytes a paced body sends at once: about a tenth of a second of CD-quality FLAC.
 const PIECE: usize = 16 * 1024;
@@ -34,9 +37,10 @@ pub const OPUS_BITRATE: u32 = 160_000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Quality {
-    /// The original file, bit for bit.
-    Original,
+    /// Opus 256 kbps: everyone's, unless they choose lossless.
     Opus,
+    /// CD-quality FLAC: the original when it is one, else a copy made down to it.
+    Lossless,
 }
 
 /// What a stream URL grants.
@@ -119,15 +123,15 @@ impl Budget {
     }
 
     /// Whether `user` may have `entry_id` lossless at `bitrate` (bits per second): yes if they
-    /// had it already, if one more lossless listener still fits the budget, or if their player
-    /// can't play Opus (`must`).
+    /// had it already, if one more lossless listener still fits the budget at the rate streams
+    /// are sent at (PACE times theirs), or if their player can't play Opus (`must`).
     pub fn lossless(&self, entry_id: &str, user_id: &str, bitrate: u32, must: bool) -> bool {
         let mut granted = self.granted.lock().unwrap();
         let listeners = granted.entry(entry_id.to_string()).or_default();
         if listeners.contains(user_id) {
             return true;
         }
-        let total = (listeners.len() as u64 + 1) * u64::from(bitrate);
+        let total = ((listeners.len() as u64 + 1) as f64 * f64::from(bitrate) * PACE) as u64;
         if must || total <= u64::from(self.kbps) * 1000 {
             listeners.insert(user_id.to_string());
             true
@@ -180,7 +184,7 @@ impl<S> Paced<S> {
         Self {
             inner,
             rate: bytes_per_second * PACE,
-            burst: (bytes_per_second * BURST_SECONDS as f64) as u64,
+            burst: ((bytes_per_second * BURST_SECONDS as f64) as u64).max(BURST_FLOOR),
             sent: 0,
             began: Instant::now(),
             wait: None,
@@ -275,7 +279,7 @@ mod tests {
             channel_id: "c1".into(),
             entry_id: "e1".into(),
             user_id: "u1".into(),
-            quality: Quality::Original,
+            quality: Quality::Lossless,
             expires: 1_000_000,
         }
     }
@@ -298,16 +302,17 @@ mod tests {
 
     #[test]
     fn the_budget_gives_lossless_while_it_fits() {
-        // 12 Mbps: twelve CD-quality listeners of a 1 Mbps file, four of a 3 Mbps hi-res one.
-        let budget = Budget::new(12_000);
+        // 10 Mbps, streams sent at 1.25 times their rate: eight listeners of a 1 Mbps CD-quality
+        // file (10 Mbps sent), eleven of the library's average 0.7 Mbps one.
+        let budget = Budget::new(10_000);
         let lossless = |entry: &str, n: usize, rate: u32| (0..n).filter(|i| budget.lossless(entry, &format!("u{i}"), rate, false)).count();
-        assert_eq!(lossless("cd", 14, 1_000_000), 12);
-        assert_eq!(lossless("hires", 8, 3_000_000), 4);
-        assert!(budget.lossless("hires", "u0", 3_000_000, false), "a listener keeps what they had");
-        assert!(budget.lossless("hires", "old-mac", 3_000_000, true), "a player that can't play Opus");
-        assert!(!budget.lossless("hires", "u9", 3_000_000, false), "and it counts");
-        budget.keep_only(&HashSet::from(["cd".to_string()]));
-        assert_eq!(lossless("hires", 8, 3_000_000), 4, "forgotten, counted afresh");
+        assert_eq!(lossless("cd", 12, 1_000_000), 8);
+        assert_eq!(lossless("average", 14, 700_000), 11);
+        assert!(budget.lossless("cd", "u0", 1_000_000, false), "a listener keeps what they had");
+        assert!(budget.lossless("cd", "old-mac", 1_000_000, true), "a player that can't play Opus");
+        assert!(!budget.lossless("cd", "u9", 1_000_000, false), "and it counts");
+        budget.keep_only(&HashSet::from(["average".to_string()]));
+        assert_eq!(lossless("cd", 12, 1_000_000), 8, "forgotten, counted afresh");
     }
 
     #[test]
@@ -342,6 +347,22 @@ mod tests {
         // The rest, 875 kB at 156.25 kB/s, takes 5.6 s (minus the last chunk's own share).
         let total = start.elapsed().as_secs_f64();
         assert!((5.4..=5.7).contains(&total), "{total}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_low_rate_still_bursts_enough_for_a_seek() {
+        // Opus at 256 kbps: three seconds would be 96 kB; the floor sends 256 KiB at once.
+        let chunks: Vec<Result<Bytes, ()>> = (0..40).map(|_| Ok(Bytes::from(vec![0u8; 16_384]))).collect();
+        let mut body = Paced::new(futures::stream::iter(chunks), 256_000);
+        let start = Instant::now();
+        let mut sent = 0;
+        while let Some(Ok(chunk)) = body.next().await {
+            sent += chunk.len();
+            if sent == BURST_FLOOR as usize {
+                assert_eq!(start.elapsed(), Duration::ZERO);
+            }
+        }
+        assert!(start.elapsed() > Duration::from_secs(5), "the rest is paced");
     }
 
     #[tokio::test(start_paused = true)]

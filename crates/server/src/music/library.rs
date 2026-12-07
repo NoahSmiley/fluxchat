@@ -31,9 +31,22 @@ pub struct Quality {
     pub bit_depth: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sample_rate: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channels: Option<u32>,
     /// Bits per second, when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bitrate: Option<u32>,
+}
+
+impl Quality {
+    /// A lossless file a lossless listener gets as it is: FLAC at CD quality or below (16 bits at
+    /// most, 48 kHz at most, stereo at most). Anything else gets a CD-quality copy.
+    pub fn is_cd_flac(&self) -> bool {
+        self.codec.as_deref() == Some("flac")
+            && self.bit_depth.unwrap_or(16) <= 16
+            && self.sample_rate.unwrap_or(44_100) <= 48_000
+            && self.channels.unwrap_or(2) <= 2
+    }
 }
 
 /// One track of the library.
@@ -48,6 +61,9 @@ pub struct Track {
     pub quality: Quality,
     /// The item whose primary image is the cover: the track's own, else its album's.
     pub image: Option<String>,
+    pub album_id: Option<String>,
+    /// Jellyfin's normalization gain for the track, in dB (to -18 LUFS).
+    pub gain: Option<f32>,
     title_key: String,
     search_title: String,
     search_artists: String,
@@ -67,12 +83,15 @@ pub struct Index {
     pub tracks: Vec<Track>,
     by_id: HashMap<String, usize>,
     by_title: HashMap<String, Vec<usize>>,
+    /// Each album's normalization gain, in dB, by album id.
+    album_gains: HashMap<String, f32>,
 }
 
 impl Index {
-    pub fn new(tracks: Vec<Track>) -> Self {
+    pub fn new(tracks: Vec<Track>, album_gains: HashMap<String, f32>) -> Self {
         let mut index = Index {
             tracks,
+            album_gains,
             ..Default::default()
         };
         for (i, track) in index.tracks.iter().enumerate() {
@@ -88,6 +107,10 @@ impl Index {
 
     pub fn get(&self, id: &str) -> Option<&Track> {
         self.by_id.get(id).map(|&i| &self.tracks[i])
+    }
+
+    pub fn album_gain(&self, album_id: &str) -> Option<f32> {
+        self.album_gains.get(album_id).copied()
     }
 
     /// The tracks that answer a free-text search, best first: every word of the query starts a
@@ -163,6 +186,7 @@ fn quality_of(container: Option<&str>, streams: Option<&Value>, bitrate: Option<
         codec,
         bit_depth: audio.and_then(|a| as_u32(&a["BitDepth"])),
         sample_rate: audio.and_then(|a| as_u32(&a["SampleRate"])),
+        channels: audio.and_then(|a| as_u32(&a["Channels"])),
         bitrate: audio.and_then(|a| as_u32(&a["BitRate"])).or(bitrate),
     }
 }
@@ -189,6 +213,8 @@ pub fn track_from_item(item: &Value) -> Option<Track> {
         None
     };
     let quality = quality_of(item["Container"].as_str(), Some(&item["MediaStreams"]), None);
+    let album_id = item["AlbumId"].as_str().filter(|a| !a.is_empty()).map(String::from);
+    let gain = item["NormalizationGain"].as_f64().map(|g| g as f32).filter(|g| g.is_finite());
     Some(Track {
         title_key: matching::title_key(&title),
         search_title: matching::normalize(&title),
@@ -201,6 +227,8 @@ pub fn track_from_item(item: &Value) -> Option<Track> {
         album,
         quality,
         image,
+        album_id,
+        gain,
     })
 }
 
@@ -322,8 +350,29 @@ impl Library {
                 break;
             }
         }
+        // Albums' gains, for tracks played in album order.
+        let mut album_gains = HashMap::new();
+        let mut start = 0;
+        loop {
+            let page = self
+                .get_json(&format!(
+                    "/Users/{user}/Items?IncludeItemTypes=MusicAlbum&Recursive=true&EnableImageTypes=Primary\
+                     &ImageTypeLimit=0&StartIndex={start}&Limit={PAGE}"
+                ))
+                .await?;
+            let items = page["Items"].as_array().cloned().unwrap_or_default();
+            album_gains.extend(items.iter().filter_map(|album| {
+                let gain = album["NormalizationGain"].as_f64().filter(|g| g.is_finite())?;
+                Some((album["Id"].as_str()?.to_string(), gain as f32))
+            }));
+            let total = page["TotalRecordCount"].as_u64().unwrap_or(0) as usize;
+            start += PAGE;
+            if items.is_empty() || start >= total {
+                break;
+            }
+        }
         let count = tracks.len();
-        *self.index.write().unwrap() = Some((Arc::new(Index::new(tracks)), Instant::now()));
+        *self.index.write().unwrap() = Some((Arc::new(Index::new(tracks, album_gains)), Instant::now()));
         tracing::info!("Music library: {count} tracks");
         Ok(())
     }
@@ -368,21 +417,6 @@ impl Library {
         request.send().await?.error_for_status()
     }
 
-    /// The whole track as Ogg Opus, transcoded by Jellyfin (crate::music::opus keeps it).
-    pub async fn opus(&self, item_id: &str, bitrate: u32) -> reqwest::Result<reqwest::Response> {
-        let url = format!(
-            "{}/Audio/{item_id}/stream.ogg?static=false&audioCodec=opus&audioBitRate={bitrate}\
-             &audioSampleRate=48000&maxAudioChannels=2&deviceId=flux-server",
-            self.base
-        );
-        self.http
-            .get(url)
-            .headers(self.headers())
-            .send()
-            .await?
-            .error_for_status()
-    }
-
     /// An item's primary image, at most `width` pixels wide.
     pub async fn image(&self, item_id: &str, width: u32) -> reqwest::Result<reqwest::Response> {
         self.http
@@ -423,7 +457,36 @@ mod tests {
             .iter()
             .filter_map(track_from_item)
             .collect(),
+            HashMap::from([("album-t1".to_string(), -7.5)]),
         )
+    }
+
+    #[test]
+    fn tracks_and_albums_carry_their_normalization_gain() {
+        let mut with_gain = item("t9", "Loud", "Artist", "Album", 100);
+        with_gain["NormalizationGain"] = json!(-10.9);
+        let track = track_from_item(&with_gain).unwrap();
+        assert_eq!((track.gain, track.album_id.as_deref()), (Some(-10.9), Some("album-t9")));
+        assert_eq!(index().album_gain("album-t1"), Some(-7.5));
+        assert_eq!(index().album_gain("album-t2"), None);
+    }
+
+    #[test]
+    fn only_cd_quality_stereo_flac_goes_out_as_it_is() {
+        let q = |codec: &str, bits, rate, channels| Quality {
+            codec: Some(codec.into()),
+            lossless: true,
+            bit_depth: Some(bits),
+            sample_rate: Some(rate),
+            channels: Some(channels),
+            bitrate: None,
+        };
+        assert!(q("flac", 16, 44_100, 2).is_cd_flac());
+        assert!(q("flac", 16, 48_000, 2).is_cd_flac());
+        assert!(!q("flac", 24, 44_100, 2).is_cd_flac(), "24-bit is dithered down");
+        assert!(!q("flac", 16, 96_000, 2).is_cd_flac());
+        assert!(!q("flac", 24, 48_000, 6).is_cd_flac(), "multichannel is folded to stereo");
+        assert!(!q("alac", 16, 44_100, 2).is_cd_flac(), "Chromium plays no ALAC");
     }
 
     #[test]
@@ -433,7 +496,7 @@ mod tests {
         assert_eq!(t.image.as_deref(), Some("album-t1"), "the album's cover when the track has none");
         assert_eq!(
             t.quality,
-            Quality { codec: Some("flac".into()), lossless: true, bit_depth: Some(24), sample_rate: Some(96000), bitrate: None }
+            Quality { codec: Some("flac".into()), lossless: true, bit_depth: Some(24), sample_rate: Some(96000), channels: None, bitrate: None }
         );
         let mp3 = track_from_item(&json!({ "Id": "x", "Name": "N", "Container": "mp3", "ImageTags": { "Primary": "p" } })).unwrap();
         assert!(!mp3.quality.lossless);

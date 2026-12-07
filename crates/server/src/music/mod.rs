@@ -1,13 +1,17 @@
-//! Room music: every voice room plays the owner's library first (Jellyfin, lossless) and YouTube
-//! for the rest, everyone in the room hearing the same track at the same moment. The server owns
+//! Room music: every voice room plays the owner's library first (Jellyfin) and YouTube for the
+//! rest, everyone in the room hearing the same track at the same moment: Opus 256 kbps by default,
+//! CD-quality FLAC for listeners who choose lossless while the upload allows it. The server owns
 //! each room's queue and timeline (`room`), reads the library (`library`) and YouTube
-//! (`youtube`), and streams the audio to listeners (`stream`). docs/ARCHITECTURE.md, "Room music".
+//! (`youtube`), makes the copies it streams (`copies`, with `ffmpeg`), watches for screen shares
+//! (`share`), and streams the audio to listeners (`stream`). docs/ARCHITECTURE.md, "Room music".
 
+pub mod copies;
+pub mod ffmpeg;
 pub mod library;
 pub mod matching;
-pub mod opus;
 pub mod requests;
 pub mod room;
+pub mod share;
 pub mod stream;
 pub mod youtube;
 
@@ -19,9 +23,11 @@ use std::time::Duration;
 use serde::Serialize;
 
 use crate::config::Config;
+use copies::{Copies, Kind};
+use ffmpeg::Ffmpeg;
 use library::Library;
-use opus::OpusCache;
 use requests::Requests;
+use share::Share;
 use room::{Current, Entry, Readiness, RoomState, Rooms, Source};
 use stream::{Budget, Signer};
 use youtube::{FetchState, YouTube};
@@ -30,10 +36,13 @@ pub struct Music {
     /// None when Flux has no Jellyfin set up (`JELLYFIN_URL`, `JELLYFIN_TOKEN`).
     pub library: Option<Arc<Library>>,
     pub youtube: Arc<YouTube>,
-    /// Opus copies of library tracks, for listeners who can't take the original.
-    pub opus: Arc<OpusCache>,
-    /// Rooms with a listener on Opus, whose coming tracks get their Opus copy ready ahead.
-    opus_rooms: std::sync::Mutex<HashSet<String>>,
+    pub ffmpeg: Arc<Ffmpeg>,
+    /// The Opus and CD-quality copies of library tracks.
+    pub copies: Arc<Copies>,
+    /// Whether a screen share is live, which puts lossless listeners on Opus meanwhile.
+    pub share: Share,
+    /// Rooms with a lossless listener, whose coming tracks get their CD-quality copy ahead.
+    lossless_rooms: std::sync::Mutex<HashSet<String>>,
     pub rooms: Rooms,
     pub signer: Signer,
     pub budget: Budget,
@@ -75,6 +84,31 @@ pub struct RoomView {
     pub requests: bool,
     /// Whether the library is set up at all.
     pub library: bool,
+    /// A screen share is live: lossless listeners get Opus meanwhile.
+    pub share: bool,
+}
+
+/// Where a library entry's audio comes from: its original file, or a copy the server made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Feed {
+    Original,
+    Copy(Kind),
+}
+
+/// An entry's feed for each quality.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Plan {
+    pub opus: Feed,
+    pub lossless: Feed,
+}
+
+impl Plan {
+    pub fn feed(self, quality: stream::Quality) -> Feed {
+        match quality {
+            stream::Quality::Opus => self.opus,
+            stream::Quality::Lossless => self.lossless,
+        }
+    }
 }
 
 pub fn now_ms() -> i64 {
@@ -88,17 +122,22 @@ impl Music {
             _ => None,
         };
         let requests = match (&config.athion_books_url, &config.jellyfin_token) {
-            (Some(books), Some(token)) => Some(Requests::new(http, books, &config.musicbrainz_url, token)),
+            (Some(books), Some(token)) => Some(Requests::new(http.clone(), books, &config.musicbrainz_url, token)),
             _ => None,
         };
+        let cache = Path::new(&config.upload_dir).join("music-cache");
+        let ffmpeg = Arc::new(Ffmpeg::new(config.ffmpeg.clone().unwrap_or_else(|| "ffmpeg".into()).into()));
         Self {
             library,
             youtube: Arc::new(YouTube::new(
                 config.yt_dlp.clone().map_or_else(|| youtube::YT_DLP.clone(), Into::into),
-                Path::new(&config.upload_dir).join("music-cache").join("youtube"),
+                cache.join("youtube"),
+                ffmpeg.clone(),
             )),
-            opus: Arc::new(OpusCache::new(Path::new(&config.upload_dir).join("music-cache").join("opus"))),
-            opus_rooms: std::sync::Mutex::default(),
+            copies: Arc::new(Copies::new(cache.join("copies"), ffmpeg.clone())),
+            ffmpeg,
+            share: Share::new(http.clone(), config),
+            lossless_rooms: std::sync::Mutex::default(),
             rooms: Rooms::new(db),
             signer: Signer::new(&config.auth_secret),
             budget: Budget::new(config.music_upload_kbps),
@@ -117,11 +156,16 @@ impl Music {
     }
 
     pub fn entry_view(&self, entry: &Entry) -> EntryView {
+        let mut entry = entry.clone();
         let art = match entry.source {
             Source::Library => entry.image.as_deref().map(|image| self.art_url(image)),
-            Source::Youtube => Some(format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", entry.source_id)),
+            Source::Youtube => {
+                // Measured once the server has the audio.
+                entry.gain = entry.gain.or_else(|| self.youtube.gain(&entry.source_id));
+                Some(format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", entry.source_id))
+            }
         };
-        EntryView { entry: entry.clone(), art }
+        EntryView { entry, art }
     }
 
     pub fn view(&self, state: &RoomState) -> RoomView {
@@ -137,14 +181,42 @@ impl Music {
             server_time: now_ms(),
             requests: self.requests.is_some(),
             library: self.library.is_some(),
+            share: self.share.live(),
         }
     }
 
-    /// Whether an entry's audio is there to play: library tracks always are; a YouTube video once
-    /// the server has fetched it (asking starts the fetch).
+    /// Where a library entry's audio comes from, for each quality: Opus is a copy of a lossless
+    /// original; lossless is the original's frames as they are when it is CD-quality FLAC, else a
+    /// CD-quality copy, both from the server's disk. A lossy original (MP3, AAC) goes out as it is
+    /// either way, and so does everything when there is no ffmpeg to make copies with.
+    pub fn plan(&self, entry: &Entry) -> Plan {
+        let quality = entry.quality.clone().unwrap_or_default();
+        if entry.source != Source::Library || !quality.lossless || !self.ffmpeg.available() {
+            return Plan { opus: Feed::Original, lossless: Feed::Original };
+        }
+        Plan {
+            opus: Feed::Copy(Kind::Opus),
+            lossless: Feed::Copy(if quality.is_cd_flac() { Kind::Flac } else { Kind::cd_for(quality.sample_rate) }),
+        }
+    }
+
+    /// Where the `kind` copy of a library entry stands, starting it if need be.
+    pub fn copy(&self, entry: &Entry, kind: Kind) -> Option<tokio::sync::watch::Receiver<FetchState>> {
+        Some(self.copies.get(self.library.as_ref()?, &entry.source_id, kind))
+    }
+
+    /// Whether an entry's audio is there to play: a library track once its Opus copy is made (or
+    /// failed to be: then everyone gets the lossless feed); a YouTube video once the server has
+    /// fetched it. Asking starts either.
     pub fn readiness(&self, entry: &Entry) -> Readiness {
         match entry.source {
-            Source::Library => Readiness::Ready,
+            Source::Library => match self.plan(entry).opus {
+                Feed::Copy(kind) => match self.copy(entry, kind).map(|rx| rx.borrow().clone()) {
+                    Some(FetchState::Fetching) => Readiness::Waiting,
+                    _ => Readiness::Ready,
+                },
+                Feed::Original => Readiness::Ready,
+            },
             Source::Youtube => match &*self.youtube.fetch(&entry.source_id).borrow() {
                 FetchState::Ready { .. } => Readiness::Ready,
                 FetchState::Fetching => Readiness::Waiting,
@@ -153,26 +225,34 @@ impl Music {
         }
     }
 
-    /// Starts fetching the YouTube entries about to play (the current one and the next two) and,
-    /// in a room with a listener on Opus, the Opus copies of its current and next library tracks.
+    /// Gets the entries about to play ready (the current one and the next two): YouTube's fetched,
+    /// the library's Opus copies made and, in a room with a lossless listener, the CD-quality
+    /// copies of its current and next tracks.
     fn prefetch(&self, channel_id: &str, state: &RoomState) {
-        let soon = state.current.iter().map(|c| &c.entry).chain(state.queue.iter().take(2));
-        for entry in soon.filter(|e| e.source == Source::Youtube) {
-            drop(self.youtube.fetch(&entry.source_id));
+        let soon: Vec<&Entry> = state.current.iter().map(|c| &c.entry).chain(state.queue.iter().take(2)).collect();
+        for entry in &soon {
+            match entry.source {
+                Source::Youtube => drop(self.youtube.fetch(&entry.source_id)),
+                Source::Library => {
+                    if let Feed::Copy(kind) = self.plan(entry).opus {
+                        drop(self.copy(entry, kind));
+                    }
+                }
+            }
         }
-        let Some(library) = &self.library else { return };
-        if !self.opus_rooms.lock().unwrap().contains(channel_id) {
+        if !self.lossless_rooms.lock().unwrap().contains(channel_id) {
             return;
         }
-        let next = state.current.iter().map(|c| &c.entry).chain(state.queue.first());
-        for entry in next.filter(|e| e.source == Source::Library) {
-            drop(self.opus.get(library, &entry.source_id));
+        for entry in soon.iter().take(2) {
+            if let Feed::Copy(kind) = self.plan(entry).lossless {
+                drop(self.copy(entry, kind));
+            }
         }
     }
 
-    /// A listener of `channel_id` is on Opus: the room's coming tracks get their copies ahead.
-    pub fn on_opus(&self, channel_id: &str) {
-        self.opus_rooms.lock().unwrap().insert(channel_id.to_string());
+    /// A listener of `channel_id` chose lossless: the room's coming tracks get their copies ahead.
+    pub fn on_lossless(&self, channel_id: &str) {
+        self.lossless_rooms.lock().unwrap().insert(channel_id.to_string());
     }
 }
 
@@ -226,7 +306,30 @@ pub fn start(app: Arc<crate::AppState>) {
                 live.extend(state.next().map(|e| e.id.clone()));
             }
             music.budget.keep_only(&live);
-            music.opus_rooms.lock().unwrap().retain(|channel| playing.contains(channel));
+            music.lossless_rooms.lock().unwrap().retain(|channel| playing.contains(channel));
+        }
+    });
+
+    // ffmpeg: whether it is there, and with which resampler.
+    let checking = app.clone();
+    tokio::spawn(async move { checking.music.ffmpeg.check().await });
+
+    // Screen shares: asked about while music plays; a change goes to every room playing.
+    let watching = app.clone();
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(share::EVERY);
+        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            every.tick().await;
+            let playing = watching.music.rooms.playing().await;
+            if playing.is_empty() || !watching.music.share.refresh().await {
+                continue;
+            }
+            tracing::info!("Screen share {}: lossless listeners on {}", if watching.music.share.live() { "live" } else { "over" }, if watching.music.share.live() { "Opus" } else { "lossless again" });
+            for channel_id in playing {
+                let state = watching.music.rooms.get(&channel_id).await;
+                broadcast(&watching, &channel_id, &state).await;
+            }
         }
     });
 
@@ -252,9 +355,9 @@ pub fn start(app: Arc<crate::AppState>) {
         let mut every = tokio::time::interval(Duration::from_secs(3600));
         loop {
             every.tick().await;
-            let (youtube, opus) = (sweeping.music.youtube.clone(), sweeping.music.opus.clone());
+            let (youtube, made) = (sweeping.music.youtube.clone(), sweeping.music.copies.clone());
             let removed = tokio::task::spawn_blocking(move || {
-                youtube.sweep() + youtube::sweep_dir(&opus.dir, youtube::CACHE_BYTES, youtube::CACHE_AGE, &opus.in_flight())
+                youtube.sweep() + youtube::sweep_dir(&made.dir, copies::CACHE_BYTES, youtube::CACHE_AGE, &made.in_flight())
             })
             .await
             .unwrap_or(0);

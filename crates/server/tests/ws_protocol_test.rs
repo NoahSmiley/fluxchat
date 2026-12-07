@@ -251,10 +251,11 @@ fn server_events() {
                 server_time: 5,
                 requests: false,
                 library: true,
+                share: false,
             }),
         }),
         json!({"type": "music_state", "channelId": "v1", "state": {
-            "current": null, "queue": [], "serverTime": 5, "requests": false, "library": true}})
+            "current": null, "queue": [], "serverTime": 5, "requests": false, "library": true, "share": false}})
     );
     assert_eq!(
         encode(ServerEvent::SoundboardPlay {

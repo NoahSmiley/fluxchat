@@ -1,7 +1,8 @@
 //! Room music against stand-ins that answer like the real services: a Jellyfin (the routes and
 //! fields Flux reads, as Jellyfin's AudioController and items API give them and Volumes reads
-//! them on the owner's server), MusicBrainz and athion-books (`POST /v1/music/requests`), and a
-//! yt-dlp script with canned searches and downloads.
+//! them on the owner's server), MusicBrainz, athion-books (`POST /v1/music/requests`), LiveKit's
+//! room list, a yt-dlp script with canned searches and downloads, and an ffmpeg script that
+//! "makes" copies by writing out what it is fed (and says what it was asked).
 
 mod common;
 
@@ -31,6 +32,8 @@ struct Seen {
     filed: Vec<(String, Value)>,
     /// Audio answers with 500 while set.
     audio_down: bool,
+    /// LiveKit has a screen room with someone publishing while set.
+    sharing: bool,
 }
 
 type Shared = Arc<Mutex<Seen>>;
@@ -39,13 +42,26 @@ fn tracks() -> Value {
     json!([
         { "Id": "t1", "Name": "Harder, Better, Faster, Stronger", "Artists": ["Daft Punk"], "AlbumArtist": "Daft Punk",
           "Album": "Discovery", "AlbumId": "al1", "AlbumPrimaryImageTag": "tag", "RunTimeTicks": 2_240_000_000u64,
-          "Container": "flac", "MediaStreams": [{ "Type": "Audio", "Codec": "flac", "BitDepth": 16, "SampleRate": 44100 }] },
+          "NormalizationGain": -9.5, "Container": "flac",
+          "MediaStreams": [{ "Type": "Audio", "Codec": "flac", "BitDepth": 16, "SampleRate": 44100, "Channels": 2 }] },
         { "Id": "t2", "Name": "One More Time", "Artists": ["Daft Punk"], "AlbumArtist": "Daft Punk",
           "Album": "Discovery", "AlbumId": "al1", "AlbumPrimaryImageTag": "tag", "RunTimeTicks": 3_200_000_000u64,
-          "Container": "flac", "MediaStreams": [{ "Type": "Audio", "Codec": "flac", "BitDepth": 16, "SampleRate": 44100 }] },
+          "NormalizationGain": -6.0, "Container": "flac",
+          "MediaStreams": [{ "Type": "Audio", "Codec": "flac", "BitDepth": 16, "SampleRate": 44100, "Channels": 2 }] },
         { "Id": "t3", "Name": "Everlong", "Artists": ["Foo Fighters"], "AlbumArtist": "Foo Fighters",
           "Album": "The Colour and the Shape", "AlbumId": "al2", "RunTimeTicks": 2_500_000_000u64,
-          "Container": "flac", "MediaStreams": [{ "Type": "Audio", "Codec": "flac", "BitDepth": 24, "SampleRate": 96000 }] },
+          "NormalizationGain": -11.0, "Container": "flac",
+          "MediaStreams": [{ "Type": "Audio", "Codec": "flac", "BitDepth": 24, "SampleRate": 96000, "Channels": 2 }] },
+        { "Id": "t4", "Name": "Midnight City", "Artists": ["M83"], "AlbumArtist": "M83",
+          "Album": "Hurry Up, We're Dreaming", "AlbumId": "al3", "RunTimeTicks": 2_440_000_000u64,
+          "Container": "mp3", "MediaStreams": [{ "Type": "Audio", "Codec": "mp3", "BitRate": 320000, "SampleRate": 44100, "Channels": 2 }] },
+    ])
+}
+
+fn albums() -> Value {
+    json!([
+        { "Id": "al1", "Name": "Discovery", "NormalizationGain": -7.0 },
+        { "Id": "al2", "Name": "The Colour and the Shape" },
     ])
 }
 
@@ -82,7 +98,8 @@ async fn items(
     if !authorized(&headers) || user != "flux-user" {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let all = tracks().as_array().unwrap().clone();
+    let all = if query.get("IncludeItemTypes").map(String::as_str) == Some("MusicAlbum") { albums() } else { tracks() };
+    let all = all.as_array().unwrap().clone();
     let start: usize = query.get("StartIndex").and_then(|s| s.parse().ok()).unwrap_or(0);
     let limit: usize = query.get("Limit").and_then(|s| s.parse().ok()).unwrap_or(100);
     let page: Vec<Value> = all.iter().skip(start).take(limit).cloned().collect();
@@ -98,12 +115,13 @@ async fn item(State(seen): State<Shared>, Path((user, id)): Path<(String, String
         return StatusCode::NOT_FOUND.into_response();
     };
     let streams = track["MediaStreams"].clone();
-    track["MediaSources"] = json!([{ "Id": id, "Container": "flac", "Size": FILE_SIZE, "Bitrate": 1_000_000, "MediaStreams": streams }]);
+    let container = track["Container"].clone();
+    let bitrate = if container == "mp3" { 320_000 } else { 1_000_000 };
+    track["MediaSources"] = json!([{ "Id": id, "Container": container, "Size": FILE_SIZE, "Bitrate": bitrate, "MediaStreams": streams }]);
     Json(track).into_response()
 }
 
-/// `/Audio/{id}/stream?static=true` (the file, by range) and `/Audio/{id}/stream.ogg` (a
-/// transcode, no ranges), as Jellyfin's AudioController answers them.
+/// `/Audio/{id}/stream?static=true`: the file, by range, as Jellyfin's AudioController answers it.
 async fn audio(
     State(seen): State<Shared>,
     Path(file): Path<String>,
@@ -116,9 +134,6 @@ async fn audio(
     }
     if seen.lock().unwrap().audio_down {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    }
-    if file.ends_with("/stream.ogg") {
-        return ([("content-type", "audio/ogg")], vec![7u8; 4096]).into_response();
     }
     let bytes = file_bytes();
     let range = headers.get("range").and_then(|r| r.to_str().ok()).and_then(|r| r.strip_prefix("bytes="));
@@ -175,12 +190,51 @@ async fn fake_services() -> (String, Shared) {
         .route("/Items/{id}/Images/Primary", get(image))
         .route("/ws/2/recording", get(musicbrainz))
         .route("/v1/music/requests", post(books_request))
+        .route("/twirp/livekit.RoomService/ListRooms", post(livekit_rooms))
         .with_state(seen.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     (base, seen)
 }
+
+/// LiveKit's room list: the voice room's screen room with someone sharing, while `sharing`.
+async fn livekit_rooms(State(seen): State<Shared>, headers: HeaderMap) -> Response {
+    if !headers.get("authorization").and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("Bearer ")) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let sharing = seen.lock().unwrap().sharing;
+    let rooms = if sharing { json!([{ "name": "voice:screen", "num_publishers": 1 }]) } else { json!([{ "name": "voice" }]) };
+    Json(json!({ "rooms": rooms })).into_response()
+}
+
+/// ffmpeg's stand-in: `-version` answers; a loudness pass ("-" as output) reports -12 LUFS; a copy
+/// is what it is fed, written to its output (the last argument). Each copy's arguments go to
+/// ffmpeg.log; while `ffmpeg-fails` exists, copies fail.
+const FAKE_FFMPEG: &str = r#"#!/bin/sh
+here=$(dirname "$0")
+last=""
+for arg in "$@"; do
+  case "$arg" in -version) echo "ffmpeg version 7.1-fake Copyright"; exit 0 ;; esac
+  last="$arg"
+done
+if [ "$last" = "-" ]; then
+  printf 'Summary:
+
+  Integrated loudness:
+    I:         -12.0 LUFS
+' >&2
+  exit 0
+fi
+echo "$@" >> "$here/ffmpeg.log"
+if [ -e "$here/ffmpeg-fails" ]; then cat > /dev/null; echo "Invalid data found when processing input" >&2; exit 1; fi
+cat > "$last"
+"#;
+
+/// An ffmpeg that isn't there: the library's tracks go out as their original files.
+const NO_FFMPEG: &str = "#!/bin/sh
+exit 127
+";
 
 /// yt-dlp's stand-in: canned search lines, a video's own line, and downloads that write the info
 /// file and then the audio (`failfailfai` fails).
@@ -233,6 +287,7 @@ fn search_lines() -> String {
 struct World {
     base: String,
     pool: sqlx::SqlitePool,
+    state: Arc<flux_server::AppState>,
     seen: Shared,
     voice: String,
     /// name -> (user id, token)
@@ -279,6 +334,23 @@ impl World {
         self.post(name, &path, json!({ "entryId": entry_id, "quality": quality })).await
     }
 
+    /// The room once its current track has a start: a library track's Opus copy made.
+    async fn started(&self, name: &str) -> Value {
+        for _ in 0..60 {
+            let (_, room) = self.get(name, &format!("/music/rooms/{}", self.voice)).await;
+            if room["current"]["startedAt"].is_i64() {
+                return room;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the track never started");
+    }
+
+    /// What ffmpeg was asked to make.
+    fn ffmpeg_log(&self) -> String {
+        std::fs::read_to_string(self.dir.join("ffmpeg.log")).unwrap_or_default()
+    }
+
     /// Joins the voice channel on a fresh gateway connection, with what the join sent read.
     async fn join(&self, name: &str) -> WsStream {
         let mut ws = ws_connect(&self.base, self.token(name)).await;
@@ -295,15 +367,27 @@ impl World {
 }
 
 async fn world_with(budget_kbps: u32) -> World {
+    world_of(budget_kbps, false).await
+}
+
+/// A world whose server makes copies (Opus for everyone, CD-quality for lossless listeners).
+async fn world_with_copies(budget_kbps: u32) -> World {
+    world_of(budget_kbps, true).await
+}
+
+async fn world_of(budget_kbps: u32, copies: bool) -> World {
     let (services, seen) = fake_services().await;
     let dir = std::env::temp_dir().join(format!("flux-music-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let yt_dlp = dir.join("yt-dlp");
     std::fs::write(&yt_dlp, FAKE_YT_DLP).unwrap();
     std::fs::write(dir.join("search.jsonl"), search_lines()).unwrap();
+    let ffmpeg = dir.join("ffmpeg");
+    std::fs::write(&ffmpeg, if copies { FAKE_FFMPEG } else { NO_FFMPEG }).unwrap();
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&yt_dlp, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&ffmpeg, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let config = flux_server::config::Config {
         upload_dir: dir.join("uploads").to_string_lossy().into(),
@@ -313,6 +397,10 @@ async fn world_with(budget_kbps: u32) -> World {
         musicbrainz_url: services.clone(),
         music_upload_kbps: budget_kbps,
         yt_dlp: Some(yt_dlp.to_string_lossy().into()),
+        ffmpeg: Some(ffmpeg.to_string_lossy().into()),
+        livekit_url: services.replace("http://", "ws://"),
+        livekit_api_key: "music-test-key".into(),
+        livekit_api_secret: "music-test-secret-that-is-long-enough".into(),
         public_url: "http://flux.test".into(),
         ..common::test_config()
     };
@@ -321,8 +409,9 @@ async fn world_with(budget_kbps: u32) -> World {
     if let Some(library) = &state.music.library {
         library.refresh(Duration::ZERO).await.unwrap();
     }
+    state.music.ffmpeg.check().await;
     flux_server::music::start(state.clone());
-    let app = flux_server::routes::build_router(state);
+    let app = flux_server::routes::build_router(state.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -336,11 +425,11 @@ async fn world_with(budget_kbps: u32) -> World {
         common::add_member(&pool, &people[name].0, &server_id, "member").await;
     }
     let voice = common::create_voice_channel(&pool, &server_id, "Lounge").await;
-    World { base, pool, seen, voice, people, dir }
+    World { base, pool, state, seen, voice, people, dir }
 }
 
 async fn world() -> World {
-    world_with(12_000).await
+    world_with(10_000).await
 }
 
 /// Waits for the next `music_state` on a connection.
@@ -370,7 +459,7 @@ async fn music_is_only_for_the_people_in_the_room() {
         (reqwest::Method::GET, format!("{room}/youtube?q=daft"), None),
         (reqwest::Method::POST, format!("{room}/queue"), Some(json!({ "source": "library", "id": "t1" }))),
         (reqwest::Method::POST, format!("{room}/control"), Some(json!({ "action": "pause" }))),
-        (reqwest::Method::POST, format!("{room}/stream"), Some(json!({ "entryId": "x", "quality": "original" }))),
+        (reqwest::Method::POST, format!("{room}/stream"), Some(json!({ "entryId": "x", "quality": "lossless" }))),
         (reqwest::Method::POST, format!("{room}/request"), Some(json!({ "entryId": "x" }))),
     ] {
         let (status, body) = w.call("maya", method, &path, body).await;
@@ -397,7 +486,7 @@ async fn search_finds_library_tracks_by_any_words_and_says_what_they_are() {
     assert_eq!(tracks.len(), 1);
     assert_eq!(tracks[0]["id"], "t1");
     assert_eq!(tracks[0]["artist"], "Daft Punk");
-    assert_eq!(tracks[0]["quality"], json!({ "codec": "flac", "lossless": true, "bitDepth": 16, "sampleRate": 44100 }));
+    assert_eq!(tracks[0]["quality"], json!({ "codec": "flac", "lossless": true, "bitDepth": 16, "sampleRate": 44100, "channels": 2 }));
     assert_eq!(tracks[0]["art"], "http://flux.test/api/music/art/al1");
     let long = "x".repeat(201);
     let (status, _) = w.get("maya", &format!("/music/rooms/{}/search?q={long}", w.voice)).await;
@@ -528,9 +617,9 @@ async fn streams_carry_only_the_rooms_current_and_next_tracks_to_its_people() {
     let bytes = file_bytes();
 
     // The current track: the original file, the listener's range passed on.
-    let (status, given) = w.stream_url("tim", &current, "original").await;
+    let (status, given) = w.stream_url("tim", &current, "lossless").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(given["quality"], "original");
+    assert_eq!((given["quality"].as_str(), given["codec"].as_str(), given["lossless"].as_bool()), (Some("lossless"), Some("flac"), Some(true)));
     let url = given["url"].as_str().unwrap().to_string();
     assert!(url.starts_with("http://flux.test/api/music/stream/"));
     let (status, content_range, body) = fetch(&w, &url, Some("bytes=1000-1999")).await;
@@ -539,7 +628,7 @@ async fn streams_carry_only_the_rooms_current_and_next_tracks_to_its_people() {
     assert!(w.seen.lock().unwrap().requests.iter().any(|r| r.starts_with("/Audio/t1/stream?") && r.contains("static=true")));
 
     // The next track: only its first fifteen seconds (here the 256 KB floor).
-    let (_, given) = w.stream_url("tim", &next, "original").await;
+    let (_, given) = w.stream_url("tim", &next, "lossless").await;
     let next_url = given["url"].as_str().unwrap().to_string();
     let (status, content_range, body) = fetch(&w, &next_url, Some("bytes=0-")).await;
     assert_eq!((status, content_range.as_deref()), (206, Some("bytes 0-262143/2000000")));
@@ -557,7 +646,7 @@ async fn streams_carry_only_the_rooms_current_and_next_tracks_to_its_people() {
     assert!(!past_head.is_finished(), "it waits while the track is next");
 
     // Tracks further down can't be streamed yet.
-    let (status, _) = w.stream_url("tim", &later, "original").await;
+    let (status, _) = w.stream_url("tim", &later, "lossless").await;
     assert_eq!(status, StatusCode::CONFLICT);
 
     // A URL is the listener's own: changed, it is refused.
@@ -583,71 +672,154 @@ async fn streams_carry_only_the_rooms_current_and_next_tracks_to_its_people() {
 }
 
 #[tokio::test]
-async fn lossless_goes_to_as_many_as_the_upload_budget_allows_then_opus() {
-    // 1.5 Mbps for a 1 Mbps file: one lossless listener.
-    let w = world_with(1_500).await;
+async fn everyone_hears_opus_256_made_once_from_the_original() {
+    let w = world_with_copies(10_000).await;
     let _maya = w.join("maya").await;
     let _tim = w.join("tim").await;
     let (_, state) = w.add("maya", "library", "t1", false).await;
-    let current = state["current"]["entry"]["id"].as_str().unwrap().to_string();
-    let (_, maya) = w.stream_url("maya", &current, "original").await;
-    assert_eq!((maya["quality"].as_str(), maya["bitrate"].as_u64()), (Some("original"), Some(1_000_000)));
-    let (_, tim) = w.stream_url("tim", &current, "original").await;
-    assert_eq!((tim["quality"].as_str(), tim["reason"].as_str()), (Some("opus"), Some("budget")));
-    assert_eq!(tim["bitrate"], 160_000);
-    let (_, maya_again) = w.stream_url("maya", &current, "original").await;
-    assert_eq!(maya_again["quality"], "original", "a listener keeps their place");
-
-    // Tim's Opus: Jellyfin transcodes the track once, whole, and the server serves its copy by
-    // range like any file (WebKit plays no transcode without a length and ranges).
-    let (status, _, body) = fetch(&w, tim["url"].as_str().unwrap(), None).await;
-    assert_eq!((status, body.len()), (200, 4096));
-    let (status, content_range, body) = fetch(&w, tim["url"].as_str().unwrap(), Some("bytes=100-199")).await;
-    assert_eq!((status, content_range.as_deref(), body.len()), (206, Some("bytes 100-199/4096"), 100));
+    assert_eq!(state["current"]["loading"], true, "waits for its Opus copy");
+    let room = w.started("maya").await;
+    let current = room["current"]["entry"]["id"].as_str().unwrap().to_string();
+    for name in ["maya", "tim"] {
+        let (_, given) = w.stream_url(name, &current, "opus").await;
+        assert_eq!((given["quality"].as_str(), given["codec"].as_str(), given["bitrate"].as_u64(), given["lossless"].as_bool()), (Some("opus"), Some("opus"), Some(256_000), Some(false)));
+        assert!(given["reason"].is_null());
+        // The copy goes out by range like any file.
+        let (status, content_range, body) = fetch(&w, given["url"].as_str().unwrap(), Some("bytes=100-199")).await;
+        assert_eq!((status, content_range.as_deref(), body.len()), (206, Some("bytes 100-199/2000000"), 100));
+    }
+    let made = w.ffmpeg_log();
+    assert_eq!(made.matches("libopus").count(), 1, "one copy for everyone: {made}");
+    for part in ["-i pipe:0", "-b:a 256k", "osr=48000", "ochl=stereo", "-application audio", "-f ogg"] {
+        assert!(made.contains(part), "{made}");
+    }
     let asked = w.seen.lock().unwrap().requests.clone();
-    let transcodes: Vec<_> = asked.iter().filter(|r| r.starts_with("/Audio/t1/stream.ogg?")).collect();
-    assert_eq!(transcodes.len(), 1, "once, for every Opus listener: {asked:?}");
-    for part in ["audioCodec=opus", "audioBitRate=160000", "static=false", "audioSampleRate=48000"] {
-        assert!(transcodes[0].contains(part), "{}", transcodes[0]);
-    }
-
-    // With a listener on Opus, the next track's copy is made ahead, before anyone asks for it.
-    let ogg = |id: &str| w.seen.lock().unwrap().requests.iter().filter(|r| r.starts_with(&format!("/Audio/{id}/stream.ogg?"))).count();
-    assert_eq!(ogg("t2"), 0);
-    w.add("maya", "library", "t2", false).await;
-    let mut made_ahead = false;
-    for _ in 0..20 {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        if ogg("t2") == 1 {
-            made_ahead = true;
-            break;
-        }
-    }
-    assert!(made_ahead, "the next track's Opus copy is made ahead");
-
-    // A player that can't play Ogg Opus (WebKit before Safari 18.4) keeps the original.
-    let _sam = w.join("sam").await;
-    let path = format!("/music/rooms/{}/stream", w.voice);
-    let (_, sam) = w.post("sam", &path, json!({ "entryId": current, "quality": "original", "canOpus": false })).await;
-    assert_eq!((sam["quality"].as_str(), sam["reason"].as_str()), (Some("original"), None));
+    assert!(asked.iter().any(|r| r.starts_with("/Audio/t1/stream?") && r.contains("static=true")), "the copy is made from the original file");
 }
 
 #[tokio::test]
-async fn a_failed_opus_copy_is_one_listeners_problem_and_is_tried_again() {
-    let w = world_with(1_000).await;
+async fn lossless_goes_to_as_many_as_the_upload_budget_allows_then_opus() {
+    // 1.5 Mbps, streams sent at 1.25 times their rate: one lossless listener of a 1 Mbps file.
+    let w = world_with_copies(1_500).await;
     let _maya = w.join("maya").await;
-    let (_, state) = w.add("maya", "library", "t1", false).await;
-    let current = state["current"]["entry"]["id"].as_str().unwrap().to_string();
-    w.seen.lock().unwrap().audio_down = true;
-    let (_, maya) = w.stream_url("maya", &current, "opus").await;
-    assert_eq!(maya["quality"], "opus");
-    let url = maya["url"].as_str().unwrap().to_string();
-    assert_eq!(fetch(&w, &url, None).await.0, 502);
+    let _tim = w.join("tim").await;
+    w.add("maya", "library", "t1", false).await;
+    let room = w.started("maya").await;
+    let current = room["current"]["entry"]["id"].as_str().unwrap().to_string();
+    let (_, maya) = w.stream_url("maya", &current, "lossless").await;
+    assert_eq!((maya["quality"].as_str(), maya["codec"].as_str(), maya["bitrate"].as_u64()), (Some("lossless"), Some("flac"), Some(1_000_000)));
+    let (_, tim) = w.stream_url("tim", &current, "lossless").await;
+    assert_eq!((tim["quality"].as_str(), tim["reason"].as_str(), tim["codec"].as_str()), (Some("opus"), Some("budget"), Some("opus")));
+    let (_, maya_again) = w.stream_url("maya", &current, "lossless").await;
+    assert_eq!(maya_again["quality"], "lossless", "a listener keeps their place");
+    // CD-quality FLAC goes out as it is: its frames copied to the server's disk, served by range.
+    let (status, content_range, body) = fetch(&w, maya["url"].as_str().unwrap(), Some("bytes=0-99")).await;
+    assert_eq!((status, content_range.as_deref()), (206, Some("bytes 0-99/2000000")));
+    assert_eq!(body, file_bytes()[..100]);
+    assert!(w.ffmpeg_log().contains("-c:a copy -strict -2 -f mp4"), "{}", w.ffmpeg_log());
+
+    // A player that can't play Ogg Opus (WebKit before Safari 18.4) gets lossless anyway.
+    let _sam = w.join("sam").await;
+    let path = format!("/music/rooms/{}/stream", w.voice);
+    let (_, sam) = w.post("sam", &path, json!({ "entryId": current, "quality": "opus", "canOpus": false })).await;
+    assert_eq!((sam["quality"].as_str(), sam["reason"].as_str()), (Some("lossless"), None));
+}
+
+#[tokio::test]
+async fn hi_res_goes_to_lossless_listeners_as_dithered_cd_quality_flac() {
+    let w = world_with_copies(10_000).await;
+    let _maya = w.join("maya").await;
+    w.add("maya", "library", "t1", false).await;
+    let room = w.started("maya").await;
+    let current = room["current"]["entry"]["id"].as_str().unwrap().to_string();
+    // Maya chooses lossless: from then on the room's next hi-res track gets its CD copy ahead.
+    w.stream_url("maya", &current, "lossless").await;
+    let (_, state) = w.add("maya", "library", "t3", false).await;
+    let next = state["queue"][0]["id"].as_str().unwrap().to_string();
+    let mut made_ahead = false;
+    for _ in 0..40 {
+        if w.ffmpeg_log().contains("-c:a flac") {
+            made_ahead = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(made_ahead, "the next track's CD copy is made ahead: {}", w.ffmpeg_log());
+    let made = w.ffmpeg_log();
+    for part in ["osr=48000", "osf=s16", "dither_method=triangular_hp", "ochl=stereo", "-c:a flac", "-f mp4"] {
+        assert!(made.contains(part), "{made}");
+    }
+    let (_, given) = w.stream_url("maya", &next, "lossless").await;
+    assert_eq!((given["quality"].as_str(), given["codec"].as_str(), given["lossless"].as_bool()), (Some("lossless"), Some("flac"), Some(true)));
+    // 1 Mbps of 24-bit 96 kHz is about a third of that at 16 bits and 48 kHz.
+    assert_eq!(given["bitrate"], 333_333);
+    // The next track's first seconds, from the copy.
+    let (status, content_range, _) = fetch(&w, given["url"].as_str().unwrap(), Some("bytes=0-99")).await;
+    assert_eq!((status, content_range.as_deref()), (206, Some("bytes 0-99/2000000")));
+}
+
+#[tokio::test]
+async fn a_screen_share_puts_lossless_listeners_on_opus_meanwhile() {
+    let w = world_with_copies(10_000).await;
+    let _maya = w.join("maya").await;
+    w.add("maya", "library", "t1", false).await;
+    let room = w.started("maya").await;
+    assert_eq!(room["share"], false);
+    let current = room["current"]["entry"]["id"].as_str().unwrap().to_string();
+    w.seen.lock().unwrap().sharing = true;
+    assert!(w.state.music.share.refresh().await, "the share is news");
     let (_, room) = w.get("maya", &format!("/music/rooms/{}", w.voice)).await;
-    assert!(room["current"]["startedAt"].is_number(), "the room plays on: {room}");
-    w.seen.lock().unwrap().audio_down = false;
-    let (status, _, body) = fetch(&w, &url, None).await;
-    assert_eq!((status, body.len()), (200, 4096), "asked again, the copy is made");
+    assert_eq!(room["share"], true);
+    let (_, given) = w.stream_url("maya", &current, "lossless").await;
+    assert_eq!((given["quality"].as_str(), given["reason"].as_str()), (Some("opus"), Some("share")));
+    w.seen.lock().unwrap().sharing = false;
+    assert!(w.state.music.share.refresh().await);
+    let (_, given) = w.stream_url("maya", &current, "lossless").await;
+    assert_eq!((given["quality"].as_str(), given["reason"].as_str()), (Some("lossless"), None));
+}
+
+#[tokio::test]
+async fn a_track_whose_copy_cant_be_made_plays_from_its_original() {
+    let w = world_with_copies(10_000).await;
+    std::fs::write(w.dir.join("ffmpeg-fails"), "").unwrap();
+    let _maya = w.join("maya").await;
+    w.add("maya", "library", "t1", false).await;
+    let room = w.started("maya").await;
+    let current = room["current"]["entry"]["id"].as_str().unwrap().to_string();
+    let (_, given) = w.stream_url("maya", &current, "opus").await;
+    assert_eq!((given["quality"].as_str(), given["codec"].as_str()), (Some("lossless"), Some("flac")));
+    let (status, _, _) = fetch(&w, given["url"].as_str().unwrap(), Some("bytes=0-99")).await;
+    assert_eq!(status, 206);
+}
+
+#[tokio::test]
+async fn lossy_originals_go_out_as_they_are_and_gains_come_with_entries() {
+    let w = world_with_copies(10_000).await;
+    let _maya = w.join("maya").await;
+    let (_, state) = w.add("maya", "library", "t4", false).await;
+    assert!(state["current"]["startedAt"].is_i64(), "an MP3 needs no copy");
+    let current = state["current"]["entry"]["id"].as_str().unwrap().to_string();
+    for quality in ["opus", "lossless"] {
+        let (_, given) = w.stream_url("maya", &current, quality).await;
+        assert_eq!((given["codec"].as_str(), given["lossless"].as_bool(), given["bitrate"].as_u64()), (Some("mp3"), Some(false), Some(320_000)));
+    }
+    assert!(!w.ffmpeg_log().contains("libopus"), "{}", w.ffmpeg_log());
+    // Gains: the track's and its album's from Jellyfin, YouTube's measured once it is fetched.
+    let (_, state) = w.add("maya", "library", "t1", false).await;
+    let queued = &state["queue"][0];
+    assert_eq!((queued["gain"].as_f64(), queued["albumGain"].as_f64(), queued["albumId"].as_str()), (Some(-9.5), Some(-7.0), Some("al1")));
+    w.get("maya", &format!("/music/rooms/{}/youtube?q=someone", w.voice)).await;
+    w.add("maya", "youtube", "okokokokoko", false).await;
+    let mut measured = None;
+    for _ in 0..60 {
+        let (_, room) = w.get("maya", &format!("/music/rooms/{}", w.voice)).await;
+        measured = room["queue"].as_array().unwrap().iter().find(|e| e["sourceId"] == "okokokokoko").and_then(|e| e["gain"].as_f64());
+        if measured.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(measured, Some(-6.0), "-12 LUFS measured: 6 dB down to -18");
 }
 
 #[tokio::test]
@@ -672,7 +844,7 @@ async fn a_youtube_track_starts_once_the_server_has_it_and_a_broken_one_is_skipp
     }
     assert!(started.is_some(), "the track started");
     let entry = w.get("maya", &format!("/music/rooms/{}", w.voice)).await.1["current"]["entry"]["id"].as_str().unwrap().to_string();
-    let (_, given) = w.stream_url("maya", &entry, "original").await;
+    let (_, given) = w.stream_url("maya", &entry, "lossless").await;
     let (status, content_range, body) = fetch(&w, given["url"].as_str().unwrap(), Some("bytes=100-199")).await;
     assert_eq!((status, content_range.as_deref(), body.len()), (206, Some("bytes 100-199/300000"), 100));
 
@@ -717,7 +889,7 @@ async fn the_room_pauses_when_everyone_leaves_or_the_library_stops_answering() {
     let mut maya = w.join("maya").await;
     let (_, state) = w.control("maya", json!({ "action": "play" })).await;
     let current = state["current"]["entry"]["id"].as_str().unwrap().to_string();
-    let (_, given) = w.stream_url("maya", &current, "original").await;
+    let (_, given) = w.stream_url("maya", &current, "lossless").await;
     w.seen.lock().unwrap().audio_down = true;
     assert_eq!(fetch(&w, given["url"].as_str().unwrap(), Some("bytes=0-99")).await.0, 502);
     let mut heard = None;

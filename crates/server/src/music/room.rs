@@ -54,6 +54,15 @@ pub struct Entry {
     /// Bytes of the original file, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<u64>,
+    /// The gain that brings the track to -18 LUFS, in dB: Jellyfin's for the library, measured by
+    /// the server for YouTube.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gain: Option<f32>,
+    /// The same for the whole album, for tracks played in album order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album_gain: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album_id: Option<String>,
     pub added_by: String,
     pub added_by_name: String,
 }
@@ -389,6 +398,9 @@ mod tests {
             quality: None,
             image: None,
             size: None,
+            gain: None,
+            album_gain: None,
+            album_id: None,
             added_by: by.into(),
             added_by_name: by.into(),
         }

@@ -22,7 +22,8 @@ use crate::music::library::{Quality, Track};
 use crate::music::room::{Entry, Readiness, Refusal, RoomState, Source};
 use crate::music::stream::{self, Grant, Paced};
 use crate::music::youtube::{self, FetchState};
-use crate::music::{broadcast, matching, now_ms, RoomView};
+use crate::music::copies::{Kind, OPUS_BITRATE};
+use crate::music::{broadcast, matching, now_ms, Feed, RoomView};
 use crate::AppState;
 
 const MAX_QUERY: usize = 200;
@@ -216,6 +217,9 @@ async fn library_entry(state: &AppState, user: &AuthUser, id: &str) -> AppResult
         quality: Some(quality),
         image: track.image.clone(),
         size,
+        gain: track.gain,
+        album_gain: track.album_id.as_deref().and_then(|album| library.index()?.album_gain(album)),
+        album_id: track.album_id.clone(),
         added_by: user.id.clone(),
         added_by_name: user.username.clone(),
     })
@@ -247,6 +251,9 @@ async fn youtube_entry(state: &AppState, user: &AuthUser, id: &str) -> AppResult
         quality: None,
         image: None,
         size: None,
+        gain: None,
+        album_gain: None,
+        album_id: None,
         added_by: user.id.clone(),
         added_by_name: user.username.clone(),
     })
@@ -365,9 +372,10 @@ pub async fn control(
 #[serde(rename_all = "camelCase")]
 pub struct StreamRequest {
     entry_id: String,
+    /// What the listener chose: Opus (everyone's) or lossless.
     quality: stream::Quality,
-    /// False from a player that can't play Ogg Opus (WebKit before Safari 18.4): it keeps the
-    /// original whatever the budget.
+    /// False from a player that can't play Ogg Opus (WebKit before Safari 18.4): it gets the
+    /// lossless feed whatever the budget.
     #[serde(default = "yes")]
     can_opus: bool,
 }
@@ -382,15 +390,21 @@ fn yes() -> bool {
 pub struct Delivered {
     url: String,
     quality: stream::Quality,
+    /// What the stream is: `opus`, `flac`, or a lossy original's codec (`mp3`, `aac`).
+    codec: String,
+    /// Whether it is lossless.
+    lossless: bool,
     /// Bits per second the stream carries.
     bitrate: u32,
-    /// Why it isn't the original when it was asked for: `budget`.
+    /// Why it is Opus when lossless was asked for: `budget` (the room's upload is full) or
+    /// `share` (a screen share is live).
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<&'static str>,
 }
 
 /// POST /api/music/rooms/{channelId}/stream: a URL for the caller to stream the current or next
-/// entry. Lossless is granted while the room's upload budget allows it, Opus otherwise.
+/// entry. Opus unless they chose lossless; lossless while the room's upload budget allows it and
+/// no screen share is live, Opus otherwise.
 pub async fn stream_url(
     user: AuthUser,
     State(state): State<Arc<AppState>>,
@@ -401,24 +415,36 @@ pub async fn stream_url(
     let room = state.music.rooms.get(&channel_id).await;
     let entry = up_now_or_next(&room, &body.entry_id)
         .ok_or_else(|| AppError::new(StatusCode::CONFLICT, "That track isn't up"))?
-        .0;
-    let mut quality = if body.can_opus { body.quality } else { stream::Quality::Original };
+        .0
+        .clone();
+    let plan = state.music.plan(&entry);
+    let wants_lossless = body.quality == stream::Quality::Lossless || !body.can_opus;
+    let mut quality = if wants_lossless { stream::Quality::Lossless } else { stream::Quality::Opus };
     let mut reason = None;
-    if entry.source == Source::Youtube {
-        quality = stream::Quality::Original;
-    } else if quality == stream::Quality::Original
-        && !state.music.budget.lossless(&entry.id, &user.id, entry.bitrate(), !body.can_opus)
-    {
-        quality = stream::Quality::Opus;
-        reason = Some("budget");
-    }
-    if quality == stream::Quality::Opus {
-        // The copy is made while the player gets ready, and the room's next tracks get theirs ahead.
-        if let Some(library) = &state.music.library {
-            drop(state.music.opus.get(library, &entry.source_id));
+    if wants_lossless && plan.opus != plan.lossless {
+        state.music.on_lossless(&channel_id);
+        if body.can_opus && state.music.share.live() {
+            (quality, reason) = (stream::Quality::Opus, Some("share"));
+        } else if !state.music.budget.lossless(&entry.id, &user.id, feed_bitrate(&entry, plan.lossless), !body.can_opus) {
+            (quality, reason) = (stream::Quality::Opus, Some("budget"));
         }
-        state.music.on_opus(&channel_id);
     }
+    // A copy that couldn't be made: the original file through Jellyfin instead.
+    let mut feed = plan.feed(quality);
+    if let Feed::Copy(kind) = feed {
+        if matches!(state.music.copy(&entry, kind).map(|rx| rx.borrow().clone()), Some(FetchState::Failed(_))) {
+            feed = Feed::Original;
+            reason = None;
+        }
+    }
+    let (codec, lossless) = match feed {
+        Feed::Copy(Kind::Opus) => ("opus".to_string(), false),
+        Feed::Copy(Kind::Flac | Kind::Cd { .. }) => ("flac".to_string(), true),
+        Feed::Original => {
+            let original = entry.quality.clone().unwrap_or_default();
+            (original.codec.unwrap_or_else(|| "opus".into()), original.lossless)
+        }
+    };
     let grant = Grant {
         channel_id,
         entry_id: entry.id.clone(),
@@ -428,10 +454,30 @@ pub async fn stream_url(
     };
     Ok(Json(Delivered {
         url: state.music.stream_url(&state.music.signer.sign(&grant)),
-        bitrate: if quality == stream::Quality::Opus { stream::OPUS_BITRATE } else { entry.bitrate() },
-        quality,
+        bitrate: feed_bitrate(&entry, feed),
+        codec,
+        lossless,
+        // What the listener gets: a lossless original in place of a copy that failed is lossless.
+        quality: if feed == Feed::Original && lossless { stream::Quality::Lossless } else { quality },
         reason,
     }))
+}
+
+/// What a feed of an entry carries, in bits per second: an Opus copy's 256 kbps; a FLAC copy's,
+/// the original's frames, as much as the original; a CD-quality copy's, the original's brought
+/// down to 16 bits, its rate and two channels (FLAC packs either about as well).
+fn feed_bitrate(entry: &Entry, feed: Feed) -> u32 {
+    match feed {
+        Feed::Original | Feed::Copy(Kind::Flac) => entry.bitrate(),
+        Feed::Copy(Kind::Opus) => OPUS_BITRATE,
+        Feed::Copy(Kind::Cd { rate }) => {
+            let q = entry.quality.clone().unwrap_or_default();
+            let depth = 16.0 / f64::from(q.bit_depth.unwrap_or(16).max(16));
+            let rates = f64::from(rate) / f64::from(q.sample_rate.unwrap_or(rate).max(rate));
+            let channels = 2.0 / f64::from(q.channels.unwrap_or(2).max(2));
+            (f64::from(entry.bitrate()) * depth * rates * channels) as u32
+        }
+    }
 }
 
 /// The entry if it is the room's current one (`.1` false) or the next (`.1` true).
@@ -478,10 +524,10 @@ pub async fn stream_audio(
         is_next = false;
     }
 
-    let mut response = match (entry.source, grant.quality) {
+    let mut response = match (entry.source, state.music.plan(&entry).feed(grant.quality)) {
         (Source::Youtube, _) => youtube_audio(&state, &entry, range, is_next).await?,
-        (Source::Library, stream::Quality::Original) => library_audio(&state, &grant, &entry, range, is_next).await?,
-        (Source::Library, stream::Quality::Opus) => library_opus(&state, &entry, range, is_next).await?,
+        (Source::Library, Feed::Original) => library_audio(&state, &grant, &entry, range, is_next).await?,
+        (Source::Library, Feed::Copy(kind)) => library_copy(&state, &grant, &entry, kind, range, is_next).await?,
     };
     audio_headers(&mut response);
     Ok(response)
@@ -493,14 +539,13 @@ const PRELOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(15 * 60
 /// The byte size of an entry's stream in `quality`, when the server knows it.
 fn stream_size(state: &AppState, entry: &Entry, quality: stream::Quality) -> Option<u64> {
     match entry.source {
-        Source::Library if quality == stream::Quality::Opus => {
-            let library = state.music.library.as_ref()?;
-            match &*state.music.opus.get(library, &entry.source_id).borrow() {
+        Source::Library => match state.music.plan(entry).feed(quality) {
+            Feed::Original => entry.size,
+            Feed::Copy(kind) => match &*state.music.copy(entry, kind)?.borrow() {
                 FetchState::Ready { size, .. } => Some(*size),
                 _ => None,
-            }
-        }
-        Source::Library => entry.size,
+            },
+        },
         Source::Youtube => match &*state.music.youtube.fetch(&entry.source_id).borrow() {
             FetchState::Ready { size, .. } => Some(*size),
             _ => None,
@@ -570,16 +615,16 @@ async fn library_audio(
         .map_err(|e| AppError::Internal(Box::new(e)))
 }
 
-/// The track as Opus: the server's copy of Jellyfin's transcode (crate::music::opus), by range,
-/// once it is there.
-async fn library_opus(state: &AppState, entry: &Entry, range: Option<&str>, is_next: bool) -> AppResult<Response> {
+/// A copy the server made of a library track (crate::music::copies), by range, once it is there.
+async fn library_copy(state: &AppState, grant: &Grant, entry: &Entry, kind: Kind, range: Option<&str>, is_next: bool) -> AppResult<Response> {
     let library = state.music.library.as_ref().ok_or(AppError::Status(StatusCode::NOT_FOUND))?;
-    match ready(state.music.opus.get_again(library, &entry.source_id)).await {
+    match ready(state.music.copies.get_again(library, &entry.source_id, kind)).await {
         FetchState::Ready { path, size, mime } => {
-            serve_file(&path, size, mime, range, entry, is_next, stream::OPUS_BITRATE).await
+            let bitrate = u32::try_from(size * 8 * 1000 / entry.duration_ms.max(1)).unwrap_or(OPUS_BITRATE);
+            serve_file(&path, size, mime, range, entry, is_next, bitrate).await
         }
-        // One listener's copy: the room plays on for the others, and the player asks again.
-        FetchState::Failed(_) => Err(AppError::Status(StatusCode::BAD_GATEWAY)),
+        // A copy that couldn't be made: the original, through Jellyfin.
+        FetchState::Failed(_) => library_audio(state, grant, entry, range, is_next).await,
         FetchState::Fetching => Err(AppError::Status(StatusCode::SERVICE_UNAVAILABLE)),
     }
 }
