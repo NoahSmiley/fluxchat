@@ -151,6 +151,15 @@ describe("a conversation's keys around its composer", () => {
     expect(document.querySelector(".dm-keys-notice")).toBeNull();
   });
 
+  it("says when a computer this one removed is back in the backup, and offers to remove it again", async () => {
+    const openRecovery = vi.fn();
+    useCryptoStore.setState({ mode: "ready", notices: {}, alert: "removal-lost", joined: [], lostRemoval: { id: "d-old", name: "Old laptop" }, openRecovery });
+    render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
+    expect(document.querySelector(".dm-keys-notice")!.textContent).toContain("A computer you removed is back in your key backup");
+    await act(async () => button("Remove Old laptop again")!.click());
+    expect(openRecovery).toHaveBeenCalledWith({ kind: "remove", deviceId: "d-old", deviceName: "Old laptop" });
+  });
+
   it("says when the server has gone behind this computer, and offers to put its keys back", async () => {
     const openRestore = vi.fn();
     useCryptoStore.setState({ mode: "ready", notices: {}, alert: "server-behind", joined: [], openRestore });

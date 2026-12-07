@@ -103,6 +103,8 @@ interface CryptoState {
   dismissJoined: () => void;
   /** After a removal from here: the computers that joined while the removed one was in. */
   joinedWhile: DMKeyAccount["joinedWhile"];
+  /** A computer this one removed that the server's copy has back ("removal-lost"). */
+  lostRemoval: DMKeyAccount["lostRemoval"];
   dismissJoinedWhile: () => void;
   recovery: RecoveryDialog | null;
   link: LinkState | null;
@@ -229,7 +231,7 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
     if (!account) return;
     set((s) => ({
       mode: account!.mode, notices: Object.fromEntries(account!.notices), alert: account!.alert, joined: [...account!.joined],
-      joinedWhile: account!.joinedWhile,
+      joinedWhile: account!.joinedWhile, lostRemoval: account!.lostRemoval,
       keysVersion: s.keysVersion + 1,
     }));
     if (askWhenStarted && account.mode !== "starting") {
@@ -267,6 +269,7 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
     alert: null,
     joined: [],
     joinedWhile: null,
+    lostRemoval: null,
     recovery: null,
     link: null,
     restore: null,
@@ -286,7 +289,7 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
       account = null;
       askWhenStarted = false;
       endLink();
-      set({ mode: "starting", notices: {}, alert: null, joined: [], joinedWhile: null, recovery: null, keysVersion: get().keysVersion + 1 });
+      set({ mode: "starting", notices: {}, alert: null, joined: [], joinedWhile: null, lostRemoval: null, recovery: null, keysVersion: get().keysVersion + 1 });
     },
 
     retry: async () => {

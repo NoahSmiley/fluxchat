@@ -185,6 +185,13 @@ export class CantPutBack extends Error {
   }
 }
 
+/** A computer this one removed is in the server's key backup again: it is removed again first. */
+export class RemovalLost extends Error {
+  constructor() {
+    super("A computer you removed is back in your key backup, as when your Flux server is restored from a backup. Remove it again first.");
+  }
+}
+
 /** Newer backup versions this computer can't check: it won't write over them. */
 class BackupUntrusted extends Error {
   constructor() {
@@ -295,7 +302,13 @@ export class DMKeyAccount {
    * A newer backup version this computer couldn't trust: it kept its keys. It stays until the
    * person dismisses it, even once this computer has written over that version.
    */
-  alert: "untrusted-backup" | "tampered" | "server-behind" | null = null;
+  alert: "untrusted-backup" | "tampered" | "server-behind" | "removal-lost" | null = null;
+  /**
+   * A computer this one removed that the server's latest version seals again (the removal was
+   * lost: its database restored from before it, then written to): it is removed again, with an
+   * approval, before anything else is written ("removal-lost").
+   */
+  lostRemoval: { id: string; name: string } | null = null;
   /**
    * The server's latest version is older than the one this computer trusts: it sends with its own
    * (newer) key all the same, writes nothing, and offers to put its version back (restoreServer).
@@ -420,6 +433,7 @@ export class DMKeyAccount {
     this.noteWalk(caught);
     const trusted = caught.trusted.version > start.version ? await this.adoptVersion(caught.trusted) : caught.trusted;
     if (caught.state !== "current") this.raise("untrusted-backup");
+    await this.noteLostRemoval(latest, trusted);
     await this.useRing(this.withPending(trusted.ring), "ready");
     // Bring in what only this computer has (its own keys, people's keys, itself), and write over
     // a version it can't trust, so the recovery key and the other computers keep working.
@@ -461,6 +475,23 @@ export class DMKeyAccount {
    */
   private async walkFrom(latest: KeyBackup, from: Trusted): Promise<Trusted> {
     return latest.version === from.version && !(await this.sameVersion(latest)) ? { ...from, version: from.version - 1 } : from;
+  }
+
+  /**
+   * Whether the server's latest version seals again a computer this one removed (lostRemoval): the
+   * person removes it again (an approved removal), which ordinary writes wait for (RemovalLost).
+   */
+  private async noteLostRemoval(latest: KeyBackup, trusted: Trusted): Promise<void> {
+    const id = this.lostRemovals(latest, trusted.ring)[0];
+    if (id) {
+      const listed = (await this.openWith(latest, trusted.backupKey))?.devices.find((d) => d.id === id);
+      this.lostRemoval = { id, name: listed?.name ?? "A computer you removed" };
+      this.alert = "removal-lost";
+    } else {
+      this.lostRemoval = null;
+      if (this.alert === "removal-lost") this.alert = null;
+    }
+    this.changed();
   }
 
   /** Raises the backup alert (a tampering one stays over a lesser one), kept until dismissed. */
@@ -1391,6 +1422,11 @@ export class DMKeyAccount {
       // Writing over a version it can't check (whichever write found it): the person is told.
       if (caught.state === "untrusted") this.raise("untrusted-backup");
       const adopted = caught.trusted.version > start.version ? await this.adoptVersion(caught.trusted) : caught.trusted;
+      // A computer this one removed is sealed again (a lost removal): only its removal is written.
+      if (!options.removeDevices?.length && this.lostRemovals(latest, adopted.ring).length) {
+        await this.noteLostRemoval(latest, adopted);
+        throw new RemovalLost();
+      }
       const base = await this.checkRing(adopted.ring);
       const next = await build({ ...caught.trusted, ring: base });
       // How this computer keeps people's keys differently from the version (a change not accepted

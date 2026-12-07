@@ -124,10 +124,19 @@ function JoinedNotice({ joined }: { joined: { id: string; name: string }[] }) {
   );
 }
 
+/** Removes again a computer whose removal the server lost: the removal's own dialog, approval and all. */
+function RemoveAgain() {
+  const lost = useCryptoStore((s) => s.lostRemoval);
+  if (!lost) return null;
+  const open = () => useCryptoStore.getState().openRecovery({ kind: "remove", deviceId: lost.id, deviceName: lost.name });
+  return <Button size="sm" variant="secondary" onClick={open}>Remove {lost.name} again</Button>;
+}
+
 const ALERTS = {
   tampered: "Your key backup changed in a way your computers never change it: it tried to add a computer, change one's keys, or leave this one out. This computer kept its keys. Check your computers in Settings, Privacy, and remove any you don't have.",
   "untrusted-backup": "Your key backup changed in a way this computer couldn't check, so it kept its keys. If you started over on another computer, enter your new recovery key here.",
   "server-behind": "Your Flux server has an older copy of your keys than this computer, as when it's restored from a backup. Put yours back on it.",
+  "removal-lost": "A computer you removed is back in your key backup, as when your Flux server is restored from a backup. Remove it again.",
 };
 
 /**
@@ -164,6 +173,7 @@ function BackupAlert({ kind }: { kind: keyof typeof ALERTS }) {
       <Button size="sm" variant="ghost" onClick={() => useCryptoStore.getState().dismissAlert()}>Got it</Button>
       {kind === "untrusted-backup" && <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>Enter recovery key</Button>}
       {kind === "server-behind" && <Button size="sm" variant="secondary" onClick={openRestore}>Put mine back</Button>}
+      {kind === "removal-lost" && <RemoveAgain />}
       <Dialog open={open} onClose={() => setOpen(false)} size="md" title="Enter your recovery key">
         <div className="dm-keys-steps">
           <RecoveryKeyField
