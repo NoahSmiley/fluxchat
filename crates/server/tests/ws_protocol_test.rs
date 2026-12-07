@@ -504,7 +504,11 @@ fn client_events() {
     );
     assert!(matches!(
         decode(json!({"type": "voice_state_update", "channelId": "v1", "action": "join", "e2ee": 1})),
-        ClientEvent::VoiceStateUpdate { channel_id, action, e2ee: 1 } if channel_id == "v1" && action == "join"
+        ClientEvent::VoiceStateUpdate { channel_id, action, e2ee: 1, resume: false } if channel_id == "v1" && action == "join"
+    ));
+    assert!(matches!(
+        decode(json!({"type": "voice_state_update", "channelId": "v1", "action": "join", "e2ee": 1, "resume": true})),
+        ClientEvent::VoiceStateUpdate { resume: true, .. }
     ));
     assert!(matches!(
         decode(json!({"type": "voice_state_update", "channelId": "v1", "action": "leave"})),

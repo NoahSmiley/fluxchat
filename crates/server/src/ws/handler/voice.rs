@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::Connection;
@@ -10,12 +11,14 @@ use crate::AppState;
 
 /// `action` is `join` or `leave`; anything else is ignored. A join must
 /// declare the call protocol (`e2ee`): every call is end-to-end encrypted.
+/// `resume` on a join takes over the user's own seat with its MLS leaf (S10).
 pub(super) async fn voice_state(
     state: &AppState,
     conn: &Connection,
     channel_id: &str,
     action: &str,
     e2ee: u32,
+    resume: bool,
 ) -> sqlx::Result<()> {
     match action {
         "join" if e2ee != crate::e2ee::PROTOCOL => {
@@ -23,10 +26,19 @@ pub(super) async fn voice_state(
                 ServerEvent::error("Calls are end-to-end encrypted. Update Flux to join.");
             state.gateway.send_to(conn.id, &refused).await;
         }
-        "join" => join(state, conn, channel_id).await?,
+        "join" => join(state, conn, channel_id, resume).await?,
         "leave" => {
-            if let Some(left) = state.gateway.voice_leave(conn.id).await {
+            let gateway = &state.gateway;
+            if let Some(left) = gateway.voice_leave(conn.id).await {
                 announce_leave(state, &conn.user, left).await;
+            } else if let Some(dropped) = gateway.held_seat(channel_id, &conn.user.id).await {
+                // Leaving from another connection while the seat waits after a drop: at once.
+                if let Some(left) = gateway
+                    .release_hold(channel_id, &conn.user.id, dropped)
+                    .await
+                {
+                    announce_leave(state, &conn.user, left).await;
+                }
             }
         }
         _ => {}
@@ -34,14 +46,30 @@ pub(super) async fn voice_state(
     Ok(())
 }
 
+/// A connection in a call dropped (S10): its seat waits `config.voice_grace` for the user to come
+/// back, with no change anyone sees, then they leave as they would have at once.
+pub(super) fn hold_after_drop(state: &Arc<AppState>, conn: &Connection, channel_id: String) {
+    let state = Arc::clone(state);
+    let (user, dropped) = (conn.user.clone(), conn.id);
+    tokio::spawn(async move {
+        tokio::time::sleep(state.config.voice_grace).await;
+        if let Some(left) = state
+            .gateway
+            .release_hold(&channel_id, &user.id, dropped)
+            .await
+        {
+            announce_leave(&state, &user, left).await;
+        }
+    });
+}
+
 /// Takes `user_id` out of the call in `channel_id` now, as an admin's move
-/// does, with everything a leave brings.
+/// does, with everything a leave brings, even while their seat waits after a drop.
 pub async fn remove_from_voice(state: &AppState, channel_id: &str, user_id: &str) {
-    let Some((client_id, username)) = state.gateway.voice_connection(channel_id, user_id).await
-    else {
+    let Some((_, username)) = state.gateway.voice_connection(channel_id, user_id).await else {
         return;
     };
-    let Some(left) = state.gateway.voice_leave(client_id).await else {
+    let Some(left) = state.gateway.take_out_of_voice(channel_id, user_id).await else {
         return;
     };
     let user = AuthUser {
@@ -53,7 +81,12 @@ pub async fn remove_from_voice(state: &AppState, channel_id: &str, user_id: &str
 
 /// Puts the connection in a voice channel of a server its user belongs to,
 /// if the room rules let them in.
-async fn join(state: &AppState, conn: &Connection, channel_id: &str) -> sqlx::Result<()> {
+async fn join(
+    state: &AppState,
+    conn: &Connection,
+    channel_id: &str,
+    resume: bool,
+) -> sqlx::Result<()> {
     let channel: Option<Channel> = sqlx::query_as("SELECT * FROM channels WHERE id = ?")
         .bind(channel_id)
         .fetch_optional(&state.db)
@@ -75,13 +108,20 @@ async fn join(state: &AppState, conn: &Connection, channel_id: &str) -> sqlx::Re
     state.gateway.cancel_room_cleanup(channel_id).await;
 
     let (intro_sound_url, exit_sound_url) = sound_urls(state, &conn.user.id).await;
-    // Moving from another channel is a full leave of that one.
-    if let Some(left) = state
+    let Some(joined) = state
         .gateway
-        .voice_join(conn.id, channel_id, exit_sound_url)
+        .join_voice(conn.id, channel_id, exit_sound_url, resume)
         .await
-    {
+    else {
+        return Ok(());
+    };
+    // Moving from another channel is a full leave of that one.
+    for left in joined.left {
         announce_leave(state, &conn.user, left).await;
+    }
+    // Back in your own seat after a drop: as far as anyone else can tell, you never left.
+    if !joined.announce {
+        return Ok(());
     }
 
     let participants = state.gateway.voice_channel_participants(channel_id).await;

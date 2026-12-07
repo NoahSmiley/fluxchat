@@ -33,6 +33,9 @@ pub struct Config {
     /// and 75 seconds. Fixed; tests shorten them.
     pub gateway_ping_every: std::time::Duration,
     pub gateway_silence_limit: std::time::Duration,
+    /// How long a call keeps the seat of a connection that dropped (ws::handler::voice): 15
+    /// seconds. Fixed; tests shorten it.
+    pub voice_grace: std::time::Duration,
     pub athion_url: String,
     /// What Athion knows this server by (its `IDE_APP_SECRET_FLUX`): Athion makes and answers
     /// re-auth codes (crate::reauth) only for a request carrying it. Without it, key changes
@@ -127,6 +130,7 @@ impl Default for Config {
             send_nonce_ttl: std::time::Duration::from_secs(120),
             gateway_ping_every: std::time::Duration::from_secs(30),
             gateway_silence_limit: std::time::Duration::from_secs(75),
+            voice_grace: std::time::Duration::from_secs(15),
             athion_url: "https://www.athion.me".into(),
             athion_app_secret: None,
             reauth_window: std::time::Duration::from_secs(5 * 60),
@@ -174,6 +178,7 @@ impl Config {
             send_nonce_ttl: defaults.send_nonce_ttl,
             gateway_ping_every: defaults.gateway_ping_every,
             gateway_silence_limit: defaults.gateway_silence_limit,
+            voice_grace: defaults.voice_grace,
             athion_url: string("ATHION_URL", defaults.athion_url),
             athion_app_secret: non_empty("ATHION_APP_SECRET"),
             reauth_window: defaults.reauth_window,

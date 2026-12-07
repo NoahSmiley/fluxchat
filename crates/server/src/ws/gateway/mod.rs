@@ -13,7 +13,7 @@ mod outbox;
 mod voice;
 
 pub use outbox::{Outbox, OutboxReceiver, DEFAULT_LIMIT as DEFAULT_OUTBOX_LIMIT};
-pub use voice::LeftVoice;
+pub use voice::{LeftVoice, VoiceJoined};
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -51,6 +51,9 @@ struct Participant {
     /// in join order and pass to whoever has been in longest.
     joined: u64,
     exit_sound_url: Option<String>,
+    /// The connection dropped and the seat is held for the grace period
+    /// (voice.rs): it is no longer registered.
+    held: bool,
 }
 
 #[derive(Default)]

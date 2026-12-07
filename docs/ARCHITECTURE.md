@@ -508,6 +508,14 @@ The client then announces the join on the gateway. The gateway's occupancy list 
 sidebar shows, and the join and leave events trigger the users' intro and exit sounds. Deafen state
 travels as LiveKit participant metadata in the voice room.
 
+A gateway connection that drops while in a room (rather than leaving, being moved, or its room being
+deleted) keeps its seat for 15 seconds, with no change anyone sees, so a phone switching networks
+doesn't leave and rejoin. The same person joining that room again from a new connection within them
+takes the seat back in its place in line, unannounced; with `resume: true` on the join it keeps the
+call's encryption leaf too, so nothing re-keys. With no rejoin, they leave as they did at once before.
+A connection whose session was signed out leaves at once. `docs/E2EE.md` ("How a change happens") has
+the rules.
+
 **Media.** Voice is mono Opus in VoIP mode at the channel's bitrate, with DTX when voice gating is on
 or the user asks for it, and in-band FEC, which libwebrtc turns on once the SFU reports loss, plus
 NACK retransmission. There is no RED: the LiveKit Rust SDK orders codecs only for video, so the desktop

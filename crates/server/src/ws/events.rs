@@ -120,12 +120,16 @@ pub enum ClientEvent {
         id: Option<String>,
     },
     /// `action` is `join` or `leave`. A join must carry `e2ee`, the call
-    /// protocol the client speaks (`crate::e2ee::PROTOCOL`).
+    /// protocol the client speaks (`crate::e2ee::PROTOCOL`). `resume` on a join
+    /// takes over the user's own seat in the channel, with its MLS leaf, after
+    /// their connection dropped (ws::gateway::voice).
     VoiceStateUpdate {
         channel_id: String,
         action: String,
         #[serde(default)]
         e2ee: u32,
+        #[serde(default)]
+        resume: bool,
     },
     PlaySound {
         channel_id: String,

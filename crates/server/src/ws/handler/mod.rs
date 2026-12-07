@@ -138,7 +138,9 @@ async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser, session: S
             recv_task.abort();
         }
     }
-    presence::disconnect(&state, &conn).await;
+    // A signed-out session's connection leaves its call at once; any other that ends has
+    // dropped, and keeps its seat for a while (voice::hold_after_drop).
+    presence::disconnect(&state, &conn, outbox.revoked()).await;
 }
 
 /// When a connection last sent anything, a frame of any kind.
@@ -294,7 +296,8 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
             channel_id,
             action,
             e2ee,
-        } => voice::voice_state(state, conn, &channel_id, &action, e2ee).await,
+            resume,
+        } => voice::voice_state(state, conn, &channel_id, &action, e2ee, resume).await,
         ClientEvent::PlaySound {
             channel_id,
             sound_id,
