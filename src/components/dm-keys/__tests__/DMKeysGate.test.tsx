@@ -130,6 +130,9 @@ describe("a conversation's keys around its composer", () => {
     const text = [...document.querySelectorAll(".dm-keys-notice")].map((n) => n.textContent).join(" ");
     expect(text).toContain("A computer was added to your account: Laptop.");
     expect(text).toContain("it tried to add a computer, change one's keys, or leave this one out");
+    // The recovery key can't fix what the alert is about: it isn't offered here.
+    const tamperedAlert = [...document.querySelectorAll(".dm-keys-notice")].find((n) => n.textContent?.includes("tried to add a computer"))!;
+    expect(tamperedAlert.textContent).not.toContain("Enter recovery key");
     await act(async () => [...document.querySelectorAll(".dm-keys-notice")].find((n) => n.textContent?.includes("Laptop"))!.querySelector("button")!.click());
     expect(dismissJoined).toHaveBeenCalled();
   });

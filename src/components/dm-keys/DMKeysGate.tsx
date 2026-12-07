@@ -140,7 +140,7 @@ function BackupAlert({ tampered }: { tampered: boolean }) {
           : "Your key backup changed in a way this computer couldn't check, so it kept its keys. If you started over on another computer, enter your new recovery key here."}
       </span>
       <Button size="sm" variant="ghost" onClick={() => useCryptoStore.getState().dismissAlert()}>Got it</Button>
-      <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>Enter recovery key</Button>
+      {!tampered && <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>Enter recovery key</Button>}
       <Dialog open={open} onClose={() => setOpen(false)} size="md" title="Enter your recovery key">
         <div className="dm-keys-steps">
           <RecoveryKeyField

@@ -540,7 +540,14 @@ export class DMKeyAccount {
    * back: a version that lists one again, or drops its removal, was tampered with, and the
    * removal stands here.
    */
-  private async screen(ring: Ring, backup: KeyBackup, walk: Walk, firstLook: boolean): Promise<{ ring: Ring; unverified: string[] }> {
+  private async screen(
+    ring: Ring,
+    backup: KeyBackup,
+    walk: Walk,
+    firstLook: boolean,
+    /** For the version a computer already in the account opened: whether `d` wrote itself in in a version the server keeps. */
+    wroteItselfIn?: (d: RingDevice) => Promise<boolean>,
+  ): Promise<{ ring: Ring; unverified: string[] }> {
     const devices: RingDevice[] = [];
     const unverified: string[] = [];
     if ([...walk.removed].some((id) => !ring.removedDevices.includes(id))) walk.tampered = true;
@@ -563,7 +570,8 @@ export class DMKeyAccount {
         devices.push(d);
         continue;
       }
-      const wroteItself = backup.writer === d.id && !!d.signingKey && (await this.selfSigned(d)) && (await this.signedBy(backup, d.signingKey));
+      const wroteItself = (backup.writer === d.id && !!d.signingKey && (await this.selfSigned(d)) && (await this.signedBy(backup, d.signingKey)))
+        || (!!wroteItselfIn && !!backup.deviceKeys[d.id] && (await wroteItselfIn(d)));
       const sealedOnFirstLook = firstLook && !!backup.deviceKeys[d.id] && (d.proof === undefined || (await this.selfSigned(d)));
       if (!wroteItself && !sealedOnFirstLook) {
         unverified.push(d.id);
@@ -574,6 +582,24 @@ export class DMKeyAccount {
       devices.push(d);
     }
     return { ring: { ...ring, devices, removedDevices: [...walk.removed] }, unverified };
+  }
+
+  /**
+   * A check of whether a computer wrote itself in, in one of the versions the server keeps (each
+   * computer's newest is kept): signed by it, with its entry signed by itself. Versions are
+   * fetched once per check.
+   */
+  private ownVersionFinder(): (d: RingDevice) => Promise<boolean> {
+    let kept: Promise<KeyBackup[]> | null = null;
+    const versions = () => (kept ??= this.api.listKeyBackups().then(
+      async ({ versions: list }) => (await Promise.all(list.map((v) => this.fetchVersion(v.version).catch(() => null)))).filter((b): b is KeyBackup => !!b),
+      () => [],
+    ));
+    return async (d) => {
+      if (!d.signingKey || !(await this.selfSigned(d))) return false;
+      for (const backup of await versions()) if (backup.writer === d.id && (await this.signedBy(backup, d.signingKey))) return true;
+      return false;
+    };
   }
 
   /** The computers this computer has seen removed from the account: its own record, and its ring's. */
@@ -599,15 +625,20 @@ export class DMKeyAccount {
 
   /**
    * Walks the versions after `from` to `latest`, keeping the newest it can trust, each judged by
-   * the computers as this computer took them in up to there. `opened`: the version a computer
-   * joining opened (`from`), whose computers it takes as that version seals them.
+   * the computers as this computer took them in up to there. `opened`: the version a recovery key
+   * or a link opened (`from`). On a computer's first look at the account (it has taken in no
+   * computer but itself) it takes that version's computers as it seals them; a computer already in
+   * the account (unlocking again, as after starting over elsewhere) takes in only computers that
+   * wrote themselves in, in that version or in one the server keeps, as on any walk.
    */
   private async catchUp(latest: KeyBackup, from: Trusted, member: boolean, opened?: KeyBackup): Promise<CaughtUp> {
-    const walk: Walk = { known: this.knownHere(), joined: [], tampered: false, firstLook: !!opened, removed: this.removedHere() };
+    const local = this.state;
+    const firstLook = !!opened && Object.keys(local.knownDevices ?? {}).every((id) => id === local.deviceId);
+    const walk: Walk = { known: this.knownHere(), joined: [], tampered: false, firstLook, removed: this.removedHere() };
     let trusted = from;
     let unverified: string[] = [];
     if (opened) {
-      const first = await this.screen(from.ring, opened, walk, true);
+      const first = await this.screen(from.ring, opened, walk, firstLook, firstLook ? undefined : this.ownVersionFinder());
       trusted = { ...from, ring: first.ring };
       unverified = first.unverified;
     }

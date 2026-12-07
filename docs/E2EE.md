@@ -402,8 +402,12 @@ removed) can't swap another's keys, or its own, so that versions it signs pass a
 removal seals the new backup key to it. Each version's writer is judged by those keys. A computer it
 hasn't taken in comes in only from a version that computer wrote and signed itself, its entry signed
 by itself: a computer joins by writing itself in, and no computer can add another. On a computer's
-first look at the account (unlocking, linking), it takes the computers the version it opened seals
-the backup key for. Any other computer a version lists is left out, as is any version that changes a
+first look at the account (a computer that has taken in no computer but itself, unlocking or
+linking), it takes the computers the version it opened seals the backup key for. A computer already
+in the account that unlocks again (as after starting over elsewhere) takes in only computers that
+wrote themselves in, in that version or in one the server keeps (each computer's newest is kept),
+so entering the recovery key can't bring in a computer a version planted. The tampering alert
+doesn't offer the recovery key for that reason. Any other computer a version lists is left out, as is any version that changes a
 computer's keys; either raises "Your key backup was tampered with" (keys kept, nothing taken).
 
 If the newest version isn't trusted, the computer stays ready with the keys it has, says "Your key

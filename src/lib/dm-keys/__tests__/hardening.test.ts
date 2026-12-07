@@ -581,6 +581,40 @@ describe("DM keys, hardened", () => {
     expect(Object.keys(newest.deviceKeys)).not.toContain(oldEntry.id);
   });
 
+  it("takes in, when a computer already in the account unlocks again, only computers that wrote themselves in: the one that started over and one that joined it", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Laptop");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await server.settle();
+    // The laptop's data is cleared and Alice, without her recovery key, starts over on it; then a
+    // new PC joins with the new recovery key. The Mac can't check the start over (a computer it
+    // never took in signed it): it keeps its keys and says so.
+    laptop.clearData();
+    await laptop.signIn("alice");
+    const fresh = generateRecoveryKey();
+    await laptop.account.startOver(fresh, server.approve("alice"));
+    const pc = new Computer(server, "New PC");
+    await pc.signIn("alice");
+    expect(await pc.account.unlock(fresh)).toEqual({ ok: true });
+    await server.settle();
+    await mac.signIn("alice");
+    expect({ mode: mac.account.mode, alert: mac.account.alert }).toEqual({ mode: "ready", alert: "untrusted-backup" });
+    // The Mac, which knows the account's computers from before, unlocks with the new key: the
+    // newest version it opens is the PC's, but the laptop wrote itself in, in a version the
+    // server keeps, so both come in, and the Mac writes itself in for both.
+    expect(await mac.account.unlock(fresh)).toEqual({ ok: true });
+    await server.settle();
+    expect((await mac.account.devices()).map((d) => d.name).sort()).toEqual(["Laptop", "Mac", "New PC"]);
+    const backups = server.user("alice").backups;
+    expect(Object.keys(backups[backups.length - 1].deviceKeys).sort())
+      .toEqual([laptop.account.local!.deviceId, mac.account.local!.deviceId, pc.account.local!.deviceId].sort());
+  });
+
   it("doesn't write back and forth while two computers keep different keys for someone", async () => {
     const server = setting();
     const mac = new Computer(server, "Mac");
