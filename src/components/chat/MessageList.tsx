@@ -52,13 +52,14 @@ function rowElement(scroller: HTMLElement | null, id: string): HTMLElement | nul
 }
 
 export function MessageList() {
-  const { messages, searchResults, members, channels, reactions, customEmojis, activeChannelId, hasMoreMessages, loadingMessages } =
+  const { messages, searchResults, members, channels, reactions, customEmojis, activeChannelId, hasMoreMessages, loadingMessages, messagesLoad } =
     useChatStore(useShallow((s) => ({
       messages: s.messages, searchResults: s.searchResults, members: s.members, channels: s.channels, reactions: s.reactions,
       customEmojis: s.customEmojis, activeChannelId: s.activeChannelId, hasMoreMessages: s.hasMoreMessages, loadingMessages: s.loadingMessages,
+      messagesLoad: s.messagesLoad,
     })));
   // The stores' actions never change, so they are read where they're used.
-  const { loadMoreMessages, addReaction, removeReaction, editMessage, deleteMessage, suppressEmbeds, uploadFile, selectChannel } = useChatStore.getState();
+  const { loadMoreMessages, addReaction, removeReaction, editMessage, deleteMessage, suppressEmbeds, uploadFile, selectChannel, retryMessages } = useChatStore.getState();
   const { startEditing, stopEditing, startReply, focusComposer } = useChatUi.getState();
   const editingId = useChatUi((s) => s.editingId);
   const self = useAuthStore((s) => s.user);
@@ -364,7 +365,10 @@ export function MessageList() {
     for (const file of Array.from(e.dataTransfer.files)) uploadFile(file);
   }
 
-  const showStart = !searching && !hasMoreMessages && !!activeChannelId;
+  // The channel's first page: until it is in, the list can't say whether there is history.
+  const firstPage = searching || !activeChannelId ? "done" : messagesLoad;
+  // The start only once the server has said there is nothing older.
+  const showStart = firstPage === "done" && !searching && !hasMoreMessages && !!activeChannelId;
   const overlayMsg = overlay ? byId.get(overlay.messageId) : undefined;
   const deletePreview = deleting ? snippetOf(deleting.message.content, 240) : "";
   const deleteAttachments = deleting?.message.attachments?.length ?? 0;
@@ -400,6 +404,14 @@ export function MessageList() {
         <div ref={contentRef} className="msg-content">
           {showStart && (
             <ChannelStart icon={<MessageSquareText />} title={<>Welcome to {channelName}</>} description={<>This is the start of the {channelName} channel.</>} />
+          )}
+          {/* The first page: nothing at first, a spinner if it takes a while (CSS), or a way to try again. */}
+          {firstPage === "loading" && <div className="msg-loading" data-first=""><Spinner size={16} label="Loading messages" /></div>}
+          {firstPage === "error" && (
+            <div className="msg-load-error" role="status">
+              <span>Couldn't load messages.</span>
+              <Button size="sm" variant="secondary" onClick={() => void retryMessages()}>Retry</Button>
+            </div>
           )}
           {loadingMessages && <div className="msg-loading"><Spinner size={16} label="Loading older messages" /></div>}
           {searching && list.length === 0 && <p className="msg-empty">No messages match.</p>}

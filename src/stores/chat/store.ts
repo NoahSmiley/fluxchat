@@ -14,7 +14,9 @@ const CLEARED_SEARCH = { searchQuery: "", searchFilters: {}, searchResults: null
 export const channelSnapshots = new Map<string, Pick<ChatState, "messages" | "reactions" | "hasMoreMessages" | "messageCursor">>();
 export const serverSnapshots = new Map<string, Pick<ChatState, "channels" | "members" | "activeChannelId">>();
 
-function snapshotChannel(channelId: string, { messages, reactions, hasMoreMessages, messageCursor }: ChatState) {
+function snapshotChannel(channelId: string, { messages, reactions, hasMoreMessages, messageCursor, messagesLoad }: ChatState) {
+  // A channel whose first page never came in has nothing to show: it loads again next time.
+  if (messagesLoad !== "done") return;
   channelSnapshots.set(channelId, { messages, reactions, hasMoreMessages, messageCursor });
 }
 
@@ -49,6 +51,38 @@ export function prefetchServers() {
 /** A channel's first page already on its way (selectServer asks before rendering the channel list). */
 let firstPage: { channelId: string; page: Promise<PaginatedResponse<Message>> } | null = null;
 
+/**
+ * Shows the open channel's first page once it's in, then its reactions (asked for before the
+ * messages render). `shown`: the channel's snapshot is on screen, and a failed refresh leaves it
+ * there; otherwise the list says the page couldn't load.
+ */
+async function showFirstPage(channelId: string, pending: Promise<PaginatedResponse<Message>>, shown: boolean) {
+  const { getState: get, setState: set } = useChatStore;
+  try {
+    const page = await pending;
+    if (get().activeChannelId !== channelId) return;
+    const reactionsPending = page.items.length > 0 ? api.getReactions(page.items.map((m) => m.id)) : null;
+    reactionsPending?.catch(() => {});
+    // Coming back to a channel its snapshot is on screen: messages that haven't changed keep
+    // their objects, so their rows don't render again.
+    set((s) => ({
+      messages: reuseMessages(page.items, s.messages), hasMoreMessages: page.hasMore, messageCursor: page.cursor,
+      loadingMessages: false, messagesLoad: "done",
+    }));
+    snapshotChannel(channelId, get());
+    if (!reactionsPending) return;
+
+    const reactions = groupReactions(await reactionsPending);
+    if (get().activeChannelId !== channelId) return;
+    set((s) => ({ reactions: reuseReactions(reactions, s.reactions) }));
+    snapshotChannel(channelId, get());
+  } catch (e) {
+    dbg("chat", `Failed to load channel ${channelId}`, e);
+    if (get().activeChannelId !== channelId) return;
+    set({ loadingMessages: false, ...(!shown && { messagesLoad: "error" as const }) });
+  }
+}
+
 export const useChatStore = create<ChatState>((set, get) => ({
   servers: [],
   channels: [],
@@ -61,6 +95,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   activeChannelId: null,
   hasMoreMessages: false,
   messageCursor: null,
+  messagesLoad: "loading",
   loadingMessages: false,
   reactions: {},
   ...CLEARED_SEARCH,
@@ -90,9 +125,17 @@ export const useChatStore = create<ChatState>((set, get) => ({
     if (current.activeChannelId) snapshotChannel(current.activeChannelId, current);
 
     const cached = serverSnapshots.get(serverId);
-    const cachedChannel = cached?.activeChannelId ? channelSnapshots.get(cached.activeChannelId) : undefined;
-    set({ activeServerId: serverId, ...CLEARED_SEARCH, ...cached, ...(cachedChannel && { ...cachedChannel, loadingMessages: false }) });
-    if (cached?.activeChannelId) gateway.send({ type: "join_channel", channelId: cached.activeChannelId });
+    const cachedId = cached?.activeChannelId ?? null;
+    const cachedChannel = cachedId ? channelSnapshots.get(cachedId) : undefined;
+    // The channel that was open had nothing to show (its first page failed, or hadn't come in):
+    // it opens again below, loading, as soon as the channel list is in.
+    const reopen = cachedId && !cachedChannel ? cachedId : null;
+    set({
+      activeServerId: serverId, ...CLEARED_SEARCH, ...cached,
+      ...(reopen && { activeChannelId: null }),
+      ...(cachedChannel && { ...cachedChannel, loadingMessages: false, messagesLoad: "done" }),
+    });
+    if (cachedId && cachedChannel) gateway.send({ type: "join_channel", channelId: cachedId });
 
     const channelList = api.getChannels(serverId);
     // The first channel opens as soon as the channel list is in: its page is asked for then, not
@@ -119,7 +162,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       firstPage = null;
       return;
     }
-    const firstText = cached?.activeChannelId ? undefined : channels.find((c) => c.type === "text");
+    const firstText = cachedChannel ? undefined : channels.find((c) => c.type === "text");
     // Back from the DMs the snapshot is on screen: unchanged lists keep their objects.
     set((s) => ({
       channels: reuseIfSame(channels, s.channels),
@@ -131,7 +174,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
     for (const channel of channels) {
       if (channel.type === "text") gateway.send({ type: "join_channel", channelId: channel.id });
     }
-    if (firstText) get().selectChannel(firstText.id);
+    const open = reopen && channels.some((c) => c.id === reopen) ? reopen : firstText?.id;
+    if (open) get().selectChannel(open);
   },
 
   selectChannel: async (channelId) => {
@@ -150,38 +194,30 @@ export const useChatStore = create<ChatState>((set, get) => ({
     pending?.catch(() => {});
 
     get().markChannelRead(channelId);
+    const snapshot = channelSnapshots.get(channelId);
     set({
       activeChannelId: channelId,
       messages: [],
       reactions: {},
       hasMoreMessages: false,
       messageCursor: null,
-      ...channelSnapshots.get(channelId),
+      ...snapshot,
       loadingMessages: false,
+      // Its snapshot shows while the page refreshes it; without one, nothing does until the page is in.
+      messagesLoad: snapshot || !pending ? "done" : "loading",
       ...CLEARED_SEARCH,
     });
 
-    if (!pending) return;
-    try {
-      const page = await pending;
-      if (get().activeChannelId !== channelId) return;
-      // Reactions are asked for before the messages render.
-      const reactionsPending = page.items.length > 0 ? api.getReactions(page.items.map((m) => m.id)) : null;
-      reactionsPending?.catch(() => {});
-      // Coming back to a channel its snapshot is on screen: messages that haven't changed keep
-      // their objects, so their rows don't render again.
-      set((s) => ({ messages: reuseMessages(page.items, s.messages), hasMoreMessages: page.hasMore, messageCursor: page.cursor, loadingMessages: false }));
-      snapshotChannel(channelId, get());
-      if (!reactionsPending) return;
+    if (pending) await showFirstPage(channelId, pending, !!snapshot);
+  },
 
-      const reactions = groupReactions(await reactionsPending);
-      if (get().activeChannelId !== channelId) return;
-      set((s) => ({ reactions: reuseReactions(reactions, s.reactions) }));
-      snapshotChannel(channelId, get());
-    } catch (e) {
-      dbg("chat", `Failed to load channel ${channelId}`, e);
-      set({ loadingMessages: false });
-    }
+  retryMessages: async () => {
+    const { activeChannelId: channelId, messagesLoad } = get();
+    if (!channelId || messagesLoad !== "error") return;
+    set({ messagesLoad: "loading" });
+    const pending = api.getMessages(channelId);
+    pending.catch(() => {});
+    await showFirstPage(channelId, pending, false);
   },
 
   leaveServerView: () => {

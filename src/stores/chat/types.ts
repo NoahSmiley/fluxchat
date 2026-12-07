@@ -33,6 +33,12 @@ export interface ChatState {
   activeChannelId: string | null;
   hasMoreMessages: boolean;
   messageCursor: string | null;
+  /**
+   * The open channel's first page: on its way, failed, or in (or a snapshot of it is on screen).
+   * Until it is in, nothing says whether the channel has history.
+   */
+  messagesLoad: "loading" | "error" | "done";
+  /** An older page is on its way. */
   loadingMessages: boolean;
   reactions: ReactionsByMessage;
   searchQuery: string;
@@ -53,6 +59,8 @@ export interface ChatState {
   loadServers: () => Promise<void>;
   selectServer: (serverId: string) => Promise<void>;
   selectChannel: (channelId: string) => Promise<void>;
+  /** Asks again for the open channel's first page after it failed. */
+  retryMessages: () => Promise<void>;
   /** Leaves the server view (used when switching to DMs); the view is restored by selectServer. */
   leaveServerView: () => void;
   loadMoreMessages: () => Promise<void>;
