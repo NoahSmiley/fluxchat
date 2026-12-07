@@ -3,6 +3,7 @@ import { useShallow } from "zustand/react/shallow";
 import { X } from "lucide-react";
 import { useKeybindsStore, type KeybindAction, type KeybindEntry } from "@/stores/keybinds.js";
 import { IconButton } from "@/components/ui/index.js";
+import { GlobalKeyAccessRow } from "./GlobalKeyAccessRow.js";
 import { SettingsRow, SettingsSection } from "./SettingsSection.js";
 
 const ACTIONS: Record<KeybindAction, { label: string; description: string }> = {
@@ -66,6 +67,7 @@ export function KeybindsTab() {
           <KeybindField entry={entry} />
         </SettingsRow>
       ))}
+      <GlobalKeyAccessRow />
       <p className="settings-footnote">Keybinds work only while you are in a room.</p>
     </SettingsSection>
   );

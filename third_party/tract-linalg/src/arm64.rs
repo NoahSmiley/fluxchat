@@ -2,9 +2,8 @@
 // Flux: upstream's Apple AMX kernels (`apple_amx`) are left out, so macOS runs the NEON kernels
 // below. Flux's models multiply small matrices (one 10 ms frame at a time, 64-wide GRUs), where
 // the AMX kernels spend their time storing tiles and starting and stopping the coprocessor. On an
-// M4 Pro DPDFNet-2 takes 2.37 ms a frame with NEON against 3.70 ms with AMX, DeepFilterNet3 0.30
-// against 0.66 and Silero VAD 0.029 against 0.042, and the output is bit-identical (both
-// accumulate in the same order).
+// M4 Pro DPDFNet-2 takes 2.37 ms a frame with NEON against 3.70 ms with AMX and Silero VAD 0.029
+// against 0.042, and the output is bit-identical (both accumulate in the same order).
 mod arm64simd;
 pub mod cortex_a53;
 mod cortex_a55;

@@ -1,5 +1,8 @@
 mod chat;
 mod dm;
+mod forward;
+mod pins;
+mod polls;
 mod presence;
 mod voice;
 
@@ -175,10 +178,18 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
             state.gateway.dm_subs.remove(&dm_channel_id, conn.id).await;
             Ok(())
         }
+        // Polls: a message that is a poll.
+        ClientEvent::SendMessage {
+            channel_id,
+            attachment_ids,
+            poll: Some(poll),
+            ..
+        } => polls::send_poll(state, conn, channel_id, poll, attachment_ids).await,
         ClientEvent::SendMessage {
             channel_id,
             content,
             attachment_ids,
+            ..
         } => chat::send_message(state, conn, channel_id, content, attachment_ids).await,
         ClientEvent::EditMessage {
             message_id,
@@ -257,6 +268,25 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
             dm::relay_link(state, conn, to, payload).await;
             Ok(())
         }
+        // Pins
+        ClientEvent::PinMessage { message_id } => {
+            pins::set_pinned(state, conn, message_id, true).await
+        }
+        ClientEvent::UnpinMessage { message_id } => {
+            pins::set_pinned(state, conn, message_id, false).await
+        }
+        // Forwarding
+        ClientEvent::ForwardMessage {
+            message_id,
+            channel_id,
+            snapshot,
+        } => forward::forward_message(state, conn, message_id, channel_id, snapshot).await,
+        // Polls.
+        ClientEvent::PollVote {
+            message_id,
+            answers,
+        } => polls::vote(state, conn, message_id, answers).await,
+        ClientEvent::PollEnd { message_id } => polls::end(state, conn, message_id).await,
         ClientEvent::Ping => Ok(()),
     };
     if let Err(e) = result {

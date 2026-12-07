@@ -11,14 +11,13 @@ import { CallEncryption, CallKeys, encryptedRoom } from "./e2ee.js";
 import { rampLobbyMusic, stopLobbyMusic, updateLobbyMusic } from "./lobby.js";
 import {
   nativeVoice, useNativeVoiceStore,
-  type NativeEncryptionState, type NativeParticipant, type NativeSettings, type NativeVoiceEvent,
+  type NativeEncryptionState, type NativeParticipant, type NativeSettings, type NativeStats, type NativeVoiceEvent,
 } from "./native.js";
 import { reportDecoders } from "./decode-caps.js";
 import { initNativeStream, stopNativeStream, type StreamContext } from "./native-stream.js";
 import { syncScreenSharers } from "./participants.js";
 import { RemoteAudio } from "./remote-audio.js";
 import { bindScreenRoom } from "./room-events.js";
-import { saveAudioSettings } from "./settings.js";
 import type { AudioSettings, VoiceState, VoiceStore, VoiceUser } from "./types.js";
 
 type ChatStore = typeof import("@/stores/chat/store.js").useChatStore;
@@ -281,8 +280,7 @@ function nativeSettings(s: AudioSettings): NativeSettings {
   return {
     inputDevice: s.audioInputDeviceId,
     outputDevice: s.audioOutputDeviceId,
-    noiseModel: s.noiseModel,
-    noiseModelManual: s.noiseModelManual,
+    noiseSuppression: s.noiseSuppression,
     echoCancellation: s.echoCancellation,
     autoGainControl: s.autoGainControl,
     // Push-to-talk stands the speech gate down.
@@ -297,8 +295,7 @@ function nativeSettings(s: AudioSettings): NativeSettings {
 const NATIVE_SETTING: Partial<Record<keyof AudioSettings, (s: NativeSettings) => Partial<NativeSettings>>> = {
   audioInputDeviceId: ({ inputDevice }) => ({ inputDevice }),
   audioOutputDeviceId: ({ outputDevice }) => ({ outputDevice }),
-  noiseModel: ({ noiseModel, noiseModelManual }) => ({ noiseModel, noiseModelManual }),
-  noiseModelManual: ({ noiseModel, noiseModelManual }) => ({ noiseModel, noiseModelManual }),
+  noiseSuppression: ({ noiseSuppression }) => ({ noiseSuppression }),
   echoCancellation: ({ echoCancellation }) => ({ echoCancellation }),
   autoGainControl: ({ autoGainControl }) => ({ autoGainControl }),
   voiceGating: ({ voiceGating }) => ({ voiceGating }),
@@ -319,19 +316,21 @@ export function applyAudioSetting(store: VoiceStore, key: keyof AudioSettings) {
   }
   const patch = NATIVE_SETTING[key]?.(nativeSettings(audioSettings));
   if (!patch) return;
+  if (key === "noiseSuppression") useNativeVoiceStore.setState({ noiseError: null });
   nativeVoice.configure(patch).catch((e) => {
     dbg("voice", `Native voice rejected ${key}`, e);
-    if (key === "noiseModel") useNativeVoiceStore.setState({ modelError: String(e) });
+    if (key === "noiseSuppression") useNativeVoiceStore.setState({ noiseError: String(e) });
   });
 }
 
-/** Saves and applies a manual noise model choice. */
-export function chooseNoiseModel(store: VoiceStore, model: string) {
-  const audioSettings = { ...store.getState().audioSettings, noiseModel: model, noiseModelManual: true };
-  store.setState({ audioSettings });
-  saveAudioSettings(audioSettings);
-  useNativeVoiceStore.setState({ modelFallback: null, modelError: null });
-  applyAudioSetting(store, "noiseModel");
+/**
+ * Noise suppression is off although it is on in settings. The first time a call or the mic test
+ * runs that way, a notice says so; once a run, never again.
+ */
+function noteNoiseOff(stats: NativeStats) {
+  const { noiseNoticed } = useNativeVoiceStore.getState();
+  if (!stats.running || !stats.noiseOff || noiseNoticed) return;
+  useNativeVoiceStore.setState({ noiseNotice: stats.noiseOff, noiseNoticed: true });
 }
 
 /** Engine encryption states in which a remote participant can't be heard. */
@@ -366,7 +365,8 @@ function handleNativeEvent(store: VoiceStore, event: NativeVoiceEvent) {
       }
       return;
     case "stats":
-      useNativeVoiceStore.setState({ stats: event.stats, modelFallback: event.stats.noiseFallback });
+      useNativeVoiceStore.setState({ stats: event.stats, noiseOff: event.stats.noiseOff });
+      noteNoiseOff(event.stats);
       return;
     case "encryption": {
       if (!connected || event.isLocal) return;
@@ -382,8 +382,8 @@ function handleNativeEvent(store: VoiceStore, event: NativeVoiceEvent) {
     case "devices":
       useNativeVoiceStore.setState({ devices: event.devices, deviceStatus: event.status });
       return;
-    case "model":
-      useNativeVoiceStore.setState({ modelError: event.error, ...(event.fallback && { modelFallback: event.fallback }) });
+    case "noise":
+      useNativeVoiceStore.setState({ noiseOff: event.off });
       return;
   }
 }

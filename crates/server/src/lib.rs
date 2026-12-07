@@ -1,3 +1,4 @@
+pub mod audit;
 pub mod auth;
 pub mod config;
 pub mod cors;
@@ -5,14 +6,17 @@ pub mod db;
 pub mod e2ee;
 pub mod embeds;
 pub mod error;
+pub mod gifs;
 pub mod limits;
 pub mod membership;
 pub mod models;
 pub mod music;
+pub mod polls;
 pub mod profile_images;
 pub mod reauth;
 pub mod rooms;
 pub mod routes;
+pub mod threads;
 pub mod validation;
 pub mod ws;
 
@@ -39,6 +43,8 @@ pub struct AppState {
     pub embeds: Arc<embeds::Unfurler>,
     /// Room music: queues, timelines, the library, YouTube and the audio streams.
     pub music: music::Music,
+    /// GIFs: the provider, its look-ups and its media (crate::gifs).
+    pub gifs: Arc<gifs::Gifs>,
     /// Message searches in progress, at most [`SEARCHES_AT_ONCE`]; the rest wait their turn.
     pub search_slots: Semaphore,
     /// Fresh Athion approvals for DM key changes, not yet used.
@@ -54,11 +60,13 @@ impl AppState {
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .build()?;
+        let gifs = Arc::new(gifs::Gifs::new(&config.gifs, &config.auth_secret)?);
         let embeds = Arc::new(embeds::Unfurler::new(
             db.clone(),
             std::path::Path::new(&config.upload_dir).join("embed-media"),
             config.link_preview_allow.clone(),
             config.link_preview_endpoints.clone(),
+            gifs.clone(),
         ));
         Ok(Self {
             music: music::Music::new(http.clone(), db.clone(), &config),
@@ -66,6 +74,7 @@ impl AppState {
             gateway: Arc::new(GatewayState::new(config.e2ee)),
             config,
             embeds,
+            gifs,
             http,
             search_slots: Semaphore::new(SEARCHES_AT_ONCE),
             reauth: reauth::Grants::default(),

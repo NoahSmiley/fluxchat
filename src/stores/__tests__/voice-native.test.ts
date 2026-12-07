@@ -129,7 +129,7 @@ describe("native voice in the desktop app", () => {
     await join();
 
     const [config] = calls("voice_configure").slice(-1);
-    expect(config).toMatchObject({ settings: { noiseModel: "dpdfnet2", noiseModelManual: false, echoCancellation: true } });
+    expect(config).toMatchObject({ settings: { noiseSuppression: true, echoCancellation: true } });
     expect(calls("voice_join")).toEqual([{
       request: { url: "wss://lk", token: "voice-t", bitrate: 96_000, dtx: false, muted: false, deafened: false, volumes: {} },
     }]);
@@ -253,18 +253,32 @@ describe("native voice in the desktop app", () => {
     await vi.waitFor(() => expect(calls("voice_configure").slice(-1)).toMatchObject([{ settings: { voiceGating: false } }]));
   });
 
-  it("makes a picked noise model a manual choice", async () => {
-    useVoiceStore.getState().setNoiseModel("deepfilternet3");
+  it("turns noise suppression off and on, saved", async () => {
+    useVoiceStore.getState().updateAudioSetting("noiseSuppression", false);
 
-    expect(useVoiceStore.getState().audioSettings).toMatchObject({ noiseModel: "deepfilternet3", noiseModelManual: true });
-    await vi.waitFor(() => expect(calls("voice_configure"))
-      .toContainEqual({ settings: { noiseModel: "deepfilternet3", noiseModelManual: true } }));
-    expect(JSON.parse(localStorage.getItem("flux-audio-settings")!)).toMatchObject({ noiseModel: "deepfilternet3" });
+    await vi.waitFor(() => expect(calls("voice_configure")).toContainEqual({ settings: { noiseSuppression: false } }));
+    expect(JSON.parse(localStorage.getItem("flux-audio-settings")!)).toMatchObject({ noiseSuppression: false });
+    expect(JSON.parse(localStorage.getItem("flux-audio-settings")!)).not.toHaveProperty("noiseModel");
   });
 
-  it("shows why the default model was replaced", () => {
-    emit({ type: "model", model: "deepfilternet3", error: null, fallback: "Using DeepFilterNet3: this computer is too slow for DPDFNet-2" });
-    expect(useNativeVoiceStore.getState().modelFallback).toBe("Using DeepFilterNet3: this computer is too slow for DPDFNet-2");
+  it("says why noise suppression is off, and gives the notice once a run", () => {
+    useNativeVoiceStore.setState({ noiseOff: null, noiseNotice: null, noiseNoticed: false });
+    const stats = (running: boolean, noiseOff: string | null) =>
+      ({ type: "stats", stats: { running, micTest: true, noiseOff, devices: { input: null, output: null } } });
+
+    // At launch the model failed to build: settings say so, the notice waits for a call or the mic test.
+    emit({ type: "noise", off: "unavailable" });
+    expect(useNativeVoiceStore.getState()).toMatchObject({ noiseOff: "unavailable", noiseNotice: null });
+    emit(stats(true, "unavailable"));
+    expect(useNativeVoiceStore.getState().noiseNotice).toBe("unavailable");
+
+    // Dismissed, it never comes back this run, whatever happens next.
+    useNativeVoiceStore.setState({ noiseNotice: null });
+    emit({ type: "noise", off: null });
+    expect(useNativeVoiceStore.getState().noiseOff).toBeNull();
+    emit({ type: "noise", off: "tooSlow" });
+    emit(stats(true, "tooSlow"));
+    expect(useNativeVoiceStore.getState()).toMatchObject({ noiseOff: "tooSlow", noiseNotice: null });
   });
 
   it("applies a channel's new bitrate to the call", async () => {

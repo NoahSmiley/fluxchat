@@ -1,0 +1,47 @@
+#!/bin/sh
+# A private Flux server for the iPhone app's simulator runs and end-to-end tests: flux-server on
+# 127.0.0.1:5250 with its own database, signing in through the fake Athion on 5251. Nothing here
+# reaches the real athion.me or the production server.
+#
+#   FLUX_SERVER_BIN=/path/to/flux-server ios/scripts/devstack.sh start [dir]
+#   ios/scripts/devstack.sh stop [dir]
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+dir=${2:-${FLUX_IOS_STACK:-${TMPDIR:-/tmp}/flux-ios-stack}}
+
+case "${1:-start}" in
+start)
+  : "${FLUX_SERVER_BIN:?set FLUX_SERVER_BIN to a built flux-server}"
+  mkdir -p "$dir/uploads"
+  PORT=5251 node "$here/fake-athion.mjs" >"$dir/athion.log" 2>&1 &
+  echo $! >"$dir/athion.pid"
+  # A `test-` secret turns on test-signup, which the app's debug sign-in and the seed use.
+  env HOST=127.0.0.1 PORT=5250 PUBLIC_URL=http://127.0.0.1:5250 \
+    DATABASE_PATH="$dir/flux.db" UPLOAD_DIR="$dir/uploads" \
+    BETTER_AUTH_SECRET=test-ios-devstack ATHION_URL=http://127.0.0.1:5251 \
+    RUST_LOG=${RUST_LOG:-info} "$FLUX_SERVER_BIN" >"$dir/server.log" 2>&1 &
+  echo $! >"$dir/server.pid"
+  for _ in $(seq 1 50); do
+    if curl -fsS http://127.0.0.1:5250/api/auth/get-session >/dev/null 2>&1; then
+      echo "flux-server on http://127.0.0.1:5250 (data in $dir)"
+      exit 0
+    fi
+    sleep 0.2
+  done
+  echo "flux-server didn't start; see $dir/server.log" >&2
+  exit 1
+  ;;
+stop)
+  for name in server athion; do
+    if [ -f "$dir/$name.pid" ]; then
+      kill "$(cat "$dir/$name.pid")" 2>/dev/null || true
+      rm -f "$dir/$name.pid"
+    fi
+  done
+  ;;
+*)
+  echo "usage: devstack.sh start|stop [dir]" >&2
+  exit 2
+  ;;
+esac

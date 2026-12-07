@@ -1,3 +1,4 @@
+pub mod audit_log;
 pub mod auth;
 pub mod dms;
 pub mod emojis;
@@ -7,6 +8,8 @@ pub mod messages;
 pub mod music;
 pub mod servers;
 pub mod soundboard;
+pub mod stickers;
+pub mod threads;
 pub mod users;
 pub mod voice;
 
@@ -20,6 +23,7 @@ use std::sync::Arc;
 use tower_http::compression::predicate::{Predicate, SizeAbove};
 use tower_http::compression::{CompressionLayer, CompressionLevel};
 
+use crate::gifs::routes as gifs;
 use crate::ws;
 use crate::AppState;
 
@@ -174,7 +178,52 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/me/emoji-favorites/custom/{emojiId}",
             post(emojis::add_custom_favorite).delete(emojis::remove_custom_favorite),
-        );
+        )
+        // Pins
+        .route("/channels/{channelId}/pins", get(messages::list_pins))
+        // Polls.
+        .route("/messages/{messageId}/poll", get(crate::polls::get_poll))
+        // Stickers: the server's set.
+        .route(
+            "/servers/{serverId}/stickers",
+            get(stickers::list_stickers).post(stickers::create_sticker),
+        )
+        .route(
+            "/servers/{serverId}/stickers/{stickerId}",
+            patch(stickers::rename_sticker).delete(stickers::delete_sticker),
+        )
+        // GIFs: through the server's provider (crate::gifs).
+        .route("/gifs", get(gifs::status))
+        .route("/gifs/trending", get(gifs::trending))
+        .route("/gifs/search", get(gifs::search))
+        .route("/gifs/share", post(gifs::share))
+        .route(
+            "/me/gif-favorites",
+            get(gifs::list_favorites).post(gifs::add_favorite),
+        )
+        .route("/me/gif-favorites/{id}", delete(gifs::remove_favorite))
+        // Threads (crate::threads).
+        .route(
+            "/channels/{channelId}/threads",
+            post(threads::create_thread),
+        )
+        .route("/servers/{serverId}/threads", get(threads::list_threads))
+        .route(
+            "/threads/{threadId}",
+            get(threads::get_thread)
+                .patch(threads::update_thread)
+                .delete(threads::delete_thread),
+        )
+        .route(
+            "/threads/{threadId}/follow",
+            put(threads::follow_thread).delete(threads::unfollow_thread),
+        )
+        // Moderation: admins remove members (`members/me`, above, is leaving) and read the audit log.
+        .route(
+            "/servers/{serverId}/members/{userId}",
+            delete(servers::remove_member),
+        )
+        .route("/servers/{serverId}/audit-log", get(audit_log::list));
 
     Router::new()
         .nest("/api/auth", auth_routes)

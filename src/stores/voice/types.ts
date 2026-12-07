@@ -9,10 +9,8 @@ export interface AudioSettings {
   audioInputDeviceId: string;
   audioOutputDeviceId: string;
   dtx: boolean;
-  /** The desktop app's noise model (see `voice_models`); DPDFNet-2 unless the user picked one. */
-  noiseModel: string;
-  /** The user picked `noiseModel`; otherwise it is the default and may fall back on slow machines. */
-  noiseModelManual: boolean;
+  /** The desktop app's noise suppression (DPDFNet-2). */
+  noiseSuppression: boolean;
   echoCancellation: boolean;
   autoGainControl: boolean;
   voiceGating: boolean;
@@ -24,14 +22,11 @@ export interface AudioSettings {
   speakerVolume: number;
 }
 
-export const DEFAULT_NOISE_MODEL = "dpdfnet2";
-
 export const DEFAULT_SETTINGS: AudioSettings = {
   audioInputDeviceId: "",
   audioOutputDeviceId: "",
   dtx: false,
-  noiseModel: DEFAULT_NOISE_MODEL,
-  noiseModelManual: false,
+  noiseSuppression: true,
   echoCancellation: true,
   autoGainControl: true,
   voiceGating: true,
@@ -108,8 +103,6 @@ export interface VoiceState {
   setMuted: (muted: boolean, silent?: boolean) => void;
   setParticipantVolume: (participantId: string, volume: number) => void;
   updateAudioSetting: <K extends keyof AudioSettings>(key: K, value: AudioSettings[K]) => void;
-  /** Picks the desktop app's noise model (a manual choice, never replaced automatically). */
-  setNoiseModel: (model: string) => void;
   /** Applies a new channel bitrate to the live connection. */
   applyBitrate: (bitrate: number) => void;
 

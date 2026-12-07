@@ -2,6 +2,8 @@ import { lazy, Suspense, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useChatStore } from "@/stores/chat/index.js";
 import { Button } from "@/components/ui/index.js";
+import { PinsButton } from "./pins/PinsButton.js";
+import { ThreadsButton } from "./threads/ThreadsButton.js";
 
 const SearchBar = lazy(() => import("./SearchBar.js").then((m) => ({ default: m.SearchBar })));
 
@@ -46,12 +48,19 @@ export function ChatHeader() {
     channelName: s.channels.find((c) => c.id === s.activeChannelId)?.name,
     resultCount: s.searchResults?.length ?? null,
   })));
+  const channelId = useChatStore((s) => s.activeChannelId);
 
   return (
     <>
       <ConversationHeader
         title={channelName}
-        actions={<Suspense fallback={<div className="search-bar" />}><SearchBar /></Suspense>}
+        actions={(
+          <>
+            <ThreadsButton />
+            {channelId && <PinsButton channelId={channelId} channelName={channelName ?? ""} />}
+            <Suspense fallback={<div className="search-bar" />}><SearchBar /></Suspense>
+          </>
+        )}
       />
       {resultCount !== null && <SearchResultsBar count={resultCount} onClear={useChatStore.getState().clearSearch} />}
     </>

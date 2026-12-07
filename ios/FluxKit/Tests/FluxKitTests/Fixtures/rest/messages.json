@@ -1,0 +1,44 @@
+{
+  "items": [
+    {
+      "id": "cb10d41c-45d2-4cb6-8d80-253009c4863a",
+      "channelId": "e0a5dd44-4b9a-4a06-b03e-e1da8b675c63",
+      "senderId": "dbc45958-0a48-4d2d-abb2-4e69bf970e8e",
+      "content": "First light on the new build, edited",
+      "createdAt": "2026-12-07T17:31:45.084330+00:00",
+      "editedAt": "2026-12-07T17:31:45.088719+00:00"
+    },
+    {
+      "id": "8cbe06e1-ec24-493d-9307-a7d496ce3223",
+      "channelId": "e0a5dd44-4b9a-4a06-b03e-e1da8b675c63",
+      "senderId": "dbc45958-0a48-4d2d-abb2-4e69bf970e8e",
+      "content": "With a picture",
+      "createdAt": "2026-12-07T17:31:45.094194+00:00",
+      "editedAt": null,
+      "attachments": [
+        {
+          "id": "180a8555-7b8a-4f16-8dd2-7a9244532c75",
+          "messageId": "8cbe06e1-ec24-493d-9307-a7d496ce3223",
+          "uploaderId": "dbc45958-0a48-4d2d-abb2-4e69bf970e8e",
+          "filename": "pixel.png",
+          "contentType": "image/png",
+          "size": 70,
+          "createdAt": "2026-12-07T17:31:45.092705+00:00",
+          "width": 2,
+          "height": 1
+        }
+      ]
+    }
+  ],
+  "cursor": "2026-12-07T17:31:45.084330+00:00",
+  "hasMore": false,
+  "reactions": [
+    {
+      "id": "be8e4956-3d59-4e9a-868d-31441e9bd22f",
+      "messageId": "cb10d41c-45d2-4cb6-8d80-253009c4863a",
+      "userId": "dbc45958-0a48-4d2d-abb2-4e69bf970e8e",
+      "emoji": "🔥",
+      "createdAt": "2026-12-07T17:31:45.087143+00:00"
+    }
+  ]
+}

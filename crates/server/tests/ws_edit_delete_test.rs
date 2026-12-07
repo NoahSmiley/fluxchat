@@ -10,6 +10,7 @@ use sqlx::SqlitePool;
 struct Channel {
     base: String,
     pool: SqlitePool,
+    server_id: String,
     id: String,
     alice: (String, String),
     bob: (String, String),
@@ -25,6 +26,7 @@ async fn channel() -> Channel {
     Channel {
         base,
         pool,
+        server_id,
         id,
         alice,
         bob,
@@ -51,6 +53,24 @@ impl Channel {
             .fetch_all(&self.pool)
             .await
             .unwrap()
+    }
+
+    /// A message by `sender_id` in the channel, in the search index too.
+    async fn message_by(&self, message_id: &str, sender_id: &str) {
+        sqlx::query(
+            "INSERT INTO messages (id, channel_id, sender_id, content, created_at) VALUES (?, ?, ?, 'words', '')",
+        )
+        .bind(message_id)
+        .bind(&self.id)
+        .bind(sender_id)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO messages_fts (message_id, plaintext) VALUES (?, 'words')")
+            .bind(message_id)
+            .execute(&self.pool)
+            .await
+            .unwrap();
     }
 
     async fn content(&self, message_id: &str) -> Option<String> {
@@ -103,6 +123,7 @@ async fn a_message_is_sent_edited_and_deleted() {
     assert_eq!(c.content(&id).await, None);
 }
 
+/// A member edits and deletes only their own messages.
 #[tokio::test]
 async fn only_the_author_edits_or_deletes_a_message() {
     let c = channel().await;
@@ -128,6 +149,65 @@ async fn only_the_author_edits_or_deletes_a_message() {
         );
     }
     assert_eq!(c.content("m1").await.as_deref(), Some("alice msg"));
+}
+
+/// The owner and the admins of a channel's server delete anyone's message there: it goes for
+/// everyone in the channel and leaves the search index. Its text stays its author's to edit.
+#[tokio::test]
+async fn admins_delete_anyones_message_but_do_not_edit_it() {
+    let c = channel().await;
+    let carol = common::create_test_user(&c.pool, "carol").await;
+    common::add_member(&c.pool, &carol.0, &c.server_id, "admin").await;
+    c.message_by("m1", &c.bob.0).await;
+    c.message_by("m2", &c.bob.0).await;
+    let mut alice = c.join(&c.alice.1).await;
+    let mut bob = c.join(&c.bob.1).await;
+    let mut carol_ws = c.join(&carol.1).await;
+
+    send_json(
+        &mut carol_ws,
+        &json!({"type": "edit_message", "messageId": "m1", "content": "rewritten"}),
+    )
+    .await;
+    assert_eq!(
+        of_type(&drain_messages(&mut carol_ws).await, "error").len(),
+        1
+    );
+    assert_eq!(c.content("m1").await.as_deref(), Some("words"));
+
+    // An admin, then the owner.
+    for (deleter, id) in [(&mut carol_ws, "m1"), (&mut alice, "m2")] {
+        send_json(deleter, &json!({"type": "delete_message", "messageId": id})).await;
+        let deleted = of_type(&drain_messages(&mut bob).await, "message_delete")
+            .iter()
+            .map(|m| m["messageId"].clone())
+            .collect::<Vec<_>>();
+        assert_eq!(deleted, [json!(id)]);
+        assert_eq!(c.content(id).await, None);
+        assert!(c.indexed(id).await.is_empty());
+    }
+}
+
+/// Being an admin of another server doesn't count: a member here deletes only their own.
+#[tokio::test]
+async fn an_admin_elsewhere_deletes_only_their_own_messages_here() {
+    let c = channel().await;
+    let dave = common::create_test_user(&c.pool, "dave").await;
+    common::add_member(&c.pool, &dave.0, &c.server_id, "member").await;
+    common::create_test_server(&c.pool, &dave.0, "Daves").await;
+    c.message_by("m1", &c.bob.0).await;
+    let mut dave_ws = c.join(&dave.1).await;
+
+    send_json(
+        &mut dave_ws,
+        &json!({"type": "delete_message", "messageId": "m1"}),
+    )
+    .await;
+    assert_eq!(
+        of_type(&drain_messages(&mut dave_ws).await, "error").len(),
+        1
+    );
+    assert_eq!(c.content("m1").await.as_deref(), Some("words"));
 }
 
 /// Typing reaches the others in the channel, not the typist; leaving the channel stops its

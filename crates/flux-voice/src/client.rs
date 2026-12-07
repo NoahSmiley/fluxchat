@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
-use flux_audio::ns::{NoiseSuppressor, NsOptions};
+use flux_audio::ns::{NoiseSuppressor, NsOptions, Passthrough};
 use flux_audio::NsModel;
 use futures_util::StreamExt;
 use livekit::e2ee::{E2eeOptions, EncryptionType};
@@ -26,11 +26,12 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::JoinHandle;
 
-use crate::audio::{AudioConfig, AudioRuntime, DeviceNotify};
+use crate::audio::{build_noise_model, AudioConfig, AudioRuntime, DeviceNotify};
 use crate::backend::{AudioBackend, DeviceList};
 use crate::e2ee::{self, EncryptionState, FrameKeys};
-use crate::events::{ConnectionState, EchoStats, EventSink, Participant, VoiceEvent, VoiceStats};
-use crate::models::{self, display_name, ModelEntry};
+use crate::events::{
+    ConnectionState, EchoStats, EventSink, NoiseOff, Participant, VoiceEvent, VoiceStats,
+};
 use crate::playout::SourceKind;
 use crate::settings::{SettingsPatch, VoiceSettings};
 use crate::speaking::SpeakingTracker;
@@ -159,7 +160,7 @@ struct Inner {
     /// state: built ahead ([`VoiceClient::prepare_noise_model`]) or the one
     /// the last runtime ran, kept for the rest of the session so a call or
     /// the mic test starts without building it (DPDFNet-2: about 0.5 s).
-    /// Dropped when the model setting changes.
+    /// Dropped when noise suppression is turned on or off.
     kept_model: Mutex<Option<Box<dyn NoiseSuppressor>>>,
     /// Building the noise model ahead of the next runtime; `prepared` wakes
     /// a runtime start waiting for that build. Taken before `kept_model` and
@@ -175,9 +176,11 @@ struct Inner {
     muted: AtomicBool,
     deafened: AtomicBool,
     gains: Mutex<HashMap<String, Arc<AtomicU32>>>,
-    /// Why the default model was replaced this session (it stays replaced
-    /// until the app restarts or the user picks a model).
-    fallback: Mutex<Option<String>>,
+    /// Why noise suppression is off although the settings have it on: its
+    /// model could not load, or this computer could not keep up with it.
+    /// Calls and the mic test go on without it, for the rest of the session
+    /// or until the user turns it off and on again.
+    noise_off: Mutex<Option<NoiseOff>>,
     /// Frame keys and the send index for the next or current call.
     e2ee: Mutex<FrameKeys>,
     /// Wakes the ticker when the audio runtime starts: with nothing running
@@ -197,14 +200,6 @@ struct Prepare {
     /// Counts changes of the model setting: a build asked for before the
     /// latest is not kept.
     generation: u64,
-}
-
-/// Whether a built `model` is what a runtime that wants `wanted` builds:
-/// that model, or the light one when `wanted`'s weights are missing (the
-/// engine falls back to it).
-fn fits(model: NsModel, wanted: NsModel, opts: &NsOptions) -> bool {
-    model == wanted
-        || (model == flux_audio::engine::fallback_model() && !wanted.is_available(opts))
 }
 
 pub struct VoiceClient {
@@ -236,7 +231,7 @@ impl VoiceClient {
             muted: AtomicBool::new(false),
             deafened: AtomicBool::new(false),
             gains: Mutex::new(HashMap::new()),
-            fallback: Mutex::new(None),
+            noise_off: Mutex::new(None),
             e2ee: Mutex::new(FrameKeys::default()),
             ticker_wake: Arc::new(tokio::sync::Notify::new()),
             rt: runtime.handle().clone(),
@@ -267,10 +262,6 @@ impl VoiceClient {
         self.inner.backend.devices()
     }
 
-    pub fn models(&self) -> Vec<ModelEntry> {
-        models::catalog(&self.inner.ns_options)
-    }
-
     pub fn settings(&self) -> VoiceSettings {
         self.inner.settings.lock().clone()
     }
@@ -278,10 +269,11 @@ impl VoiceClient {
     /// Builds the noise model the settings call for in the background, off
     /// the calling, UI and audio threads, and keeps it, so the next call or
     /// mic test starts without building it (DPDFNet-2: about 0.5 s); from
-    /// then on a change of model builds the new one the same way. Returns at
-    /// once. Nothing is built while a call or the mic test runs (the engine
-    /// has its model and hands it back after) or when the model is built or
-    /// being built already.
+    /// then on turning noise suppression on builds it the same way. Returns
+    /// at once. Nothing is built while a call or the mic test runs (the
+    /// engine has its model and hands it back after) or when the model is
+    /// built or being built already. A model that cannot load leaves noise
+    /// suppression off for the session ([`VoiceEvent::Noise`]).
     ///
     /// The desktop app calls it once the web client has sent the user's
     /// settings, as it starts.
@@ -290,10 +282,10 @@ impl VoiceClient {
         self.inner.prepare_model();
     }
 
-    /// Applies a settings change, live if audio is running. Switching the
-    /// noise model builds it first (up to a few hundred ms) and resolves
-    /// once the engine has it; the crossfade follows. With no call or mic
-    /// test running, a new model is built in the background instead when
+    /// Applies a settings change, live if audio is running. Turning noise
+    /// suppression on builds DPDFNet-2 first (up to a few hundred ms) and
+    /// resolves once the engine has it; the crossfade follows. With no call
+    /// or mic test running, it is built in the background instead when
     /// [`Self::prepare_noise_model`] asked for that.
     pub async fn configure(&self, patch: SettingsPatch) -> Result<VoiceSettings, VoiceError> {
         let inner = self.inner.clone();
@@ -603,14 +595,50 @@ impl Inner {
         }
     }
 
-    /// The model to run: the settings' choice, or the light model when the
-    /// default had to be replaced this session.
+    /// The model to run: the settings', or none while noise suppression
+    /// could not run this session.
     fn effective_model(&self, settings: &VoiceSettings) -> NsModel {
-        if !settings.noise_model_manual && self.fallback.lock().is_some() {
-            flux_audio::engine::fallback_model()
+        if self.noise_off.lock().is_some() {
+            NsModel::Off
         } else {
             settings.model()
         }
+    }
+
+    /// Marks noise suppression off for `reason`; false when it already was.
+    /// [`Self::say_noise_off`] tells the UI.
+    fn mark_noise_off(&self, reason: NoiseOff) -> bool {
+        let mut off = self.noise_off.lock();
+        let first = off.is_none();
+        if first {
+            *off = Some(reason);
+        }
+        first
+    }
+
+    fn say_noise_off(&self, reason: NoiseOff) {
+        log::warn!("noise suppression is off for this session: {reason:?}");
+        self.emit(VoiceEvent::Noise { off: Some(reason) });
+    }
+
+    /// Turning noise suppression off or on again starts over: a reason it
+    /// was off for no longer holds.
+    fn clear_noise_off(&self) {
+        if self.noise_off.lock().take().is_some() {
+            self.emit(VoiceEvent::Noise { off: None });
+        }
+    }
+
+    /// Builds the model `config` runs. When DPDFNet-2 cannot be built,
+    /// noise suppression is off for the session (said once) and the call or
+    /// mic test goes on without it.
+    fn build_or_off(&self, config: &AudioConfig) -> Box<dyn NoiseSuppressor> {
+        build_noise_model(config).unwrap_or_else(|_| {
+            if self.mark_noise_off(NoiseOff::Unavailable) {
+                self.say_noise_off(NoiseOff::Unavailable);
+            }
+            Box::new(Passthrough)
+        })
     }
 
     /// What an audio runtime started now runs with.
@@ -646,84 +674,49 @@ impl Inner {
         }
         let config = self.audio_config();
         // The model built ahead or kept from the last runtime, if it is the
-        // one this runtime needs: the model setting's, or the light model
-        // when the setting's weights are missing (what the engine builds).
+        // one this runtime runs; otherwise it is built now.
         let kept = self
             .kept_model
             .lock()
             .take()
-            .filter(|m| fits(m.model(), config.noise_model, &config.ns_options));
+            .filter(|m| m.model() == config.noise_model);
+        let ns = match kept {
+            Some(ns) => ns,
+            None => self.build_or_off(&config),
+        };
         let weak = Arc::downgrade(self);
         let notify: DeviceNotify = Arc::new(move |devices, status| {
             if let Some(me) = weak.upgrade() {
-                me.emit(VoiceEvent::Devices { devices, status });
+                me.emit(VoiceEvent::Devices {
+                    devices,
+                    status: Box::new(status),
+                });
             }
         });
-        let rt = AudioRuntime::start(self.backend.clone(), &config, notify, kept)?;
+        let rt = AudioRuntime::start(self.backend.clone(), &config, notify, ns)?;
         rt.set_transmit(!self.muted.load(Ordering::Relaxed));
         rt.set_deafened(self.deafened.load(Ordering::Relaxed));
-        // The engine falls back on its own when a model cannot be built
-        // (DPDFNet-2 without its weights file); say so.
-        let running = rt.engine_stats.snapshot().model;
-        if running != config.noise_model {
-            let msg = format!(
-                "Using {}: the {} model file is missing",
-                display_name(running),
-                display_name(config.noise_model)
-            );
-            log::warn!("{msg}");
-            *self.fallback.lock() = Some(msg.clone());
-            self.emit(VoiceEvent::Model {
-                model: running.id().to_string(),
-                error: None,
-                fallback: Some(msg),
-            });
-        }
         *self.audio.lock() = Some(rt.clone());
         self.ticker_wake.notify_one();
         Ok(rt)
     }
 
-    /// The capture thread could not keep up with `slow`. When that is the
-    /// automatically chosen default, switch to the light model for the rest
-    /// of the session; a model the user picked is left alone.
-    fn on_too_slow(self: &Arc<Self>, audio: Arc<AudioRuntime>, slow: NsModel) {
-        let light = flux_audio::engine::fallback_model();
-        let manual = self.settings.lock().noise_model_manual;
-        if manual || slow != flux_audio::engine::default_model() || slow == light {
+    /// The capture thread could not keep up with `slow`. When that is
+    /// DPDFNet-2, noise suppression goes off for the session (said once),
+    /// after the shortest warm-up (200 ms), so the call goes on without
+    /// breaking up.
+    fn on_too_slow(&self, audio: &AudioRuntime, slow: NsModel) {
+        if slow == NsModel::Off || self.noise_off.lock().is_some() {
             log::info!("{slow} is not keeping up with real time on this computer");
             return;
         }
-        let msg = format!(
-            "Using {}: this computer is too slow for {}",
-            display_name(light),
-            display_name(slow)
-        );
-        {
-            let mut fallback = self.fallback.lock();
-            if fallback.is_some() {
-                return;
-            }
-            *fallback = Some(msg.clone());
+        if let Err(e) = audio.set_noise_model(Box::new(Passthrough)) {
+            log::warn!("turning noise suppression off failed: {e}");
+            return;
         }
-        log::warn!("{msg}");
-        let me = self.clone();
-        self.rt
-            .spawn_blocking(move || match audio.set_noise_model(light, true) {
-                Ok(()) => me.emit(VoiceEvent::Model {
-                    model: light.id().to_string(),
-                    error: None,
-                    fallback: Some(msg),
-                }),
-                Err(e) => {
-                    *me.fallback.lock() = None;
-                    me.emit(VoiceEvent::Model {
-                        model: slow.id().to_string(),
-                        error: Some(e.to_string()),
-                        fallback: None,
-                    });
-                }
-            });
+        if self.mark_noise_off(NoiseOff::TooSlow) {
+            self.say_noise_off(NoiseOff::TooSlow);
+        }
     }
 
     /// Stops the audio runtime when neither a call nor the mic test needs
@@ -792,7 +785,7 @@ impl Inner {
             let mut kept = self.kept_model.lock();
             if kept
                 .as_ref()
-                .is_some_and(|m| fits(m.model(), config.noise_model, &config.ns_options))
+                .is_some_and(|m| m.model() == config.noise_model)
             {
                 return;
             }
@@ -806,44 +799,43 @@ impl Inner {
             .name("flux-voice-model".into())
             .spawn(move || {
                 let t = Instant::now();
-                let built = std::panic::catch_unwind(|| crate::audio::build_noise_model(&config));
-                let built = match built {
-                    Ok(Ok(ns)) => {
-                        log::info!(
-                            "voice engine: {} built ahead in {} ms",
-                            ns.model(),
-                            t.elapsed().as_millis()
-                        );
-                        Some(ns)
-                    }
-                    Ok(Err(e)) => {
-                        log::warn!("building {model} ahead failed: {e}");
-                        None
-                    }
-                    Err(_) => {
-                        log::warn!("building {model} ahead panicked");
-                        None
-                    }
-                };
+                let built = build_noise_model(&config).ok();
+                if built.is_some() {
+                    log::info!(
+                        "voice engine: {model} built ahead in {} ms",
+                        t.elapsed().as_millis()
+                    );
+                }
                 match me.upgrade() {
-                    Some(me) => me.prepared_model(generation, built),
+                    Some(me) => me.prepared_model(generation, model, built),
                     None => drop(built),
                 }
             });
         if let Err(e) = spawned {
             log::warn!("cannot start building {model} ahead: {e}");
-            self.prepared_model(generation, None);
+            self.prepared_model(generation, model, None);
         }
     }
 
-    /// A build ahead ended: keeps its model if the settings still call for
-    /// it, wakes a runtime start waiting for it, and builds again when they
-    /// changed meanwhile.
-    fn prepared_model(self: &Arc<Self>, generation: u64, built: Option<Box<dyn NoiseSuppressor>>) {
-        let (stale, unused) = {
+    /// A build ahead of `model` ended: keeps it if the settings still call
+    /// for it, wakes a runtime start waiting for it, and builds again when
+    /// they changed meanwhile. When it could not be built, noise
+    /// suppression is off for the session (said once), so the runtime
+    /// start that waited for it goes on without it.
+    fn prepared_model(
+        self: &Arc<Self>,
+        generation: u64,
+        model: NsModel,
+        built: Option<Box<dyn NoiseSuppressor>>,
+    ) {
+        let (stale, unused, said_off) = {
             let mut p = self.prepare.lock();
             p.building = None;
             let stale = p.generation != generation;
+            let said_off = !stale
+                && built.is_none()
+                && model != NsModel::Off
+                && self.mark_noise_off(NoiseOff::Unavailable);
             let unused = if stale {
                 built
             } else {
@@ -857,16 +849,18 @@ impl Inner {
                 }
             };
             self.prepared.notify_all();
-            (stale, unused)
+            (stale, unused, said_off)
         };
         drop(unused);
-        if stale {
+        if said_off {
+            self.say_noise_off(NoiseOff::Unavailable);
+        }
+        if stale || said_off {
             self.prepare_model();
         }
     }
 
     fn configure(self: &Arc<Self>, patch: SettingsPatch) -> Result<VoiceSettings, VoiceError> {
-        let chose_model = patch.noise_model.is_some() && patch.noise_model_manual == Some(true);
         let (before, after) = {
             let mut s = self.settings.lock();
             let before = s.clone();
@@ -874,9 +868,8 @@ impl Inner {
             (before, s.clone())
         };
         let model_before = self.effective_model(&before);
-        if chose_model {
-            // A choice the user makes sticks: no automatic replacement.
-            *self.fallback.lock() = None;
+        if after.noise_suppression != before.noise_suppression {
+            self.clear_noise_off();
         }
         let model_after = self.effective_model(&after);
         if model_after != model_before {
@@ -915,23 +908,19 @@ impl Inner {
         audio.set_mic_gain(after.mic_volume);
         audio.set_master_volume(after.speaker_volume);
         if model_after != model_before {
-            match audio.set_noise_model(model_after, false) {
-                Ok(()) => self.emit(VoiceEvent::Model {
-                    model: model_after.id().to_string(),
-                    error: None,
-                    fallback: None,
-                }),
-                Err(e) => {
-                    self.emit(VoiceEvent::Model {
-                        model: model_after.id().to_string(),
-                        error: Some(e.to_string()),
-                        fallback: None,
-                    });
-                    let mut s = self.settings.lock();
-                    s.noise_model = before.noise_model.clone();
-                    s.noise_model_manual = before.noise_model_manual;
-                    return Err(e);
-                }
+            // On: DPDFNet-2, built here (up to a few hundred ms); if it
+            // cannot be, it stays off and says so. Off: nothing to build.
+            let config = AudioConfig {
+                noise_model: model_after,
+                ..self.audio_config()
+            };
+            let ns = self.build_or_off(&config);
+            if ns.model() != model_after {
+                return Ok(after);
+            }
+            if let Err(e) = audio.set_noise_model(ns) {
+                self.settings.lock().noise_suppression = before.noise_suppression;
+                return Err(e);
             }
         }
         Ok(after)
@@ -1318,7 +1307,7 @@ impl Inner {
                 .effective_model(&self.settings.lock().clone())
                 .id()
                 .to_string(),
-            noise_fallback: self.fallback.lock().clone(),
+            noise_off: *self.noise_off.lock(),
             ..VoiceStats::default()
         };
         if let Some(call) = &call {
@@ -1545,7 +1534,7 @@ async fn ticker(inner: Weak<Inner>, wake: Arc<tokio::sync::Notify>) {
                         ""
                     }
                 );
-                inner.on_too_slow(audio.clone(), slow);
+                inner.on_too_slow(audio, slow);
             }
         }
         let every = if inner.mic_test.load(Ordering::Relaxed) {
@@ -1577,98 +1566,154 @@ mod tests {
     use super::*;
     use crate::sim::SimBackend;
 
-    /// Stands for DeepFilterNet3 and counts the frames it processes.
-    struct Counting(Arc<AtomicU64>);
+    /// Stands for DPDFNet-2 and counts the frames it processes; with
+    /// `frame_ms`, takes that long over each (a computer too slow for it).
+    struct Stand {
+        frames: Arc<AtomicU64>,
+        frame_ms: u64,
+    }
 
-    impl NoiseSuppressor for Counting {
+    impl NoiseSuppressor for Stand {
         fn model(&self) -> NsModel {
-            NsModel::DeepFilterNet3
+            NsModel::DpdfNet2
         }
         fn latency_samples(&self) -> usize {
             0
         }
         fn process_frame(&mut self, _frame: &mut flux_audio::frame::Frame) {
-            self.0.fetch_add(1, Ordering::Relaxed);
+            self.frames.fetch_add(1, Ordering::Relaxed);
+            if self.frame_ms > 0 {
+                std::thread::sleep(Duration::from_millis(self.frame_ms));
+            }
         }
     }
 
-    fn client_with(model: &str) -> VoiceClient {
+    fn counting(frames: &Arc<AtomicU64>) -> Box<dyn NoiseSuppressor> {
+        Box::new(Stand {
+            frames: frames.clone(),
+            frame_ms: 0,
+        })
+    }
+
+    /// Whether DPDFNet-2's weights are here (`$FLUX_AUDIO_MODELS_DIR`).
+    fn weights() -> bool {
+        NsModel::DpdfNet2.is_available(&NsOptions::default())
+    }
+
+    fn client_with(
+        noise_suppression: bool,
+        ns_options: NsOptions,
+        events: EventSink,
+    ) -> VoiceClient {
         VoiceClient::new(ClientConfig {
             backend: Arc::new(SimBackend),
             settings: VoiceSettings {
-                noise_model: model.into(),
-                noise_model_manual: true,
+                noise_suppression,
                 ..VoiceSettings::default()
             },
-            ns_options: NsOptions::default(),
-            events: Arc::new(|_| {}),
+            ns_options,
+            events,
         })
         .unwrap()
     }
 
-    /// The noise model outlives the audio runtime: the next run (a call or
-    /// the mic test) runs the same instance instead of building another,
-    /// and choosing another model drops it.
-    #[test]
-    fn the_noise_model_stays_loaded_between_runs() {
-        let rt = tokio::runtime::Builder::new_current_thread()
+    fn quiet() -> EventSink {
+        Arc::new(|_| {})
+    }
+
+    /// The noise events, in order.
+    fn noise_events() -> (EventSink, Arc<Mutex<Vec<Option<NoiseOff>>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink: EventSink = {
+            let seen = seen.clone();
+            Arc::new(move |e| {
+                if let VoiceEvent::Noise { off } = e {
+                    seen.lock().push(off);
+                }
+            })
+        };
+        (sink, seen)
+    }
+
+    fn noise_suppression(on: bool) -> SettingsPatch {
+        SettingsPatch {
+            noise_suppression: Some(on),
+            ..Default::default()
+        }
+    }
+
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
-            .unwrap();
-        let kept = |c: &VoiceClient| c.inner.kept_model.lock().as_ref().map(|m| m.model());
+            .unwrap()
+    }
 
-        // A real model: built by the first run, kept after it.
-        let client = client_with("deepfilternet3");
+    fn kept(c: &VoiceClient) -> Option<NsModel> {
+        c.inner.kept_model.lock().as_ref().map(|m| m.model())
+    }
+
+    fn wait_until(what: &str, done: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !done() {
+            assert!(Instant::now() < deadline, "never happened: {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Waits until no model is being built ahead.
+    fn wait_for_prepare(c: &VoiceClient) {
+        wait_until("the build ahead ended", || {
+            c.inner.prepare.lock().building.is_none()
+        });
+    }
+
+    /// The noise model outlives the audio runtime: the next run (a call or
+    /// the mic test) runs the same instance instead of building another,
+    /// and turning noise suppression on or off drops it.
+    #[test]
+    fn the_noise_model_stays_loaded_between_runs() {
+        let rt = runtime();
+        // Built by the first run (off here, which builds without
+        // DPDFNet-2's weights), kept after it.
+        let client = client_with(false, NsOptions::default(), quiet());
         assert_eq!(kept(&client), None);
         rt.block_on(client.set_mic_test(true)).unwrap();
         assert_eq!(kept(&client), None, "in use");
         rt.block_on(client.set_mic_test(false)).unwrap();
-        assert_eq!(kept(&client), Some(NsModel::DeepFilterNet3));
+        assert_eq!(kept(&client), Some(NsModel::Off));
 
-        // The kept instance is the one the next run processes with.
+        // Turning noise suppression on drops it. The DPDFNet-2 kept instead
+        // is the instance the next run processes with, and comes back.
+        rt.block_on(client.configure(noise_suppression(true)))
+            .unwrap();
+        assert_eq!(kept(&client), None);
         let frames = Arc::new(AtomicU64::new(0));
-        *client.inner.kept_model.lock() = Some(Box::new(Counting(frames.clone())));
+        *client.inner.kept_model.lock() = Some(counting(&frames));
         rt.block_on(client.set_mic_test(true)).unwrap();
         std::thread::sleep(Duration::from_millis(300));
         let during = frames.load(Ordering::Relaxed);
         assert!(during >= 10, "{during} frames through the kept model");
         rt.block_on(client.set_mic_test(false)).unwrap();
-        assert_eq!(kept(&client), Some(NsModel::DeepFilterNet3));
+        assert_eq!(kept(&client), Some(NsModel::DpdfNet2));
         rt.block_on(client.set_mic_test(true)).unwrap();
         std::thread::sleep(Duration::from_millis(300));
         assert!(frames.load(Ordering::Relaxed) >= during + 10, "kept again");
         rt.block_on(client.set_mic_test(false)).unwrap();
 
-        // Choosing another model drops it.
-        rt.block_on(client.configure(SettingsPatch {
-            noise_model: Some("rnnoise".into()),
-            noise_model_manual: Some(true),
-            ..Default::default()
-        }))
-        .unwrap();
+        // Turning it off drops it.
+        rt.block_on(client.configure(noise_suppression(false)))
+            .unwrap();
         assert_eq!(kept(&client), None);
     }
 
-    /// Waits until no model is being built ahead.
-    fn wait_for_prepare(c: &VoiceClient) {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while c.inner.prepare.lock().building.is_some() {
-            assert!(Instant::now() < deadline, "the build ahead never ended");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
-
     /// Once asked (at launch), the client builds the settings' model before
-    /// any run needs it, the first run takes it, and a change of model
-    /// before the next run builds the new one.
+    /// any run needs it, the first run takes it, and turning noise
+    /// suppression on before the next run builds DPDFNet-2.
     #[test]
     fn the_noise_model_is_built_ahead_once_asked() {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let kept = |c: &VoiceClient| c.inner.kept_model.lock().as_ref().map(|m| m.model());
-        let client = client_with("deepfilternet3");
+        let rt = runtime();
+        let client = client_with(false, NsOptions::default(), quiet());
         rt.block_on(client.configure(SettingsPatch {
             mic_volume: Some(0.9),
             ..Default::default()
@@ -1680,29 +1725,31 @@ mod tests {
 
         client.prepare_noise_model();
         wait_for_prepare(&client);
-        assert_eq!(kept(&client), Some(NsModel::DeepFilterNet3));
+        assert_eq!(kept(&client), Some(NsModel::Off));
         // Asking again builds nothing more.
         client.prepare_noise_model();
         assert!(client.inner.prepare.lock().building.is_none());
 
         rt.block_on(client.set_mic_test(true)).unwrap();
         assert_eq!(kept(&client), None, "in use");
-        assert_eq!(
-            client.inner.stats().model,
-            NsModel::DeepFilterNet3.id(),
-            "the run's model"
-        );
+        assert_eq!(client.inner.stats().model, "off", "the run's model");
         rt.block_on(client.set_mic_test(false)).unwrap();
-        assert_eq!(kept(&client), Some(NsModel::DeepFilterNet3));
+        assert_eq!(kept(&client), Some(NsModel::Off));
 
-        rt.block_on(client.configure(SettingsPatch {
-            noise_model: Some("rnnoise".into()),
-            noise_model_manual: Some(true),
-            ..Default::default()
-        }))
-        .unwrap();
-        wait_for_prepare(&client);
-        assert_eq!(kept(&client), Some(NsModel::RnNoise));
+        // On: DPDFNet-2 is built ahead, or without its weights noise
+        // suppression is off for the session (the next test).
+        rt.block_on(client.configure(noise_suppression(true)))
+            .unwrap();
+        if weights() {
+            wait_until("DPDFNet-2 built ahead", || {
+                kept(&client) == Some(NsModel::DpdfNet2)
+            });
+        } else {
+            wait_until("off, built ahead instead", || {
+                kept(&client) == Some(NsModel::Off)
+            });
+            assert_eq!(*client.inner.noise_off.lock(), Some(NoiseOff::Unavailable));
+        }
     }
 
     /// A run that starts while its model is being built ahead waits for
@@ -1710,12 +1757,12 @@ mod tests {
     /// the settings moved away from meanwhile is not kept.
     #[test]
     fn a_run_waits_for_the_model_being_built_ahead() {
-        let client = client_with("deepfilternet3");
+        let client = client_with(true, NsOptions::default(), quiet());
         let inner = client.inner.clone();
         // A build ahead under way, as `prepare_model` marks one.
         let mark = |inner: &Inner| {
             let mut p = inner.prepare.lock();
-            p.building = Some((NsModel::DeepFilterNet3, p.generation));
+            p.building = Some((NsModel::DpdfNet2, p.generation));
             p.generation
         };
 
@@ -1726,7 +1773,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(300));
             assert!(!start.is_finished(), "the run waits for the build");
             assert!(inner.audio().is_none());
-            inner.prepared_model(generation, Some(Box::new(Counting(frames.clone()))));
+            inner.prepared_model(generation, NsModel::DpdfNet2, Some(counting(&frames)));
             start.join().unwrap().unwrap();
         });
         std::thread::sleep(Duration::from_millis(300));
@@ -1740,8 +1787,94 @@ mod tests {
         inner.kept_model.lock().take();
         let generation = mark(&inner);
         inner.forget_model();
-        inner.prepared_model(generation, Some(Box::new(Counting(frames.clone()))));
+        inner.prepared_model(generation, NsModel::DpdfNet2, Some(counting(&frames)));
         assert!(inner.kept_model.lock().is_none());
+    }
+
+    /// When DPDFNet-2 cannot load, calls and the mic test go on without
+    /// noise suppression, and the client says so once; turning it off and
+    /// on again tries again.
+    #[test]
+    fn a_model_that_cannot_load_leaves_noise_suppression_off_said_once() {
+        let rt = runtime();
+        let (events, said) = noise_events();
+        let missing = NsOptions {
+            models_dir: Some("/nonexistent-flux-models".into()),
+        };
+        let client = client_with(true, missing, events);
+
+        // A run that has to build it starts all the same.
+        rt.block_on(client.set_mic_test(true)).unwrap();
+        let stats = client.inner.stats();
+        assert!(stats.running);
+        assert_eq!(stats.model, "off");
+        assert_eq!(stats.noise_off, Some(NoiseOff::Unavailable));
+        rt.block_on(client.set_mic_test(false)).unwrap();
+        // The build ahead at launch and the next run say nothing more.
+        client.prepare_noise_model();
+        wait_until("off, built ahead", || kept(&client) == Some(NsModel::Off));
+        rt.block_on(client.set_mic_test(true)).unwrap();
+        rt.block_on(client.set_mic_test(false)).unwrap();
+        assert_eq!(*said.lock(), [Some(NoiseOff::Unavailable)]);
+
+        // Off clears the reason; on again tries the build ahead again.
+        rt.block_on(client.configure(noise_suppression(false)))
+            .unwrap();
+        assert_eq!(client.inner.stats().noise_off, None);
+        rt.block_on(client.configure(noise_suppression(true)))
+            .unwrap();
+        wait_until("the build ahead failed again", || {
+            client.inner.noise_off.lock().is_some()
+        });
+
+        // During a run, turning it on fails the same way and the run goes
+        // on, without it.
+        rt.block_on(client.configure(noise_suppression(false)))
+            .unwrap();
+        rt.block_on(client.set_mic_test(true)).unwrap();
+        let settings = rt
+            .block_on(client.configure(noise_suppression(true)))
+            .unwrap();
+        assert!(settings.noise_suppression);
+        let stats = client.inner.stats();
+        assert!(stats.running);
+        assert_eq!((stats.model.as_str(), stats.switching), ("off", false));
+        rt.block_on(client.set_mic_test(false)).unwrap();
+        let off = Some(NoiseOff::Unavailable);
+        assert_eq!(*said.lock(), [off, None, off, None, off]);
+    }
+
+    /// A computer that cannot keep up with DPDFNet-2 goes on without it:
+    /// the watchdog turns noise suppression off for the session after the
+    /// shortest warm-up, and the client says so once.
+    #[test]
+    fn a_computer_too_slow_for_noise_suppression_goes_on_without_it() {
+        let rt = runtime();
+        let (events, said) = noise_events();
+        let client = client_with(true, NsOptions::default(), events);
+        // DPDFNet-2 taking 8 ms of every 10.
+        let frames = Arc::new(AtomicU64::new(0));
+        *client.inner.kept_model.lock() = Some(Box::new(Stand {
+            frames: frames.clone(),
+            frame_ms: 8,
+        }));
+        rt.block_on(client.set_mic_test(true)).unwrap();
+        // The watchdog skips its first 2 s window, then needs two slow ones.
+        wait_until("noise suppression went off", || {
+            client.inner.noise_off.lock().is_some()
+        });
+        assert_eq!(*said.lock(), [Some(NoiseOff::TooSlow)]);
+        wait_until("off is heard", || {
+            let stats = client.inner.stats();
+            stats.model == "off" && !stats.switching
+        });
+        let n = frames.load(Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(frames.load(Ordering::Relaxed), n, "the slow model stopped");
+        rt.block_on(client.set_mic_test(false)).unwrap();
+        assert_eq!(kept(&client), Some(NsModel::Off));
+        assert_eq!(client.inner.stats().noise_off, Some(NoiseOff::TooSlow));
+        assert_eq!(said.lock().len(), 1);
     }
 
     /// The ticker sleeps while nothing runs, wakes when the audio runtime
@@ -1749,28 +1882,15 @@ mod tests {
     #[test]
     fn the_ticker_runs_only_while_audio_does() {
         let stats = Arc::new(AtomicU64::new(0));
-        let client = VoiceClient::new(ClientConfig {
-            backend: Arc::new(SimBackend),
-            settings: VoiceSettings {
-                noise_model: "off".into(),
-                noise_model_manual: true,
-                ..VoiceSettings::default()
-            },
-            ns_options: NsOptions::default(),
-            events: {
-                let stats = stats.clone();
-                Arc::new(move |e| {
-                    if matches!(e, VoiceEvent::Stats { .. }) {
-                        stats.fetch_add(1, Ordering::Relaxed);
-                    }
-                })
-            },
-        })
-        .unwrap();
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
+        let client = client_with(false, NsOptions::default(), {
+            let stats = stats.clone();
+            Arc::new(move |e| {
+                if matches!(e, VoiceEvent::Stats { .. }) {
+                    stats.fetch_add(1, Ordering::Relaxed);
+                }
+            })
+        });
+        let rt = runtime();
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(stats.load(Ordering::Relaxed), 0);
         rt.block_on(client.set_mic_test(true)).unwrap();

@@ -52,6 +52,23 @@ pub async fn can_access_channel(
     .await
 }
 
+/// Whether the user is the owner or an admin of the server that owns the channel.
+pub async fn is_channel_admin(
+    db: &SqlitePool,
+    user_id: &str,
+    channel_id: &str,
+) -> sqlx::Result<bool> {
+    let role: Option<String> = sqlx::query_scalar(
+        "SELECT m.role FROM memberships m JOIN channels c ON c.server_id = m.server_id
+         WHERE c.id = ? AND m.user_id = ?",
+    )
+    .bind(channel_id)
+    .bind(user_id)
+    .fetch_optional(db)
+    .await?;
+    Ok(role.as_deref().is_some_and(is_admin))
+}
+
 /// 404 if the channel does not exist, 403 if the caller is not a member of its server.
 pub async fn require_channel_access(
     db: &SqlitePool,

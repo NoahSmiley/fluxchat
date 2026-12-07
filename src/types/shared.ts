@@ -26,6 +26,47 @@ export interface UpdateServerRequest {
   name?: string;
 }
 
+/** What the owner or an admin did to a server (the server's `crate::audit` says what each holds). */
+export type AuditAction =
+  | "member_role_update" | "member_remove" | "member_move"
+  | "channel_create" | "channel_update" | "channel_delete" | "channel_reorder"
+  | "message_delete" | "message_pin" | "message_unpin" | "poll_end"
+  | "emoji_create" | "emoji_delete"
+  | "sticker_create" | "sticker_update" | "sticker_delete"
+  | "sound_create" | "sound_update" | "sound_delete"
+  | "server_update";
+
+export interface AuditActor {
+  id: string;
+  username: string;
+  image: string | null;
+}
+
+export interface AuditEntry {
+  id: number;
+  action: AuditAction;
+  /** member, channel, voice_channel, category, room, thread, channels, message, emoji, sticker, sound, server. */
+  targetType: string;
+  targetId: string | null;
+  /** The target's name when it was done (a message's: its author's). */
+  targetName: string | null;
+  /** Old and new values (`{ from, to }`) and the like, by action. */
+  details: Record<string, unknown>;
+  createdAt: string;
+  actor: AuditActor;
+}
+
+/** A page of a server's audit log, newest first. */
+export interface AuditLogPage {
+  items: AuditEntry[];
+  /** The last entry's id: pass it back for the next, older page. */
+  cursor: number | null;
+  hasMore: boolean;
+  /** Everyone who appears in the log. */
+  actors: AuditActor[];
+  retentionDays: number;
+}
+
 export interface SoundboardSound {
   id: string;
   serverId: string;
@@ -52,6 +93,63 @@ export interface CustomEmoji {
   createdAt: string;
 }
 
+/**
+ * One of the server's stickers (crates/server/src/routes/stickers.rs): an image upload, PNG (APNG
+ * too), GIF or WebP by its bytes, at most 1024 pixels on a side. A message that is exactly
+ * `<sticker:ID>` (after a reply quote) shows it.
+ */
+export interface Sticker {
+  id: string;
+  serverId: string;
+  name: string;
+  attachmentId: string;
+  filename: string;
+  contentType: string;
+  width: number;
+  height: number;
+  uploaderId: string;
+  uploaderUsername: string;
+  uploaderImage: string | null;
+  createdAt: string;
+}
+
+/** One of a GIF's files, by the server's media proxy (`/api/embed-media/{id}`): never the provider's address. */
+export interface GifMedia {
+  id: string;
+  width: number;
+  height: number;
+  contentType: string;
+}
+
+/** A GIF from the server's provider (crates/server/src/gifs). */
+export interface Gif {
+  /** The provider's id for it. */
+  id: string;
+  title: string;
+  /** Its page on the provider's site: what a message that sends it says. */
+  url: string;
+  /** The picker's animation. */
+  preview: GifMedia;
+  /** The message's: an MP4 played as a looping, muted video. */
+  full: GifMedia;
+}
+
+/** Whether GIFs are on; for admins, whether the server needs a key. */
+export interface GifStatus {
+  enabled: boolean;
+  /** The provider's name ("KLIPY"), which the search field names. */
+  provider?: string;
+  /** Where its share links start, to tell a GIF's link in a DM. */
+  shareUrl?: string;
+  keyMissing?: boolean;
+}
+
+export interface GifPage {
+  gifs: Gif[];
+  /** The page to ask for next, if there is one. */
+  next: number | null;
+}
+
 export interface EmojiFavorites {
   /** Native Unicode emoji. */
   standard: string[];
@@ -73,6 +171,29 @@ export interface Channel {
 }
 
 export type ChannelType = "text" | "voice" | "category";
+
+/**
+ * A thread: a conversation started from a text channel's message, kept as a channel of its own,
+ * so its id is that channel's (its messages, typing and subscription go by it). Channels only.
+ */
+export interface Thread {
+  id: string;
+  serverId: string;
+  parentChannelId: string;
+  name: string;
+  /** The message it started from; null once that message is deleted. */
+  starterMessageId: string | null;
+  creatorId: string;
+  createdAt: string;
+  lastMessageAt: string;
+  /** Its messages, not counting the one it started from. */
+  messageCount: number;
+  /** No message for three days: out of the lists of active threads until the next one. */
+  archived: boolean;
+  archivedAt: string | null;
+  /** Whether you follow it: in answers to you, never in gateway events. */
+  following?: boolean;
+}
 
 export interface VoiceParticipant {
   userId: string;
@@ -165,6 +286,37 @@ export interface Embed {
   timestamp?: string;
 }
 
+/** One answer's votes. */
+interface PollTally {
+  count: number;
+  /** Who chose it, in the order they voted. */
+  voterIds: string[];
+}
+
+/**
+ * A poll as you may see it (the server's `polls`): each answer's votes only once you have voted, or
+ * once it has ended; how many have voted always.
+ */
+export interface Poll {
+  question: string;
+  answers: string[];
+  multi: boolean;
+  endsAt: string;
+  ended: boolean;
+  voterCount: number;
+  /** In the answers' order. */
+  results?: PollTally[];
+}
+
+/** A poll as its author posts it, with `send_message` (channels only). */
+export interface NewPoll {
+  question: string;
+  answers: string[];
+  multi: boolean;
+  /** 1, 4, 8, 24, 72 or 168. */
+  durationHours: number;
+}
+
 export interface Message {
   id: string;
   channelId: string;
@@ -177,6 +329,36 @@ export interface Message {
   embeds?: Embed[];
   /** The author removed the embeds. */
   suppressEmbeds?: boolean;
+  /** When an admin pinned it, and who; absent while it isn't pinned. */
+  pinnedAt?: string;
+  pinnedBy?: string;
+  /** A forward's copy of the original, which it shows; `content` then holds that text with the mentions defused. */
+  forward?: ForwardedMessage;
+  /** The message is a poll, and `content` its question. */
+  poll?: Poll;
+  /** The thread it started (history pages, kept current from the gateway). */
+  thread?: Thread;
+}
+
+/**
+ * What a forward holds of the message it forwards, as it was (Discord's message snapshot): its text,
+ * files and embeds, and where it came from. A forward of a forward holds the first original.
+ */
+export interface ForwardedMessage {
+  messageId: string;
+  channelId: string;
+  authorId: string;
+  content: string;
+  createdAt: string;
+  editedAt?: string;
+  /** The forward's own copies of the files, which outlive the original. */
+  attachments?: Attachment[];
+  embeds?: Embed[];
+  /**
+   * Its original was a direct message, which the server can't read: this is what the forwarder's
+   * app said it was, by name (`messageId` and `channelId` are then the DM's). Shown as their word.
+   */
+  told?: { authorName: string; place?: string };
 }
 
 export interface Reaction {
@@ -352,7 +534,8 @@ export type E2EEServerEvent =
 
 export type WSClientEvent =
   | E2EEClientEvent
-  | { type: "send_message"; channelId: string; content: string; attachmentIds?: string[] }
+  /** With a poll, `content` is its question. */
+  | { type: "send_message"; channelId: string; content: string; attachmentIds?: string[]; poll?: NewPoll }
   | { type: "typing_start"; channelId: string }
   | { type: "typing_stop"; channelId: string }
   | { type: "join_channel"; channelId: string }
@@ -374,7 +557,19 @@ export type WSClientEvent =
   | { type: "room_knock"; channelId: string }
   /** Linking a computer (docs/E2EE.md): to one of this account's connections, or to all its others. */
   | { type: "dm_link"; to?: number; payload: object }
-  | { type: "ping" };
+  | { type: "ping" }
+  // Pins (admins)
+  | { type: "pin_message"; messageId: string }
+  | { type: "unpin_message"; messageId: string }
+  // Forwarding: a channel message into a text channel of the same server, or a direct message with
+  // what this app read of it (the server can't).
+  | {
+    type: "forward_message"; messageId: string; channelId: string;
+    snapshot?: { authorName: string; place?: string; content: string; createdAt: string };
+  }
+  // Polls: `answers` index the poll's answers and replace your earlier vote; none takes it back.
+  | { type: "poll_vote"; messageId: string; answers: number[] }
+  | { type: "poll_end"; messageId: string };
 
 export type WSServerEvent =
   | E2EEServerEvent
@@ -412,6 +607,19 @@ export type WSServerEvent =
   | { type: "dm_key_backup_changed"; version: number }
   | { type: "dm_key_share"; dmChannelId: string }
   | { type: "dm_link"; from: number; payload: unknown }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string }
+  /** Pins: a message was pinned, or unpinned (both null). */
+  | { type: "message_pin"; messageId: string; channelId: string; pinnedAt: string | null; pinnedBy: string | null }
+  // Polls. How many have voted, to everyone in the channel; `voted: false` comes only to your own
+  // connections after you took your vote back.
+  | { type: "poll_update"; messageId: string; channelId: string; voterCount: number; voted?: false }
+  /** Each answer's votes: to voters after every vote, and to everyone when the poll ends. */
+  | { type: "poll_results"; messageId: string; channelId: string; voterCount: number; results: PollTally[]; ended: boolean }
+  // Stickers: the server's set changed; load it again.
+  | { type: "stickers_changed"; serverId: string }
+  // Threads (src/stores/chat/threads.ts).
+  | { type: "thread_created"; thread: Thread }
+  | { type: "thread_update"; thread: Thread }
+  | { type: "thread_deleted"; threadId: string; parentChannelId: string; serverId: string; starterMessageId: string | null };
 
 export type WSServerEventOf<T extends WSServerEvent["type"]> = Extract<WSServerEvent, { type: T }>;

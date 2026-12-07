@@ -19,6 +19,11 @@ interface KeybindsState {
   keybinds: KeybindEntry[];
   /** Which action is currently being recorded (user clicked "Set Keybind") */
   recording: KeybindAction | null;
+  /**
+   * macOS: whether Flux may hear the push-to-talk key while another app is in front (Input
+   * Monitoring); null until checked, and on Windows, whose hook needs nothing.
+   */
+  inputMonitoring: boolean | null;
 
   setKeybind: (action: KeybindAction, key: string, label: string) => void;
   clearKeybind: (action: KeybindAction) => void;
@@ -33,6 +38,7 @@ export const useKeybindsStore = create<KeybindsState>()(
     (set) => ({
       keybinds: ACTIONS.map((action) => ({ action, key: null, label: null })),
       recording: null,
+      inputMonitoring: null,
 
       setKeybind: (action, key, label) => set((state) => ({
         keybinds: state.keybinds.map((kb) => (kb.action === action ? { ...kb, key, label } : kb)),

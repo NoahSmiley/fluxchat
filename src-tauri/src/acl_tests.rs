@@ -19,6 +19,9 @@ use tauri::{WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use crate::commands::COMMANDS;
 
 const CAPABILITIES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/capabilities");
+/// The origin of the app's own pages as Tauri sees it on this platform: a custom scheme on
+/// macOS, plain http on Windows (`useHttpsScheme` is off).
+const APP_ORIGIN: &str = if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" };
 
 fn capability(name: &str) -> Value {
     let path = Path::new(CAPABILITIES).join(name);
@@ -305,8 +308,8 @@ fn ipc_runs_commands_for_the_main_windows_own_pages() {
     let main = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default())
         .build()
         .unwrap();
-    assert!(ask(&main, "device_name", "tauri://localhost", true).is_ok());
-    assert!(ask(&main, "native_logs", "tauri://localhost", false).is_ok());
+    assert!(ask(&main, "device_name", APP_ORIGIN, true).is_ok());
+    assert!(ask(&main, "native_logs", APP_ORIGIN, false).is_ok());
 }
 
 #[test]
@@ -319,8 +322,8 @@ fn ipc_refuses_pop_outs_and_remote_frames() {
         .build()
         .unwrap();
     // A pop-out's own page: popout.json grants no command.
-    assert!(ask(&popout, "device_name", "tauri://localhost", true).is_err());
-    assert!(ask(&popout, "native_logs", "tauri://localhost", false).is_err());
+    assert!(ask(&popout, "device_name", APP_ORIGIN, true).is_err());
+    assert!(ask(&popout, "native_logs", APP_ORIGIN, false).is_err());
     // A player's frame in the main window (WebView2 gives it the bridge): not local, so nothing.
     assert!(ask(
         &main,
@@ -373,7 +376,7 @@ fn an_emitted_key_event_never_reaches_push_to_talk() {
         });
     }
 
-    for (webview, origin) in [(&popout, "tauri://localhost"), (&main, "tauri://localhost")] {
+    for (webview, origin) in [(&popout, APP_ORIGIN), (&main, APP_ORIGIN)] {
         for event in ["global-key-down", "global-key-up"] {
             let body = InvokeBody::Json(serde_json::json!({ "event": event, "payload": null }));
             let answer = ask_with(webview, "plugin:event|emit", origin, true, body);

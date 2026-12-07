@@ -5,6 +5,7 @@ import { useChatStore } from "@/stores/chat/index.js";
 import { Dialog, IconButton } from "@/components/ui/index.js";
 import { SoundboardTab } from "./music/SoundboardTab.js";
 import { AppearanceTab } from "./settings/AppearanceTab.js";
+import { AuditLogTab } from "./settings/audit/AuditLogTab.js";
 import { DebugTab } from "./settings/DebugTab.js";
 import { EmojiTab } from "./settings/EmojiTab.js";
 import { KeybindsTab } from "./settings/KeybindsTab.js";
@@ -13,6 +14,7 @@ import { PrivacyTab } from "./settings/PrivacyTab.js";
 import { ProfileTab } from "./settings/ProfileTab.js";
 import { ServerMembersTab } from "./settings/ServerMembersTab.js";
 import { ServerOverviewTab } from "./settings/ServerOverviewTab.js";
+import { StickersTab } from "./settings/StickersTab.js";
 import { UpdatesTab } from "./settings/UpdatesTab.js";
 import { VoiceTab } from "./settings/VoiceTab.js";
 
@@ -34,7 +36,10 @@ const SERVER_TABS = {
   "server-overview": "Overview",
   "server-members": "Members",
   "server-emojis": "Emojis",
+  "server-stickers": "Stickers",
   "server-soundboard": "Soundboard",
+  // Admins only.
+  "server-audit": "Audit log",
 } as const;
 
 const TAB_LABELS = { ...USER_TABS, ...APP_TABS, ...SERVER_TABS };
@@ -52,7 +57,9 @@ export function SettingsModal() {
   const server = useChatStore((s) => s.servers.find((sv) => sv.id === s.activeServerId));
   // Stays mounted while closed, so reopening returns to the last page.
   const [activeTab, setActiveTab] = useState<SettingsTab>("profile");
-  const tab = !server && activeTab.startsWith("server-") ? "profile" : activeTab;
+  const isAdmin = server?.role === "owner" || server?.role === "admin";
+  // Someone demoted while reading the audit log lands on the server's overview.
+  const tab = !server && activeTab.startsWith("server-") ? "profile" : !isAdmin && activeTab === "server-audit" ? "server-overview" : activeTab;
   const [scrolled, setScrolled] = useState(false);
   // Opening puts focus on the current page's nav item, so Tab starts from where you are.
   const activeItem = useRef<HTMLButtonElement>(null);
@@ -84,7 +91,7 @@ export function SettingsModal() {
         <nav className="settings-nav" aria-label="Settings">
           {group("User", tabsOf(USER_TABS))}
           {group("App", tabsOf(APP_TABS))}
-          {server?.name && group(server.name, tabsOf(SERVER_TABS))}
+          {server?.name && group(server.name, tabsOf(SERVER_TABS).filter((t) => isAdmin || t !== "server-audit"))}
         </nav>
 
         <div className="settings-main">
@@ -109,7 +116,9 @@ export function SettingsModal() {
             {server && tab === "server-overview" && <ServerOverviewTab server={server} />}
             {server && tab === "server-members" && <ServerMembersTab server={server} />}
             {server && tab === "server-emojis" && <EmojiTab server={server} />}
+            {server && tab === "server-stickers" && <StickersTab server={server} />}
             {server && tab === "server-soundboard" && <SoundboardTab serverId={server.id} />}
+            {server && tab === "server-audit" && <AuditLogTab server={server} />}
           </div>
         </div>
       </div>

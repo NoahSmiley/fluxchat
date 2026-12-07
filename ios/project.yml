@@ -1,0 +1,83 @@
+# The iPhone app. Generate the project with `xcodegen generate` in this folder.
+name: Flux
+options:
+  bundleIdPrefix: me.athion
+  deploymentTarget:
+    iOS: "18.0"
+  xcodeVersion: "26.0"
+  createIntermediateGroups: true
+packages:
+  FluxKit:
+    path: FluxKit
+settings:
+  base:
+    DEVELOPMENT_TEAM: "8656625Z2P"
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "6.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    DEAD_CODE_STRIPPING: YES
+targets:
+  Flux:
+    type: application
+    platform: iOS
+    sources:
+      - path: Flux
+    dependencies:
+      - package: FluxKit
+        product: FluxProtocol
+      - package: FluxKit
+        product: FluxChat
+    info:
+      path: Flux/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Flux
+        CFBundleName: Flux
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        LSApplicationCategoryType: public.app-category.social-networking
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIUserInterfaceStyle: Dark
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UIAppFonts:
+          - InterVariable.ttf
+        # Debug builds reach the dev stack on this Mac; nothing else goes without TLS.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        FluxServerURL: "$(FLUX_SERVER_URL)"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: me.athion.flux
+        PRODUCT_NAME: Flux
+        GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+      configs:
+        Debug:
+          FLUX_SERVER_URL: "http://127.0.0.1:5250"
+        Release:
+          FLUX_SERVER_URL: "https://flux.athion.me"
+    scheme:
+      testTargets:
+        - FluxUITests
+  FluxUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: FluxUITests
+    dependencies:
+      - target: Flux
+      # The tests drive a second person through the app's own REST and gateway client.
+      - package: FluxKit
+        product: FluxProtocol
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: me.athion.flux.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Flux

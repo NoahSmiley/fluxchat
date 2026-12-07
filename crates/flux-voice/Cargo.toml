@@ -22,8 +22,8 @@ livekit = { version = "=0.12.1", features = ["native-tls"] }
 # remote audio pull, the Opus FEC floor, NetEq's resume rule.
 webrtc-sys = "=0.3.55"
 cpal = "0.18.2"
-# Already in the build through libDF; the async sinc resamplers do device
-# rate conversion and clock drift correction without allocating.
+# The async sinc resamplers do device rate conversion and clock drift
+# correction without allocating.
 rubato = "0.14.1"
 rtrb = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }

@@ -80,7 +80,6 @@ enum DeviceCmd {
 
 pub struct AudioRuntime {
     controller: Mutex<EngineController>,
-    ns_options: NsOptions,
     pub(crate) engine_stats: EngineStats,
     pub(crate) capture: Arc<CaptureShared>,
     capture_tx: Mutex<Option<Sender<CaptureCmd>>>,
@@ -109,30 +108,37 @@ fn engine_config(config: &AudioConfig) -> EngineConfig {
     }
 }
 
-/// Builds the noise model a runtime started with `config` would build (the
-/// light model when the chosen one's weights are missing), to hand to
-/// [`AudioRuntime::start`] as `kept`. Blocking: up to a few hundred ms.
+/// Builds `config.noise_model`, for [`AudioRuntime::start`] or
+/// [`AudioRuntime::set_noise_model`]. Blocking: up to a few hundred ms.
+/// DPDFNet-2 fails to build when its weights are missing or do not load
+/// (a panic while loading counts as that too); the failure is logged here.
 pub fn build_noise_model(config: &AudioConfig) -> Result<Box<dyn NoiseSuppressor>, VoiceError> {
-    Ok(VoiceEngine::build_model(&engine_config(config))?)
+    let model = config.noise_model;
+    let engine_config = engine_config(config);
+    let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        VoiceEngine::build_model(&engine_config)
+    }));
+    let error = match built {
+        Ok(Ok(ns)) => return Ok(ns),
+        Ok(Err(e)) => VoiceError::from(e),
+        Err(_) => VoiceError::Audio(format!("{model} panicked while loading")),
+    };
+    log::warn!("noise model {model} could not be built: {error}");
+    Err(error)
 }
 
 impl AudioRuntime {
-    /// Builds the engine, then starts the threads and opens the devices.
-    /// Building the noise model can take a few hundred ms; `kept`, a model
-    /// built ahead ([`build_noise_model`]) or one a previous runtime handed
-    /// back from [`AudioRuntime::shutdown`], is used instead when given. Call
-    /// off the UI thread.
+    /// Builds the engine around `ns`, a noise model built ahead
+    /// ([`build_noise_model`]) or one a previous runtime handed back from
+    /// [`AudioRuntime::shutdown`], then starts the threads and opens the
+    /// devices. Call off the UI thread.
     pub fn start(
         backend: Arc<dyn AudioBackend>,
         config: &AudioConfig,
         notify: DeviceNotify,
-        kept: Option<Box<dyn NoiseSuppressor>>,
+        ns: Box<dyn NoiseSuppressor>,
     ) -> Result<Arc<Self>, VoiceError> {
-        let engine_config = engine_config(config);
-        let mut engine = match kept {
-            Some(ns) => VoiceEngine::with_suppressor(engine_config, ns),
-            None => VoiceEngine::new(engine_config)?,
-        };
+        let mut engine = VoiceEngine::with_suppressor(engine_config(config), ns);
         let controller = engine.controller().expect("fresh engine");
         let render_sink = engine.render_sink().expect("fresh engine");
         let engine_stats = engine.stats();
@@ -179,7 +185,6 @@ impl AudioRuntime {
         let (device_tx, device_rx) = mpsc::channel();
         let rt = Arc::new(Self {
             controller: Mutex::new(controller),
-            ns_options: config.ns_options.clone(),
             engine_stats,
             capture: capture.clone(),
             capture_tx: Mutex::new(Some(capture_tx.clone())),
@@ -248,22 +253,11 @@ impl AudioRuntime {
         let _ = self.device_tx.send(DeviceCmd::SetOutput(id));
     }
 
-    /// Builds the model on the calling thread (up to a few hundred ms), then
-    /// hands it to the engine, which warms it up while the current model
-    /// plays and crossfades to it once it has settled. With `now` (the current
-    /// model cannot keep up) it is heard after the shortest warm-up (200 ms)
-    /// instead, so the two do not run side by side for seconds.
-    pub fn set_noise_model(&self, model: NsModel, now: bool) -> Result<(), VoiceError> {
-        let ns = model
-            .build(&self.ns_options)
-            .map_err(flux_audio::EngineError::from)?;
-        let mut controller = self.controller.lock();
-        if now {
-            controller.replace_suppressor(ns)?;
-        } else {
-            controller.install_suppressor(ns)?;
-        }
-        Ok(())
+    /// Hands a built noise model ([`build_noise_model`]) to the engine,
+    /// which warms it up while the current one plays and crossfades to it
+    /// once it has settled (2 s for DPDFNet-2, 200 ms for off).
+    pub fn set_noise_model(&self, ns: Box<dyn NoiseSuppressor>) -> Result<(), VoiceError> {
+        Ok(self.controller.lock().install_suppressor(ns)?)
     }
 
     pub fn set_echo_cancellation(&self, on: bool) -> Result<(), VoiceError> {

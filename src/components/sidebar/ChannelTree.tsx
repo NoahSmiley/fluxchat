@@ -8,6 +8,7 @@ import { isMuteActive, useNotifStore } from "@/stores/notifications.js";
 import type { SidebarOverlay } from "./ChannelSidebarMenus.js";
 import { ChannelIcon, DRAG_ACTIVATION, SortableChannelItem } from "./SortableChannelItem.js";
 import { useChannelReorder } from "./useChannelReorder.js";
+import { SidebarThreads } from "@/components/chat/threads/SidebarThreads.js";
 
 const NOTHING_COLLAPSED = new Set<string>();
 
@@ -73,6 +74,9 @@ export function ChannelTree({ serverId, isOwnerOrAdmin, collapsed, onToggleColla
         <SortableContext items={rows.map((r) => r.node.channel.id)} strategy={verticalListSortingStrategy}>
           {rows.map(({ node, hidden }) => {
             const ch = node.channel;
+            const isMuted = ch.type === "category"
+              ? isMuteActive(mutedCategories[ch.id])
+              : isMuteActive(mutedChannels[ch.id]) || (!!ch.parentId && isMuteActive(mutedCategories[ch.parentId]));
             return (
               <SortableChannelItem
                 key={ch.id}
@@ -81,9 +85,7 @@ export function ChannelTree({ serverId, isOwnerOrAdmin, collapsed, onToggleColla
                 isActive={ch.id === activeChannelId}
                 isUnread={unreadChannels.has(ch.id) && ch.id !== activeChannelId}
                 mentionCount={mentionCounts[ch.id] ?? 0}
-                isMuted={ch.type === "category"
-                  ? isMuteActive(mutedCategories[ch.id])
-                  : isMuteActive(mutedChannels[ch.id]) || (!!ch.parentId && isMuteActive(mutedCategories[ch.parentId]))}
+                isMuted={isMuted}
                 isCollapsed={collapsed.has(ch.id)}
                 isOwnerOrAdmin={isOwnerOrAdmin}
                 isDropTarget={ch.type === "category" && reorder.dropTargetCategoryId === ch.id}
@@ -91,7 +93,9 @@ export function ChannelTree({ serverId, isOwnerOrAdmin, collapsed, onToggleColla
                 onSelect={() => ch.type !== "category" && selectChannel(ch.id)}
                 onSettings={() => onOverlay({ kind: "settings", channel: ch })}
                 onContextMenu={(e, channel) => onOverlay({ kind: "channelMenu", x: e.clientX, y: e.clientY, channel })}
-              />
+              >
+                {ch.type === "text" && <SidebarThreads channelId={ch.id} channelName={ch.name} depth={node.depth} muted={isMuted} />}
+              </SortableChannelItem>
             );
           })}
         </SortableContext>
