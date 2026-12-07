@@ -63,6 +63,8 @@ export class FakeServer {
   private readonly grants = new Map<string, string>();
   /** Signed-in sessions, one for each apiFor() (a computer signing in): session to user. */
   private readonly sessions = new Map<string, string>();
+  /** Calls in progress through apiFor(), which settle() waits for. */
+  private readonly inFlight = new Set<Promise<unknown>>();
 
   constructor(public legacy = false) {}
 
@@ -118,11 +120,22 @@ export class FakeServer {
   }
 
   /** Waits until every event sent so far, and the work it started, is done. */
+  /**
+   * Waits until no event is pending and no call is in progress, including work they start in the
+   * background (a computer writing a pin it just learned). While writes are held, events only.
+   */
   async settle(): Promise<void> {
-    while (this.pending.length) {
-      const now = this.pending;
+    for (let quiet = 0, rounds = 0; quiet < 3 && rounds < 500; rounds++) {
+      await new Promise((r) => setTimeout(r, 0));
+      const calls = this.held ? [] : [...this.inFlight];
+      if (!this.pending.length && !calls.length) {
+        quiet++;
+        continue;
+      }
+      quiet = 0;
+      const now = [...this.pending, ...calls];
       this.pending = [];
-      await Promise.all(now);
+      await Promise.allSettled(now);
     }
   }
 
@@ -184,7 +197,11 @@ export class FakeServer {
     const routes = this.routesFor(userId, session);
     return Object.fromEntries(Object.entries(routes).map(([name, route]) => [name, (...args: unknown[]) => {
       if (!this.sessions.has(session)) return Promise.reject(new ApiError(401, { error: "Not signed in" }));
-      return (route as (...a: unknown[]) => Promise<unknown>)(...args);
+      const call = (route as (...a: unknown[]) => Promise<unknown>)(...args);
+      this.inFlight.add(call);
+      const done = () => this.inFlight.delete(call);
+      call.then(done, done);
+      return call;
     }])) as unknown as DMKeysApi;
   }
 

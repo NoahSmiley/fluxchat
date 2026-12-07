@@ -168,10 +168,11 @@ describe("review 2 PoCs", () => {
     await pc.account.setUp(generateRecoveryKey());
     await mac.send(DM, "bob", "hi bob"); // the Mac meets Bob and writes a version, signed by the Mac
     await server.settle();
-    const macId = mac.account.local!.deviceId;
     const winId = win.account.local!.deviceId;
     const laptopId = laptop.account.local!.deviceId;
-    const old = [...server.user("alice").backups].reverse().find((b) => b.writer === macId && b.deviceKeys[winId])!;
+    // An old version one of her computers signed, with a seal for Windows. (Which computer writes
+    // the pin for Bob first is a race: all of hers hear that Bob set up.)
+    const old = [...server.user("alice").backups].reverse().find((b) => b.writer && b.deviceKeys[winId])!;
     expect(old).toBeTruthy();
 
     await mac.account.removeDevice(laptopId, generateRecoveryKey(), server.approve("alice"));
