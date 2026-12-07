@@ -1395,9 +1395,18 @@ export class DMKeyAccount {
         if (theirs) quiet[id] = theirs;
         else delete quiet[id];
       }
+      // But a version whose entry for someone isn't the key kept here and is older (stale, or
+      // planted by a stolen computer and dated back) is written over: a computer joining from it
+      // would take that entry as it is. (The version as the server holds it: taken, it is kept here
+      // as this computer keeps people's keys.)
+      const served = caught.state === "current" ? await this.openWith(latest, caught.trusted.backupKey) : null;
+      const stale = !!served && Object.entries(base.contacts).some(([id, kept]) => {
+        const theirs = served.contacts[id];
+        return !!theirs && theirs.keyId !== kept.keyId && theirs.seenAt < kept.seenAt;
+      });
       // A version tampered with is written over all the same, so the server holds the account's
       // own ring again (a computer joining from it would take it as it is).
-      if (options.skipIfSame && caught.state === "current" && !caught.tampered && sameRing(next.ring, { ...caught.trusted.ring, contacts: quiet })) {
+      if (options.skipIfSame && caught.state === "current" && !caught.tampered && !stale && sameRing(next.ring, { ...caught.trusted.ring, contacts: quiet })) {
         await this.useRing(this.withPending(base), "ready");
         return;
       }
