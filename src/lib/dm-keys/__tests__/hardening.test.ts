@@ -504,6 +504,8 @@ describe("DM keys, hardened", () => {
     expect(pc.account.notices.has("alice")).toBe(false);
     expect(messageHeader(toAlice.ciphertext)?.to).toBe(newKey);
     expect(await mac.read(toAlice, "bob")).toBe("to your new key");
+    // Re-sharing to Bob isn't refused either, as sending isn't (it was, as out of date).
+    await expect(mac.account.reshare(DM, "bob")).resolves.toBeTypeOf("number");
     // Putting the Mac's version back removes the laptop again; then Alice writes as before.
     expect(await mac.account.restoreChange()).toEqual({ action: "remove", deviceId: laptopId, keyId: newKey });
     await mac.account.restoreServer(server.approve("alice"));

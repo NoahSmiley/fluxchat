@@ -1691,7 +1691,8 @@ export class DMKeyAccount {
   async reshare(dmChannelId: string, otherUserId: string, keyId?: string): Promise<number> {
     const known = this.contacts()[otherUserId];
     if (this.changeWaits(otherUserId, null)) throw new SendHeld();
-    if (this.serverCurrent && this.sendKey && this.sendKey.id !== this.serverCurrent) throw new KeyOutOfDate();
+    // As for sending: the server's key being another is news only when the server isn't behind.
+    if (this.serverCurrent && this.sendKey && this.sendKey.id !== this.serverCurrent && !this.serverBehind) throw new KeyOutOfDate();
     if (!this.sendKey || !known || (keyId !== undefined && known.keyId !== keyId)) throw new Error("Accept their new key first");
     const jwk = parseWireKey(known.publicKey);
     if (!jwk) throw new Error("No key to share with");
