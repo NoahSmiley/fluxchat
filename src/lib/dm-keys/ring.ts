@@ -62,6 +62,22 @@ export interface ContactKey {
    * server lists (a flood of uploads pushes older keys out of what it returns).
    */
   opened?: string[];
+  /**
+   * The computer of the account whose view of them this is, and its signature over the entry
+   * (contactStatement): another computer takes an entry only from a computer of the account it
+   * knows and that wasn't removed, so one a stolen computer wrote is dropped with its removal.
+   */
+  by?: string;
+  sig?: string;
+}
+
+/**
+ * What a computer signs for its entry for someone: the key, whether they set up, when it was seen,
+ * and who signs. Which keys of theirs it saw or opened isn't covered: those are merged across
+ * computers, and each counts only the keys it took itself.
+ */
+export function contactStatement(accountId: string, contactId: string, c: ContactKey): Uint8Array<ArrayBuffer> {
+  return utf8(JSON.stringify(["flux-dm-contact-v1", accountId, contactId, c.keyId, c.publicKey, c.setUp, c.seenAt, c.by ?? null]));
 }
 
 /** Keys kept in a contact's `opened`. */

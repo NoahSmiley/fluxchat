@@ -35,8 +35,8 @@ import {
 } from "./primitives.js";
 import { openBackupKey, parseRecoveryKey, sealBackupKey } from "./recovery-key.js";
 import {
-  addKeys, after, emptyRing, isConversationKey, MAX_CONVERSATION_KEYS, MAX_OPENED, mergeContacts, mergeConversationKeys, mergeRings, newStoredKey, nowIso,
-  deviceStatement, fromTheFuture, openForDevice, openRing, samePoint, sealForDevice, sealRing, soundRing, storedKeyId, type ContactKey, type Ring, type RingDevice,
+  addKeys, after, contactStatement, emptyRing, isConversationKey, MAX_CONVERSATION_KEYS, MAX_OPENED, mergeContacts, mergeConversationKeys, mergeRings,
+  newStoredKey, nowIso, deviceStatement, fromTheFuture, openForDevice, openRing, samePoint, sealForDevice, sealRing, soundRing, storedKeyId, type ContactKey, type Ring, type RingDevice,
   type StoredKey,
 } from "./ring.js";
 import { MAX_SHARE_LEN, MAX_SHARES, sharedKeys } from "./shares.js";
@@ -352,6 +352,8 @@ export class DMKeyAccount {
   private readonly theirs = new Map<string, Promise<Theirs>>();
   /** People whose keys were fetched before this computer's latest start: fetched again before sending. */
   private readonly stale = new Set<string>();
+  /** A computer joining is taking its first look at the account (checkRing: the account's entries win). */
+  private firstLook = false;
   /** Key shares already tried, per conversation, and the passes over them running or queued. */
   private readonly sharesDone = new Map<string, Set<string>>();
   private readonly sharesRunning = new Map<string, Promise<boolean>>();
@@ -1366,15 +1368,45 @@ export class DMKeyAccount {
     if (first) local.knownDevices = known;
     const had = this.contacts();
     const contacts: Record<string, ContactKey> = {};
-    for (const [id, c] of Object.entries(ring.contacts)) {
-      const mine = had[id];
-      let taken: ContactKey | undefined = c;
-      if (fromTheFuture(c)) {
+    const listed = this.serverListing();
+    const refresh: string[] = [];
+    // Whom this computer kept an entry for from the version before: a version that leaves one out
+    // (a computer that couldn't take another's entry, so wrote none) costs nobody what it keeps,
+    // and this computer writes it back (write).
+    const before = local.ring?.contacts ?? {};
+    for (const id of new Set([...Object.keys(ring.contacts), ...Object.keys(before)])) {
+      // What a computer removed since kept for them is nobody's word any more: it stays only as
+      // this computer's own, and only while the server names that key as theirs.
+      let mine: ContactKey | undefined = had[id];
+      if (mine?.by && mine.by !== local.deviceId && removed.has(mine.by)) mine = await this.ownIfCurrent(id, mine, listed);
+      const offered = ring.contacts[id] ?? mine;
+      if (!offered) continue;
+      // Another computer's entry is taken only if a computer of the account vouches for it (signed,
+      // not removed), and, if it changes what this one keeps, the server lists its key for them: a
+      // key a stolen computer makes up, or writes in another's name, isn't taken.
+      const differs = !mine || offered.keyId !== mine.keyId || offered.setUp !== mine.setUp;
+      const takeable = offered === mine || (differs ? await this.takeable(id, offered, removed, listed) : await this.vouched(id, offered, removed));
+      let taken: ContactKey | undefined = takeable ? offered : mine;
+      if (this.firstLook && takeable && !!ring.contacts[id]) {
+        // On its first look at the account, the account's entry wins over what this computer saw
+        // of them before (from the server alone, while locked): a lying server's key, taken on a
+        // first sighting, doesn't override it. The keys of theirs it opened or sealed to stay.
+        delete local.contacts[id];
+        if (local.contactKeys) delete local.contactKeys[id];
+        this.notices.delete(id);
+        const opened = [...new Set([...(offered.opened ?? []), ...(mine?.opened ?? [])])].slice(-MAX_OPENED);
+        taken = opened.length ? { ...offered, opened } : offered;
+        mine = undefined;
+      } else if (takeable && fromTheFuture(offered)) {
         taken = mine;
-      } else if (mine && c.keyId !== mine.keyId && (mine.setUp || c.setUp)) {
+      } else if (takeable && mine && offered.keyId !== mine.keyId && (mine.setUp || offered.setUp)) {
+        // Another computer accepted another key for them: this one asks the server, and a change
+        // of their key it names waits for the person here (observe), the key its code is for.
         taken = mine;
-        if (c.seenAt > mine.seenAt) this.changeSeen(id, c);
+        if (offered.seenAt > mine.seenAt) refresh.push(id);
       }
+      // Once someone set up, that is for good.
+      if (taken && mine?.setUp && !taken.setUp) taken = mine;
       if (!taken) continue;
       // The keys this computer counts for them: on first meeting them, the ones it then has.
       if (!local.contactKeys?.[id]) this.countHere(id, await this.idsOf(mine ?? taken));
@@ -1382,8 +1414,66 @@ export class DMKeyAccount {
       const opened = [...new Set([...(mine?.opened ?? []), ...(taken.opened ?? [])])].slice(-MAX_OPENED);
       contacts[id] = await this.countedOnly(id, opened.length ? { ...taken, opened } : taken);
     }
+    for (const id of refresh) await this.their(id, true).catch(() => null);
     if (tampered) this.raise("tampered");
     return { ...ring, devices, removedDevices: [...removed], contacts };
+  }
+
+  /** The server's keys for someone (its current one, and every id it lists), fetched once per use. */
+  private serverListing(): (userId: string) => Promise<{ current: string | null; ids: Set<string> } | null> {
+    const fetched = new Map<string, Promise<{ current: string | null; ids: Set<string> } | null>>();
+    return (userId) => {
+      let listing = fetched.get(userId);
+      if (!listing) {
+        listing = this.api.getPublicKeys(userId).then(async (history) => {
+          const ids = new Set<string>();
+          for (const k of history.keys) {
+            const id = await wireKeyId(k.publicKey);
+            if (id) ids.add(id);
+          }
+          const current = history.current ? await wireKeyId(history.current) : null;
+          if (current) ids.add(current);
+          return { current, ids };
+        }, () => null);
+        fetched.set(userId, listing);
+      }
+      return listing;
+    };
+  }
+
+  /** Whether `c`, an entry for `contactId`, is signed by a computer of the account this one knows and that wasn't removed. */
+  private async vouched(contactId: string, c: ContactKey, removed: Set<string>): Promise<boolean> {
+    if (!c.by || !c.sig || removed.has(c.by)) return false;
+    const key = this.knownHere()[c.by]?.signingKey;
+    return !!key && (await verify(key, c.sig, contactStatement(this.userId, contactId, c)));
+  }
+
+  /** Whether another computer's entry for `contactId` may be taken here: vouched for, and naming a key the server lists for them. */
+  private async takeable(
+    contactId: string,
+    c: ContactKey,
+    removed: Set<string>,
+    listed: ReturnType<DMKeyAccount["serverListing"]>,
+  ): Promise<boolean> {
+    if (!(await this.vouched(contactId, c, removed))) return false;
+    return !!(await listed(contactId))?.ids.has(c.keyId);
+  }
+
+  /** `c`, which a removed computer kept, as this computer's own if the server still names its key as theirs. */
+  private async ownIfCurrent(
+    contactId: string,
+    c: ContactKey,
+    listed: ReturnType<DMKeyAccount["serverListing"]>,
+  ): Promise<ContactKey | undefined> {
+    return (await listed(contactId))?.current === c.keyId ? this.signedContact(contactId, c) : undefined;
+  }
+
+  /** `c` as this computer's view of `contactId`, signed by it. */
+  private async signedContact(contactId: string, c: ContactKey): Promise<ContactKey> {
+    const local = this.state;
+    const entry: ContactKey = { ...c, by: local.deviceId };
+    delete entry.sig;
+    return { ...entry, sig: await sign(local.signingKey.privateKey, contactStatement(this.userId, contactId, entry)) };
   }
 
   /** Ids of a contact's keys: the accepted one, the ones seen, and the ones that opened messages. */
@@ -1423,14 +1513,6 @@ export class DMKeyAccount {
       ...(contact.seen && { seen: contact.seen.filter((id) => counted.has(id)) }),
       ...(contact.opened && { opened }),
     };
-  }
-
-  /** Someone's key, as another computer of the account accepted it, waits for the person here. */
-  private changeSeen(userId: string, contact: ContactKey): void {
-    const waiting = this.notices.get(userId);
-    if (waiting?.kind === "changed" && !waiting.back && waiting.contact.keyId === contact.keyId) return;
-    this.notices.set(userId, { userId, kind: "changed", contact: { ...contact, verified: false } });
-    this.changed();
   }
 
   /** The person saw which computers joined. */
@@ -1503,9 +1585,10 @@ export class DMKeyAccount {
       // would take that entry as it is. (The version as the server holds it: taken, it is kept here
       // as this computer keeps people's keys.)
       const served = caught.state === "current" ? await this.openWith(latest, caught.trusted.backupKey) : null;
+      // So is one that leaves out someone this computer keeps (one that couldn't take the entry).
       const stale = !!served && Object.entries(base.contacts).some(([id, kept]) => {
         const theirs = served.contacts[id];
-        return !!theirs && theirs.keyId !== kept.keyId && theirs.seenAt < kept.seenAt;
+        return theirs ? theirs.keyId !== kept.keyId && theirs.seenAt < kept.seenAt : !this.state.contacts[id];
       });
       // A version tampered with is written over all the same, so the server holds the account's
       // own ring again (a computer joining from it would take it as it is).
@@ -1689,22 +1772,16 @@ export class DMKeyAccount {
     const inAccount = trusted.ring.devices.some((d) => d.id === local.deviceId);
     this.noteWalk(caught);
     // On its first look at the account, what this computer saw of people before (from the server
-    // alone, while it was locked) gives way to what the account keeps for them: a lying server's
-    // key, taken on a first sighting, doesn't override the one the account accepted. The keys of
-    // theirs that opened messages here, or that it sealed to, stay with that entry: it goes on
-    // reading what it read and sent.
-    if (caught.firstLook) {
-      for (const [id, theirs] of Object.entries(trusted.ring.contacts)) {
-        const opened = local.contacts[id]?.opened ?? [];
-        delete local.contacts[id];
-        if (local.contactKeys) delete local.contactKeys[id];
-        this.notices.delete(id);
-        if (opened.length) local.contacts[id] = { ...theirs, opened: [...new Set([...(theirs.opened ?? []), ...opened])].slice(-MAX_OPENED) };
-      }
-      if (this.ring) this.ring = { ...this.ring, contacts: Object.fromEntries(Object.entries(this.ring.contacts).filter(([id]) => !(id in trusted.ring.contacts))) };
-    }
+    // alone, while it was locked) gives way to what the account keeps for them, where a computer
+    // of the account vouches for it (checkRing, which takes the account's computers in first).
     // Saved with this computer's own keys in it (adoptVersion): a write that fails next costs none.
-    const adopted = await this.adoptVersion(trusted);
+    this.firstLook = caught.firstLook;
+    let adopted: Trusted;
+    try {
+      adopted = await this.adoptVersion(trusted);
+    } finally {
+      this.firstLook = false;
+    }
     try {
       await this.write(async (base) => ({ ...base, ring: await this.withThisDevice(await this.mergeLocal(base.ring)) }));
     } catch (e) {
@@ -2073,14 +2150,19 @@ export class DMKeyAccount {
    * already under way can't drop it, then synced.
    */
   private async remember(userId: string, contact: ContactKey, sync = true): Promise<void> {
-    const local = this.local;
-    if (!local) return;
+    if (!this.local) return;
     // Whatever is kept for them now, the keys of theirs that opened messages stay (an accepted key
     // change, or a notice made before a message opened, doesn't cost one).
     const opened = [...new Set([...(this.contacts()[userId]?.opened ?? []), ...(contact.opened ?? [])])].slice(-MAX_OPENED);
     if (opened.length) contact = { ...contact, opened };
+    // It is this computer's view of them, signed: another computer takes it only from one it knows.
+    contact = await this.signedContact(userId, contact);
+    const ids = await this.idsOf(contact);
+    // The record as it is now: a start may have loaded it again while this was signing.
+    const local = this.local;
+    if (!local) return;
     // What this computer keeps for them itself (from the server, or accepted here) counts here.
-    this.countHere(userId, await this.idsOf(contact));
+    this.countHere(userId, ids);
     local.contacts = { ...local.contacts, [userId]: contact };
     if (this.ring) this.ring = { ...this.ring, contacts: { ...this.ring.contacts, [userId]: contact } };
     await this.save();

@@ -769,12 +769,25 @@ conversation then says "Alice's encryption key changed" in place of the composer
 and Compare codes, and nothing is sent to her until one of them accepts the key the notice shows. The
 account itself refuses meanwhile, not only the app: it seals nothing for her, to the new key or to the
 one accepted before (which a computer she removed may still hold), and re-shares nothing to her.
-A key accepted on another of the account's computers arrives with the backup, and is taken quietly
-only for someone this computer hasn't met. For someone it has, it keeps the key it accepted and, if
-the other is newer, shows the same notice: accepting on one computer doesn't accept on the others,
-so a computer about to be removed can't leave behind a key that a server could hand out later.
-Accepting it here takes that computer's keys for them too ("Reading"). Neither computer writes its
-own view of that person over the other's until it has something new to write.
+A key accepted on another of the account's computers arrives with the backup. Each entry is signed by
+the computer whose view it is (`by`, `sig` over the account, the person, the key, whether they set up,
+when it was seen and the signer: `flux-dm-contact-v1`), so a computer takes another's entry only from
+a computer of the account it knows and that wasn't removed, and, if the entry changes what it keeps,
+only for a key the server lists for that person: a key a stolen computer makes up, or writes in
+another computer's name, is taken by nobody, on a first look at the account or after. The entry is
+taken quietly only for someone this computer hasn't met. For someone it has, it keeps the key it
+accepted and, if the other is newer, asks the server again: a change of their key the server names
+waits for the person here, as any change does, so the notice's Accept new key and "The codes match"
+act on the same key, the one the server names and the code is worked out for. Accepting on one
+computer doesn't accept on the others, so a computer about to be removed can't leave behind a key
+that a server could hand out later. Once a computer is removed, what it kept for people is dropped:
+each computer keeps such an entry as its own only while the server names that key as theirs, else it
+meets them again from the server. A version that leaves someone out (a computer that couldn't take
+another's entry writes none) costs nobody what they keep: they write it back. Accepting a key here
+takes that computer's keys for them too ("Reading"). Neither computer writes its own view of that
+person over the other's until it has something new to write. Until it is removed, a stolen computer
+can still write, in its own name, a key the server lists for someone (an older one of theirs) into a
+new computer's first look: comparing codes shows it.
 
 The safety code is 30 digits in six groups of five, by the call code's formula over SHA-256("flux-dm-
 safety-v1" 0 id1 0 key1 id2 0 key2): the two people ordered by user id, their current keys as 65-byte
