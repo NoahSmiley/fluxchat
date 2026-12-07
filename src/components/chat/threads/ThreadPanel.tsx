@@ -4,7 +4,7 @@ import { ArrowLeft, Bell, BellOff, MoreHorizontal, Pencil, Trash2, X } from "luc
 import type { Message } from "@/types/shared.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
-import { defaultThreadName, useThreadStore, type ThreadConversation } from "@/stores/chat/threads.js";
+import { defaultThreadName, newThreadDraftKey, useThreadStore, type ThreadConversation } from "@/stores/chat/threads.js";
 import { API_BASE } from "@/lib/serverUrl.js";
 import { Badge, Button, Dialog, DropdownMenu, IconButton, Input, type MenuEntry } from "@/components/ui/index.js";
 import { MessageList } from "../MessageList.js";
@@ -87,14 +87,14 @@ function PanelHeader({ title, channelId, over, archived = false, actions }: {
   );
 }
 
-/** What MessageList and MessageInput read for the open thread (or the one being started). */
-function useConversation(threadId: string | null, name: string, start: ReactNode): ThreadConversation {
+/** What MessageList and MessageInput read for the open thread (or the one being started, by its draft key). */
+function useConversation(threadId: string | null, name: string, start: ReactNode, draftKey?: string): ThreadConversation {
   const state = useThreadStore(useShallow((s) => ({
     messages: s.messages, reactions: s.reactions, hasMoreMessages: s.hasMoreMessages, loadingMessages: s.loadingMessages,
     messagesLoad: s.messagesLoad, pendingAttachments: s.pendingAttachments, uploadProgress: s.uploadProgress,
   })));
   const { loadMoreMessages, retryMessages, sendMessage, uploadFile, removePendingAttachment } = useThreadStore.getState();
-  return { activeChannelId: threadId, name, ...state, loadMoreMessages, retryMessages, sendMessage, uploadFile, removePendingAttachment, start };
+  return { activeChannelId: threadId, draftKey, name, ...state, loadMoreMessages, retryMessages, sendMessage, uploadFile, removePendingAttachment, start };
 }
 
 function OpenThread({ threadId, over }: { threadId: string; over: boolean }) {
@@ -155,7 +155,7 @@ function NewThread({ from, name, over }: { from: Message; name: string; over: bo
   const startError = useThreadStore((s) => s.startError);
   const { setDraftName } = useThreadStore.getState();
   const id = useId();
-  const conversation = useConversation(null, "the new thread", null);
+  const conversation = useConversation(null, "the new thread", null, newThreadDraftKey(from.id));
   return (
     <>
       <PanelHeader title="New thread" channelId={from.channelId} over={over} />

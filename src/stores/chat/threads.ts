@@ -33,6 +33,8 @@ type ThreadPanelState = { threadId: string } | { from: Message; name: string };
 export interface ThreadConversation {
   /** The thread; null while it is being started. */
   activeChannelId: string | null;
+  /** Its composer's draft key, when not the thread's id (one being started: newThreadDraftKey). */
+  draftKey?: string;
   name: string;
   messages: Message[];
   reactions: ReactionsByMessage;
@@ -115,6 +117,9 @@ export function defaultThreadName(message: Pick<Message, "content">): string {
 }
 
 export const openThreadId = (s: Pick<ThreadState, "panel">) => (s.panel && "threadId" in s.panel ? s.panel.threadId : null);
+
+/** The draft key of the composer for a thread being started from `messageId` (it has no id yet). */
+export const newThreadDraftKey = (messageId: string) => `new-thread:${messageId}`;
 
 /** The channel's active threads, oldest first: they keep their places as messages come. */
 export function activeThreadsOf(threads: Record<string, Thread>, channelId: string): Thread[] {

@@ -24,6 +24,7 @@ import { useChatStore } from "@/stores/chat/index.js";
 import { useThreadStore } from "@/stores/chat/threads.js";
 import { ChannelTree } from "@/components/sidebar/ChannelTree.js";
 import { ChatView } from "@/components/chat/ChatView.js";
+import { useChatUi } from "@/components/chat/chatUiStore.js";
 import { container, render, setupRender } from "@/test/render.js";
 
 setupRender();
@@ -242,6 +243,63 @@ describe("the panel", () => {
     expect(items.some((t) => t?.includes("Reply"))).toBe(true);
     expect(items.some((t) => t?.includes("thread"))).toBe(false);
     expect(text()).not.toContain("Create thread");
+  });
+});
+
+describe("Reply in thread", () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
+    useChatUi.setState({ reply: null, replyPing: true, handoff: null });
+  });
+  const channelField = () => container.querySelector<HTMLElement>(".chat-view:not(.thread-panel) .composer-field")!;
+  const threadField = () => container.querySelector<HTMLElement>(".thread-panel .composer-field")!;
+  const write = async (field: HTMLElement, value: string) => act(async () => {
+    field.textContent = value;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const replyTo = async (id: string) => {
+    await act(async () => container.querySelector(`[data-message-id="${id}"]`)!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+    await act(async () => container.querySelector<HTMLButtonElement>(`[data-message-id="${id}"] [aria-label="Reply"]`)!.click());
+  };
+  const replyInThread = () => [...container.querySelectorAll<HTMLButtonElement>(".composer-reply button")].find((b) => b.textContent === "Reply in thread");
+
+  it("moves the reply you were writing into a new thread from that message, naming its author as the reply would have", async () => {
+    useChatStore.setState({ activeChannelId: "general", messagesLoad: "done", messages: [message("m1", "general", "u2", "ranked at 9, who's in")] });
+    render(<ChatView />);
+    await replyTo("m1");
+    await write(channelField(), "I'm in");
+    await act(async () => replyInThread()!.click());
+
+    expect(useThreadStore.getState().panel).toMatchObject({ from: { id: "m1" } });
+    expect(threadField().textContent).toBe("@tim I'm in");
+    expect(channelField().textContent).toBe("");
+    expect(useChatUi.getState().reply).toBeNull();
+    // The channel's composer has no reply bar any more, and the thread's never offers one.
+    expect(replyInThread()).toBeUndefined();
+  });
+
+  it("goes to the thread the message already has, without a mention when the reply wouldn't have had one", async () => {
+    const started = { ...message("m2", "general", "u2", "anyone up for friday?"), thread: thread("t1", { name: "friday", starterMessageId: "m2", messageCount: 1 }) };
+    useChatStore.setState({ activeChannelId: "general", messagesLoad: "done", messages: [started] });
+    useThreadStore.setState({ threads: { t1: started.thread } });
+    render(<ChatView />);
+    await replyTo("m2");
+    await act(async () => useChatUi.getState().setReplyPing(false));
+    await write(channelField(), "after 8");
+    await act(async () => replyInThread()!.click());
+
+    expect(useThreadStore.getState().panel).toEqual({ threadId: "t1" });
+    await vi.waitFor(() => expect(threadField().textContent).toBe("after 8"));
+  });
+
+  it("isn't offered when replying inside a thread", async () => {
+    useChatStore.setState({ activeChannelId: "general", messagesLoad: "done", messages: [] });
+    useThreadStore.setState({ threads: { t1: thread("t1", { name: "friday" }) }, panel: { threadId: "t1" }, messagesLoad: "done", messages: [message("r1", "t1", "u2", "hi")] });
+    render(<ChatView />);
+    await act(async () => container.querySelector(".thread-panel [data-message-id='r1']")!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+    await act(async () => container.querySelector<HTMLButtonElement>(".thread-panel [data-message-id='r1'] [aria-label='Reply']")!.click());
+    expect(container.querySelector(".thread-panel .composer-reply")).not.toBeNull();
+    expect(replyInThread()).toBeUndefined();
   });
 });
 

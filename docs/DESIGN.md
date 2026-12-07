@@ -214,7 +214,11 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
     Open thread instead. Either opens the panel on that message with a name field, the start of the
     message as its placeholder; the first message starts the thread. The right-click menu has them
     in the toolbar's order, and on a message with a thread, Follow thread or Unfollow thread right
-    after Open thread; More, which leaves out what the toolbar has, offers only that one.
+    after Open thread; More, which leaves out what the toolbar has, offers only that one. While you
+    reply to a channel's message, the reply bar offers Reply in thread (a small ghost button with
+    the mark, before the mention toggle): what you wrote moves to that message's thread, started
+    if it has none, led by "@tim " when the reply would have mentioned its author, and the
+    channel's field empties.
   - **The panel** is 400px, to the right of the channel, inside the chat view, the channel
     narrowing beside it. Its 48px header has the thread's name, "in" its channel muted, "Archived"
     once it is, Follow or Unfollow (a ghost button saying what it does), More (Rename for its
