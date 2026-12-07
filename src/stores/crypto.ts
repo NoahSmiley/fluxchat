@@ -230,7 +230,7 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
   };
 
   const run: Record<RecoveryPurpose["kind"], (a: DMKeyAccount, digits: string, p: RecoveryPurpose, grant?: string) => Promise<void>> = {
-    setup: (a, digits) => a.setUp(digits),
+    setup: (a, digits, _p, grant) => a.setUp(digits, grant),
     replace: (a, digits) => a.replaceRecoveryKey(digits),
     "start-over": (a, digits, _p, grant) => a.startOver(digits, grant),
     remove: (a, digits, p, grant) => a.removeDevice(p.kind === "remove" ? p.deviceId : "", digits, grant),

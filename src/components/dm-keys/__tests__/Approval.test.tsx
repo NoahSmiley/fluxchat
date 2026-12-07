@@ -100,6 +100,20 @@ describe("a fresh Athion approval before a key change", () => {
     expect(useCryptoStore.getState().recovery).toBeNull();
   });
 
+  it("setting up: approve first, then the recovery key, then the setup with the approval", async () => {
+    const setUp = vi.spyOn(DMKeyAccount.prototype, "setUp").mockResolvedValue();
+    vi.spyOn(DMKeyAccount.prototype, "prepareSetup").mockResolvedValue(NEW_KEY);
+    vi.mocked(api.reauthenticate).mockResolvedValueOnce({ status: "complete", grant: "grant-setup" });
+    act(() => useCryptoStore.getState().openRecovery({ kind: "setup" }));
+    render(<RecoveryKeyDialog />);
+    await click("Continue in browser");
+    await wait(2000);
+    expect(api.startReauth).toHaveBeenCalledWith({ action: "setup", keyId: NEW_KEY });
+    expect(heading()).toBe("Save your recovery key");
+    await saveAndConfirm("Done");
+    expect(setUp).toHaveBeenCalledWith(expect.stringMatching(/^\d{40}$/), "grant-setup");
+  });
+
   it("starting over and setting up ask too; replacing the recovery key doesn't", async () => {
     act(() => useCryptoStore.getState().openRecovery({ kind: "start-over" }));
     render(<RecoveryKeyDialog />);
