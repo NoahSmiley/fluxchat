@@ -21,6 +21,7 @@ import { useMessageWindow } from "./useMessageWindow.js";
 import { useChatUi } from "./chatUiStore.js";
 import { DMKeysGate } from "@/components/dm-keys/DMKeysGate.js";
 import { DMVerify } from "@/components/dm-keys/DMVerify.js";
+import { linkAt } from "./formatting/confirmLink.js";
 
 const LOAD_MORE_PX = 400;
 const STATUS_LABELS: Record<string, string> = { online: "Online", idle: "Idle", dnd: "Do not disturb", offline: "Offline", invisible: "Offline" };
@@ -140,7 +141,7 @@ export function DMChatView() {
   }), [list, searching, rendered]);
 
   const [hoverId, setHoverId] = useState<string | null>(null);
-  const [menu, setMenu] = useState<{ id: string; x: number; y: number; link: string | null } | null>(null);
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number; link: string | null; linkMasked?: boolean } | null>(null);
   const lastMessageId = list[list.length - 1]?.id;
 
   // Only the rows near the view are mounted.
@@ -162,8 +163,8 @@ export function DMChatView() {
     keep: [menu?.id, lastMessageId],
   });
 
-  const caps = (msg: DMMessage, link: string | null = null): MessageCapabilities => ({
-    canReact: false, canReply: !searching, canEdit: false, canDelete: false, hasText: textOf(msg).trim().length > 0, link,
+  const caps = (msg: DMMessage, link: string | null = null, linkMasked = false): MessageCapabilities => ({
+    canReact: false, canReply: !searching, canEdit: false, canDelete: false, hasText: textOf(msg).trim().length > 0, link, linkMasked,
   });
 
   const reply_ = (msg: DMMessage) => {
@@ -180,7 +181,7 @@ export function DMChatView() {
   });
   const onRowContextMenu = useCallback((e: MouseEvent<HTMLDivElement>, id: string) => {
     e.preventDefault();
-    setMenu({ id, x: e.clientX, y: e.clientY, link: (e.target as HTMLElement).closest("a")?.href ?? null });
+    setMenu({ id, x: e.clientX, y: e.clientY, ...linkAt(e.target as HTMLElement) });
   }, []);
   const onRowKeyDown = useCallback((e: KeyboardEvent<HTMLDivElement>, id: string) => {
     if (e.key === "Escape") focusComposer();
@@ -300,7 +301,7 @@ export function DMChatView() {
           y={menu.y}
           aria-label="Message actions"
           onClose={() => setMenu(null)}
-          items={messageMenuEntries(caps(menuMsg, menu.link), {
+          items={messageMenuEntries(caps(menuMsg, menu.link, menu.linkMasked), {
             reply: () => reply_(menuMsg),
             copyText: () => { navigator.clipboard.writeText(textOf(menuMsg)).catch(() => {}); },
           })}

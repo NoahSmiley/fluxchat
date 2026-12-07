@@ -1,6 +1,7 @@
 import { Copy, ExternalLink, ImageDown, Image, Link, Pencil, Reply, SmilePlus, Trash2 } from "lucide-react";
 import type { MenuEntry } from "@/components/ui/index.js";
 import { openExternal } from "@/lib/tauri.js";
+import { confirmLink } from "./formatting/confirmLink.js";
 
 /**
  * The actions on a message, in one place, so the hover toolbar, its More menu, the right-click
@@ -24,6 +25,8 @@ export interface MessageCapabilities {
   hasText: boolean;
   /** A link under the pointer, for the right-click menu. */
   link?: string | null;
+  /** That link shows text instead of its address ([text](url)): opening it asks first. */
+  linkMasked?: boolean;
   /** An image under the pointer, for the right-click menu. */
   imageSrc?: string | null;
 }
@@ -62,7 +65,7 @@ export function messageMenuEntries(caps: MessageCapabilities, on: MessageActionH
     const link = caps.link;
     copy.push(
       { label: "Copy link", icon: <Link />, onClick: () => navigator.clipboard.writeText(link) },
-      { label: "Open link", icon: <ExternalLink />, onClick: () => void openExternal(link) },
+      { label: "Open link", icon: <ExternalLink />, onClick: () => (caps.linkMasked ? confirmLink(link) : void openExternal(link)) },
     );
   }
   if (caps.imageSrc) {

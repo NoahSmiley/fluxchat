@@ -54,7 +54,8 @@ near-black tinted with the fill or white, whichever reads better.
 
 ## Type
 
-Inter (variable, bundled, never fetched). Numbers that update or align use `font-variant-numeric:
+Inter (variable, bundled, never fetched), with its own italic for italics in messages (bundled too,
+loaded the first time italic text shows). Numbers that update or align use `font-variant-numeric:
 tabular-nums` (timestamps, counters, latency, volumes).
 
 Emoji are Twemoji 15.0.3 images, bundled and never fetched: jdecked's maintained release that matches
@@ -147,12 +148,45 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   four as a square, in a 400 x 300 box; more start another gallery. Mentions of you get a blue
   bar and tint; your own messages never do, @here and @everyone included. Times read "3:41 PM",
   with "Yesterday" and dates in dividers.
+- **Message formatting** reads Discord's marks, since that is what people type, and draws them in
+  the app's type (`src/components/chat/formatting/formatting.css`). Code, fenced or inline, is never
+  formatted. A backslash keeps a mark as typed (`\*`).
+  - **Bold** is 600, not 700; *italics* (`*x*`, or `_x_` at word boundaries, so snake_case stays)
+    use Inter's italic; underline and strikethrough are 1px lines. They combine (`***x***`,
+    `__*x*__`, `~~**x**~~`). An @name is kept whole, so `_@noah_` stays as typed.
+  - **Headings** (`#`, `##`, `###` at the start of a line) are three steps above the 15px text:
+    22/28, 18/24 and 15/22, all 600, in the text's own color, 8px above and 4px below (none above
+    when a message opens with one). `-#` subtext is a 13px line in `--text-muted`.
+  - **Lists** (`- `, `* `, `1. `) nest by indentation. Their marks hang inside the text column in
+    `--text-secondary` (disc, circle, square by depth; numbers in tabular figures, from the number
+    the list starts at), the items 24px in (32px or more for numbers of two or more digits).
+  - **Quotes** (`> ` per line, `>>> ` to the end of the message) are the 2px bar at the text column
+    with the text in `--text-secondary`; they hold headings, lists and code, but no other quote.
+  - **Spoilers** (`||x||`) are a quiet graphite block, `--text-primary` at 16% (22% when pointed
+    at), with nothing inside showing or answering the pointer: no emoji's name, no link's address.
+    A click, or Enter or Space on one, reveals that one in place: the text fades in over `--dur-2`
+    and a faint tint (`--bg-modifier-hover`) stays. It stays revealed for the session, also when
+    the row scrolls out of view and back. A link inside one gets no embed.
+  - **Masked links** (`[text](https://...)`) look like any link. Pointing at one, or reaching it
+    from the keyboard, shows its whole address in a tooltip. A click, Enter, a middle click and the
+    menu's Open link all ask first, in the **Open link** dialog (sm): the host as the browser reads
+    it (punycode for a look-alike name) set apart above the whole address, both in mono so
+    look-alike characters stay apart, wrapped and never cut, on `--bg-input` with a hairline;
+    Cancel (ghost) and Open (primary). Copy link copies the real address. Only http and https make
+    a link, and link text that could pass for an address (a scheme, `www.`, a domain such as
+    paypal.com, an IP address), or that draws nothing, makes none: the source shows as typed, its
+    address a plain link to where it really goes. Direction controls are dropped from link text.
+  - Reply quotes, the reply bar, previews and notifications are plain text: the marks gone, a
+    masked link as its text, each spoiler as "Spoiler".
 - **Search** keeps what you searched for in its field (filters as tags), so the bar over the results
   says only how many there are ("No results" once, when there are none). Results mark the words
   that matched in `--selection` and show photos as 64px thumbnails.
 - **Composer**: one field with attach on the left and emoji plus send inside on the right; send is an
   icon that enables with text. Enter sends. The line above it says who is typing; while the gateway
-  is down it says "Reconnecting…" instead, and a message sent meanwhile stays in the field.
+  is down it says "Reconnecting…" instead, and a message sent meanwhile stays in the field. No
+  formatting toolbar: Mod+B, Mod+I and Mod+U put the selection between `**`, `*` or `__` and keep
+  it selected (again takes them out), or put the pair at the caret, which ends up between them. The
+  field shows the marks as typed; the webview's own rich-text bold and italics never apply.
 - **Sidebar**: rooms live with the channels and show who is in them and who is speaking, not a card
   pinned to the bottom. When connected, the voice panel at the bottom shows the room, the
   connection's grade (the figures on hover), mute, deafen and disconnect. While your connected

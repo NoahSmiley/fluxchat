@@ -27,7 +27,7 @@ function count(text: string, char: string): number {
 }
 
 /** Drops trailing punctuation and closing brackets opened outside the link. */
-function trimLink(raw: string): string {
+export function trimLink(raw: string): string {
   let link = raw;
   for (;;) {
     const last = link[link.length - 1];
@@ -49,6 +49,17 @@ function parses(url: string): boolean {
   }
 }
 
+/**
+ * The link text that starts at `start` (at "http://" or "https://"): to whitespace or an angle
+ * bracket, trimmed. `valid` when it is a web link; either way nothing in it is another link.
+ */
+export function linkTextAt(text: string, start: number): { url: string; valid: boolean } {
+  const rest = text.slice(start);
+  const stop = rest.search(/[\s<>]/);
+  const url = trimLink(stop < 0 ? rest : rest.slice(0, stop));
+  return { url, valid: parses(url) };
+}
+
 /** Every http(s) link in `text`, in order. */
 export function findLinks(text: string): FoundLink[] {
   const links: FoundLink[] = [];
@@ -58,12 +69,10 @@ export function findLinks(text: string): FoundLink[] {
     const match = SCHEME.exec(text);
     if (!match) return links;
     const start = match.index;
-    const rest = text.slice(start);
-    const stop = rest.search(/[\s<>]/);
-    const url = trimLink(stop < 0 ? rest : rest.slice(0, stop));
+    const { url, valid } = linkTextAt(text, start);
     const end = start + url.length;
     from = Math.max(end, start + 1);
-    if (parses(url)) links.push({ url, start, end, suppressed: text[start - 1] === "<" && text[end] === ">" });
+    if (valid) links.push({ url, start, end, suppressed: text[start - 1] === "<" && text[end] === ">" });
   }
 }
 

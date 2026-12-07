@@ -83,9 +83,14 @@
   app still shows them as sent, and its user isn't told. Everyone is to update.
 - Anyone with an Athion account can sign in and join; there is no invite or allow-list since the
   whitelist routes were removed.
+- Message formatting is drawn by the app, so 0.6 apps show the marks as typed, a spoiler's text in
+  the open included (in the list, their notifications and the reply quotes they write; newer apps
+  hide a spoiler in such a quote when they show it).
 
 ## Features
 
+- Message formatting: Mod+B, Mod+I and Mod+U work in the composer only, not while editing a message
+  in place (`MessageEditor`).
 - Sessions page listing the devices an account is signed in on, with sign-out per device. Per-device
   settings such as soundboard volume could live there instead of in localStorage.
 - One voice connection per account: joining a room from a second device disconnects the first.

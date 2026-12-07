@@ -1,22 +1,28 @@
-import type { CustomEmoji } from "@/types/shared.js";
+import type { CustomEmoji, Embed } from "@/types/shared.js";
 import { escapeHtml, isEmojiOnly, renderMessageContent } from "@/lib/emoji.js";
-import { embedLinks, findLinks } from "@/lib/links.js";
+import { embedLinks, findLinks, trimLink } from "@/lib/links.js";
+import { parseMarkup, plainTextOf, type Block, type Inline, type ListBlock, type MarkupContext } from "@/lib/markdown.js";
 import { isUserMentioned } from "@/lib/mention.js";
+import "./formatting/formatting.css";
 
 /**
- * Message text to HTML for the chat list: everything renderMessageContent does (links, mentions,
- * emoji) plus fenced code blocks, inline code, quotes and reply quotes. Code is never parsed for
- * mentions or emoji. Plain text in, so other clients still read the raw message as Markdown.
+ * Message text to HTML for the chat list: Discord's formatting (lib/markdown.ts parses it; this
+ * draws it) with links, mentions and emoji in the text (renderMessageContent), and reply quotes.
+ * Code is never parsed for formatting, mentions or emoji. Plain text in, so other clients still
+ * read the raw message as Markdown. Everything is escaped and every attribute quoted; masked
+ * links carry no target, so only the window's guard (formatting/MessageGuard.tsx) opens them.
  */
 
 /** Replies are a quote of the original's first line: "> @noah: snippet" (or "> noah: snippet" without the ping). */
 const REPLY_LINE = /^> (@?)([A-Za-z0-9_-]+): (.*)$/;
+// Code as the server's embed rules blank it (embeds::urls), so both pick the same links.
 const FENCE = /```([A-Za-z0-9_+-]*)\n?([\s\S]*?)```/g;
 const INLINE_CODE = /`([^`\n]+)`/g;
 const REPLY_SNIPPET_LENGTH = 120;
 
 export interface ReplyQuote {
   author: string;
+  /** The quoted snippet, as plain text. */
   text: string;
   /** The reply pinged the author (the quote names them with @). */
   ping: boolean;
@@ -33,8 +39,13 @@ export interface RenderedMessage {
   reply: ReplyQuote | null;
   html: string;
   emojiOnly: boolean;
-  /** Links outside code that get embeds (see lib/links.ts). */
+  /** Links outside code that get embeds: the server's rules (see lib/links.ts), less any in a spoiler. */
   urls: string[];
+  /**
+   * The links anyone can see without revealing a spoiler, as the server writes them. Only these
+   * keep embeds, so no embed gives a spoiler away (visibleEmbeds).
+   */
+  visibleLinks: ReadonlySet<string>;
   /** The text is a single link and nothing else: a media embed can stand in for it. */
   linkOnly: boolean;
   mentionsMe: boolean;
@@ -48,25 +59,31 @@ export function parseReply(content: string, memberNames?: Set<string>): { reply:
   if (!match) return { reply: null, body: content };
   const [, at, author, text] = match;
   if (!at && !memberNames?.has(author)) return { reply: null, body: content };
-  return { reply: { author, text, ping: !!at }, body: content.slice(newline + 1) };
+  // Plain text: a quote from an older app may still hold marks, or a spoiler.
+  return { reply: { author, text: plainTextOf(text), ping: !!at }, body: content.slice(newline + 1) };
 }
 
-/** The first line of a message, flattened and shortened, for a reply quote or a preview. */
+/** A message flattened to one line of plain text and shortened, for a reply quote or a preview. Spoilers stay hidden. */
 export function snippetOf(content: string, max = REPLY_SNIPPET_LENGTH): string {
-  const flat = content.replace(/```[A-Za-z0-9_+-]*\n?/g, "").replace(/\s+/g, " ").trim();
+  const flat = plainTextOf(content).replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
 }
 
 /** A word joiner after "@" keeps a quoted mention from mentioning anyone again. */
 const DEFUSE = "@\u2060";
 
+/** A snippet as the reply line carries it: escaped where it would read as formatting, so the quote shows it as it was. */
+function quotable(snippet: string): string {
+  return plainTextOf(snippet) === snippet ? snippet : snippet.replace(/[\\`*_~|[\]<>#-]/g, "\\$&");
+}
+
 /**
  * The text sent for a reply to `original` by `author`: a one-line quote, then the reply. The
- * quote's own mentions are defused, so replying to "@everyone ..." doesn't ping everyone again;
- * only `ping` names the author.
+ * quote is plain text (spoilers stay hidden), and its own mentions are defused, so replying to
+ * "@everyone ..." doesn't ping everyone again; only `ping` names the author.
  */
 export function composeReply(author: string, original: string, body: string, ping: boolean, memberNames?: Set<string>): string {
-  const quoted = snippetOf(parseReply(original, memberNames).body).replace(/@(?=[A-Za-z0-9_-])/g, DEFUSE) || "Attachment";
+  const quoted = quotable(snippetOf(parseReply(original, memberNames).body)).replace(/@(?=[A-Za-z0-9_-])/g, DEFUSE) || "Attachment";
   return `> ${ping ? "@" : ""}${author}: ${quoted}\n${body}`;
 }
 
@@ -77,59 +94,73 @@ function markSelfMentions(html: string, selfUsername: string | undefined): strin
   return html.replace(re, (_m, name: string) => `<span class="mention" data-self="">@${name}</span>`);
 }
 
-/** Inline text: code spans stay literal, everything else goes through renderMessageContent. */
-function renderInline(text: string, ctx: RenderContext): string {
-  let html = "";
-  let position = 0;
-  for (const m of text.matchAll(INLINE_CODE)) {
-    html += renderMessageContent(text.slice(position, m.index), ctx.customEmojis, ctx.apiBase, ctx.memberNames);
-    html += `<code class="msg-code">${escapeHtml(m[1])}</code>`;
-    position = m.index + m[0].length;
-  }
-  return html + renderMessageContent(text.slice(position), ctx.customEmojis, ctx.apiBase, ctx.memberNames);
+// ── Drawing the parsed text ──
+
+interface Drawing {
+  ctx: RenderContext;
+  /** Spoilers so far: each is numbered in its message, so a revealed one stays revealed. */
+  spoilers: number;
+  visibleLinks: Set<string>;
 }
 
-type Block = { kind: "text" | "quote"; text: string } | { kind: "code"; lang: string; text: string };
+function drawInline(nodes: Inline[], d: Drawing, hidden = false): string {
+  return nodes.map((node) => {
+    switch (node.type) {
+      case "text":
+        if (!hidden) {
+          for (const link of findLinks(node.text)) if (!link.suppressed) d.visibleLinks.add(link.url);
+        }
+        return renderMessageContent(node.text, d.ctx.customEmojis, d.ctx.apiBase, d.ctx.memberNames);
+      case "code":
+        return `<code class="msg-code">${escapeHtml(node.text)}</code>`;
+      case "strong":
+      case "em":
+      case "u":
+      case "s":
+        return `<${node.type}>${drawInline(node.children, d, hidden)}</${node.type}>`;
+      case "spoiler":
+        // Hidden until revealed (formatting/spoilers.ts); a button until then.
+        return `<span class="msg-spoiler" data-spoiler="${d.spoilers++}" role="button" tabindex="0" aria-label="Spoiler" aria-expanded="false">${drawInline(node.children, d, true)}</span>`;
+      case "link":
+        // As the server reads it, the address may have lost trailing punctuation.
+        if (!hidden && node.embed) d.visibleLinks.add(node.source).add(trimLink(node.source));
+        return `<a class="msg-link" href="${escapeHtml(node.href)}" data-masked-link="">${drawInline(node.children, d, hidden)}</a>`;
+    }
+  }).join("");
+}
 
-/** Fenced code first, then runs of "> " lines as quotes. */
-function blocksOf(body: string): Block[] {
-  const blocks: Block[] = [];
-  const pushText = (text: string) => {
-    const lines = text.split("\n");
-    let run: { kind: "text" | "quote"; lines: string[] } | null = null;
-    for (const line of lines) {
-      const quoted = line.startsWith("> ") || line === ">";
-      const kind = quoted ? "quote" : "text";
-      const value = quoted ? line.slice(2) : line;
-      if (run && run.kind === kind) run.lines.push(value);
-      else {
-        if (run) blocks.push({ kind: run.kind, text: run.lines.join("\n") });
-        run = { kind, lines: [value] };
+function drawList(list: ListBlock, d: Drawing): string {
+  const items = list.items.map((item) => `<li>${drawInline(item.children, d)}${item.lists.map((nested) => drawList(nested, d)).join("")}</li>`).join("");
+  if (!list.ordered) return `<ul class="msg-list">${items}</ul>`;
+  // Wider numbers get more room, so their marks stay inside the text column.
+  const digits = Math.min(String(list.start + list.items.length - 1).length, 4);
+  return `<ol class="msg-list" start="${list.start}" data-digits="${digits}">${items}</ol>`;
+}
+
+function drawBlocks(blocks: Block[], d: Drawing): string {
+  return blocks.map((block) => {
+    switch (block.type) {
+      case "paragraph":
+        return drawInline(block.children, d);
+      case "heading":
+        return `<h${block.level} class="msg-h${block.level}">${drawInline(block.children, d)}</h${block.level}>`;
+      case "subtext":
+        return `<small class="msg-subtext">${drawInline(block.children, d)}</small>`;
+      case "list":
+        return drawList(block, d);
+      case "quote":
+        return `<blockquote class="msg-quote">${drawBlocks(block.children, d)}</blockquote>`;
+      case "code": {
+        const lang = block.lang ? ` data-lang="${escapeHtml(block.lang)}"` : "";
+        return `<pre class="msg-codeblock"${lang}><code>${escapeHtml(block.text)}</code></pre>`;
       }
     }
-    if (run) blocks.push({ kind: run.kind, text: run.lines.join("\n") });
-  };
-  let position = 0;
-  for (const m of body.matchAll(FENCE)) {
-    if (m.index > position) pushText(body.slice(position, m.index).replace(/\n$/, ""));
-    blocks.push({ kind: "code", lang: m[1], text: m[2].replace(/\n$/, "") });
-    position = m.index + m[0].length;
-    if (body[position] === "\n") position++;
-  }
-  if (position < body.length) pushText(body.slice(position));
-  return blocks.filter((b) => b.kind === "code" || b.text !== "" || blocks.length === 1);
+  }).join("");
 }
 
-function renderBody(body: string, ctx: RenderContext): string {
-  const html = blocksOf(body).map((block) => {
-    if (block.kind === "code") {
-      const lang = block.lang ? ` data-lang="${escapeHtml(block.lang)}"` : "";
-      return `<pre class="msg-codeblock"${lang}><code>${escapeHtml(block.text)}</code></pre>`;
-    }
-    if (block.kind === "quote") return `<blockquote class="msg-quote">${renderInline(block.text, ctx)}</blockquote>`;
-    return `<span class="msg-text">${renderInline(block.text, ctx)}</span>`;
-  }).join("");
-  return markSelfMentions(html, ctx.selfUsername);
+/** Custom emoji the formatting must keep whole, as the text renderer will draw them. */
+function markupContext(ctx: RenderContext): MarkupContext {
+  return { isCustomEmoji: (name) => ctx.customEmojis.some((e) => e.name === name) };
 }
 
 function isLinkOnly(body: string): boolean {
@@ -140,12 +171,15 @@ function isLinkOnly(body: string): boolean {
 
 export function renderMessage(content: string, ctx: RenderContext): RenderedMessage {
   const { reply, body } = parseReply(content, ctx.memberNames);
+  const d: Drawing = { ctx, spoilers: 0, visibleLinks: new Set() };
+  // Attachment-only messages carry a single space (sendMessage): no empty line for it.
+  const html = content.trim() ? markSelfMentions(drawBlocks(parseMarkup(body, markupContext(ctx)), d), ctx.selfUsername) : "";
   return {
     reply,
-    // Attachment-only messages carry a single space (sendMessage): no empty line for it.
-    html: content.trim() ? renderBody(body, ctx) : "",
+    html,
     emojiOnly: isEmojiOnly(body, ctx.customEmojis),
-    urls: embedLinks(body.replace(FENCE, " ").replace(INLINE_CODE, " ")),
+    urls: embedLinks(body.replace(FENCE, " ").replace(INLINE_CODE, " ")).filter((url) => d.visibleLinks.has(url)),
+    visibleLinks: d.visibleLinks,
     linkOnly: isLinkOnly(body),
     // The quote's text doesn't count; a reply that pings you does.
     mentionsMe: !!ctx.selfUsername && (isUserMentioned(body, ctx.selfUsername)
@@ -166,5 +200,22 @@ export function renderMessageCached(message: object, content: string, ctx: Rende
   if (hit && hit.content === content && hit.ctx === ctx) return hit.result;
   const result = renderMessage(content, ctx);
   rendered.set(message, { content, ctx, result });
+  return result;
+}
+
+const shownEmbeds = new WeakMap<Embed[], { body: RenderedMessage; embeds: Embed[] }>();
+
+/**
+ * The server's embeds for a message, less any for a link nobody can see without revealing a
+ * spoiler (or one the text shows as code). The same array while nothing is left out, and the
+ * same filtered one for the same message, so the embeds' memo holds.
+ */
+export function visibleEmbeds(embeds: Embed[] | undefined, body: RenderedMessage): Embed[] | undefined {
+  if (!embeds) return embeds;
+  const hit = shownEmbeds.get(embeds);
+  if (hit?.body === body) return hit.embeds;
+  const kept = embeds.filter((embed) => body.visibleLinks.has(embed.url));
+  const result = kept.length === embeds.length ? embeds : kept;
+  shownEmbeds.set(embeds, { body, embeds: result });
   return result;
 }

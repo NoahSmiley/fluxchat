@@ -5,7 +5,7 @@ import type { PresenceStatus } from "@/types/shared.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useUIStore } from "@/stores/ui.js";
 import { gateway } from "@/lib/ws.js";
-import { Avatar, ContextMenu, IconButton, Popover, type AvatarStatus } from "@/components/ui/index.js";
+import { Avatar, ContextMenu, IconButton, Popover, isMac, type AvatarStatus } from "@/components/ui/index.js";
 import {
   getCharOffset, getDivPlainText, getTextBeforeCursor, insertLineBreak, setCursorAtOffset, setEditableText, twemojifyKeepingCaret,
 } from "@/lib/contentEditable.js";
@@ -14,6 +14,7 @@ import { emojiSuggestions, findTrigger, type Trigger } from "./autocomplete.js";
 import { SuggestionList, type Suggestion } from "./SuggestionList.js";
 import { useChatUi } from "./chatUiStore.js";
 import { composeReply, snippetOf } from "./renderMessage.js";
+import { applyFormatShortcut } from "./formatting/composerShortcuts.js";
 
 const EmojiPicker = lazy(() => import("@/components/EmojiPicker.js"));
 
@@ -246,6 +247,14 @@ export function Composer({
 
   function onKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
     if (e.nativeEvent.isComposing) return;
+    // Mod+B, Mod+I, Mod+U mark the selection as Discord does (not the webview's own rich text).
+    const formatted = applyFormatShortcut(e.currentTarget, e, isMac);
+    if (formatted !== null) {
+      e.preventDefault();
+      sync(formatted);
+      if (formatted.trim()) onTyping?.();
+      return;
+    }
     if (suggestionsOpen) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();

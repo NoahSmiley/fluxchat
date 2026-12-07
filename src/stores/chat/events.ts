@@ -2,6 +2,7 @@ import type { ActivityInfo, Channel, Message, WSServerEventOf } from "@/types/sh
 import { gateway } from "@/lib/ws.js";
 import { dbg } from "@/lib/debug.js";
 import { isUserMentioned } from "@/lib/mention.js";
+import { plainTextOf } from "@/lib/markdown.js";
 import { playMessageSound, showDesktopNotification, shouldNotifyChannel } from "@/lib/notifications.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useCryptoStore } from "@/stores/crypto.js";
@@ -44,7 +45,7 @@ function handleMessage({ message, attachments }: WSServerEventOf<"message">) {
   if (isFromSelf || (msg.channelId === state.activeChannelId && document.hasFocus())) return;
   if (shouldNotifyChannel(msg.channelId, msg.content, channel?.parentId, self?.username)) {
     playMessageSound();
-    showDesktopNotification(state.members.find((m) => m.userId === msg.senderId)?.username ?? "Someone", msg.content);
+    showDesktopNotification(state.members.find((m) => m.userId === msg.senderId)?.username ?? "Someone", plainTextOf(msg.content));
   }
 }
 

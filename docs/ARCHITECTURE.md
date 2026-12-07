@@ -93,6 +93,18 @@ on test deployments, as test-signup does. docs/E2EE.md, "A fresh sign-in", has t
   measured; spacers stand in for the rows out of view at those heights, so the list lays out exactly
   as it would with every row mounted, and the page holds about the same number of elements however
   far back the reader has scrolled. Search results, at most 50, are all mounted.
+- Message text is stored and sent as typed. `src/lib/markdown.ts` parses Discord's formatting (bold,
+  italics, underline, strikethrough, spoilers, headings, lists, quotes, code, masked links) in linear
+  time, and gives the plain text that notifications, reply quotes and previews show (`plainTextOf`:
+  no marks, each spoiler as "Spoiler"). `src/components/chat/renderMessage.ts` draws it as HTML,
+  everything escaped, once per message, for channels, DMs and search results alike.
+- Masked links (`[text](https://...)`) carry no `target`, so the shell's own link handler, which
+  opens `target="_blank"` http links from a click on the page, leaves them alone. One capturing guard
+  for the window, `MessageGuard` (`src/components/chat/formatting/`, mounted in MainLayout), takes
+  every click, Enter, middle click and drag on one before anything else hears it: the webview never
+  follows it, and the "Open link" dialog shows the whole address before `openExternal` opens it.
+  The same guard reveals spoilers; what was revealed is kept per message for the session
+  (`formatting/spoilers.ts`), so rows the list mounts again keep it.
 - Popout windows load the bundle with `?popout=<kind>` (`screenshare`, from a stream tile) and stay in
   sync with the main window over Tauri events and a `BroadcastChannel` (`src/lib/broadcast.ts`).
 
@@ -364,7 +376,10 @@ them to the channel's subscribers. Loading history, search and everything else g
   straight into `<img src>`). The server moves the data URLs an older database holds into files at
   startup.
 - **Link embeds** (`crates/server/src/embeds/`) are fetched by the server, from public addresses only, and cached in
-  `link_previews`, for channel messages; a DM's links never reach the server (docs/E2EE.md, "Links and search"). Their images go through the server's media proxy, `GET /api/embed-media/{id}?w=`:
+  `link_previews`, for channel messages; a DM's links never reach the server (docs/E2EE.md, "Links and search").
+  The server picks the links by `embeds::urls` (a masked link's address counts, `[text](<url>)`
+  doesn't) and knows nothing of formatting, so the client shows only the embeds of links it draws
+  outside a spoiler, before and after the server's embeds arrive (`visibleEmbeds`). Their images go through the server's media proxy, `GET /api/embed-media/{id}?w=`:
   each is fetched once and kept under `UPLOAD_DIR/embed-media`, and served at the width it is shown,
   which the client asks for in device pixels (rounded up to 64, 160, 320, 480, 640, 840, 1280, 1920 or
   2560; 840 without `w`). Each width is made on first request and kept beside the original: scaled

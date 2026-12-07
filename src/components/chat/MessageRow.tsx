@@ -1,4 +1,4 @@
-import { memo, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { memo, useCallback, useMemo, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import type { Attachment, CustomEmoji, Embed } from "@/types/shared.js";
 import type { ReactionGroup } from "@/stores/chat/types.js";
 import { Avatar, Tooltip } from "@/components/ui/index.js";
@@ -6,7 +6,8 @@ import { MessageAttachments } from "./MessageAttachments.js";
 import { MessageEditor } from "./MessageEditor.js";
 import { MessageEmbeds } from "./embeds/MessageEmbeds.js";
 import { glideReactions, Reactions } from "./Reactions.js";
-import type { RenderedMessage } from "./renderMessage.js";
+import { visibleEmbeds, type RenderedMessage } from "./renderMessage.js";
+import { restoreSpoilers } from "./formatting/spoilers.js";
 import { formatClock, formatFullDate, formatShortDateTime } from "./time.js";
 
 /** For messages without reactions: one array, so rows memoized on it stay put. */
@@ -85,6 +86,13 @@ export const MessageRow = memo(function MessageRow({
 }: MessageRowProps) {
   const id = msg.id;
   const searchResult = channelLabel != null;
+  // One object per text: React redraws the HTML whenever this object changes, which on every hover
+  // would hide revealed spoilers again (and drop a selection in the text).
+  const html = useMemo(() => ({ __html: body.html }), [body.html]);
+  // Spoilers revealed before stay revealed when the row is drawn again (scrolled back, edited).
+  const showText = useCallback((el: HTMLSpanElement | null) => {
+    if (el && body.html) restoreSpoilers(el, id);
+  }, [id, body.html]);
   return (
     <div
       ref={glideReactions}
@@ -135,7 +143,7 @@ export const MessageRow = memo(function MessageRow({
         <MessageEditor initialText={msg.content ?? ""} onSave={(text) => onSaveEdit(id, text)} onCancel={onCancelEdit} />
       ) : (
         <div className="msg-body" data-emoji-only={body.emojiOnly || undefined} data-link-only={body.linkOnly || undefined}>
-          <span dangerouslySetInnerHTML={{ __html: body.html }} />
+          <span ref={showText} dangerouslySetInnerHTML={html} />
           {msg.editedAt && (
             <Tooltip content={`Edited ${formatFullDate(msg.editedAt)}`}>
               <span className="msg-edited" tabIndex={-1}>(edited)</span>
@@ -148,7 +156,7 @@ export const MessageRow = memo(function MessageRow({
       {(body.urls.length > 0 || !!msg.embeds?.length) && (
         <MessageEmbeds
           links={body.urls}
-          embeds={msg.embeds}
+          embeds={visibleEmbeds(msg.embeds, body)}
           serverPreviews={serverPreviews}
           suppressed={msg.suppressEmbeds}
           compact={searchResult}

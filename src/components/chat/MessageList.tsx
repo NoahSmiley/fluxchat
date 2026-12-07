@@ -19,6 +19,7 @@ import { useMessageWindow } from "./useMessageWindow.js";
 import { lastSeen, useChatUi } from "./chatUiStore.js";
 import { useEmojiTooltip } from "./useEmojiTooltip.js";
 import { formatClock, formatShortDateTime } from "./time.js";
+import { linkAt } from "./formatting/confirmLink.js";
 
 const EmojiPicker = lazy(() => import("@/components/EmojiPicker.js"));
 
@@ -28,7 +29,7 @@ const FLASH_MS = 1_600;
 
 /** What's open on a message: its menu (from a right-click, or the toolbar's More), or the reaction picker. */
 type Overlay =
-  | { kind: "menu"; messageId: string; x: number; y: number; link: string | null; imageSrc: string | null; besideToolbar: boolean }
+  | { kind: "menu"; messageId: string; x: number; y: number; link: string | null; linkMasked?: boolean; imageSrc: string | null; besideToolbar: boolean }
   | { kind: "picker"; messageId: string; anchor: HTMLElement };
 
 /** The reading state of the open channel, reset when it changes. */
@@ -222,7 +223,7 @@ export function MessageList() {
   const emojiTip = useEmojiTooltip();
   const tipId = useId();
 
-  const capsFor = useCallback((msg: Message, extra?: { link?: string | null; imageSrc?: string | null }): MessageCapabilities => {
+  const capsFor = useCallback((msg: Message, extra?: Pick<MessageCapabilities, "link" | "linkMasked" | "imageSrc">): MessageCapabilities => {
     const own = msg.senderId === selfId;
     return {
       canReact: !searching,
@@ -279,8 +280,8 @@ export function MessageList() {
   }, [byId, capsFor, activeChannelId, startReply, nameOf, startEditing, membersById, selfId, self?.image]);
 
   /** A message's menu: everything from a right-click, the rest of it from the toolbar's More. */
-  const menuFor = (msg: Message, from: { besideToolbar: boolean; link?: string | null; imageSrc?: string | null }) => (
-    messageMenuEntries(capsFor(msg, { link: from.link, imageSrc: from.imageSrc }), {
+  const menuFor = (msg: Message, from: { besideToolbar: boolean; link?: string | null; linkMasked?: boolean; imageSrc?: string | null }) => (
+    messageMenuEntries(capsFor(msg, { link: from.link, linkMasked: from.linkMasked, imageSrc: from.imageSrc }), {
       react: () => act(msg.id, "react", rowElement(scrollRef.current, msg.id)?.querySelector<HTMLElement>(".msg-toolbar button")),
       reply: () => act(msg.id, "reply"),
       edit: () => act(msg.id, "edit"),
@@ -295,7 +296,7 @@ export function MessageList() {
     const isImage = target instanceof HTMLImageElement && !target.classList.contains("emoji") && !target.classList.contains("custom-emoji");
     setOverlay({
       kind: "menu", messageId: id, x: e.clientX, y: e.clientY,
-      link: target.closest("a")?.href ?? null,
+      ...linkAt(target),
       imageSrc: isImage ? target.src : null,
       besideToolbar: false,
     });
@@ -344,7 +345,7 @@ export function MessageList() {
     for (let i = index - 1; i >= 0; i--) {
       const candidate = messages[i];
       if (author && candidate.senderId !== author) continue;
-      if (candidate.content.replace(/\s+/g, " ").includes(snippet.slice(0, 40))) {
+      if (snippetOf(candidate.content, Infinity).includes(snippet.slice(0, 40))) {
         flash(candidate.id);
         return;
       }

@@ -1,0 +1,40 @@
+/* ── Masked links: where one goes (MessageGuard.tsx) ── */
+
+/* Pointing at one: its whole address in the tooltip, wrapped anywhere. */
+.msg-link-tip {
+  overflow-wrap: anywhere;
+  font-variant-ligatures: no-contextual;
+}
+
+/* Before it opens: the host set apart, then the whole address, wrapped, never cut. Mono, so look-alike
+   characters stay apart; selectable, so it can be copied. */
+.msg-link-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.msg-link-confirm-host {
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.msg-link-confirm-url {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+  user-select: text;
+  -webkit-user-select: text;
+}
