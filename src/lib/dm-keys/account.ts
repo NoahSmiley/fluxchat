@@ -370,9 +370,9 @@ export class DMKeyAccount {
     const caught = await this.catchUp(latest, from, true);
     if (caught.state === "excluded") return this.lock();
     this.noteWalk(caught);
-    if (caught.trusted.version > from.version) await this.adoptVersion(caught.trusted);
+    const trusted = caught.trusted.version > from.version ? await this.adoptVersion(caught.trusted) : caught.trusted;
     if (caught.state !== "current" && this.alert !== "tampered") this.alert = "untrusted-backup";
-    await this.useRing(this.withPending(caught.trusted.ring), "ready");
+    await this.useRing(this.withPending(trusted.ring), "ready");
     // Bring in what only this computer has (its own keys, people's keys, itself), and write over
     // a version it can't trust, so the recovery key and the other computers keep working.
     try {
@@ -741,10 +741,16 @@ export class DMKeyAccount {
     return { latest, trusted, state, replacedAt, ...walk };
   }
 
-  /** Makes `trusted` the version this computer trusts. What no version held yet stays kept apart. */
-  private async adoptVersion(trusted: Trusted): Promise<void> {
+  /**
+   * Makes `trusted` the version this computer trusts, and gives it as taken. What no version held
+   * yet stays kept apart. Every key of the ring it replaces stays in it: a version that lacks one
+   * this computer read with (another computer's, one that put a server back, the one a computer
+   * joins from) never costs it that key, even if the write that would bring the key in fails.
+   */
+  private async adoptVersion(trusted: Trusted): Promise<Trusted> {
     const local = this.state;
-    trusted = { ...trusted, ring: await this.checkRing(trusted.ring) };
+    const kept = await addKeys(trusted.ring, [...(local.ring?.keys ?? []), ...(this.ring?.keys ?? [])]);
+    trusted = { ...trusted, ring: await this.checkRing(kept) };
     local.ring = trusted.ring;
     local.backupKey = toBase64(trusted.backupKey);
     local.sealedKey = trusted.sealedKey;
@@ -755,6 +761,7 @@ export class DMKeyAccount {
       .map(([dm, keys]) => [dm, keys.filter((k) => !trusted.ring.conversationKeys[dm]?.includes(k))] as const)
       .filter(([, keys]) => keys.length > 0));
     await this.save();
+    return trusted;
   }
 
   // ---- Keys in use ----
@@ -1230,8 +1237,8 @@ export class DMKeyAccount {
         this.alert = "untrusted-backup";
         this.changed();
       }
-      if (caught.trusted.version > from.version) await this.adoptVersion(caught.trusted);
-      const base = await this.checkRing(caught.trusted.ring);
+      const adopted = caught.trusted.version > from.version ? await this.adoptVersion(caught.trusted) : caught.trusted;
+      const base = await this.checkRing(adopted.ring);
       const next = await build({ ...caught.trusted, ring: base });
       // How this computer keeps people's keys differently from the version (a change not accepted
       // here, keys it doesn't count) isn't news by itself: written alone, it would undo what another
@@ -1245,7 +1252,7 @@ export class DMKeyAccount {
       // A version tampered with is written over all the same, so the server holds the account's
       // own ring again (a computer joining from it would take it as it is).
       if (options.skipIfSame && caught.state === "current" && !caught.tampered && sameRing(next.ring, { ...caught.trusted.ring, contacts: quiet })) {
-        await this.useRing(this.withPending(caught.trusted.ring), "ready");
+        await this.useRing(this.withPending(base), "ready");
         return;
       }
       // It shows the write key of the newest version it trusts: the latest's, if that is the one,
@@ -1310,9 +1317,9 @@ export class DMKeyAccount {
     // A new account key (a removal, starting over) replaces the one this computer had.
     const before = local.ring?.current;
     if (before && before !== next.ring.current) this.keysReplaced({ [before]: createdAt ?? nowIso() });
-    await this.adoptVersion({ ...next, version });
+    const adopted = await this.adoptVersion({ ...next, version });
     this.serverCurrent = next.ring.current;
-    await this.useRing(this.withPending(next.ring), "ready");
+    await this.useRing(this.withPending(adopted.ring), "ready");
     return true;
   }
 
@@ -1415,12 +1422,13 @@ export class DMKeyAccount {
     if (trusted.ring.removedDevices.includes(local.deviceId)) Object.assign(local, await newDevice());
     const inAccount = trusted.ring.devices.some((d) => d.id === local.deviceId);
     this.noteWalk(caught);
-    await this.adoptVersion(trusted);
+    // Saved with this computer's own keys in it (adoptVersion): a write that fails next costs none.
+    const adopted = await this.adoptVersion(trusted);
     try {
       await this.write(async (base) => ({ ...base, ring: await this.withThisDevice(await this.mergeLocal(base.ring)) }));
     } catch (e) {
       if (!inAccount) throw e;
-      await this.useRing(this.withPending(trusted.ring), "ready");
+      await this.useRing(this.withPending(adopted.ring), "ready");
     }
     this.touch();
   }
