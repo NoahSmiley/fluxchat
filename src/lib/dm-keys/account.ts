@@ -1559,10 +1559,13 @@ export class DMKeyAccount {
         // older one the key opens, which brings that computer along.
         if (!backup || !ring || !listsItsSeals(ring, backup)) continue;
         const caught = await this.catchUp(latest, { ring, backupKey, sealedKey: backup.sealedKey, version: v.version, data: backup.data }, false, backup);
-        // Replaced by a computer of the account, or the key changed in ways this can't check: an older recovery key.
+        // Replaced by a computer of the account, or the key changed in ways this can't check: an
+        // older recovery key. And never back to an account key this computer saw replaced (a removal,
+        // starting over): that is a server gone back, which Put mine back mends, not the recovery key.
         const current = await this.findKey(caught.trusted.ring, caught.trusted.ring.current);
-        if (caught.state === "excluded" || caught.state === "gap" || toWireKey(current.publicKey) !== latest.publicKey) {
-          return { ok: false, reason: "older", replacedAt: caught.replacedAt };
+        const replacedAt = this.local?.replacedKeys?.[caught.trusted.ring.current];
+        if (caught.state === "excluded" || caught.state === "gap" || toWireKey(current.publicKey) !== latest.publicKey || replacedAt) {
+          return { ok: false, reason: "older", replacedAt: caught.replacedAt ?? replacedAt };
         }
         await this.joinFrom(caught);
         return { ok: true };

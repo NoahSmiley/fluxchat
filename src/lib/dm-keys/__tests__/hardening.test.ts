@@ -716,6 +716,29 @@ describe("DM keys, hardened", () => {
     expect(messageHeader((await pc.send(DM, "alice", "v2 now")).ciphertext)?.setUp).toBe(true);
   });
 
+  it("doesn't unlock back to an account key it saw replaced: after a restore from before its removal of the laptop, the older recovery key opens nothing on the Mac", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Laptop");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await server.settle();
+    const alice = server.user("alice");
+    const snapshot = { backups: [...alice.backups], current: alice.current, history: new Map(alice.history), verifiers: new Map(alice.verifiers) };
+    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await server.settle();
+    const newKey = mac.account.ring!.current;
+    Object.assign(alice, snapshot);
+    alice.removedDevices.clear();
+    await mac.signIn("alice");
+    expect(mac.account.alert).toBe("server-behind");
+    expect(await mac.account.unlock(recovery)).toMatchObject({ ok: false, reason: "older" });
+    expect(mac.account.ring!.current).toBe(newKey);
+  });
+
   it("takes someone as set up once a message of theirs says so, whatever the server says after", async () => {
     const server = setting();
     const mac = new Computer(server, "Mac");
