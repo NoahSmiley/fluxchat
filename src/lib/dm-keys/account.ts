@@ -992,9 +992,12 @@ export class DMKeyAccount {
       // whatever key opens it, it isn't shown as theirs.
       if (message.fromOldApp) return FROM_OLD_APP;
       // Sealed with a key of this account's after another replaced it (a removal, starting over):
-      // only a computer removed with that key, or the server, makes those.
+      // only a computer removed with that key, or the server, makes those. But a 0.6 contact's app
+      // seals v1 to the key it fetched until it restarts, so a v1 message from someone not set up
+      // is shown all the same (the server can pass any v1 message off as theirs anyway).
       const replaced = mine ? this.local?.replacedKeys?.[mine] : undefined;
-      if (replaced && message.createdAt > replaced) return AFTER_REPLACED;
+      const vouched = !!header || message.senderId === this.userId || !!this.contacts()[otherUserId]?.setUp;
+      if (replaced && message.createdAt > replaced && vouched) return AFTER_REPLACED;
       await this.keepOpened(dmChannelId, otherUserId).catch(() => {});
       // They say, where the server can't change it, that they set up: from now on, for good.
       if (header?.setUp && message.senderId === otherUserId) await this.setUpSeen(otherUserId).catch(() => {});

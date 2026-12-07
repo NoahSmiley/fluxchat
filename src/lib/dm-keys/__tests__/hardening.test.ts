@@ -5,7 +5,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { ApiError } from "@/lib/api/base.js";
 import { loadAccount, saveAccount } from "../local.js";
 import { AFTER_REPLACED, ApprovalNeeded, CantPutBack, COPIED, SendHeld, ServerBehind } from "../account.js";
-import { deriveDMKey, encryptV2, messageHeader, newMessageId } from "@/lib/crypto.js";
+import { deriveDMKey, encrypt, encryptV2, messageHeader, newMessageId } from "@/lib/crypto.js";
 import {
   aad, exportPair, fromBase64, generateDeviceKey, generateEcdhPair, generateSigningKey, importAesKey, importPrivate, importPublic, keyId,
   parseWireKey, randomBytes, seal, sign, toBase64, toBase64Url, toWireKey, utf8,
@@ -590,6 +590,32 @@ describe("DM keys, hardened", () => {
     // Its recovery key (the removal's) brings it in.
     expect(await pc.account.unlock(newRecovery)).toEqual({ ok: true });
     expect(pc.account.ring!.current).toBe(mac.account.ring!.current);
+  });
+
+  it("shows a contact's v1 message sealed to a replaced key only while they aren't set up: not one from a set-up contact, nor one from the account itself", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Laptop");
+    const pc = new Computer(server, "Bob's PC");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await pc.signIn("bob");
+    await pc.account.setUp(generateRecoveryKey());
+    await mac.send(DM, "bob", "hi");
+    await server.settle();
+    const ring = laptop.account.ring!;
+    let old = ring.keys[0];
+    for (const k of ring.keys) if ((await keyId(k.publicKey)) === ring.current) old = k;
+    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await server.settle();
+    // With the old key, and a server that stores what it likes: v1 messages as Bob's and as Alice's.
+    const pair = await deriveDMKey(await importPrivate(old.privateKey), await importPublic(parseWireKey(server.user("bob").current!)!), DM);
+    const asBob = server.sendDm("bob", DM, await encrypt("it's Bob, v1", pair));
+    const asAlice = server.sendDm("alice", DM, await encrypt("it's Alice, v1", pair));
+    expect({ asBob: await mac.read(asBob, "bob"), asAlice: await mac.read(asAlice, "bob") }).toEqual({ asBob: AFTER_REPLACED, asAlice: AFTER_REPLACED });
   });
 
   it("takes someone as set up once a message of theirs says so, whatever the server says after", async () => {
