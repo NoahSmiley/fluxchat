@@ -1,0 +1,89 @@
+//! Third adversarial review of the DM keys (2026-12-07, ae8afdd): the server's side. Each test
+//! asserts what the design promises (docs/E2EE.md) and FAILS while the attack works.
+
+mod common;
+
+use axum::http::StatusCode;
+use axum_test::TestServer;
+use flux_server::config::Config;
+use serde_json::{json, Value};
+
+async fn put_backup(server: &TestServer, token: &str, body: &Value, grant: Option<String>) -> StatusCode {
+    let mut req = server.put("/api/users/me/dm-key-backup").authorization_bearer(token);
+    if let Some(grant) = grant {
+        req = req.add_header("x-flux-reauth", grant);
+    }
+    req.json(body).await.status_code()
+}
+
+/// A stolen session token (any session of the account: the stolen laptop's, one copied from a
+/// computer left unlocked, an old 0.6 app's) holds off the removal meant to sign it out. The limit
+/// on backup writes is per account and counted before the server checks who is writing, so the
+/// thief's refused writes spend it; the person's approved removal then gets 429, minute after
+/// minute, and the thief's session (30 days) is never signed out.
+#[tokio::test]
+async fn a_stolen_session_cannot_hold_off_a_removal() {
+    let pool = common::setup_test_db().await;
+    let config = Config {
+        dm_backup_writes_per_minute: Config::default().dm_backup_writes_per_minute,
+        ..common::test_config()
+    };
+    let server = common::serve(pool.clone(), config);
+    let (alice_id, mac) = common::create_test_user(&pool, "alice").await;
+    let laptop = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
+    for (token, device) in [(&mac, "mac"), (&laptop, "laptop")] {
+        let status = server
+            .put(&format!("/api/users/me/dm-devices/{device}"))
+            .authorization_bearer(token)
+            .await
+            .status_code();
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+    let mut setup = common::as_computer(json!({
+        "expectedVersion": 0, "publicKey": common::public_key(1), "sealedKey": "c2VhbGVk",
+        "deviceKeys": { "mac": "d3JhcHBlZA==", "laptop": "d3JhcHBlZA==" }, "data": "ring", "pastPublicKeys": [],
+    }));
+    setup["writer"] = json!("mac");
+    let grant = common::grant_for(&server, &mac, &setup).await;
+    assert_eq!(put_backup(&server, &mac, &setup, Some(grant)).await, StatusCode::OK);
+
+    // The laptop is stolen. The thief keeps its session busy with writes the server refuses (it
+    // shows a write key that isn't the backup key's: 403), until the server answers 429.
+    let mut refused = 0;
+    for _ in 0..Config::default().dm_backup_writes_per_minute {
+        let mut junk = common::as_computer(json!({
+            "expectedVersion": 1, "publicKey": common::public_key(1), "sealedKey": "c2VhbGVk",
+            "deviceKeys": {}, "data": "junk", "pastPublicKeys": [],
+        }));
+        junk["writer"] = json!("laptop");
+        junk["writeProof"] = json!("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+        match put_backup(&server, &laptop, &junk, None).await {
+            StatusCode::FORBIDDEN => refused += 1,
+            StatusCode::TOO_MANY_REQUESTS => break,
+            other => panic!("a junk write got {other}"),
+        }
+    }
+    // None of them was written.
+    assert_eq!(refused, Config::default().dm_backup_writes_per_minute - 1);
+
+    // Alice removes the laptop from her Mac, with a fresh approval, as the app does.
+    let mut removal = common::as_computer(json!({
+        "expectedVersion": 1, "publicKey": common::public_key(2), "sealedKey": "c2VhbGVkLTI=",
+        "deviceKeys": { "mac": "d3JhcHBlZA==" }, "data": "ring-2", "pastPublicKeys": [common::public_key(1)],
+        "removeDevices": ["laptop"],
+    }));
+    removal["writer"] = json!("mac");
+    let grant = common::grant_for(&server, &mac, &removal).await;
+    let removed = put_backup(&server, &mac, &removal, Some(grant)).await;
+    let thief_signed_in = server
+        .get("/api/users/me/dm-devices")
+        .authorization_bearer(&laptop)
+        .await
+        .status_code()
+        == StatusCode::OK;
+    assert_eq!(
+        (removed, thief_signed_in),
+        (StatusCode::OK, false),
+        "the removal got {removed}; the stolen laptop's session is still signed in: {thief_signed_in}"
+    );
+}
