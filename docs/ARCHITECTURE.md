@@ -278,11 +278,16 @@ SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─
   bundled resource; `src-tauri/build.rs` puts them in `src-tauri/resources/models` at build time
   (copied from `$FLUX_AUDIO_MODELS_DIR` or downloaded once from a pinned revision and checked by
   SHA-256). Nothing stands in for it. When it cannot load (its file is missing or damaged), or a
-  watchdog on the capture thread finds that the computer cannot keep up with it (more than 1 % of
-  frames over 7 ms in two 2 s windows in a row, or any capture overflow), calls and the mic test go
-  on without noise suppression for the rest of the session: the first time a call or the mic test
-  runs that way a notice says so, once a run, and Settings, Voice says why under the switch. Turning
-  it off and on again tries again. Turning it on or off crossfades without clicks. Settings once
+  watchdog on the capture thread finds that the computer cannot keep up with it (more than a tenth
+  of the frames over 7 ms, or a capture overflow, in three 2 s windows in a row), calls and the mic
+  test go on without noise suppression for the rest of the session: the first time a call or the
+  mic test runs that way a notice says so, once a run, and Settings, Voice says why under the
+  switch. It never comes back on by itself, so it can't flap; turning it off and on again tries
+  again. The watchdog waits for that much because a busy computer that keeps up has a few slow
+  frames (8 over 7 ms in 19 s on an M4 Pro at a load average of 25), and the remedy now is no noise
+  suppression rather than a lighter model. DPDFNet-2 runs while muted and deafened too, about nine
+  tenths of a call's CPU; pausing it then is still open. Turning it on or off crossfades without
+  clicks. Settings once
   also offered DeepFilterNet3, RNNoise and WebRTC's statistical suppressor; a saved choice of any of
   them means noise suppression on, and Off picked by hand stays off.
 - **Starts and switches.** A neural model that has not heard the stream yet starts too quiet: until
