@@ -137,6 +137,17 @@ describe("a conversation's keys around its composer", () => {
     expect(dismissJoined).toHaveBeenCalled();
   });
 
+  it("says when the server has gone behind this computer, and offers to put its keys back", async () => {
+    const openRestore = vi.fn();
+    useCryptoStore.setState({ mode: "ready", notices: {}, alert: "server-behind", joined: [], openRestore });
+    render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
+    const alert = document.querySelector(".dm-keys-notice")!;
+    expect(alert.textContent).toContain("Your Flux server has an older copy of your keys than this computer");
+    expect(alert.textContent).not.toContain("Enter recovery key");
+    await act(async () => button("Put mine back")!.click());
+    expect(openRestore).toHaveBeenCalled();
+  });
+
   it("says when a key changed and changed back, and keeping it accepts the key they had", async () => {
     const acknowledge = vi.fn(async () => true);
     useCryptoStore.setState({

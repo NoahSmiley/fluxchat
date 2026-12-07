@@ -124,23 +124,27 @@ function JoinedNotice({ joined }: { joined: { id: string; name: string }[] }) {
   );
 }
 
+const ALERTS = {
+  tampered: "Your key backup changed in a way your computers never change it: it tried to add a computer, change one's keys, or leave this one out. This computer kept its keys. Check your computers in Settings, Privacy, and remove any you don't have.",
+  "untrusted-backup": "Your key backup changed in a way this computer couldn't check, so it kept its keys. If you started over on another computer, enter your new recovery key here.",
+  "server-behind": "Your Flux server has an older copy of your keys than this computer, as when it's restored from a backup. Put yours back on it.",
+};
+
 /**
  * A newer version of the key backup this computer couldn't trust, or one that tried to add a
- * computer, change one's keys or leave this one out: it kept its keys.
+ * computer, change one's keys or leave this one out: it kept its keys. Or a server that has gone
+ * behind this computer's version: it offers to put it back.
  */
-function BackupAlert({ tampered }: { tampered: boolean }) {
+function BackupAlert({ kind }: { kind: keyof typeof ALERTS }) {
   const [open, setOpen] = useState(false);
-  const { unlock } = useCryptoStore.getState();
+  const { unlock, openRestore } = useCryptoStore.getState();
   return (
     <div className="dm-keys-notice" role="status">
       <ShieldAlert aria-hidden="true" />
-      <span className="dm-keys-notice-text">
-        {tampered
-          ? "Your key backup changed in a way your computers never change it: it tried to add a computer, change one's keys, or leave this one out. This computer kept its keys. Check your computers in Settings, Privacy, and remove any you don't have."
-          : "Your key backup changed in a way this computer couldn't check, so it kept its keys. If you started over on another computer, enter your new recovery key here."}
-      </span>
+      <span className="dm-keys-notice-text">{ALERTS[kind]}</span>
       <Button size="sm" variant="ghost" onClick={() => useCryptoStore.getState().dismissAlert()}>Got it</Button>
-      {!tampered && <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>Enter recovery key</Button>}
+      {kind === "untrusted-backup" && <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>Enter recovery key</Button>}
+      {kind === "server-behind" && <Button size="sm" variant="secondary" onClick={openRestore}>Put mine back</Button>}
       <Dialog open={open} onClose={() => setOpen(false)} size="md" title="Enter your recovery key">
         <div className="dm-keys-steps">
           <RecoveryKeyField
@@ -182,7 +186,7 @@ export function DMKeysGate({ dm, children }: { dm: DMChannel | undefined; childr
   if (!dm) return children;
   return (
     <>
-      {alert && !locked && <BackupAlert tampered={alert === "tampered"} />}
+      {alert && !locked && <BackupAlert kind={alert} />}
       {joined.length > 0 && !locked && <JoinedNotice joined={joined} />}
       {notice?.kind === "unknown-key" && !locked && <UnknownKeyNotice other={dm.otherUser} notice={notice} />}
       {locked ? <UnlockPanel /> : changed ? <KeyChangeNotice other={dm.otherUser} notice={notice} onCompare={() => setComparing(true)} /> : children}

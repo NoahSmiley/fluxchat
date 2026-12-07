@@ -20,7 +20,7 @@
 // version it wrote itself; one version leaves this computer out only by changing the account key.
 import { encrypt as sealMessage, encryptV2, messageHeader, newMessageId } from "@/lib/crypto.js";
 import type { DMMessage } from "@/types/shared.js";
-import type { DeviceClaim, DeviceSeen, KeyBackup, KeyBackupWrite, KeyShare, PublicKeyHistory } from "@/lib/api/dmKeys.js";
+import type { DeviceClaim, DeviceSeen, KeyBackup, KeyBackupWrite, KeyChange, KeyShare, PublicKeyHistory } from "@/lib/api/dmKeys.js";
 import { Conversation, type MyKey, type TheirKey } from "./candidates.js";
 import { safetyCode } from "./codes.js";
 import { observe as observeContact, trustedIds } from "./contacts.js";
@@ -157,6 +157,16 @@ export class ServerTooOld extends Error {
   }
 }
 
+/**
+ * The server's latest key backup version is older than the one this computer trusts (its database
+ * restored from a backup, say): nothing is written over it until this computer's version is put back.
+ */
+export class ServerBehind extends Error {
+  constructor() {
+    super("Your Flux server has an older copy of your keys than this computer. Put yours back on it first.");
+  }
+}
+
 /** Newer backup versions this computer can't check: it won't write over them. */
 class BackupUntrusted extends Error {
   constructor() {
@@ -250,7 +260,12 @@ export class DMKeyAccount {
    * A newer backup version this computer couldn't trust: it kept its keys. It stays until the
    * person dismisses it, even once this computer has written over that version.
    */
-  alert: "untrusted-backup" | "tampered" | null = null;
+  alert: "untrusted-backup" | "tampered" | "server-behind" | null = null;
+  /**
+   * The server's latest version is older than the one this computer trusts: it sends with its own
+   * (newer) key all the same, writes nothing, and offers to put its version back (restoreServer).
+   */
+  serverBehind = false;
   /** Computers that joined the account since this one last looked: announced until dismissed. */
   joined: { id: string; name: string; platform: string }[] = [];
   private mine: Mine[] = [];
@@ -335,8 +350,16 @@ export class DMKeyAccount {
     await this.claimInstallKey(false);
     const from = await this.trustedVersion();
     if (!from) return this.lock();
-    // Older than a version this computer trusts: not taken (it could undo a removal).
-    if (latest.version < from.version) return this.useRing(this.withPending(from.ring), "ready");
+    // Older than a version this computer trusts: not taken (it could undo a removal). The server
+    // has gone back (a database restored from before): this computer says so and offers to put its
+    // version back.
+    this.serverBehind = latest.version < from.version;
+    if (this.serverBehind) {
+      this.alert = "server-behind";
+      this.changed();
+      return this.useRing(this.withPending(from.ring), "ready");
+    }
+    if (this.alert === "server-behind") this.alert = null;
     const caught = await this.catchUp(latest, from, true);
     if (caught.state === "excluded") return this.lock();
     this.noteWalk(caught);
@@ -918,19 +941,40 @@ export class DMKeyAccount {
     if (!mine) throw new Error("No DM key yet");
     const info = await this.their(otherUserId, this.stale.delete(otherUserId));
     if (this.changeWaits(otherUserId, info)) throw new SendHeld();
-    if (this.serverCurrent && mine.id !== this.serverCurrent) throw new KeyOutOfDate();
-    if (!info.current) throw new Error("The other person has no DM key yet");
+    // The server's key for this account being another is news only when the server isn't behind.
+    if (this.serverCurrent && mine.id !== this.serverCurrent && !this.serverBehind) throw new KeyOutOfDate();
+    const target = await this.sendTarget(otherUserId, info);
+    if (!target) throw new Error("The other person has no DM key yet");
     const conv = await this.conversation(dmChannelId, otherUserId);
-    const key = await conv.pairKey(mine, info.current);
+    const key = await conv.pairKey(mine, target);
     const setUp = info.setUp || !!this.contacts()[otherUserId]?.setUp;
     // v1 only to someone not set up (their 0.6 apps read nothing else), and never from a computer
     // that holds the ring to someone set up, even if the server says it predates key backups.
     if (this.mode === "legacy" && setUp && this.state.ring) throw new ServerTooOld();
     const v2 = this.mode !== "legacy" && setUp;
-    const header = { id: newMessageId(), from: mine.id, to: info.current.id, setUp: this.mode === "ready" };
+    const header = { id: newMessageId(), from: mine.id, to: target.id, setUp: this.mode === "ready" };
     const sealed = v2 ? await encryptV2(text, key, { dmChannelId, senderId: this.userId }, header) : await sealMessage(text, key);
-    await this.keep(otherUserId, info.current.wire);
+    await this.keep(otherUserId, target.wire);
     return sealed;
+  }
+
+  /**
+   * The key of theirs to seal to: their current one, unless the server names an older key of a
+   * set-up person's than the one accepted here (a server gone back, or one pretending to be): then
+   * the accepted one, which they still hold, and never the older, which a computer they removed may.
+   */
+  private async sendTarget(userId: string, info: Theirs): Promise<TheirCurrent | null> {
+    if (!info.current || !this.wentBack(userId, info)) return info.current;
+    const known = this.contacts()[userId]!;
+    const jwk = parseWireKey(known.publicKey);
+    return jwk ? { id: known.keyId, wire: known.publicKey, publicKey: await importPublic(jwk) } : null;
+  }
+
+  /** The server names, as a set-up person's current key, an older key of theirs than the one accepted here. */
+  private wentBack(userId: string, info: Theirs | null): boolean {
+    const known = this.contacts()[userId];
+    if (!known?.setUp || !info?.current || info.current.id === known.keyId) return false;
+    return this.counted(userId, known)?.has(info.current.id) ?? false;
   }
 
   /** The keys kept for someone, as candidates: accepted, opened, and (set up) seen in their history. */
@@ -982,10 +1026,14 @@ export class DMKeyAccount {
     await this.remember(userId, { ...known, opened: [...(known.opened ?? []), wire].slice(-MAX_OPENED), seenAt: after(known) }, false);
   }
 
-  /** A set-up person's current key isn't the one accepted here: their change waits for the person. */
+  /**
+   * A set-up person's current key isn't the one accepted here: their change waits for the person.
+   * An older key of theirs named again isn't a change (sendTarget seals to the accepted one).
+   */
   private changeWaits(userId: string, info: Theirs | null): boolean {
     const known = this.contacts()[userId];
-    return this.notices.get(userId)?.kind === "changed" || (!!known?.setUp && !!info?.current && info.current.id !== known.keyId);
+    if (this.notices.get(userId)?.kind === "changed") return true;
+    return !!known?.setUp && !!info?.current && info.current.id !== known.keyId && !this.wentBack(userId, info);
   }
 
   // ---- Writing the backup ----
@@ -1146,7 +1194,7 @@ export class DMKeyAccount {
       const latest = (await this.api.getKeyBackup()).backup;
       const from = await this.trustedVersion();
       if (!latest || !from) throw new DMKeysLocked();
-      if (latest.version < from.version) throw new BackupUntrusted();
+      if (latest.version < from.version) throw new ServerBehind();
       const caught = await this.catchUp(latest, from, true);
       if (caught.state === "excluded") throw new DMKeysLocked();
       this.noteWalk(caught);
@@ -1393,6 +1441,58 @@ export class DMKeyAccount {
       }, { grant, signOutOthers: true });
       this.pendingKey = null;
       this.touch();
+    });
+  }
+
+  /**
+   * What putting this computer's version back on a server that has gone behind needs approved:
+   * null when the server's account key is this computer's already (then it needs none). Else a
+   * removal of a computer this computer's ring removed but the server's version still seals (its
+   * removal was lost), or, with none, a start over: both put this computer's key back.
+   */
+  async restoreChange(): Promise<KeyChange | null> {
+    const latest = (await this.api.getKeyBackup()).backup;
+    const from = await this.trustedVersion();
+    if (!latest || !from || latest.version >= from.version) return null;
+    if ((await wireKeyId(latest.publicKey)) === from.ring.current) return null;
+    const removing = this.lostRemovals(latest, from.ring)[0];
+    return removing ? { action: "remove", deviceId: removing, keyId: from.ring.current } : { action: "start-over", keyId: from.ring.current };
+  }
+
+  /** Computers `ring` removed that the server's `latest` version still seals for. */
+  private lostRemovals(latest: KeyBackup, ring: Ring): string[] {
+    return [...new Set([...ring.removedDevices, ...this.removedHere()])].filter((id) => !!latest.deviceKeys[id]);
+  }
+
+  /**
+   * Puts the version this computer trusts back on a server that has gone behind, as the next
+   * version there: its ring, keys and backup key, sealed for the computers the server's version
+   * seals that it has taken in. With `grant` (restoreChange's) when the account key differs: then
+   * it removes again a computer whose removal was lost (signing it out), or starts over.
+   */
+  restoreServer(grant?: string): Promise<void> {
+    return this.serial(async () => {
+      const latest = (await this.api.getKeyBackup()).backup;
+      const from = await this.trustedVersion();
+      if (!latest || !from) throw new DMKeysLocked();
+      if (latest.version >= from.version) {
+        this.serverBehind = false;
+        if (this.alert === "server-behind") this.alert = null;
+        this.changed();
+        return;
+      }
+      const sameKey = (await wireKeyId(latest.publicKey)) === from.ring.current;
+      const removing = sameKey ? [] : this.lostRemovals(latest, from.ring).slice(0, 1);
+      const base = await this.checkRing(from.ring);
+      const sealed = base.devices.filter((d) => !!latest.deviceKeys[d.id] || d.id === this.state.deviceId);
+      const ring = await this.withThisDevice(await this.mergeLocal({ ...base, devices: sealed }));
+      const written = await this.put(latest.version, { ring, backupKey: from.backupKey, sealedKey: from.sealedKey }, {
+        grant, removeDevices: removing, signOutOthers: !sameKey && removing.length === 0, replacing: from.backupKey,
+      });
+      if (!written) throw new Error("Your key backup changed meanwhile. Try again.");
+      this.serverBehind = false;
+      if (this.alert === "server-behind") this.alert = null;
+      this.changed();
     });
   }
 

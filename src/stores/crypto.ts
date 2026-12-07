@@ -84,10 +84,17 @@ interface CryptoState {
   notices: Record<string, KeyNotice>;
   /**
    * A newer key backup version this computer couldn't trust: it kept its keys (docs/E2EE.md,
-   * "Trusting a version"); or one that changed a known computer's keys: it kept the keys it knew.
+   * "Trusting a version"); one that changed a known computer's keys: it kept the keys it knew; or
+   * a server whose latest version is older than this computer's ("A server gone back").
    */
-  alert: "untrusted-backup" | "tampered" | null;
+  alert: DMKeyAccount["alert"];
   dismissAlert: () => void;
+  /** Putting this computer's key backup version back on a server that has gone behind. */
+  restore: { step: "ask" | "waiting"; error: string | null } | null;
+  openRestore: () => void;
+  closeRestore: () => void;
+  /** With a fresh approval if the account key differs: through Athion, or `locally` in dev builds. */
+  restoreServer: (locally?: boolean) => Promise<void>;
   /** Asks where to save the key file (shown key's `contents`); it is written once the change is done. */
   chooseRecoveryFile: (contents: string) => Promise<void>;
   /** Computers that joined the account since this one last looked. */
@@ -255,6 +262,7 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
     joined: [],
     recovery: null,
     link: null,
+    restore: null,
 
     initialize: async () => {
       const a = current();
@@ -424,6 +432,33 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
     },
 
     safetyCode: async (otherUserId) => current()?.safetyCode(otherUserId) ?? null,
+
+    openRestore: () => set({ restore: { step: "ask", error: null } }),
+
+    closeRestore: () => {
+      approvalAttempt++;
+      set({ restore: null });
+    },
+
+    restoreServer: async (locally = false) => {
+      const a = current();
+      const dialog = get().restore;
+      if (!a || !dialog || dialog.step === "waiting") return;
+      const attempt = ++approvalAttempt;
+      const still = () => attempt === approvalAttempt && !!get().restore;
+      set({ restore: { step: "waiting", error: null } });
+      try {
+        const change = await a.restoreChange();
+        const grant = change ? (locally ? await localGrant(change) : await athionGrant(still, change)) : undefined;
+        if ((change && !grant) || !still()) return;
+        await a.restoreServer(grant ?? undefined);
+        set({ restore: null });
+      } catch (e) {
+        dbg("crypto", "Putting the keys back failed:", e);
+        if (still()) set({ restore: { step: "ask", error: errorText(e) } });
+      }
+      sync();
+    },
 
     dismissAlert: () => {
       current()?.dismissAlert();

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import { ApiError } from "@/lib/api/base.js";
 import { loadAccount, saveAccount } from "../local.js";
-import { AFTER_REPLACED, ApprovalNeeded, COPIED, SendHeld } from "../account.js";
+import { AFTER_REPLACED, ApprovalNeeded, COPIED, SendHeld, ServerBehind } from "../account.js";
 import { deriveDMKey, encryptV2, messageHeader, newMessageId } from "@/lib/crypto.js";
 import {
   aad, exportPair, fromBase64, generateDeviceKey, generateEcdhPair, generateSigningKey, importAesKey, importPrivate, importPublic, keyId,
@@ -468,6 +468,48 @@ describe("DM keys, hardened", () => {
       expect(await c.read(forged, "bob")).toBe(AFTER_REPLACED);
       expect(await c.read(before, "bob")).toBe("before the removal");
     }
+  });
+
+  it("goes on past a server gone back: Alice sends with her newer key and offers to put it back, Bob seals to the key he accepted, not the older one named again", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Laptop");
+    const pc = new Computer(server, "Bob's PC");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await pc.signIn("bob");
+    await pc.account.setUp(generateRecoveryKey());
+    await mac.send(DM, "bob", "hi");
+    await pc.send(DM, "alice", "hi back");
+    await server.settle();
+    const alice = server.user("alice");
+    const snapshot = { backups: [...alice.backups], current: alice.current, history: new Map(alice.history), verifiers: new Map(alice.verifiers) };
+    const laptopId = laptop.account.local!.deviceId;
+    await mac.account.removeDevice(laptopId, generateRecoveryKey(), server.approve("alice"));
+    await server.settle();
+    expect(await pc.account.acknowledge("alice")).toBe(true);
+    const newKey = mac.account.ring!.current;
+    // The server's database goes back to before the removal.
+    Object.assign(alice, snapshot);
+    alice.removedDevices.clear();
+    await mac.signIn("alice");
+    await pc.signIn("bob");
+    expect(mac.account.alert).toBe("server-behind");
+    await expect(mac.account.replaceRecoveryKey(generateRecoveryKey())).rejects.toBeInstanceOf(ServerBehind);
+    // Bob isn't asked to take Alice's older key back, and seals to the one he accepted.
+    const toAlice = await pc.send(DM, "alice", "to your new key");
+    expect(pc.account.notices.has("alice")).toBe(false);
+    expect(messageHeader(toAlice.ciphertext)?.to).toBe(newKey);
+    expect(await mac.read(toAlice, "bob")).toBe("to your new key");
+    // Putting the Mac's version back removes the laptop again; then Alice writes as before.
+    expect(await mac.account.restoreChange()).toEqual({ action: "remove", deviceId: laptopId, keyId: newKey });
+    await mac.account.restoreServer(server.approve("alice"));
+    await server.settle();
+    expect({ alert: mac.account.alert, current: await keyId_(alice.current!) }).toEqual({ alert: null, current: newKey });
+    await expect(mac.account.replaceRecoveryKey(generateRecoveryKey())).resolves.toBeUndefined();
   });
 
   it("takes someone as set up once a message of theirs says so, whatever the server says after", async () => {

@@ -463,6 +463,20 @@ waits. Refused writes (and ones a newer version beat) count against their sessio
 a minute it is held off until the minute is over, unless it holds a live approval. So a stolen
 session can't spend what the person's computers need, nor hold off the removal that signs it out.
 
+## A server gone back
+
+If the server's latest version is older than the one a computer trusts (its database restored from
+a backup taken before a change, say), the computer takes nothing from it, goes on sending with its
+own, newer account key (the server naming another current key isn't a sign that the account moved
+on, then), writes nothing ("Your Flux server has an older copy of your keys than this computer"),
+and says so with Put mine back. That writes the version it trusts as the next one on the server:
+its ring, keys and backup key, sealed for the computers the server's version seals that it has
+taken in. If the server's account key is another, that is a key change and needs a fresh approval:
+the removal of a computer whose removal the server lost, signed out again, or else a start over.
+Computers that joined after the server's copy aren't sealed by it and join again. A person whose
+contact's server went back isn't asked to take an older key of theirs back: an older key named
+again isn't a change, and what they send is sealed to the key they accepted.
+
 ## Recovery key
 
 40 decimal digits, each from a random byte below 250 (bytes 250 to 255 are drawn again), so all digits

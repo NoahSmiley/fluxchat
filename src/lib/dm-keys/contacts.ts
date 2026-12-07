@@ -44,6 +44,9 @@ export function observe(known: ContactKey | undefined, s: Sighting, trusted?: st
   const seen = trusted ?? known.seen ?? [known.keyId];
   if (known.setUp) {
     if (s.currentId === known.keyId) return { kind: "same" };
+    // An older key of theirs named again (a server gone back, or pretending to): not a change. The
+    // key accepted here stays theirs, and what is sent to them is sealed to it.
+    if (seen.includes(s.currentId)) return { kind: "same" };
     // Accepted, the new key joins the ones kept, the old one with them (it opens earlier messages).
     return {
       kind: "changed",

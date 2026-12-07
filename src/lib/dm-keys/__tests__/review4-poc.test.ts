@@ -276,9 +276,14 @@ describe("review 4 PoCs", () => {
     await pc.signIn("bob");
     await pc.account.theirKeyChanged("alice");
     const send = await mac.send(DM, "bob", "are you there?").then(() => "sent", (e: Error) => e.message);
+    // The Mac says the server has gone back and offers to put its version back; its key differs
+    // from the server's, so that takes a fresh approval (it removes the laptop again).
+    const alertBefore = mac.account.alert;
+    await mac.account.restoreServer(server.approve("alice"));
+    await server.settle();
     const write = await mac.account.replaceRecoveryKey(generateRecoveryKey()).then(() => "written", (e: Error) => e.message);
-    expect({ send, write, alert: mac.account.alert, mode: mac.account.mode, bobAskedToTakeOldKey: pc.account.notices.get("alice")?.kind === "changed" })
-      .toEqual({ send: "sent", write: "written", alert: null, mode: "ready", bobAskedToTakeOldKey: false });
+    expect({ send, alertBefore, write, alert: mac.account.alert, mode: mac.account.mode, bobAskedToTakeOldKey: pc.account.notices.get("alice")?.kind === "changed" })
+      .toEqual({ send: "sent", alertBefore: "server-behind", write: "written", alert: null, mode: "ready", bobAskedToTakeOldKey: false });
   });
 
   it("R4-5. one ordinary write that the honest server takes, from a laptop about to be removed, brings back a computer removed earlier: every write of the Mac's is refused after it, its removal of the laptop included", async () => {
