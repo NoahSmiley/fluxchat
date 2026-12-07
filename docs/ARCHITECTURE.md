@@ -4,21 +4,23 @@
  Desktop app ─────────────────┐   REST  /api/*           ┌──────────────┐   SQLite (flux.db)
    ├ webview: web client      │                          │ flux-server  │── uploads/ on disk
    └ native voice engine      └─────────────────────────▶│ Axum, Tokio  │── Athion (SSO)
-        │                         WebSocket /gateway     └──────┬───────┘── Spotify API, yt-dlp
+        │                         WebSocket /gateway     └──────┬───────┘── Jellyfin, yt-dlp
         │                                                       │ signs access tokens
         └──────── WebRTC: voice and screen share ───────▶ LiveKit SFU (self-hosted)
 ```
 
 One `flux-server` process serves one community. Clients use REST for request/response work (sign-in,
 history, search, uploads, settings, LiveKit tokens) and a single WebSocket, the gateway, for everything
-live. Media never passes through the Flux server: clients exchange it through LiveKit, and the server only
-signs the tokens that admit them to a room.
+live. Call media never passes through the Flux server: clients exchange it through LiveKit, and the
+server only signs the tokens that admit them to a room. A room's music does: the server streams it to
+each listener ("Room music", below).
 
 ## Server (`crates/server`)
 
 - **Stack.** Axum 0.8 on Tokio, SQLx over a bundled SQLite build (bundled so FTS5 is always present).
   Shared state is one `AppState`: the connection pool, the config read from the environment at startup,
-  the gateway, pending Spotify PKCE verifiers and a YouTube stream URL cache.
+  the gateway, and the room music (`src/music/`: queues and timelines, the library index, the
+  YouTube cache, stream signing and the upload budget).
 - **Storage.** A single SQLite file in WAL mode. `src/db/schema.sql` creates every table and index with
   `IF NOT EXISTS` on each start, and `src/db/mod.rs` follows with the changes made since (`ALTER TABLE`,
   new indexes, dropped tables), each safe to repeat, then with one-time repairs of existing data, which
@@ -28,13 +30,14 @@ signs the tokens that admit them to a room.
   channel removes its rows there by hand). Uploaded files live on disk under `UPLOAD_DIR`, referenced from
   the `attachments` table.
 - **Routes.** `src/routes/` holds one module per area (servers and channels, rooms, messages and search,
-  DMs, users, DM keys, voice, files and link previews, Spotify, YouTube, soundboard, emoji, SSO). Every
+  DMs, users, DM keys, voice, files and link previews, room music, soundboard, emoji, SSO). Every
   handler that needs a user takes the `AuthUser` extractor (`src/middleware/auth.rs`), which accepts the
   session token as `Authorization: Bearer`, or as the `better-auth.session_token` cookie (the name dates
   from the Better Auth days). CORS mirrors the request origin, with credentials. JSON answers go out
   brotli-compressed to clients that ask for it, as the desktop webviews do over TLS (`src/routes/mod.rs`).
-- **Startup.** Rooms are deleted on boot, because their cleanup timers only live in memory, and the
-  server logs whether `yt-dlp` is available.
+- **Startup.** Rooms are deleted on boot, because their cleanup timers only live in memory. The room
+  music left in permanent voice channels is read back, the library's index is read, and the server
+  logs whether `yt-dlp` is available.
 
 ## Authentication
 
@@ -79,7 +82,7 @@ on test deployments, as test-signup does. docs/E2EE.md, "A fresh sign-in", has t
 
 ## Web client (`src/`)
 
-- React 19 with one Zustand store per domain under `src/stores/` (auth, chat, dm, voice, spotify, crypto,
+- React 19 with one Zustand store per domain under `src/stores/` (auth, chat, dm, voice, music, crypto,
   notifications, keybinds, ui). REST helpers live in `src/lib/api/`, the gateway client in
   `src/lib/ws.ts` (reconnects with exponential backoff from 1 to 30 seconds and sends a heartbeat every
   30 seconds), and the DM keys and their Web Crypto code in `src/lib/dm-keys/` and `src/lib/crypto.ts`.
@@ -109,7 +112,6 @@ from Rust only, so no capability grants the webview a dialog):
 | `open_popout_window` | Opens or focuses the `popout-<kind>` window |
 | `get_system_idle_ms` | Time since the last input anywhere on the system (`GetLastInputInfo` on Windows, CoreGraphics on macOS); drives automatic idle status |
 | `detect_activity` | Matches running processes against known games and Spotify; the client polls it every 15 seconds while in a voice room and publishes the result as the user's activity |
-| `start_oauth_listener` | Receives the Spotify OAuth redirect on `127.0.0.1:29170` and forwards it to the server's callback, only on the Flux server itself: one the window's `connect-src` names over https and, on the same name, over wss (`src-tauri/src/reach.rs`; the local server in development builds) |
 | `device_name` | The computer's network name, for the account's list of computers (`docs/E2EE.md`, "Computers") |
 | `choose_recovery_key_file` | Asks where to save the DM recovery key in the system's save dialog (Documents, `Flux recovery key.txt`) and writes nothing: returns a one-use token for the place and its path (null if cancelled). The webview never names a path |
 | `write_recovery_key_file` | Once the key change is done: writes the key's text (only a recovery key file) to the place chosen for the token, owner-only on macOS and Linux, and returns the path |
@@ -117,10 +119,9 @@ from Rust only, so no capability grants the webview a dialog):
 | `voice_*` | The native voice engine (next section): `voice_join`, `voice_leave`, `voice_set_muted`, `voice_set_deafened`, `voice_set_participant_volume`, `voice_set_bitrate`, `voice_set_e2ee_key`, `voice_set_send_key_index`, `voice_configure` (devices, noise model, echo cancellation, gain control, gating, volumes), `voice_devices`, `voice_models`, `voice_mic_test`; everything it reports arrives as `voice-event` events. `voice_join` connects only to the app's own LiveKit: a `ws:`/`wss:` server the window's `connect-src` names (the server's name over `wss:` in release builds, the local LiveKit in development) |
 | `stream_*` | The native stream (`docs/STREAMING.md`): `stream_caps`, `stream_list_targets`, `stream_thumbnails` (at most 1920 pixels square), `stream_open_permission_settings`, `stream_start` (to the app's own LiveKit only, as `voice_join`), `stream_stop`, `stream_set_key`, `stream_set_send_key_index`, `stream_set_codec` |
 
-The shell serves one scheme of its own, `flux-spotify`, for the Spotify SDK's frame ("The Spotify
-SDK's frame", below). The webview sends `Cross-Origin-Opener-Policy: same-origin` but no COEP header,
-so pages are not cross-origin isolated and `SharedArrayBuffer` is unavailable; COEP was dropped
-because it broke the Spotify Web Playback SDK. On Windows the shell registers its AppUserModelID so
+The webview sends `Cross-Origin-Opener-Policy: same-origin` but no COEP header, so pages are not
+cross-origin isolated and `SharedArrayBuffer` is unavailable; the chat's embedded players (YouTube,
+Vimeo, SoundCloud) don't opt in to COEP. On Windows the shell registers its AppUserModelID so
 toast notifications are attributed to Flux. On macOS, `Info.plist` adds the microphone and camera
 usage strings and allows plain-HTTP loads, which release builds need while the server URL is
 `http://`. Release builds have no web inspector; a build made to diagnose a problem gets it back with
@@ -143,12 +144,12 @@ capabilities grant them, each permission by name (never a plugin's whole default
 
 A frame of another site in the main window (a YouTube, Vimeo, SoundCloud or Spotify player) is remote
 to Tauri, so it gets nothing, though on Windows WebView2 runs Tauri's bridge in every frame. Tauri
-counts every scheme the app registers as local, though, so the Spotify SDK's frame would pass for the
-window's own pages; each command therefore also checks the caller's origin
+counts every scheme an app registers as local, though (Flux registers none), so each command also
+checks the caller's origin
 (`src-tauri/src/ipc_origin.rs`) and runs only for `tauri://localhost` (`http://tauri.localhost` on
 Windows) or, in development builds, the dev server. `src-tauri/src/acl_tests.rs` keeps the list, the
 handler, the capabilities and the client's calls in step, and asks through Tauri's IPC (its mock
-runtime, with these capabilities) that pop-outs, players' frames and the Spotify frame are refused.
+runtime, with these capabilities) that pop-outs and players' frames are refused.
 
 ### Content Security Policy
 
@@ -157,65 +158,21 @@ runtime, with these capabilities) that pop-outs, players' frames and the Spotify
 | Directive | Allows | For |
 | --- | --- | --- |
 | `default-src` | `'self'` | Anything not named below. |
-| `script-src` | `'self' 'wasm-unsafe-eval'` | The app's own modules; compiling the call encryption's WebAssembly (`crates/flux-e2ee`). No `eval`, no inline or remote script: the Spotify SDK runs in a frame of its own (below). |
+| `script-src` | `'self' 'wasm-unsafe-eval'` | The app's own modules; compiling the call encryption's WebAssembly (`crates/flux-e2ee`). No `eval`, no inline or remote script. |
 | `style-src` | `'self' 'unsafe-inline'` | The stylesheets, and React's `style` attributes. The built pages have no `<style>` element, so Tauri adds no nonce that would void `'unsafe-inline'`. |
-| `img-src` | `'self' data: blob:`, the server, `i.scdn.co`, `i.ytimg.com` | The emoji images, which ship with the app (`public/emoji`); attachments, avatars, custom emoji and embed media (all through the server); Spotify album art; YouTube thumbnails; upload previews. |
-| `media-src` | `'self' blob:`, the server | Video and GIF attachments and embeds, sounds, the YouTube audio proxy. |
+| `img-src` | `'self' data: blob:`, the server, `i.ytimg.com` | The emoji images, which ship with the app (`public/emoji`); attachments, avatars, custom emoji, embed media and the library's covers (all through the server); YouTube thumbnails; upload previews. |
+| `media-src` | `'self' blob:`, the server | Video and GIF attachments and embeds, sounds, room music. |
 | `font-src` | `'self' data:` | The bundled fonts. |
-| `connect-src` | `'self' ipc: http://ipc.localhost`, the server over https and wss, `api.spotify.com` | The API, the gateway and LiveKit (`/rtc` on the same name), Tauri's IPC (`ipc:` on macOS and Linux, `http://ipc.localhost` on Windows), Spotify playback control. |
+| `connect-src` | `'self' ipc: http://ipc.localhost`, the server over https and wss | The API, the gateway and LiveKit (`/rtc` on the same name), Tauri's IPC (`ipc:` on macOS and Linux, `http://ipc.localhost` on Windows). |
 | `worker-src` | `'self' blob:` | LiveKit's frame encryption worker. |
-| `frame-src` | `flux-spotify: http://flux-spotify.localhost` and the players' hosts | The Spotify SDK's frame (below: `flux-spotify:` on macOS and Linux, `http://flux-spotify.localhost` on Windows); YouTube (`www.youtube-nocookie.com`, `www.youtube.com`), Vimeo, Spotify and SoundCloud players (the hosts `embeds/layout.ts` allows). |
+| `frame-src` | the players' hosts | The chat's YouTube (`www.youtube-nocookie.com`, `www.youtube.com`), Vimeo, Spotify and SoundCloud players (the hosts `embeds/layout.ts` allows). |
 | `object-src`, `base-uri`, `form-action` | `'none'`, `'self'`, `'none'` | Nothing else. |
 
 `devCsp` is the same for development with the local servers instead: the dev server
 (`ws://localhost:1420` for its reloads), the API and gateway on 3001, LiveKit on 7880, and
 `'unsafe-inline'` scripts for the React refresh preamble. With `devUrl` Tauri doesn't serve the pages,
 so the Vite dev server sends it (`vite.config.ts`), its ports following `VITE_PORT` and the API's.
-`src/lib/__tests__/csp.test.ts` keeps both in step with the hosts the code loads from, and the
-Spotify SDK's frame's own policy too.
-
-### The Spotify SDK's frame
-
-The Spotify Web Playback SDK is the only third-party script Flux runs, and it runs where it can
-reach nothing of the window's: in a hidden frame on an origin of its own, `flux-spotify://localhost`
-(`http://flux-spotify.localhost` on Windows), which the shell serves from the binary
-(`src-tauri/src/spotify.rs`; the page and its script are `src-tauri/spotify/`). The browser treats
-the frame as another site: its code can't open the window's storage (the DM keys in IndexedDB
-`flux-dm-keys`, the session token in `localStorage`) or cookies, nor touch the window's objects.
-
-- **Its policy.** The frame's page has a Content Security Policy of its own: its script, the SDK's
-  script and the SDK's player frame on `sdk.scdn.co`, and nothing else; no connections of any kind,
-  no workers, no forms. The window's policy allows no remote script at all.
-- **Its sandbox.** The frame may run scripts on its own origin and nothing more
-  (`sandbox="allow-scripts allow-same-origin"`: no popups, top navigation, forms or dialogs), and may
-  use `encrypted-media` and `autoplay`, which it passes on to the SDK's player frame, where Spotify's
-  DRM and playback run. A sandbox without `allow-same-origin` would give the frame an opaque origin,
-  but the player frame inherits it, and the SDK's script then can't reach its player frame at all
-  (it addresses its messages to `https://sdk.scdn.co`; Chromium also refuses EME there). A hidden
-  window instead would get Tauri's bridge, and need Tauri's IPC to talk to the main window.
-- **The protocol.** The window and the frame talk over `postMessage` in a few messages
-  (`src/stores/spotify/frame.ts` is the window's side, `src-tauri/spotify/player.js` the frame's):
-  the commands connect, disconnect, pause, resume, seek, volume and token, and the events sdk (the
-  SDK loaded), token-request, connected, ready, not-ready, state and error. The window takes only
-  messages from the frame's window, on the frame's origin, of a known type, each rebuilt from the
-  fields it may have (a device id, which goes into a Web API address, only of letters, digits, `-`
-  and `_`; artwork only on https); anything else is dropped. It sends commands to the frame's origin only, so a frame that
-  navigated elsewhere gets nothing. The frame takes commands only from the window that embeds it,
-  and sends only the state fields the window uses.
-- **What crosses.** The one thing of Flux's the frame is given is the Spotify access token, when the
-  SDK asks for one (requests while one is being fetched share it). Starting a track stays in the
-  window, which asks Spotify's Web API to play on the SDK's device, as before.
-- **Tauri's IPC.** Tauri counts a scheme the app registers as the app's own origin, so its
-  permissions can't tell an IPC request from the frame from the window's. What keeps the frame out:
-  on macOS and Linux Tauri puts its bridge, and the invoke key every request must carry, in the main
-  frame only (WKWebView offers its message handler to every frame, but Tauri drops a message without
-  the key); on every platform the frame's policy allows no connection to the IPC (`ipc:`,
-  `http://ipc.localhost`); and every command checks the caller's origin and refuses this one
-  ("Commands and permissions", above). On Windows WebView2 runs Tauri's bridge, key and all, in every
-  frame, this one included, so there the policy and that check stop it; the plugin calls main.json
-  grants have no such check, so for those the policy is what stops it (todo.md).
-
-`src/stores/__tests__/spotify-frame.test.ts` covers the protocol on both sides.
+`src/lib/__tests__/csp.test.ts` keeps both in step with the hosts the code loads from.
 
 ## Native voice engine (`crates/flux-voice`, `crates/flux-audio`)
 
@@ -328,11 +285,12 @@ The gateway is one WebSocket per client at `/gateway`. Messages are JSON objects
 
 - **Client to server:** sending, editing and deleting channel messages, typing, reactions, channel
   subscriptions (`join_channel`/`leave_channel`), DMs, voice room join/leave, status and activity
-  updates, room knocks, soundboard plays, Spotify playback control, the calls' MLS messages (`e2ee_*`,
+  updates, room knocks, soundboard plays, the calls' MLS messages (`e2ee_*`,
   see `docs/E2EE.md`), linking a computer to an account (`dm_link`), and `ping`.
 - **Server to client:** the resulting messages, edits, deletions, reactions and typing; presence; room
   occupancy (`voice_state`) and room events (created, deleted, locked, knock, invite, forced move);
-  member, profile, channel and server updates; Spotify queue and playback sync; soundboard plays; the
+  member, profile, channel and server updates; each voice room's music (`music_state`, to the people
+  in it); soundboard plays; the
   calls' MLS messages, relayed in order; DM key changes (`dm_key_changed`, `dm_key_backup_changed`,
   `dm_key_share`) and linking messages (`dm_link`), relayed between one user's own connections only.
 - **State.** `GatewayState` holds the connected clients, which channels each one subscribes to, who is
@@ -441,25 +399,66 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
 - Push-to-talk and push-to-mute work from the app window everywhere, and globally on Windows through
   the shell's input hook.
 
-## Listening sessions, soundboard and emoji
+## Room music, soundboard and emoji
 
-- **Spotify.** Linking an account uses PKCE. The client creates the verifier, and
-  `POST /api/spotify/init-auth` keeps it under a state nonce. Spotify redirects to the server's callback,
-  or in the desktop app to the loopback listener, which forwards there. The server exchanges the code,
-  stores the tokens and refreshes them as needed. Each voice room can hold one listening session with
-  a shared queue in SQLite. Playback control and position sync travel over the gateway, and every
-  listener plays through their own Spotify Web Playback SDK (Spotify Premium), which runs in a
-  frame of its own ("The Spotify SDK's frame").
-- **YouTube.** Search and stream resolution use `yt-dlp` on the server. The server proxies the audio
-  (stream URLs are cached for 30 minutes), so clients play it in a plain `<audio>` element, and YouTube
-  tracks share the queue with Spotify tracks.
+- **Room music** (`crates/server/src/music/`, `src/stores/music/`). Every voice room plays the
+  owner's library first, lossless, and YouTube for the rest. Anyone in the room searches, queues, plays, pauses, seeks, skips and removes; there are no
+  votes. Music is only for the people in the room: every route checks that the caller is one of its
+  voice participants.
+  - *The library.* The server reads Jellyfin (`JELLYFIN_URL`) as a user of its own (`JELLYFIN_TOKEN`:
+    not an administrator, its access the Music library) and keeps an index of every track in memory,
+    read again every 10 minutes. Search runs on it (every word must start a word of the title, an
+    artist or the album), and so does matching: a YouTube video of a song the library has (the same
+    title once edition and upload noise is stripped, an artist in common, lengths within 3 s) is
+    answered by the library's track instead, unless its link was pasted.
+  - *YouTube.* `yt-dlp` searches, and fetches each video's audio once into
+    `UPLOAD_DIR/music-cache/youtube` (2 GB at most, files unplayed for 7 days deleted), trying the
+    visionos client first (the default clients make a download wait out an ad); listeners stream that
+    copy. The next two YouTube entries are fetched ahead. The server updates `yt-dlp` daily.
+  - *The timeline.* The server owns each room's queue and timeline (`music_rooms`, one row per channel,
+    going with it): the server time at which the current track's position 0 plays, or the position
+    while paused. New tracks start a second ahead, so every listener buffers and starts together, and a
+    track that ends hands over to the next at that instant. Changes go to the room as `music_state`, and
+    the state goes with every voice join. An empty room pauses; a playing room nobody rejoins within 30
+    s of a restart pauses too. A YouTube video that can't be fetched is skipped with a notice; a library
+    the server can't stream pauses the room with one.
+  - *Listening.* Each client measures its clock against the server's (`GET /api/music/clock`, the
+    sample with the shortest round trip, every minute) and plays the current track in an `<audio>`
+    element, comparing it with the timeline five times a second: off by more than 300 ms it seeks, past
+    20 ms it plays up to 3% faster or slower until within 8 ms, and a rate change that hasn't closed a
+    third of the gap in four seconds becomes a seek. After each start or seek the element settles for
+    0.8 s (longer while a seek is still finding its place), and its readings then teach the player how
+    late this computer starts and seeks. A player that pays for a rate change (WebKit stalls about
+    200 ms each time it leaves rate 1) corrects by seeking only: at once when far off, past 60 ms no
+    more than every 3 s; the computer remembers that. The next track waits preloaded, and starts on its
+    own at the instant the last one ends.
+  - *Streams.* Each stream URL is signed for one listener (`/api/music/stream/<token>`, HMAC on a key
+    from `BETTER_AUTH_SECRET`, six hours) and works only while its track is the room's current or next
+    one, for someone still in the room: the next one's first 15 seconds at once, a request past them
+    waiting until it is current. Bytes go out paced in 16 KB pieces: three seconds of audio at once,
+    then 1.25 times the audio's rate. A stream that errors, or stands still for five seconds with
+    nothing coming (ten at most), is asked for again and plays on from the room's place.
+  - *Quality.* The original file goes to listeners while they fit the upload budget
+    (`MUSIC_UPLOAD_KBPS`, 12,000 by default; Opus at 160 kbps past it). A listener whose connection
+    can't keep up with it drops to Opus: over ten to twenty seconds of play, the element stood still
+    more than 15% of the time while its data kept coming (standing still with nothing coming is the
+    server or the connection gone, which no lower quality mends). Opus is a copy of the whole track
+    that Jellyfin transcodes once to Ogg, kept in `UPLOAD_DIR/music-cache/opus` under the YouTube
+    cache's limits and served by range like any file; once a room has a listener on Opus, its next
+    track's copy is made ahead. A player that can't play Ogg Opus (WebKit before Safari 18.4) keeps the
+    original. Music plays through the webview, so the native voice engine's echo canceller doesn't
+    hear it, and deafening silences it.
+  - *Missing songs.* An admin can ask for a YouTube track's album (`ATHION_BOOKS_URL`): MusicBrainz
+    names the album, and athion-books files it as `mb:<release-group>` under the Jellyfin user Flux uses,
+    pending the owner's approval in Volumes.
 - **Soundboard.** Owners and admins upload short clips to the community. Playing one broadcasts it to
   the room, and members can favorite sounds.
 - **Emoji.** Custom emoji are per community; both custom and standard emoji can be favorited.
 
 ## Deployment and releases
 
-- **Server.** `Dockerfile` builds a slim image containing `flux-server` and `yt-dlp`, and
+- **Server.** `Dockerfile` builds a slim image containing `flux-server`, `yt-dlp` and Deno (the
+  JavaScript runtime yt-dlp needs for YouTube), and
   `docker-compose.yml` runs it next to LiveKit with settings from `.env`. The image's dependency layer
   stays cached until a manifest changes; both containers keep at most five 10 MB log files and have
   health checks. The README lists the ports and required variables.
@@ -483,9 +482,7 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
   computers a backup key, put a key in its history or link a computer (`docs/E2EE.md`, "What it
   protects").
 - The webviews run under a Content Security Policy ("Content Security Policy", above): no inline or
-  remote script, and nothing reached outside the server and the listed hosts. The Spotify SDK, the
-  one third-party script, runs in a frame on an origin of its own, without the window's storage or
-  Tauri's IPC ("The Spotify SDK's frame").
+  remote script, and nothing reached outside the server and the listed hosts.
   Message bodies render as HTML, so a script that got past it could still use the DM keys while it
   runs: the device keys can't be exported, but the ring and the backup key can be read.
 - Text channel messages are stored in plaintext on the server, by design.

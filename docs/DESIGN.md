@@ -175,6 +175,13 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
 - **Toasts and the floating stream** stay above the open view's bottom bar (the composer, or the
   call's controls), which MainLayout reports as `--main-floor`, so they never cover Send or
   Disconnect.
+- **Music** (a room's Music tab): what plays for everyone beside one search and Up next. The search
+  lists the library's tracks first, under "In the library", with a neutral Lossless badge on lossless
+  files and "Not in the library" when it has none, then "YouTube" below. The track playing shows its
+  file under the title ("FLAC · 16-bit · 44.1 kHz"), or Opus with why ("on your connection", with Try
+  lossless in the accent, or "the room is at its upload limit"), or the YouTube mark. A queued row
+  says where it plays from (the badge or the mark) and who added it. What went wrong lately ("Skipped
+  ...") is one line in `--danger` under the title.
 - **Go live** in a short window (740px or less) puts the targets, smaller and two across, beside
   the choices, so every choice shows without scrolling.
 - **The pop-out viewer** is titled after whose screen it shows ("maya's screen") in the system's
