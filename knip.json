@@ -3,6 +3,7 @@
   "ignore": [
     "scripts/launcher.mjs",
     "scripts/twemoji.mjs",
-    "src/lib/e2ee/pkg/**"
+    "src/lib/e2ee/pkg/**",
+    "src-tauri/spotify/player.d.ts"
   ]
 }

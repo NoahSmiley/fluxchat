@@ -1,11 +1,13 @@
 // @vitest-environment node
 // The webviews' Content Security Policy (src-tauri/tauri.conf.json; docs/ARCHITECTURE.md, "Content
-// Security Policy"): on in release and in development, allowing what the app loads and no more.
-// It was proven against a production build in Chrome and WebKit; this keeps it in step with the code.
+// Security Policy"): on in release and in development, allowing what the app loads and no more, and
+// the Spotify SDK's frame's own policy (src-tauri/src/spotify.rs). Both were proven against a
+// production build in Chrome and WebKit; this keeps them in step with the code.
 import { readFileSync } from "fs";
 import { resolve } from "path";
 import { describe, expect, it } from "vitest";
 import { emojiImageUrl } from "@/lib/emoji.js";
+import { SDK_URL } from "../../../src-tauri/spotify/player.js";
 
 type Policy = Record<string, string | string[]>;
 const root = resolve(__dirname, "../../..");
@@ -20,8 +22,19 @@ const gateway = server.replace(/^https:/, "wss:");
 /** The hosts the embed players may frame (src/components/chat/embeds/layout.ts, PLAYER_HOSTS). */
 const playerHosts = [...readFileSync(`${root}/src/components/chat/embeds/layout.ts`, "utf8")
   .split("const PLAYER_HOSTS")[1].split("= {")[1].split("};")[0].matchAll(/"([a-z0-9.-]+)"/g)].map((m) => `https://${m[1]}`);
-/** The Spotify Web Playback SDK (src/stores/spotify/player.ts). */
-const spotifySdk = new URL(/script\.src = "([^"]+)"/.exec(readFileSync(`${root}/src/stores/spotify/player.ts`, "utf8"))![1]).origin;
+/** The Spotify Web Playback SDK, which runs only in its own frame (src-tauri/spotify/player.js). */
+const spotifySdk = new URL(SDK_URL).origin;
+/** That frame's origin: the scheme the client asks the shell for, on macOS and Linux and on Windows. */
+const FRAME_SCHEME = /const FRAME_SCHEME = "([^"]+)";/.exec(readFileSync(`${root}/src/stores/spotify/frame.ts`, "utf8"))![1];
+const spotifyFrame = [`${FRAME_SCHEME}:`, `http://${FRAME_SCHEME}.localhost`];
+/** The shell's side of the frame: its scheme and the frame's own policy. */
+const shell = readFileSync(`${root}/src-tauri/src/spotify.rs`, "utf8");
+const frameScheme = /pub const SCHEME: &str = "([^"]+)";/.exec(shell)![1];
+const framePolicy = Object.fromEntries(
+  /const POLICY: &str = "([^"]+)";/.exec(shell)![1].replace(/\\\n\s*/g, "").split(";")
+    .map((directive) => directive.trim().split(/\s+/))
+    .map(([name, ...values]) => [name, values]),
+) as Record<string, string[]>;
 
 describe("the Content Security Policy", () => {
   it("is on, for release and for development", () => {
@@ -31,13 +44,33 @@ describe("the Content Security Policy", () => {
     expect(sources(csp, "object-src")).toEqual(["'none'"]);
   });
 
-  it("runs only the app's own scripts and the Spotify SDK in release: WebAssembly, but no eval or inline script", () => {
-    expect(sources(csp, "script-src")).toEqual(["'self'", "'wasm-unsafe-eval'", spotifySdk]);
+  it("runs only the app's own scripts: WebAssembly, but no eval, inline or remote script in release", () => {
+    expect(sources(csp, "script-src")).toEqual(["'self'", "'wasm-unsafe-eval'"]);
+    // Development adds only the React refresh preamble's inline script.
+    expect(sources(devCsp, "script-src")).toEqual(["'self'", "'unsafe-inline'", "'wasm-unsafe-eval'"]);
   });
 
-  it("frames exactly the players the app embeds, and the Spotify SDK", () => {
+  it("frames exactly the players the app embeds and the Spotify SDK's frame, never the SDK itself", () => {
     expect(playerHosts.length).toBeGreaterThan(3);
-    expect(new Set(sources(csp, "frame-src"))).toEqual(new Set([spotifySdk, ...playerHosts]));
+    expect(frameScheme).toBe(FRAME_SCHEME);
+    for (const policy of [csp, devCsp]) {
+      expect(new Set(sources(policy, "frame-src"))).toEqual(new Set([...spotifyFrame, ...playerHosts]));
+      expect(JSON.stringify(policy)).not.toContain(new URL(spotifySdk).host);
+    }
+  });
+
+  it("gives the Spotify SDK's frame a policy of its own: the SDK's script and player, no connections", () => {
+    expect(framePolicy["default-src"]).toEqual(["'none'"]);
+    expect(framePolicy["script-src"]).toEqual(["'self'", spotifySdk]);
+    expect(framePolicy["frame-src"]).toEqual([spotifySdk]);
+    // Neither Tauri's IPC (ipc:, http://ipc.localhost) nor the server: nothing at all.
+    expect(framePolicy["connect-src"]).toEqual(["'none'"]);
+    expect(framePolicy["worker-src"]).toEqual(["'none'"]);
+    expect(framePolicy["form-action"]).toEqual(["'none'"]);
+    expect(framePolicy["base-uri"]).toEqual(["'none'"]);
+    expect(Object.keys(framePolicy).sort()).toEqual(
+      ["base-uri", "connect-src", "default-src", "form-action", "frame-src", "script-src", "worker-src"],
+    );
   });
 
   it("loads images and media from the server, emoji from the app itself, and Spotify's and YouTube's artwork", () => {
