@@ -587,3 +587,55 @@ public final class ChatStore {
         return ta == tb ? a.id < b.id : ta < tb
     }
 }
+
+/// What the phone keeps between launches, so it opens on what was there, even offline: the
+/// community, its channels, members and emoji, read state, and the newest messages of each
+/// channel that was open. The server's answers replace it as they come.
+public struct ChatSnapshot: Codable, Sendable, Equatable {
+    public var community: Server
+    public var channels: [Channel]
+    public var members: [Member]
+    public var customEmojis: [CustomEmoji]
+    public var readStates: [ReadState]
+    /// Each channel's newest messages, oldest first.
+    public var messages: [String: [Message]]
+
+    /// Enough to fill a screen and some, per channel.
+    public static let messagesKept = 50
+}
+
+extension ChatStore {
+    public func snapshot() -> ChatSnapshot? {
+        guard let community, state == .loaded else { return nil }
+        return ChatSnapshot(
+            community: community,
+            channels: channels,
+            members: Array(members.values),
+            customEmojis: customEmojis,
+            readStates: Array(readStates.values),
+            messages: histories.compactMapValues { history in
+                history.messages.isEmpty ? nil : Array(history.messages.suffix(ChatSnapshot.messagesKept))
+            }
+        )
+    }
+
+    /// Shows a snapshot until the server answers: only in a store with nothing loaded yet. Its
+    /// channels count as stale, so opening one loads it again.
+    public func restore(_ snapshot: ChatSnapshot) {
+        guard community == nil else { return }
+        community = snapshot.community
+        channels = snapshot.channels
+        members = Dictionary(snapshot.members.map { ($0.userId, $0) }, uniquingKeysWith: { _, last in last })
+        customEmojis = snapshot.customEmojis
+        readStates = Dictionary(snapshot.readStates.map { ($0.channelId, $0) }, uniquingKeysWith: { first, _ in first })
+        for (channelId, messages) in snapshot.messages {
+            var history = ChannelHistory()
+            history.messages = messages
+            history.hasMore = true
+            history.firstPage = .loaded
+            history.stale = true
+            histories[channelId] = history
+        }
+        state = .loaded
+    }
+}

@@ -126,6 +126,7 @@ final class AuthModel {
     func signOut() async {
         guard let session else { return }
         session.end()
+        session.forget()
         try? await session.api.signOut()
         Keychain.clear()
         phase = .signedOut
@@ -136,6 +137,7 @@ final class AuthModel {
             // The server no longer takes the token (signed out elsewhere, or 30 days passed).
             guard let self, let session = self.session else { return }
             session.end()
+            session.forget()
             Keychain.clear()
             self.phase = .signedOut
         }

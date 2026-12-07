@@ -82,3 +82,53 @@ import Testing
         #expect(settings.level(channel: "z", category: nil) == "only_mentions")
     }
 }
+
+/// Read state, settings and catch-up against a real server: what one device reads, the server
+/// keeps for every device.
+extension LiveServerTests {
+    @Test func readingOnOneDeviceClearsTheOthers() async throws {
+        let suffix = String(UUID().uuidString.prefix(6)).lowercased()
+        let maya = try await signIn("maya\(suffix)")
+        let tim = try await signIn("tim\(suffix)")
+        defer {
+            maya.gateway.stop()
+            tim.gateway.stop()
+        }
+        #expect(await eventually(5) { maya.gateway.isConnected && tim.gateway.isConnected })
+        let general = try #require(maya.store.channels.first { $0.name == "general" })
+        await maya.store.open(general.id)
+
+        // Tim isn't looking: the message is unread for him, and it mentions him.
+        #expect(maya.store.send("@tim\(suffix) the build is green", to: general.id))
+        #expect(await eventually(5) { tim.store.readState(general.id).unread && tim.store.readState(general.id).mentions == 1 })
+        let onServer = try await tim.api.readStates().first { $0.channelId == general.id }
+        #expect(onServer?.unread == true && onServer?.mentions == 1)
+
+        // He opens it: read here, and on the server, so on his other devices.
+        await tim.store.open(general.id)
+        #expect(!tim.store.readState(general.id).unread)
+        var cleared = false
+        for _ in 0..<50 where !cleared {
+            cleared = try await tim.api.readStates().first { $0.channelId == general.id }?.unread == false
+            if !cleared { try await Task.sleep(for: .milliseconds(100)) }
+        }
+        #expect(cleared)
+
+        // His settings, saved from here, read back.
+        var settings = tim.store.notificationSettings
+        settings.mutedChannels[general.id] = -1
+        await tim.store.setNotificationSettings(settings)
+        let stored = try await tim.api.notificationSettings()
+        #expect(stored.stored && stored.settings.mutedChannels[general.id] == -1)
+
+        // What came after a message, for catching up.
+        let last = try #require(tim.store.histories[general.id]?.messages.last)
+        #expect(maya.store.send("one more \(suffix)", to: general.id))
+        var after: [String] = []
+        for _ in 0..<50 where after.isEmpty {
+            after = try await tim.api.messages(channelId: general.id, after: last.id).items.map(\.content)
+            if after.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
+        }
+        #expect(after == ["one more \(suffix)"])
+    }
+}

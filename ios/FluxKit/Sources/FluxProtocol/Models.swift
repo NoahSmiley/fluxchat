@@ -33,7 +33,7 @@ public struct SignedIn: Decodable, Sendable, Equatable {
 }
 
 /// The community. A server has one, which everyone joins.
-public struct Server: Decodable, Sendable, Equatable, Identifiable {
+public struct Server: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public var name: String
     public let ownerId: String
