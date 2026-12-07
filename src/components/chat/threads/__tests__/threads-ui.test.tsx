@@ -154,6 +154,62 @@ describe("the panel", () => {
     expect(useThreadStore.getState().panel).toBeNull();
   });
 
+  it("starts a thread from the hover toolbar, beside Reply, and opens the one a message started", async () => {
+    const asked = message("m1", "general", "u2", "anyone up for friday?");
+    const started = { ...message("m2", "general", "u2", "ranked at 9"), thread: thread("t1", { name: "ranked", starterMessageId: "m2", messageCount: 2 }) };
+    useChatStore.setState({ activeChannelId: "general", messagesLoad: "done", messages: [asked, started] });
+    useThreadStore.setState({ threads: { t1: started.thread } });
+    render(<ChatView />);
+
+    const hover = async (id: string) => act(async () => {
+      container.querySelector(`[data-message-id="${id}"]`)!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+    await hover("m1");
+    const buttons = [...container.querySelectorAll<HTMLButtonElement>('[data-message-id="m1"] .msg-toolbar button')].map((b) => b.getAttribute("aria-label"));
+    expect(buttons).toEqual(["Add reaction", "Reply", "Create thread", "More"]);
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-message-id="m1"] [aria-label="Create thread"]')!.click());
+    expect(useThreadStore.getState().panel).toMatchObject({ from: { id: "m1" } });
+
+    await hover("m2");
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-message-id="m2"] [aria-label="Open thread"]')!.click());
+    expect(useThreadStore.getState().panel).toEqual({ threadId: "t1" });
+  });
+
+  it("starts a thread with T on a message focused from the keyboard", async () => {
+    useChatStore.setState({ activeChannelId: "general", messagesLoad: "done", messages: [message("m1", "general", "u2", "anyone up for friday?")] });
+    render(<ChatView />);
+    const row = container.querySelector<HTMLElement>('[data-message-id="m1"]')!;
+    // A message reached with the arrow keys: the shortcuts are for keyboard focus only.
+    const original = Element.prototype.matches;
+    const matches = vi.spyOn(Element.prototype, "matches").mockImplementation(function (this: Element, selector: string) {
+      return selector === ":focus-visible" ? this === row : original.call(this, selector);
+    });
+    await act(async () => row.dispatchEvent(new KeyboardEvent("keydown", { key: "t", bubbles: true })));
+    matches.mockRestore();
+    expect(useThreadStore.getState().panel).toMatchObject({ from: { id: "m1" } });
+  });
+
+  it("follows and unfollows a thread from its starter message's menu", async () => {
+    const started = { ...message("m2", "general", "u2", "ranked at 9"), thread: thread("t1", { name: "ranked", starterMessageId: "m2", messageCount: 2 }) };
+    useChatStore.setState({ activeChannelId: "general", messagesLoad: "done", messages: [started] });
+    useThreadStore.setState({ threads: { t1: started.thread }, following: {} });
+    render(<ChatView />);
+
+    const menu = async () => {
+      await act(async () => container.querySelector('[data-message-id="m2"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 10, clientY: 10 })));
+      return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    };
+    const follow = (await menu()).find((i) => i.textContent?.includes("Follow thread"))!;
+    await act(async () => follow.click());
+    expect(api.followThread).toHaveBeenCalledWith("t1");
+    expect(useThreadStore.getState().following).toEqual({ t1: true });
+
+    const unfollow = (await menu()).find((i) => i.textContent?.includes("Unfollow thread"))!;
+    await act(async () => unfollow.click());
+    expect(api.unfollowThread).toHaveBeenCalledWith("t1");
+    expect(useThreadStore.getState().following).toEqual({});
+  });
+
   it("starts a thread from a channel message's menu, not from a thread's", async () => {
     const starter = message("m1", "general", "u2", "> @maya: when?\nranked at 9, who's in");
     useChatStore.setState({ activeChannelId: "general", messagesLoad: "done", messages: [starter] });

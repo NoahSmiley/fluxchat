@@ -71,10 +71,11 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
   const { searchResults, searchQuery, members, channels, customEmojis } = channel;
   const { messages, reactions, activeChannelId, hasMoreMessages, loadingMessages, messagesLoad } = thread ?? channel;
   const threads = useThreadStore((s) => s.threads);
+  const followingThreads = useThreadStore((s) => s.following);
   // The stores' actions never change, so they are read where they're used.
   const { addReaction, removeReaction, editMessage, deleteMessage, suppressEmbeds } = useChatStore.getState();
   const { loadMoreMessages, uploadFile, retryMessages } = thread ?? useChatStore.getState();
-  const { startThread, openThread } = useThreadStore.getState();
+  const { startThread, openThread, setFollowing } = useThreadStore.getState();
   // Pins: admins pin and unpin.
   const canPin = useChatStore(mayPin);
   const { startEditing, stopEditing, startReply, focusComposer } = useChatUi.getState();
@@ -264,9 +265,10 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
       // A thread starts from a channel's message, not a thread's.
       canThread: !inThread && !searching,
       hasThread: !!msg.thread,
+      followingThread: !!msg.thread && !!followingThreads[msg.thread.id],
       ...extra,
     };
-  }, [selfId, searching, canPin, rendered, inThread, isAdmin]);
+  }, [selfId, searching, canPin, rendered, inThread, isAdmin, followingThreads]);
 
   // The row may be out of the window: it is mounted first, then brought into view.
   const flash = useCallback((id: string) => {
@@ -285,7 +287,7 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
     requestAnimationFrame(() => flash(jumpTarget.messageId));
   }, [jumpTarget, messages, searching, activeChannelId, flash]);
 
-  const act = useCallback((id: string, action: "react" | "reply" | "edit" | "copy" | "delete", anchorEl?: HTMLElement | null) => {
+  const act = useCallback((id: string, action: "react" | "reply" | "thread" | "edit" | "copy" | "delete", anchorEl?: HTMLElement | null) => {
     const msg = byId.get(id);
     if (!msg) return;
     const caps = capsFor(msg);
@@ -299,6 +301,9 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
       case "reply":
         if (caps.canReply && activeChannelId) startReply({ channelId: activeChannelId, messageId: id, author: nameOf(msg.senderId), content: msg.content });
         return;
+      case "thread":
+        if (caps.canThread) startThread(msg);
+        return;
       case "edit":
         if (caps.canEdit) startEditing(id);
         return;
@@ -309,7 +314,7 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
         if (!caps.canDelete) return;
         setDeleting({ message: msg, authorName: nameOf(msg.senderId), authorImage: membersById.get(msg.senderId)?.image ?? (msg.senderId === selfId ? self?.image : null) });
     }
-  }, [byId, capsFor, activeChannelId, startReply, nameOf, startEditing, membersById, selfId, self?.image]);
+  }, [byId, capsFor, activeChannelId, startReply, startThread, nameOf, startEditing, membersById, selfId, self?.image]);
 
   /** A message's menu: everything from a right-click, the rest of it from the toolbar's More. */
   const menuFor = (msg: Message, from: { besideToolbar: boolean; link?: string | null; linkMasked?: boolean; imageSrc?: string | null }) => (
@@ -321,7 +326,10 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
       remove: () => act(msg.id, "delete"),
       togglePin: () => setPinned(msg.id, !msg.pinnedAt),
       forward: () => openForward(msg),
-      thread: () => startThread(msg),
+      thread: () => act(msg.id, "thread"),
+      toggleFollow: () => {
+        if (msg.thread) void setFollowing(msg.thread.id, !followingThreads[msg.thread.id]);
+      },
     }, { besideToolbar: from.besideToolbar })
   );
 
@@ -528,6 +536,7 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
                       menuOpen={overlay?.kind === "menu" && overlay.messageId === msg.id}
                       onReact={(el) => act(msg.id, "react", el)}
                       onReply={() => act(msg.id, "reply")}
+                      onThread={() => act(msg.id, "thread")}
                       onEdit={() => act(msg.id, "edit")}
                       onMore={menuFor(msg, { besideToolbar: true }).length > 0 ? (el) => {
                         const rect = el.getBoundingClientRect();

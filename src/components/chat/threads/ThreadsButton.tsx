@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { MessagesSquare } from "lucide-react";
 import type { Thread } from "@/types/shared.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { activeThreadsOf, useThreadStore } from "@/stores/chat/threads.js";
 import { Button, IconButton, Popover, Spinner } from "@/components/ui/index.js";
 import { formatLastActivity, messageCountLabel } from "./ThreadLine.js";
+import { ThreadIcon } from "./ThreadIcon.js";
 import "./threads.css";
 
 /** The channel header's threads button: the channel's active threads, then its archived ones. */
@@ -17,7 +17,7 @@ export function ThreadsButton() {
     <Popover
       open={open}
       onOpenChange={setOpen}
-      trigger={<IconButton label="Threads" icon={<MessagesSquare />} />}
+      trigger={<IconButton label="Threads" icon={<ThreadIcon />} />}
       side="bottom"
       align="end"
       flush

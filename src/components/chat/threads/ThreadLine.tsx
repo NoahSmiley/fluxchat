@@ -1,7 +1,7 @@
 import { memo } from "react";
-import { MessagesSquare } from "lucide-react";
 import type { Thread } from "@/types/shared.js";
 import { daysAgo, formatClock, formatDayLabel } from "../time.js";
+import { ThreadIcon } from "./ThreadIcon.js";
 import "./threads.css";
 
 /** When a thread last heard from someone: the clock today, else the day ("Yesterday", "Monday, November 30"). */
@@ -21,7 +21,7 @@ export function messageCountLabel(count: number): string {
 export const ThreadLine = memo(function ThreadLine({ thread, onOpen }: { thread: Thread; onOpen: (threadId: string) => void }) {
   return (
     <button type="button" className="thread-line" onClick={() => onOpen(thread.id)}>
-      <MessagesSquare className="thread-line-icon" aria-hidden="true" />
+      <ThreadIcon className="thread-line-icon" aria-hidden="true" />
       <span className="thread-line-name">{thread.name}</span>
       <span className="thread-line-count tabular-nums">{messageCountLabel(thread.messageCount)}</span>
       {thread.messageCount > 0 && <span className="thread-line-time tabular-nums">{formatLastActivity(thread.lastMessageAt)}</span>}

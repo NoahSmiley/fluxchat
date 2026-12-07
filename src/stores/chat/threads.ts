@@ -171,16 +171,20 @@ async function learnThread(threadId: string) {
   }
 }
 
+/** `following` with `threadId` followed or not (the same object when that is already so). */
+function withFollowing(following: Record<string, true>, threadId: string, follow: boolean): Record<string, true> {
+  if (!!following[threadId] === follow) return following;
+  if (follow) return { ...following, [threadId]: true };
+  const { [threadId]: _gone, ...rest } = following;
+  return rest;
+}
+
 /** Keeps a thread the server sent; with `following` (an answer to you) also whether you follow it. */
 function remember(thread: Thread) {
-  useThreadStore.setState((s) => {
-    const following = thread.following === undefined || !!s.following[thread.id] === thread.following
-      ? s.following
-      : thread.following
-        ? { ...s.following, [thread.id]: true as const }
-        : Object.fromEntries(Object.entries(s.following).filter(([id]) => id !== thread.id)) as Record<string, true>;
-    return { threads: { ...s.threads, [thread.id]: bare(thread) }, following };
-  });
+  useThreadStore.setState((s) => ({
+    threads: { ...s.threads, [thread.id]: bare(thread) },
+    following: thread.following === undefined ? s.following : withFollowing(s.following, thread.id, thread.following),
+  }));
 }
 
 /** The message's line under it in the channel's lists: the thread it started, or none. */
@@ -370,7 +374,8 @@ export const useThreadStore = create<ThreadState>((set, get) => ({
 
   setFollowing: async (threadId, follow) => {
     const before = get().following;
-    remember({ ...get().threads[threadId], following: follow });
+    // Also for a thread this app hasn't listed (an archived one, from its starter message's menu).
+    set((s) => ({ following: withFollowing(s.following, threadId, follow) }));
     try {
       await (follow ? api.followThread(threadId) : api.unfollowThread(threadId));
     } catch (e) {

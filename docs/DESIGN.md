@@ -140,8 +140,8 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   load messages." with Retry. Older messages load above what you are reading without moving it.
   Consecutive messages from one person within 5 minutes form a group: avatar, name and time once,
   follow-ups compact with the time in the gutter on hover. Day dividers. No card per message; hover
-  tints the row and shows a floating toolbar (react, reply, edit, and More with the rest of the
-  right-click menu, when there is any). Admins can delete anyone's message (More, the right-click
+  tints the row and shows a floating toolbar (react, reply, a thread in a channel, edit, and More
+  with the rest of the right-click menu, when there is any). Admins can delete anyone's message (More, the right-click
   menu, Backspace; not in search results), and the confirmation then names whose it is ("Delete
   maya's message"). A message that is only a link shows its embed in the
   link's place when the embed can stand in for it (media, or a card with a title). Photos sent
@@ -204,26 +204,38 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   that matched in `--selection` and show photos as 64px thumbnails. "Jump to message" on a result
   leaves the search for the message in its channel, however far back it is. A poll shows as its
   question after a small poll mark (16px, muted), without its card.
-- **Threads** (channels only) open in a 400px panel to the right of the channel, inside the chat
-  view, the channel narrowing beside it. Its 48px header has the thread's name, "in" its channel
-  muted, "Archived" once it is, Follow or Unfollow (a ghost button saying what it does), More
-  (Rename for its creator and admins, Delete for admins, last) and close. Under it, the message it
-  started from as it reads in the channel, without its actions (a muted line once deleted), then
-  its own messages in the same rows, and the shared composer. Where the chat view is narrower than
-  880px (the 940px window at the default sidebar) the thread takes the channel's place, its close
-  becoming a back arrow before its name; the channel stays laid out under it and comes back as it
-  was. Create thread in a channel message's menu (Open thread once it has one) opens the panel on
-  that message with a name field, the start of the message as its placeholder; the first message
-  starts the thread. Under a message that started one, a quiet line: the icon, the name, its count
-  in the accent (the part you open, "4 messages", "No messages yet"), the time of its last message
-  (the clock today, else the day) and "Archived" once it is. In the sidebar a text channel's active
-  threads sit under it, oldest first, in its slot (they fold and move with it): 24px rows, 12px
-  text a step further in, muted at rest, with a channel row's marks (unread bold with the pill on
-  the column's edge, mention counts, quieter with the channel's mute). The open thread takes the
-  active tint; the accent bar on the column's edge stays its channel's, so one row has it. The
-  threads button in the channel header lists its active threads, the most recently active first,
-  then archived ones 25 at a time. A search result from a thread says the thread's name, and
-  opens it beside its channel.
+- **Threads** (channels only) have a mark of their own wherever one shows (the message toolbar and
+  menus, the line under the message one started from, the header's button, the sidebar): lucide's
+  Workflow, a message with a line running into a second one, as a thread hangs from its message.
+  The speech bubbles stay with direct messages (two), text channels (one with lines) and Message
+  (one, empty).
+  - **Starting one.** Create thread sits on a channel message's hover toolbar right after Reply, and
+    T does the same on a message focused from the keyboard; once the message has a thread both say
+    Open thread instead. Either opens the panel on that message with a name field, the start of the
+    message as its placeholder; the first message starts the thread. The right-click menu has them
+    in the toolbar's order, and on a message with a thread, Follow thread or Unfollow thread right
+    after Open thread; More, which leaves out what the toolbar has, offers only that one.
+  - **The panel** is 400px, to the right of the channel, inside the chat view, the channel
+    narrowing beside it. Its 48px header has the thread's name, "in" its channel muted, "Archived"
+    once it is, Follow or Unfollow (a ghost button saying what it does), More (Rename for its
+    creator and admins, Delete for admins, last) and close. Under it, the message it started from
+    as it reads in the channel, without its actions (a muted line once deleted), then its own
+    messages in the same rows, and the shared composer. Where the chat view is narrower than 880px
+    (the 940px window at the default sidebar) the thread takes the channel's place, its close
+    becoming a back arrow before its name; the channel stays laid out under it and comes back as it
+    was.
+  - **Under a message that started one**, a quiet line: the mark, the name, its count in the
+    accent (the part you open, "4 messages", "No messages yet"), the time of its last message (the
+    clock today, else the day) and "Archived" once it is.
+  - **In the sidebar** a text channel's active threads sit under it, oldest first, in its slot (they
+    fold and move with it): 24px rows, the mark at 14px a step in from the channel's name, then 12px
+    text, muted at rest, with a channel row's marks (unread bold with the pill on the column's
+    edge, mention counts, quieter with the channel's mute); the mark takes a step up with them. The
+    open thread takes the active tint; the accent bar on the column's edge stays its channel's, so
+    one row has it.
+  - **The threads button** in the channel header lists its active threads, the most recently active
+    first, then archived ones 25 at a time. A search result from a thread says the thread's name,
+    and opens it beside its channel.
 - **Jumping to a message** (a search result, a pin, a forward's line) opens its channel, loads the
   history back to it (one request, the spinner at the top meanwhile) and brings it into view with
   the flash a reply quote's jump gives. The list stays whole down to the newest message, so "Jump to
