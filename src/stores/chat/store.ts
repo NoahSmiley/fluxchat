@@ -314,15 +314,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
     set((s) => ({ servers: s.servers.map((sv) => (sv.id === serverId ? { ...sv, name: updated.name } : sv)) }));
   },
 
-  /** Gone from the list, and closed if it was the open one. */
-  leaveServer: async (serverId) => {
-    await api.leaveServer(serverId);
-    set((s) => ({
-      servers: s.servers.filter((sv) => sv.id !== serverId),
-      ...(s.activeServerId === serverId && { activeServerId: null, activeChannelId: null, channels: [], messages: [], members: [] }),
-    }));
-  },
-
   searchMessages: async (query, filters = {}) => {
     const { activeServerId } = get();
     // The display names (fromUsername and the like) are only ever set with their ids.

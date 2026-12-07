@@ -531,6 +531,15 @@ routes in `src/routes/threads.rs`). Channels only: DMs are end-to-end encrypted 
 - **Messages.** Authors delete their own messages, and admins delete anyone's in their server's
   channels (`delete_message` in `ws/handler/chat.rs`); the deletion reaches the channel like any
   other. Only the author edits a message.
+- **Removing members.** `DELETE /api/servers/{serverId}/members/{userId}`: the owner removes anyone
+  but themselves, admins remove members (not other admins or the owner). A removal and a leave
+  (`DELETE .../members/me`) end the same way (`depart` in `routes/servers/members.rs`): the
+  membership goes, the person is taken out of any of the server's rooms as if they had left it, and
+  their connections' subscriptions to its channels are dropped. A subscription is checked when it
+  is made and once more right after, so one made during a removal can't outlast it. Then everyone,
+  their own connections included, gets `member_left`; their app drops the server, hangs up its call
+  and opens their direct messages. Sign-in never adds an existing account to a server and there
+  are no invites, so nobody who left or was removed can come back on their own.
 
 ## End-to-end encryption
 

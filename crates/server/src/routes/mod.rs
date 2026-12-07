@@ -228,6 +228,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/threads/{threadId}/follow",
             put(threads::follow_thread).delete(threads::unfollow_thread),
+        )
+        // Moderation: admins remove members (`members/me`, above, is leaving).
+        .route(
+            "/servers/{serverId}/members/{userId}",
+            delete(servers::remove_member),
         );
 
     Router::new()

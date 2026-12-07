@@ -332,3 +332,8 @@ export const deleteThread = (threadId: string) => del(`/threads/${threadId}`);
 export const followThread = (threadId: string) => put(`/threads/${threadId}/follow`);
 
 export const unfollowThread = (threadId: string) => del(`/threads/${threadId}/follow`);
+
+// ── Moderation ──
+
+/** An admin takes someone out of the server. */
+export const removeMember = (serverId: string, userId: string) => del(`/servers/${serverId}/members/${userId}`);

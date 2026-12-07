@@ -5,7 +5,7 @@ mod rooms;
 pub use channels::{
     create_channel, delete_channel, list_channels, reorder_channels, update_channel,
 };
-pub use members::{list_members, update_member_role};
+pub use members::{list_members, remove_member, update_member_role};
 pub use rooms::{accept_knock, invite_to_room, move_user};
 
 use axum::{
@@ -93,18 +93,6 @@ pub async fn leave_server(
         ));
     }
 
-    sqlx::query("DELETE FROM memberships WHERE user_id = ? AND server_id = ?")
-        .bind(&user.id)
-        .bind(&server_id)
-        .execute(&state.db)
-        .await?;
-
-    state
-        .gateway
-        .broadcast_all(&ServerEvent::MemberLeft {
-            server_id,
-            user_id: user.id,
-        })
-        .await;
+    members::depart(&state, &server_id, &user.id).await?;
     Ok(StatusCode::NO_CONTENT)
 }

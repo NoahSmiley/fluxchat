@@ -75,8 +75,19 @@ pub(super) async fn join_channel(
     conn: &Connection,
     channel_id: String,
 ) -> sqlx::Result<()> {
-    if membership::can_access_channel(&state.db, &conn.user.id, &channel_id).await? == Some(true) {
-        state.gateway.channel_subs.add(&channel_id, conn.id).await;
+    let member = || membership::can_access_channel(&state.db, &conn.user.id, &channel_id);
+    if member().await? != Some(true) {
+        return Ok(());
+    }
+    state.gateway.channel_subs.add(&channel_id, conn.id).await;
+    // Leaving or removal drops the user's subscriptions after their membership: one added
+    // between that and the check above is caught here, so none outlasts the membership.
+    if member().await? != Some(true) {
+        state
+            .gateway
+            .channel_subs
+            .remove(&channel_id, conn.id)
+            .await;
     }
     Ok(())
 }

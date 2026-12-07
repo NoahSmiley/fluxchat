@@ -304,7 +304,9 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   refused in one line before anything uploads), and everyone sees the set as a grid of 96px tiles
   with the name and who uploaded it. Admins get Rename and Delete over a tile's corner on hover;
   Rename edits the name in place (Enter or leaving the field saves, Escape cancels), Delete asks
-  first.
+  first. Members shows what you may do to someone (Promote or Demote; Remove, in the danger color,
+  last) only on the row you point at or tab to, and only to those who may do it; Remove asks first
+  and says there is no way back, as Leave server does.
 - **Voice**: tiles on raised surfaces with the speaking ring, name, and mute and deafen state.
   Tiles shrink to 176px before the grid scrolls, so nine people fit the smallest window. Other
   people's mute and deafen marks are `--text-muted`; your own muted mic is the one in danger. A

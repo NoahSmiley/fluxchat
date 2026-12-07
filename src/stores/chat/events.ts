@@ -17,6 +17,7 @@ import { withReaction } from "./reactions.js";
 import {
   handleThreadCreated, handleThreadDeleted, handleThreadMessage, handleThreadUpdate, reactInThread, updateThreadMessages,
 } from "./threads.js";
+import { handleMemberLeft } from "./moderation.js";
 
 const { getState: get, setState: set } = useChatStore;
 
@@ -285,9 +286,7 @@ gateway.on((event) => {
     case "presence": return handlePresence(event);
     case "activity_update": return handleActivityUpdate(event);
     case "member_joined": return handleMemberJoined(event);
-    case "member_left":
-      if (event.serverId === get().activeServerId) set((s) => ({ members: s.members.filter((m) => m.userId !== event.userId) }));
-      return;
+    case "member_left": return handleMemberLeft(event);
     case "member_role_updated": return handleMemberRoleUpdated(event);
     case "profile_update": return handleProfileUpdate(event);
     case "server_updated": return set((s) => ({ servers: s.servers.map((sv) => (sv.id === event.serverId ? { ...sv, name: event.name } : sv)) }));

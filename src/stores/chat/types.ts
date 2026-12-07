@@ -74,7 +74,6 @@ export interface ChatState {
   uploadFile: (file: File) => Promise<void>;
   removePendingAttachment: (id: string) => void;
   updateServer: (serverId: string, name: string) => Promise<void>;
-  leaveServer: (serverId: string) => Promise<void>;
   addReaction: (messageId: string, emoji: string) => void;
   removeReaction: (messageId: string, emoji: string) => void;
   searchMessages: (query: string, filters?: SearchFilters) => Promise<void>;

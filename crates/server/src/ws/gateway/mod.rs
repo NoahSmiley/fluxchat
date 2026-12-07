@@ -176,6 +176,26 @@ impl GatewayState {
         Some(client)
     }
 
+    /// Takes every connection of the user off these channels: they are no longer in the server
+    /// that has them.
+    pub async fn unsubscribe_user(&self, user_id: &str, channel_ids: &[String]) {
+        let mut subs = self.channel_subs.0.write().await;
+        let clients = self.clients.read().await;
+        let theirs: HashSet<ClientId> = clients
+            .iter()
+            .filter(|(_, client)| client.user_id == user_id)
+            .map(|(id, _)| *id)
+            .collect();
+        for channel_id in channel_ids {
+            if let Some(set) = subs.get_mut(channel_id) {
+                set.retain(|id| !theirs.contains(id));
+                if set.is_empty() {
+                    subs.remove(channel_id);
+                }
+            }
+        }
+    }
+
     /// Whether any of the user's connections has the DM open.
     pub async fn is_user_subscribed_to_dm(&self, user_id: &str, dm_channel_id: &str) -> bool {
         let subs = self.dm_subs.0.read().await;

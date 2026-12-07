@@ -82,7 +82,13 @@
   is (which a removed computer's fresh sign-in could otherwise use to send as the account). The 0.6
   app still shows them as sent, and its user isn't told. Everyone is to update.
 - Anyone with an Athion account can sign in and join; there is no invite or allow-list since the
-  whitelist routes were removed.
+  whitelist routes were removed. Someone who left or was removed can't come back at all, since
+  sign-in never re-adds an existing account.
+- Server-wide gateway events (presence, who is in which room, channel and room names, member and
+  role changes) go to every signed-in connection, so someone who left or was removed still gets
+  them. They should go to the server's members only. Channel messages already stop.
+- Messages from someone who left or was removed show the start of their id instead of a name: the
+  app names authors from the member list, which has only current members.
 - Message formatting is drawn by the app, so 0.6 apps show the marks as typed, a spoiler's text in
   the open included (in the list, their notifications and the reply quotes they write; newer apps
   hide a spoiler in such a quote when they show it).
@@ -111,7 +117,7 @@
 - Nicknames per community, which members can set for each other.
 - Richer profiles: join date, connected accounts, bio.
 - Context menus on people in the member list and on message authors (profile, call, nickname, and
-  ban for admins). Messages already have one (react, reply, copy, edit, delete), but no "Copy
+  Remove for admins, which is only in Settings, Members for now). Messages already have one (react, reply, copy, edit, delete), but no "Copy
   message link"; people in voice rooms have one (volume, and Move to for admins).
 - Admins can remove reactions.
 - DM calls, possibly group DMs as temporary end-to-end encrypted rooms.
