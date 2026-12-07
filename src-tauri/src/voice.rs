@@ -272,10 +272,19 @@ pub struct StreamThumbnail {
     data_url: String,
 }
 
+/// The largest side a thumbnail is made at: the client asks for 1280 at most (its own stream,
+/// pinned), the Go Live picker for 480. macOS clamps to it too; Windows made whatever it was asked.
+const MAX_THUMBNAIL_SIZE: u32 = 1920;
+
+/// The side a thumbnail is made at when `asked` is asked for: 16 to MAX_THUMBNAIL_SIZE pixels.
+fn thumbnail_size(asked: u32) -> u32 {
+    asked.clamp(16, MAX_THUMBNAIL_SIZE)
+}
+
 /// Pictures of the targets `ids` (from `stream_list_targets`), each fitted inside `max_size`
-/// pixels square. macOS 14 and later (ScreenCaptureKit's screenshots) and Windows (GDI and
-/// WIC); before that, and for targets that can't be captured, none: the picker shows the
-/// target's icon and name instead.
+/// pixels square (at most MAX_THUMBNAIL_SIZE). macOS 14 and later (ScreenCaptureKit's
+/// screenshots) and Windows (GDI and WIC); before that, and for targets that can't be captured,
+/// none: the picker shows the target's icon and name instead.
 /// Fails only when screen capture isn't allowed at all.
 #[tauri::command]
 pub async fn stream_thumbnails(
@@ -283,6 +292,7 @@ pub async fn stream_thumbnails(
     max_size: u32,
 ) -> Result<Vec<StreamThumbnail>, String> {
     use base64::Engine;
+    let max_size = thumbnail_size(max_size);
     let shots = tauri::async_runtime::spawn_blocking(move || {
         #[cfg(target_os = "macos")]
         use flux_stream::mac::thumbnails::thumbnails;
@@ -459,5 +469,17 @@ mod tests {
     fn a_policy_without_connections_allows_none() {
         let csp = Csp::Policy("default-src 'self'; connect-src 'none'".into());
         assert!(!livekit_allowed("wss://flux.athion.me", &csp));
+    }
+
+    #[test]
+    fn thumbnails_are_made_at_most_1920_pixels_square() {
+        // What the client asks for (the picker, its own stream's previews) is made as asked.
+        for asked in [384, 480, 640, 1280] {
+            assert_eq!(thumbnail_size(asked), asked);
+        }
+        assert_eq!(thumbnail_size(1920), 1920);
+        assert_eq!(thumbnail_size(1921), 1920);
+        assert_eq!(thumbnail_size(u32::MAX), 1920);
+        assert_eq!(thumbnail_size(0), 16);
     }
 }
