@@ -60,8 +60,12 @@ tabular-nums` (timestamps, counters, latency, volumes).
 
 Emoji are Twemoji 15.0.3 images, bundled and never fetched: jdecked's maintained release that matches
 the picker's data (Emoji 15.0), one SVG per emoji in `public/emoji`, copied and listed by
-`scripts/twemoji.mjs`. The picker offers only listed emoji, and only those become images; an emoji
-newer than the set stays text. Settings, Updates credits the graphics (CC-BY 4.0).
+`scripts/twemoji.mjs`. The picker's grid and the composer's emoji suggestions draw from sprite sheets
+of the same release instead, one per picker category at twice the 22 px they show at
+(`public/emoji-sprites`, made by `scripts/emoji-sprites.py`): hundreds of emoji are then a few
+pictures rather than a document each. Messages, reactions and the picker's footer keep the SVGs. The
+picker offers only listed emoji, and only those become images; an emoji newer than the set stays
+text. Settings, Updates credits the graphics (CC-BY 4.0).
 
 | Token | Size / line | Weight | Use |
 |---|---|---|---|

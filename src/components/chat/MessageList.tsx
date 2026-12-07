@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { CornerDownRight, MessageSquareText, Paperclip } from "lucide-react";
 import type { Message } from "@/types/shared.js";
@@ -9,6 +9,7 @@ import { useThreadStore, type ThreadConversation } from "@/stores/chat/threads.j
 import { useUIStore } from "@/stores/ui.js";
 import { API_BASE } from "@/lib/serverUrl.js";
 import { Avatar, Button, ContextMenu, Dialog, IconButton, Spinner, TooltipBubble, isMac } from "@/components/ui/index.js";
+import EmojiPicker from "@/components/EmojiPicker.js";
 import { MessageRow, NO_REACTIONS } from "./MessageRow.js";
 import { MessageToolbar } from "./MessageToolbar.js";
 import { ImageViewer } from "./ImageViewer.js";
@@ -26,8 +27,6 @@ import { ChatNotice } from "./pins/ChatNotice.js";
 import { ForwardDialog, openForward } from "./forward/ForwardDialog.js";
 import { forwardBody } from "./forward/forwardBody.js";
 import { findReplyTarget, threadNudges } from "./threads/nudge.js";
-
-const EmojiPicker = lazy(() => import("@/components/EmojiPicker.js"));
 
 /** A thread's list and search results offer no Continue in a thread. */
 const NO_NUDGES: ReadonlySet<string> = new Set();
@@ -617,19 +616,17 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
       )}
 
       {overlay?.kind === "picker" && (
-        <Suspense fallback={null}>
-          <EmojiPicker
-            placement="auto"
-            anchor={overlay.anchor}
-            onSelect={(emoji) => {
-              const groups = reactions[overlay.messageId] ?? [];
-              const mine = groups.some((g) => g.emoji === emoji && !!selfId && g.userIds.includes(selfId));
-              if (!mine) addReaction(overlay.messageId, emoji);
-              setOverlay(null);
-            }}
-            onClose={() => setOverlay(null)}
-          />
-        </Suspense>
+        <EmojiPicker
+          placement="auto"
+          anchor={overlay.anchor}
+          onSelect={(emoji) => {
+            const groups = reactions[overlay.messageId] ?? [];
+            const mine = groups.some((g) => g.emoji === emoji && !!selfId && g.userIds.includes(selfId));
+            if (!mine) addReaction(overlay.messageId, emoji);
+            setOverlay(null);
+          }}
+          onClose={() => setOverlay(null)}
+        />
       )}
 
       {/* Shift-clicking the remove control skips this. */}

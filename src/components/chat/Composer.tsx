@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { AtSign, ChartBarBig, ClipboardPaste, Paperclip, Plus, SendHorizontal, Smile, X } from "lucide-react";
 import type { Gif, PresenceStatus } from "@/types/shared.js";
@@ -9,7 +9,8 @@ import { Avatar, Button, ContextMenu, DropdownMenu, IconButton, Popover, isMac, 
 import {
   getCharOffset, getDivPlainText, getTextBeforeCursor, insertLineBreak, setCursorAtOffset, setEditableText, twemojifyKeepingCaret,
 } from "@/lib/contentEditable.js";
-import { EmojiGlyph } from "@/components/EmojiGrid.js";
+import { EmojiSprite } from "@/components/EmojiGrid.js";
+import EmojiPicker from "@/components/EmojiPicker.js";
 import type { PickerTab } from "@/components/picker/PickerTabs.js";
 import { stickerToken } from "@/lib/stickers.js";
 import { shareGif } from "@/lib/api/index.js";
@@ -21,8 +22,6 @@ import { useChatUi } from "./chatUiStore.js";
 import { composeReply, snippetOf } from "./renderMessage.js";
 import { applyFormatShortcut } from "./formatting/composerShortcuts.js";
 import { ThreadIcon } from "./threads/ThreadIcon.js";
-
-const EmojiPicker = lazy(() => import("@/components/EmojiPicker.js"));
 
 const MAX_MEMBER_SUGGESTIONS = 8;
 const SUGGESTION_WIDTH = 320;
@@ -212,7 +211,7 @@ export function Composer({
       return emojiSuggestions(query, customEmojis).map((cell): Option => ({
         key: cell.key,
         value: cell.value,
-        leading: <EmojiGlyph cell={cell} className="suggest-emoji" />,
+        leading: <EmojiSprite cell={cell} size={20} className="suggest-emoji" />,
         label: cell.name,
         hint: cell.shortcode,
       }));
@@ -560,23 +559,21 @@ export function Composer({
       )}
 
       {picker && (
-        <Suspense fallback={null}>
-          <EmojiPicker
-            key={picker.tab}
-            placement="auto"
-            anchor={picker.anchor}
-            extras={expressions && {
-              tab: picker.tab,
-              onSticker: (sticker) => void sendExpression(stickerToken(sticker.id)),
-              onGif: gifs ? (gif, query) => void sendGif(gif, query) : undefined,
-            }}
-            onSelect={(emoji) => {
-              insertAtCaret(emoji);
-              setPicker(null);
-            }}
-            onClose={() => setPicker(null)}
-          />
-        </Suspense>
+        <EmojiPicker
+          key={picker.tab}
+          placement="auto"
+          anchor={picker.anchor}
+          extras={expressions && {
+            tab: picker.tab,
+            onSticker: (sticker) => void sendExpression(stickerToken(sticker.id)),
+            onGif: gifs ? (gif, query) => void sendGif(gif, query) : undefined,
+          }}
+          onSelect={(emoji) => {
+            insertAtCaret(emoji);
+            setPicker(null);
+          }}
+          onClose={() => setPicker(null)}
+        />
       )}
 
       {menu && (

@@ -196,7 +196,7 @@ runtime, with these capabilities) that pop-outs and players' frames are refused.
 | `default-src` | `'self'` | Anything not named below. |
 | `script-src` | `'self' 'wasm-unsafe-eval'` | The app's own modules; compiling the call encryption's WebAssembly (`crates/flux-e2ee`). No `eval`, no inline or remote script. |
 | `style-src` | `'self' 'unsafe-inline'` | The stylesheets, and React's `style` attributes. The built pages have no `<style>` element, so Tauri adds no nonce that would void `'unsafe-inline'`. |
-| `img-src` | `'self' data: blob:`, the server, `i.ytimg.com` | The emoji images, which ship with the app (`public/emoji`); attachments, avatars, custom emoji, embed media and the library's covers (all through the server); YouTube thumbnails; upload previews. |
+| `img-src` | `'self' data: blob:`, the server, `i.ytimg.com` | The emoji images and the picker's sprite sheets, which ship with the app (`public/emoji`, `public/emoji-sprites`); attachments, avatars, custom emoji, embed media and the library's covers (all through the server); YouTube thumbnails; upload previews. |
 | `media-src` | `'self' blob:`, the server | Video and GIF attachments and embeds, sounds, room music. |
 | `font-src` | `'self' data:` | The bundled fonts. |
 | `connect-src` | `'self' ipc: http://ipc.localhost`, the server over https and wss | The API, the gateway and LiveKit (`/rtc` on the same name), Tauri's IPC (`ipc:` on macOS and Linux, `http://ipc.localhost` on Windows). |
