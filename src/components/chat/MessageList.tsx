@@ -80,6 +80,11 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
   const { startEditing, stopEditing, startReply, focusComposer } = useChatUi.getState();
   const editingId = useChatUi((s) => s.editingId);
   const self = useAuthStore((s) => s.user);
+  // The owner and admins delete anyone's message.
+  const isAdmin = useChatStore((s) => {
+    const role = s.servers.find((sv) => sv.id === s.activeServerId)?.role;
+    return role === "owner" || role === "admin";
+  });
   const highlightOwnMessages = useUIStore((s) => s.highlightOwnMessages);
 
   const searching = searchResults !== null;
@@ -250,7 +255,7 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
       canReply: !searching,
       // A forward shows the original as it was; a poll's text is its question; a sticker has none.
       canEdit: own && !searching && !msg.forward && !msg.poll && !sticker,
-      canDelete: own,
+      canDelete: own || (isAdmin && !searching),
       hasText: msg.content.trim().length > 0 && !sticker,
       // Pins are listed in the channel's header, so a thread's messages aren't pinned.
       canPin: canPin && !inThread,
@@ -261,7 +266,7 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
       hasThread: !!msg.thread,
       ...extra,
     };
-  }, [selfId, searching, canPin, rendered, inThread]);
+  }, [selfId, searching, canPin, rendered, inThread, isAdmin]);
 
   // The row may be out of the window: it is mounted first, then brought into view.
   const flash = useCallback((id: string) => {
@@ -640,7 +645,7 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
         open={!!deleting}
         onClose={() => setDeleting(null)}
         size="sm"
-        title="Delete message"
+        title={deleting && deleting.message.senderId !== selfId ? `Delete ${deleting.authorName}'s message` : "Delete message"}
         description="It will be removed for everyone. This can't be undone."
         footer={(
           <>

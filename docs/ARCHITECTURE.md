@@ -524,6 +524,14 @@ routes in `src/routes/threads.rs`). Channels only: DMs are end-to-end encrypted 
   follow, a mention in another), silenced by the channel's or category's mute, the channel set to
   nothing, and do not disturb. Opening a thread marks it read.
 
+## Moderation
+
+"Admins" are a server's owner and its admins (`membership::is_admin`).
+
+- **Messages.** Authors delete their own messages, and admins delete anyone's in their server's
+  channels (`delete_message` in `ws/handler/chat.rs`); the deletion reaches the channel like any
+  other. Only the author edits a message.
+
 ## End-to-end encryption
 
 All cryptography runs in the clients. DMs use Web Crypto (`src/lib/dm-keys/`, `src/lib/crypto.ts`,

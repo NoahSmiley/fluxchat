@@ -347,6 +347,7 @@ pub(super) async fn suppress_embeds(
     Ok(())
 }
 
+/// The author deletes their message; the owner and admins of its server delete anyone's.
 pub(super) async fn delete_message(
     state: &AppState,
     conn: &Connection,
@@ -355,7 +356,8 @@ pub(super) async fn delete_message(
     let Some((sender_id, channel_id)) = message_origin(&state.db, &message_id).await? else {
         return Ok(());
     };
-    if sender_id != conn.user.id {
+    let by_author = sender_id == conn.user.id;
+    if !by_author && !membership::is_channel_admin(&state.db, &conn.user.id, &channel_id).await? {
         send_error(state, conn, "Not your message").await;
         return Ok(());
     }

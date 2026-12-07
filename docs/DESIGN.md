@@ -141,7 +141,9 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   Consecutive messages from one person within 5 minutes form a group: avatar, name and time once,
   follow-ups compact with the time in the gutter on hover. Day dividers. No card per message; hover
   tints the row and shows a floating toolbar (react, reply, edit, and More with the rest of the
-  right-click menu, when there is any). A message that is only a link shows its embed in the
+  right-click menu, when there is any). Admins can delete anyone's message (More, the right-click
+  menu, Backspace; not in search results), and the confirmation then names whose it is ("Delete
+  maya's message"). A message that is only a link shows its embed in the
   link's place when the embed can stand in for it (media, or a card with a title). Photos sent
   together share one gallery, as link embeds' do: one at its own shape up to 420 x 320 (its box
   kept from the size the server records, before it loads), two side by side, three as one and two,
