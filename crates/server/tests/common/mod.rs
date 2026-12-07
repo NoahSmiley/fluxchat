@@ -9,6 +9,9 @@ use std::sync::Arc;
 
 pub const UPLOAD_DIR: &str = "/tmp/flux-test-uploads";
 
+/// What Athion knows test deployments by (Config::athion_app_secret).
+pub const ATHION_APP_SECRET: &str = "test-athion-app-secret-0123456789abcdef";
+
 /// A DM public key as the apps send it, base64 of a P-256 JWK: a different point for each `n`.
 /// A public key's id as the apps make it (routes::keys key_id): base64url of SHA-256 over the
 /// point's coordinates. Empty if `wire` isn't a key.
@@ -138,6 +141,7 @@ pub fn test_config() -> Config {
         max_upload_bytes: 10 * 1024 * 1024,
         room_cleanup_delay_secs: 2,
         athion_url: "http://localhost:0".into(),
+        athion_app_secret: Some(ATHION_APP_SECRET.into()),
         // Tests that post many key shares are about what is kept, not how fast; the limit's own
         // test sets it (dm_keys_test.rs).
         dm_shares_per_minute: 1_000,

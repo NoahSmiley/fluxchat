@@ -23,12 +23,13 @@ pub enum Action {
 }
 
 impl Action {
-    /// How Athion's page names it: "Flux wants to confirm it's you to {phrase}."
-    pub fn phrase(self) -> &'static str {
+    /// Its id in Athion's fixed list of what Flux may ask to confirm (Athion's page names it from
+    /// that list: "Flux wants to confirm it's you to remove a computer.").
+    pub fn id(self) -> &'static str {
         match self {
-            Action::Setup => "set up your encryption key",
-            Action::StartOver => "start over with a new encryption key",
-            Action::Remove => "remove a computer",
+            Action::Setup => "setup",
+            Action::StartOver => "start-over",
+            Action::Remove => "remove",
         }
     }
 }
@@ -108,6 +109,11 @@ impl Grants {
             .get(code)
             .filter(|p| p.user_id == user_id && p.session_token == session_token && p.expires > Instant::now())
             .map(|p| p.binding.clone())
+    }
+
+    /// Whether `code` is an approval this server started (for anyone) and still waits on.
+    pub fn started(&self, code: &str) -> bool {
+        lock(&self.pending).get(code).is_some_and(|p| p.expires > Instant::now())
     }
 
     /// The approval for `code` was given (or refused): it can't give a grant again.

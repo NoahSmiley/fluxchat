@@ -49,6 +49,18 @@ struct AthionPoll {
     /// The person entered their Athion password for this code (re-auth codes only).
     #[serde(default)]
     reauthenticated: bool,
+    /// "reauth" for a re-auth code: Athion answers about one only to the app's own server.
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    reauth: Option<serde_json::Value>,
+}
+
+impl AthionPoll {
+    /// A code that confirms a change, which never signs anyone in.
+    fn is_reauth(&self) -> bool {
+        self.kind.as_deref() == Some("reauth") || self.reauth.is_some() || self.reauthenticated
+    }
 }
 
 #[derive(Deserialize)]
@@ -102,51 +114,62 @@ pub async fn sso_initiate(State(state): State<Arc<AppState>>) -> AppResult<Json<
     }))
 }
 
-/// Asks Athion about `code`: its status while the person hasn't approved, else the Athion
-/// account that did, and whether they entered their password for it.
-async fn poll_athion(state: &AppState, code: &str) -> AppResult<Result<(AthionUser, bool), String>> {
+/// Asks Athion about `code`, as this server's sign-in (`as_app` false) or, with the app secret,
+/// as the server that started a re-auth code. Athion reports pending and expired codes in the
+/// body, whatever the HTTP status.
+async fn poll_athion(state: &AppState, code: &str, as_app: bool) -> AppResult<AthionPoll> {
     let athion = &state.config.athion_url;
-    let response = state
+    let mut request = state
         .http
         .post(format!("{athion}/api/auth/ide/poll"))
-        .json(&json!({ "code": code }))
-        .send()
-        .await
-        .map_err(|e| {
-            tracing::error!("Athion SSO poll failed: {e}");
-            unavailable()
-        })?;
-    // Athion reports pending and expired codes in the body, whatever the HTTP status.
-    let poll: AthionPoll = response.json().await.map_err(|e| {
+        .json(&json!({ "code": code }));
+    if let Some(secret) = state.config.athion_app_secret.as_deref().filter(|_| as_app) {
+        request = request.bearer_auth(secret);
+    }
+    let response = request.send().await.map_err(|e| {
+        tracing::error!("Athion SSO poll failed: {e}");
+        unavailable()
+    })?;
+    response.json().await.map_err(|e| {
         tracing::error!("Parsing Athion poll response: {e}");
         invalid_response()
-    })?;
-    if poll.status != "complete" {
-        tracing::debug!("Athion poll status: {}", poll.status);
-        return Ok(Err(poll.status));
-    }
+    })
+}
+
+/// The Athion account a completed poll signed in as.
+async fn polled_user(state: &AppState, poll: AthionPoll) -> AppResult<AthionUser> {
     let athion_token = poll.token.ok_or_else(|| {
         AppError::new(
             StatusCode::BAD_GATEWAY,
             "Auth completed but no token received",
         )
     })?;
-    Ok(Ok((athion_user(state, &athion_token).await?, poll.reauthenticated)))
+    athion_user(state, &athion_token).await
 }
 
 /// POST /api/auth/sso/poll
 ///
 /// While the user has not finished signing in, responds `{"status": ...}` with
 /// Athion's status. Once they have, finds or creates their local account and
-/// starts a Flux session.
+/// starts a Flux session. A code that confirms a key change (one this server
+/// started, or one Athion says is a re-auth code) never signs in: 403.
 pub async fn sso_poll(
     State(state): State<Arc<AppState>>,
     Json(body): Json<PollRequest>,
 ) -> AppResult<Response> {
-    let athion_user = match poll_athion(&state, &body.code).await? {
-        Ok((athion_user, _)) => athion_user,
-        Err(status) => return Ok(Json(json!({ "status": status })).into_response()),
-    };
+    let not_a_sign_in = || AppError::forbidden("That code confirms a change to someone's keys. It can't sign you in.");
+    if state.reauth.started(&body.code) {
+        return Err(not_a_sign_in());
+    }
+    let poll = poll_athion(&state, &body.code, false).await?;
+    if poll.is_reauth() {
+        return Err(not_a_sign_in());
+    }
+    if poll.status != "complete" {
+        tracing::debug!("Athion poll status: {}", poll.status);
+        return Ok(Json(json!({ "status": poll.status })).into_response());
+    }
+    let athion_user = polled_user(&state, poll).await?;
     let email = athion_user.email.trim().to_lowercase();
     let display_name = athion_user.display_name.trim();
 
@@ -196,8 +219,10 @@ pub async fn sso_poll(
 /// POST /api/auth/sso/reauth/start {action, deviceId?, keyId}
 ///
 /// A signed-in user is about to change their DM key: starts an Athion approval for exactly that
-/// change (crate::reauth), on which Athion asks for their password. Responds `{code, expiresAt,
-/// loginUrl}` as `initiate` does; 502 if Athion can't ask for the password.
+/// change (crate::reauth), on which Athion asks for their password. Only this server can start
+/// one: it asks with its app secret (`ATHION_APP_SECRET`), naming the action by its id in
+/// Athion's fixed list. Responds `{code, expiresAt, loginUrl}` as `initiate` does; 503 without
+/// the secret; 502 if Athion refuses this server or can't ask for the password.
 pub async fn sso_reauth_start(
     State(state): State<Arc<AppState>>,
     user: auth::AuthUser,
@@ -207,17 +232,32 @@ pub async fn sso_reauth_start(
     if !binding.is_valid() {
         return Err(AppError::bad_request("Invalid key change"));
     }
+    let Some(secret) = state.config.athion_app_secret.as_deref() else {
+        return Err(AppError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "This Flux server can't confirm it's you yet, so your keys can't change. Ask whoever runs it.",
+        ));
+    };
     let athion = &state.config.athion_url;
+    let action = binding.action.id();
     let response = state
         .http
         .post(format!("{athion}/api/auth/ide/initiate"))
-        .json(&json!({ "reauth": { "action": binding.action.phrase() } }))
+        .bearer_auth(secret)
+        .json(&json!({ "reauth": { "app": "flux", "action": action } }))
         .send()
         .await
         .map_err(|e| {
             tracing::error!("Athion re-auth initiate failed: {e}");
             unavailable()
         })?;
+    if response.status() == StatusCode::UNAUTHORIZED {
+        tracing::error!("Athion refused this server's app secret (ATHION_APP_SECRET)");
+        return Err(AppError::new(
+            StatusCode::BAD_GATEWAY,
+            "Athion doesn't accept this Flux server yet, so it can't confirm it's you. Ask whoever runs it.",
+        ));
+    }
     if !response.status().is_success() {
         return Err(AppError::new(StatusCode::BAD_GATEWAY, "Authentication service returned an error"));
     }
@@ -225,7 +265,11 @@ pub async fn sso_reauth_start(
         tracing::error!("Parsing Athion re-auth initiate response: {e}");
         invalid_response()
     })?;
-    if started.reauth.is_none() {
+    let echoed = started.reauth.as_ref().map(|r| r["action"].as_str().is_none_or(|a| a == action));
+    if echoed == Some(false) {
+        return Err(invalid_response());
+    }
+    if echoed.is_none() {
         return Err(AppError::new(
             StatusCode::BAD_GATEWAY,
             "Athion can't ask for your password yet, so Flux can't confirm it's you. Try again later.",
@@ -259,14 +303,20 @@ pub async fn sso_reauth(
     let Some(binding) = state.reauth.pending(&body.code, &user.id, session) else {
         return Err(AppError::bad_request("That approval wasn't started here. Start it again."));
     };
-    let athion_user = match poll_athion(&state, &body.code).await? {
-        Ok((athion_user, true)) => athion_user,
-        Ok((_, false)) => {
-            state.reauth.finish(&body.code);
-            return Err(AppError::forbidden("Athion didn't ask for your password, so that isn't a confirmation"));
-        }
-        Err(status) => return Ok(Json(json!({ "status": status }))),
-    };
+    let poll = poll_athion(&state, &body.code, true).await?;
+    if poll.status == "forbidden" {
+        tracing::error!("Athion refused this server's app secret (ATHION_APP_SECRET) on a re-auth poll");
+        state.reauth.finish(&body.code);
+        return Err(AppError::forbidden("Athion doesn't accept this Flux server, so it can't confirm it's you"));
+    }
+    if poll.status != "complete" {
+        return Ok(Json(json!({ "status": poll.status })));
+    }
+    if !poll.reauthenticated {
+        state.reauth.finish(&body.code);
+        return Err(AppError::forbidden("Athion didn't ask for your password, so that isn't a confirmation"));
+    }
+    let athion_user = polled_user(&state, poll).await?;
     let email: String = sqlx::query_scalar(r#"SELECT email FROM "user" WHERE id = ?"#)
         .bind(&user.id)
         .fetch_one(&state.db)

@@ -26,6 +26,10 @@ pub struct Config {
     /// for not reading them (ws::gateway::outbox). Fixed; tests lower it.
     pub gateway_outbox_limit: usize,
     pub athion_url: String,
+    /// What Athion knows this server by (its `IDE_APP_SECRET_FLUX`): Athion makes and answers
+    /// re-auth codes (crate::reauth) only for a request carrying it. Without it, key changes
+    /// can't be approved; signing in doesn't need it.
+    pub athion_app_secret: Option<String>,
     /// How long a fresh Athion approval allows a DM key change (crate::reauth). Fixed; tests
     /// shorten it.
     pub reauth_window: std::time::Duration,
@@ -79,6 +83,7 @@ impl Default for Config {
             e2ee: Default::default(),
             gateway_outbox_limit: crate::ws::gateway::DEFAULT_OUTBOX_LIMIT,
             athion_url: "https://www.athion.me".into(),
+            athion_app_secret: None,
             reauth_window: std::time::Duration::from_secs(5 * 60),
             key_announce_every: std::time::Duration::from_secs(2),
             dm_shares_per_minute: 6,
@@ -119,6 +124,7 @@ impl Config {
             e2ee: defaults.e2ee,
             gateway_outbox_limit: defaults.gateway_outbox_limit,
             athion_url: string("ATHION_URL", defaults.athion_url),
+            athion_app_secret: non_empty("ATHION_APP_SECRET"),
             reauth_window: defaults.reauth_window,
             key_announce_every: defaults.key_announce_every,
             dm_shares_per_minute: defaults.dm_shares_per_minute,

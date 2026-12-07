@@ -18,15 +18,25 @@ use std::time::Duration;
 
 const ATHION_TOKEN: &str = "athion-token";
 
-/// Athion's app sign-in API, with the approval in the test's hands. Codes asked for with a
-/// re-auth action are echoed as such; until `approve` names an email they are pending; then they
-/// complete, signed in as that email, and say the password was entered if `with_password`.
+/// Athion's app sign-in API, with the approval in the test's hands. A re-auth code is made
+/// only for Flux's server (its app secret) and for an action on Flux's list, and is echoed as
+/// such; it answers polls only to that secret. Until `approve` names an email codes are pending;
+/// then they complete, signed in as that email, and say the password was entered if
+/// `with_password`. Sign-in codes are `c0de`, re-auth codes `reauth-c0de`.
 #[derive(Clone, Default)]
 struct Athion {
     approved_by: Arc<Mutex<Option<(String, bool)>>>,
     actions: Arc<Mutex<Vec<String>>>,
     /// An Athion from before re-auth codes: it ignores the request and echoes nothing.
     old: bool,
+}
+
+const FLUX_ACTIONS: [&str; 3] = ["setup", "start-over", "remove"];
+
+/// Whether a request to the fake Athion carries Flux's app secret.
+fn from_flux(headers: &HeaderMap) -> bool {
+    headers.get("authorization").and_then(|v| v.to_str().ok())
+        == Some(&format!("Bearer {}", common::ATHION_APP_SECRET))
 }
 
 impl Athion {
@@ -39,34 +49,44 @@ impl Athion {
         let app = Router::new()
             .route(
                 "/api/auth/ide/initiate",
-                post(move |body: Option<Json<Value>>| {
-                    let action = body.and_then(|Json(b)| b["reauth"]["action"].as_str().map(str::to_string));
-                    if let Some(action) = &action {
-                        initiate.actions.lock().unwrap().push(action.clone());
-                    }
-                    let echo = action.filter(|_| !initiate.old).map(|a| json!({ "action": a }));
-                    async move {
-                        let mut code = json!({ "code": "c0de", "expiresAt": "2030-01-01T00:00:00Z" });
-                        if let Some(echo) = echo {
-                            code["reauth"] = echo;
+                post(move |headers: HeaderMap, body: Option<Json<Value>>| {
+                    let reauth = body.map(|Json(b)| b["reauth"].clone()).filter(|r| !r.is_null() && !initiate.old);
+                    let answer = match reauth {
+                        None => Ok(json!({ "code": "c0de", "expiresAt": "2030-01-01T00:00:00Z" })),
+                        Some(_) if !from_flux(&headers) => Err(StatusCode::UNAUTHORIZED),
+                        Some(r) if r["app"] != "flux" || !FLUX_ACTIONS.iter().any(|a| r["action"] == *a) => Err(StatusCode::BAD_REQUEST),
+                        Some(r) => {
+                            initiate.actions.lock().unwrap().push(r["action"].as_str().unwrap().to_string());
+                            Ok(json!({
+                                "code": "reauth-c0de", "expiresAt": "2030-01-01T00:00:00Z",
+                                "reauth": { "app": "flux", "action": r["action"] },
+                            }))
                         }
-                        Json(code)
-                    }
+                    };
+                    async move { answer.map(Json) }
                 }),
             )
             .route(
                 "/api/auth/ide/poll",
-                post(move || {
+                post(move |headers: HeaderMap, Json(body): Json<Value>| {
                     let approved = poll.approved_by.lock().unwrap().clone();
+                    let reauth = body["code"].as_str().is_some_and(|c| c.starts_with("reauth-"));
                     async move {
-                        match approved {
-                            Some((_, true)) => Json(json!({
+                        if reauth && !from_flux(&headers) {
+                            return (StatusCode::FORBIDDEN, Json(json!({ "status": "forbidden", "kind": "reauth" })));
+                        }
+                        let mut answer = match approved {
+                            Some((_, true)) if reauth => json!({
                                 "status": "complete", "token": ATHION_TOKEN,
                                 "reauthenticated": true, "reauthenticatedAt": "2026-12-07T00:00:00Z",
-                            })),
-                            Some((_, false)) => Json(json!({ "status": "complete", "token": ATHION_TOKEN })),
-                            None => Json(json!({ "status": "pending" })),
+                            }),
+                            Some(_) => json!({ "status": "complete", "token": ATHION_TOKEN }),
+                            None => json!({ "status": "pending" }),
+                        };
+                        if reauth {
+                            answer["kind"] = json!("reauth");
                         }
+                        (StatusCode::OK, Json(answer))
                     }
                 }),
             )
@@ -176,7 +196,7 @@ async fn setting_up_needs_the_approval_too() {
     // An approval to set up with another key isn't one for this key.
     let other = reauth(&server, &token, &backup(0, "a2")).await.1["grant"].as_str().unwrap().to_string();
     assert_eq!(put(&server, &token, &backup(0, "a1"), Some(&other)).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(athion.actions.lock().unwrap().clone(), ["set up your encryption key"]);
+    assert_eq!(athion.actions.lock().unwrap().clone(), ["setup"]);
     let grant = reauth(&server, &token, &backup(0, "a1")).await.1["grant"].as_str().unwrap().to_string();
     assert_eq!(put(&server, &token, &backup(0, "a1"), Some(&grant)).await.0, StatusCode::OK);
 }
@@ -197,7 +217,7 @@ async fn a_key_change_needs_the_password_in_a_fresh_athion_approval() {
     // While the person hasn't approved, the status passes through; Athion is asked to name the change.
     let (status, body) = reauth(&server, &token, &start_over(2, "a2")).await;
     assert_eq!((status, body), (StatusCode::OK, json!({ "status": "pending" })));
-    assert_eq!(athion.actions.lock().unwrap().clone(), ["start over with a new encryption key"]);
+    assert_eq!(athion.actions.lock().unwrap().clone(), ["start-over"]);
     athion.approve("Alice@Test.com ", true);
     let (status, body) = reauth(&server, &token, &start_over(2, "a2")).await;
     assert_eq!((status, body["status"].clone()), (StatusCode::OK, json!("complete")));
@@ -252,6 +272,58 @@ async fn an_approval_without_the_password_is_no_approval() {
     let token = set_up(&server, &pool).await;
     let (status, _) = reauth(&server, &token, &start_over(1, "a2")).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
+}
+
+/// Only Flux's server can have Athion ask for the password: it shows its app secret, and names
+/// the change by its id on Athion's list. Without the secret, or with one Athion doesn't take,
+/// no approval starts.
+#[tokio::test]
+async fn only_this_server_with_its_app_secret_starts_an_approval() {
+    let athion = Athion::default();
+    athion.approve("alice@test.com", true);
+    let (server, pool) = setup(&athion, common::test_config()).await;
+    let token = set_up(&server, &pool).await;
+    let mut removal = backup(1, "a2");
+    removal["removeDevices"] = json!(["laptop"]);
+    let (status, body) = reauth(&server, &token, &removal).await;
+    assert_eq!((status, body["status"].clone()), (StatusCode::OK, json!("complete")));
+    assert_eq!(athion.actions.lock().unwrap().clone(), ["remove"]);
+
+    let config = Config { athion_app_secret: None, ..common::test_config() };
+    let (server, pool) = setup(&athion, config).await;
+    let token = set_up(&server, &pool).await;
+    assert_eq!(reauth(&server, &token, &removal).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    let config = Config { athion_app_secret: Some("not-the-secret".into()), ..common::test_config() };
+    let (server, pool) = setup(&athion, config).await;
+    let token = set_up(&server, &pool).await;
+    assert_eq!(reauth(&server, &token, &removal).await.0, StatusCode::BAD_GATEWAY);
+    assert_eq!(athion.actions.lock().unwrap().len(), 1);
+}
+
+/// A code that confirms a key change never signs anyone in: not one this server started (its
+/// address is in the page the person opened), and not one Athion says is a re-auth code.
+#[tokio::test]
+async fn a_reauth_code_never_signs_in() {
+    let athion = Athion::default();
+    athion.approve("alice@test.com", true);
+    let (server, pool) = setup(&athion, common::test_config()).await;
+    let token = set_up(&server, &pool).await;
+    let started: Value = server
+        .post("/api/auth/sso/reauth/start")
+        .authorization_bearer(&token)
+        .json(&common::binding_for(&start_over(1, "a2")))
+        .await
+        .json();
+    for code in [started["code"].clone(), json!("reauth-made-elsewhere")] {
+        let res = server.post("/api/auth/sso/poll").json(&json!({ "code": code })).await;
+        assert_eq!(res.status_code(), StatusCode::FORBIDDEN, "{code}");
+        assert!(res.json::<Value>().get("token").is_none());
+    }
+    // A sign-in code still signs in.
+    let signed_in: Value = server.post("/api/auth/sso/initiate").await.json();
+    let res = server.post("/api/auth/sso/poll").json(&json!({ "code": signed_in["code"] })).await;
+    assert_eq!(res.status_code(), StatusCode::OK);
+    assert!(res.json::<Value>()["token"].is_string());
 }
 
 /// Only an approval this session started gives a grant: not a sign-in code, not another session's.
