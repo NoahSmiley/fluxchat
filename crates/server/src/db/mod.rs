@@ -69,6 +69,8 @@ const UPGRADES: &[&str] = &[
     r#"DROP TABLE IF EXISTS "session_queue""#,
     r#"DROP TABLE IF EXISTS "listening_sessions""#,
     r#"DELETE FROM "account" WHERE providerId = 'spotify'"#,
+    // Threads: cleaning up old ones on their own (threads::clean_up), on unless an admin says not.
+    r#"ALTER TABLE "servers" ADD COLUMN thread_cleanup INTEGER NOT NULL DEFAULT 1"#,
 ];
 
 /// One-time repairs of existing data, applied in order after UPGRADES. Unlike those they are not

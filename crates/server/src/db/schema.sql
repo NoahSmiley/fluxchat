@@ -54,7 +54,9 @@ CREATE TABLE IF NOT EXISTS "servers" (
     -- Unused since invite codes went (the one server gets 'none'). SQLite
     -- cannot drop a UNIQUE column in place, so it stays.
     invite_code TEXT UNIQUE NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    -- Old threads are archived and empty ones deleted on their own (crate::threads::clean_up).
+    thread_cleanup INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS "channels" (

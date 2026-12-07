@@ -24,6 +24,7 @@ import { useChatStore } from "@/stores/chat/index.js";
 import { useThreadStore } from "@/stores/chat/threads.js";
 import { ChannelTree } from "@/components/sidebar/ChannelTree.js";
 import { ChatView } from "@/components/chat/ChatView.js";
+import { useChatUi } from "@/components/chat/chatUiStore.js";
 import { container, render, setupRender } from "@/test/render.js";
 
 setupRender();
@@ -154,6 +155,62 @@ describe("the panel", () => {
     expect(useThreadStore.getState().panel).toBeNull();
   });
 
+  it("starts a thread from the hover toolbar, beside Reply, and opens the one a message started", async () => {
+    const asked = message("m1", "general", "u2", "anyone up for friday?");
+    const started = { ...message("m2", "general", "u2", "ranked at 9"), thread: thread("t1", { name: "ranked", starterMessageId: "m2", messageCount: 2 }) };
+    useChatStore.setState({ activeChannelId: "general", messagesLoad: "done", messages: [asked, started] });
+    useThreadStore.setState({ threads: { t1: started.thread } });
+    render(<ChatView />);
+
+    const hover = async (id: string) => act(async () => {
+      container.querySelector(`[data-message-id="${id}"]`)!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+    await hover("m1");
+    const buttons = [...container.querySelectorAll<HTMLButtonElement>('[data-message-id="m1"] .msg-toolbar button')].map((b) => b.getAttribute("aria-label"));
+    expect(buttons).toEqual(["Add reaction", "Reply", "Create thread", "More"]);
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-message-id="m1"] [aria-label="Create thread"]')!.click());
+    expect(useThreadStore.getState().panel).toMatchObject({ from: { id: "m1" } });
+
+    await hover("m2");
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-message-id="m2"] [aria-label="Open thread"]')!.click());
+    expect(useThreadStore.getState().panel).toEqual({ threadId: "t1" });
+  });
+
+  it("starts a thread with T on a message focused from the keyboard", async () => {
+    useChatStore.setState({ activeChannelId: "general", messagesLoad: "done", messages: [message("m1", "general", "u2", "anyone up for friday?")] });
+    render(<ChatView />);
+    const row = container.querySelector<HTMLElement>('[data-message-id="m1"]')!;
+    // A message reached with the arrow keys: the shortcuts are for keyboard focus only.
+    const original = Element.prototype.matches;
+    const matches = vi.spyOn(Element.prototype, "matches").mockImplementation(function (this: Element, selector: string) {
+      return selector === ":focus-visible" ? this === row : original.call(this, selector);
+    });
+    await act(async () => row.dispatchEvent(new KeyboardEvent("keydown", { key: "t", bubbles: true })));
+    matches.mockRestore();
+    expect(useThreadStore.getState().panel).toMatchObject({ from: { id: "m1" } });
+  });
+
+  it("follows and unfollows a thread from its starter message's menu", async () => {
+    const started = { ...message("m2", "general", "u2", "ranked at 9"), thread: thread("t1", { name: "ranked", starterMessageId: "m2", messageCount: 2 }) };
+    useChatStore.setState({ activeChannelId: "general", messagesLoad: "done", messages: [started] });
+    useThreadStore.setState({ threads: { t1: started.thread }, following: {} });
+    render(<ChatView />);
+
+    const menu = async () => {
+      await act(async () => container.querySelector('[data-message-id="m2"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 10, clientY: 10 })));
+      return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    };
+    const follow = (await menu()).find((i) => i.textContent?.includes("Follow thread"))!;
+    await act(async () => follow.click());
+    expect(api.followThread).toHaveBeenCalledWith("t1");
+    expect(useThreadStore.getState().following).toEqual({ t1: true });
+
+    const unfollow = (await menu()).find((i) => i.textContent?.includes("Unfollow thread"))!;
+    await act(async () => unfollow.click());
+    expect(api.unfollowThread).toHaveBeenCalledWith("t1");
+    expect(useThreadStore.getState().following).toEqual({});
+  });
+
   it("starts a thread from a channel message's menu, not from a thread's", async () => {
     const starter = message("m1", "general", "u2", "> @maya: when?\nranked at 9, who's in");
     useChatStore.setState({ activeChannelId: "general", messagesLoad: "done", messages: [starter] });
@@ -186,5 +243,218 @@ describe("the panel", () => {
     expect(items.some((t) => t?.includes("Reply"))).toBe(true);
     expect(items.some((t) => t?.includes("thread"))).toBe(false);
     expect(text()).not.toContain("Create thread");
+  });
+});
+
+describe("Reply in thread", () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
+    useChatUi.setState({ reply: null, replyPing: true, handoff: null });
+  });
+  const channelField = () => container.querySelector<HTMLElement>(".chat-view:not(.thread-panel) .composer-field")!;
+  const threadField = () => container.querySelector<HTMLElement>(".thread-panel .composer-field")!;
+  const write = async (field: HTMLElement, value: string) => act(async () => {
+    field.textContent = value;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const replyTo = async (id: string) => {
+    await act(async () => container.querySelector(`[data-message-id="${id}"]`)!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+    await act(async () => container.querySelector<HTMLButtonElement>(`[data-message-id="${id}"] [aria-label="Reply"]`)!.click());
+  };
+  const replyInThread = () => [...container.querySelectorAll<HTMLButtonElement>(".composer-reply button")].find((b) => b.textContent === "Reply in thread");
+
+  it("moves the reply you were writing into a new thread from that message, naming its author as the reply would have", async () => {
+    useChatStore.setState({ activeChannelId: "general", messagesLoad: "done", messages: [message("m1", "general", "u2", "ranked at 9, who's in")] });
+    render(<ChatView />);
+    await replyTo("m1");
+    await write(channelField(), "I'm in");
+    await act(async () => replyInThread()!.click());
+
+    expect(useThreadStore.getState().panel).toMatchObject({ from: { id: "m1" } });
+    expect(threadField().textContent).toBe("@tim I'm in");
+    expect(channelField().textContent).toBe("");
+    expect(useChatUi.getState().reply).toBeNull();
+    // The channel's composer has no reply bar any more, and the thread's never offers one.
+    expect(replyInThread()).toBeUndefined();
+  });
+
+  it("goes to the thread the message already has, without a mention when the reply wouldn't have had one", async () => {
+    const started = { ...message("m2", "general", "u2", "anyone up for friday?"), thread: thread("t1", { name: "friday", starterMessageId: "m2", messageCount: 1 }) };
+    useChatStore.setState({ activeChannelId: "general", messagesLoad: "done", messages: [started] });
+    useThreadStore.setState({ threads: { t1: started.thread } });
+    render(<ChatView />);
+    await replyTo("m2");
+    await act(async () => useChatUi.getState().setReplyPing(false));
+    await write(channelField(), "after 8");
+    await act(async () => replyInThread()!.click());
+
+    expect(useThreadStore.getState().panel).toEqual({ threadId: "t1" });
+    await vi.waitFor(() => expect(threadField().textContent).toBe("after 8"));
+  });
+
+  it("isn't offered when replying inside a thread", async () => {
+    useChatStore.setState({ activeChannelId: "general", messagesLoad: "done", messages: [] });
+    useThreadStore.setState({ threads: { t1: thread("t1", { name: "friday" }) }, panel: { threadId: "t1" }, messagesLoad: "done", messages: [message("r1", "t1", "u2", "hi")] });
+    render(<ChatView />);
+    await act(async () => container.querySelector(".thread-panel [data-message-id='r1']")!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+    await act(async () => container.querySelector<HTMLButtonElement>(".thread-panel [data-message-id='r1'] [aria-label='Reply']")!.click());
+    expect(container.querySelector(".thread-panel .composer-reply")).not.toBeNull();
+    expect(replyInThread()).toBeUndefined();
+  });
+});
+
+describe("Continue in a thread", () => {
+  beforeEach(() => vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000));
+  const minutesAgo = (id: string, senderId: string, content: string, minutes: number): Message => ({
+    ...message(id, "general", senderId, content), createdAt: new Date(Date.now() - minutes * 60_000).toISOString(),
+  });
+  const question = "which maps are we banning?";
+  const answer = (id: string, minutes: number) => minutesAgo(id, "u1", `> @tim: ${question}\nbreeze`, minutes);
+  const nudge = (id: string) => container.querySelector<HTMLButtonElement>(`[data-message-id="${id}"] .thread-nudge`);
+
+  it("shows under a message that took three replies in the last hour, and starts a thread from it", async () => {
+    useChatStore.setState({
+      activeChannelId: "general", messagesLoad: "done",
+      messages: [minutesAgo("m1", "u2", question, 30), answer("r1", 20), answer("r2", 10)],
+    });
+    render(<ChatView />);
+    expect(nudge("m1")).toBeNull();
+
+    // The third reply arrives.
+    await act(async () => useChatStore.setState((s) => ({ messages: [...s.messages, answer("r3", 1)] })));
+    expect(nudge("m1")?.textContent).toBe("Continue in a thread");
+    expect(container.querySelectorAll(".thread-nudge")).toHaveLength(1);
+    await act(async () => nudge("m1")!.click());
+    expect(useThreadStore.getState().panel).toMatchObject({ from: { id: "m1" } });
+
+    // Once it has a thread, its card takes the nudge's place.
+    await act(async () => useChatStore.setState((s) => ({
+      messages: s.messages.map((m) => (m.id === "m1" ? { ...m, thread: thread("t1", { name: question, starterMessageId: "m1" }) } : m)),
+    })));
+    expect(nudge("m1")).toBeNull();
+    expect(container.querySelector('[data-message-id="m1"] .thread-line')).not.toBeNull();
+  });
+});
+
+describe("the header's threads button", () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
+    useChatStore.setState({ activeChannelId: "general", messagesLoad: "done", messages: [] });
+  });
+  const button = () => container.querySelector<HTMLButtonElement>('.conv-header .ui-icon-btn[aria-label^="Threads"]')!;
+
+  it("says how many of the channel's threads are active, and nothing when none are", async () => {
+    useThreadStore.setState({
+      threads: {
+        t1: thread("t1", { name: "plans" }),
+        t2: thread("t2", { name: "stutter" }),
+        t3: thread("t3", { name: "old", archived: true }),
+        t4: thread("t4", { name: "elsewhere", parentChannelId: "random" }),
+      },
+    });
+    render(<ChatView />);
+    expect(button().querySelector(".ui-icon-btn-count")?.textContent).toBe("2");
+    expect(button().getAttribute("aria-label")).toBe("Threads, 2");
+
+    await act(async () => useThreadStore.setState({ threads: {} }));
+    expect(button().querySelector(".ui-icon-btn-count")).toBeNull();
+    expect(button().getAttribute("aria-label")).toBe("Threads");
+  });
+
+  it("lists the active ones, and the archived ones behind Archived threads, searched by name", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    useThreadStore.setState({ threads: { t1: thread("t1", { name: "plans", messageCount: 2 }) } });
+    vi.mocked(api.getThreads).mockImplementation(async (_server, options = {}) => ({
+      items: !options.archived ? [] : options.search === "zzz" ? [] : [thread("t9", { name: options.search ? "old ranked" : "old news", archived: true })],
+      hasMore: false, cursor: null,
+    }));
+    render(<ChatView />);
+    await act(async () => button().click());
+
+    const popover = () => document.querySelector(".threads-popover")!;
+    expect([...popover().querySelectorAll(".threads-list-name")].map((n) => n.textContent)).toEqual(["plans"]);
+    // Archived ones aren't asked for until they're wanted.
+    expect(api.getThreads).not.toHaveBeenCalledWith("s1", expect.objectContaining({ archived: true }));
+
+    const archived = [...popover().querySelectorAll("button")].find((b) => b.textContent === "Archived threads")!;
+    await act(async () => archived.click());
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(api.getThreads).toHaveBeenLastCalledWith("s1", { channelId: "general", archived: true, before: undefined, search: undefined });
+    expect([...popover().querySelectorAll(".threads-list-name")].map((n) => n.textContent)).toEqual(["old news"]);
+
+    const search = popover().querySelector<HTMLInputElement>('input[aria-label="Search archived threads"]')!;
+    const type = async (value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, value);
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(300));
+    };
+    await type("ranked");
+    expect(api.getThreads).toHaveBeenLastCalledWith("s1", { channelId: "general", archived: true, before: undefined, search: "ranked" });
+    expect([...popover().querySelectorAll(".threads-list-name")].map((n) => n.textContent)).toEqual(["old ranked"]);
+    await type("zzz");
+    expect(popover().querySelector(".threads-list-empty")?.textContent).toBe("No archived threads match.");
+
+    // Back to the active ones.
+    await act(async () => popover().querySelector<HTMLButtonElement>('[aria-label="Back to active threads"]')!.click());
+    expect([...popover().querySelectorAll(".threads-list-name")].map((n) => n.textContent)).toEqual(["plans"]);
+    vi.useRealTimers();
+  });
+});
+
+describe("the card under a message that started a thread", () => {
+  const MAYA = { ...TIM, userId: "u3", username: "maya" };
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
+    useChatStore.setState({ members: [TIM, MAYA] });
+  });
+  const started = (id: string, content: string, t: Partial<Thread>) => ({
+    ...message(id, "general", "u2", content), thread: thread(`t-${id}`, { starterMessageId: id, ...t }),
+  });
+  const card = (id: string) => container.querySelector<HTMLButtonElement>(`[data-message-id="${id}"] .thread-line`)!;
+
+  it("hangs from its message: who wrote in it last, how many and when, and the name only when someone gave one", async () => {
+    useChatStore.setState({
+      activeChannelId: "general", messagesLoad: "done",
+      messages: [
+        started("m1", "anyone up for friday?", { name: "friday", messageCount: 4, recentSenderIds: ["u3", "u2", "someone-who-left"] }),
+        started("m2", "the soundboard needs a volume per sound", { name: "the soundboard needs a volume per sound", messageCount: 1, recentSenderIds: ["u2"] }),
+      ],
+    });
+    render(<ChatView />);
+
+    // Joined to its message by the spine.
+    expect(container.querySelector('[data-message-id="m1"] > .thread-spine')).not.toBeNull();
+    expect(card("m1").querySelector(".thread-line-name")?.textContent).toBe("friday");
+    expect([...card("m1").querySelectorAll(".thread-people .ui-avatar")].map((a) => a.textContent)).toEqual(["M", "T"]);
+    expect(card("m1").querySelector(".thread-line-count")?.textContent).toBe("4 messages");
+    // A name that is only the start of the message isn't said again under it.
+    expect(card("m2").querySelector(".thread-line-name")).toBeNull();
+    expect(card("m2").getAttribute("aria-label")).toBe("Thread the soundboard needs a volume per sound, 1 message");
+    expect(card("m2").querySelectorAll(".thread-people .ui-avatar")).toHaveLength(1);
+  });
+
+  it("takes the accent once there is something new in it for you, and the active tint while it is open", async () => {
+    useChatStore.setState({
+      activeChannelId: "general", messagesLoad: "done",
+      messages: [started("m1", "one", { name: "a", messageCount: 2 }), started("m2", "two", { name: "b", messageCount: 2 }), started("m3", "three", { name: "c", messageCount: 2 })],
+      unreadChannels: new Set(["t-m1"]), mentionCounts: { "t-m2": 1 },
+    });
+    useThreadStore.setState({
+      threads: { "t-m1": thread("t-m1", { name: "a", starterMessageId: "m1" }), "t-m3": thread("t-m3", { name: "c", starterMessageId: "m3" }) },
+    });
+    render(<ChatView />);
+    expect(card("m1").hasAttribute("data-unread")).toBe(true);
+    expect(card("m2").hasAttribute("data-unread")).toBe(true);
+    expect(card("m3").hasAttribute("data-unread")).toBe(false);
+
+    await act(async () => card("m3").click());
+    expect(card("m3").hasAttribute("data-active")).toBe(true);
+    await act(async () => card("m1").click());
+    // Opening it reads it.
+    expect(card("m1").hasAttribute("data-unread")).toBe(false);
+    expect(card("m1").hasAttribute("data-active")).toBe(true);
+    expect(card("m3").hasAttribute("data-active")).toBe(false);
   });
 });

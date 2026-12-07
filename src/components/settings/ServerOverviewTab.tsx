@@ -4,9 +4,10 @@ import * as api from "@/lib/api/index.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { leftServer } from "@/stores/chat/moderation.js";
+import { setThreadCleanup } from "@/stores/chat/threads.js";
 import { useUIStore } from "@/stores/ui.js";
 import { Button, Input } from "@/components/ui/index.js";
-import { SettingsError, SettingsRow, SettingsSection, useEscapeToCancel } from "./SettingsSection.js";
+import { SettingsError, SettingsRow, SettingsSection, ToggleRow, useEscapeToCancel } from "./SettingsSection.js";
 
 const formatDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
 
@@ -14,6 +15,7 @@ export function ServerOverviewTab({ server }: { server: ServerWithRole }) {
   const username = useAuthStore((s) => s.user?.username);
   const owner = useChatStore((s) => s.members.find((m) => m.serverId === server.id && m.userId === server.ownerId)?.username);
   const isOwner = server.role === "owner";
+  const isAdmin = isOwner || server.role === "admin";
   const [nameDraft, setNameDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -78,6 +80,19 @@ export function ServerOverviewTab({ server }: { server: ServerWithRole }) {
         )}
         <SettingsRow label="Owner" description={isOwner ? `${username} (you)` : (owner ?? server.ownerId.slice(0, 8))} />
         <SettingsRow label="Created" description={formatDate(server.createdAt)} />
+      </SettingsSection>
+
+      <SettingsSection label="Threads">
+        <ToggleRow
+          label="Clean up old threads automatically"
+          description="Quiet threads move to Archived after a day, three days or a week, by how busy they were, and stop being followed. Threads nobody wrote in are deleted after a day."
+          checked={server.threadCleanup ?? true}
+          disabled={!isAdmin}
+          onChange={(on) => {
+            setError("");
+            setThreadCleanup(server.id, on).catch(() => setError("Couldn't change cleaning up threads. Try again."));
+          }}
+        />
       </SettingsSection>
 
       {!isOwner && (

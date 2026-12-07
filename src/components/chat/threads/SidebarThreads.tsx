@@ -3,6 +3,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useChatStore } from "@/stores/chat/index.js";
 import { activeThreadsOf, openThreadId, useThreadStore } from "@/stores/chat/threads.js";
 import { Badge } from "@/components/ui/index.js";
+import { ThreadIcon } from "./ThreadIcon.js";
 import "./threads.css";
 
 /**
@@ -37,6 +38,7 @@ export function SidebarThreads({ channelId, channelName, depth, muted }: {
               aria-label={`${thread.name}${unread ? ", unread" : ""}${mentions > 0 ? `, ${mentions} mentions` : ""}`}
               onClick={() => void openThread(thread.id)}
             >
+              <ThreadIcon className="thread-row-icon" aria-hidden="true" />
               <span className="thread-row-name truncate">{thread.name}</span>
             </button>
             {mentions > 0 && <Badge count={mentions} tone="mention" className="channel-row-badge" />}

@@ -33,6 +33,8 @@ type ThreadPanelState = { threadId: string } | { from: Message; name: string };
 export interface ThreadConversation {
   /** The thread; null while it is being started. */
   activeChannelId: string | null;
+  /** Its composer's draft key, when not the thread's id (one being started: newThreadDraftKey). */
+  draftKey?: string;
   name: string;
   messages: Message[];
   reactions: ReactionsByMessage;
@@ -52,6 +54,8 @@ export interface ThreadConversation {
 
 interface ArchivedList {
   channelId: string;
+  /** What their names were searched for ("" for all of them). */
+  search: string;
   items: Thread[];
   cursor: string | null;
   hasMore: boolean;
@@ -77,7 +81,7 @@ interface ThreadState {
   uploadProgress: Record<string, number>;
   /** The open thread's starter message as fetched with it; null once deleted, undefined until in. */
   starter: Message | null | undefined;
-  /** One channel's archived threads, a page at a time (the threads list in its header). */
+  /** One channel's archived threads, a page at a time, maybe searched by name (the header's threads list). */
   archived: ArchivedList | null;
 
   loadThreads: (serverId: string) => Promise<void>;
@@ -98,18 +102,24 @@ interface ThreadState {
   setFollowing: (threadId: string, follow: boolean) => Promise<void>;
   renameThread: (threadId: string, name: string) => Promise<void>;
   deleteThread: (threadId: string) => Promise<void>;
-  /** The first page of a channel's archived threads, or with `more` the next. */
-  loadArchived: (channelId: string, more?: boolean) => Promise<void>;
+  /**
+   * The first page of a channel's archived threads, those whose names hold `search` with it, or
+   * with `more` the next page of the list there is.
+   */
+  loadArchived: (channelId: string, options?: { more?: boolean; search?: string }) => Promise<void>;
 }
 
 /** The name a thread gets unless you give one: the first line of its message, past a reply's quote. */
-export function defaultThreadName(message: Message): string {
+export function defaultThreadName(message: Pick<Message, "content">): string {
   const line = message.content.split("\n").map((l) => l.trim()).find((l) => l && !l.startsWith(">")) ?? "";
   const flat = line.replace(/```[A-Za-z0-9_+-]*/g, "").replace(/\s+/g, " ").trim();
   return flat ? [...flat].slice(0, 100).join("").trimEnd() : "Thread";
 }
 
 export const openThreadId = (s: Pick<ThreadState, "panel">) => (s.panel && "threadId" in s.panel ? s.panel.threadId : null);
+
+/** The draft key of the composer for a thread being started from `messageId` (it has no id yet). */
+export const newThreadDraftKey = (messageId: string) => `new-thread:${messageId}`;
 
 /** The channel's active threads, oldest first: they keep their places as messages come. */
 export function activeThreadsOf(threads: Record<string, Thread>, channelId: string): Thread[] {
@@ -171,19 +181,23 @@ async function learnThread(threadId: string) {
   }
 }
 
-/** Keeps a thread the server sent; with `following` (an answer to you) also whether you follow it. */
-function remember(thread: Thread) {
-  useThreadStore.setState((s) => {
-    const following = thread.following === undefined || !!s.following[thread.id] === thread.following
-      ? s.following
-      : thread.following
-        ? { ...s.following, [thread.id]: true as const }
-        : Object.fromEntries(Object.entries(s.following).filter(([id]) => id !== thread.id)) as Record<string, true>;
-    return { threads: { ...s.threads, [thread.id]: bare(thread) }, following };
-  });
+/** `following` with `threadId` followed or not (the same object when that is already so). */
+function withFollowing(following: Record<string, true>, threadId: string, follow: boolean): Record<string, true> {
+  if (!!following[threadId] === follow) return following;
+  if (follow) return { ...following, [threadId]: true };
+  const { [threadId]: _gone, ...rest } = following;
+  return rest;
 }
 
-/** The message's line under it in the channel's lists: the thread it started, or none. */
+/** Keeps a thread the server sent; with `following` (an answer to you) also whether you follow it. */
+function remember(thread: Thread) {
+  useThreadStore.setState((s) => ({
+    threads: { ...s.threads, [thread.id]: bare(thread) },
+    following: thread.following === undefined ? s.following : withFollowing(s.following, thread.id, thread.following),
+  }));
+}
+
+/** The message's card under it in the channel's lists: the thread it started, or none. */
 function setStarterLine(messageId: string | null, thread: Thread | undefined) {
   if (!messageId) return;
   const update = (messages: Message[]) => {
@@ -370,7 +384,8 @@ export const useThreadStore = create<ThreadState>((set, get) => ({
 
   setFollowing: async (threadId, follow) => {
     const before = get().following;
-    remember({ ...get().threads[threadId], following: follow });
+    // Also for a thread this app hasn't listed (an archived one, from its starter message's menu).
+    set((s) => ({ following: withFollowing(s.following, threadId, follow) }));
     try {
       await (follow ? api.followThread(threadId) : api.unfollowThread(threadId));
     } catch (e) {
@@ -395,23 +410,45 @@ export const useThreadStore = create<ThreadState>((set, get) => ({
     }
   },
 
-  loadArchived: async (channelId, more = false) => {
+  loadArchived: async (channelId, { more = false, search: asked = "" } = {}) => {
     const { archived } = get();
     const serverId = useChatStore.getState().activeServerId;
     if (!serverId || (more && (!archived || archived.channelId !== channelId || !archived.hasMore || archived.loading))) return;
+    const search = more && archived ? archived.search : asked.trim();
     const kept = more && archived ? archived.items : [];
-    set({ archived: { channelId, items: kept, cursor: more ? archived!.cursor : null, hasMore: false, loading: true } });
+    const cursor = more && archived ? archived.cursor : null;
+    set({ archived: { channelId, search, items: kept, cursor, hasMore: false, loading: true } });
+    // An answer for a list since replaced (another channel, another search) is dropped.
+    const current = () => get().archived?.channelId === channelId && get().archived?.search === search;
     try {
-      const page = await api.getThreads(serverId, { channelId, archived: true, before: more ? archived!.cursor ?? undefined : undefined });
-      if (get().archived?.channelId !== channelId) return;
+      const page = await api.getThreads(serverId, { channelId, archived: true, before: cursor ?? undefined, search: search || undefined });
+      if (!current()) return;
       for (const thread of page.items) remember(thread);
-      set({ archived: { channelId, items: [...kept, ...page.items.map(bare)], cursor: page.cursor, hasMore: page.hasMore, loading: false } });
+      set({ archived: { channelId, search, items: [...kept, ...page.items.map(bare)], cursor: page.cursor, hasMore: page.hasMore, loading: false } });
     } catch (e) {
       dbg("threads", "Failed to load archived threads", e);
-      if (get().archived?.channelId === channelId) set({ archived: { channelId, items: kept, cursor: null, hasMore: false, loading: false } });
+      if (current()) set({ archived: { channelId, search, items: kept, cursor: null, hasMore: false, loading: false } });
     }
   },
 }));
+
+/**
+ * Turns cleaning up old threads on or off for a server (admins), at once here; put back if the
+ * server refuses. Everyone else hears of it in `server_updated`.
+ */
+export async function setThreadCleanup(serverId: string, on: boolean): Promise<void> {
+  const put = (value: boolean) => useChatStore.setState((s) => ({
+    servers: s.servers.map((sv) => (sv.id === serverId ? { ...sv, threadCleanup: value } : sv)),
+  }));
+  const before = useChatStore.getState().servers.find((sv) => sv.id === serverId)?.threadCleanup ?? true;
+  put(on);
+  try {
+    await api.updateServer(serverId, { threadCleanup: on });
+  } catch (e) {
+    put(before);
+    throw e;
+  }
+}
 
 // ── The gateway (events.ts routes these here) ──
 
@@ -469,7 +506,7 @@ export function handleThreadCreated({ thread }: WSServerEventOf<"thread_created"
   gateway.send({ type: "join_channel", channelId: thread.id });
 }
 
-/** Its name, count, starter or archived state changed: the sidebar, the panel and the line under its starter follow. */
+/** Its name, count, starter or archived state changed: the sidebar, the panel and the card under its starter follow. */
 export function handleThreadUpdate({ thread }: WSServerEventOf<"thread_update">) {
   if (thread.serverId !== useChatStore.getState().activeServerId) return;
   const before = useThreadStore.getState().threads[thread.id];
@@ -480,6 +517,12 @@ export function handleThreadUpdate({ thread }: WSServerEventOf<"thread_update">)
   if (before?.archived && !thread.archived) {
     gateway.send({ type: "join_channel", channelId: thread.id });
     void learnThread(thread.id);
+  }
+  // Archived by the cleanup: following it ended (the server's rule too), so an old thread leaves
+  // no unread mark behind.
+  if (thread.archived && !before?.archived) {
+    useThreadStore.setState((s) => ({ following: withFollowing(s.following, thread.id, false) }));
+    useChatStore.getState().markChannelRead(thread.id);
   }
 }
 

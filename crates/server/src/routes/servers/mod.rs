@@ -25,8 +25,11 @@ use crate::ws::events::ServerEvent;
 use crate::AppState;
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UpdateServerRequest {
     name: Option<String>,
+    /// Clean up old threads automatically (crate::threads::clean_up).
+    thread_cleanup: Option<bool>,
 }
 
 /// GET /api/servers
@@ -35,7 +38,7 @@ pub async fn list_servers(
     user: AuthUser,
 ) -> AppResult<Json<Vec<ServerWithRole>>> {
     let servers = sqlx::query_as(
-        "SELECT s.id, s.name, s.owner_id, s.created_at, m.role
+        "SELECT s.id, s.name, s.owner_id, s.created_at, s.thread_cleanup, m.role
          FROM memberships m
          JOIN servers s ON s.id = m.server_id
          WHERE m.user_id = ?",
@@ -47,6 +50,8 @@ pub async fn list_servers(
 }
 
 /// PATCH /api/servers/{serverId}
+///
+/// Admins rename the server and turn cleaning up old threads on or off; each change is recorded.
 pub async fn update_server(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
@@ -60,30 +65,40 @@ pub async fn update_server(
         .fetch_optional(&state.db)
         .await?
         .ok_or_else(|| AppError::not_found("Server not found"))?;
+    let old_name = server.name.clone();
+    let mut changes = audit::Changes::new();
 
     if let Some(name) = body.name {
         crate::validation::validate_server_name(&name).map_err(AppError::bad_request)?;
-        let old_name = std::mem::replace(&mut server.name, name.trim().to_string());
+        server.name = name.trim().to_string();
         sqlx::query("UPDATE servers SET name = ? WHERE id = ?")
             .bind(&server.name)
             .bind(&server_id)
             .execute(&state.db)
             .await?;
-        let mut changes = audit::Changes::new();
         audit::change(&mut changes, "name", &*old_name, &*server.name);
-        if !changes.is_empty() {
-            let target = Target::new("server", &server_id, &old_name);
-            let action = Action::ServerUpdate;
-            audit::record(
-                &state.db,
-                &server_id,
-                &user.id,
-                action,
-                target,
-                Some(changes.into()),
-            )
-            .await;
-        }
+    }
+    if let Some(on) = body.thread_cleanup {
+        sqlx::query("UPDATE servers SET thread_cleanup = ? WHERE id = ?")
+            .bind(on)
+            .bind(&server_id)
+            .execute(&state.db)
+            .await?;
+        audit::change(&mut changes, "threadCleanup", server.thread_cleanup, on);
+        server.thread_cleanup = on;
+    }
+    if !changes.is_empty() {
+        let target = Target::new("server", &server_id, &old_name);
+        let action = Action::ServerUpdate;
+        audit::record(
+            &state.db,
+            &server_id,
+            &user.id,
+            action,
+            target,
+            Some(changes.into()),
+        )
+        .await;
     }
 
     state
@@ -91,6 +106,7 @@ pub async fn update_server(
         .broadcast_all(&ServerEvent::ServerUpdated {
             server_id,
             name: server.name.clone(),
+            thread_cleanup: server.thread_cleanup,
         })
         .await;
     Ok(Json(server))

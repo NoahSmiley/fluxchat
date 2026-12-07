@@ -105,6 +105,9 @@
   gap: var(--space-1);
   flex: 1;
   min-width: 0;
+  /* One line, beside the bar's buttons: the snippet gives way. */
+  overflow: hidden;
+  white-space: nowrap;
   font-size: var(--font-sm);
   line-height: var(--leading-sm);
   color: var(--text-secondary);

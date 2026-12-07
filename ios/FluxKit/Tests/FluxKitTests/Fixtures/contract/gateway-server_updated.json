@@ -1,5 +1,6 @@
 {
   "name": "Flux crew",
   "serverId": "00000000-0000-4000-8000-000000000003",
+  "threadCleanup": true,
   "type": "server_updated"
 }

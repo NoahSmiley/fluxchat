@@ -5,7 +5,7 @@ import type { Gif, PresenceStatus } from "@/types/shared.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useUIStore } from "@/stores/ui.js";
 import { gateway } from "@/lib/ws.js";
-import { Avatar, ContextMenu, DropdownMenu, IconButton, Popover, isMac, type AvatarStatus } from "@/components/ui/index.js";
+import { Avatar, Button, ContextMenu, DropdownMenu, IconButton, Popover, isMac, type AvatarStatus } from "@/components/ui/index.js";
 import {
   getCharOffset, getDivPlainText, getTextBeforeCursor, insertLineBreak, setCursorAtOffset, setEditableText, twemojifyKeepingCaret,
 } from "@/lib/contentEditable.js";
@@ -20,6 +20,7 @@ import { SuggestionList, type Suggestion } from "./SuggestionList.js";
 import { useChatUi } from "./chatUiStore.js";
 import { composeReply, snippetOf } from "./renderMessage.js";
 import { applyFormatShortcut } from "./formatting/composerShortcuts.js";
+import { ThreadIcon } from "./threads/ThreadIcon.js";
 
 const EmojiPicker = lazy(() => import("@/components/EmojiPicker.js"));
 
@@ -69,6 +70,11 @@ export interface ComposerProps {
    * (a channel's onSend also takes the waiting uploads).
    */
   expressions?: { where: "channel" | "dm"; send?: (text: string) => boolean | void | Promise<boolean | void> };
+  /**
+   * A channel's composer: while replying, the reply bar offers Reply in thread, which hands what
+   * you wrote (without the quote) to this. False keeps it here (there was nothing to move it to).
+   */
+  onReplyInThread?: (text: string) => boolean;
 }
 
 const gatewayDown = () => gateway.getStatus() === "down";
@@ -87,7 +93,7 @@ const SPECIAL: { special: "everyone" | "here"; description: string }[] = [
  */
 export function Composer({
   draftKey, placeholder, onSend, hasAttachments = false, onAttach, onCreatePoll, mentionables, memberNames, onTyping, onStopTyping, onEditLast, top, status,
-  expressions,
+  expressions, onReplyInThread,
 }: ComposerProps) {
   const customEmojis = useChatStore((s) => s.customEmojis);
   const { spellcheck, showSendButton } = useUIStore(useShallow((s) => ({ spellcheck: s.spellcheck, showSendButton: s.showSendButton })));
@@ -148,6 +154,21 @@ export function Composer({
       setCursorAtOffset(field, draft.length);
     }
   }, [draftKey, sync]);
+
+  // Text handed here from another composer (Reply in thread): after this conversation's own draft,
+  // on a new line, with the caret at its end.
+  const handoff = useChatUi((s) => (s.handoff && s.handoff.key === draftKey ? s.handoff : null));
+  useLayoutEffect(() => {
+    const field = fieldRef.current;
+    if (!handoff || !field) return;
+    const own = textRef.current.replace(/\s+$/, "");
+    const next = own ? `${own}\n${handoff.text}` : handoff.text;
+    setEditableText(field as HTMLDivElement, next);
+    sync(next);
+    field.focus({ preventScroll: true });
+    setCursorAtOffset(field, next.length);
+    useChatUi.getState().tookHandoff();
+  }, [handoff, sync]);
 
   useEffect(() => {
     // Asked for another conversation's composer (an open thread's, or the channel's beside it).
@@ -293,6 +314,17 @@ export function Composer({
     }
   }
 
+  /** The reply becomes a thread's: what you wrote goes there (onReplyInThread), and this field empties. */
+  function replyInThread() {
+    const text = textRef.current.replace(/\s+$/, "").replace(/^\n+/, "");
+    if (!onReplyInThread?.(text)) return;
+    fieldRef.current?.replaceChildren();
+    sync("");
+    if (draftKey) drafts.delete(draftKey);
+    setTrigger(null);
+    onStopTyping?.();
+  }
+
   function onKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
     if (e.nativeEvent.isComposing) return;
     // Mod+B, Mod+I, Mod+U mark the selection as Discord does (not the webview's own rich text).
@@ -389,6 +421,11 @@ export function Composer({
               Replying to <strong>{replying.author}</strong>
               <span className="composer-reply-snippet">{snippetOf(replying.content, 80)}</span>
             </span>
+            {onReplyInThread && (
+              <Button size="sm" variant="ghost" icon={<ThreadIcon />} onClick={replyInThread}>
+                Reply in thread
+              </Button>
+            )}
             <IconButton
               label={replyPing ? `Mentioning ${replying.author}` : `Not mentioning ${replying.author}`}
               icon={<AtSign />}
