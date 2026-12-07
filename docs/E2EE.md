@@ -361,7 +361,8 @@ until the new key is accepted, with or without comparing codes. Asked anyway, th
 key accepted before, never to one only the server vouches for. A locked computer doesn't send.
 
 Once an account set up, the server takes a DM from it only from a session that is one of its computers
-the latest version seals the backup key for (`send_dm` from any other session is dropped): not from an
+the latest version seals the backup key for (`send_dm` from any other session is dropped, and that
+session is answered with an `error` naming the message's id, which the app shows): not from an
 old app (0.6), and not from a fresh sign-in on a removed computer, which still holds the account key of
 before the removal and would otherwise send what its contacts read as the account's. Removing a
 computer signs out its sessions, but a browser still signed in to Athion signs in to Flux again with
