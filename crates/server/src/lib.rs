@@ -5,10 +5,12 @@ pub mod db;
 pub mod e2ee;
 pub mod embeds;
 pub mod error;
+pub mod limits;
 pub mod membership;
 pub mod models;
 pub mod music;
 pub mod profile_images;
+pub mod reauth;
 pub mod rooms;
 pub mod routes;
 pub mod validation;
@@ -39,6 +41,12 @@ pub struct AppState {
     pub music: music::Music,
     /// Message searches in progress, at most [`SEARCHES_AT_ONCE`]; the rest wait their turn.
     pub search_slots: Semaphore,
+    /// Fresh Athion approvals for DM key changes, not yet used.
+    pub reauth: reauth::Grants,
+    /// When each user's DM key change was last announced (routes::keys).
+    pub key_announcements: routes::keys::Announcements,
+    /// How often each user has lately done what is limited (crate::limits).
+    pub limits: limits::Limits,
 }
 
 impl AppState {
@@ -60,6 +68,9 @@ impl AppState {
             embeds,
             http,
             search_slots: Semaphore::new(SEARCHES_AT_ONCE),
+            reauth: reauth::Grants::default(),
+            key_announcements: routes::keys::Announcements::default(),
+            limits: limits::Limits::default(),
         })
     }
 }

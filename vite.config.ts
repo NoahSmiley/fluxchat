@@ -12,6 +12,19 @@ const fsAllow = [searchForWorkspaceRoot(process.cwd()), ...(existsSync(nodeModul
 
 const apiTarget = `http://localhost:${process.env.API_PORT || "3001"}`;
 
+// The webview's Content Security Policy in development: `devCsp` in src-tauri/tauri.conf.json. With
+// `devUrl`, Tauri doesn't serve the pages, so this server sends it, its ports following VITE_PORT and
+// the API's (the release policy, `csp`, Tauri adds to the bundled pages itself).
+type CspSources = string | string[];
+const { devCsp } = (JSON.parse(readFileSync(resolve(__dirname, "src-tauri/tauri.conf.json"), "utf8")) as {
+  app: { security: { devCsp: Record<string, CspSources> } };
+}).app.security;
+const devCspHeader = Object.entries(devCsp)
+  .map(([directive, sources]) => `${directive} ${[sources].flat().join(" ")}`)
+  .join("; ")
+  .replace(/:1420/g, `:${process.env.VITE_PORT || "1420"}`)
+  .replace(/:3001/g, `:${process.env.VITE_API_PORT || process.env.API_PORT || "3001"}`);
+
 export default defineConfig({
   plugins: [react()],
   resolve: {
@@ -31,9 +44,10 @@ export default defineConfig({
     port: parseInt(process.env.VITE_PORT || "1420"),
     strictPort: true,
     fs: { allow: fsAllow },
-    // No Cross-Origin-Embedder-Policy: it breaks the Spotify SDK.
+    // No Cross-Origin-Embedder-Policy: the embedded players (YouTube, Vimeo) don't send one.
     headers: {
       "Cross-Origin-Opener-Policy": "same-origin",
+      "Content-Security-Policy": devCspHeader,
     },
     proxy: {
       "/api": apiTarget,

@@ -43,6 +43,16 @@ const UPGRADES: &[&str] = &[
     // The seed of the old preset "doppler" headers, which no account had left
     // when they were removed: headers are uploaded images now.
     r#"ALTER TABLE "user" DROP COLUMN banner_pattern_seed"#,
+    // DM keys: who wrote each backup version, and which computer each session is.
+    r#"ALTER TABLE "dm_key_backups" ADD COLUMN writer TEXT"#,
+    r#"ALTER TABLE "dm_key_backups" ADD COLUMN signature TEXT"#,
+    r#"ALTER TABLE "session" ADD COLUMN dm_device_id TEXT"#,
+    // What the next key backup write must show it holds.
+    r#"ALTER TABLE "dm_key_backups" ADD COLUMN write_verifier TEXT"#,
+    // Each computer's signing key, which a session must prove it holds to say it is that computer.
+    r#"ALTER TABLE "dm_devices" ADD COLUMN signing_key TEXT"#,
+    // DMs that an old app sent after its account set up its DM keys.
+    r#"ALTER TABLE "dm_messages" ADD COLUMN from_old_app INTEGER NOT NULL DEFAULT 0"#,
     // Image attachments' sizes (routes::files): earlier uploads get theirs at startup.
     r#"ALTER TABLE "attachments" ADD COLUMN width INTEGER"#,
     r#"ALTER TABLE "attachments" ADD COLUMN height INTEGER"#,
@@ -63,6 +73,11 @@ const REPAIRS: &[&str] = &[
     // (delete_channel now removes them). Search never showed them, but they took space and
     // time. About a second at 500,000 messages.
     "DELETE FROM messages_fts WHERE message_id NOT IN (SELECT id FROM messages)",
+    // Each user's DM public key was one value, replaced by every upload. Keep the one each user
+    // has into the key history (dm_public_keys), which records every upload from here on.
+    r#"INSERT OR IGNORE INTO dm_public_keys (user_id, public_key, first_seen, last_seen)
+       SELECT id, public_key, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+       FROM "user" WHERE public_key IS NOT NULL AND public_key != ''"#,
 ];
 
 /// Opens (creating if needed) the database at `path` and brings its schema up to date.

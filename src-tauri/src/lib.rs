@@ -1,15 +1,23 @@
 //! Flux desktop shell: hosts the web client in a Tauri webview and adds the native pieces a
 //! browser cannot provide.
 
+#[cfg(test)]
+mod acl_tests;
 mod activity;
 #[cfg(windows)]
 mod app_user_model_id;
+#[cfg(test)]
+mod commands;
+mod dm_keys;
 #[cfg(windows)]
 mod global_keys;
+#[cfg(any(windows, test))]
+mod hold_channel;
 mod idle;
+mod ipc_origin;
 mod logs;
-mod oauth;
 mod popout;
+mod reach;
 mod updater;
 mod voice;
 
@@ -25,14 +33,20 @@ pub fn run() -> tauri::Result<()> {
 
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_dialog::init())
+        .manage(dm_keys::KeyFiles::default())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
-        .invoke_handler(tauri::generate_handler![
+        // Each command needs its permission (build.rs, capabilities/main.json), and runs only for
+        // the app's own pages (ipc_origin.rs). A command added here goes in src/commands.rs too.
+        .invoke_handler(ipc_origin::guard(tauri::generate_handler![
             activity::detect_activity,
+            dm_keys::device_name,
+            dm_keys::choose_recovery_key_file,
+            dm_keys::write_recovery_key_file,
             idle::get_system_idle_ms,
             logs::native_logs,
-            oauth::start_oauth_listener,
             popout::open_popout_window,
             updater::check_for_update,
             updater::download_and_install_update,
@@ -61,12 +75,12 @@ pub fn run() -> tauri::Result<()> {
             global_keys::start_global_key_listen,
             #[cfg(windows)]
             global_keys::stop_global_key_listen,
-        ]);
+        ]));
 
     let builder = builder.setup(|app| {
         voice::init(app.handle())?;
-        // Release builds keep the inspector one shortcut away through the `devtools` feature;
-        // only development builds open it on launch.
+        // Development builds open the inspector on launch. Release builds have none, unless built
+        // with the `devtools` feature (Cargo.toml) to diagnose one.
         #[cfg(debug_assertions)]
         {
             use tauri::Manager;

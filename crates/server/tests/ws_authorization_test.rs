@@ -297,3 +297,23 @@ async fn connections_without_a_session_are_closed() {
         }
     }
 }
+
+/// A session signed out while its connection was still being set up (after the sign-in check,
+/// before the gateway knew the session) was missed by the sign-out; the connection closes itself.
+#[tokio::test]
+async fn a_connection_whose_session_went_before_it_registered_closes() {
+    let pool = common::setup_test_db().await;
+    let state = common::test_state(pool.clone(), common::test_config());
+    let (alice_id, alice) = common::create_test_user(&pool, "alice").await;
+    let gone = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
+    sqlx::query(r#"DELETE FROM "session" WHERE token = ?"#)
+        .bind(&gone)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (live_outbox, _live) = flux_server::ws::gateway::Outbox::new(16);
+    let (gone_outbox, _gone) = flux_server::ws::gateway::Outbox::new(16);
+    flux_server::ws::handler::close_if_signed_out(&state, &alice, &live_outbox).await;
+    flux_server::ws::handler::close_if_signed_out(&state, &gone, &gone_outbox).await;
+    assert_eq!((live_outbox.revoked(), gone_outbox.revoked()), (false, true));
+}

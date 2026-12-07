@@ -1,10 +1,10 @@
-// IndexedDB for call encryption, apart from the DM keys in src/lib/crypto.ts.
+// IndexedDB for call encryption, apart from the DM keys (src/lib/dm-keys/local.ts).
 
 const DB_NAME = "flux-e2ee";
 export const IDENTITY_STORE = "identity";
 export const KNOWN_KEYS_STORE = "known-keys";
 
-export function settle<T>(req: IDBRequest<T>): Promise<T> {
+function settle<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);

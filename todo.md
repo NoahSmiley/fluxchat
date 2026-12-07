@@ -3,7 +3,16 @@
 ## Known issues
 
 - Native voice on Windows has run calls and Go Live on one PC (2026-12-04). Not checked there yet:
-  the global push-to-talk path into the engine and the audio workers' MMCSS priority.
+  the global push-to-talk path into the engine and the audio workers' MMCSS priority. The push-to-talk
+  hook (`src-tauri/src/global_keys.rs`, Windows only) changed since, to report presses over the page's
+  channel (53f6043), and hasn't been compiled on Windows: build it there before a release.
+- The native voice engine's reports (`voice-event`: participants, speaking, the call's connection,
+  frame decryption, stats, devices, the stream's state) still arrive as app events, which any page or
+  frame allowed to emit events can fake (the pop-outs; on Windows, the Spotify player's frame). None
+  reaches the microphone, which push-to-talk's own channel now guards, but a fake one can make the
+  app leave a call, show who is speaking wrongly, or show a participant whose frames it can't decrypt
+  as readable. Sending them over a channel the page hands the engine, as push-to-talk does, would
+  close it.
 - Voice RED is off everywhere. The LiveKit Rust SDK (0.12.1) sets codec preferences only for video,
   so the desktop microphone cannot send `audio/red`. Turning it back on needs the SDK to order audio
   codecs, then a check between two desktop apps.
@@ -12,8 +21,58 @@
   Screen-share audio could move into the engine as a subscribe-only screen-room participant.
 - Native voice: changing a room's bitrate republishes the microphone (LiveKit has no in-place Opus
   bitrate change), a short gap for listeners.
-- DM keys are per install and the server keeps one public key per user, so a new device or cleared
-  storage makes DM history unreadable for both sides. Needs per-device keys or key backup.
+- A 0.6 computer of an account that has set up its DM recovery key can't read DMs sealed with the
+  account key until it updates (its own sends stay readable). Older public keys from before the server
+  kept them (December 2026) can be loaded from an old flux.db into `dm_public_keys` if anyone's earlier
+  DMs turn out unreadable.
+- The Content Security Policy allows `'unsafe-inline'` styles (React's `style` attributes); moving
+  them to classes would let it drop that.
+- Windows, the Spotify player frame and the plugins' permissions, left as they are for this release
+  (real playback can't be tested here). WebView2 runs Tauri's bridge, with its invoke key, in every
+  frame, not only the window's (wry can't keep it to the main frame there). The app's own commands
+  need a permission, which only the main window's own pages get, and a guard refuses any other
+  origin, the Spotify frame's included (Tauri counts registered schemes as its own). The plugins'
+  permissions in `capabilities/main.json` have no such guard: on Windows the Spotify SDK's frame is
+  kept from them (opening links, notifications, restarting the app, window controls) only by its
+  own policy, which lets it connect nowhere, and by WebView2 not delivering a frame's messages to
+  the app. Moving the SDK into a window of its own, with no capability, would close it; it needs
+  checking with real playback on Windows.
+- Release builds have no web inspector; a diagnostic build is `npm run tauri build -- --features
+  devtools`.
+- DM backups: a computer offline across more than eight backup versions can't check the ones it
+  missed, so it keeps its keys and asks for the recovery key; a hash chain over versions would let it.
+  Meanwhile it sends nothing: the server names a newer account key than its own. A removed computer
+  that also controls the server can do worse to a computer that was offline since before the removal:
+  hide every version after it and name the old account key as the current one. That computer can't
+  tell it missed anything, and goes on sealing what it sends with the old account key, which the
+  removed computer holds and so reads, until it sees a newer version; its contacts open those
+  messages as from an earlier key of the person's. A hash chain doesn't help there (nothing newer is
+  shown). Contacts refusing messages sealed with a key of the person's they know was replaced (they
+  were told of the new one) would.
+- DM key changes from a computer that never was one of the account's (starting over elsewhere) leave
+  its old computers ready with the old key, saying they couldn't check it; they need the new recovery key.
+- DM contacts: a computer about to be removed can neither change the key accepted for someone on
+  the others nor add keys that count for them there (each computer counts only the keys it took
+  itself, and the removal writes the remover's). What it plants is still taken by a computer whose
+  first look at the account, or first sight of that person, comes from a version it wrote before
+  the removal, as a first key is taken on trust. Signing each kept key by the computer that added
+  it would let every computer drop a removed one's.
+- DMs to and from people who aren't set up stay v1: the server could pass one off as the other
+  person's or show it twice. Every DM still carries the time the server says it was sent.
+- DMs: a removed computer that also controls the server can still send the account's contacts
+  messages sealed with the account key of before the removal (an honest server drops them: the
+  session isn't a sealed computer's). The account's own computers don't show them (sealed with a key
+  replaced before they were sent, by the server's date); its contacts show them as the person's, from
+  an earlier key. Contacts could refuse messages sealed with a key of the person's they were told was
+  replaced, by when they were told rather than by the server's date.
+- Sign-in: Flux's server lets each address start 10 sign-ins a minute, and Athion lets Flux's server
+  start 300; a flood from 30 addresses or more can still use those up for a minute at a time. Key
+  change approvals are counted apart at Athion (120 a minute) and per user here, so a removal still
+  gets its approval.
+- Once an account set up, the DMs its 0.6 apps send reach nobody: the server drops a set-up account's
+  DMs from any session that isn't one of its sealed computers, and 0.6 never says which computer it
+  is (which a removed computer's fresh sign-in could otherwise use to send as the account). The 0.6
+  app still shows them as sent, and its user isn't told. Everyone is to update.
 - Anyone with an Athion account can sign in and join; there is no invite or allow-list since the
   whitelist routes were removed.
 

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { KeybindAction } from "@/stores/keybinds.js";
 
 const voice = vi.hoisted(() => ({ setMuted: vi.fn(), toggleMute: vi.fn(), toggleDeafen: vi.fn() }));
@@ -125,5 +126,61 @@ describe("keybinds", () => {
     key("keydown", "KeyM");
     expect(voice.toggleMute).not.toHaveBeenCalled();
     stop = () => {};
+  });
+});
+
+describe("the global hold-key hook (Windows)", () => {
+  type KeyChannel = { onmessage: (message: unknown) => void };
+  /** The channel the page handed the shell with the hook's latest start. */
+  const lastChannel = () => {
+    const starts = vi.mocked(invoke).mock.calls.filter(([command]) => command === "start_global_key_listen");
+    return (starts[starts.length - 1]?.[1] as { onKey?: KeyChannel } | undefined)?.onKey;
+  };
+
+  beforeEach(() => {
+    stop();
+    // The hook starts.
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    stop = listenForKeybinds();
+  });
+
+  it("takes presses only over the channel it handed the shell, never from an app event", async () => {
+    bind("push-to-talk", "KeyV");
+    await vi.waitFor(() => expect(lastChannel()).toBeDefined());
+    // No app event is listened to: one that any page or frame allowed to emit events sends can't
+    // open the microphone.
+    expect(listen).not.toHaveBeenCalled();
+    lastChannel()!.onmessage({ down: true });
+    expect(voice.setMuted).toHaveBeenLastCalledWith(false, true);
+    lastChannel()!.onmessage({ down: false });
+    expect(voice.setMuted).toHaveBeenLastCalledWith(true, true);
+  });
+
+  it("ignores a channel it no longer uses, and anything that isn't a press", async () => {
+    bind("push-to-talk", "KeyV");
+    await vi.waitFor(() => expect(lastChannel()).toBeDefined());
+    const earlier = lastChannel()!;
+    // A new binding starts the hook again, with a new channel.
+    bind("push-to-talk", "KeyB");
+    await vi.waitFor(() => expect(lastChannel()).not.toBe(earlier));
+    voice.setMuted.mockClear();
+    earlier.onmessage({ down: true });
+    lastChannel()!.onmessage({ down: "yes" });
+    lastChannel()!.onmessage(null);
+    expect(voice.setMuted).not.toHaveBeenCalled();
+    lastChannel()!.onmessage({ down: true });
+    expect(voice.setMuted).toHaveBeenLastCalledWith(false, true);
+  });
+
+  it("takes nothing once the page stops listening", async () => {
+    bind("push-to-talk", "KeyV");
+    await vi.waitFor(() => expect(lastChannel()).toBeDefined());
+    const channel = lastChannel()!;
+    stop();
+    stop = () => {};
+    voice.setMuted.mockClear();
+    channel.onmessage({ down: true });
+    expect(voice.setMuted).not.toHaveBeenCalled();
+    expect(invoke).toHaveBeenCalledWith("stop_global_key_listen");
   });
 });

@@ -92,6 +92,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await
         .map_err(|e| format!("binding {addr}: {e}"))?;
     tracing::info!("Flux server running on {addr}");
-    axum::serve(listener, app).await?;
+    // Each request's peer address, for the limits that count per address (crate::limits).
+    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await?;
     Ok(())
 }

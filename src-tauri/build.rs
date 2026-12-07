@@ -8,6 +8,8 @@
 //!   against its SHA-256 (the same file `crates/flux-audio/scripts/
 //!   fetch-dpdfnet.sh` fetches). The app never downloads anything itself.
 //! * libwebrtc's Objective-C categories need `-ObjC` on macOS.
+//! * Every command gets a permission (`src/commands.rs`), so none can be called unless a
+//!   capability in `capabilities/` grants it.
 
 use std::env;
 use std::fs;
@@ -15,6 +17,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use sha2::{Digest, Sha256};
+
+include!("src/commands.rs");
 
 const DPDFNET2_FILE: &str = "dpdfnet2_48khz_hr.onnx";
 const DPDFNET2_SHA256: &str = "7f0575a5cec0ba4ffd8f8bd657e06d007e4ccdd955d76faab922b9d3291dc14b";
@@ -75,5 +79,13 @@ fn main() {
     if os == "macos" {
         println!("cargo:rustc-link-arg=-ObjC");
     }
-    tauri_build::build()
+    println!("cargo:rerun-if-changed=src/commands.rs");
+    let manifest = tauri_build::AppManifest::new().commands(COMMANDS);
+    if let Err(error) =
+        tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
+    {
+        // As tauri_build::build() reports it.
+        println!("{error:#}");
+        std::process::exit(1);
+    }
 }

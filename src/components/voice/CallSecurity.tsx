@@ -89,13 +89,17 @@ function TriggerIcon({ look }: { look: Look }) {
   return <Lock className="call-security-icon" aria-hidden="true" />;
 }
 
-/** The call code as two lines of three groups, so it reads aloud in a breath per line. */
-function CallCode({ code }: { code: string }) {
+/**
+ * A code people read to each other, in lines of `perLine` groups so each reads aloud in a breath:
+ * the call code is two lines of three. DM safety codes, linking codes and recovery keys use it too.
+ */
+export function CallCode({ code, label = "Call code", perLine = 3 }: { code: string; label?: string; perLine?: number }) {
   const groups = code.split(" ");
+  const lines: string[] = [];
+  for (let i = 0; i < groups.length; i += perLine) lines.push(groups.slice(i, i + perLine).join(" "));
   return (
-    <div className="call-security-code" aria-label={`Call code ${groups.join(", ")}`}>
-      <span>{groups.slice(0, 3).join(" ")}</span>
-      <span>{groups.slice(3).join(" ")}</span>
+    <div className="call-security-code" aria-label={`${label} ${groups.join(", ")}`}>
+      {lines.map((line, i) => <span key={i}>{line}</span>)}
     </div>
   );
 }

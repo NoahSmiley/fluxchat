@@ -41,11 +41,49 @@ describe("MessageEmbeds", () => {
     expect(container.innerHTML).toBe("");
   });
 
-  it("asks per link when the server hasn't unfurled the message", async () => {
+  it("asks per link when the server hasn't unfurled a channel message", async () => {
     vi.mocked(getLinkPreview).mockResolvedValueOnce({ ...article, url: "https://fetched.example/", title: "Fetched" });
-    render(<MessageEmbeds links={["https://fetched.example/"]} />);
+    render(<MessageEmbeds links={["https://fetched.example/"]} serverPreviews />);
     await act(async () => {});
     expect(container.querySelector(".embed-title")?.textContent).toBe("Fetched");
+  });
+
+  it("in a DM, builds the sites' players from the links and asks nobody about any link", async () => {
+    vi.mocked(getLinkPreview).mockClear();
+    const fetched = vi.fn();
+    vi.stubGlobal("fetch", fetched);
+    try {
+      const links = ["https://youtu.be/dQw4w9WgXcQ", "https://docs.example/d/1xYz-notes", "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT"];
+      render(<MessageEmbeds links={links} />);
+      await act(async () => {});
+      const cards = [...container.querySelectorAll<HTMLElement>(".embed")];
+      expect(cards.map((card) => card.getAttribute("aria-label"))).toEqual(["YouTube", "Spotify"]);
+      // Nothing loads from the sites either until a player is asked for.
+      expect(container.querySelector("iframe, img")).toBeNull();
+      // The link stays in the text: a card without a title doesn't stand in for it.
+      expect(container.querySelector("[data-stands-in]")).toBeNull();
+
+      act(() => cards[0].querySelector<HTMLButtonElement>('[aria-label="Play"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+      expect(container.querySelector("iframe")?.getAttribute("src")).toBe("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&rel=0");
+      const play = [...cards[1].querySelectorAll("button")].find((b) => b.textContent === "Play on Spotify")!;
+      act(() => play.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+      expect([...container.querySelectorAll("iframe")].map((f) => f.getAttribute("src"))).toEqual([
+        "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&rel=0",
+        "https://open.spotify.com/embed/track/4cOdK2wGLETKBW3PvgPWqT?utm_source=generator&theme=0",
+      ]);
+      expect(getLinkPreview).not.toHaveBeenCalled();
+      expect(fetched).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("in a DM, shows nothing for links without a player", async () => {
+    vi.mocked(getLinkPreview).mockClear();
+    render(<MessageEmbeds links={["https://docs.example/d/1xYz-notes", "https://news.example/story"]} />);
+    await act(async () => {});
+    expect(container.innerHTML).toBe("");
+    expect(getLinkPreview).not.toHaveBeenCalled();
   });
 
   it("gives the author a remove control; Shift skips the confirmation", () => {

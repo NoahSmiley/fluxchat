@@ -9,6 +9,7 @@ import { DebugTab } from "./settings/DebugTab.js";
 import { EmojiTab } from "./settings/EmojiTab.js";
 import { KeybindsTab } from "./settings/KeybindsTab.js";
 import { NotificationsTab } from "./settings/NotificationsTab.js";
+import { PrivacyTab } from "./settings/PrivacyTab.js";
 import { ProfileTab } from "./settings/ProfileTab.js";
 import { ServerMembersTab } from "./settings/ServerMembersTab.js";
 import { ServerOverviewTab } from "./settings/ServerOverviewTab.js";
@@ -21,6 +22,7 @@ const USER_TABS = {
   notifications: "Notifications",
   voice: "Voice & Audio",
   keybinds: "Keybinds",
+  privacy: "Privacy",
 } as const;
 
 const APP_TABS = {
@@ -101,6 +103,7 @@ export function SettingsModal() {
             {tab === "notifications" && <NotificationsTab />}
             {tab === "voice" && <VoiceTab />}
             {tab === "keybinds" && <KeybindsTab />}
+            {tab === "privacy" && <PrivacyTab />}
             {tab === "updates" && <UpdatesTab />}
             {tab === "debug" && <DebugTab />}
             {server && tab === "server-overview" && <ServerOverviewTab server={server} />}

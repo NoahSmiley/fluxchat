@@ -8,7 +8,7 @@ vi.mock("../../lib/api/index.js", () => ({
   getStoredToken: vi.fn(() => null),
 }));
 vi.mock("../../lib/ws.js", () => ({ gateway: { send: vi.fn(), on: vi.fn(), onConnect: vi.fn() } }));
-vi.mock("../crypto.js", () => ({ useCryptoStore: { getState: () => ({ keyPair: null }) } }));
+vi.mock("../crypto.js", () => ({ useCryptoStore: { getState: () => ({ mode: "starting", dmsOpened: vi.fn() }), subscribe: vi.fn() } }));
 
 import * as api from "@/lib/api/index.js";
 import { useDMStore } from "@/stores/dm/store.js";

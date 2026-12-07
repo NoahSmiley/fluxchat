@@ -113,3 +113,96 @@ async fn dm_messages_non_participant_returns_403() {
         .await
         .assert_status(StatusCode::FORBIDDEN);
 }
+
+/// Stores an encrypted DM as the server does.
+async fn store_dm(pool: &SqlitePool, dm: &str, sender: &str, ciphertext: &str, created_at: &str) {
+    sqlx::query(
+        "INSERT INTO dm_messages (id, dm_channel_id, sender_id, ciphertext, mls_epoch, created_at) VALUES (?, ?, ?, ?, 1, ?)",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(dm)
+    .bind(sender)
+    .bind(ciphertext)
+    .bind(created_at)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+fn ciphertexts(body: &Value) -> Vec<String> {
+    body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["ciphertext"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// Searching a DM sends no search words (docs/E2EE.md, "Links and search"): the server hands
+/// over the newest messages, oldest first, and the app decrypts and matches them.
+#[tokio::test]
+async fn dm_search_takes_no_search_words() {
+    let (server, pool) = common::setup().await;
+    let (alice_id, alice) = common::create_test_user(&pool, "alice").await;
+    let (bob_id, _) = common::create_test_user(&pool, "bob").await;
+    let dm = dm_between(&pool, &alice_id, &bob_id).await;
+    for i in 0..3 {
+        let at = format!("2026-01-0{}T00:00:00Z", i + 1);
+        store_dm(&pool, &dm, &bob_id, &format!("sealed {i}"), &at).await;
+    }
+
+    let res = server
+        .get(&format!("/api/dms/{dm}/messages/search"))
+        .authorization_bearer(&alice)
+        .await;
+    res.assert_status_ok();
+    assert_eq!(
+        ciphertexts(&res.json()),
+        ["sealed 0", "sealed 1", "sealed 2"]
+    );
+}
+
+/// An older app still adds what it searches for, as `q`: it keeps working, and the words change
+/// nothing (the server can't read the messages, so it never could search them).
+#[tokio::test]
+async fn dm_search_ignores_an_older_apps_search_words() {
+    let (server, pool) = common::setup().await;
+    let (alice_id, alice) = common::create_test_user(&pool, "alice").await;
+    let (bob_id, _) = common::create_test_user(&pool, "bob").await;
+    let dm = dm_between(&pool, &alice_id, &bob_id).await;
+    for (sender, ciphertext, at) in [
+        (&alice_id, "sealed first", "2026-01-01T00:00:00Z"),
+        (&bob_id, "sealed second", "2026-01-02T00:00:00Z"),
+    ] {
+        store_dm(&pool, &dm, sender, ciphertext, at).await;
+    }
+    let path = format!("/api/dms/{dm}/messages/search");
+
+    let without: Value = server.get(&path).authorization_bearer(&alice).await.json();
+    assert_eq!(ciphertexts(&without), ["sealed first", "sealed second"]);
+    for q in ["divorce lawyer", "sealed first", ""] {
+        let res = server
+            .get(&path)
+            .add_query_param("q", q)
+            .authorization_bearer(&alice)
+            .await;
+        res.assert_status_ok();
+        assert_eq!(res.json::<Value>(), without, "q={q:?}");
+    }
+}
+
+#[tokio::test]
+async fn dm_search_non_participant_returns_403() {
+    let (server, pool) = common::setup().await;
+    let (alice_id, _) = common::create_test_user(&pool, "alice").await;
+    let (bob_id, _) = common::create_test_user(&pool, "bob").await;
+    let (_, outsider) = common::create_test_user(&pool, "outsider").await;
+    let dm = dm_between(&pool, &alice_id, &bob_id).await;
+    store_dm(&pool, &dm, &alice_id, "sealed", "2026-01-01T00:00:00Z").await;
+
+    server
+        .get(&format!("/api/dms/{dm}/messages/search"))
+        .authorization_bearer(&outsider)
+        .await
+        .assert_status(StatusCode::FORBIDDEN);
+}

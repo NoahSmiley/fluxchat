@@ -23,6 +23,12 @@ pub fn layer(origins: &[String]) -> CorsLayer {
             Method::DELETE,
             Method::OPTIONS,
         ])
-        .allow_headers([header::CONTENT_TYPE, header::COOKIE, header::AUTHORIZATION])
+        .allow_headers([
+            header::CONTENT_TYPE,
+            header::COOKIE,
+            header::AUTHORIZATION,
+            // A fresh Athion approval for a DM key change (crate::reauth).
+            header::HeaderName::from_static(crate::reauth::HEADER),
+        ])
         .allow_credentials(true)
 }

@@ -1,31 +1,10 @@
 import { describe, it, expect } from "vitest";
-import {
-  generateKeyPair,
-  exportPublicKey,
-  importPublicKey,
-  deriveDMKey,
-  encrypt,
-  decrypt,
-  decryptMessage,
-} from "@/lib/crypto.js";
+import { deriveDMKey, encrypt, decrypt } from "@/lib/crypto.js";
 
 const aesKey = () => crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]);
+const generateKeyPair = () => crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveKey", "deriveBits"]);
 
 describe("crypto", () => {
-  it("exportPublicKey + importPublicKey roundtrip", async () => {
-    const pair = await generateKeyPair();
-    const exported = await exportPublicKey(pair.publicKey);
-    expect(typeof exported).toBe("string");
-    expect(exported.length).toBeGreaterThan(0);
-
-    const imported = await importPublicKey(exported);
-    expect(imported.algorithm).toMatchObject({ name: "ECDH" });
-
-    // Re-export and compare
-    const reExported = await exportPublicKey(imported);
-    expect(reExported).toBe(exported);
-  });
-
   it("deriveDMKey produces same key for both parties", async () => {
     const alice = await generateKeyPair();
     const bob = await generateKeyPair();
@@ -41,18 +20,9 @@ describe("crypto", () => {
     expect(decrypted).toBe(message);
   });
 
-  it("decryptMessage returns error placeholder with null key", async () => {
-    const result = await decryptMessage("some-ciphertext", null);
-    expect(result).toBe("[encrypted message - key unavailable]");
-  });
-
-  it("decryptMessage returns error placeholder with wrong key", async () => {
-    const key1 = await aesKey();
-    const key2 = await aesKey();
-    const ciphertext = await encrypt("secret", key1);
-
-    const result = await decryptMessage(ciphertext, key2);
-    expect(result).toBe("[encrypted message - decryption failed]");
+  it("decrypt refuses the wrong key", async () => {
+    const ciphertext = await encrypt("secret", await aesKey());
+    await expect(decrypt(ciphertext, await aesKey())).rejects.toThrow();
   });
 });
 

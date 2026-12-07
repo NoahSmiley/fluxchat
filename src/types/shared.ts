@@ -201,6 +201,8 @@ export interface DMMessage {
   ciphertext: string;
   mlsEpoch: number;
   createdAt: string;
+  /** The server's word that an old app (0.6) sent it after the account set up its DM keys: nobody can read it. */
+  fromOldApp?: boolean;
 }
 
 export interface PaginatedResponse<T> {
@@ -364,13 +366,15 @@ export type WSClientEvent =
   | { type: "delete_message"; messageId: string }
   /** The author removes a message's embeds, for everyone. */
   | { type: "suppress_embeds"; messageId: string }
-  | { type: "send_dm"; dmChannelId: string; ciphertext: string; mlsEpoch: number }
+  | { type: "send_dm"; dmChannelId: string; ciphertext: string; mlsEpoch: number; id?: string }
   | { type: "join_dm"; dmChannelId: string }
   | { type: "leave_dm"; dmChannelId: string }
   | { type: "update_activity"; activity: ActivityInfo | null }
   | { type: "update_status"; status: string }
   | { type: "play_sound"; channelId: string; soundId: string }
   | { type: "room_knock"; channelId: string }
+  /** Linking a computer (docs/E2EE.md): to one of this account's connections, or to all its others. */
+  | { type: "dm_link"; to?: number; payload: object }
   | { type: "ping" };
 
 export type WSServerEvent =
@@ -404,6 +408,11 @@ export type WSServerEvent =
   | { type: "room_invite"; channelId: string; channelName: string; inviterUsername: string; serverId: string }
   | { type: "room_force_move"; targetChannelId: string; targetChannelName: string }
   | { type: "voice_join_leave"; channelId: string; userId: string; username: string; action: "join" | "leave"; soundUrl?: string }
+  // DM keys (docs/E2EE.md, "Direct messages").
+  | { type: "dm_key_changed"; userId: string }
+  | { type: "dm_key_backup_changed"; version: number }
+  | { type: "dm_key_share"; dmChannelId: string }
+  | { type: "dm_link"; from: number; payload: unknown }
   | { type: "error"; message: string };
 
 export type WSServerEventOf<T extends WSServerEvent["type"]> = Extract<WSServerEvent, { type: T }>;

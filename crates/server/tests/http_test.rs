@@ -28,6 +28,31 @@ async fn only_the_desktop_app_may_read_responses() {
     assert!(res.maybe_header("access-control-allow-origin").is_none());
 }
 
+/// The desktop app is cross-origin to the API: a request with the approval for a DM key change
+/// goes through a preflight that must allow its header.
+#[tokio::test]
+async fn the_desktop_app_may_send_a_key_change_approval() {
+    let origins = Config::default().cors_origins;
+    let router = Router::new()
+        .route("/api/ping", axum::routing::put(|| async { "pong" }))
+        .layer(flux_server::cors::layer(&origins));
+    let app = TestServer::new(router).unwrap();
+    let res = app
+        .method(axum::http::Method::OPTIONS, "/api/ping")
+        .add_header("origin", "tauri://localhost")
+        .add_header("access-control-request-method", "PUT")
+        .add_header(
+            "access-control-request-headers",
+            "authorization,content-type,x-flux-reauth",
+        )
+        .await;
+    let allowed = res.header("access-control-allow-headers");
+    let allowed = allowed.to_str().unwrap();
+    for header in ["authorization", "content-type", "x-flux-reauth"] {
+        assert!(allowed.contains(header), "{header} not in {allowed}");
+    }
+}
+
 /// JSON answers go out brotli-compressed to clients that accept it (the desktop
 /// webviews over TLS), and unchanged to those that don't.
 #[tokio::test]
