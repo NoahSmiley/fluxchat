@@ -106,6 +106,21 @@
 
 ## Features
 
+- End-to-end encrypted channels as a per-channel setting (owner's call, 2026-12-07: wanted, not urgent;
+  after 0.7's DM key system ships, since it builds on the account keys). Channels stay readable by
+  the server by default. The design to keep it invisible:
+  - a channel key sealed to each member's account key, so every computer and the phone get it the
+    way they get DM keys;
+  - an admin's app lets each new member in once, so the server can't add a fake member and get the
+    key (the hole the March 2026 server key had); new members then get the older keys and see full
+    history;
+  - removing someone rotates the key;
+  - search from a local index each device builds in the background (desktop: full history, phone:
+    recent, with older pages searched on demand);
+  - link previews and screen-sized photo copies made by the sender;
+  - mentions sent as user ids, so push and badges still work;
+  - deletions and edits by message id, with a deleted-ids list for devices that were offline;
+  - a device missing a key quietly asks other members' apps.
 - Message formatting: Mod+B, Mod+I and Mod+U work in the composer only, not while editing a message
   in place (`MessageEditor`).
 - Sessions page listing the devices an account is signed in on, with sign-out per device. Per-device
