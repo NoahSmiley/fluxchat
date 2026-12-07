@@ -217,7 +217,8 @@ format in `src/lib/crypto.ts` and the store in `src/stores/crypto.ts`) and
   up, until a message of theirs says so ("Messages"): until then the server can say they haven't, and
   a key change of someone not set up isn't news (their 0.6 apps change keys), so the server can swap
   their key without a warning, from the start for two people who meet before either sets up. Only
-  comparing the safety code catches that. Once a message of theirs says they set up, that is kept.
+  comparing the safety code catches that. Once a message of theirs says they set up (v2's flag, or the
+  mark a set-up account puts in v1's text), that is kept, with the key that message was sealed with.
 - With a stolen Flux session token alone (or as the server), someone can't: change a set-up account's
   key (that needs a fresh Athion approval, "A fresh sign-in"); hand its computers a backup key of their
   choosing (a new backup key is only taken from a version a computer of the account signed, "Trusting a
@@ -289,7 +290,11 @@ leftover name; nothing else uses it), in one of two formats (`src/lib/crypto.ts`
   so it isn't shown]", and under its own the app keeps one. It still says when each was sent.
 - **v1**, 0.6's: base64(12-byte IV || ciphertext || tag), with no associated data. Still read. Sent
   only to someone not set up, whose 0.6 apps read nothing else, and through a server from before key
-  backups by a computer that never held the ring. The server could pass a v1 message off as the other
+  backups by a computer that never held the ring. A set-up account puts v2's set-up flag in the text
+  it seals: four invisible characters before it (U+2063 U+2060 U+2063 U+2060), which a 0.6 app shows
+  as nothing, and this app strips and takes as the flag. So a server that tells two set-up people
+  each that the other isn't set up (keeping them on v1) doesn't keep the flag from travelling: the
+  first message each reads from the other pins the other as set up, and from then on they send v2. The server could pass a v1 message off as the other
   person's, or show it twice. A computer that holds the ring never sends v1 to someone set up: if the
   server answers as if it predated key backups (legacy), it refuses to send to them ("Your Flux
   server answers like an older version") rather than drop to v1.

@@ -93,6 +93,12 @@ export const FROM_OLD_APP = "[sent from an old version of Flux, so it can't be r
 export const COPIED = "[a copy of another message, so it isn't shown]";
 /** In place of a message sealed with a key of this account's dated after that key was replaced. */
 export const AFTER_REPLACED = "[sealed with a key that was replaced before it was sent, so it isn't shown]";
+/**
+ * What a set-up sender puts before the text of a v1 message, under the encryption: v2's set-up
+ * flag, for someone the server says isn't set up (docs/E2EE.md, "Messages"). Invisible characters
+ * (INVISIBLE SEPARATOR, WORD JOINER), so a 0.6 app shows the text as it was written.
+ */
+export const SET_UP_MARK = "\u2063\u2060\u2063\u2060";
 const RESHARE = "flux-dm-reshare-v1";
 const WRITE_ATTEMPTS = 5;
 /** How soon a message no key opens may fetch the sender's keys again. */
@@ -1007,33 +1013,36 @@ export class DMKeyAccount {
       if (forged) await this.flagUnknownKey(otherUserId, forged.keyId);
       return null;
     };
-    const opened = await read().catch(() => undefined);
+    let opened = await read().catch(() => undefined);
     if (opened === undefined) return KEY_UNAVAILABLE;
-    if (opened !== null) {
-      // Sent from a sign-in that wasn't one of its account's computers (as the server marks it):
-      // whatever key opens it, it isn't shown as theirs.
-      if (message.fromOldApp) return FROM_OLD_APP;
-      // Sealed with a key of this account's after another replaced it (a removal, starting over):
-      // only a computer removed with that key, or the server, makes those. But a 0.6 contact's app
-      // seals v1 to the key it fetched until it restarts, so a v1 message from someone not set up
-      // is shown all the same (the server can pass any v1 message off as theirs anyway).
-      const replaced = mine ? this.local?.replacedKeys?.[mine] : undefined;
-      const vouched = !!header || message.senderId === this.userId || !!this.contacts()[otherUserId]?.setUp;
-      if (replaced && message.createdAt > replaced && vouched) return AFTER_REPLACED;
-      await this.keepOpened(dmChannelId, otherUserId).catch(() => {});
-      // They say, where the server can't change it, that they set up: from now on, for good, with
-      // the key their message was sealed with.
-      if (header?.setUp && message.senderId === otherUserId) await this.setUpSeen(otherUserId, header.from).catch(() => {});
-      return opened;
+    if (opened === null) {
+      // Perhaps sent with a key of theirs this computer hasn't fetched (a 0.6 computer of theirs just started).
+      const info = await this.their(otherUserId).catch(() => null);
+      if (info && Date.now() - info.fetchedAt > REFETCH_AFTER_MS) {
+        await this.refetch(otherUserId).catch(() => null);
+        opened = await read().catch(() => null);
+      }
     }
-    // Perhaps sent with a key of theirs this computer hasn't fetched (a 0.6 computer of theirs just started).
-    const info = await this.their(otherUserId).catch(() => null);
-    if (info && Date.now() - info.fetchedAt > REFETCH_AFTER_MS) {
-      await this.refetch(otherUserId).catch(() => null);
-      const again = await read().catch(() => null);
-      if (again !== null) return again;
+    if (opened === null) return message.fromOldApp ? FROM_OLD_APP : DECRYPTION_FAILED;
+    // Sent from a sign-in that wasn't one of its account's computers (as the server marks it):
+    // whatever key opens it, it isn't shown as theirs.
+    if (message.fromOldApp) return FROM_OLD_APP;
+    // Sealed with a key of this account's after another replaced it (a removal, starting over):
+    // only a computer removed with that key, or the server, makes those. But a 0.6 contact's app
+    // seals v1 to the key it fetched until it restarts, so a v1 message from someone not set up
+    // is shown all the same (the server can pass any v1 message off as theirs anyway).
+    const replaced = mine ? this.local?.replacedKeys?.[mine] : undefined;
+    const vouched = !!header || message.senderId === this.userId || !!this.contacts()[otherUserId]?.setUp;
+    if (replaced && message.createdAt > replaced && vouched) return AFTER_REPLACED;
+    await this.keepOpened(dmChannelId, otherUserId).catch(() => {});
+    // They say, where the server can't change it, that they set up (v2's flag, or the mark in v1's
+    // text): from now on, for good, with the key their message was sealed with.
+    const marked = !header && opened.startsWith(SET_UP_MARK);
+    if (message.senderId === otherUserId && (header?.setUp || marked)) {
+      const sealedWith = header ? header.from : (await this.conversation(dmChannelId, otherUserId)).openedWith();
+      if (sealedWith) await this.setUpSeen(otherUserId, sealedWith).catch(() => {});
     }
-    return message.fromOldApp ? FROM_OLD_APP : DECRYPTION_FAILED;
+    return marked ? opened.slice(SET_UP_MARK.length) : opened;
   }
 
   /**
@@ -1060,7 +1069,10 @@ export class DMKeyAccount {
     if (this.mode === "legacy" && setUp && this.state.ring) throw new ServerTooOld();
     const v2 = this.mode !== "legacy" && setUp;
     const header = { id: newMessageId(), from: mine.id, to: target.id, setUp: this.mode === "ready" };
-    const sealed = v2 ? await encryptV2(text, key, { dmChannelId, senderId: this.userId }, header) : await sealMessage(text, key);
+    // To someone the server says isn't set up, a set-up account says it is in v1's text (SET_UP_MARK).
+    const sealed = v2
+      ? await encryptV2(text, key, { dmChannelId, senderId: this.userId }, header)
+      : await sealMessage(this.mode === "ready" ? SET_UP_MARK + text : text, key);
     await this.keep(otherUserId, target.wire);
     return sealed;
   }

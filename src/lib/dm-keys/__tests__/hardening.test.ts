@@ -4,8 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import { ApiError } from "@/lib/api/base.js";
 import { loadAccount, saveAccount } from "../local.js";
-import { AFTER_REPLACED, ApprovalNeeded, CantPutBack, COPIED, SendHeld, ServerBehind, type DMKeysApi } from "../account.js";
-import { deriveDMKey, encrypt, encryptV2, messageHeader, newMessageId } from "@/lib/crypto.js";
+import { AFTER_REPLACED, ApprovalNeeded, CantPutBack, COPIED, SendHeld, ServerBehind, SET_UP_MARK, type DMKeysApi } from "../account.js";
+import { decrypt, deriveDMKey, encrypt, encryptV2, messageHeader, newMessageId } from "@/lib/crypto.js";
 import {
   aad, exportPair, fromBase64, generateDeviceKey, generateEcdhPair, generateSigningKey, importAesKey, importPrivate, importPublic, keyId,
   parseWireKey, randomBytes, seal, sign, toBase64, toBase64Url, toWireKey, utf8,
@@ -424,10 +424,10 @@ describe("DM keys, hardened", () => {
     expect(await laptop.read(toBob, "bob")).toBe("to Bob");
     const fromBob = await pc.send(DM, "alice", "from Bob");
     expect(await mac.read(fromBob, "bob")).toBe("from Bob");
-    // Carol's 0.6 app reads v1 only.
+    // Carol's 0.6 app reads v1 only: the text, after the set-up mark (invisible characters).
     const toCarol = await mac.send("dm-ac", "carol", "to Carol");
     expect(messageHeader(toCarol.ciphertext)).toBeNull();
-    expect(await carol.read(toCarol, "alice")).toBe("to Carol");
+    expect(await carol.read(toCarol, "alice")).toBe(`${SET_UP_MARK}to Carol`);
     // Delivered under another id it is a copy; said to be from Bob, it doesn't open.
     expect(await pc.read({ ...toBob, id: "m-elsewhere" }, "alice")).toBe(COPIED);
     expect(await pc.read({ ...toBob, senderId: "bob" }, "alice")).toMatch(/^\[encrypted message/);
@@ -680,6 +680,40 @@ describe("DM keys, hardened", () => {
     expect(mac.account.local!.contacts.bob ?? mac.account.ring!.contacts.bob).toMatchObject({ keyId: bobKey, setUp: true });
     expect(mac.account.notices.get("bob")?.kind).toBe("changed");
     await expect(mac.send(DM, "bob", "the door code")).rejects.toBeInstanceOf(SendHeld);
+  });
+
+  it("says it set up inside a v1 message to someone the server says isn't, and a 0.6 app reads the text as written", async () => {
+    const server = setting();
+    // To Bob, Alice never set up.
+    const honest = server.apiFor.bind(server);
+    server.apiFor = (userId: string) => {
+      const api = honest(userId);
+      return new Proxy(api, {
+        get: (target, name: keyof DMKeysApi) => (name === "getPublicKeys" && userId === "bob"
+          ? async (id: string) => ({ ...(await target.getPublicKeys(id)), ...(id === "alice" && { setUp: false }) })
+          : target[name]),
+      });
+    };
+    const mac = new Computer(server, "Mac");
+    const pc = new Computer(server, "Bob's PC");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    await pc.signIn("bob");
+    await pc.account.setUp(generateRecoveryKey());
+    // Bob, told Alice isn't set up, writes v1; Alice, knowing Bob is, writes v2.
+    const fromBob = await pc.send(DM, "alice", "hi");
+    expect(messageHeader(fromBob.ciphertext)).toBeNull();
+    expect(await mac.read(fromBob, "bob")).toBe("hi");
+    // Under the encryption, Bob's text starts with the set-up mark: what a 0.6 app of Alice's would
+    // show (invisible characters, then the text), and what Alice's app strips.
+    let bobKey = pc.account.ring!.keys[0];
+    for (const k of pc.account.ring!.keys) if ((await keyId(k.publicKey)) === pc.account.ring!.current) bobKey = k;
+    const pair = await deriveDMKey(await importPrivate(bobKey.privateKey), await importPublic(parseWireKey(server.user("alice").current!)!), DM);
+    expect(await decrypt(fromBob.ciphertext, pair)).toBe(`${SET_UP_MARK}hi`);
+    // Bob's computer learns from Alice's (v2) message that she set up; his next one is v2.
+    expect(await pc.read(await mac.send(DM, "bob", "hello"), "alice")).toBe("hello");
+    expect(pc.account.local!.contacts.alice ?? pc.account.ring!.contacts.alice).toMatchObject({ setUp: true });
+    expect(messageHeader((await pc.send(DM, "alice", "v2 now")).ciphertext)?.setUp).toBe(true);
   });
 
   it("takes someone as set up once a message of theirs says so, whatever the server says after", async () => {
