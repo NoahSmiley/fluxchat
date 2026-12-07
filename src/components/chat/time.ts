@@ -6,21 +6,53 @@
 
 const DAY_MS = 86_400_000;
 
-const clock = (locale?: string) => new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" });
+const WINTER = new Date(Date.UTC(2026, 0, 15));
+const SUMMER = new Date(Date.UTC(2026, 6, 15));
+
+/**
+ * The computer's time zone, as offsets: now, in winter and in summer. It changes when the zone
+ * does (travel, or a change in the settings), so what is worked out in one zone can be dropped.
+ */
+export function zoneStamp(): string {
+  return `${new Date().getTimezoneOffset()} ${WINTER.getTimezoneOffset()} ${SUMMER.getTimezoneOffset()}`;
+}
+
+/**
+ * One formatter per format and locale: making one costs far more than formatting with it, and a
+ * list formats times for every row it draws and every day it divides. They are made again when
+ * the computer's time zone changes, as new ones would read it.
+ */
+const formatters = new Map<string, Intl.DateTimeFormat>();
+let formattersZone = zoneStamp();
+
+function formatter(name: string, locale: string | undefined, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const zone = zoneStamp();
+  if (zone !== formattersZone) {
+    formatters.clear();
+    formattersZone = zone;
+  }
+  const key = `${name}:${locale ?? ""}`;
+  let format = formatters.get(key);
+  if (!format) {
+    format = new Intl.DateTimeFormat(locale, options);
+    formatters.set(key, format);
+  }
+  return format;
+}
 
 /** "3:41 PM" */
 export function formatClock(date: Date | string, locale?: string): string {
-  return clock(locale).format(new Date(date));
+  return formatter("clock", locale, { hour: "numeric", minute: "2-digit" }).format(new Date(date));
 }
 
 /** "Wednesday, December 3, 2026 at 3:41 PM", for tooltips. */
 export function formatFullDate(date: Date | string, locale?: string): string {
-  return new Intl.DateTimeFormat(locale, { dateStyle: "full", timeStyle: "short" }).format(new Date(date));
+  return formatter("full", locale, { dateStyle: "full", timeStyle: "short" }).format(new Date(date));
 }
 
 /** "Dec 3, 2026, 3:41 PM", where there are no dividers to give the day (search results). */
 export function formatShortDateTime(date: Date | string, locale?: string): string {
-  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(date));
+  return formatter("short", locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(date));
 }
 
 /** A key for the local calendar day, e.g. "2026-12-03". */
@@ -42,7 +74,7 @@ export function formatDayLabel(date: Date | string, now: Date = new Date(), loca
   if (days === 0) return "Today";
   if (days === 1) return "Yesterday";
   const sameYear = d.getFullYear() === now.getFullYear();
-  return new Intl.DateTimeFormat(locale, sameYear
-    ? { weekday: "long", month: "long", day: "numeric" }
-    : { month: "long", day: "numeric", year: "numeric" }).format(d);
+  return (sameYear
+    ? formatter("weekday", locale, { weekday: "long", month: "long", day: "numeric" })
+    : formatter("year", locale, { month: "long", day: "numeric", year: "numeric" })).format(d);
 }
