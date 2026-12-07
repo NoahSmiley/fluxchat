@@ -1,0 +1,54 @@
+[
+  {
+    "id": "e0a5dd44-4b9a-4a06-b03e-e1da8b675c63",
+    "serverId": "bd516867-1585-442c-9ff1-15a3e41c0e52",
+    "name": "general",
+    "type": "text",
+    "bitrate": null,
+    "parentId": null,
+    "position": 0,
+    "isRoom": 0,
+    "creatorId": null,
+    "isLocked": 0,
+    "createdAt": "2026-12-07T17:31:44.735751+00:00"
+  },
+  {
+    "id": "f834a4e7-09bc-4ac4-8727-9c135df1c365",
+    "serverId": "bd516867-1585-442c-9ff1-15a3e41c0e52",
+    "name": "builds",
+    "type": "text",
+    "bitrate": null,
+    "parentId": "87971b6a-6cc2-49a8-8644-8e5508362116",
+    "position": 0,
+    "isRoom": 0,
+    "creatorId": null,
+    "isLocked": 0,
+    "createdAt": "2026-12-07T17:31:44.761938+00:00"
+  },
+  {
+    "id": "87971b6a-6cc2-49a8-8644-8e5508362116",
+    "serverId": "bd516867-1585-442c-9ff1-15a3e41c0e52",
+    "name": "projects",
+    "type": "category",
+    "bitrate": null,
+    "parentId": null,
+    "position": 1,
+    "isRoom": 0,
+    "creatorId": null,
+    "isLocked": 0,
+    "createdAt": "2026-12-07T17:31:44.758259+00:00"
+  },
+  {
+    "id": "2c61616a-847e-4989-837f-91520cd9faa7",
+    "serverId": "bd516867-1585-442c-9ff1-15a3e41c0e52",
+    "name": "Room 1",
+    "type": "voice",
+    "bitrate": null,
+    "parentId": null,
+    "position": 2,
+    "isRoom": 1,
+    "creatorId": "dbc45958-0a48-4d2d-abb2-4e69bf970e8e",
+    "isLocked": 0,
+    "createdAt": "2026-12-07T17:31:44.765644+00:00"
+  }
+]
