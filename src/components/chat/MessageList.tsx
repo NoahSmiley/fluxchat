@@ -14,7 +14,7 @@ import { ChannelStart, Divider, JumpToPresent } from "./ListMarkers.js";
 import { messageMenuEntries, shortcutFor, type MessageCapabilities } from "./messageActions.js";
 import { buildListItems, firstUnreadAfter } from "./messageGroups.js";
 import { renderMessageCached, snippetOf, type RenderedMessage } from "./renderMessage.js";
-import { useScrollAnchor } from "./useScrollAnchor.js";
+import { useMessageWindow } from "./useMessageWindow.js";
 import { lastSeen, useChatUi } from "./chatUiStore.js";
 import { useEmojiTooltip } from "./useEmojiTooltip.js";
 import { formatClock, formatShortDateTime } from "./time.js";
@@ -102,18 +102,37 @@ export function MessageList() {
     forceHead: (m) => !!rendered.get(m.id)?.reply,
   }), [list, unreadFromId, searching, rendered]);
 
-  // ── Scrolling ──
+  // ── Hover, menus, editing (and what the window keeps mounted for them) ──
+
+  const [hoverId, setHoverId] = useState<string | null>(null);
+  /** The row focused from the keyboard: it shows its toolbar, so Tab reaches the actions. */
+  const [keyboardId, setKeyboardId] = useState<string | null>(null);
+  const [overlay, setOverlay] = useState<Overlay | null>(null);
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const byId = useMemo(() => new Map(list.map((m) => [m.id, m])), [list]);
+  const lastMessageId = list[list.length - 1]?.id;
+  const rovingId = focusId && byId.has(focusId) ? focusId : lastMessageId;
+
+  // ── Scrolling: only the rows near the view are mounted ──
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  const anchor = useScrollAnchor({
+  const anchor = useMessageWindow({
     scrollRef,
     contentRef,
+    items,
+    // A row's height follows its message (its object, a new one when it changes), its reactions,
+    // its place in a group and editing.
+    sigOf: (i) => {
+      const item = items[i];
+      return item.kind === "message" ? [reactions[item.message.id] ?? NO_REACTIONS, item.head, editingId === item.message.id] : [];
+    },
+    sigDeps: [items, reactions, editingId],
     resetKey: `${activeChannelId}:${searching ? "search" : "chat"}:${searching ? searchResults?.[0]?.id ?? "" : ""}`,
-    firstId: searching ? undefined : messages[0]?.id,
-    lastId: searching ? undefined : messages[messages.length - 1]?.id,
+    enabled: !searching,
+    keep: [editingId, overlay?.messageId, rovingId],
   });
-  const { atBottom } = anchor;
+  const { atBottom, itemTop, reveal } = anchor;
 
   // Search results read from the top (newest first).
   useEffect(() => {
@@ -160,11 +179,14 @@ export function MessageList() {
     if (!entryUnreadId || shownDividerFor.current === view.channelId) return;
     shownDividerFor.current = view.channelId;
     const scroller = scrollRef.current;
-    const divider = scroller?.querySelector<HTMLElement>(".msg-divider-unread");
-    if (!scroller || !divider) return;
-    const top = divider.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    if (!scroller) return;
+    // Where it is drawn, or out of the window, where it would be.
+    const divider = scroller.querySelector<HTMLElement>(".msg-divider-unread");
+    const unmounted = divider ? null : itemTop("unread");
+    if (!divider && unmounted === null) return;
+    const top = divider ? divider.getBoundingClientRect().top - scroller.getBoundingClientRect().top : unmounted! - scroller.scrollTop;
     if (top < 0) scroller.scrollTop += top - 24;
-  }, [entryUnreadId, view.channelId]);
+  }, [entryUnreadId, view.channelId, itemTop]);
 
   const newCount = useMemo(() => {
     if (!view.liveUnreadId) return 0;
@@ -173,12 +195,8 @@ export function MessageList() {
   }, [messages, view.liveUnreadId, selfId]);
   const liveUnread = messages.find((m) => m.id === view.liveUnreadId);
 
-  // ── Hover, menus, editing ──
+  // ── Menus, editing ──
 
-  const [hoverId, setHoverId] = useState<string | null>(null);
-  /** The row focused from the keyboard: it shows its toolbar, so Tab reaches the actions. */
-  const [keyboardId, setKeyboardId] = useState<string | null>(null);
-  const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [deleting, setDeleting] = useState<{ message: Message; authorName: string; authorImage?: string | null } | null>(null);
   const [removingEmbeds, setRemovingEmbeds] = useState<string | null>(null);
   const removeEmbeds = useCallback((id: string, skipConfirm: boolean) => {
@@ -186,13 +204,11 @@ export function MessageList() {
     else setRemovingEmbeds(id);
   }, [suppressEmbeds]);
   const [flashId, setFlashId] = useState<string | null>(null);
-  const [focusId, setFocusId] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [pendingJump, setPendingJump] = useState<string | null>(null);
   const emojiTip = useEmojiTooltip();
   const tipId = useId();
 
-  const byId = useMemo(() => new Map(list.map((m) => [m.id, m])), [list]);
   const capsFor = useCallback((msg: Message, extra?: { link?: string | null; imageSrc?: string | null }): MessageCapabilities => {
     const own = msg.senderId === selfId;
     return {
@@ -205,14 +221,14 @@ export function MessageList() {
     };
   }, [selfId, searching]);
 
+  // The row may be out of the window: it is mounted first, then brought into view.
   const flash = useCallback((id: string) => {
-    const el = rowElement(scrollRef.current, id);
-    if (!el) return false;
-    el.scrollIntoView({ block: "center" });
-    setFlashId(id);
-    setTimeout(() => setFlashId((current) => (current === id ? null : current)), FLASH_MS);
-    return true;
-  }, []);
+    reveal(id, (el) => {
+      el.scrollIntoView({ block: "center" });
+      setFlashId(id);
+      setTimeout(() => setFlashId((current) => (current === id ? null : current)), FLASH_MS);
+    });
+  }, [reveal]);
 
   // A search result was opened: once its channel's messages are in, bring it into view.
   useEffect(() => {
@@ -263,14 +279,13 @@ export function MessageList() {
   const onRowKeyDown = useCallback((e: KeyboardEvent<HTMLDivElement>, id: string) => {
     if (e.target !== e.currentTarget) return;
     const row = e.currentTarget;
-    const rows = () => [...(scrollRef.current?.querySelectorAll<HTMLElement>("[data-message-id]") ?? [])];
+    // The next message in the list, mounted first if it is out of the window.
     const move = (delta: number) => {
-      const all = rows();
-      const next = all[all.indexOf(row) + delta];
-      if (next) {
+      const nextId = latest.current.neighbor(id, delta);
+      if (nextId) {
         e.preventDefault();
-        setFocusId(next.dataset.messageId ?? null);
-        next.focus();
+        setFocusId(nextId);
+        latest.current.reveal(nextId, (next) => next.focus());
       }
     };
     if (e.key === "ArrowUp") return move(-1);
@@ -311,11 +326,21 @@ export function MessageList() {
     }
   }, [byId, rendered, messages, membersByName, flash]);
 
+  /** The message `delta` rows from `id` (in search results, the result), past any divider. */
+  const neighbor = useCallback((id: string, delta: number) => {
+    let i = items.findIndex((item) => item.key === id);
+    if (i < 0) return null;
+    for (i += delta; i >= 0 && i < items.length; i += delta) {
+      if (items[i].kind === "message") return items[i].key;
+    }
+    return null;
+  }, [items]);
+
   // Rows are memoized (MessageRow), so they get callbacks that never change, which call the
   // latest `act` and `replyClick`: those change with every message that arrives or loads.
-  const latest = useRef({ act, replyClick });
+  const latest = useRef({ act, replyClick, neighbor, reveal });
   useLayoutEffect(() => {
-    latest.current = { act, replyClick };
+    latest.current = { act, replyClick, neighbor, reveal };
   });
   const onReplyClick = useCallback((id: string) => latest.current.replyClick(id), []);
   const onAddReaction = useCallback((id: string, el: HTMLElement) => latest.current.act(id, "react", el), []);
@@ -333,9 +358,6 @@ export function MessageList() {
     if (!focused) setKeyboardId((current) => (current === id ? null : current));
     else if (e.target === e.currentTarget && e.currentTarget.matches(":focus-visible")) setKeyboardId(id);
   }, []);
-  const lastMessageId = list[list.length - 1]?.id;
-  const rovingId = focusId && byId.has(focusId) ? focusId : lastMessageId;
-
   function handleDrop(e: DragEvent) {
     e.preventDefault();
     setDragging(false);
@@ -381,7 +403,10 @@ export function MessageList() {
           )}
           {loadingMessages && <div className="msg-loading"><Spinner size={16} label="Loading older messages" /></div>}
           {searching && list.length === 0 && <p className="msg-empty">No messages match.</p>}
-          {items.map((item) => {
+          {anchor.entries.map((entry) => {
+            // Rows out of the window: a spacer exactly as tall as they are.
+            if ("space" in entry) return <div key={entry.key} style={{ height: entry.space }} aria-hidden="true" />;
+            const item = items[entry.index];
             if (item.kind === "day") return <Divider key={item.key} label={item.label} />;
             if (item.kind === "unread") return <Divider key={item.key} label="New" unread />;
             const msg = item.message;
@@ -403,7 +428,8 @@ export function MessageList() {
                 channelLabel={searching ? (channelNames.get(msg.channelId) ?? "unknown") : null}
                 active={overlay?.messageId === msg.id}
                 flash={flashId === msg.id}
-                fresh={!searching && new Date(msg.createdAt).getTime() > view.shownAt}
+                // Its entrance plays once, not again when it comes back into the window.
+                fresh={!searching && new Date(msg.createdAt).getTime() > view.shownAt && !anchor.isRemount(msg.id)}
                 focusTarget={msg.id === rovingId}
                 editing={editing}
                 reactions={reactions[msg.id] ?? NO_REACTIONS}

@@ -88,4 +88,22 @@ describe("time", () => {
     expect(formatDayLabel(new Date(2026, 10, 30, 12), NOW, "en-US")).toBe("Monday, November 30");
     expect(formatDayLabel(new Date(2025, 10, 30, 12), NOW, "en-US")).toBe("November 30, 2025");
   });
+
+  it("follows the computer into another time zone, even one with today's offset", () => {
+    const was = process.env.TZ;
+    try {
+      // Phoenix and Denver are both seven hours behind in winter; only Denver moves in summer.
+      process.env.TZ = "America/Phoenix";
+      const late = msg("a", "u1", "2026-07-15T06:30:00Z");
+      const dayOf = () => buildListItems([late], { now: new Date(late.createdAt) })[0];
+      expect(formatClock("2026-07-15T18:00:00Z", "en-US")).toBe("11:00 AM");
+      expect(dayOf()).toMatchObject({ key: "day-2026-07-14" });
+      process.env.TZ = "America/Denver";
+      expect(formatClock("2026-07-15T18:00:00Z", "en-US")).toBe("12:00 PM");
+      expect(dayOf()).toMatchObject({ key: "day-2026-07-15" });
+    } finally {
+      if (was === undefined) delete process.env.TZ;
+      else process.env.TZ = was;
+    }
+  });
 });

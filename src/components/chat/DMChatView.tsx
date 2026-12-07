@@ -17,7 +17,7 @@ import { ChannelStart, Divider } from "./ListMarkers.js";
 import { messageMenuEntries, type MessageCapabilities } from "./messageActions.js";
 import { buildListItems } from "./messageGroups.js";
 import { renderMessageCached } from "./renderMessage.js";
-import { useScrollAnchor } from "./useScrollAnchor.js";
+import { useMessageWindow } from "./useMessageWindow.js";
 import { useChatUi } from "./chatUiStore.js";
 import { DMKeysGate } from "@/components/dm-keys/DMKeysGate.js";
 import { DMVerify } from "@/components/dm-keys/DMVerify.js";
@@ -123,18 +123,28 @@ export function DMChatView() {
     forceHead: (m) => !!rendered.get(m.id)?.reply,
   }), [list, searching, rendered]);
 
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
-  const anchor = useScrollAnchor({
-    scrollRef,
-    contentRef,
-    resetKey: `${activeDMChannelId}:${searching ? `search:${dmSearchQuery}` : "chat"}`,
-    firstId: searching ? undefined : dmMessages[0]?.id,
-    lastId: searching ? undefined : dmMessages[dmMessages.length - 1]?.id,
-  });
-
   const [hoverId, setHoverId] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number; link: string | null } | null>(null);
+  const lastMessageId = list[list.length - 1]?.id;
+
+  // Only the rows near the view are mounted.
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const anchor = useMessageWindow({
+    scrollRef,
+    contentRef,
+    items,
+    // A row's height follows its message (its object), its text (decrypted or not) and its place
+    // in a group.
+    sigOf: (i) => {
+      const item = items[i];
+      return item.kind === "message" ? [textOf(item.message), item.head] : [];
+    },
+    sigDeps: [items, textOf],
+    resetKey: `${activeDMChannelId}:${searching ? `search:${dmSearchQuery}` : "chat"}`,
+    enabled: !searching,
+    keep: [menu?.id, lastMessageId],
+  });
 
   const caps = (msg: DMMessage, link: string | null = null): MessageCapabilities => ({
     canReact: false, canReply: !searching, canEdit: false, canDelete: false, hasText: textOf(msg).trim().length > 0, link,
@@ -204,7 +214,10 @@ export function DMChatView() {
             )}
             {loadingDMMessages && <div className="msg-loading"><Spinner size={16} label="Loading older messages" /></div>}
             {searching && list.length === 0 && <p className="msg-empty">No messages match.</p>}
-            {items.map((item) => {
+            {anchor.entries.map((entry) => {
+              // Rows out of the window: a spacer exactly as tall as they are.
+              if ("space" in entry) return <div key={entry.key} style={{ height: entry.space }} aria-hidden="true" />;
+              const item = items[entry.index];
               if (item.kind === "day") return <Divider key={item.key} label={item.label} />;
               if (item.kind !== "message") return null;
               const msg = item.message;
@@ -222,7 +235,7 @@ export function DMChatView() {
                   mentionsMe={body.mentionsMe && !own}
                   own={own}
                   active={menu?.id === msg.id}
-                  focusTarget={msg.id === list[list.length - 1]?.id}
+                  focusTarget={msg.id === lastMessageId}
                   toolbar={(menu?.id ?? hoverId) === msg.id ? (
                     <MessageToolbar
                       caps={caps(msg)}
