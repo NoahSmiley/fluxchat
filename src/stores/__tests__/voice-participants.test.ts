@@ -13,7 +13,7 @@ vi.mock("@/lib/ws.js", () => ({ gateway: { send: mocks.send, on: mocks.gatewayOn
 vi.mock("@/lib/broadcast.js", () => ({ broadcastState: vi.fn(), onCommand: vi.fn(), isPopout: () => true }));
 vi.mock("@/lib/debug.js", () => ({ dbg: vi.fn() }));
 vi.mock("@/stores/auth.js", () => ({ useAuthStore: { getState: () => ({ user: { id: "me" } }) } }));
-vi.mock("@/stores/spotify/store.js", () => ({ useSpotifyStore: { getState: () => ({ leaveSession: vi.fn() }) } }));
+vi.mock("@/stores/music/store.js", () => ({ useMusicStore: { getState: () => ({ attach: vi.fn(), detach: vi.fn(), room: null }) } }));
 
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { syncScreenSharers } from "@/stores/voice/participants.js";

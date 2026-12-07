@@ -47,7 +47,7 @@ vi.mock("@/lib/sounds.js", () => ({
   playViewerLeaveSound: vi.fn(),
 }));
 vi.mock("@/stores/auth.js", () => ({ useAuthStore: { getState: () => ({ user: { id: "me", username: "Me" } }) } }));
-vi.mock("@/stores/spotify/store.js", () => ({ useSpotifyStore: { getState: () => ({ leaveSession: vi.fn() }) } }));
+vi.mock("@/stores/music/store.js", () => ({ useMusicStore: { getState: () => ({ attach: vi.fn(), detach: vi.fn(), room: null }) } }));
 vi.mock("@/stores/chat/store.js", () => ({
   useChatStore: {
     getState: () => ({

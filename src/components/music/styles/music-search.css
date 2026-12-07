@@ -34,6 +34,13 @@
   margin-top: var(--space-2);
 }
 
+/* The library's results, then YouTube's. */
+.music-results {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
 /* A track: art, title, artist, and its actions on hover. */
 .music-list {
   display: flex;
@@ -97,6 +104,12 @@
 
 .music-row-source {
   display: inline-flex;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+/* Where a row plays from: the Lossless badge or the YouTube mark, before its actions. */
+.music-row-mark {
   flex-shrink: 0;
 }
 

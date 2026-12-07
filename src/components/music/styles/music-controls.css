@@ -40,3 +40,10 @@
 .music-volume-slider {
   flex: 1;
 }
+
+/* "Getting it from YouTube" where the elapsed time goes while a track waits for its audio. */
+.music-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}

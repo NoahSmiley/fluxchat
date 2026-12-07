@@ -1,15 +1,16 @@
 import { useShallow } from "zustand/react/shallow";
-import { Play, X } from "lucide-react";
-import { useSpotifyStore } from "@/stores/spotify/index.js";
-import { IconButton } from "@/components/ui/index.js";
-import { SpotifyIcon, YouTubeIcon } from "./SourceIcons.js";
+import { X } from "lucide-react";
+import { useMusicStore } from "@/stores/music/index.js";
+import type { MusicEntry } from "@/types/shared.js";
+import { Badge, IconButton } from "@/components/ui/index.js";
+import { YouTubeIcon } from "./SourceIcons.js";
+import { artAt } from "./format.js";
 
+const NOTHING: MusicEntry[] = [];
+
+/** Up next: everyone's additions in order, each with where it plays from and who added it. */
 export function MusicQueue({ hasTrack }: { hasTrack: boolean }) {
-  const { queue, play, removeFromQueue } = useSpotifyStore(useShallow((s) => ({
-    queue: s.queue,
-    play: s.play,
-    removeFromQueue: s.removeFromQueue,
-  })));
+  const { queue, remove } = useMusicStore(useShallow((s) => ({ queue: s.room?.queue ?? NOTHING, remove: s.remove })));
 
   return (
     <section className="music-queue" aria-labelledby="music-queue-title">
@@ -22,25 +23,20 @@ export function MusicQueue({ hasTrack }: { hasTrack: boolean }) {
         </p>
       ) : (
         <ol className="music-list">
-          {queue.map((item, i) => (
-            <li key={item.id} className="music-row">
-              {item.trackImageUrl
-                ? <img src={item.trackImageUrl} alt="" className="music-row-art" crossOrigin="anonymous" />
-                : <span className="music-row-art" />}
+          {queue.map((entry) => (
+            <li key={entry.id} className="music-row">
+              {entry.art ? <img src={artAt(entry.art, 40)} alt="" className="music-row-art" /> : <span className="music-row-art" />}
               <div className="music-row-info">
-                <span className="music-row-name">{item.trackName}</span>
-                <span className="music-row-detail">
-                  <span className="music-row-source" title={item.source === "youtube" ? "YouTube" : "Spotify"}>
-                    {item.source === "youtube" ? <YouTubeIcon size={11} /> : <SpotifyIcon size={11} />}
-                  </span>
-                  {item.trackArtist}
-                </span>
+                <span className="music-row-name">{entry.title}</span>
+                <span className="music-row-detail">{entry.artist} · added by {entry.addedByName}</span>
               </div>
+              {entry.source === "youtube" ? (
+                <span className="music-row-mark music-row-source" title="YouTube"><YouTubeIcon size={14} /></span>
+              ) : entry.quality?.lossless && (
+                <Badge className="music-row-mark">Lossless</Badge>
+              )}
               <div className="music-row-actions">
-                {i === 0 && (
-                  <IconButton size="sm" label={`Play ${item.trackName} now`} icon={<Play />} onClick={() => play(item.trackUri, item.source)} />
-                )}
-                <IconButton size="sm" label={`Remove ${item.trackName}`} icon={<X />} onClick={() => removeFromQueue(item.id)} />
+                <IconButton size="sm" label={`Remove ${entry.title}`} icon={<X />} onClick={() => void remove(entry.id)} />
               </div>
             </li>
           ))}

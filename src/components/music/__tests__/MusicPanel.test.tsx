@@ -1,38 +1,49 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { ListeningSession, QueueItem } from "@/types/shared.js";
-import type { SpotifyPlayerState } from "@/stores/spotify/index.js";
+import type { MusicEntry, RoomMusic } from "@/types/shared.js";
 
 vi.mock("@/lib/ws.js", () => ({ gateway: { on: vi.fn(), onConnect: vi.fn(), send: vi.fn() } }));
 
-import { useSpotifyStore } from "@/stores/spotify/index.js";
-import { useYouTubeStore } from "@/stores/youtube.js";
+import { useMusicStore } from "@/stores/music/index.js";
+import { useChatStore } from "@/stores/chat/index.js";
+import { useAuthStore } from "@/stores/auth.js";
 import { MusicPanel } from "../MusicPanel.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const spotifyInitial = useSpotifyStore.getState();
-const youtubeInitial = useYouTubeStore.getState();
-const session = { id: "s1", voiceChannelId: "vc", hostUserId: "me" } as ListeningSession;
-const playing: SpotifyPlayerState = {
-  paused: false,
-  position: 30_000,
-  duration: 200_000,
-  track_window: {
-    current_track: { uri: "spotify:track:1", name: "Song", artists: [{ name: "A" }, { name: "B" }], album: { name: "LP", images: [{ url: "art.jpg" }] }, duration_ms: 200_000 },
-  },
+const musicInitial = useMusicStore.getState();
+
+const flac: MusicEntry = {
+  id: "e1", source: "library", sourceId: "t1", title: "Harder, Better, Faster, Stronger", artist: "Daft Punk",
+  album: "Discovery", durationMs: 224_000, addedBy: "u1", addedByName: "maya", art: "http://flux.test/api/music/art/al1",
+  quality: { codec: "flac", lossless: true, bitDepth: 16, sampleRate: 44_100, bitrate: 1_000_000 },
 };
+const video: MusicEntry = {
+  id: "e2", source: "youtube", sourceId: "gAjR4_CbPpQ", title: "Around the World", artist: "Daft Punk",
+  durationMs: 240_000, addedBy: "u2", addedByName: "tim", art: "https://i.ytimg.com/vi/gAjR4_CbPpQ/mqdefault.jpg",
+};
+
+function room(changes: Partial<RoomMusic> = {}): RoomMusic {
+  return {
+    current: { entry: flac, startedAt: Date.now() - 30_000, pausedAt: null, loading: false },
+    queue: [video], serverTime: Date.now(), requests: true, library: true, ...changes,
+  };
+}
 
 let container: HTMLDivElement;
 let root: Root;
 
 const text = () => container.textContent ?? "";
-const render = () => act(async () => root.render(<MusicPanel voiceChannelId="vc" />));
+const render = () => act(async () => root.render(<MusicPanel />));
+const button = (label: string) =>
+  [...container.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === label || b.textContent === label);
 
 beforeEach(() => {
-  useSpotifyStore.setState(spotifyInitial, true);
-  useYouTubeStore.setState(youtubeInitial, true);
+  useMusicStore.setState(musicInitial, true);
+  useMusicStore.setState({ channelId: "vc" });
+  useAuthStore.setState({ user: { id: "u1", username: "maya" } as never });
+  useChatStore.setState({ members: [{ userId: "u1", role: "member" } as never] });
   container = document.createElement("div");
   root = createRoot(container);
 });
@@ -42,58 +53,107 @@ afterEach(() => {
 });
 
 describe("MusicPanel", () => {
-  it("asks to link Spotify first", async () => {
+  it("is ready to search with nothing playing, with no account to link", async () => {
     await render();
-    expect(text()).toContain("Link your Spotify account");
+    expect(text()).toContain("Nothing playing");
+    expect(container.querySelector('input[aria-label="Search for a track"]')).not.toBeNull();
+    expect(text()).not.toMatch(/Spotify|session/i);
   });
 
-  it("starts a jam session for the channel", async () => {
-    const startSession = vi.fn(async () => {});
-    useSpotifyStore.setState({ account: { linked: true }, startSession });
+  it("shows the track everyone hears, what the file is, and who queued what", async () => {
+    useMusicStore.setState({ room: room() });
     await render();
-
-    act(() => [...container.querySelectorAll("button")].find((b) => b.textContent === "Start jam session")!.click());
-    expect(startSession).toHaveBeenCalledWith("vc");
+    expect(text()).toContain("Harder, Better, Faster, Stronger");
+    expect(text()).toContain("Daft Punk · Discovery");
+    expect(text()).toContain("FLAC · 16-bit · 44.1 kHz");
+    expect(text()).toContain("0:30");
+    expect(text()).toContain("Around the World");
+    expect(text()).toContain("added by tim");
+    expect(container.querySelector('.music-queue [title="YouTube"]')).not.toBeNull();
+    expect(container.querySelector<HTMLImageElement>(".music-art")!.src).toMatch(/\/api\/music\/art\/al1\?w=\d+$/);
   });
 
-  it("shows the Spotify track, the queue and the host controls", async () => {
-    useSpotifyStore.setState({
-      account: { linked: true },
-      session,
-      isHost: true,
-      playerState: playing,
-      queue: [{ id: "q1", trackUri: "spotify:track:2", trackName: "Next Up", trackArtist: "C", source: "spotify" } as QueueItem],
+  it("sends play, pause and skip to the room", async () => {
+    const pause = vi.fn(async () => {});
+    const skip = vi.fn(async () => {});
+    const remove = vi.fn(async () => {});
+    useMusicStore.setState({ room: room(), pause, skip, remove });
+    await render();
+    await act(async () => button("Pause")!.click());
+    await act(async () => button("Skip")!.click());
+    await act(async () => button("Remove Around the World")!.click());
+    expect(pause).toHaveBeenCalled();
+    expect(skip).toHaveBeenCalled();
+    expect(remove).toHaveBeenCalledWith("e2");
+  });
+
+  it("says when this listener hears Opus, and why, with a way back on their connection", async () => {
+    const retryLossless = vi.fn();
+    useMusicStore.setState({ room: room(), retryLossless, playback: { quality: "opus", reason: "connection", bitrate: 160_000, buffering: false } });
+    await render();
+    expect(text()).toContain("Opus · 160 kbps on your connection");
+    await act(async () => button("Try lossless")!.click());
+    expect(retryLossless).toHaveBeenCalled();
+
+    useMusicStore.setState({ playback: { quality: "opus", reason: "budget", bitrate: 160_000, buffering: false } });
+    await render();
+    expect(text()).toContain("Opus · 160 kbps: the room is at its upload limit");
+    expect(button("Try lossless")).toBeUndefined();
+  });
+
+  it("waits for a YouTube track's audio and lets admins ask for its album", async () => {
+    const waiting = room({ current: { entry: video, startedAt: null, pausedAt: null, loading: true }, queue: [] });
+    useMusicStore.setState({ room: waiting });
+    await render();
+    expect(text()).toContain("Getting it from YouTube");
+    expect(text()).toContain("YouTube");
+    expect(button("Ask for this album")).toBeUndefined();
+
+    const requestAlbum = vi.fn(async () => {});
+    useChatStore.setState({ members: [{ userId: "u1", role: "admin" } as never] });
+    useMusicStore.setState({ requestAlbum });
+    await render();
+    await act(async () => button("Ask for this album")!.click());
+    expect(requestAlbum).toHaveBeenCalledWith("e2");
+    useMusicStore.setState({ requested: { e2: "Asked for Discovery. It arrives once approved in Volumes." } });
+    await render();
+    expect(text()).toContain("It arrives once approved in Volumes.");
+  });
+
+  it("shows what went wrong lately", async () => {
+    useMusicStore.setState({ room: room({ notice: { text: "Skipped Song: YouTube wouldn't give it", at: Date.now() } }) });
+    await render();
+    expect(text()).toContain("Skipped Song: YouTube wouldn't give it");
+  });
+
+  it("lists the library first, marked lossless, then YouTube, and plays a pick", async () => {
+    const add = vi.fn(async () => {});
+    useMusicStore.setState({
+      query: "harder",
+      add,
+      library: [{ id: "t1", title: "Harder, Better, Faster, Stronger", artist: "Daft Punk", album: "Discovery", durationMs: 224_000, quality: { codec: "flac", lossless: true } }],
+      youtube: [{ id: "liveliveliv", title: "Harder Better Faster Stronger (Live)", channel: "Daft Punk", durationMs: 330_000, thumbnail: "https://i.ytimg.com/x.jpg" }],
     });
     await render();
-
-    expect(container.querySelector(".music-track-name")?.textContent).toBe("Song");
-    expect(container.querySelector(".music-track-artist")?.textContent).toBe("A, B");
-    expect(container.querySelector(".music-progress-time")?.textContent).toBe("0:30");
-    expect(container.querySelector(".music-queue-count")?.textContent).toBe("1");
-    expect(text()).toContain("Next Up");
-    expect(text()).toContain("End session");
+    const sections = [...container.querySelectorAll(".music-results")].map((s) => s.getAttribute("aria-label"));
+    expect(sections).toEqual(["In the library", "YouTube"]);
+    const library = container.querySelector('[aria-label="In the library"]')!;
+    expect(library.textContent).toContain("Lossless");
+    expect(library.textContent).toContain("Daft Punk · Discovery · 3:44");
+    expect(container.querySelector('[aria-label="YouTube"]')!.textContent).toContain("5:30");
+    await act(async () => button("Play Harder, Better, Faster, Stronger now")!.click());
+    expect(add).toHaveBeenCalledWith("library", "t1", true);
+    await act(async () => button("Add Harder Better Faster Stronger (Live) to the queue")!.click());
+    expect(add).toHaveBeenCalledWith("youtube", "liveliveliv");
   });
 
-  it("prefers the YouTube track while one is loaded", async () => {
-    useSpotifyStore.setState({ account: { linked: true }, session, playerState: playing });
-    useYouTubeStore.setState({ youtubeTrack: { id: "v", name: "Video", artist: "Channel", imageUrl: "", durationMs: 1000 } });
+  it("says a song isn't in the library, and leaves the section out with no library at all", async () => {
+    useMusicStore.setState({ query: "obscure", library: [], youtubeSearching: true });
     await render();
-
-    expect(container.querySelector(".music-track-name")?.textContent).toBe("Video");
-  });
-
-  it("searches YouTube when a YouTube link is pasted", async () => {
-    const searchYouTube = vi.fn(async () => {});
-    const searchTracks = vi.fn(async () => {});
-    useSpotifyStore.setState({ account: { linked: true }, session, searchInput: "https://youtu.be/abc", searchTracks });
-    useYouTubeStore.setState({ searchYouTube });
+    expect(text()).toContain("Not in the library");
+    expect(text()).toContain("Searching YouTube");
+    useMusicStore.setState({ libraryStatus: "off" });
     await render();
-
-    act(() => {
-      container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    });
-    expect(searchYouTube).toHaveBeenCalledWith("https://youtu.be/abc");
-    expect(searchTracks).not.toHaveBeenCalled();
-    expect(useSpotifyStore.getState().searchSource).toBe("youtube");
+    expect(container.querySelector('[aria-label="In the library"]')).toBeNull();
   });
 });

@@ -256,51 +256,79 @@ export interface ProfileUpdate {
   bannerCss?: string | null;
 }
 
-export interface SpotifyAccount {
-  linked: boolean;
-  displayName?: string;
+/** What a track's audio is: `codec` as Jellyfin's probe names it (`flac`, `mp3`, ...). */
+export interface AudioQuality {
+  codec?: string;
+  lossless: boolean;
+  bitDepth?: number;
+  sampleRate?: number;
+  /** Bits per second. */
+  bitrate?: number;
 }
 
-export interface ListeningSession {
+/** A track in a room's music (crates/server/src/music/room.rs). */
+export interface MusicEntry {
   id: string;
-  voiceChannelId: string;
-  hostUserId: string;
-  currentTrackUri?: string;
-  currentTrackPositionMs: number;
-  isPlaying: number;
-  createdAt: string;
-  updatedAt: string;
+  source: "library" | "youtube";
+  /** The library item id, or the YouTube video id. */
+  sourceId: string;
+  title: string;
+  artist: string;
+  album?: string;
+  durationMs: number;
+  quality?: AudioQuality;
+  addedBy: string;
+  addedByName: string;
+  /** The cover: a library image on the Flux server, or the video's thumbnail. */
+  art?: string;
 }
 
-export interface QueueItem {
+/** The track playing: position 0 plays at server time `startedAt`; `pausedAt` while paused. */
+export interface MusicCurrent {
+  entry: MusicEntry;
+  startedAt: number | null;
+  pausedAt: number | null;
+  /** Waiting for its audio (a YouTube fetch). */
+  loading: boolean;
+}
+
+/** A voice room's music as the server sends it. */
+export interface RoomMusic {
+  current: MusicCurrent | null;
+  queue: MusicEntry[];
+  notice?: { text: string; at: number };
+  serverTime: number;
+  /** Admins can ask for a missing album (athion-books is set up). */
+  requests: boolean;
+  /** The server has a library at all. */
+  library: boolean;
+}
+
+export interface LibraryTrack {
   id: string;
-  sessionId: string;
-  trackUri: string;
-  trackName: string;
-  trackArtist: string;
-  trackAlbum?: string;
-  trackImageUrl?: string;
-  trackDurationMs: number;
-  addedByUserId: string;
-  position: number;
-  createdAt: string;
-  source: string;
+  title: string;
+  artist: string;
+  album?: string;
+  durationMs?: number;
+  art?: string;
+  quality: AudioQuality;
 }
 
-export interface SpotifyTrack {
-  uri: string;
-  name: string;
-  artists: { name: string }[];
-  album: { name: string; images: { url: string; width: number; height: number }[] };
-  duration_ms: number;
-}
-
-export interface YouTubeTrack {
+export interface YouTubeVideo {
   id: string;
   title: string;
   channel: string;
+  durationMs?: number;
   thumbnail: string;
-  durationMs: number;
+}
+
+/** A stream the server granted: the original file, or Opus from `startMs` (`reason: budget`). */
+export interface StreamGrant {
+  url: string;
+  quality: "original" | "opus";
+  startMs: number;
+  bitrate: number;
+  reason?: "budget";
 }
 
 // End-to-end encrypted calls (docs/E2EE.md). Binary values are standard base64; `epoch` is
@@ -340,7 +368,6 @@ export type WSClientEvent =
   | { type: "join_dm"; dmChannelId: string }
   | { type: "leave_dm"; dmChannelId: string }
   | { type: "update_activity"; activity: ActivityInfo | null }
-  | { type: "spotify_playback_control"; sessionId: string; action: string; trackUri?: string; positionMs?: number; source?: string }
   | { type: "update_status"; status: string }
   | { type: "play_sound"; channelId: string; soundId: string }
   | { type: "room_knock"; channelId: string }
@@ -366,10 +393,7 @@ export type WSServerEvent =
   | { type: "message_embeds"; messageId: string; channelId: string; embeds: Embed[]; suppressEmbeds?: boolean }
   | { type: "dm_message"; message: DMMessage }
   | { type: "activity_update"; userId: string; activity: ActivityInfo | null }
-  | { type: "spotify_queue_update"; sessionId: string; voiceChannelId: string; queueItem: QueueItem }
-  | { type: "spotify_queue_remove"; sessionId: string; voiceChannelId: string; itemId: string }
-  | { type: "spotify_playback_sync"; sessionId: string; voiceChannelId: string; action: string; trackUri?: string; positionMs?: number; source?: string; trackName?: string; trackArtist?: string; trackImageUrl?: string; trackDurationMs?: number }
-  | { type: "spotify_session_ended"; sessionId: string; voiceChannelId: string }
+  | { type: "music_state"; channelId: string; state: RoomMusic }
   | { type: "soundboard_play"; channelId: string; soundId: string; audioAttachmentId: string; audioFilename: string; volume: number; username: string }
   | { type: "room_created"; channel: Channel }
   | { type: "room_deleted"; channelId: string; serverId: string }

@@ -1,105 +1,115 @@
-import { useState, useEffect, useRef } from "react";
+import { useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { Pause, Play, SkipForward, Volume2, VolumeX } from "lucide-react";
-import { useSpotifyStore } from "@/stores/spotify/index.js";
-import { useYouTubeStore } from "@/stores/youtube.js";
-import { IconButton, Slider } from "@/components/ui/index.js";
-import { SpotifyIcon, YouTubeIcon } from "./SourceIcons.js";
-import type { NowPlaying } from "./useNowPlaying.js";
+import { useMusicStore } from "@/stores/music/index.js";
+import { useChatStore } from "@/stores/chat/index.js";
+import { useAuthStore } from "@/stores/auth.js";
+import { Button, IconButton, Slider, Spinner } from "@/components/ui/index.js";
+import type { MusicCurrent } from "@/types/shared.js";
+import { YouTubeIcon } from "./SourceIcons.js";
+import { artAt, fileQuality, formatTime, opusReason } from "./format.js";
+import { useRoomPosition } from "./useNowPlaying.js";
 
-function formatTime(ms: number) {
-  const s = Math.floor(ms / 1000);
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+/** What you hear: the file, Opus with the reason, or YouTube. */
+function QualityLine({ current }: { current: MusicCurrent }) {
+  const { playback, retryLossless } = useMusicStore(useShallow((s) => ({ playback: s.playback, retryLossless: s.retryLossless })));
+  const { entry } = current;
+  if (entry.source === "youtube") {
+    return <span className="music-track-source"><YouTubeIcon size={12} />YouTube</span>;
+  }
+  const opus = opusReason(playback);
+  if (opus) {
+    return (
+      <span className="music-track-source">
+        {opus}
+        {playback.reason === "connection" && (
+          <button type="button" className="music-track-action" onClick={retryLossless}>Try lossless</button>
+        )}
+      </span>
+    );
+  }
+  const file = fileQuality(entry.quality);
+  return file ? <span className="music-track-source">{file}</span> : null;
 }
 
-/** Position and length of the current track, from whichever player has it. */
-function usePlaybackPosition(source: NowPlaying["source"]) {
-  const spotify = useSpotifyStore(useShallow((s) => ({
-    paused: s.playerState?.paused ?? true,
-    position: s.playerState?.position ?? 0,
-    duration: s.playerState?.duration ?? 0,
-  })));
-  const youtube = useYouTubeStore(useShallow((s) => ({
-    paused: s.youtubePaused,
-    position: s.youtubeProgress,
-    duration: s.youtubeDuration,
-  })));
-  return source === "youtube" ? youtube : spotify;
+/** An admin's way to have a YouTube song's album brought into the library. */
+function AskForAlbum({ entryId }: { entryId: string }) {
+  const { requested, requestAlbum } = useMusicStore(useShallow((s) => ({ requested: s.requested[entryId], requestAlbum: s.requestAlbum })));
+  const [asking, setAsking] = useState(false);
+  if (requested) return <p className="music-request-answer">{requested}</p>;
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="music-request"
+      loading={asking}
+      onClick={() => {
+        setAsking(true);
+        void requestAlbum(entryId).finally(() => setAsking(false));
+      }}
+    >
+      Ask for this album
+    </Button>
+  );
 }
 
-/**
- * The Spotify SDK only reports position on state changes, so the bar extrapolates from the last
- * report while playing. A drag holds it until the seek is sent.
- */
-function useInterpolatedPosition(position: number, duration: number, paused: boolean, holding: boolean) {
-  const [displayed, setDisplayed] = useState(position);
-  const lastReport = useRef({ position, at: Date.now() });
-
-  useEffect(() => {
-    lastReport.current = { position, at: Date.now() };
-    setDisplayed(position);
-  }, [position]);
-
-  useEffect(() => {
-    if (paused || holding || duration <= 0) return;
-    const timer = setInterval(() => {
-      const { position: reported, at } = lastReport.current;
-      setDisplayed(Math.min(reported + Date.now() - at, duration));
-    }, 250);
-    return () => clearInterval(timer);
-  }, [paused, holding, duration]);
-
-  const jumpTo = (ms: number) => {
-    lastReport.current = { position: ms, at: Date.now() };
-    setDisplayed(ms);
-  };
-  return [displayed, jumpTo] as const;
+function useIsAdmin(): boolean {
+  return useChatStore((s) => {
+    const me = useAuthStore.getState().user?.id;
+    const role = s.members.find((m) => m.userId === me)?.role;
+    return role === "owner" || role === "admin";
+  });
 }
 
-export function MusicNowPlaying({ track }: { track: NowPlaying }) {
-  const { paused, position, duration } = usePlaybackPosition(track.source);
-  const [scrubbing, setScrubbing] = useState(false);
-  const [displayed, jumpTo] = useInterpolatedPosition(position, duration, paused, scrubbing);
-  const { volume, setVolume, seek, play, pause, skip } = useSpotifyStore(useShallow((s) => ({
+export function MusicNowPlaying({ current }: { current: MusicCurrent }) {
+  const position = useRoomPosition(current);
+  const [scrub, setScrub] = useState<number | null>(null);
+  const { volume, setVolume, seek, play, pause, skip, notice, requests } = useMusicStore(useShallow((s) => ({
     volume: s.volume, setVolume: s.setVolume, seek: s.seek, play: s.play, pause: s.pause, skip: s.skip,
+    notice: s.room?.notice, requests: s.room?.requests ?? false,
   })));
+  const admin = useIsAdmin();
+  const { entry, loading } = current;
+  const paused = current.startedAt === null;
   const muted = volume === 0;
+  const shown = scrub ?? position;
 
   return (
     <div className="music-now-playing">
-      {track.albumArtUrl
-        ? <img src={track.albumArtUrl} alt="" className="music-art" crossOrigin="anonymous" />
+      {entry.art
+        ? <img src={artAt(entry.art, 300)} alt="" className="music-art" data-source={entry.source} />
         : <span className="music-art music-art-empty" aria-hidden="true" />}
 
       <div className="music-track-info">
-        <span className="music-track-name">{track.name}</span>
-        <span className="music-track-artist">{track.artist}</span>
-        <span className="music-track-source">
-          {track.source === "youtube" ? <YouTubeIcon size={12} /> : <SpotifyIcon size={12} />}
-          {track.source === "youtube" ? "YouTube" : "Spotify"}
-        </span>
+        <span className="music-track-name">{entry.title}</span>
+        <span className="music-track-artist">{entry.album ? `${entry.artist} · ${entry.album}` : entry.artist}</span>
+        <QualityLine current={current} />
       </div>
+
+      {notice && <p className="music-notice" role="status">{notice.text}</p>}
 
       <div className="music-progress">
         <Slider
           aria-label="Position"
           min={0}
-          max={Math.max(duration, 1)}
+          max={Math.max(entry.durationMs, 1)}
           step={1000}
-          value={Math.min(displayed, duration)}
-          disabled={duration <= 0}
+          value={shown}
+          disabled={loading}
           formatValue={formatTime}
-          onPointerDown={() => setScrubbing(true)}
-          onChange={jumpTo}
+          onChange={setScrub}
           onCommit={(ms) => {
-            setScrubbing(false);
-            jumpTo(ms);
-            seek(ms);
+            setScrub(null);
+            void seek(ms);
           }}
         />
         <div className="music-progress-times">
-          <span className="music-progress-time">{formatTime(displayed)}</span>
-          <span className="music-progress-time">{formatTime(duration)}</span>
+          {loading ? (
+            <span className="music-progress-time music-loading"><Spinner size={12} />Getting it from YouTube</span>
+          ) : (
+            <span className="music-progress-time">{formatTime(shown)}</span>
+          )}
+          <span className="music-progress-time">{formatTime(entry.durationMs)}</span>
         </div>
       </div>
 
@@ -110,9 +120,10 @@ export function MusicNowPlaying({ track }: { track: NowPlaying }) {
             variant="secondary"
             label={paused ? "Play" : "Pause"}
             icon={paused ? <Play /> : <Pause />}
-            onClick={() => (paused ? play() : pause())}
+            disabled={loading}
+            onClick={() => void (paused ? play() : pause())}
           />
-          <IconButton size="lg" label="Skip" icon={<SkipForward />} onClick={() => skip()} />
+          <IconButton size="lg" label="Skip" icon={<SkipForward />} onClick={() => void skip()} />
         </div>
         <div className="music-volume">
           <IconButton
@@ -131,6 +142,8 @@ export function MusicNowPlaying({ track }: { track: NowPlaying }) {
           />
         </div>
       </div>
+
+      {admin && requests && entry.source === "youtube" && <AskForAlbum entryId={entry.id} />}
     </div>
   );
 }
