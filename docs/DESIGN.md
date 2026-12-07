@@ -306,7 +306,13 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   Rename edits the name in place (Enter or leaving the field saves, Escape cancels), Delete asks
   first. Members shows what you may do to someone (Promote or Demote; Remove, in the danger color,
   last) only on the row you point at or tab to, and only to those who may do it; Remove asks first
-  and says there is no way back, as Leave server does.
+  and says there is no way back, as Leave server does. Audit log, listed for admins only, is rows
+  on hairlines, newest first: the actor's 24px avatar, one plain sentence ("noah made tim an
+  admin", "noah deleted a message by tim in general") with the names in the body color and the
+  words between them a step quieter, and when it happened, today's time or else the date, in
+  tabular numbers, the full date on hover. Two Selects above narrow it (a kind of action, who
+  acted); Load more ends the list; when there is nothing, one line says so and whether the
+  filters are why; a footnote says how long entries are kept (90 days).
 - **Voice**: tiles on raised surfaces with the speaking ring, name, and mute and deafen state.
   Tiles shrink to 176px before the grid scrolls, so nine people fit the smallest window. Other
   people's mute and deafen marks are `--text-muted`; your own muted mic is the one in danger. A

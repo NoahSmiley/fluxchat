@@ -16,6 +16,7 @@ use axum::{
 use serde::Deserialize;
 use std::sync::Arc;
 
+use crate::audit::{self, Action, Target};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::membership;
@@ -62,12 +63,27 @@ pub async fn update_server(
 
     if let Some(name) = body.name {
         crate::validation::validate_server_name(&name).map_err(AppError::bad_request)?;
-        server.name = name.trim().to_string();
+        let old_name = std::mem::replace(&mut server.name, name.trim().to_string());
         sqlx::query("UPDATE servers SET name = ? WHERE id = ?")
             .bind(&server.name)
             .bind(&server_id)
             .execute(&state.db)
             .await?;
+        let mut changes = audit::Changes::new();
+        audit::change(&mut changes, "name", &*old_name, &*server.name);
+        if !changes.is_empty() {
+            let target = Target::new("server", &server_id, &old_name);
+            let action = Action::ServerUpdate;
+            audit::record(
+                &state.db,
+                &server_id,
+                &user.id,
+                action,
+                target,
+                Some(changes.into()),
+            )
+            .await;
+        }
     }
 
     state

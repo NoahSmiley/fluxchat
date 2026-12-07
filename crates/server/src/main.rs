@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 use tower_http::set_header::SetResponseHeaderLayer;
 
-use flux_server::{config::Config, db, polls, profile_images, routes, AppState};
+use flux_server::{audit, config::Config, db, polls, profile_images, routes, AppState};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -49,6 +49,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if stale_rooms > 0 {
         tracing::info!("Removed {stale_rooms} stale room(s)");
     }
+
+    // Audit log entries are kept for 90 days: swept now and every few hours.
+    audit::spawn_sweeper(db.clone());
 
     routes::youtube::log_yt_dlp_version().await;
 

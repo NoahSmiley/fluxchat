@@ -29,14 +29,15 @@ signs the tokens that admit them to a room.
   the `attachments` table.
 - **Routes.** `src/routes/` holds one module per area (servers and channels, rooms, messages and search,
   threads, DMs, users, DM keys, voice, files and link previews, Spotify, YouTube, soundboard, emoji,
-  stickers, SSO). Every handler that needs a user takes the `AuthUser` extractor
+  stickers, SSO, the audit log). Every handler that needs a user takes the `AuthUser` extractor
   (`src/middleware/auth.rs`), which accepts the session token as `Authorization: Bearer`, or as the
   `better-auth.session_token` cookie (the name dates from the Better Auth days). CORS mirrors the
   request origin, with credentials. JSON answers go out brotli-compressed to clients that ask for it,
   as the desktop webviews do over TLS (`src/routes/mod.rs`).
 - **Startup.** Rooms are deleted on boot, because their cleanup timers only live in memory, open
-  polls get their end timers again ("Polls", below), the archive sweep for threads starts, and the
-  server logs whether `yt-dlp` is available.
+  polls get their end timers again ("Polls", below), the archive sweep for threads starts, audit log
+  entries older than 90 days are swept (and every six hours after), and the server logs whether
+  `yt-dlp` is available.
 
 ## Authentication
 
@@ -540,6 +541,27 @@ routes in `src/routes/threads.rs`). Channels only: DMs are end-to-end encrypted 
   their own connections included, gets `member_left`; their app drops the server, hangs up its call
   and opens their direct messages. Sign-in never adds an existing account to a server and there
   are no invites, so nobody who left or was removed can come back on their own.
+- **The audit log** (`crate::audit`, table `audit_log`) records what admins do: role changes,
+  removals, moving someone into another room; creating, editing (name, bitrate, lock) and deleting
+  channels and categories, and reordering them (one entry per reorder); deleting someone else's
+  message (its author and channel, never its text); custom emoji added and deleted; soundboard
+  sounds added, edited and deleted; renaming the server. Pins and stickers have their actions
+  (`message_pin`, `message_unpin`, `sticker_create`, `sticker_update`, `sticker_delete`). Each entry
+  holds who acted, the action, the target's kind, id and name at the time (so it still reads after
+  a rename or a deletion) and details as JSON (old and new values, a deleted category's channels).
+  A route calls `audit::record` once its change has succeeded; recording never fails the action,
+  it only logs. What anyone may do, or what happens on its own, isn't recorded: a room's runner
+  opening, renaming, locking or closing it, or empty rooms cleaned up. An admin changing or deleting
+  a room someone else runs is.
+- **Reading it.** `GET /api/servers/{serverId}/audit-log`, for admins (403 for anyone else): newest
+  first, 50 at a time, `cursor` the last entry's id; `action` takes one action or several
+  (comma-separated) and `actor` a user id. Each entry comes with the actor's name and avatar
+  (absolute, like every profile image), and the page with everyone who appears in the log (for the
+  who filter) and `retentionDays`. Times are UTC with microseconds, all one width, so text order is
+  time order; entries made in the same instant are ordered by id. Indexes on (server, time),
+  (server, actor, time) and (server, action, time) keep each filter on an index from the cursor down.
+- **Retention.** Entries are kept for 90 days. One statement deletes older ones, reading the
+  (server, time) index from each server's oldest entry, at startup and every six hours.
 
 ## End-to-end encryption
 

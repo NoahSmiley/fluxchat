@@ -4,6 +4,7 @@ import type {
   ReorderItem, Server, ServerWithRole, SessionUser, SoundboardSound, SpotifyAccount, SpotifyTrack, Sticker, Thread,
   UpdateChannelRequest, UpdateServerRequest, UserProfile, YouTubeTrack
 } from "@/types/shared.js";
+import type { AuditLogPage } from "@/types/shared.js";
 import { API_BASE } from "@/lib/serverUrl.js";
 import { authHeaders, cursorQuery, del, get, getStoredToken, patch, post, put, setStoredToken } from "./base.js";
 
@@ -337,3 +338,13 @@ export const unfollowThread = (threadId: string) => del(`/threads/${threadId}/fo
 
 /** An admin takes someone out of the server. */
 export const removeMember = (serverId: string, userId: string) => del(`/servers/${serverId}/members/${userId}`);
+
+/** A page of the server's audit log (admins only): `actions` narrows it to those, `actorId` to who acted. */
+export function getAuditLog(serverId: string, { actions, actorId, cursor }: { actions?: readonly string[]; actorId?: string; cursor?: number } = {}) {
+  const params = new URLSearchParams();
+  if (actions?.length) params.set("action", actions.join(","));
+  if (actorId) params.set("actor", actorId);
+  if (cursor !== undefined) params.set("cursor", String(cursor));
+  const query = params.toString();
+  return get<AuditLogPage>(`/servers/${serverId}/audit-log${query ? `?${query}` : ""}`);
+}

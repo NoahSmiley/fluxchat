@@ -26,6 +26,47 @@ export interface UpdateServerRequest {
   name?: string;
 }
 
+/** What the owner or an admin did to a server (the server's `crate::audit` says what each holds). */
+export type AuditAction =
+  | "member_role_update" | "member_remove" | "member_move"
+  | "channel_create" | "channel_update" | "channel_delete" | "channel_reorder"
+  | "message_delete" | "message_pin" | "message_unpin"
+  | "emoji_create" | "emoji_delete"
+  | "sticker_create" | "sticker_update" | "sticker_delete"
+  | "sound_create" | "sound_update" | "sound_delete"
+  | "server_update";
+
+export interface AuditActor {
+  id: string;
+  username: string;
+  image: string | null;
+}
+
+export interface AuditEntry {
+  id: number;
+  action: AuditAction;
+  /** member, channel, voice_channel, category, room, channels, message, emoji, sticker, sound, server. */
+  targetType: string;
+  targetId: string | null;
+  /** The target's name when it was done (a message's: its author's). */
+  targetName: string | null;
+  /** Old and new values (`{ from, to }`) and the like, by action. */
+  details: Record<string, unknown>;
+  createdAt: string;
+  actor: AuditActor;
+}
+
+/** A page of a server's audit log, newest first. */
+export interface AuditLogPage {
+  items: AuditEntry[];
+  /** The last entry's id: pass it back for the next, older page. */
+  cursor: number | null;
+  hasMore: boolean;
+  /** Everyone who appears in the log. */
+  actors: AuditActor[];
+  retentionDays: number;
+}
+
 export interface SoundboardSound {
   id: string;
   serverId: string;

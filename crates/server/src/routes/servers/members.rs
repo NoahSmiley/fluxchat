@@ -4,8 +4,10 @@ use axum::{
     Json,
 };
 use serde::Deserialize;
+use serde_json::json;
 use std::sync::Arc;
 
+use crate::audit::{self, Action, Target};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::membership;
@@ -68,9 +70,15 @@ pub async fn remove_member(
     if target_user_id == user.id {
         return Err(AppError::bad_request("You can't remove yourself"));
     }
-    let target_role = membership::role(&state.db, &target_user_id, &server_id)
-        .await?
-        .ok_or_else(|| AppError::not_found("Member not found"))?;
+    let (target_role, target_name) = sqlx::query_as::<_, (String, String)>(
+        r#"SELECT m.role, u.username FROM memberships m JOIN "user" u ON u.id = m.user_id
+           WHERE m.user_id = ? AND m.server_id = ?"#,
+    )
+    .bind(&target_user_id)
+    .bind(&server_id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::not_found("Member not found"))?;
     match target_role.as_str() {
         "owner" => return Err(AppError::forbidden("The owner can't be removed")),
         "admin" if caller_role.as_deref() != Some("owner") => {
@@ -80,6 +88,15 @@ pub async fn remove_member(
     }
 
     depart(&state, &server_id, &target_user_id).await?;
+    audit::record(
+        &state.db,
+        &server_id,
+        &user.id,
+        Action::MemberRemove,
+        Target::new("member", &target_user_id, &target_name),
+        Some(json!({ "role": target_role })),
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -135,14 +152,16 @@ pub async fn update_member_role(
         return Err(AppError::forbidden("Insufficient permissions"));
     }
 
-    let (target_role, role_updated_at) = sqlx::query_as::<_, (String, Option<String>)>(
-        "SELECT role, role_updated_at FROM memberships WHERE user_id = ? AND server_id = ?",
-    )
-    .bind(&target_user_id)
-    .bind(&server_id)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::not_found("Member not found"))?;
+    let (target_role, role_updated_at, target_name) =
+        sqlx::query_as::<_, (String, Option<String>, String)>(
+            r#"SELECT m.role, m.role_updated_at, u.username FROM memberships m
+               JOIN "user" u ON u.id = m.user_id WHERE m.user_id = ? AND m.server_id = ?"#,
+        )
+        .bind(&target_user_id)
+        .bind(&server_id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::not_found("Member not found"))?;
 
     if target_role == "owner" {
         return Err(AppError::forbidden("Cannot change owner role"));
@@ -176,6 +195,17 @@ pub async fn update_member_role(
     .bind(&server_id)
     .execute(&state.db)
     .await?;
+    if target_role != body.role {
+        audit::record(
+            &state.db,
+            &server_id,
+            &user.id,
+            Action::MemberRoleUpdate,
+            Target::new("member", &target_user_id, &target_name),
+            Some(json!({ "from": target_role, "to": body.role })),
+        )
+        .await;
+    }
 
     state
         .gateway

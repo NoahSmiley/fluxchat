@@ -392,4 +392,26 @@ CREATE TABLE IF NOT EXISTS "thread_members" (
     user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
     joined_at TEXT NOT NULL,
     PRIMARY KEY (thread_id, user_id)
-)
+);
+
+-- The audit log: what the owner and admins did to a server (crate::audit). target_name is the
+-- target's name at the time, so an entry still reads after a rename or a deletion, and details
+-- is JSON (old and new values, say). created_at is UTC with microseconds, all one width, so text
+-- order is time order. Entries older than 90 days are swept.
+CREATE TABLE IF NOT EXISTS "audit_log" (
+    id INTEGER PRIMARY KEY,
+    server_id TEXT NOT NULL REFERENCES "servers"(id) ON DELETE CASCADE,
+    actor_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target_type TEXT NOT NULL,
+    target_id TEXT,
+    target_name TEXT,
+    details TEXT,
+    created_at TEXT NOT NULL
+);
+-- A server's entries newest first: all of them, by who acted, and by action. Each index ends in
+-- the row id, which orders entries made in the same instant. The sweep reads the first from each
+-- server's oldest entry.
+CREATE INDEX IF NOT EXISTS idx_audit_log_server_time ON audit_log(server_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_audit_log_server_actor_time ON audit_log(server_id, actor_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_audit_log_server_action_time ON audit_log(server_id, action, created_at)

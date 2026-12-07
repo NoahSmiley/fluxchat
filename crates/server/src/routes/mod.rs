@@ -1,3 +1,4 @@
+pub mod audit_log;
 pub mod auth;
 pub mod dms;
 pub mod emojis;
@@ -229,11 +230,12 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/threads/{threadId}/follow",
             put(threads::follow_thread).delete(threads::unfollow_thread),
         )
-        // Moderation: admins remove members (`members/me`, above, is leaving).
+        // Moderation: admins remove members (`members/me`, above, is leaving) and read the audit log.
         .route(
             "/servers/{serverId}/members/{userId}",
             delete(servers::remove_member),
-        );
+        )
+        .route("/servers/{serverId}/audit-log", get(audit_log::list));
 
     Router::new()
         .nest("/api/auth", auth_routes)

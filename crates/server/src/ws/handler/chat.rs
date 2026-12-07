@@ -2,6 +2,7 @@ use sqlx::{SqliteConnection, SqlitePool};
 use std::sync::Arc;
 
 use super::Connection;
+use crate::audit;
 use crate::embeds::urls::message_links;
 use crate::membership;
 use crate::models::{Attachment, Message};
@@ -381,6 +382,19 @@ pub(super) async fn delete_message(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    if !by_author {
+        let action = audit::Action::MessageDelete;
+        let actor = &conn.user.id;
+        audit::record_message(
+            &state.db,
+            actor,
+            action,
+            &message_id,
+            &sender_id,
+            &channel_id,
+        )
+        .await;
+    }
 
     let event = ServerEvent::MessageDelete {
         message_id,
