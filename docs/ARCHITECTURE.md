@@ -348,6 +348,11 @@ The gateway is one WebSocket per client at `/gateway`. Messages are JSON objects
   `dm_key_share`) and linking messages (`dm_link`), relayed between one user's own connections only.
 - **State.** `GatewayState` holds the connected clients, which channels each one subscribes to, who is
   in which voice room, and room cleanup timers. All of it is in memory and resets with the process.
+- **Keepalive.** The server sends every connection a WebSocket ping every 30 seconds and closes one it
+  has heard nothing from (no frame of any kind, a pong included) for 75 seconds, as a disconnect: a
+  phone that slept or changed networks without closing would otherwise look connected, and keep its
+  own notifications from being sent. A connection that falls 8 MB behind on its events is closed too
+  (`ws/gateway/outbox.rs`).
 
 Channel messages are written through the gateway: the server validates and stores them, then broadcasts
 them to the channel's subscribers. A client without a socket (the iPhone's reply from a notification)
