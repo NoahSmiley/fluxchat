@@ -1,12 +1,11 @@
 //! Voice runs natively (crates/flux-voice); the web client drives it through these commands and
 //! hears back through `voice-event` events (participants, speaking, connection state, stats,
-//! devices, model switches, frame encryption per participant).
+//! devices, noise suppression off for a reason, frame encryption per participant).
 //!
 //! The native stream (screen share captured and encoded in hardware, docs/STREAMING.md) is
 //! driven by the `stream_*` commands and reports on the same channel (`streamState`,
 //! `streamStats` once a second, `streamEncryption`). The webview still watches screen shares.
 
-use flux_voice::models::ModelEntry;
 use flux_voice::{
     ClientConfig, CpalBackend, DeviceList, EncryptionState, JoinInfo, JoinRequest, SettingsPatch,
     StreamCaps, StreamClient, StreamCodec, StreamInfo, StreamRequest, StreamTarget, VoiceClient,
@@ -45,7 +44,8 @@ pub struct Stream(StreamClient);
 
 /// Where the DPDFNet-2 weights are looked up: the copy bundled as a resource, then a copy in
 /// the app data directory. Without either, FLUX_AUDIO_MODELS_DIR is consulted, and failing
-/// that the engine runs DeepFilterNet3 and says why. Nothing is downloaded at runtime.
+/// that calls go on without noise suppression and the app says why. Nothing is downloaded at
+/// runtime.
 fn models_dir(app: &AppHandle) -> Option<std::path::PathBuf> {
     let paths = app.path();
     [paths.resource_dir(), paths.app_data_dir()]
@@ -60,15 +60,6 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
     let handle = app.clone();
     let events = Arc::new(move |event: VoiceEvent| {
         match &event {
-            VoiceEvent::Model {
-                fallback: Some(reason),
-                ..
-            } => log::warn!("voice: {reason}"),
-            VoiceEvent::Model {
-                model,
-                error: Some(e),
-                ..
-            } => log::warn!("voice: switching to {model} failed: {e}"),
             VoiceEvent::Encryption {
                 identity,
                 state:
@@ -100,9 +91,10 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Push-to-talk and push-to-mute from the global input hook, applied without a round trip
-/// through the webview. While deafened, holding the key changes nothing (as in the client).
-#[cfg_attr(not(windows), allow(dead_code))]
+/// Push-to-talk and push-to-mute from the global input hook (Windows) or event tap (macOS),
+/// applied without a round trip through the webview. While deafened, holding the key changes
+/// nothing (as in the client).
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 pub fn hold(app: &AppHandle, push_to_talk: bool, down: bool) {
     let Some(voice) = app.try_state::<Voice>() else {
         return;
@@ -123,19 +115,14 @@ pub async fn voice_devices(app: AppHandle) -> Result<DeviceList, String> {
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-pub fn voice_models(voice: State<'_, Voice>) -> Vec<ModelEntry> {
-    voice.0.models()
-}
-
-/// Applies settings (all, or just the changed ones). Switching the noise model resolves once
-/// the new model is built and handed to the engine.
+/// Applies settings (all, or just the changed ones). Turning noise suppression on during a call
+/// resolves once the model is built and handed to the engine.
 ///
 /// The web client sends all its saved settings as it starts, so from its first `voice_configure`
-/// the voice client knows the user's noise model: it builds it in the background (or the new
-/// one, should the setting change before a call) and keeps it, so the first join does not wait
-/// for it. Nothing is built before the webview has loaded, and this command does not wait for
-/// the build.
+/// the voice client knows whether noise suppression is on: it builds the model in the background
+/// (or later, should it be turned on before a call) and keeps it, so the first join does not
+/// wait for it. Nothing is built before the webview has loaded, and this command does not wait
+/// for the build.
 #[tauri::command]
 pub async fn voice_configure(
     voice: State<'_, Voice>,

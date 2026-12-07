@@ -21,7 +21,8 @@
 //! The capture and playout threads run at real-time priority ([`rt`]).
 //!
 //! * [`client::VoiceClient`]: the API the desktop shell drives (join, leave,
-//!   mute, deafen, volumes, devices, noise models, mic test, stats, events).
+//!   mute, deafen, volumes, devices, noise suppression, mic test, stats,
+//!   events).
 //! * [`audio::AudioRuntime`]: devices, the capture thread and the playout,
 //!   running while a call or the mic test needs them.
 //! * [`backend`]: the device seam, implemented by [`cpal_backend`] for real
@@ -42,7 +43,6 @@ pub mod client;
 pub mod cpal_backend;
 pub mod e2ee;
 pub mod events;
-pub mod models;
 mod playout;
 mod rt;
 pub mod settings;
@@ -56,7 +56,7 @@ pub use backend::{AudioBackend, DeviceInfo, DeviceList, StreamFormat};
 pub use client::{ClientConfig, JoinInfo, JoinRequest, VoiceClient};
 pub use cpal_backend::CpalBackend;
 pub use e2ee::EncryptionState;
-pub use events::{ConnectionState, EventSink, Participant, VoiceEvent, VoiceStats};
+pub use events::{ConnectionState, EventSink, NoiseOff, Participant, VoiceEvent, VoiceStats};
 pub use settings::{SettingsPatch, VoiceSettings};
 pub use stream::{
     StreamCaps, StreamClient, StreamCodec, StreamInfo, StreamMode, StreamPreset, StreamRequest,

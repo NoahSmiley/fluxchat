@@ -6,6 +6,14 @@
   the global push-to-talk path into the engine and the audio workers' MMCSS priority. The push-to-talk
   hook (`src-tauri/src/global_keys.rs`, Windows only) changed since, to report presses over the page's
   channel (53f6043), and hasn't been compiled on Windows: build it there before a release.
+- Push-to-talk in other apps on macOS (`src-tauri/src/global_keys_mac.rs`) is unit-tested and
+  compiled, but the tap itself has not run with Input Monitoring granted: try it on a Mac before a
+  release. Windows' hook doesn't check a hold against the keyboard when focus moves, after sleep or
+  when an elevated window takes the input, as the macOS tap does; a key-up it misses leaves the
+  hold until the next press.
+- DPDFNet-2 runs while muted and deafened, about nine tenths of a call's CPU (332 ms of CPU a second
+  against 50 without it). Pausing it then would need a start without the quiet first moments a cold
+  model has (`docs/ARCHITECTURE.md`, "Starts and switches").
 - The native voice engine's reports (`voice-event`: participants, speaking, the call's connection,
   frame decryption, stats, devices, the stream's state) still arrive as app events, which any page or
   frame allowed to emit events can fake (the pop-outs; on Windows, the Spotify player's frame). None

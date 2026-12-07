@@ -48,6 +48,19 @@ devtools = ["tauri/devtools"]
 # and capabilities (src/acl_tests.rs).
 tauri = { version = "2", features = ["test"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Push-to-talk outside the app (src/global_keys_mac.rs): the workspace notifications after which a
+# hold is checked. Already in the build through Tauri, with these features.
+block2 = "0.6.2"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSWorkspace"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSNotification",
+    "NSOperation",
+    "NSString",
+    "block2",
+] }
+
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = [
     "Win32_Foundation",

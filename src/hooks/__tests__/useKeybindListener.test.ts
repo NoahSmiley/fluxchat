@@ -172,6 +172,13 @@ describe("the global hold-key hook (Windows)", () => {
     expect(voice.setMuted).toHaveBeenLastCalledWith(false, true);
   });
 
+  it("asks for no permission, which Windows' hook doesn't need", async () => {
+    bind("push-to-talk", "KeyV");
+    await vi.waitFor(() => expect(lastChannel()).toBeDefined());
+    window.dispatchEvent(new Event("focus"));
+    expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "global_key_access")).toEqual([]);
+  });
+
   it("takes nothing once the page stops listening", async () => {
     bind("push-to-talk", "KeyV");
     await vi.waitFor(() => expect(lastChannel()).toBeDefined());

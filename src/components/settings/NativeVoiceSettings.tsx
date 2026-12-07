@@ -1,12 +1,12 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import {
-  nativeVoice, useNativeVoiceStore, type NativeDevice, type NativeModel,
+  nativeVoice, useNativeVoiceStore, type NativeDevice, type NoiseOffReason,
 } from "@/stores/voice/native.js";
 import { dbg } from "@/lib/debug.js";
-import { Button, Select, type SelectOption } from "@/components/ui/index.js";
-import { SettingsError, SettingsRow } from "./SettingsSection.js";
+import { Button } from "@/components/ui/index.js";
+import { SettingsError, SettingsRow, ToggleRow } from "./SettingsSection.js";
 import { LevelMeter, MeterScale } from "./LevelMeter.js";
 
 /** The engine's devices, refreshed when it reports a change (plug, unplug, default moved). */
@@ -20,83 +20,44 @@ export function useNativeDevices(): { inputs: NativeDevice[]; outputs: NativeDev
   return devices ?? { inputs: [], outputs: [] };
 }
 
-function useNativeModels(): NativeModel[] {
-  const [models, setModels] = useState<NativeModel[]>([]);
-  useEffect(() => {
-    nativeVoice.models().then(setModels).catch((e) => dbg("voice", "Listing noise models failed", e));
-  }, []);
-  return models;
-}
-
 /** Milliseconds, to the precision that matters at that size. */
 export const ms = (v: number) => (v < 0.1 ? v.toFixed(2) : v < 10 ? v.toFixed(1) : v.toFixed(0));
 
-function modelLabel(m: NativeModel) {
-  const tag = m.isDefault ? " (default)" : m.isLight ? " (light)" : "";
-  return `${m.name}${tag}${m.available ? "" : " (unavailable)"}`;
-}
+/** Why noise suppression is off although it is on, under its switch. */
+const OFF_NOTE: Record<NoiseOffReason, string> = {
+  unavailable: "Off for this session: its model couldn't load.",
+  tooSlow: "Off for this session: this computer couldn't keep up with it.",
+};
 
-function modelCost(m: NativeModel) {
-  const delay = m.latencyMs > 0 ? `${ms(m.latencyMs)} ms delay` : "No added delay";
-  return `${delay}, ${ms(m.cpuMs)} ms per 10 ms of audio`;
-}
-
-function modelDescription(m: NativeModel) {
-  if (m.id === "off") return m.description;
-  const delay = m.latencyMs > 0 ? `Adds ${ms(m.latencyMs)} ms of delay` : "Adds no delay";
-  return `${m.description}. ${delay} and takes about ${ms(m.cpuMs)} ms of processing per 10 ms of audio.`;
-}
-
-/** The noise model picker: what each model costs, and why the default was replaced if it was. */
-export function NoiseModelRow() {
-  const { noiseModel, setNoiseModel } = useVoiceStore(useShallow((s) => ({
-    noiseModel: s.audioSettings.noiseModel,
-    setNoiseModel: s.setNoiseModel,
+/** Noise suppression on or off, and why it is off when it should be on. */
+export function NoiseSuppressionRow() {
+  const { on, updateAudioSetting } = useVoiceStore(useShallow((s) => ({
+    on: s.audioSettings.noiseSuppression,
+    updateAudioSetting: s.updateAudioSetting,
   })));
-  const { fallback, error } = useNativeVoiceStore(useShallow((s) => ({ fallback: s.modelFallback, error: s.modelError })));
-  const models = useNativeModels();
-  const id = useId();
-  const selected = models.find((m) => m.id === noiseModel);
-  const options: SelectOption<string>[] = models.map((m) => ({
-    value: m.id,
-    label: modelLabel(m),
-    description: m.id === "off" ? m.description : `${m.description}. ${modelCost(m)}.`,
-    disabled: !m.available,
-  }));
-
-  const notes = (selected?.note || fallback || error) && (
-    <div className="settings-notes">
-      {selected?.note && <p className="settings-note">{selected.note}</p>}
-      {fallback && <p className="settings-note">{fallback}</p>}
-      {error && <SettingsError>{error}</SettingsError>}
-    </div>
-  );
+  const { off, error } = useNativeVoiceStore(useShallow((s) => ({ off: s.noiseOff, error: s.noiseError })));
+  const note = on && off ? OFF_NOTE[off] : null;
 
   return (
-    <SettingsRow
+    <ToggleRow
       label="Noise suppression"
-      htmlFor={id}
-      description={selected ? modelDescription(selected) : "Removes background noise from your microphone"}
-      alignTop
-      below={notes}
-    >
-      <Select
-        id={id}
-        value={selected ? noiseModel : null}
-        onChange={setNoiseModel}
-        options={options}
-        placeholder={models.length ? "Choose a model" : "Loading models"}
-        width={240}
-      />
-    </SettingsRow>
+      description="Removes background noise from your microphone, typing included. Adds 50 ms of delay."
+      checked={on}
+      onChange={(v) => updateAudioSetting("noiseSuppression", v)}
+      below={(note || error) && (
+        <div className="settings-notes">
+          {note && <p className="settings-note">{note}</p>}
+          {error && <SettingsError>{error}</SettingsError>}
+        </div>
+      )}
+    />
   );
 }
 
-/** Plays the processed microphone back (in or out of a call) to compare noise models. */
+/** Plays the processed microphone back (in or out of a call), to hear what noise suppression does. */
 export function MicTest() {
   const running = useNativeVoiceStore((s) => s.micTest);
   const [error, setError] = useState<string | null>(null);
-  const models = useNativeModels();
 
   // Leaving the settings stops the test.
   useEffect(() => () => {
@@ -120,12 +81,12 @@ export function MicTest() {
   return (
     <SettingsRow
       label={running ? "Playing your microphone back" : "Hear yourself"}
-      description="Your microphone after processing, exactly as others hear it. Use headphones, and switch the noise model while it runs to compare."
+      description="Your microphone after processing, exactly as others hear it. Use headphones, and turn noise suppression off and on while it runs to compare."
       alignTop
       below={(running || error) && (
         <>
           {error && <SettingsError>{error}</SettingsError>}
-          {running && <MicTestReadout models={models} />}
+          {running && <MicTestReadout />}
         </>
       )}
     >
@@ -137,12 +98,11 @@ export function MicTest() {
 }
 
 /**
- * The mic test's instruments: input and processed levels, and what the model costs on this
+ * The mic test's instruments: input and processed levels, and what the processing costs on this
  * computer. It follows the engine's stats (10 Hz in the test) itself, so the row around it doesn't.
  */
-function MicTestReadout({ models }: { models: NativeModel[] }) {
+function MicTestReadout() {
   const stats = useNativeVoiceStore((s) => (s.micTest && s.stats?.micTest ? s.stats : null));
-  const modelName = models.find((m) => m.id === stats?.model)?.name ?? stats?.model;
   return (
     <div className="mic-test">
       <div className="level-meters">
@@ -151,10 +111,6 @@ function MicTestReadout({ models }: { models: NativeModel[] }) {
         <MeterScale />
       </div>
       <dl className="readout">
-        <div className="readout-cell">
-          <dt className="type-2xs">Model</dt>
-          <dd className="readout-text truncate">{modelName ?? "Starting"}</dd>
-        </div>
         <div className="readout-cell">
           <dt className="type-2xs">Per 10 ms of audio</dt>
           <dd className="truncate">{stats ? `${ms(stats.processMs)} ms` : "–"}</dd>

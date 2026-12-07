@@ -42,7 +42,6 @@
     "allow-voice-join",
     "allow-voice-leave",
     "allow-voice-mic-test",
-    "allow-voice-models",
     "allow-voice-set-bitrate",
     "allow-voice-set-deafened",
     "allow-voice-set-e2ee-key",
@@ -59,6 +58,8 @@
     "allow-stream-stop",
     "allow-stream-thumbnails",
     "allow-start-global-key-listen",
-    "allow-stop-global-key-listen"
+    "allow-stop-global-key-listen",
+    "allow-global-key-access",
+    "allow-open-global-key-settings"
   ]
 }

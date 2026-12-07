@@ -1,6 +1,6 @@
 //! Build steps for the desktop shell.
 //!
-//! * The default noise model, DPDFNet-2, ships with the app: its weights
+//! * The noise suppression model, DPDFNet-2, ships with the app: its weights
 //!   (Apache-2.0, Ceva-IP/DPDFNet on Hugging Face) are bundled as a resource
 //!   from `resources/models/dpdfnet/`. They are not in git; this script puts
 //!   them there once, copied from `$FLUX_AUDIO_MODELS_DIR` when a verified
