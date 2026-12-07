@@ -17,6 +17,11 @@ struct ChatScreen: View {
     @State private var deleteAfterSheet: Message?
     @State private var cache = ParseCache()
     @State private var emojiImages: [String: UIImage] = [:]
+    /// The list's width: pictures and cards fit the text column inside it.
+    @State private var listWidth: CGFloat = 0
+    @State private var viewing: Viewing?
+    /// A file being fetched to open, by name.
+    @State private var opening: String?
 
     var body: some View {
         let name = chat.channel(channelId)?.name ?? ""
@@ -24,6 +29,7 @@ struct ChatScreen: View {
         VStack(spacing: 0) {
             ZStack {
                 MessageList(rows: rows(history, channelName: name), actions: actions)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
                 if history?.messages.isEmpty ?? true {
                     switch history?.firstPage {
                     case .failed(let message)?:
@@ -47,10 +53,37 @@ struct ChatScreen: View {
                 mode: $mode,
                 status: status,
                 author: { [chat] in chat.name(of: $0.senderId) },
+                uploads: session.uploads(for: channelId),
+                source: SuggestionSource(members: Array(chat.members.values), presence: chat.presence,
+                                         customEmoji: chat.customEmojis, emojiImages: emojiImages),
                 send: send
             )
         }
         .background(Theme.bgPrimary)
+        .overlay(alignment: .top) {
+            if let opening {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small).tint(Theme.textSecondary)
+                    Text("Opening \(opening)")
+                        .type(.sm, .medium)
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 36)
+                .background(Capsule().fill(Theme.bgHover))
+                .overlay(Capsule().strokeBorder(Theme.border))
+                .padding(.top, 8)
+                .padding(.horizontal, 32)
+                .transition(.opacity)
+            }
+        }
+        .fullScreenCover(item: $viewing) { viewing in
+            if case let .image(url, title) = viewing {
+                ImageViewer(url: url, title: title)
+            }
+        }
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: channelId) { await chat.open(channelId) }
@@ -111,11 +144,14 @@ struct ChatScreen: View {
     }
 
     private func send() -> Bool {
+        let uploads = session.uploads(for: channelId)
         switch mode {
         case .writing:
-            guard chat.send(draft, to: channelId) else { return false }
+            guard uploads.isReady, chat.send(draft, to: channelId, attachmentIds: uploads.uploadedIds) else { return false }
+            uploads.clear()
         case let .replying(original, ping):
-            guard chat.reply(draft, to: original, ping: ping) else { return false }
+            guard uploads.isReady, chat.reply(draft, to: original, ping: ping, attachmentIds: uploads.uploadedIds) else { return false }
+            uploads.clear()
             mode = .writing
         case .editing(let message):
             // Emptied, it changes nothing, as on the desktop.
@@ -136,7 +172,14 @@ struct ChatScreen: View {
         MessageListActions(
             reachedOldest: { [chat, channelId] in Task { await chat.loadOlder(channelId) } },
             openActions: { acting = $0 },
-            toggleReaction: { [chat] emoji, message in chat.toggleReaction(emoji, on: message) }
+            toggleReaction: { [chat] emoji, message in chat.toggleReaction(emoji, on: message) },
+            view: { viewing in
+                switch viewing {
+                case .image: self.viewing = viewing
+                case .video(let url): Presenter.play(url)
+                }
+            },
+            openFile: { file in open(file) }
         )
     }
 
@@ -150,6 +193,20 @@ struct ChatScreen: View {
     }
 
     /// The community's emoji pictures, for showing them in the line.
+    /// A file from a message, fetched once and shown in Quick Look.
+    private func open(_ file: AttachmentFile) {
+        guard opening == nil else { return }
+        withAnimation(.easeOut(duration: 0.15)) { opening = file.attachment.filename }
+        Task {
+            defer { withAnimation(.easeOut(duration: 0.15)) { opening = nil } }
+            guard let local = try? await FileDownloads.fetch(file) else {
+                chat.report("Couldn't open \(file.attachment.filename).")
+                return
+            }
+            Presenter.preview(local)
+        }
+    }
+
     private func loadEmojiImages() async {
         for emoji in chat.customEmojis where emojiImages[emoji.name] == nil {
             let url = session.api.baseURL.appending(path: "api/files/\(emoji.attachmentId)/\(emoji.filename)")
@@ -164,6 +221,8 @@ struct ChatScreen: View {
         let context = chat.markupContext
         let me = chat.name(of: chat.me.id)
         let body = BodyContext(me: me, emoji: emojiImages)
+        // The row's gutter: 16 each side, the 40-point avatar and 16 beside it.
+        let media = RowMedia(api: session.api, previews: session.previews, width: max(200, listWidth - 88))
         var rows: [ChatRow] = []
         rows.reserveCapacity(history.messages.count + 8)
         var afterDivider = false
@@ -189,7 +248,9 @@ struct ChatScreen: View {
                     files: message.attachments.map { AttachmentFile(attachment: $0, url: session.api.fileURL($0)) },
                     parsed: parsed,
                     replyAvatar: replyAuthor?.image,
-                    body: body
+                    body: body,
+                    embeds: message.embeds?.compactMap(EmbedLayout.layout),
+                    media: media
                 ))))
                 afterDivider = false
             }
@@ -226,7 +287,9 @@ final class ParseCache {
             blocks: blocks,
             emojiOnly: EmojiText.isEmojiOnly(body, customEmoji: context.customEmoji),
             mentionsMe: Replies.mentionsMe(message.content, username: me, memberNames: context.memberNames),
-            hasSpoilers: blocks.contains(where: Self.hasSpoiler)
+            hasSpoilers: blocks.contains(where: Self.hasSpoiler),
+            links: Links.embedLinks(body),
+            linkOnly: Links.isOnlyLink(body)
         )
         entries[message.id] = (message.content, key, parsed)
         return parsed

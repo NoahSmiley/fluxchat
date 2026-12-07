@@ -440,7 +440,7 @@ public enum Links {
     }
 
     /// http and https links need a host.
-    static func parses(_ url: String) -> Bool {
+    public static func parses(_ url: String) -> Bool {
         guard let parsed = URL(string: url), let scheme = parsed.scheme?.lowercased(),
               scheme == "http" || scheme == "https", let host = parsed.host, !host.isEmpty else { return false }
         return true

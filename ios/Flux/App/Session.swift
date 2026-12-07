@@ -13,14 +13,26 @@ final class Session {
     let me: User
     let api: APIClient
     let chat: ChatStore
+    /// Embeds asked for links the server hasn't unfurled.
+    let previews: LinkPreviews
     @ObservationIgnored let gateway: Gateway
     @ObservationIgnored private let onExpired: () -> Void
     @ObservationIgnored private var network: NWPathMonitor?
     @ObservationIgnored private var lastPath: NWPath.Status?
+    @ObservationIgnored private var uploadQueues: [String: UploadQueue] = [:]
+
+    /// The files picked for a channel's next message; they wait there while you look elsewhere.
+    func uploads(for channelId: String) -> UploadQueue {
+        if let queue = uploadQueues[channelId] { return queue }
+        let queue = UploadQueue(api: api)
+        uploadQueues[channelId] = queue
+        return queue
+    }
 
     init(signedIn: SignedIn, serverURL: URL, onExpired: @escaping () -> Void) {
         me = signedIn.user
         api = APIClient(baseURL: serverURL, token: signedIn.token)
+        previews = LinkPreviews(api: api)
         let gateway = Gateway(url: api.gatewayURL, token: signedIn.token)
         let chat = ChatStore(me: signedIn.user, service: api, gateway: gateway)
         self.gateway = gateway

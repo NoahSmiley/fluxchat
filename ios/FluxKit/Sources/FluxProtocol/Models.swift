@@ -143,13 +143,13 @@ public struct Message: Codable, Sendable, Equatable, Identifiable {
     public let createdAt: String
     public var editedAt: String?
     public var attachments: [Attachment]
-    /// Link embeds once the server has unfurled them; shown from a later phase.
-    public var embeds: [JSONValue]?
+    /// Link embeds once the server has unfurled them (absent until then).
+    public var embeds: [Embed]?
     public var suppressEmbeds: Bool
 
     public init(
         id: String, channelId: String, senderId: String, content: String, createdAt: String,
-        editedAt: String? = nil, attachments: [Attachment] = [], embeds: [JSONValue]? = nil, suppressEmbeds: Bool = false
+        editedAt: String? = nil, attachments: [Attachment] = [], embeds: [Embed]? = nil, suppressEmbeds: Bool = false
     ) {
         self.id = id
         self.channelId = channelId
@@ -176,7 +176,7 @@ public struct Message: Codable, Sendable, Equatable, Identifiable {
         editedAt = try c.decodeIfPresent(String.self, forKey: .editedAt)
         // Left out when empty.
         attachments = try c.decodeIfPresent([Attachment].self, forKey: .attachments) ?? []
-        embeds = try c.decodeIfPresent([JSONValue].self, forKey: .embeds)
+        embeds = try c.decodeIfPresent(Lossy<Embed>.self, forKey: .embeds)?.elements
         suppressEmbeds = try c.decodeIfPresent(Bool.self, forKey: .suppressEmbeds) ?? false
     }
 }

@@ -13,6 +13,7 @@ struct ChannelsScreen: View {
     enum Route: Hashable {
         case channel(String)
         case members
+        case search
     }
 
     /// The statuses you can set, as the desktop names them.
@@ -28,6 +29,11 @@ struct ChannelsScreen: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarTrailing) {
+                        NavigationLink(value: Route.search) {
+                            IconView(icon: .search, size: 20).foregroundStyle(Theme.textSecondary)
+                        }
+                        .accessibilityLabel("Search")
+                        .accessibilityIdentifier("search")
                         NavigationLink(value: Route.members) {
                             IconView(icon: .members, size: 20).foregroundStyle(Theme.textSecondary)
                         }
@@ -39,6 +45,7 @@ struct ChannelsScreen: View {
                     switch route {
                     case .channel(let id): ChatScreen(channelId: id)
                     case .members: MembersScreen()
+                    case .search: SearchScreen { path.append(.channel($0)) }
                     }
                 }
                 #if DEBUG
@@ -47,6 +54,8 @@ struct ChannelsScreen: View {
                     guard path.isEmpty, let name = UserDefaults.standard.string(forKey: "FluxOpen") else { return }
                     if name == "members" {
                         path = [.members]
+                    } else if name == "search" {
+                        path = [.search]
                     } else if let channel = chat.channels.first(where: { $0.name == name }) {
                         path = [.channel(channel.id)]
                     }

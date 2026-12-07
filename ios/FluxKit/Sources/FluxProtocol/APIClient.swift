@@ -134,6 +134,64 @@ public final class APIClient: Sendable {
         baseURL.appending(path: "api/files/\(attachment.id)/\(attachment.filename)")
     }
 
+    /// An embed's picture or video through the server's media proxy. `width` asks for an image
+    /// scaled to that many pixels (the server rounds up to a width it keeps, never upscaling).
+    public func embedMediaURL(_ media: Embed.Media, width: Int? = nil) -> URL {
+        var parts = URLComponents(url: baseURL.appending(path: "api/embed-media/\(media.id)"), resolvingAgainstBaseURL: false)!
+        if let width { parts.queryItems = [URLQueryItem(name: "w", value: String(max(1, width)))] }
+        return parts.url!
+    }
+
+    /// One link's embed, for a message from before the server unfurled its links; nil when the
+    /// link has none.
+    public func linkPreview(_ url: String) async throws -> Embed? {
+        try await request("GET", "/api/link-preview", query: [URLQueryItem(name: "url", value: url)])
+    }
+
+    /// The server's full-text search over the community's channels, newest first.
+    public func search(serverId: String, text: String) async throws -> [Message] {
+        struct Results: Decodable { let items: [Message] }
+        let results: Results = try await request(
+            "GET", "/api/servers/\(serverId.pathSafe)/messages/search", query: [URLQueryItem(name: "q", value: text)]
+        )
+        return results.items
+    }
+
+    /// Uploads a file as one multipart part (`POST /api/upload`), streamed from disk so a long video
+    /// never sits in memory. `progress` hears the share sent so far, from 0 to 1.
+    public func upload(
+        file: URL,
+        filename: String,
+        contentType: String,
+        progress: @escaping @Sendable (Double) -> Void = { _ in }
+    ) async throws -> UploadedFile {
+        let boundary = "flux-\(UUID().uuidString)"
+        let body = FileManager.default.temporaryDirectory.appending(path: "upload-\(UUID().uuidString)")
+        FileManager.default.createFile(atPath: body.path, contents: nil)
+        defer { try? FileManager.default.removeItem(at: body) }
+        let out = try FileHandle(forWritingTo: body)
+        let safeName = filename.replacingOccurrences(of: "\"", with: "'").components(separatedBy: .newlines).joined()
+        try out.write(contentsOf: Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(safeName)\"\r\nContent-Type: \(contentType)\r\n\r\n".utf8))
+        let input = try FileHandle(forReadingFrom: file)
+        while let chunk = try input.read(upToCount: 1 << 20), !chunk.isEmpty {
+            try out.write(contentsOf: chunk)
+        }
+        try input.close()
+        try out.write(contentsOf: Data("\r\n--\(boundary)--\r\n".utf8))
+        try out.close()
+
+        var request = URLRequest(url: baseURL.appending(path: "api/upload"), timeoutInterval: 600)
+        request.httpMethod = "POST"
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        let (data, response) = try await session.upload(for: request, fromFile: body, delegate: UploadProgress(progress))
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            throw APIError(status: status, message: try? JSONDecoder().decode(Problem.self, from: data).error)
+        }
+        return try JSONDecoder().decode(UploadedFile.self, from: data)
+    }
+
     // MARK: Transport
 
     func request<Response: Decodable>(
@@ -172,6 +230,19 @@ public final class APIClient: Sendable {
 /// The server's error answers: `{"error": "..."}`.
 private struct Problem: Decodable {
     let error: String?
+}
+
+private final class UploadProgress: NSObject, URLSessionTaskDelegate, Sendable {
+    let report: @Sendable (Double) -> Void
+
+    init(_ report: @escaping @Sendable (Double) -> Void) {
+        self.report = report
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+                    totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        report(Double(totalBytesSent) / Double(max(1, totalBytesExpectedToSend)))
+    }
 }
 
 extension String {

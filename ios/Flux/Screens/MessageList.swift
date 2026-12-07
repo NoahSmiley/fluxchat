@@ -24,6 +24,10 @@ struct ParsedMessage: Equatable {
     let emojiOnly: Bool
     let mentionsMe: Bool
     let hasSpoilers: Bool
+    /// The links that get embeds (outside code, not written `<url>`, at most five).
+    let links: [String]
+    /// The text is one link and nothing else: an embed that stands in for it hides it.
+    let linkOnly: Bool
 }
 
 struct MessageRowModel: Equatable {
@@ -44,6 +48,24 @@ struct MessageRowModel: Equatable {
     /// The picture of whoever a reply quotes.
     let replyAvatar: String?
     let body: BodyContext
+    /// The server's embeds, laid out; nil until it has unfurled the message's links.
+    let embeds: [EmbedLayout]?
+    let media: RowMedia
+
+    /// An embed stands in for the link the text is made of, as on the desktop: the text hides.
+    @MainActor
+    var embedStandsIn: Bool {
+        guard parsed.linkOnly, !message.suppressEmbeds else { return false }
+        if let embeds { return embeds.count == 1 && embeds[0].replacesLink }
+        guard parsed.links.count == 1 else { return false }
+        return media.previews.layout(parsed.links[0])?.replacesLink == true
+    }
+
+    var showsEmbeds: Bool {
+        guard !message.suppressEmbeds else { return false }
+        if let embeds { return !embeds.isEmpty }
+        return !parsed.links.isEmpty
+    }
 }
 
 struct AttachmentFile: Identifiable, Equatable {
@@ -58,6 +80,8 @@ struct MessageListActions {
     var reachedOldest: () -> Void = {}
     var openActions: (Message) -> Void = { _ in }
     var toggleReaction: (String, Message) -> Void = { _, _ in }
+    var view: (Viewing) -> Void = { _ in }
+    var openFile: (AttachmentFile) -> Void = { _ in }
 }
 
 /// The message list. A collection view drawn upside down, the way chat lists are built: it
@@ -102,7 +126,9 @@ final class MessageListController: UIViewController, UICollectionViewDelegate {
         let registration = UICollectionView.CellRegistration<UICollectionViewCell, String> { [weak self] cell, _, id in
             guard let self, let row = self.rows[id] else { return }
             let actions = self.actions
-            cell.contentConfiguration = UIHostingConfiguration { ChatRowView(row: row, actions: actions) }
+            // Identity per row: a reused cell mustn't carry one message's state (a shown spoiler,
+            // a playing video) to the next.
+            cell.contentConfiguration = UIHostingConfiguration { ChatRowView(row: row, actions: actions).id(id) }
                 .margins(.all, 0)
                 .minSize(height: 0)
             cell.contentView.transform = CGAffineTransform(scaleX: 1, y: -1)
@@ -138,7 +164,24 @@ final class MessageListController: UIViewController, UICollectionViewDelegate {
             collectionView.contentOffset.y = offsetBefore + (collectionView.contentSize.height - heightBefore)
         }
         order = ids
+        #if DEBUG
+        scrollForScreenshot()
+        #endif
     }
+
+    #if DEBUG
+    private var scrolledForScreenshot = false
+
+    /// `-FluxScrollUp <points>`: once the history is in, read that far up, for screenshots.
+    private func scrollForScreenshot() {
+        let points = UserDefaults.standard.double(forKey: "FluxScrollUp")
+        guard points > 0, !scrolledForScreenshot, order.count > 3 else { return }
+        scrolledForScreenshot = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            self?.collectionView.setContentOffset(CGPoint(x: 0, y: points), animated: false)
+        }
+    }
+    #endif
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         // Upside down, the last rows are the oldest: near them, the page before is asked for.
@@ -257,7 +300,7 @@ struct MessageRowView: View {
                                 .foregroundStyle(Theme.textMuted)
                         }
                     }
-                    if !model.parsed.blocks.isEmpty {
+                    if !model.parsed.blocks.isEmpty, !model.embedStandsIn {
                         MessageBlocks(
                             blocks: model.parsed.blocks,
                             context: BodyContext(me: model.body.me, emoji: model.body.emoji, spoilersShown: spoilersShown),
@@ -266,9 +309,12 @@ struct MessageRowView: View {
                         )
                         .modifier(RevealOnTap(active: model.parsed.hasSpoilers && !spoilersShown) { spoilersShown = true })
                     }
-                    ForEach(model.files) { file in
-                        AttachmentView(file: file)
+                    if !model.files.isEmpty {
+                        MessageAttachments(files: model.files, media: model.media, actions: actions)
                             .padding(.top, 4)
+                    }
+                    if model.showsEmbeds {
+                        MessageEmbeds(embeds: model.embeds, links: model.parsed.links, media: model.media, actions: actions)
                     }
                     if !model.reactions.isEmpty {
                         ReactionChips(messageId: model.message.id, groups: model.reactions, me: model.me) { emoji in
@@ -277,7 +323,8 @@ struct MessageRowView: View {
                         .padding(.top, 4)
                     }
                 }
-                Spacer(minLength: 0)
+                // To the row's right margin: a Spacer here would take the stack's spacing too.
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .padding(.horizontal, 16)
@@ -353,40 +400,6 @@ struct ReplySpine: Shape {
 }
 
 /// A photo at its own shape, up to 280 by 320; any other file as its name, which opens it.
-struct AttachmentView: View {
-    let file: AttachmentFile
-
-    var body: some View {
-        let attachment = file.attachment
-        if attachment.isImage {
-            let size = Self.fit(width: attachment.width, height: attachment.height)
-            RemoteImage(url: file.url) { Theme.bgTertiary }
-                .frame(width: size.width, height: size.height)
-                .clipShape(RoundedRectangle(cornerRadius: Theme.radiusSmall))
-                .overlay(RoundedRectangle(cornerRadius: Theme.radiusSmall).strokeBorder(Theme.border))
-                .accessibilityLabel(attachment.filename)
-        } else {
-            Link(destination: file.url) {
-                HStack(spacing: 8) {
-                    Text(attachment.filename)
-                        .type(.md, .medium)
-                        .foregroundStyle(Theme.accent)
-                        .lineLimit(1)
-                    Text(ByteCountFormatter.string(fromByteCount: Int64(attachment.size), countStyle: .file))
-                        .type(.xs)
-                        .foregroundStyle(Theme.textMuted)
-                }
-            }
-        }
-    }
-
-    static func fit(width: Int?, height: Int?) -> CGSize {
-        guard let width, let height, width > 0, height > 0 else { return CGSize(width: 280, height: 200) }
-        let scale = min(1, 280 / CGFloat(width), 320 / CGFloat(height))
-        return CGSize(width: max(1, CGFloat(width) * scale), height: max(1, CGFloat(height) * scale))
-    }
-}
-
 /// Reaction chips under a message: tabular counts, an accent edge on the ones you added.
 struct ReactionChips: View {
     let messageId: String

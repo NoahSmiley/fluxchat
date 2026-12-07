@@ -6,7 +6,7 @@ public enum ServerEvent: Decodable, Sendable, Equatable {
     case message(Message)
     case messageEdit(messageId: String, content: String, editedAt: String)
     case messageDelete(messageId: String, channelId: String)
-    case messageEmbeds(messageId: String, channelId: String, embeds: [JSONValue], suppressEmbeds: Bool)
+    case messageEmbeds(messageId: String, channelId: String, embeds: [Embed], suppressEmbeds: Bool)
     case typing(channelId: String, userId: String, active: Bool)
     case reactionAdd(Reaction)
     case reactionRemove(Reaction)
@@ -60,7 +60,7 @@ public enum ServerEvent: Decodable, Sendable, Equatable {
             self = .messageEmbeds(
                 messageId: try c.decode(String.self, forKey: .messageId),
                 channelId: try c.decode(String.self, forKey: .channelId),
-                embeds: try c.decode([JSONValue].self, forKey: .embeds),
+                embeds: try c.decode(Lossy<Embed>.self, forKey: .embeds).elements,
                 suppressEmbeds: try c.decodeIfPresent(Bool.self, forKey: .suppressEmbeds) ?? false
             )
         case "typing":

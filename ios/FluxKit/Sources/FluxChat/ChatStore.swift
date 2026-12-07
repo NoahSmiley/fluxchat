@@ -64,6 +64,11 @@ public final class ChatStore {
     public private(set) var isConnected = false
     /// What the server last refused, in its words ("Message too long"), until the next send.
     public private(set) var notice: String?
+
+    /// Something the screen couldn't do, said in the line above the field until the next send.
+    public func report(_ problem: String) {
+        notice = problem
+    }
     /// Who is typing in each channel, other than this person, in the order they started.
     public private(set) var typing: [String: [String]] = [:]
     /// This person's own status (online, idle, dnd or invisible), as their own connections see it.
@@ -259,21 +264,24 @@ public final class ChatStore {
     /// Sends a message over the gateway. False when the socket is down, so the composer keeps
     /// the text; the message shows when the server sends it back.
     @discardableResult
-    public func send(_ text: String, to channelId: String) -> Bool {
-        let content = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !content.isEmpty, let gateway, gateway.isConnected else { return false }
+    public func send(_ text: String, to channelId: String, attachmentIds: [String] = []) -> Bool {
+        var content = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !content.isEmpty || !attachmentIds.isEmpty, let gateway, gateway.isConnected else { return false }
+        // The server wants some text: a message of files alone carries a single space, as the
+        // desktop sends it.
+        if content.isEmpty { content = " " }
         notice = nil
-        return gateway.send(.sendMessage(channelId: channelId, content: content))
+        return gateway.send(.sendMessage(channelId: channelId, content: content, attachmentIds: attachmentIds))
     }
 
     /// A reply: a quote of the original's first line, then the text, as the desktop sends them.
     @discardableResult
-    public func reply(_ text: String, to original: Message, ping: Bool) -> Bool {
+    public func reply(_ text: String, to original: Message, ping: Bool, attachmentIds: [String] = []) -> Bool {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty else { return false }
+        guard !body.isEmpty || !attachmentIds.isEmpty else { return false }
         let quoted = Replies.compose(author: name(of: original.senderId), original: original.content,
                                      body: body, ping: ping, memberNames: memberNames)
-        return send(quoted, to: original.channelId)
+        return send(quoted, to: original.channelId, attachmentIds: attachmentIds)
     }
 
     /// Changes one of this person's messages to `text`. A reply keeps its quote line: the text is

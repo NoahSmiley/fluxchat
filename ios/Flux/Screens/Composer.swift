@@ -1,10 +1,12 @@
 import FluxChat
 import FluxProtocol
+import PhotosUI
 import SwiftUI
 
-/// One field with Send inside it on the right, which lights up with text. The line above says
-/// "Reconnecting…" while the socket is down (what was typed then stays in the field), what the
-/// server refused, or who is typing. Replying and editing show a bar above the field.
+/// One field, with attach on the left and Send inside it on the right, which lights up with
+/// something to send. The line above says "Reconnecting…" while the socket is down (what was typed
+/// then stays in the field), what the server refused, or who is typing. Replying and editing show
+/// a bar above the field, picked files a tray, and an @name being typed the people it could be.
 struct Composer: View {
     let placeholder: String
     @Binding var text: String
@@ -12,32 +14,49 @@ struct Composer: View {
     let status: ComposerStatus
     /// The name a reply's bar shows for whoever wrote the original.
     let author: (Message) -> String
+    let uploads: UploadQueue
+    /// Who an @mention can name, and the emoji a :name can be.
+    let source: SuggestionSource
     let send: () -> Bool
 
+    @State private var photos: [PhotosPickerItem] = []
+    @State private var pickingPhotos = false
+    @State private var pickingFiles = false
+    @State private var usingCamera = false
+
     private var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// Something to send, and nothing still uploading.
+    private var canSend: Bool {
+        mode.isEditing || (hasText || !uploads.isEmpty) && uploads.isReady
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+            suggestions
             statusLine
             VStack(spacing: 0) {
                 bar
-                HStack(alignment: .bottom, spacing: 4) {
+                if !uploads.isEmpty, !mode.isEditing {
+                    UploadTray(queue: uploads)
+                }
+                HStack(alignment: .bottom, spacing: 0) {
+                    if !mode.isEditing { attach }
                     TextField("", text: $text, prompt: Text(verbatim: placeholder).foregroundStyle(Theme.textMuted), axis: .vertical)
                         .lineLimit(1...6)
                         .type(.lg)
                         .foregroundStyle(Theme.textPrimary)
                         .padding(.vertical, 7)
-                        .padding(.leading, 12)
+                        .padding(.leading, mode.isEditing ? 12 : 0)
                         .accessibilityIdentifier("composer")
                     Button {
                         if send() { text = "" }
                     } label: {
                         IconView(icon: .send, size: 20)
-                            .foregroundStyle(hasText ? Theme.accent : Theme.textMuted)
+                            .foregroundStyle(canSend ? Theme.accent : Theme.textMuted)
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
-                    .disabled(!hasText && !mode.isEditing)
+                    .disabled(!canSend)
                     .accessibilityLabel(mode.isEditing ? "Save" : "Send")
                     .accessibilityIdentifier("send")
                 }
@@ -48,6 +67,63 @@ struct Composer: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .background(Theme.bgPrimary)
+        .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
+        .onChange(of: photos) { _, picked in
+            for pick in picked { uploads.add(pick) }
+            photos = []
+        }
+        .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            for url in (try? result.get()) ?? [] { uploads.add(file: url) }
+        }
+        .fullScreenCover(isPresented: $usingCamera) {
+            CameraPicker { uploads.add(camera: $0) }.ignoresSafeArea()
+        }
+    }
+
+    private var attach: some View {
+        Menu {
+            Button { pickingPhotos = true } label: { Label { Text("Photos") } icon: { Image(Icon.photo.rawValue) } }
+            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                Button { usingCamera = true } label: { Label { Text("Camera") } icon: { Image(Icon.camera.rawValue) } }
+            }
+            Button { pickingFiles = true } label: { Label { Text("Files") } icon: { Image(Icon.file.rawValue) } }
+        } label: {
+            IconView(icon: .attach, size: 20)
+                .foregroundStyle(Theme.textSecondary)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Attach")
+        .accessibilityIdentifier("attach")
+    }
+
+    /// While an @name or :emoji is typed at the end: what it could be, as the desktop offers.
+    @ViewBuilder
+    private var suggestions: some View {
+        if let trigger = Suggest.trigger(text) {
+            let options = SuggestionOption.options(for: trigger, from: source)
+            if !options.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(options) { option in
+                            Button {
+                                text = Suggest.complete(text, trigger, with: option.value)
+                            } label: {
+                                SuggestionRow(option: option)
+                            }
+                            .buttonStyle(RowButtonStyle())
+                            .accessibilityIdentifier("suggestion-\(option.value)")
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: min(CGFloat(options.count) * 40 + 8, 216))
+                .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.bgTertiary))
+                .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.border))
+                .accessibilityLabel(trigger.kind == .mention ? "Members" : "Emoji")
+            }
+        }
     }
 
     @ViewBuilder

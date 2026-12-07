@@ -12,8 +12,9 @@ const out = join(here, "../Flux/Resources/Assets.xcassets/Icons");
 
 // Each one is used somewhere in the app (Design/Icon.swift lists them).
 const names = [
-  "at-sign", "camera", "circle-alert", "copy", "file", "folder", "image", "log-out", "message-square-text",
-  "paperclip", "pencil", "reply", "search", "send-horizontal", "smile-plus", "trash-2", "users", "x",
+  "at-sign", "camera", "circle-alert", "copy", "file", "file-archive", "file-audio", "file-code",
+  "file-text", "file-video", "folder", "image", "log-out", "message-square-text", "paperclip", "pencil",
+  "play", "reply", "search", "send-horizontal", "share", "smile-plus", "trash-2", "users", "x",
 ];
 
 mkdirSync(out, { recursive: true });
