@@ -1,12 +1,12 @@
 use axum::{
     extract::{rejection::JsonRejection, Path, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     Json,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-use crate::auth::AuthUser;
+use crate::auth::{self, AuthUser};
 use crate::error::{AppError, AppResult};
 use crate::read_states::{self, AckRefused, ReadState};
 use crate::AppState;
@@ -22,6 +22,35 @@ pub async fn list(
     Ok(Json(
         read_states::list(&state.db, &user.id, &user.username).await?,
     ))
+}
+
+#[derive(Serialize)]
+pub struct BadgeResponse {
+    badge: i64,
+}
+
+/// GET /api/me/badge
+///
+/// `{badge}`: the caller's count as their app badge shows it (crate::read_states::badge). The
+/// phone asks as it leaves the screen and sets its badge to the answer, so this session's phones
+/// are taken to show it: a read elsewhere then pushes them only a change (crate::push).
+pub async fn badge(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    headers: HeaderMap,
+) -> AppResult<Json<BadgeResponse>> {
+    let badge = read_states::badge(&state.db, &user.id, &user.username).await?;
+    if let Some(token) = auth::session_token(&headers) {
+        sqlx::query(
+            r#"UPDATE push_devices SET badge = ?
+               WHERE session_id = (SELECT id FROM "session" WHERE token = ?)"#,
+        )
+        .bind(badge)
+        .bind(token)
+        .execute(&state.db)
+        .await?;
+    }
+    Ok(Json(BadgeResponse { badge }))
 }
 
 #[derive(Deserialize)]

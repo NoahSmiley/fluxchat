@@ -234,7 +234,10 @@ CREATE TABLE IF NOT EXISTS "push_devices" (
     session_id TEXT NOT NULL REFERENCES "session"(id) ON DELETE CASCADE,
     environment TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    last_seen_at TEXT NOT NULL
+    last_seen_at TEXT NOT NULL,
+    -- The badge the phone was last given (by a push, or by asking for it), so a read elsewhere
+    -- pushes it only a change. NULL until then.
+    badge INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_push_devices_user ON push_devices(user_id);
 CREATE INDEX IF NOT EXISTS idx_push_devices_session ON push_devices(session_id);

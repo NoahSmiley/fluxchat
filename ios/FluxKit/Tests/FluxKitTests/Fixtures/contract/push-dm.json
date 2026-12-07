@@ -1,8 +1,7 @@
 {
   "aps": {
     "alert": {
-      "body": "New message",
-      "title": "Flux"
+      "body": "New message"
     },
     "badge": 4,
     "mutable-content": 1,

@@ -503,17 +503,30 @@ The iPhone app is told of messages while it is away through Apple's push service
   (`push_devices`, deleted with its session), so signing out stops that phone's notifications, as does
   its session ending: ended sessions are deleted every six hours, and a device on one gets nothing
   meanwhile. A token seen before under another session moves to the new one.
-- **Who.** For a channel message, each member but the sender who has a device, has no gateway connection
-  open, isn't on Do Not Disturb (the stored status) and whose notification settings call for it: the
-  channel's level (its own, else its category's, else the default, as the desktop resolves it) is `all`,
-  or `only_mentions` and the message mentions them by the read state's rule; never while the channel or
-  its category is muted, and a mention doesn't count where mentions are muted. For a DM, the other
-  person, unless they are connected or on Do Not Disturb.
-- **What.** Ids only, never a message's text: `{"aps": {"alert": {"title": "Flux", "body": "New
-  message"}, "sound": "default", "mutable-content": 1, "thread-id": <channel or DM id>, "badge": <the
-  person's mentions over all their read states>}, "flux": {"kind": "message" | "dm", "channelId",
-  "messageId"}}`. The app's notification extension fetches the message (`GET /api/messages/{id}`) and,
-  for a DM, decrypts it on the phone.
+- **Who.** Someone is away when no gateway connection of theirs is open, or when their stored status is
+  idle (the desktop sets it after ten minutes without input), so a desktop left open doesn't hold the
+  phone's notifications back; never on Do Not Disturb. For a channel message, each member but the
+  sender who has a device, is away and whose notification settings call for it: the channel's level
+  (its own, else its category's, else the default, as the desktop resolves it) is `all`, or
+  `only_mentions` and the message mentions them by the read state's rule; never while the channel or
+  its category is muted, and a mention doesn't count where mentions are muted. A thread's message
+  follows its channel's settings, and reaches those who follow the thread or are mentioned in it. For
+  a DM, the other person, when away.
+- **What.** Ids only, never a message's text: `{"aps": {"alert": {"body": "New message"}, "sound":
+  "default", "mutable-content": 1, "thread-id": <channel or DM id>, "badge": <the badge>}, "flux":
+  {"kind": "message" | "dm", "channelId", "messageId"}}`. The app's notification extension fetches
+  the message (`GET /api/messages/{id}`) and, for a DM, decrypts it on the phone; the alert's own
+  words show only if it can't.
+- **The badge** (`read_states::badge`) counts as the desktop's badges do: mentions in every text channel
+  and thread except where mentions are muted (a thread follows its channel's and that channel's
+  category's), and every unread DM message. Each device keeps the badge it was last given
+  (`push_devices.badge`). When a read point moves, on any device, each of the person's phones last
+  given another count is sent `{"aps": {"badge", "content-available": 1}, "flux": {"kind": "read",
+  "channelId", "lastReadAt"}}`: no alert, so nothing shows, and the app wakes to take back the
+  notifications the read covers. Saving notification settings sends `{"aps": {"badge"}, "flux":
+  {"kind": "badge"}}` the same way, since mention mutes change the count. `GET /api/me/badge` answers
+  `{badge}`; the phone asks as it leaves the screen and sets its badge to it, and the server takes
+  that session's phones to show it.
 - **How.** HTTP/2 to `api.push.apple.com` or `api.sandbox.push.apple.com` by the device's environment,
   `POST /3/device/{token}` with `apns-push-type: alert`, `apns-priority: 10` and `apns-topic` (the
   app's bundle id), authorised by a provider token: an ES256 JWT (`kid`, `iss` the team, `iat`) signed

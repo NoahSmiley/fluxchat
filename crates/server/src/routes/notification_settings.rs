@@ -32,7 +32,8 @@ pub async fn get(
 ///
 /// 400 for unknown levels, ids over 64 characters, maps over 500 entries or a mute that is
 /// neither a time nor -1. Then 204, and `notification_settings {settings}` to the person's
-/// connections on their other sessions (other devices): the one that saved knows.
+/// connections on their other sessions (other devices): the one that saved knows. Mention mutes
+/// change what the badge counts, so their phones get it again if it changed (crate::push).
 pub async fn put(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
@@ -51,5 +52,6 @@ pub async fn put(
             &ServerEvent::NotificationSettings { settings },
         )
         .await;
+    crate::push::Push::badge_changed(&state, &user.id, None);
     Ok(StatusCode::NO_CONTENT)
 }
