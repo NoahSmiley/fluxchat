@@ -3,6 +3,8 @@ export interface Server {
   name: string;
   ownerId: string;
   createdAt: string;
+  /** Old threads are cleaned up automatically (docs/ARCHITECTURE.md, "Threads"). Older servers send none. */
+  threadCleanup?: boolean;
 }
 
 export interface ServerWithRole extends Server {
@@ -24,6 +26,7 @@ export type MemberRole = "owner" | "admin" | "member";
 
 export interface UpdateServerRequest {
   name?: string;
+  threadCleanup?: boolean;
 }
 
 /** What the owner or an admin did to a server (the server's `crate::audit` says what each holds). */
@@ -188,9 +191,11 @@ export interface Thread {
   lastMessageAt: string;
   /** Its messages, not counting the one it started from. */
   messageCount: number;
-  /** No message for three days: out of the lists of active threads until the next one. */
+  /** Quiet past its time (cleaned up): out of the lists of active threads until the next message. */
   archived: boolean;
   archivedAt: string | null;
+  /** The last three people who wrote in it (fewer if fewer did), the most recent first. Older servers send none. */
+  recentSenderIds?: string[];
   /** Whether you follow it: in answers to you, never in gateway events. */
   following?: boolean;
 }
@@ -554,7 +559,7 @@ export type WSServerEvent =
   | { type: "presence"; userId: string; status: PresenceStatus }
   | { type: "member_joined"; serverId: string; userId: string; username: string; image: string | null; role: MemberRole }
   | { type: "member_left"; serverId: string; userId: string }
-  | { type: "server_updated"; serverId: string; name: string }
+  | { type: "server_updated"; serverId: string; name: string; threadCleanup?: boolean }
   | { type: "member_role_updated"; serverId: string; userId: string; role: MemberRole }
   | { type: "channel_update"; channelId: string; name?: string; bitrate: number | null }
   | { type: "profile_update"; userId: string; username?: string; image?: string | null }

@@ -150,4 +150,7 @@
   notification setting cover it); following or unfollowing on one computer reaches the user's
   others when they reconnect; the message a thread started from shows in its panel without its
   reactions. Threads in DMs would have to be end-to-end encrypted like the DMs, and the server
-  couldn't name or count them; threads are channels only for now.
+  couldn't name or count them; threads are channels only for now. Reply in thread moves the text
+  you wrote, not files waiting to be sent (they stay in the channel's composer). The archived
+  threads' search matches ASCII letters in any case and other letters only as typed. The iPhone
+  app shows no threads yet.

@@ -324,12 +324,16 @@ export const shareGif = (id: string, q: string) => post<{ url: string }>("/gifs/
 export const createThread = (channelId: string, messageId: string, name: string) =>
   post<Thread>(`/channels/${channelId}/threads`, { messageId, name });
 
-/** The server's active threads, or with `archived` a page of its archived ones; one channel's with `channelId`. */
-export function getThreads(serverId: string, options: { channelId?: string; archived?: boolean; before?: string } = {}) {
+/**
+ * The server's active threads, or with `archived` a page of its archived ones; one channel's with
+ * `channelId`, only those whose names hold `search` with it.
+ */
+export function getThreads(serverId: string, options: { channelId?: string; archived?: boolean; before?: string; search?: string } = {}) {
   const params = new URLSearchParams();
   if (options.channelId) params.set("channel_id", options.channelId);
   if (options.archived) params.set("archived", "true");
   if (options.before) params.set("before", options.before);
+  if (options.search) params.set("q", options.search);
   const query = params.toString();
   return get<PaginatedResponse<Thread>>(`/servers/${serverId}/threads${query ? `?${query}` : ""}`);
 }

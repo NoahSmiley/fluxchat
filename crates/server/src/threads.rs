@@ -3,10 +3,13 @@
 //! sending, editing, reactions, attachments, typing, search, subscriptions) works in it unchanged.
 //! The `threads` table says what a thread started from and how busy it is, `thread_members` who
 //! follows it. The routes are in `routes::threads`; this holds the model, the bookkeeping each
-//! message does in the same write, what the gateway is told, and the archive sweep.
+//! message does in the same write, what the gateway is told, and the cleanup.
 //!
-//! A thread is archived after `Config::thread_archive_after_secs` (three days) without a message:
-//! it leaves the clients' lists of active threads, and its next message reopens it.
+//! Unless a server's admins turn it off, old threads are cleaned up ([`clean_up`]): a thread is
+//! archived after a while without a message, by how alive it was (a day when it has two messages
+//! or fewer, three days, a week once it has twenty), which ends following it; it leaves the
+//! clients' lists of active threads, and its next message reopens it. One with no messages is
+//! deleted after a day.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -40,6 +43,27 @@ pub struct Thread {
     pub message_count: i64,
     pub archived: bool,
     pub archived_at: Option<String>,
+    /// The last three people who wrote in it (fewer if fewer did), the most recent first: the
+    /// faces on the line under its starter message.
+    #[sqlx(try_from = "Option<String>")]
+    pub recent_sender_ids: RecentSenders,
+}
+
+/// User ids, read as one column of them joined by commas (ids have none).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct RecentSenders(pub Vec<String>);
+
+impl From<Option<String>> for RecentSenders {
+    fn from(joined: Option<String>) -> Self {
+        let ids = joined.unwrap_or_default();
+        RecentSenders(
+            ids.split(',')
+                .filter(|id| !id.is_empty())
+                .map(str::to_string)
+                .collect(),
+        )
+    }
 }
 
 /// A thread with whether the person asking follows it (never broadcast: it is theirs alone).
@@ -53,10 +77,15 @@ pub struct ThreadForUser {
 }
 
 /// The [`Thread`] columns, over `threads t JOIN channels c ON c.id = t.channel_id` ([`FROM`]).
+/// Its recent senders come from its messages (`idx_messages_channel_time`): each sender once, by
+/// their latest message, newest first.
 const COLUMNS: &str =
     "t.channel_id AS id, c.server_id, t.parent_channel_id, c.name, t.starter_message_id, \
      t.creator_id, t.created_at, t.last_message_at, t.message_count, \
-     t.archived_at IS NOT NULL AS archived, t.archived_at";
+     t.archived_at IS NOT NULL AS archived, t.archived_at, \
+     (SELECT group_concat(sender_id, ',' ORDER BY latest DESC, sender_id) FROM \
+        (SELECT m.sender_id, MAX(m.created_at) AS latest FROM messages m WHERE m.channel_id = t.channel_id \
+         GROUP BY m.sender_id ORDER BY latest DESC, m.sender_id LIMIT 3)) AS recent_sender_ids";
 const FROM: &str = "threads t JOIN channels c ON c.id = t.channel_id";
 
 /// The thread `id`, if there is one.
@@ -89,17 +118,43 @@ pub async fn load_for(
 /// Archived threads come in pages of this many.
 pub const ARCHIVED_PAGE: i64 = 25;
 
+/// Which of a server's threads [`list_for`] lists.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ListFilter<'a> {
+    /// Only this channel's.
+    pub channel_id: Option<&'a str>,
+    /// The archived ones, a page at a time, in place of the active ones.
+    pub archived: bool,
+    /// The archived ones before this last message time (the page before's cursor).
+    pub before: Option<&'a str>,
+    /// Only those whose names hold this, in any case (ASCII; others as written).
+    pub search: Option<&'a str>,
+}
+
+/// `text` for a LIKE pattern: its own `%`, `_` and `\` match only themselves (`ESCAPE '\'`).
+fn like_escaped(text: &str) -> String {
+    text.chars()
+        .flat_map(|c| match c {
+            '%' | '_' | '\\' => vec!['\\', c],
+            c => vec![c],
+        })
+        .collect()
+}
+
 /// A server's threads with whether `user_id` follows each, the most recently active first: the
-/// active ones (all of them), or a page of the archived ones before `before` (a last message
-/// time). Either only `channel_id`'s, when given.
+/// active ones (all of them), or a page of the archived ones ([`ListFilter`]).
 pub async fn list_for(
     db: &SqlitePool,
     server_id: &str,
     user_id: &str,
-    channel_id: Option<&str>,
-    archived: bool,
-    before: Option<&str>,
+    filter: ListFilter<'_>,
 ) -> sqlx::Result<Vec<ThreadForUser>> {
+    let ListFilter {
+        channel_id,
+        archived,
+        before,
+        search,
+    } = filter;
     let mut sql = QueryBuilder::<Sqlite>::new(format!(
         "SELECT {COLUMNS}, EXISTS(SELECT 1 FROM thread_members m WHERE m.thread_id = t.channel_id AND m.user_id = "
     ));
@@ -117,6 +172,11 @@ pub async fn list_for(
     }
     if let (true, Some(before)) = (archived, before) {
         sql.push(" AND t.last_message_at < ").push_bind(before);
+    }
+    if let Some(search) = search {
+        sql.push(" AND c.name LIKE ")
+            .push_bind(format!("%{}%", like_escaped(search)))
+            .push(" ESCAPE '\\'");
     }
     sql.push(" ORDER BY t.last_message_at DESC");
     if archived {
@@ -312,25 +372,80 @@ pub async fn announce_to_members(state: &AppState, server_id: &str, event: &Serv
     state.gateway.send_to_users(&members, event, None).await;
 }
 
-// ── The archive sweep ──
+// ── Cleaning up ──
 
-/// Archives every active thread without a message for the archive time, and tells the members of
-/// each one's server. Returns those it archived.
-pub async fn archive_quiet(state: &AppState) -> sqlx::Result<Vec<Thread>> {
+/// A thread with this many messages or fewer is quiet: it is archived after a third of the
+/// archive time (a day), and one with none at all is deleted then.
+pub const QUIET_MESSAGES: i64 = 2;
+/// A thread with this many messages or more is busy: it is archived after seven thirds of the
+/// archive time (a week).
+pub const BUSY_MESSAGES: i64 = 20;
+
+/// How long a thread with `messages` waits without a new one before it is cleaned up, by how
+/// alive it was, given the archive time (`Config::thread_archive_after_secs`, three days): a
+/// third of it when quiet (an empty one is deleted then, any other archived), the time itself
+/// for the rest, seven thirds of it when busy.
+pub fn quiet_for(messages: i64, archive_after_secs: u64) -> Duration {
+    let millis = archive_after_secs.saturating_mul(1000);
+    Duration::from_millis(if messages <= QUIET_MESSAGES {
+        millis / 3
+    } else if messages >= BUSY_MESSAGES {
+        millis.saturating_mul(7) / 3
+    } else {
+        millis
+    })
+}
+
+/// What a cleanup did.
+#[derive(Debug, Default)]
+pub struct Cleanup {
+    /// The threads it archived, as they are now.
+    pub archived: Vec<Thread>,
+    /// The empty threads it deleted, by id.
+    pub deleted: Vec<String>,
+}
+
+/// Cleans up the threads of every server that has it on (`servers.thread_cleanup`, the default),
+/// so the lists never pile up and nothing anyone wrote is lost. A thread quiet past its time
+/// ([`quiet_for`]) is archived, and following it ends for everyone (posting in it again reopens
+/// it and follows it again, for the one who posts). A thread that has had no message for the
+/// quiet time and holds none is deleted; the message it started from stays. The members of each
+/// one's server are told.
+pub async fn clean_up(state: &AppState) -> sqlx::Result<Cleanup> {
     let now = chrono::Utc::now();
-    let quiet_for = i64::try_from(state.config.thread_archive_after_secs)
-        .ok()
-        .and_then(chrono::TimeDelta::try_seconds);
-    let Some(cutoff) = quiet_for.and_then(|quiet| now.checked_sub_signed(quiet)) else {
-        return Ok(Vec::new());
+    let base = state.config.thread_archive_after_secs;
+    let before = |messages: i64| {
+        let quiet = chrono::TimeDelta::from_std(quiet_for(messages, base)).unwrap_or(chrono::TimeDelta::MAX);
+        now.checked_sub_signed(quiet)
+            .unwrap_or(chrono::DateTime::<chrono::Utc>::MIN_UTC)
+            .to_rfc3339()
     };
+    let (quiet, normal, busy) = (before(1), before(QUIET_MESSAGES + 1), before(BUSY_MESSAGES));
+
+    let mut tx = state.db.begin().await?;
     let ids: Vec<String> = sqlx::query_scalar(
-        "UPDATE threads SET archived_at = ? WHERE archived_at IS NULL AND last_message_at < ? RETURNING channel_id",
+        "UPDATE threads SET archived_at = ?1
+         WHERE archived_at IS NULL AND message_count > 0
+           AND last_message_at < CASE WHEN message_count <= ?2 THEN ?3 WHEN message_count >= ?4 THEN ?5 ELSE ?6 END
+           AND channel_id IN (SELECT c.id FROM channels c JOIN servers s ON s.id = c.server_id
+                              WHERE s.thread_cleanup = 1)
+         RETURNING channel_id",
     )
     .bind(now.to_rfc3339())
-    .bind(cutoff.to_rfc3339())
-    .fetch_all(&state.db)
+    .bind(QUIET_MESSAGES)
+    .bind(&quiet)
+    .bind(BUSY_MESSAGES)
+    .bind(&busy)
+    .bind(&normal)
+    .fetch_all(&mut *tx)
     .await?;
+    for id in &ids {
+        sqlx::query("DELETE FROM thread_members WHERE thread_id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
     let mut archived = Vec::with_capacity(ids.len());
     for id in ids {
         if let Some(thread) = load(&state.db, &id).await? {
@@ -341,28 +456,64 @@ pub async fn archive_quiet(state: &AppState) -> sqlx::Result<Vec<Thread>> {
             archived.push(thread);
         }
     }
-    Ok(archived)
+
+    let empty: Vec<Thread> = sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM {FROM} JOIN servers s ON s.id = c.server_id
+         WHERE s.thread_cleanup = 1 AND t.message_count = 0 AND t.last_message_at < ?"
+    ))
+    .bind(&quiet)
+    .fetch_all(&state.db)
+    .await?;
+    let mut deleted = Vec::new();
+    for thread in empty {
+        // Only while it holds nothing: a message written since keeps it.
+        let gone = sqlx::query(
+            "DELETE FROM channels WHERE id = ?1 AND type = 'thread'
+               AND NOT EXISTS (SELECT 1 FROM messages WHERE channel_id = ?1)",
+        )
+        .bind(&thread.id)
+        .execute(&state.db)
+        .await?
+        .rows_affected()
+            > 0;
+        if !gone {
+            continue;
+        }
+        let event = ServerEvent::ThreadDeleted {
+            thread_id: thread.id.clone(),
+            parent_channel_id: thread.parent_channel_id,
+            server_id: thread.server_id.clone(),
+            starter_message_id: thread.starter_message_id,
+        };
+        announce_to_members(state, &thread.server_id, &event).await;
+        deleted.push(thread.id);
+    }
+    Ok(Cleanup { archived, deleted })
 }
 
-/// How often the sweep looks: a quarter of the archive time, at most every ten minutes, so a
-/// thread is archived within ten minutes of going quiet for three days.
+/// How often the cleanup looks: a quarter of the archive time, at most every ten minutes, so a
+/// thread is cleaned up within ten minutes of its time.
 pub fn sweep_every(archive_after_secs: u64) -> Duration {
     Duration::from_secs((archive_after_secs / 4).clamp(1, 600))
 }
 
-/// Runs the archive sweep for as long as the server does, starting now.
+/// Runs the cleanup for as long as the server does, starting now.
 pub fn spawn_archiver(state: Arc<AppState>) {
     tokio::spawn(async move {
         let mut every = tokio::time::interval(sweep_every(state.config.thread_archive_after_secs));
         every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             every.tick().await;
-            match archive_quiet(&state).await {
-                Ok(archived) if !archived.is_empty() => {
-                    tracing::info!("Archived {} quiet thread(s)", archived.len());
+            match clean_up(&state).await {
+                Ok(done) if !done.archived.is_empty() || !done.deleted.is_empty() => {
+                    tracing::info!(
+                        "Threads: archived {} quiet, deleted {} empty",
+                        done.archived.len(),
+                        done.deleted.len()
+                    );
                 }
                 Ok(_) => {}
-                Err(e) => tracing::warn!("Archiving quiet threads: {e}"),
+                Err(e) => tracing::warn!("Cleaning up threads: {e}"),
             }
         }
     });
@@ -387,6 +538,19 @@ mod tests {
     #[test]
     fn names_are_one_line() {
         assert_eq!(clean_name("  plans\nfor\t friday "), "plans for friday");
+    }
+
+    #[test]
+    fn a_thread_waits_by_how_alive_it_was() {
+        let three_days = 3 * 86_400;
+        let days = |messages| quiet_for(messages, three_days).as_secs() as f64 / 86_400.0;
+        // Empty ones (deleted) and quiet ones (archived) after a day, most after three, busy ones a week.
+        assert_eq!([days(0), days(1), days(2)], [1.0, 1.0, 1.0]);
+        assert_eq!([days(3), days(19)], [3.0, 3.0]);
+        assert_eq!([days(20), days(500)], [7.0, 7.0]);
+        // Shortened for tests, they keep their proportions.
+        assert_eq!(quiet_for(1, 3), Duration::from_secs(1));
+        assert_eq!(quiet_for(25, 3), Duration::from_secs(7));
     }
 
     #[test]

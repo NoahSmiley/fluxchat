@@ -64,6 +64,8 @@ const UPGRADES: &[&str] = &[
     r#"CREATE INDEX IF NOT EXISTS idx_messages_pinned ON messages(channel_id, pinned_at) WHERE pinned_at IS NOT NULL"#,
     // Forwarding (ws::handler::forward): the original's snapshot.
     r#"ALTER TABLE "messages" ADD COLUMN forward TEXT"#,
+    // Threads: cleaning up old ones on their own (threads::clean_up), on unless an admin says not.
+    r#"ALTER TABLE "servers" ADD COLUMN thread_cleanup INTEGER NOT NULL DEFAULT 1"#,
 ];
 
 /// One-time repairs of existing data, applied in order after UPGRADES. Unlike those they are not

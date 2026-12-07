@@ -11,6 +11,7 @@ import { glideReactions, Reactions } from "./Reactions.js";
 import { visibleEmbeds, type RenderedMessage } from "./renderMessage.js";
 import { restoreSpoilers } from "./formatting/spoilers.js";
 import { ThreadLine } from "./threads/ThreadLine.js";
+import { ThreadNudge } from "./threads/ThreadNudge.js";
 import { formatClock, formatFullDate, formatShortDateTime } from "./time.js";
 import { PinMark } from "./pins/PinMark.js";
 import { ForwardFrame } from "./forward/ForwardFrame.js";
@@ -79,8 +80,11 @@ export interface MessageRowProps {
   onRemoveEmbeds?: (id: string, skipConfirm: boolean) => void;
   onSaveEdit?: (id: string, text: string) => void;
   onCancelEdit?: () => void;
-  /** Opens the thread the message started, from the line under it (a channel's list only). */
+  /** Opens the thread the message started, from the card under it (a channel's list only). */
   onOpenThread?: (threadId: string) => void;
+  /** It is collecting replies in the channel (threads/nudge.ts): it offers Continue in a thread. */
+  nudge?: boolean;
+  onContinueInThread?: (id: string) => void;
 }
 
 function Time({ createdAt, full, className }: { createdAt: string; full: boolean; className: string }) {
@@ -101,7 +105,7 @@ function Time({ createdAt, full, className }: { createdAt: string; full: boolean
 export const MessageRow = memo(function MessageRow({
   message: msg, serverPreviews, dm, body, head, authorName, authorImage, replyAuthorImage, mentionsMe, own, channelLabel, active, flash, fresh,
   focusTarget, editing, reactions, customEmojis = [], selfId, nameOf, toolbar, onHover, onContextMenu, onKeyDown, onFocusChange,
-  onReplyClick, onToggleReaction, onAddReaction, onRemoveEmbeds, onSaveEdit, onCancelEdit, onOpenThread,
+  onReplyClick, onToggleReaction, onAddReaction, onRemoveEmbeds, onSaveEdit, onCancelEdit, onOpenThread, nudge, onContinueInThread,
 }: MessageRowProps) {
   const id = msg.id;
   const searchResult = channelLabel != null;
@@ -217,7 +221,8 @@ export const MessageRow = memo(function MessageRow({
           onAdd={searchResult || !onAddReaction ? undefined : (el) => onAddReaction(id, el)}
         />
       )}
-      {msg.thread && onOpenThread && !searchResult && <ThreadLine thread={msg.thread} onOpen={onOpenThread} />}
+      {msg.thread && onOpenThread && !searchResult && <ThreadLine thread={msg.thread} starterContent={msg.content ?? ""} onOpen={onOpenThread} />}
+      {nudge && !msg.thread && onContinueInThread && !searchResult && <ThreadNudge onStart={() => onContinueInThread(id)} />}
       {toolbar}
     </div>
   );

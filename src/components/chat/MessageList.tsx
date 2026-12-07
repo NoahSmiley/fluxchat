@@ -25,8 +25,12 @@ import { linkAt } from "./formatting/confirmLink.js";
 import { ChatNotice } from "./pins/ChatNotice.js";
 import { ForwardDialog, openForward } from "./forward/ForwardDialog.js";
 import { forwardBody } from "./forward/forwardBody.js";
+import { findReplyTarget, threadNudges } from "./threads/nudge.js";
 
 const EmojiPicker = lazy(() => import("@/components/EmojiPicker.js"));
+
+/** A thread's list and search results offer no Continue in a thread. */
+const NO_NUDGES: ReadonlySet<string> = new Set();
 
 /** Start loading older messages this close to the top. */
 const LOAD_MORE_PX = 400;
@@ -71,10 +75,11 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
   const { searchResults, searchQuery, members, channels, customEmojis } = channel;
   const { messages, reactions, activeChannelId, hasMoreMessages, loadingMessages, messagesLoad } = thread ?? channel;
   const threads = useThreadStore((s) => s.threads);
+  const followingThreads = useThreadStore((s) => s.following);
   // The stores' actions never change, so they are read where they're used.
   const { addReaction, removeReaction, editMessage, deleteMessage, suppressEmbeds } = useChatStore.getState();
   const { loadMoreMessages, uploadFile, retryMessages } = thread ?? useChatStore.getState();
-  const { startThread, openThread } = useThreadStore.getState();
+  const { startThread, openThread, setFollowing } = useThreadStore.getState();
   // Pins: admins pin and unpin.
   const canPin = useChatStore(mayPin);
   const { startEditing, stopEditing, startReply, focusComposer } = useChatUi.getState();
@@ -132,6 +137,14 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
     forceHead: (m) => !!rendered.get(m.id)?.reply,
   }), [list, unreadFromId, searching, rendered]);
 
+  // Messages collecting replies in the channel offer Continue in a thread (a channel's list only).
+  const nudges = useMemo(() => (thread || searching ? NO_NUDGES : threadNudges(
+    messages,
+    (m) => rendered.get(m.id)?.reply,
+    (username) => membersByName.get(username)?.userId,
+    Date.now(),
+  )), [thread, searching, messages, rendered, membersByName]);
+
   // ── Hover, menus, editing (and what the window keeps mounted for them) ──
 
   const [hoverId, setHoverId] = useState<string | null>(null);
@@ -156,12 +169,14 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
     contentRef,
     items,
     // A row's height follows its message (its object, a new one when it changes), its reactions,
-    // its place in a group and editing.
+    // its place in a group, editing and Continue in a thread.
     sigOf: (i) => {
       const item = items[i];
-      return item.kind === "message" ? [reactions[item.message.id] ?? NO_REACTIONS, item.head, editingId === item.message.id] : [];
+      return item.kind === "message"
+        ? [reactions[item.message.id] ?? NO_REACTIONS, item.head, editingId === item.message.id, nudges.has(item.message.id)]
+        : [];
     },
-    sigDeps: [items, reactions, editingId],
+    sigDeps: [items, reactions, editingId, nudges],
     resetKey: `${activeChannelId}:${searching ? "search" : "chat"}:${searching ? searchResults?.[0]?.id ?? "" : ""}`,
     enabled: !searching,
     keep: [editingId, overlay?.messageId, rovingId],
@@ -264,9 +279,10 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
       // A thread starts from a channel's message, not a thread's.
       canThread: !inThread && !searching,
       hasThread: !!msg.thread,
+      followingThread: !!msg.thread && !!followingThreads[msg.thread.id],
       ...extra,
     };
-  }, [selfId, searching, canPin, rendered, inThread, isAdmin]);
+  }, [selfId, searching, canPin, rendered, inThread, isAdmin, followingThreads]);
 
   // The row may be out of the window: it is mounted first, then brought into view.
   const flash = useCallback((id: string) => {
@@ -285,7 +301,7 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
     requestAnimationFrame(() => flash(jumpTarget.messageId));
   }, [jumpTarget, messages, searching, activeChannelId, flash]);
 
-  const act = useCallback((id: string, action: "react" | "reply" | "edit" | "copy" | "delete", anchorEl?: HTMLElement | null) => {
+  const act = useCallback((id: string, action: "react" | "reply" | "thread" | "edit" | "copy" | "delete", anchorEl?: HTMLElement | null) => {
     const msg = byId.get(id);
     if (!msg) return;
     const caps = capsFor(msg);
@@ -299,6 +315,9 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
       case "reply":
         if (caps.canReply && activeChannelId) startReply({ channelId: activeChannelId, messageId: id, author: nameOf(msg.senderId), content: msg.content });
         return;
+      case "thread":
+        if (caps.canThread) startThread(msg);
+        return;
       case "edit":
         if (caps.canEdit) startEditing(id);
         return;
@@ -309,7 +328,7 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
         if (!caps.canDelete) return;
         setDeleting({ message: msg, authorName: nameOf(msg.senderId), authorImage: membersById.get(msg.senderId)?.image ?? (msg.senderId === selfId ? self?.image : null) });
     }
-  }, [byId, capsFor, activeChannelId, startReply, nameOf, startEditing, membersById, selfId, self?.image]);
+  }, [byId, capsFor, activeChannelId, startReply, startThread, nameOf, startEditing, membersById, selfId, self?.image]);
 
   /** A message's menu: everything from a right-click, the rest of it from the toolbar's More. */
   const menuFor = (msg: Message, from: { besideToolbar: boolean; link?: string | null; linkMasked?: boolean; imageSrc?: string | null }) => (
@@ -321,7 +340,10 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
       remove: () => act(msg.id, "delete"),
       togglePin: () => setPinned(msg.id, !msg.pinnedAt),
       forward: () => openForward(msg),
-      thread: () => startThread(msg),
+      thread: () => act(msg.id, "thread"),
+      toggleFollow: () => {
+        if (msg.thread) void setFollowing(msg.thread.id, !followingThreads[msg.thread.id]);
+      },
     }, { besideToolbar: from.besideToolbar })
   );
 
@@ -372,19 +394,10 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
     const msg = byId.get(id);
     const reply = msg && rendered.get(id)?.reply;
     if (!msg || !reply) return;
-    // The quote holds the author and the first line; find the latest such message before this one.
+    // The quote holds the author and the first line: the latest such message before this one.
     const index = messages.findIndex((m) => m.id === id);
-    const author = membersByName.get(reply.author)?.userId;
-    // Quotes defuse mentions with a word joiner; the original has none.
-    const snippet = reply.text.replace(/\u2060/g, "").replace(/…$/, "");
-    for (let i = index - 1; i >= 0; i--) {
-      const candidate = messages[i];
-      if (author && candidate.senderId !== author) continue;
-      if (snippetOf(candidate.content, Infinity).includes(snippet.slice(0, 40))) {
-        flash(candidate.id);
-        return;
-      }
-    }
+    const target = findReplyTarget(messages, index, reply, membersByName.get(reply.author)?.userId);
+    if (target) flash(target.id);
   }, [byId, rendered, messages, membersByName, flash]);
 
   /** The message `delta` rows from `id` (in search results, the result), past any divider. */
@@ -404,6 +417,7 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
     latest.current = { act, replyClick, neighbor, reveal };
   });
   const onReplyClick = useCallback((id: string) => latest.current.replyClick(id), []);
+  const onContinueInThread = useCallback((id: string) => latest.current.act(id, "thread"), []);
   const onAddReaction = useCallback((id: string, el: HTMLElement) => latest.current.act(id, "react", el), []);
   const onToggleReaction = useCallback((id: string, emoji: string, reacted: boolean) => (
     reacted ? removeReaction(id, emoji) : addReaction(id, emoji)
@@ -528,6 +542,7 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
                       menuOpen={overlay?.kind === "menu" && overlay.messageId === msg.id}
                       onReact={(el) => act(msg.id, "react", el)}
                       onReply={() => act(msg.id, "reply")}
+                      onThread={() => act(msg.id, "thread")}
                       onEdit={() => act(msg.id, "edit")}
                       onMore={menuFor(msg, { besideToolbar: true }).length > 0 ? (el) => {
                         const rect = el.getBoundingClientRect();
@@ -547,6 +562,8 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
                 onSaveEdit={onSaveEdit}
                 onCancelEdit={onCancelEdit}
                 onOpenThread={thread ? undefined : openThread}
+                nudge={nudges.has(msg.id)}
+                onContinueInThread={onContinueInThread}
               />
             );
           })}

@@ -24,11 +24,16 @@ export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonEle
   /** Shown in the tooltip after the label, e.g. "Mod+Shift+M". */
   shortcut?: string;
   tooltipSide?: Side;
+  /**
+   * How many of what it opens there are, after the icon (the channel header's threads): the
+   * button widens to hold it. None at 0.
+   */
+  count?: number;
 }
 
-/** A square button with only an icon. It always has a tooltip naming it. */
+/** A square button with only an icon (and a count, when given). It always has a tooltip naming it. */
 export function IconButton({
-  label, icon, size = "md", variant = "ghost", pressed, pressedTone, shortcut, tooltipSide = "top",
+  label, icon, size = "md", variant = "ghost", pressed, pressedTone, shortcut, tooltipSide = "top", count = 0,
   type = "button", className, ...rest
 }: IconButtonProps) {
   return (
@@ -36,15 +41,17 @@ export function IconButton({
       <button
         {...rest}
         type={type}
-        aria-label={label}
+        aria-label={count > 0 ? `${label}, ${count}` : label}
         aria-pressed={pressed}
         aria-keyshortcuts={shortcut}
         className={`ui-icon-btn ${className ?? ""}`}
         data-size={size}
         data-variant={variant}
         data-pressed-tone={pressedTone === "danger" ? "danger" : undefined}
+        data-count={count > 0 || undefined}
       >
         {icon}
+        {count > 0 && <span className="ui-icon-btn-count tabular-nums" aria-hidden="true">{count}</span>}
       </button>
     </Tooltip>
   );
