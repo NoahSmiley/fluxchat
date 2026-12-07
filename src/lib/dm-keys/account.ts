@@ -1665,6 +1665,17 @@ export class DMKeyAccount {
     return removing ? { action: "remove", deviceId: removing, keyId: from.ring.current } : { action: "start-over", keyId: from.ring.current };
   }
 
+  /** Takes in a computer outside a walk (Put mine back), and announces it, as a walk would. */
+  private takeIn(d: RingDevice): void {
+    const local = this.state;
+    if (local.knownDevices?.[d.id]) return;
+    local.knownDevices = { ...local.knownDevices, [d.id]: { publicKey: d.publicKey, signingKey: d.signingKey, proof: d.proof, takenAt: nowIso() } };
+    if (d.id === local.deviceId) return;
+    this.joined = [...this.joined, { id: d.id, name: d.name, platform: d.platform }];
+    local.announced = this.joined;
+    this.changed();
+  }
+
   /** Computers `ring` removed that the server's `latest` version still seals for. */
   private lostRemovals(latest: KeyBackup, ring: Ring): string[] {
     return [...new Set([...ring.removedDevices, ...this.removedHere()])].filter((id) => !!latest.deviceKeys[id]);
@@ -1712,6 +1723,21 @@ export class DMKeyAccount {
         if (theirs) {
           held = key;
           break;
+        }
+      }
+      // Computers that joined the server's copy (since it went back) by writing themselves in, as a
+      // walk takes them in: putting this version back doesn't leave them out (the server wouldn't
+      // take that without a removal), and the person is told they joined. Only when it keeps the
+      // account key: a copy from before a key change (a removal) is one a removed computer is a
+      // member of again, which can write itself in under a new id; an approved put-back leaves
+      // whoever joined it out, and the person adds their own computers again.
+      if (theirs && sameKey) {
+        const wroteItselfIn = this.ownVersionFinder();
+        const removed = this.removedHere();
+        for (const d of theirs.devices) {
+          if (!latest.deviceKeys[d.id] || sealed.some((x) => x.id === d.id) || removed.has(d.id) || !(await wroteItselfIn(d))) continue;
+          sealed.push(d);
+          this.takeIn(d);
         }
       }
       // What the server's copy holds that this computer can open comes along (keys, people's keys,
