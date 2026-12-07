@@ -303,6 +303,39 @@ describe("Reply in thread", () => {
   });
 });
 
+describe("Continue in a thread", () => {
+  beforeEach(() => vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000));
+  const minutesAgo = (id: string, senderId: string, content: string, minutes: number): Message => ({
+    ...message(id, "general", senderId, content), createdAt: new Date(Date.now() - minutes * 60_000).toISOString(),
+  });
+  const question = "which maps are we banning?";
+  const answer = (id: string, minutes: number) => minutesAgo(id, "u1", `> @tim: ${question}\nbreeze`, minutes);
+  const nudge = (id: string) => container.querySelector<HTMLButtonElement>(`[data-message-id="${id}"] .thread-nudge`);
+
+  it("shows under a message that took three replies in the last hour, and starts a thread from it", async () => {
+    useChatStore.setState({
+      activeChannelId: "general", messagesLoad: "done",
+      messages: [minutesAgo("m1", "u2", question, 30), answer("r1", 20), answer("r2", 10)],
+    });
+    render(<ChatView />);
+    expect(nudge("m1")).toBeNull();
+
+    // The third reply arrives.
+    await act(async () => useChatStore.setState((s) => ({ messages: [...s.messages, answer("r3", 1)] })));
+    expect(nudge("m1")?.textContent).toBe("Continue in a thread");
+    expect(container.querySelectorAll(".thread-nudge")).toHaveLength(1);
+    await act(async () => nudge("m1")!.click());
+    expect(useThreadStore.getState().panel).toMatchObject({ from: { id: "m1" } });
+
+    // Once it has a thread, its card takes the nudge's place.
+    await act(async () => useChatStore.setState((s) => ({
+      messages: s.messages.map((m) => (m.id === "m1" ? { ...m, thread: thread("t1", { name: question, starterMessageId: "m1" }) } : m)),
+    })));
+    expect(nudge("m1")).toBeNull();
+    expect(container.querySelector('[data-message-id="m1"] .thread-line')).not.toBeNull();
+  });
+});
+
 describe("the header's threads button", () => {
   beforeEach(() => {
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);

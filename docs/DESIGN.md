@@ -219,6 +219,12 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
     the mark, before the mention toggle): what you wrote moves to that message's thread, started
     if it has none, led by "@tim " when the reply would have mentioned its author, and the
     channel's field empties.
+  - **A nudge, never a popup.** A channel message that took three replies in the channel within the
+    last hour, and has no thread, shows one muted line where its card would hang: the mark (14px)
+    and "Continue in a thread", the body color on a tint when pointed at. It starts a thread from
+    that message as Create thread does, and goes once the message has one or the replies go quiet.
+    A reply counts toward the message its quote points to, found as a click on the quote finds it
+    (the quote's author and first words; `threads/nudge.ts`).
   - **The panel** is 400px, to the right of the channel, inside the chat view, the channel
     narrowing beside it. Its 48px header has the thread's name, "in" its channel muted, "Archived"
     once it is, Follow or Unfollow (a ghost button saying what it does), More (Rename for its

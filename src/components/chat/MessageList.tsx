@@ -25,8 +25,12 @@ import { linkAt } from "./formatting/confirmLink.js";
 import { ChatNotice } from "./pins/ChatNotice.js";
 import { ForwardDialog, openForward } from "./forward/ForwardDialog.js";
 import { forwardBody } from "./forward/forwardBody.js";
+import { findReplyTarget, threadNudges } from "./threads/nudge.js";
 
 const EmojiPicker = lazy(() => import("@/components/EmojiPicker.js"));
+
+/** A thread's list and search results offer no Continue in a thread. */
+const NO_NUDGES: ReadonlySet<string> = new Set();
 
 /** Start loading older messages this close to the top. */
 const LOAD_MORE_PX = 400;
@@ -133,6 +137,14 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
     forceHead: (m) => !!rendered.get(m.id)?.reply,
   }), [list, unreadFromId, searching, rendered]);
 
+  // Messages collecting replies in the channel offer Continue in a thread (a channel's list only).
+  const nudges = useMemo(() => (thread || searching ? NO_NUDGES : threadNudges(
+    messages,
+    (m) => rendered.get(m.id)?.reply,
+    (username) => membersByName.get(username)?.userId,
+    Date.now(),
+  )), [thread, searching, messages, rendered, membersByName]);
+
   // ── Hover, menus, editing (and what the window keeps mounted for them) ──
 
   const [hoverId, setHoverId] = useState<string | null>(null);
@@ -157,12 +169,14 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
     contentRef,
     items,
     // A row's height follows its message (its object, a new one when it changes), its reactions,
-    // its place in a group and editing.
+    // its place in a group, editing and Continue in a thread.
     sigOf: (i) => {
       const item = items[i];
-      return item.kind === "message" ? [reactions[item.message.id] ?? NO_REACTIONS, item.head, editingId === item.message.id] : [];
+      return item.kind === "message"
+        ? [reactions[item.message.id] ?? NO_REACTIONS, item.head, editingId === item.message.id, nudges.has(item.message.id)]
+        : [];
     },
-    sigDeps: [items, reactions, editingId],
+    sigDeps: [items, reactions, editingId, nudges],
     resetKey: `${activeChannelId}:${searching ? "search" : "chat"}:${searching ? searchResults?.[0]?.id ?? "" : ""}`,
     enabled: !searching,
     keep: [editingId, overlay?.messageId, rovingId],
@@ -380,19 +394,10 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
     const msg = byId.get(id);
     const reply = msg && rendered.get(id)?.reply;
     if (!msg || !reply) return;
-    // The quote holds the author and the first line; find the latest such message before this one.
+    // The quote holds the author and the first line: the latest such message before this one.
     const index = messages.findIndex((m) => m.id === id);
-    const author = membersByName.get(reply.author)?.userId;
-    // Quotes defuse mentions with a word joiner; the original has none.
-    const snippet = reply.text.replace(/\u2060/g, "").replace(/…$/, "");
-    for (let i = index - 1; i >= 0; i--) {
-      const candidate = messages[i];
-      if (author && candidate.senderId !== author) continue;
-      if (snippetOf(candidate.content, Infinity).includes(snippet.slice(0, 40))) {
-        flash(candidate.id);
-        return;
-      }
-    }
+    const target = findReplyTarget(messages, index, reply, membersByName.get(reply.author)?.userId);
+    if (target) flash(target.id);
   }, [byId, rendered, messages, membersByName, flash]);
 
   /** The message `delta` rows from `id` (in search results, the result), past any divider. */
@@ -412,6 +417,7 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
     latest.current = { act, replyClick, neighbor, reveal };
   });
   const onReplyClick = useCallback((id: string) => latest.current.replyClick(id), []);
+  const onContinueInThread = useCallback((id: string) => latest.current.act(id, "thread"), []);
   const onAddReaction = useCallback((id: string, el: HTMLElement) => latest.current.act(id, "react", el), []);
   const onToggleReaction = useCallback((id: string, emoji: string, reacted: boolean) => (
     reacted ? removeReaction(id, emoji) : addReaction(id, emoji)
@@ -556,6 +562,8 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
                 onSaveEdit={onSaveEdit}
                 onCancelEdit={onCancelEdit}
                 onOpenThread={thread ? undefined : openThread}
+                nudge={nudges.has(msg.id)}
+                onContinueInThread={onContinueInThread}
               />
             );
           })}

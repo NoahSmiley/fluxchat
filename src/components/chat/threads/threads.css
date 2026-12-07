@@ -195,6 +195,37 @@
   font-weight: var(--weight-semibold);
 }
 
+/* ── Under a message collecting replies in the channel: Continue in a thread, muted until pointed at ── */
+.thread-nudge {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  width: fit-content;
+  margin: var(--space-1) 0 0 calc(var(--space-1-5) * -1);
+  padding: var(--space-0-5) var(--space-1-5);
+  font: inherit;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+.thread-nudge:hover {
+  color: var(--text-primary);
+  background: var(--bg-modifier-hover);
+}
+.thread-nudge:focus-visible {
+  outline-offset: -2px;
+}
+.thread-nudge svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
 /* ── The sidebar: a channel's active threads under its row, indented and smaller ── */
 .thread-rows {
   display: flex;
