@@ -3,7 +3,9 @@
 // or what was lost. Nothing here changes the implementation.
 import { describe, expect, it } from "vitest";
 import type { DMMessage } from "@/types/shared.js";
-import { deriveDMKey, encryptV2, newMessageId } from "@/lib/crypto.js";
+import { deriveDMKey, encryptV2, messageHeader, newMessageId } from "@/lib/crypto.js";
+import { ApiError } from "@/lib/api/base.js";
+import type { DMKeysApi } from "../account.js";
 import { Conversation, type MyKey, type TheirKey } from "../candidates.js";
 import {
   fromBase64, generateDeviceKey, generateSigningKey, importPrivate, importPublic, keyId, parseWireKey, randomBytes, sign, toBase64Url,
@@ -158,5 +160,39 @@ describe("review 4 PoCs", () => {
     const aliceSees = await mac.read(asBob, "bob");
     const bobSees = await pc.read(asAlice, "alice");
     expect({ aliceSees, bobSees }).toEqual({ aliceSees: expect.stringMatching(/^\[/), bobSees: expect.stringMatching(/^\[/) });
+  });
+
+  it("R4-3. a server that answers 404 to the backup routes puts a set-up computer back on v1, and then shows Alice's own words to her as Bob's (R3-5 again)", async () => {
+    const server = new FakeServer();
+    server.dm(DM, "alice", "bob");
+    const honest = server.apiFor.bind(server);
+    let pretendOld = false;
+    const gone = async () => {
+      throw new ApiError(404, {});
+    };
+    server.apiFor = (userId: string) => {
+      const api = honest(userId);
+      return new Proxy(api, {
+        get: (target, name: keyof DMKeysApi) =>
+          pretendOld && userId === "alice" && ["getKeyBackup", "listKeyBackups", "getPublicKeys", "touchDevice"].includes(name) ? gone : target[name],
+      });
+    };
+    const mac = new Computer(server, "Mac");
+    const pc = new Computer(server, "Bob's PC");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    await pc.signIn("bob");
+    await pc.account.setUp(generateRecoveryKey());
+    await server.settle();
+    expect(messageHeader((await mac.send(DM, "bob", "first")).ciphertext)).not.toBeNull();
+
+    // The server says it has never heard of key backups (as a rollback would), to Alice only.
+    pretendOld = true;
+    await mac.signIn("alice");
+    // Sending v2 (which an old server would mangle) or refusing to send would both be fine.
+    const sent = await mac.send(DM, "bob", "I'll lend you the $500, and you pay me back on Friday").catch(() => null);
+    const aliceSeesFromBob = sent ? await mac.read(server.sendDm("bob", DM, sent.ciphertext), "bob") : "[nothing sent]";
+    expect({ mode: mac.account.mode, sentV1: !!sent && !messageHeader(sent.ciphertext), aliceSeesFromBob })
+      .toEqual({ mode: mac.account.mode, sentV1: false, aliceSeesFromBob: expect.stringMatching(/^\[/) });
   });
 });
