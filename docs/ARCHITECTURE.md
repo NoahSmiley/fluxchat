@@ -493,7 +493,8 @@ routes in `src/routes/threads.rs`). Channels only: DMs are end-to-end encrypted 
   characters, the start of the message by default (past a reply's quote). `GET
   /api/servers/{serverId}/threads` lists the active ones with the caller's `following`, or, with
   `archived=true`, a page of 25 archived ones (`cursor` for the next), either only one channel's
-  with `channel_id`. `GET /api/threads/{threadId}` gives one with its starter message, `PATCH` renames
+  with `channel_id`, and only those whose names hold `q` (SQLite's `LIKE`: ASCII letters in any
+  case, `%` and `_` as typed). `GET /api/threads/{threadId}` gives one with its starter message, `PATCH` renames
   it (its creator or an admin) and `DELETE` deletes it (admins); `PUT` and `DELETE
   /api/threads/{threadId}/follow` follow and unfollow. `GET /api/servers/{serverId}/channels` never
   lists threads (older apps would show them as channels), and the channel routes don't edit, delete

@@ -31,6 +31,17 @@ function useMembers(ids: string[] | undefined): MemberWithUser[] {
   return useChatStore(useShallow((s) => (ids ?? []).flatMap((id) => s.members.find((m) => m.userId === id) ?? [])));
 }
 
+/** The last few people who wrote in a thread, as overlapping faces (none for a thread no one wrote in). */
+export function ThreadPeople({ ids, size = 18 }: { ids: string[] | undefined; size?: number }) {
+  const people = useMembers(ids);
+  if (people.length === 0) return null;
+  return (
+    <span className="thread-people" aria-hidden="true" style={{ "--face": `${size}px` }}>
+      {people.map((m) => <Avatar key={m.userId} name={m.username} src={m.image} size={size} decorative />)}
+    </span>
+  );
+}
+
 /**
  * Under a message that started a thread, joined to it by a quiet line from the author's side (the
  * reply quote's spine, turned down): a card with the thread's name (when someone named it), the
@@ -46,7 +57,6 @@ export const ThreadLine = memo(function ThreadLine({ thread, starterContent, onO
 }) {
   const unread = useChatStore((s) => s.unreadChannels.has(thread.id) || (s.mentionCounts[thread.id] ?? 0) > 0);
   const active = useThreadStore((s) => openThreadId(s) === thread.id);
-  const people = useMembers(thread.recentSenderIds);
   const name = shownThreadName(thread, starterContent);
   const count = messageCountLabel(thread.messageCount);
   return (
@@ -62,11 +72,7 @@ export const ThreadLine = memo(function ThreadLine({ thread, starterContent, onO
       >
         <ThreadIcon className="thread-line-icon" aria-hidden="true" />
         {name && <span className="thread-line-name">{name}</span>}
-        {people.length > 0 && (
-          <span className="thread-line-people" aria-hidden="true">
-            {people.map((m) => <Avatar key={m.userId} name={m.username} src={m.image} size={18} decorative />)}
-          </span>
-        )}
+        <ThreadPeople ids={thread.recentSenderIds} />
         <span className="thread-line-count tabular-nums">{count}</span>
         {thread.messageCount > 0 && <span className="thread-line-time tabular-nums">{formatLastActivity(thread.lastMessageAt)}</span>}
         {thread.archived && <span className="thread-line-time">Archived</span>}

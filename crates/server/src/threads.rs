@@ -115,17 +115,43 @@ pub async fn load_for(
 /// Archived threads come in pages of this many.
 pub const ARCHIVED_PAGE: i64 = 25;
 
+/// Which of a server's threads [`list_for`] lists.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ListFilter<'a> {
+    /// Only this channel's.
+    pub channel_id: Option<&'a str>,
+    /// The archived ones, a page at a time, in place of the active ones.
+    pub archived: bool,
+    /// The archived ones before this last message time (the page before's cursor).
+    pub before: Option<&'a str>,
+    /// Only those whose names hold this, in any case (ASCII; others as written).
+    pub search: Option<&'a str>,
+}
+
+/// `text` for a LIKE pattern: its own `%`, `_` and `\` match only themselves (`ESCAPE '\'`).
+fn like_escaped(text: &str) -> String {
+    text.chars()
+        .flat_map(|c| match c {
+            '%' | '_' | '\\' => vec!['\\', c],
+            c => vec![c],
+        })
+        .collect()
+}
+
 /// A server's threads with whether `user_id` follows each, the most recently active first: the
-/// active ones (all of them), or a page of the archived ones before `before` (a last message
-/// time). Either only `channel_id`'s, when given.
+/// active ones (all of them), or a page of the archived ones ([`ListFilter`]).
 pub async fn list_for(
     db: &SqlitePool,
     server_id: &str,
     user_id: &str,
-    channel_id: Option<&str>,
-    archived: bool,
-    before: Option<&str>,
+    filter: ListFilter<'_>,
 ) -> sqlx::Result<Vec<ThreadForUser>> {
+    let ListFilter {
+        channel_id,
+        archived,
+        before,
+        search,
+    } = filter;
     let mut sql = QueryBuilder::<Sqlite>::new(format!(
         "SELECT {COLUMNS}, EXISTS(SELECT 1 FROM thread_members m WHERE m.thread_id = t.channel_id AND m.user_id = "
     ));
@@ -143,6 +169,11 @@ pub async fn list_for(
     }
     if let (true, Some(before)) = (archived, before) {
         sql.push(" AND t.last_message_at < ").push_bind(before);
+    }
+    if let Some(search) = search {
+        sql.push(" AND c.name LIKE ")
+            .push_bind(format!("%{}%", like_escaped(search)))
+            .push(" ESCAPE '\\'");
     }
     sql.push(" ORDER BY t.last_message_at DESC");
     if archived {

@@ -52,6 +52,8 @@ export interface ThreadConversation {
 
 interface ArchivedList {
   channelId: string;
+  /** What their names were searched for ("" for all of them). */
+  search: string;
   items: Thread[];
   cursor: string | null;
   hasMore: boolean;
@@ -77,7 +79,7 @@ interface ThreadState {
   uploadProgress: Record<string, number>;
   /** The open thread's starter message as fetched with it; null once deleted, undefined until in. */
   starter: Message | null | undefined;
-  /** One channel's archived threads, a page at a time (the threads list in its header). */
+  /** One channel's archived threads, a page at a time, maybe searched by name (the header's threads list). */
   archived: ArchivedList | null;
 
   loadThreads: (serverId: string) => Promise<void>;
@@ -98,8 +100,11 @@ interface ThreadState {
   setFollowing: (threadId: string, follow: boolean) => Promise<void>;
   renameThread: (threadId: string, name: string) => Promise<void>;
   deleteThread: (threadId: string) => Promise<void>;
-  /** The first page of a channel's archived threads, or with `more` the next. */
-  loadArchived: (channelId: string, more?: boolean) => Promise<void>;
+  /**
+   * The first page of a channel's archived threads, those whose names hold `search` with it, or
+   * with `more` the next page of the list there is.
+   */
+  loadArchived: (channelId: string, options?: { more?: boolean; search?: string }) => Promise<void>;
 }
 
 /** The name a thread gets unless you give one: the first line of its message, past a reply's quote. */
@@ -400,20 +405,24 @@ export const useThreadStore = create<ThreadState>((set, get) => ({
     }
   },
 
-  loadArchived: async (channelId, more = false) => {
+  loadArchived: async (channelId, { more = false, search: asked = "" } = {}) => {
     const { archived } = get();
     const serverId = useChatStore.getState().activeServerId;
     if (!serverId || (more && (!archived || archived.channelId !== channelId || !archived.hasMore || archived.loading))) return;
+    const search = more && archived ? archived.search : asked.trim();
     const kept = more && archived ? archived.items : [];
-    set({ archived: { channelId, items: kept, cursor: more ? archived!.cursor : null, hasMore: false, loading: true } });
+    const cursor = more && archived ? archived.cursor : null;
+    set({ archived: { channelId, search, items: kept, cursor, hasMore: false, loading: true } });
+    // An answer for a list since replaced (another channel, another search) is dropped.
+    const current = () => get().archived?.channelId === channelId && get().archived?.search === search;
     try {
-      const page = await api.getThreads(serverId, { channelId, archived: true, before: more ? archived!.cursor ?? undefined : undefined });
-      if (get().archived?.channelId !== channelId) return;
+      const page = await api.getThreads(serverId, { channelId, archived: true, before: cursor ?? undefined, search: search || undefined });
+      if (!current()) return;
       for (const thread of page.items) remember(thread);
-      set({ archived: { channelId, items: [...kept, ...page.items.map(bare)], cursor: page.cursor, hasMore: page.hasMore, loading: false } });
+      set({ archived: { channelId, search, items: [...kept, ...page.items.map(bare)], cursor: page.cursor, hasMore: page.hasMore, loading: false } });
     } catch (e) {
       dbg("threads", "Failed to load archived threads", e);
-      if (get().archived?.channelId === channelId) set({ archived: { channelId, items: kept, cursor: null, hasMore: false, loading: false } });
+      if (current()) set({ archived: { channelId, search, items: kept, cursor: null, hasMore: false, loading: false } });
     }
   },
 }));

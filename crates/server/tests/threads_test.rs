@@ -582,6 +582,60 @@ async fn quiet_threads_are_archived_and_a_message_reopens_one() {
 }
 
 #[tokio::test]
+async fn archived_threads_are_found_by_name() {
+    let w = world().await;
+    for name in ["ranked tonight", "Ranked scrims", "keyboards 50%_off", "keyboards 50 off"] {
+        let starter = w.message(&w.general, &w.tim.0, name).await;
+        w.start(&w.tim.1, &starter, Some(name)).await;
+    }
+    sqlx::query("UPDATE threads SET archived_at = ?")
+        .bind(chrono::Utc::now().to_rfc3339())
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let find = |q: &str| {
+        format!(
+            "/servers/{}/threads?archived=true&channel_id={}&q={}",
+            w.server_id,
+            w.general,
+            urlencoding(q)
+        )
+    };
+    let names = |page: &Value| -> Vec<String> {
+        let mut names: Vec<String> = page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect();
+        names.sort();
+        names
+    };
+
+    // Any case; its own % and _ are only themselves; a blank search is none.
+    assert_eq!(
+        names(&w.get(&w.maya.1, &find("RANKED")).await),
+        ["Ranked scrims", "ranked tonight"]
+    );
+    assert_eq!(
+        names(&w.get(&w.maya.1, &find("50%_")).await),
+        ["keyboards 50%_off"]
+    );
+    assert_eq!(names(&w.get(&w.maya.1, &find("  ")).await).len(), 4);
+    assert!(names(&w.get(&w.maya.1, &find("nothing like it")).await).is_empty());
+}
+
+/// `text` as a query string value.
+fn urlencoding(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'~' => (b as char).to_string(),
+            b => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+#[tokio::test]
 async fn the_server_archives_on_its_own_after_the_time_it_is_given() {
     let w = world_with(Config {
         thread_archive_after_secs: 1,

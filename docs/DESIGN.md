@@ -241,9 +241,14 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
     edge, mention counts, quieter with the channel's mute); the mark takes a step up with them. The
     open thread takes the active tint; the accent bar on the column's edge stays its channel's, so
     one row has it.
-  - **The threads button** in the channel header lists its active threads, the most recently active
-    first, then archived ones 25 at a time. A search result from a thread says the thread's name,
-    and opens it beside its channel.
+  - **The threads button** in the channel header says how many of its threads are active, after
+    the mark in medium tabular numbers (none at 0). It opens a 320px list of them, the most recently
+    active first, each its name over its faces (16px), its count and its last message's time, then,
+    past a hairline, one quiet row: "Archived threads" with a chevron. That view has a back arrow
+    before its name, a search field over the archived threads' names (searched as you stop typing)
+    and the list, 25 at a time with Show more; with none, one line ("No archived threads in
+    general.", "No archived threads match."). With no active threads the list says how to start
+    one. A search result from a thread says the thread's name, and opens it beside its channel.
 - **Jumping to a message** (a search result, a pin, a forward's line) opens its channel, loads the
   history back to it (one request, the spinner at the top meanwhile) and brings it into view with
   the flash a reply quote's jump gives. The list stays whole down to the newest message, so "Jump to
@@ -390,7 +395,8 @@ primitive's internals, they place it.
 - **Button** `variant` primary | secondary | ghost | danger, `size` sm | md | lg (28/32/40), `icon`,
   `iconEnd`, `loading`, `fullWidth`. **IconButton** needs `label` (accessible name and tooltip) and
   `icon`; `pressed` for toggles (mute, deafen), `shortcut="Mod+Shift+M"` adds the hint to the
-  tooltip. Sizes set the icon size (16/18/20), so pass lucide icons without `size`.
+  tooltip, `count` puts a number after the icon (it widens to hold it; none at 0). Sizes set the
+  icon size (16/18/20), so pass lucide icons without `size`.
 - **Tooltip** wraps one element that takes a ref. A `shortcut` reads `"Mod+K"` (Mod is ⌘ on macOS,
   Ctrl elsewhere). A keycap in text is a plain `<kbd>`.
 - **Toggle**, **Slider** (`showValue`, `formatValue`, `onCommit`), **Input** (`icon`, `invalid`),

@@ -245,6 +245,73 @@ describe("the panel", () => {
   });
 });
 
+describe("the header's threads button", () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
+    useChatStore.setState({ activeChannelId: "general", messagesLoad: "done", messages: [] });
+  });
+  const button = () => container.querySelector<HTMLButtonElement>('.conv-header .ui-icon-btn[aria-label^="Threads"]')!;
+
+  it("says how many of the channel's threads are active, and nothing when none are", async () => {
+    useThreadStore.setState({
+      threads: {
+        t1: thread("t1", { name: "plans" }),
+        t2: thread("t2", { name: "stutter" }),
+        t3: thread("t3", { name: "old", archived: true }),
+        t4: thread("t4", { name: "elsewhere", parentChannelId: "random" }),
+      },
+    });
+    render(<ChatView />);
+    expect(button().querySelector(".ui-icon-btn-count")?.textContent).toBe("2");
+    expect(button().getAttribute("aria-label")).toBe("Threads, 2");
+
+    await act(async () => useThreadStore.setState({ threads: {} }));
+    expect(button().querySelector(".ui-icon-btn-count")).toBeNull();
+    expect(button().getAttribute("aria-label")).toBe("Threads");
+  });
+
+  it("lists the active ones, and the archived ones behind Archived threads, searched by name", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    useThreadStore.setState({ threads: { t1: thread("t1", { name: "plans", messageCount: 2 }) } });
+    vi.mocked(api.getThreads).mockImplementation(async (_server, options = {}) => ({
+      items: !options.archived ? [] : options.search === "zzz" ? [] : [thread("t9", { name: options.search ? "old ranked" : "old news", archived: true })],
+      hasMore: false, cursor: null,
+    }));
+    render(<ChatView />);
+    await act(async () => button().click());
+
+    const popover = () => document.querySelector(".threads-popover")!;
+    expect([...popover().querySelectorAll(".threads-list-name")].map((n) => n.textContent)).toEqual(["plans"]);
+    // Archived ones aren't asked for until they're wanted.
+    expect(api.getThreads).not.toHaveBeenCalledWith("s1", expect.objectContaining({ archived: true }));
+
+    const archived = [...popover().querySelectorAll("button")].find((b) => b.textContent === "Archived threads")!;
+    await act(async () => archived.click());
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(api.getThreads).toHaveBeenLastCalledWith("s1", { channelId: "general", archived: true, before: undefined, search: undefined });
+    expect([...popover().querySelectorAll(".threads-list-name")].map((n) => n.textContent)).toEqual(["old news"]);
+
+    const search = popover().querySelector<HTMLInputElement>('input[aria-label="Search archived threads"]')!;
+    const type = async (value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, value);
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(300));
+    };
+    await type("ranked");
+    expect(api.getThreads).toHaveBeenLastCalledWith("s1", { channelId: "general", archived: true, before: undefined, search: "ranked" });
+    expect([...popover().querySelectorAll(".threads-list-name")].map((n) => n.textContent)).toEqual(["old ranked"]);
+    await type("zzz");
+    expect(popover().querySelector(".threads-list-empty")?.textContent).toBe("No archived threads match.");
+
+    // Back to the active ones.
+    await act(async () => popover().querySelector<HTMLButtonElement>('[aria-label="Back to active threads"]')!.click());
+    expect([...popover().querySelectorAll(".threads-list-name")].map((n) => n.textContent)).toEqual(["plans"]);
+    vi.useRealTimers();
+  });
+});
+
 describe("the card under a message that started a thread", () => {
   const MAYA = { ...TIM, userId: "u3", username: "maya" };
   beforeEach(() => {
@@ -269,12 +336,12 @@ describe("the card under a message that started a thread", () => {
     // Joined to its message by the spine.
     expect(container.querySelector('[data-message-id="m1"] > .thread-spine')).not.toBeNull();
     expect(card("m1").querySelector(".thread-line-name")?.textContent).toBe("friday");
-    expect([...card("m1").querySelectorAll(".thread-line-people .ui-avatar")].map((a) => a.textContent)).toEqual(["M", "T"]);
+    expect([...card("m1").querySelectorAll(".thread-people .ui-avatar")].map((a) => a.textContent)).toEqual(["M", "T"]);
     expect(card("m1").querySelector(".thread-line-count")?.textContent).toBe("4 messages");
     // A name that is only the start of the message isn't said again under it.
     expect(card("m2").querySelector(".thread-line-name")).toBeNull();
     expect(card("m2").getAttribute("aria-label")).toBe("Thread the soundboard needs a volume per sound, 1 message");
-    expect(card("m2").querySelectorAll(".thread-line-people .ui-avatar")).toHaveLength(1);
+    expect(card("m2").querySelectorAll(".thread-people .ui-avatar")).toHaveLength(1);
   });
 
   it("takes the accent once there is something new in it for you, and the active tint while it is open", async () => {

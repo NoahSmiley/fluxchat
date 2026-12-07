@@ -164,7 +164,7 @@
 /* The last few who wrote in it, overlapping. Each face but the last is cut where the next one
    lies over it, so they read apart on any ground (a mask reads only alpha; the color is any
    opaque one). */
-.thread-line-people {
+.thread-people {
   --face: 18px;
   --overlap: 5px;
   --cut: calc(var(--face) / 2 + 1.5px);
@@ -172,10 +172,10 @@
   display: flex;
   flex: none;
 }
-.thread-line-people > .ui-avatar + .ui-avatar {
+.thread-people > .ui-avatar + .ui-avatar {
   margin-left: calc(var(--overlap) * -1);
 }
-.thread-line-people > .ui-avatar:not(:last-child) {
+.thread-people > .ui-avatar:not(:last-child) {
   -webkit-mask-image: radial-gradient(circle at calc(100% + var(--face) / 2 - var(--overlap)) 50%, transparent var(--cut), var(--text-primary) calc(var(--cut) + 0.5px));
   mask-image: radial-gradient(circle at calc(100% + var(--face) / 2 - var(--overlap)) 50%, transparent var(--cut), var(--text-primary) calc(var(--cut) + 0.5px));
 }
@@ -297,12 +297,9 @@
   flex-direction: column;
   padding: var(--space-1) 0;
 }
-.threads-list-section + .threads-list-section {
-  margin-top: var(--space-1);
-}
-.threads-list-label {
-  padding: var(--space-2) var(--space-3) var(--space-1);
-  color: var(--text-muted);
+.threads-list-rows {
+  display: flex;
+  flex-direction: column;
 }
 .threads-list-row {
   display: flex;
@@ -337,12 +334,69 @@
   color: var(--text-primary);
 }
 .threads-list-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
   font-size: var(--font-xs);
   line-height: var(--leading-xs);
   color: var(--text-muted);
 }
 .threads-list-more {
   padding: var(--space-1) var(--space-2) 0;
+}
+/* The way to the archived ones: a quiet row under the active ones, past a hairline. */
+.threads-list-foot {
+  margin-top: var(--space-1);
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--border);
+}
+.threads-list-archived {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: calc(100% - var(--space-2));
+  margin: 0 var(--space-1);
+  padding: var(--space-1-5) var(--space-2);
+  font: inherit;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.threads-list-archived:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+.threads-list-archived:focus-visible {
+  outline-offset: -2px;
+}
+.threads-list-archived svg {
+  width: var(--icon-dense);
+  height: var(--icon-dense);
+  color: var(--text-muted);
+}
+/* The archived ones: a way back, their name, and a search over their names. */
+.threads-list-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2) 0 var(--space-1);
+}
+.threads-list-title {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+/* The field runs the list's width. */
+.threads-list-search {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-1) var(--space-2) var(--space-1-5);
 }
 .threads-list-loading {
   display: flex;
