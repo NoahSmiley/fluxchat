@@ -346,6 +346,32 @@ describe("loadMoreMessages", () => {
     expect(reactions.m3).toBe(shown.m3);
   });
 
+  it("shows an older page together with its reactions, so its rows don't grow after", async () => {
+    useChatStore.setState({ activeChannelId: "ch1", hasMoreMessages: true, messageCursor: "c1", messages: [message({ id: "m2" })] });
+    mockedApi.getMessages.mockResolvedValue({ items: [message({ id: "m1" })], hasMore: false, cursor: null });
+    mockedApi.getReactions.mockResolvedValue([{ id: "r1", messageId: "m1", userId: "u2", emoji: "👍", createdAt: "" }]);
+    const shown: string[] = [];
+    const unsubscribe = useChatStore.subscribe((s) => {
+      if (s.messages.some((m) => m.id === "m1")) shown.push(s.reactions.m1 ? "with reactions" : "without");
+    });
+
+    await useChatStore.getState().loadMoreMessages();
+    unsubscribe();
+
+    expect(shown).toEqual(["with reactions"]);
+  });
+
+  it("shows an older page without reactions when they can't be had", async () => {
+    useChatStore.setState({ activeChannelId: "ch1", hasMoreMessages: true, messageCursor: "c1", messages: [message({ id: "m2" })] });
+    mockedApi.getMessages.mockResolvedValue({ items: [message({ id: "m1" })], hasMore: false, cursor: null });
+    mockedApi.getReactions.mockRejectedValue(new Error("offline"));
+
+    await useChatStore.getState().loadMoreMessages();
+
+    expect(useChatStore.getState().messages.map((m) => m.id)).toEqual(["m1", "m2"]);
+    expect(useChatStore.getState().loadingMessages).toBe(false);
+  });
+
   it("drops the page if the channel changed meanwhile", async () => {
     let resolvePage!: (page: { items: Message[]; hasMore: boolean; cursor: null }) => void;
     mockedApi.getMessages.mockReturnValue(new Promise((resolve) => { resolvePage = resolve; }));

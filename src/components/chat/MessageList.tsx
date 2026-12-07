@@ -124,6 +124,10 @@ export function MessageList() {
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  // The channel's first page: until it is in, the list can't say whether there is history.
+  const firstPage = searching || !activeChannelId ? "done" : messagesLoad;
+  // The start only once the server has said there is nothing older.
+  const showStart = firstPage === "done" && !searching && !hasMoreMessages && !!activeChannelId;
   const anchor = useMessageWindow({
     scrollRef,
     contentRef,
@@ -138,6 +142,8 @@ export function MessageList() {
     resetKey: `${activeChannelId}:${searching ? "search" : "chat"}:${searching ? searchResults?.[0]?.id ?? "" : ""}`,
     enabled: !searching,
     keep: [editingId, overlay?.messageId, rovingId],
+    // The start, the first page's loading row or error, an older page's loading row.
+    above: `${showStart}:${firstPage}:${loadingMessages}`,
   });
   const { atBottom, itemTop, reveal } = anchor;
 
@@ -383,10 +389,6 @@ export function MessageList() {
     for (const file of Array.from(e.dataTransfer.files)) uploadFile(file);
   }
 
-  // The channel's first page: until it is in, the list can't say whether there is history.
-  const firstPage = searching || !activeChannelId ? "done" : messagesLoad;
-  // The start only once the server has said there is nothing older.
-  const showStart = firstPage === "done" && !searching && !hasMoreMessages && !!activeChannelId;
   const overlayMsg = overlay ? byId.get(overlay.messageId) : undefined;
   const deletePreview = deleting ? snippetOf(deleting.message.content, 240) : "";
   const deleteAttachments = deleting?.message.attachments?.length ?? 0;
