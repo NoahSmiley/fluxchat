@@ -1,0 +1,23 @@
+{
+  "settings": {
+    "categorySettings": {
+      "00000000-0000-4000-8000-000000000006": "none"
+    },
+    "channelSettings": {
+      "00000000-0000-4000-8000-000000000004": "default",
+      "00000000-0000-4000-8000-000000000005": "all"
+    },
+    "defaultChannelSetting": "only_mentions",
+    "mutedCategories": {
+      "00000000-0000-4000-8000-000000000006": -1
+    },
+    "mutedChannels": {
+      "00000000-0000-4000-8000-000000000005": 4102444800000
+    },
+    "mutedMentionCategories": {},
+    "mutedMentionChannels": {
+      "00000000-0000-4000-8000-000000000004": false
+    }
+  },
+  "type": "notification_settings"
+}

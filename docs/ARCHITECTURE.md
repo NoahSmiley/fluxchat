@@ -560,6 +560,12 @@ reactions; voice, DMs and push come later.
   reactions. It merges REST pages and gateway events by message id, as the desktop's store does. The
   decoding tests read fixtures recorded from a real server (`ios/scripts/record-fixtures.mjs`). With
   `FLUX_TEST_SERVER` set, live tests run two people through a development server.
+- **The contract.** `Fixtures/contract` holds one example of every gateway event and REST answer the
+  app reads, and the push payload, written by the server's own test
+  (`crates/server/tests/contract_fixtures_test.rs`) from a server driven as the apps drive it, with
+  ids, tokens and times replaced by fixed ones. With `UPDATE_FIXTURES=1` it writes them; otherwise
+  it fails when the server sends anything else, so a change of shape on the server can't reach the
+  phone unnoticed.
 - **Sign-in** is the desktop's Athion flow (`/api/auth/sso/initiate`, then `/poll` every two seconds).
   - Athion's page opens in `ASWebAuthenticationSession`, which shares Safari's cookies. Athion's page
     ends on "You can close this tab", so the app closes the sheet itself when the poll returns the

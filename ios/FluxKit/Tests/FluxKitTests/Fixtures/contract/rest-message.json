@@ -1,0 +1,22 @@
+{
+  "channel": {
+    "id": "00000000-0000-4000-8000-000000000004",
+    "name": "general"
+  },
+  "message": {
+    "channelId": "00000000-0000-4000-8000-000000000004",
+    "content": "First light on the new build, edited",
+    "createdAt": "2026-12-07T12:00:06.000000+00:00",
+    "editedAt": "2026-12-07T12:00:08.000000+00:00",
+    "embeds": [],
+    "id": "00000000-0000-4000-8000-000000000009",
+    "senderId": "00000000-0000-4000-8000-000000000002",
+    "suppressEmbeds": true
+  },
+  "reactions": [],
+  "sender": {
+    "id": "00000000-0000-4000-8000-000000000002",
+    "image": null,
+    "username": "maya"
+  }
+}
