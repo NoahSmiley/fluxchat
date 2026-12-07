@@ -55,6 +55,12 @@ export interface LocalAccount {
    * (account.ts checkRing). Kept on this computer only, not in the ring.
    */
   contactKeys?: Record<string, string[]>;
+  /**
+   * Every computer this computer has seen removed from the account, by id. It only grows: no
+   * version brings one back here, nor drops its removal (account.ts screen, checkRing). Kept on
+   * this computer only, not in the ring.
+   */
+  removedDevices?: string[];
 }
 
 /** A computer's keys as first seen here. */

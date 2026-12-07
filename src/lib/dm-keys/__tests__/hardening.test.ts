@@ -539,6 +539,48 @@ describe("DM keys, hardened", () => {
     expect(await win.read(real, "bob")).toBe("the real Bob");
   });
 
+  it("keeps a removed computer out for good: a version that lists it again or drops the removal raises the alert, and the next write puts the removal back", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const old = new Computer(server, "Old laptop");
+    const laptop = new Computer(server, "Laptop");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    for (const c of [old, laptop]) {
+      await c.signIn("alice");
+      await c.account.unlock(recovery);
+    }
+    await server.settle();
+    const oldEntry = mac.account.ring!.devices.find((d) => d.name === "Old laptop")!;
+    await mac.account.removeDevice(oldEntry.id, generateRecoveryKey(), server.approve("alice"));
+    await server.settle();
+    mac.account.dismissAlert();
+    // A version, with the backup key the laptop holds, lists the old laptop again and no removals.
+    await laptop.signIn("alice");
+    const backupKey = fromBase64(laptop.account.local!.backupKey!);
+    const latest = (await laptop.api.getKeyBackup()).backup!;
+    const version = latest.version + 1;
+    const ring: Ring = { ...laptop.account.ring!, devices: [...laptop.account.ring!.devices, oldEntry], removedDevices: [] };
+    const deviceKeys: Record<string, string> = {};
+    for (const d of laptop.account.ring!.devices) deviceKeys[d.id] = await sealForDevice(backupKey, d, "alice", version);
+    server.inject("alice", {
+      publicKey: latest.publicKey, sealedKey: latest.sealedKey, deviceKeys, data: await sealRing(ring, backupKey, version), writer: null, signature: null,
+    }, (await writeFields(backupKey, null, "alice")).writeVerifier);
+    await server.settle();
+    expect(mac.account.alert).toBe("tampered");
+    expect(mac.account.ring!.removedDevices).toContain(oldEntry.id);
+    expect(mac.account.ring!.devices.map((d) => d.id)).not.toContain(oldEntry.id);
+    // The Mac's next version carries the removal again, and the old laptop gets nothing.
+    await mac.account.replaceRecoveryKey(generateRecoveryKey());
+    const backups = server.user("alice").backups;
+    const newest = backups[backups.length - 1];
+    const written = await openRing(newest.data, fromBase64(mac.account.local!.backupKey!), "alice", newest.version, await keyId_(newest.publicKey));
+    expect(written.removedDevices).toContain(oldEntry.id);
+    expect(written.devices.map((d) => d.id)).not.toContain(oldEntry.id);
+    expect(Object.keys(newest.deviceKeys)).not.toContain(oldEntry.id);
+  });
+
   it("doesn't write back and forth while two computers keep different keys for someone", async () => {
     const server = setting();
     const mac = new Computer(server, "Mac");

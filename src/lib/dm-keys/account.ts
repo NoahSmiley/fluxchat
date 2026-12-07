@@ -200,6 +200,8 @@ interface Walk {
   joined: RingDevice[];
   /** The walk of a computer joining, from the version it opened: what it finds isn't news to announce. */
   firstLook: boolean;
+  /** Every computer removed from the account, as this computer has seen them: it only grows. */
+  removed: Set<string>;
   /**
    * A version gave a computer taken in other keys, listed a computer that never wrote itself in,
    * or, written by a computer of the account, left this one out without changing the account key.
@@ -534,12 +536,20 @@ export class DMKeyAccount {
    * entry signed by itself (it joined by writing itself in), or, on this computer's first look at
    * the account, from the version its recovery key or link opened, if that seals the backup key
    * for it. Any other computer the version lists is left out (`unverified`): a computer still in
-   * the account can't add one of its own.
+   * the account can't add one of its own. And a computer removed from the account never comes
+   * back: a version that lists one again, or drops its removal, was tampered with, and the
+   * removal stands here.
    */
   private async screen(ring: Ring, backup: KeyBackup, walk: Walk, firstLook: boolean): Promise<{ ring: Ring; unverified: string[] }> {
     const devices: RingDevice[] = [];
     const unverified: string[] = [];
+    if ([...walk.removed].some((id) => !ring.removedDevices.includes(id))) walk.tampered = true;
+    for (const id of ring.removedDevices) walk.removed.add(id);
     for (const d of ring.devices) {
+      if (walk.removed.has(d.id)) {
+        walk.tampered = true;
+        continue;
+      }
       const k = walk.known[d.id];
       if (k) {
         const sameKeys = samePoint(k.publicKey, d.publicKey) && (!k.signingKey || !d.signingKey || samePoint(k.signingKey, d.signingKey));
@@ -563,7 +573,13 @@ export class DMKeyAccount {
       walk.joined.push(d);
       devices.push(d);
     }
-    return { ring: { ...ring, devices }, unverified };
+    return { ring: { ...ring, devices, removedDevices: [...walk.removed] }, unverified };
+  }
+
+  /** The computers this computer has seen removed from the account: its own record, and its ring's. */
+  private removedHere(): Set<string> {
+    const local = this.state;
+    return new Set([...(local.removedDevices ?? []), ...(local.ring?.removedDevices ?? [])]);
   }
 
   /**
@@ -574,6 +590,7 @@ export class DMKeyAccount {
     const local = this.state;
     const before = local.knownDevices ?? {};
     local.knownDevices = walk.known;
+    local.removedDevices = [...new Set([...(local.removedDevices ?? []), ...walk.removed])];
     const joined = walk.firstLook ? [] : walk.joined.filter((d) => !before[d.id] && d.id !== local.deviceId);
     if (joined.length) this.joined = [...this.joined, ...joined.map(({ id, name, platform }) => ({ id, name, platform }))];
     if (walk.tampered) this.alert = "tampered";
@@ -586,7 +603,7 @@ export class DMKeyAccount {
    * joining opened (`from`), whose computers it takes as that version seals them.
    */
   private async catchUp(latest: KeyBackup, from: Trusted, member: boolean, opened?: KeyBackup): Promise<CaughtUp> {
-    const walk: Walk = { known: this.knownHere(), joined: [], tampered: false, firstLook: !!opened };
+    const walk: Walk = { known: this.knownHere(), joined: [], tampered: false, firstLook: !!opened, removed: this.removedHere() };
     let trusted = from;
     let unverified: string[] = [];
     if (opened) {
@@ -935,9 +952,13 @@ export class DMKeyAccount {
     const local = this.state;
     const first = !local.knownDevices || Object.keys(local.knownDevices).length === 0;
     const known = this.knownHere();
+    // A removal is for good: every ring this computer goes on with, or writes, keeps them all.
+    const removed = new Set([...this.removedHere(), ...ring.removedDevices]);
+    local.removedDevices = [...removed];
     const devices: RingDevice[] = [];
     let tampered = false;
     for (const d of ring.devices) {
+      if (removed.has(d.id)) continue;
       const k = known[d.id];
       if (k) {
         const sameKeys = samePoint(k.publicKey, d.publicKey) && (!k.signingKey || !d.signingKey || samePoint(k.signingKey, d.signingKey));
@@ -974,7 +995,7 @@ export class DMKeyAccount {
       this.alert = "tampered";
       this.changed();
     }
-    return { ...ring, devices, contacts };
+    return { ...ring, devices, removedDevices: [...removed], contacts };
   }
 
   /** Ids of a contact's keys: the accepted one, the ones seen, and the ones that opened messages. */
@@ -1282,7 +1303,7 @@ export class DMKeyAccount {
       const sealedKey = await sealBackupKey(backupKey, digits, this.userId);
       await this.writeOver(async () => {
         const ring = await this.mergeLocal(emptyRing(this.userId, account, await storedKeyId(account)), [this.state.ring]);
-        return { ring: await this.withThisDevice({ ...ring, devices: [], removedDevices: [] }), backupKey, sealedKey };
+        return { ring: await this.withThisDevice({ ...ring, devices: [], removedDevices: [...this.removedHere(), ...ring.removedDevices] }), backupKey, sealedKey };
       }, { grant, signOutOthers: true });
       this.pendingKey = null;
       this.touch();

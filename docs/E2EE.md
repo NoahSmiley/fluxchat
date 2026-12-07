@@ -375,6 +375,11 @@ and `0` for a zero byte:
   that does, so a forged ring can't plant a wrong private key under a real id. People: the later
   sighting of each. Re-shared keys: AES-256 keys only, at most 512 per conversation. Computers: the
   newest version's, without removed ones. Removals: all, so a removed computer never comes back.
+  Each computer also keeps its own record of every removal it has seen (`removedDevices`, outside
+  the backup), which only grows: a version that lists a removed computer again, or drops a removal,
+  brings nothing back there and raises "Your key backup was tampered with", and every ring it goes
+  on with or writes carries the removals again. So the computer the person removes can't undo an
+  earlier removal, nor block, by putting a removed computer back, the writes that remove it.
 
 ## Trusting a version
 
