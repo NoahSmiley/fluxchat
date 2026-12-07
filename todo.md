@@ -74,7 +74,10 @@
   computer). But the server no longer refuses its id, a session of it from before the restore works
   again, and, until a computer puts its version back, it holds the backup key of the restored
   version, so it can write to the backup in that window. An approval naming several computers would
-  close it.
+  close it. A computer whose account key a removed computer holds (a version sealed for it after a
+  restore lost its removal) can't remove it again on a server restored to before the account set
+  up (a first version takes only a setup approval), and won't put that key back: another computer's
+  Put mine back comes first, then Remove it again.
 - DMs: a message sealed with a conversation key someone re-shared (earlier messages, after a key
   change) isn't checked against when this account's keys were replaced: a re-shared key doesn't say
   which of this account's keys it pairs with. So a removed computer that kept such a key can, with

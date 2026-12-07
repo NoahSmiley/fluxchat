@@ -563,7 +563,15 @@ version back) is walked like any newer one. Off its line, the computer takes not
 On its line, a computer whose server's latest version seals again a computer it removed (the removal
 lost by a restore, then the server written to past it) says so ("A computer you removed is back in
 your key backup", with Remove it again) and writes nothing else until the person removes it again, an
-approved removal like any other.
+approved removal like any other. That computer holds the version's account key, so this one keeps
+the key's id (`exposedKeys`, on the computer only): it never sends with that key, and never puts it
+back. If the server goes back again while this computer trusts such a version, it says the same
+instead of offering Put mine back. A removal on a server gone back (that one, or any other the
+person makes then) writes the version this computer trusts back on the server without the removed
+computer, under the removal's new account key, backup key and recovery key, in its one approved
+write, sealed as an approved put-back is (for the computers the server's copy seals that it has
+taken in). A server with no backup at all takes only a setup approval: another computer's Put mine
+back comes first.
 
 Taking a version, a computer always keeps every key of the ring it had, so no put-back version costs
 another computer a key. A person whose contact's server went back isn't asked to take an older key of

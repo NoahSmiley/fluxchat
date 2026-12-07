@@ -154,6 +154,17 @@ describe("scenario simulator, reproductions", () => {
         { op: "aliceSends", a: 163, b: 939 }, { op: "bobSetsUp", a: 60, b: 235 }, { op: "bobSends", a: 563, b: 649 },
       ],
     ],
+    [
+      // The Mac removes the laptop; a restore loses it; a PC joins the restored copy and removes the
+      // Mac, sealing the new key for the laptop; the Mac comes back on that version, which it can't
+      // write to, and the server goes back again. The Mac put that key back, which the laptop holds.
+      "a key a computer this one removed holds is never put back: removing it again does that",
+      [
+        { op: "snapshot", a: 294, b: 140 }, { op: "bobSetsUp", a: 932, b: 304 }, { op: "remove", a: 942, b: 150 },
+        { op: "restore", a: 550, b: 327 }, { op: "addByKey", a: 638, b: 988 }, { op: "remove", a: 807, b: 507 },
+        { op: "putBack", a: 6, b: 843 }, { op: "unlock", a: 497, b: 213 }, { op: "restore", a: 467, b: 158 },
+      ],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {

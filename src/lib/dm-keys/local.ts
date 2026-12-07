@@ -73,6 +73,12 @@ export interface LocalAccount {
    */
   replacedKeys?: Record<string, string>;
   /**
+   * This account's keys a computer this one removed holds, by id, with that computer: a version
+   * sealed for it again (its removal lost by a restore) had the key. Never sent with nor put back;
+   * removing that computer again replaces it (account.ts noteLostRemoval). Kept on this computer only.
+   */
+  exposedKeys?: Record<string, { id: string; name: string }>;
+  /**
    * The backup keys this computer held before `backupKey` (base64), newest last, at most 8: a
    * server restored from before a new recovery key wants the older one's write key, which Put
    * mine back shows (account.ts restoreServer). Never used to trust a version. Kept on this

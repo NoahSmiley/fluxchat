@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import { ApiError } from "@/lib/api/base.js";
 import { loadAccount, saveAccount } from "../local.js";
-import { AFTER_REPLACED, ApprovalNeeded, CantPutBack, COPIED, SendHeld, ServerBehind, SET_UP_MARK, type DMKeysApi } from "../account.js";
+import { AFTER_REPLACED, ApprovalNeeded, CantPutBack, COPIED, RemovalLost, SendHeld, ServerBehind, SET_UP_MARK, type DMKeysApi } from "../account.js";
 import { decrypt, deriveDMKey, encrypt, encryptV2, messageHeader, newMessageId } from "@/lib/crypto.js";
 import {
   aad, exportPair, fromBase64, generateDeviceKey, generateEcdhPair, generateSigningKey, importAesKey, importPrivate, importPublic, keyId,
@@ -714,6 +714,68 @@ describe("DM keys, hardened", () => {
     expect(await pc.read(await mac.send(DM, "bob", "hello"), "alice")).toBe("hello");
     expect(pc.account.local!.contacts.alice ?? pc.account.ring!.contacts.alice).toMatchObject({ setUp: true });
     expect(messageHeader((await pc.send(DM, "alice", "v2 now")).ciphertext)?.setUp).toBe(true);
+  });
+
+  it("never sends with nor puts back an account key a computer it removed holds: removing it again, on a server gone back, writes its version back under new keys", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Laptop");
+    const bob = new Computer(server, "Bob's PC");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await bob.signIn("bob");
+    await server.settle();
+    const alice = server.user("alice");
+    const before = { backups: [...alice.backups], current: alice.current, history: new Map(alice.history), verifiers: new Map(alice.verifiers) };
+    // The server's database goes back to `before`.
+    const restore = () => {
+      Object.assign(alice, { ...before, backups: [...before.backups], history: new Map(before.history), verifiers: new Map(before.verifiers) });
+      alice.removedDevices.clear();
+    };
+    const laptopId = laptop.account.local!.deviceId;
+    await mac.account.removeDevice(laptopId, generateRecoveryKey(), server.approve("alice"));
+    await server.settle();
+    // A restore loses the removal; a new PC joins that copy and removes the Mac: the PC's new key
+    // is sealed for the laptop too, as the copy has it.
+    restore();
+    await mac.signIn("alice");
+    const pc = new Computer(server, "PC");
+    await pc.signIn("alice");
+    expect(await pc.account.unlock(recovery)).toEqual({ ok: true });
+    const latest = generateRecoveryKey();
+    await pc.account.removeDevice(mac.account.local!.deviceId, latest, server.approve("alice"));
+    await server.settle();
+    const exposed = await keyId_(alice.current!);
+    expect(alice.backups[alice.backups.length - 1].deviceKeys[laptopId]).toBeDefined();
+    // Back with the newest recovery key, the Mac finds the laptop sealed again: it says so, and
+    // sends nothing with that key, even once it takes it as its own.
+    await mac.signIn("alice");
+    await expect(mac.account.unlock(latest)).rejects.toBeInstanceOf(RemovalLost);
+    await mac.signIn("alice");
+    expect({ alert: mac.account.alert, lost: mac.account.lostRemoval?.id, current: mac.account.ring!.current }).toEqual({ alert: "removal-lost", lost: laptopId, current: exposed });
+    await expect(mac.send(DM, "bob", "the laptop would read this")).rejects.toBeInstanceOf(RemovalLost);
+    // The server goes back again: the Mac doesn't offer to put that key back, and won't.
+    restore();
+    await mac.signIn("alice");
+    expect({ alert: mac.account.alert, lost: mac.account.lostRemoval?.id, offer: await mac.account.restoreChange() }).toEqual({ alert: "removal-lost", lost: laptopId, offer: null });
+    await expect(mac.account.restoreServer(server.approve("alice"))).rejects.toBeInstanceOf(RemovalLost);
+    expect(await keyId_(alice.current!)).not.toBe(exposed);
+    // Removing the laptop again puts the Mac's version back without it, under new keys. (The alert
+    // left is the one the copy that dropped the laptop's removal raised, until it is dismissed.)
+    await mac.account.removeDevice(laptopId, generateRecoveryKey(), server.approve("alice"));
+    await server.settle();
+    const now = alice.backups[alice.backups.length - 1];
+    expect({ current: await keyId_(alice.current!), alert: mac.account.alert, lost: mac.account.lostRemoval, laptopSealed: !!now.deviceKeys[laptopId], removed: alice.removedDevices.has(laptopId) })
+      .toEqual({ current: mac.account.ring!.current, alert: "tampered", lost: null, laptopSealed: false, removed: true });
+    expect(mac.account.ring!.current).not.toBe(exposed);
+    // Bob takes her new key, as the person there does once they compare codes, and reads her.
+    await bob.account.theirKeyChanged("alice");
+    expect(await bob.account.acknowledge("alice")).toBe(true);
+    const message = await mac.send(DM, "bob", "after the laptop's removal");
+    expect(await bob.read(message, "alice")).toBe("after the laptop's removal");
   });
 
   it("doesn't unlock back to an account key it saw replaced: after a restore from before its removal of the laptop, the older recovery key opens nothing on the Mac", async () => {
