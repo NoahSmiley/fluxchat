@@ -95,6 +95,34 @@ describe("DM keys, hardened", () => {
     await expect(openRing(newest.data, backupKey, "alice", newest.version, current)).resolves.toMatchObject({ userId: "alice" });
   });
 
+  it("says so when a write of its own finds a version it can't check, as well as writing over it", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    const pc = new Computer(server, "Bob's PC");
+    await pc.signIn("bob");
+    await server.settle();
+    // The Mac hears of Carol and writes her down; while that write is on its way, a version it
+    // can't check lands first (from something holding the backup key). Its write is refused (409),
+    // and the retry writes over that version.
+    server.dm("dm-ac", "alice", "carol");
+    server.holdWrites("alice");
+    const carol = new Computer(server, "Carol's PC");
+    await carol.signIn("carol");
+    await server.writesWaiting(1);
+    const latest = server.user("alice").backups[server.user("alice").backups.length - 1];
+    const { writeVerifier } = await writeFields(fromBase64(mac.account.local!.backupKey!), null, "alice");
+    server.inject("alice", {
+      publicKey: latest.publicKey, sealedKey: toBase64(randomBytes(60)), deviceKeys: {}, data: toBase64(randomBytes(100)), writer: null, signature: null,
+    }, writeVerifier);
+    server.releaseWrites();
+    await server.settle();
+    const newest = server.user("alice").backups[server.user("alice").backups.length - 1];
+    expect({ alert: mac.account.alert, writer: newest.writer, version: newest.version })
+      .toEqual({ alert: "untrusted-backup", writer: mac.account.local!.deviceId, version: latest.version + 2 });
+  });
+
   it("won't write over versions it can't check when some between are gone", async () => {
     const server = setting();
     const mac = new Computer(server, "Mac");

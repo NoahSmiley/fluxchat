@@ -855,6 +855,11 @@ export class DMKeyAccount {
       const caught = await this.catchUp(latest, from, true);
       if (caught.state === "excluded") throw new DMKeysLocked();
       if (caught.state === "gap") throw new BackupUntrusted();
+      // Writing over a version it can't check (whichever write found it): the person is told.
+      if (caught.state === "untrusted" && this.alert !== "tampered") {
+        this.alert = "untrusted-backup";
+        this.changed();
+      }
       if (caught.trusted.version > from.version) await this.adoptVersion(caught.trusted);
       const next = await build({ ...caught.trusted, ring: await this.checkRing(caught.trusted.ring) });
       if (options.skipIfSame && caught.state === "current" && sameRing(next.ring, caught.trusted.ring)) {
