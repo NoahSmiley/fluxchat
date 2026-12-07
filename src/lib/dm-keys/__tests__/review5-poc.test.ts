@@ -285,4 +285,38 @@ describe("review 5 PoCs", () => {
     const sealedToServer = header?.to === (await keyId(evil.publicKey)) || (!!sent && !header);
     expect({ warned: mac.account.notices.has("bob"), sealedToServer }).toEqual({ warned: true, sealedToServer: false });
   });
+
+  it("R5-7. a server that swaps Bob's key just after he sets up, before Alice reads a message of his saying so, gets its own key pinned as his set-up key by that very message: she goes on sealing to it, unwarned", async () => {
+    const server = new FakeServer();
+    server.dm(DM, "alice", "bob");
+    let swapped: string | null = null;
+    // To Alice only: Bob isn't set up and, once it chooses, his key is the server's. Bob hears the truth.
+    lyingAboutKeys(server, (asker, id, real) => (asker !== "alice" || id !== "bob"
+      ? real
+      : swapped ? { current: swapped, setUp: false, keys: [{ publicKey: swapped }, ...real.keys] } : { ...real, setUp: false }));
+    const mac = new Computer(server, "Mac");
+    const pc = new Computer(server, "Bob's PC");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    await pc.signIn("bob");
+    // They meet before Bob sets up, and talk.
+    expect(await pc.read(await mac.send(DM, "bob", "hi"), "alice")).toBe("hi");
+    expect(await mac.read(await pc.send(DM, "alice", "hi back"), "bob")).toBe("hi back");
+
+    // Bob sets up. Before he writes again, the server hands Alice its own key as his.
+    await pc.account.setUp(generateRecoveryKey());
+    await server.settle();
+    const evil = await newStoredKey();
+    swapped = toWireKey(evil.publicKey);
+    await mac.account.theirKeyChanged("bob");
+    // Bob's next message says he set up, sealed with his own key; Alice's app reads it as it arrives.
+    const fromBob = await pc.send(DM, "alice", "I saved my recovery key");
+    expect(messageHeader(fromBob.ciphertext)?.setUp).toBe(true);
+    expect(await mac.read(fromBob, "bob")).toBe("I saved my recovery key");
+
+    const sent = await mac.send(DM, "bob", "the door code is 4471").catch(() => null);
+    const header = sent ? messageHeader(sent.ciphertext) : null;
+    const sealedToServer = header?.to === (await keyId(evil.publicKey)) || (!!sent && !header);
+    expect({ warned: mac.account.notices.has("bob"), sealedToServer }).toEqual({ warned: true, sealedToServer: false });
+  });
 });
