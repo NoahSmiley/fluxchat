@@ -1,5 +1,4 @@
 import { useId, useState, type FormEvent } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { Check, Copy, Download } from "lucide-react";
 import { formatRecoveryKey, recoveryKeyGroups } from "@/lib/dm-keys/recovery-key.js";
 import { useAuthStore } from "@/stores/auth.js";
@@ -91,7 +90,6 @@ function fileText(digits: string, username: string): string {
 function ShowKey({ dialog }: { dialog: RecoveryDialog }) {
   const username = useAuthStore((s) => s.user?.username ?? "");
   const [copied, setCopied] = useState(false);
-  const [saved, setSaved] = useState<string | null>(null);
   const [saveError, setSaveError] = useState(false);
   const formatted = formatRecoveryKey(dialog.digits);
 
@@ -104,13 +102,12 @@ function ShowKey({ dialog }: { dialog: RecoveryDialog }) {
       // Clipboard access was denied; the key is still on screen.
     }
   };
-  // The shell asks where in a save dialog (Documents first) and answers with the path, or null
-  // when the person cancelled.
+  // The shell asks where in a save dialog (Documents first). The file is written there once the
+  // change is done: until then this key isn't valid, and the place may hold the old key's file.
   const save = async () => {
     setSaveError(false);
     try {
-      const path = await invoke<string | null>("save_recovery_key", { contents: fileText(dialog.digits, username) });
-      if (path) setSaved(path);
+      await useCryptoStore.getState().chooseRecoveryFile(fileText(dialog.digits, username));
     } catch {
       setSaveError(true);
     }
@@ -126,7 +123,8 @@ function ShowKey({ dialog }: { dialog: RecoveryDialog }) {
           <Button size="sm" icon={<Download />} onClick={save}>Save to file</Button>
         </div>
       </div>
-      {saved && <p className="dm-keys-note">Saved as {saved}</p>}
+      {dialog.file && !dialog.done && <p className="dm-keys-note">It will be saved as {dialog.file.path} when you finish.</p>}
+      {dialog.done && dialog.error && <DialogError>{dialog.error}</DialogError>}
       {saveError && <DialogError>The file couldn't be saved. Copy the key instead.</DialogError>}
       <p className="dm-keys-note">Keep it where you keep other important things: a password manager, or on paper.</p>
     </div>
@@ -215,6 +213,13 @@ export function RecoveryKeyDialog() {
         )}
       >
         <Approve dialog={dialog} />
+      </Dialog>
+    );
+  }
+  if (dialog?.done) {
+    return (
+      <Dialog open onClose={closeRecovery} size="md" title={TITLES[kind]} footer={<Button variant="primary" onClick={closeRecovery}>Close</Button>}>
+        <ShowKey dialog={dialog} />
       </Dialog>
     );
   }

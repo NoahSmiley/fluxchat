@@ -27,13 +27,15 @@ pub fn run() -> tauri::Result<()> {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
+        .manage(dm_keys::KeyFiles::default())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
             activity::detect_activity,
             dm_keys::device_name,
-            dm_keys::save_recovery_key,
+            dm_keys::choose_recovery_key_file,
+            dm_keys::write_recovery_key_file,
             idle::get_system_idle_ms,
             logs::native_logs,
             oauth::start_oauth_listener,

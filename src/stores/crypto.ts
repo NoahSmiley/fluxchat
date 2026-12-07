@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { invoke } from "@tauri-apps/api/core";
 import type { DMMessage } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
@@ -40,6 +41,14 @@ export interface RecoveryDialog {
   approval: Approval | null;
   /** The approval ran out by the end: finish as soon as it is given again. */
   finishWhenApproved?: boolean;
+  /**
+   * Where the person chose to save the key file (the shell keeps the path behind `token`), and
+   * its text: written only once the change is done, so neither a key that never became valid nor
+   * the loss of the old key's file can come of it.
+   */
+  file?: { token: string; path: string; contents: string } | null;
+  /** The change is done but its file couldn't be written: the key stays on screen. */
+  done?: boolean;
 }
 
 /**
@@ -70,6 +79,8 @@ interface CryptoState {
    */
   alert: "untrusted-backup" | "tampered" | null;
   dismissAlert: () => void;
+  /** Asks where to save the key file (shown key's `contents`); it is written once the change is done. */
+  chooseRecoveryFile: (contents: string) => Promise<void>;
   /** Computers that joined the account since this one last looked. */
   joined: { id: string; name: string; platform: string }[];
   dismissJoined: () => void;
@@ -332,6 +343,14 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
       if (dialog?.approval?.step === "waiting") set({ recovery: { ...dialog, approval: { step: "ask", error: null } } });
     },
 
+    chooseRecoveryFile: async (contents) => {
+      const dialog = get().recovery;
+      if (!dialog) return;
+      const chosen = await invoke<{ token: string; path: string } | null>("choose_recovery_key_file");
+      const now = get().recovery;
+      if (chosen && now?.digits === dialog.digits) set({ recovery: { ...now, file: { ...chosen, contents } } });
+    },
+
     confirmRecovery: async () => {
       const a = current();
       const dialog = get().recovery;
@@ -340,6 +359,22 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
       set({ recovery: { ...dialog, busy: true, error: null, finishWhenApproved: false } });
       try {
         await run[dialog.purpose.kind](a, dialog.digits, dialog.purpose, grant);
+        // Now the key is the account's: its file is written, where the person chose.
+        if (dialog.file) {
+          try {
+            await invoke("write_recovery_key_file", { token: dialog.file.token, contents: dialog.file.contents });
+          } catch (e) {
+            dbg("crypto", "Saving the recovery key file failed:", e);
+            set({
+              recovery: {
+                ...dialog, busy: false, done: true, file: null,
+                error: "Your new recovery key is in place, but its file couldn't be saved. Copy the key now.",
+              },
+            });
+            sync();
+            return;
+          }
+        }
         set({ recovery: null });
       } catch (e) {
         dbg("crypto", "Recovery key step failed:", e);
