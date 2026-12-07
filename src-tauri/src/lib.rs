@@ -16,6 +16,7 @@ mod ipc_origin;
 mod logs;
 mod oauth;
 mod popout;
+mod reach;
 mod spotify;
 mod updater;
 mod voice;

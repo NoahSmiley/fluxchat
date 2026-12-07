@@ -256,6 +256,7 @@ fn mock_app() -> tauri::App<MockRuntime> {
         .invoke_handler(crate::ipc_origin::guard(tauri::generate_handler![
             crate::dm_keys::device_name,
             crate::logs::native_logs,
+            crate::oauth::start_oauth_listener,
         ]))
         .build(tauri::generate_context!(test = true))
         .unwrap()
@@ -269,6 +270,17 @@ fn ask(
     origin: &str,
     origin_header: bool,
 ) -> Result<Value, Value> {
+    ask_with(webview, cmd, origin, origin_header, InvokeBody::default())
+}
+
+/// `ask`, with arguments.
+fn ask_with(
+    webview: &WebviewWindow<MockRuntime>,
+    cmd: &str,
+    origin: &str,
+    origin_header: bool,
+    body: InvokeBody,
+) -> Result<Value, Value> {
     let mut headers = HeaderMap::new();
     if origin_header {
         headers.insert(ORIGIN, origin.parse().unwrap());
@@ -278,11 +290,36 @@ fn ask(
         callback: CallbackFn(0),
         error: CallbackFn(1),
         url: origin.parse().unwrap(),
-        body: InvokeBody::default(),
+        body,
         headers,
         invoke_key: INVOKE_KEY.into(),
     };
     get_ipc_response(webview, request).map(|body| body.deserialize::<Value>().unwrap())
+}
+
+#[test]
+fn the_spotify_code_goes_only_to_the_flux_server() {
+    let app = mock_app();
+    let main = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default())
+        .build()
+        .unwrap();
+    // Even the main window's own page can't have the listener hand the code to another server:
+    // it is refused before anything listens.
+    for server in [
+        "https://evil.example",
+        "https://api.spotify.com",
+        "https://flux.athion.me.evil.example",
+        "https://user:pass@flux.athion.me",
+        "file:///etc/passwd",
+        "",
+    ] {
+        let body = InvokeBody::Json(serde_json::json!({ "serverUrl": server }));
+        let answer = ask_with(&main, "start_oauth_listener", "tauri://localhost", true, body);
+        assert!(
+            matches!(&answer, Err(Value::String(e)) if e.contains("isn't this app's Flux server")),
+            "{server}: {answer:?}"
+        );
+    }
 }
 
 #[test]

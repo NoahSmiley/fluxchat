@@ -12,52 +12,19 @@ use flux_voice::{
     StreamCaps, StreamClient, StreamCodec, StreamInfo, StreamRequest, StreamTarget, VoiceClient,
     VoiceEvent, VoiceSettings,
 };
-use std::collections::HashMap;
+use crate::reach;
 use std::sync::Arc;
-use tauri::utils::config::{Csp, CspDirectiveSources};
+use tauri::utils::config::Csp;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
-use url::Url;
 
 /// The event every native voice notification arrives on, tagged by `type`.
 pub const EVENT: &str = "voice-event";
 
 /// Whether `url` is a LiveKit server `csp` lets the window reach: one of the `ws:`/`wss:` sources
 /// of its `connect-src`, the same scheme, host and port (and under its path, if it names one), with
-/// no user name or password.
+/// no user name or password (crate::reach).
 fn livekit_allowed(url: &str, csp: &Csp) -> bool {
-    let Ok(url) = Url::parse(url) else {
-        return false;
-    };
-    if !url.username().is_empty() || url.password().is_some() {
-        return false;
-    }
-    let directives: HashMap<String, CspDirectiveSources> = csp.clone().into();
-    let sources: Vec<String> = directives
-        .get("connect-src")
-        .cloned()
-        .map(Vec::from)
-        .unwrap_or_default();
-    sources
-        .iter()
-        .filter_map(|source| Url::parse(source).ok())
-        .filter(|source| matches!(source.scheme(), "ws" | "wss"))
-        .any(|source| {
-            source.scheme() == url.scheme()
-                && source.host_str() == url.host_str()
-                && source.port_or_known_default() == url.port_or_known_default()
-                && url.path().starts_with(source.path())
-        })
-}
-
-/// The window's own policy: `devCsp` in development builds (Tauri's `dev`), else `csp`
-/// (tauri.conf.json).
-fn window_policy<R: Runtime>(app: &AppHandle<R>) -> Option<Csp> {
-    let security = &app.config().app.security;
-    if cfg!(dev) {
-        security.dev_csp.clone().or_else(|| security.csp.clone())
-    } else {
-        security.csp.clone()
-    }
+    reach::allowed(url, csp, &["ws", "wss"])
 }
 
 /// Calls and streams go only to the app's own LiveKit: a server the window's policy names for
@@ -65,7 +32,7 @@ fn window_policy<R: Runtime>(app: &AppHandle<R>) -> Option<Csp> {
 /// LiveKit; the local one in development). A frame or page that reached the IPC can't send the
 /// microphone or the screen anywhere else.
 fn check_livekit<R: Runtime>(app: &AppHandle<R>, url: &str) -> Result<(), String> {
-    if window_policy(app).is_some_and(|csp| livekit_allowed(url, &csp)) {
+    if reach::window_policy(app).is_some_and(|csp| livekit_allowed(url, &csp)) {
         return Ok(());
     }
     log::warn!("voice: refused a LiveKit server the app doesn't use: {url}");
@@ -419,12 +386,7 @@ pub async fn stream_set_codec(
 mod tests {
     use super::*;
 
-    /// The app's own policies, from tauri.conf.json: `csp` (release) and `devCsp`.
-    fn policy(name: &str) -> Csp {
-        let config: serde_json::Value =
-            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        serde_json::from_value(config["app"]["security"][name].clone()).unwrap()
-    }
+    use crate::reach::tests::policy;
 
     #[test]
     fn release_builds_reach_only_the_servers_livekit() {
