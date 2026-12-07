@@ -67,6 +67,11 @@ locally" field on the login screen rely on it.
   own origin, which the Vite dev server proxies to `localhost:3001`, and the gateway connects to the
   backend directly.
 - The bundle runs only in the desktop app's webviews, which have the Tauri bridge.
+- The message lists (channels and DMs) mount only the rows within a few screens of the view
+  (`src/components/chat/useMessageWindow.ts`). Every message is rendered once when it arrives and
+  measured; spacers stand in for the rows out of view at those heights, so the list lays out exactly
+  as it would with every row mounted, and the page holds about the same number of elements however
+  far back the reader has scrolled. Search results, at most 50, are all mounted.
 - Popout windows load the bundle with `?popout=<kind>` (`screenshare`, from a stream tile) and stay in
   sync with the main window over Tauri events and a `BroadcastChannel` (`src/lib/broadcast.ts`).
 

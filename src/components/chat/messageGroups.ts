@@ -1,4 +1,4 @@
-import { dayKey, formatDayLabel } from "./time.js";
+import { dayKey, formatDayLabel, zoneStamp } from "./time.js";
 
 /** Consecutive messages from one person within this long of the previous one share a header. */
 export const GROUP_WINDOW_MS = 5 * 60_000;
@@ -31,13 +31,37 @@ export interface BuildOptions<T> {
 }
 
 /**
+ * Each message's time and local day, worked out once per message object: the list is built again
+ * for every message that arrives, and a long history would parse every date each time. Days are
+ * local, so a new time zone starts over.
+ */
+let times = new WeakMap<object, { time: number; day: string }>();
+let timesZone = zoneStamp();
+
+function timeOf(message: GroupableMessage): { time: number; day: string } {
+  let known = times.get(message);
+  if (!known) {
+    const date = new Date(message.createdAt);
+    known = { time: date.getTime(), day: dayKey(date) };
+    times.set(message, known);
+  }
+  return known;
+}
+
+/**
  * The rows of a message list: day dividers, the unread divider, and each message marked as the
  * head of a group or a follow-up. Messages must be oldest first.
  */
 export function buildListItems<T extends GroupableMessage>(messages: T[], options: BuildOptions<T> = {}): ListItem<T>[] {
   const { now = new Date(), unreadFromId = null, grouped = true, forceHead } = options;
+  const zone = zoneStamp();
+  if (zone !== timesZone) {
+    times = new WeakMap();
+    timesZone = zone;
+  }
   const items: ListItem<T>[] = [];
   let previous: T | null = null;
+  let previousTime = 0;
   let previousDay: string | null = null;
 
   for (const message of messages) {
@@ -46,7 +70,7 @@ export function buildListItems<T extends GroupableMessage>(messages: T[], option
       continue;
     }
     let interrupted = false;
-    const day = dayKey(message.createdAt);
+    const { time, day } = timeOf(message);
     if (day !== previousDay) {
       items.push({ kind: "day", key: `day-${day}`, label: formatDayLabel(message.createdAt, now) });
       previousDay = day;
@@ -59,10 +83,11 @@ export function buildListItems<T extends GroupableMessage>(messages: T[], option
     const continues = !interrupted
       && previous !== null
       && previous.senderId === message.senderId
-      && new Date(message.createdAt).getTime() - new Date(previous.createdAt).getTime() <= GROUP_WINDOW_MS
+      && time - previousTime <= GROUP_WINDOW_MS
       && !forceHead?.(message);
     items.push({ kind: "message", key: message.id, message, head: !continues });
     previous = message;
+    previousTime = time;
   }
   return items;
 }
