@@ -14,6 +14,7 @@ import { ChannelStart, Divider, JumpToPresent } from "./ListMarkers.js";
 import { messageMenuEntries, shortcutFor, type MessageCapabilities } from "./messageActions.js";
 import { buildListItems, firstUnreadAfter } from "./messageGroups.js";
 import { renderMessageCached, snippetOf, type RenderedMessage } from "./renderMessage.js";
+import { highlightHtml, searchTerms } from "./searchHighlight.js";
 import { useMessageWindow } from "./useMessageWindow.js";
 import { lastSeen, useChatUi } from "./chatUiStore.js";
 import { useEmojiTooltip } from "./useEmojiTooltip.js";
@@ -25,9 +26,9 @@ const EmojiPicker = lazy(() => import("@/components/EmojiPicker.js"));
 const LOAD_MORE_PX = 400;
 const FLASH_MS = 1_600;
 
-/** What's open on a message: its More menu, or the reaction picker. */
+/** What's open on a message: its menu (from a right-click, or the toolbar's More), or the reaction picker. */
 type Overlay =
-  | { kind: "menu"; messageId: string; x: number; y: number; link: string | null; imageSrc: string | null }
+  | { kind: "menu"; messageId: string; x: number; y: number; link: string | null; imageSrc: string | null; besideToolbar: boolean }
   | { kind: "picker"; messageId: string; anchor: HTMLElement };
 
 /** The reading state of the open channel, reset when it changes. */
@@ -52,13 +53,14 @@ function rowElement(scroller: HTMLElement | null, id: string): HTMLElement | nul
 }
 
 export function MessageList() {
-  const { messages, searchResults, members, channels, reactions, customEmojis, activeChannelId, hasMoreMessages, loadingMessages } =
+  const { messages, searchResults, searchQuery, members, channels, reactions, customEmojis, activeChannelId, hasMoreMessages, loadingMessages, messagesLoad } =
     useChatStore(useShallow((s) => ({
-      messages: s.messages, searchResults: s.searchResults, members: s.members, channels: s.channels, reactions: s.reactions,
-      customEmojis: s.customEmojis, activeChannelId: s.activeChannelId, hasMoreMessages: s.hasMoreMessages, loadingMessages: s.loadingMessages,
+      messages: s.messages, searchResults: s.searchResults, searchQuery: s.searchQuery, members: s.members, channels: s.channels,
+      reactions: s.reactions, customEmojis: s.customEmojis, activeChannelId: s.activeChannelId, hasMoreMessages: s.hasMoreMessages,
+      loadingMessages: s.loadingMessages, messagesLoad: s.messagesLoad,
     })));
   // The stores' actions never change, so they are read where they're used.
-  const { loadMoreMessages, addReaction, removeReaction, editMessage, deleteMessage, suppressEmbeds, uploadFile, selectChannel } = useChatStore.getState();
+  const { loadMoreMessages, addReaction, removeReaction, editMessage, deleteMessage, suppressEmbeds, uploadFile, selectChannel, retryMessages } = useChatStore.getState();
   const { startEditing, stopEditing, startReply, focusComposer } = useChatUi.getState();
   const editingId = useChatUi((s) => s.editingId);
   const self = useAuthStore((s) => s.user);
@@ -77,9 +79,14 @@ export function MessageList() {
   // Rendering (twemoji, regexes) is the expensive part; keep it out of hover and keystroke renders,
   // and render each message once: a new message or an older page renders only those.
   const renderCtx = useMemo(() => ({ customEmojis, apiBase: API_BASE, memberNames, selfUsername }), [customEmojis, memberNames, selfUsername]);
+  // Search results mark the words that matched.
+  const terms = useMemo(() => (searching ? searchTerms(searchQuery) : []), [searching, searchQuery]);
   const rendered = useMemo(
-    () => new Map(list.map((msg): [string, RenderedMessage] => [msg.id, renderMessageCached(msg, msg.content, renderCtx)])),
-    [list, renderCtx],
+    () => new Map(list.map((msg): [string, RenderedMessage] => {
+      const body = renderMessageCached(msg, msg.content, renderCtx);
+      return [msg.id, terms.length > 0 ? { ...body, html: highlightHtml(body.html, terms) } : body];
+    })),
+    [list, renderCtx, terms],
   );
 
   const nameOf = useCallback((userId: string) => (
@@ -117,6 +124,10 @@ export function MessageList() {
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  // The channel's first page: until it is in, the list can't say whether there is history.
+  const firstPage = searching || !activeChannelId ? "done" : messagesLoad;
+  // The start only once the server has said there is nothing older.
+  const showStart = firstPage === "done" && !searching && !hasMoreMessages && !!activeChannelId;
   const anchor = useMessageWindow({
     scrollRef,
     contentRef,
@@ -131,6 +142,8 @@ export function MessageList() {
     resetKey: `${activeChannelId}:${searching ? "search" : "chat"}:${searching ? searchResults?.[0]?.id ?? "" : ""}`,
     enabled: !searching,
     keep: [editingId, overlay?.messageId, rovingId],
+    // The start, the first page's loading row or error, an older page's loading row.
+    above: `${showStart}:${firstPage}:${loadingMessages}`,
   });
   const { atBottom, itemTop, reveal } = anchor;
 
@@ -265,6 +278,17 @@ export function MessageList() {
     }
   }, [byId, capsFor, activeChannelId, startReply, nameOf, startEditing, membersById, selfId, self?.image]);
 
+  /** A message's menu: everything from a right-click, the rest of it from the toolbar's More. */
+  const menuFor = (msg: Message, from: { besideToolbar: boolean; link?: string | null; imageSrc?: string | null }) => (
+    messageMenuEntries(capsFor(msg, { link: from.link, imageSrc: from.imageSrc }), {
+      react: () => act(msg.id, "react", rowElement(scrollRef.current, msg.id)?.querySelector<HTMLElement>(".msg-toolbar button")),
+      reply: () => act(msg.id, "reply"),
+      edit: () => act(msg.id, "edit"),
+      copyText: () => act(msg.id, "copy"),
+      remove: () => act(msg.id, "delete"),
+    }, { besideToolbar: from.besideToolbar })
+  );
+
   const onRowContextMenu = useCallback((e: MouseEvent<HTMLDivElement>, id: string) => {
     e.preventDefault();
     const target = e.target as HTMLElement;
@@ -273,6 +297,7 @@ export function MessageList() {
       kind: "menu", messageId: id, x: e.clientX, y: e.clientY,
       link: target.closest("a")?.href ?? null,
       imageSrc: isImage ? target.src : null,
+      besideToolbar: false,
     });
   }, []);
 
@@ -364,7 +389,6 @@ export function MessageList() {
     for (const file of Array.from(e.dataTransfer.files)) uploadFile(file);
   }
 
-  const showStart = !searching && !hasMoreMessages && !!activeChannelId;
   const overlayMsg = overlay ? byId.get(overlay.messageId) : undefined;
   const deletePreview = deleting ? snippetOf(deleting.message.content, 240) : "";
   const deleteAttachments = deleting?.message.attachments?.length ?? 0;
@@ -399,10 +423,17 @@ export function MessageList() {
       >
         <div ref={contentRef} className="msg-content">
           {showStart && (
-            <ChannelStart icon={<MessageSquareText />} title={<>Welcome to {channelName}</>} description={<>This is the start of the {channelName} channel.</>} />
+            <ChannelStart icon={<MessageSquareText />} title={<>Welcome to {channelName}</>} />
+          )}
+          {/* The first page: nothing at first, a spinner if it takes a while (CSS), or a way to try again. */}
+          {firstPage === "loading" && <div className="msg-loading" data-first=""><Spinner size={16} label="Loading messages" /></div>}
+          {firstPage === "error" && (
+            <div className="msg-load-error" role="status">
+              <span>Couldn't load messages.</span>
+              <Button size="sm" variant="secondary" onClick={() => void retryMessages()}>Retry</Button>
+            </div>
           )}
           {loadingMessages && <div className="msg-loading"><Spinner size={16} label="Loading older messages" /></div>}
-          {searching && list.length === 0 && <p className="msg-empty">No messages match.</p>}
           {anchor.entries.map((entry) => {
             // Rows out of the window: a spacer exactly as tall as they are.
             if ("space" in entry) return <div key={entry.key} style={{ height: entry.space }} aria-hidden="true" />;
@@ -423,7 +454,8 @@ export function MessageList() {
                 authorName={nameOf(msg.senderId)}
                 authorImage={membersById.get(msg.senderId)?.image ?? (own ? self?.image : null)}
                 replyAuthorImage={body.reply ? membersByName.get(body.reply.author)?.image : null}
-                mentionsMe={body.mentionsMe}
+                // Your own @here or @everyone doesn't mention you.
+                mentionsMe={body.mentionsMe && !own}
                 own={own}
                 channelLabel={searching ? (channelNames.get(msg.channelId) ?? "unknown") : null}
                 active={overlay?.messageId === msg.id}
@@ -457,10 +489,10 @@ export function MessageList() {
                       onReact={(el) => act(msg.id, "react", el)}
                       onReply={() => act(msg.id, "reply")}
                       onEdit={() => act(msg.id, "edit")}
-                      onMore={(el) => {
+                      onMore={menuFor(msg, { besideToolbar: true }).length > 0 ? (el) => {
                         const rect = el.getBoundingClientRect();
-                        setOverlay({ kind: "menu", messageId: msg.id, x: rect.right, y: rect.bottom + 4, link: null, imageSrc: null });
-                      }}
+                        setOverlay({ kind: "menu", messageId: msg.id, x: rect.right, y: rect.bottom + 4, link: null, imageSrc: null, besideToolbar: true });
+                      } : undefined}
                     />
                   )
                 ) : undefined}
@@ -520,13 +552,7 @@ export function MessageList() {
           aria-label="Message actions"
           // An item may open the picker in the menu's place; only close what is still the menu.
           onClose={() => setOverlay((o) => (o?.kind === "menu" ? null : o))}
-          items={messageMenuEntries(capsFor(overlayMsg, { link: overlay.link, imageSrc: overlay.imageSrc }), {
-            react: () => act(overlayMsg.id, "react", rowElement(scrollRef.current, overlayMsg.id)?.querySelector<HTMLElement>(".msg-toolbar button")),
-            reply: () => act(overlayMsg.id, "reply"),
-            edit: () => act(overlayMsg.id, "edit"),
-            copyText: () => act(overlayMsg.id, "copy"),
-            remove: () => act(overlayMsg.id, "delete"),
-          })}
+          items={menuFor(overlayMsg, overlay)}
         />
       )}
 
@@ -555,7 +581,7 @@ export function MessageList() {
         description="The previews of this message's links will be removed for everyone. Hold Shift when you click the remove button to skip this."
         footer={(
           <>
-            <Button variant="secondary" onClick={() => setRemovingEmbeds(null)}>Cancel</Button>
+            <Button variant="ghost" onClick={() => setRemovingEmbeds(null)}>Cancel</Button>
             <Button
               variant="danger"
               onClick={() => {
@@ -579,7 +605,7 @@ export function MessageList() {
         description="It will be removed for everyone. This can't be undone."
         footer={(
           <>
-            <Button variant="secondary" onClick={() => setDeleting(null)}>Cancel</Button>
+            <Button variant="ghost" onClick={() => setDeleting(null)}>Cancel</Button>
             <Button
               variant="danger"
               onClick={() => {

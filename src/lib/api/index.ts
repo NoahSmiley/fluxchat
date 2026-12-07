@@ -1,6 +1,6 @@
 import type {
   Attachment, Channel, CreateChannelRequest, CustomEmoji, DMChannel, DMMessage, Embed, EmojiFavorites,
-  ListeningSession, MemberRole, MemberWithUser, Message, PaginatedResponse, ProfileUpdate, QueueItem, Reaction,
+  ListeningSession, MemberRole, MemberWithUser, Message, MessagesPage, PaginatedResponse, ProfileUpdate, QueueItem, Reaction,
   ReorderItem, Server, ServerWithRole, SessionUser, SoundboardSound, SpotifyAccount, SpotifyTrack,
   UpdateChannelRequest, UpdateServerRequest, UserProfile, YouTubeTrack
 } from "@/types/shared.js";
@@ -118,7 +118,7 @@ export const addCustomFavorite = (emojiId: string) => post(`/me/emoji-favorites/
 export const removeCustomFavorite = (emojiId: string) => del(`/me/emoji-favorites/custom/${emojiId}`);
 
 export const getMessages = (channelId: string, cursor?: string) =>
-  get<PaginatedResponse<Message>>(`/channels/${channelId}/messages${cursorQuery(cursor)}`);
+  get<MessagesPage>(`/channels/${channelId}/messages${cursorQuery(cursor)}`);
 
 interface ServerSearchOptions {
   q?: string;

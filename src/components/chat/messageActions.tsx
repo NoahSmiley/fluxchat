@@ -44,11 +44,17 @@ function saveImage(src: string) {
   a.click();
 }
 
-export function messageMenuEntries(caps: MessageCapabilities, on: MessageActionHandlers): MenuEntry[] {
+/**
+ * The message's menu. `besideToolbar`: opened from the toolbar's More, it leaves out what the
+ * toolbar itself offers (react, reply, edit); the right-click menu has everything.
+ */
+export function messageMenuEntries(caps: MessageCapabilities, on: MessageActionHandlers, { besideToolbar = false } = {}): MenuEntry[] {
   const entries: MenuEntry[] = [];
-  if (caps.canReact && on.react) entries.push({ label: "Add reaction", icon: <SmilePlus />, shortcut: MESSAGE_SHORTCUTS.react, onClick: on.react });
-  if (caps.canReply) entries.push({ label: "Reply", icon: <Reply />, shortcut: MESSAGE_SHORTCUTS.reply, onClick: on.reply });
-  if (caps.canEdit && on.edit) entries.push({ label: "Edit message", icon: <Pencil />, shortcut: MESSAGE_SHORTCUTS.edit, onClick: on.edit });
+  if (!besideToolbar) {
+    if (caps.canReact && on.react) entries.push({ label: "Add reaction", icon: <SmilePlus />, shortcut: MESSAGE_SHORTCUTS.react, onClick: on.react });
+    if (caps.canReply) entries.push({ label: "Reply", icon: <Reply />, shortcut: MESSAGE_SHORTCUTS.reply, onClick: on.reply });
+    if (caps.canEdit && on.edit) entries.push({ label: "Edit message", icon: <Pencil />, shortcut: MESSAGE_SHORTCUTS.edit, onClick: on.edit });
+  }
 
   const copy: MenuEntry[] = [];
   if (caps.hasText) copy.push({ label: "Copy text", icon: <Copy />, shortcut: MESSAGE_SHORTCUTS.copy, onClick: on.copyText });

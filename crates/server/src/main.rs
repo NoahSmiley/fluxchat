@@ -28,6 +28,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|e| format!("moving avatars and headers into files: {e}"))?;
     tracing::info!("Database ready at {}", config.database_path);
 
+    // Image attachments from before their sizes were recorded get them, in the background.
+    {
+        let (db, upload_dir) = (db.clone(), config.upload_dir.clone());
+        tokio::spawn(async move {
+            match routes::files::fill_in_image_sizes(&db, &upload_dir).await {
+                Ok(0) => {}
+                Ok(filled) => tracing::info!("Recorded the size of {filled} image attachment(s)"),
+                Err(e) => tracing::warn!("recording image attachment sizes: {e}"),
+            }
+        });
+    }
+
     // Room cleanup timers live in memory, so rooms left over from the previous
     // run would never be cleaned up.
     let stale_rooms = sqlx::query("DELETE FROM channels WHERE is_room = 1")

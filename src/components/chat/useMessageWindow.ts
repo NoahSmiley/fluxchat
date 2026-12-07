@@ -135,7 +135,7 @@ export interface MessageWindow {
  * menu, the keyboard's focus target), the focused one, ones playing media, a text selection's,
  * and the newest screen or so.
  */
-export function useMessageWindow({ scrollRef, contentRef, items, sigOf, sigDeps, resetKey, enabled, keep }: {
+export function useMessageWindow({ scrollRef, contentRef, items, sigOf, sigDeps, resetKey, enabled, keep, above = "" }: {
   scrollRef: RefObject<HTMLElement | null>;
   contentRef: RefObject<HTMLElement | null>;
   /** Oldest first. */
@@ -148,13 +148,19 @@ export function useMessageWindow({ scrollRef, contentRef, items, sigOf, sigDeps,
   /** Off: every item is mounted (search results, which are few). */
   enabled: boolean;
   keep: readonly (string | null | undefined)[];
+  /**
+   * What is drawn above the items (the channel's start, a loading row), as a key: when it changes,
+   * the view holds in that same commit, before anything is drawn. (Without it, a change there is
+   * caught when the content's size changes, also before it is drawn.)
+   */
+  above?: string;
 }): MessageWindow {
   const pinned = useRef(true);
   const lastTop = useRef(0);
   const [state, setState] = useState({ atBottom: true, far: false });
   const firstKey = enabled ? messageKey(items, false) : undefined;
   const lastKey = enabled ? messageKey(items, true) : undefined;
-  const snapshot = useRef({ resetKey, firstKey, lastKey, height: 0, top: 0 });
+  const snapshot = useRef({ resetKey, firstKey, lastKey, above, height: 0, top: 0 });
 
   const [win, setWin] = useState<Win>(BOTTOM);
   const [winFor, setWinFor] = useState(resetKey);
@@ -264,6 +270,16 @@ export function useMessageWindow({ scrollRef, contentRef, items, sigOf, sigDeps,
 
   // ── Scroll state ──
 
+  /**
+   * What the reader is looking at while the list isn't pinned: the first message row whose bottom
+   * is below the view's top, and how far below the view's top its top was at the last look. Content
+   * changing above it (a loading row, an older page, reactions, an image of unknown size loading,
+   * a row mounted again at another height) moves it; `hold` scrolls by as much, so it stays put.
+   */
+  const anchor = useRef<{ key: string; offset: number } | null>(null);
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
+
   const report = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -271,8 +287,39 @@ export function useMessageWindow({ scrollRef, contentRef, items, sigOf, sigDeps,
     snapshot.current.height = el.scrollHeight;
     snapshot.current.top = el.scrollTop;
     lastTop.current = el.scrollTop;
+    anchor.current = null;
+    const rows = !pinned.current && enabledRef.current ? contentRef.current?.querySelectorAll<HTMLElement>("[data-message-id]") : undefined;
+    if (rows?.length) {
+      // The rows are in order: the first one reaching below the view's top, by halving.
+      const viewTop = el.getBoundingClientRect().top;
+      let lo = 0;
+      let hi = rows.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (rows[mid].getBoundingClientRect().bottom > viewTop) hi = mid;
+        else lo = mid + 1;
+      }
+      const row = rows[lo];
+      anchor.current = { key: row.dataset.messageId!, offset: row.getBoundingClientRect().top - viewTop };
+    }
     const next = { atBottom: pinned.current || distance <= PIN_SLOP, far: !pinned.current && distance > el.clientHeight };
     setState((s) => (s.atBottom === next.atBottom && s.far === next.far ? s : next));
+  }, [scrollRef, contentRef]);
+
+  /**
+   * Keeps the row the reader was looking at where it was on screen, after content above it changed
+   * since the last look. Not after a scroll since then (the reader's, or a jump): that position
+   * stands. Returns whether it found the row.
+   */
+  const hold = useCallback((): boolean => {
+    const el = scrollRef.current;
+    const held = anchor.current;
+    if (!el || !held || pinned.current || Math.abs(el.scrollTop - lastTop.current) > 1) return false;
+    const row = el.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(held.key)}"]`);
+    if (!row) return false;
+    const moved = row.getBoundingClientRect().top - el.getBoundingClientRect().top - held.offset;
+    if (Math.abs(moved) >= 0.5) el.scrollTop += moved;
+    return true;
   }, [scrollRef]);
 
   const stick = useCallback(() => {
@@ -280,13 +327,18 @@ export function useMessageWindow({ scrollRef, contentRef, items, sigOf, sigDeps,
     if (el && pinned.current) el.scrollTop = el.scrollHeight;
   }, [scrollRef]);
 
-  /** Moved up since we last looked (the reader, or a scrollIntoView): unpin. Back at the bottom: pin. */
+  /**
+   * Moved up since we last looked (the reader, or a scrollIntoView): unpin. Back at the bottom, or
+   * at least where the last look found the bottom while content grew under it (a message arriving
+   * between a jump to the bottom and that scroll's event): pin.
+   */
   const notice = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const atOldBottom = snapshot.current.height - el.scrollTop - el.clientHeight <= PIN_SLOP;
     if (el.scrollTop < lastTop.current - 1) pinned.current = distance <= PIN_SLOP;
-    else if (distance <= PIN_SLOP) pinned.current = true;
+    else if (distance <= PIN_SLOP || atOldBottom) pinned.current = true;
   }, [scrollRef]);
 
   /** Rows that must not leave the DOM now: the focused one, ones playing media, a selection's ends. */
@@ -443,7 +495,8 @@ export function useMessageWindow({ scrollRef, contentRef, items, sigOf, sigDeps,
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    if (measured.current === entries && snapshot.current.resetKey === resetKey && snapshot.current.firstKey === firstKey && snapshot.current.lastKey === lastKey) return;
+    const same = snapshot.current;
+    if (measured.current === entries && same.resetKey === resetKey && same.firstKey === firstKey && same.lastKey === lastKey && same.above === above) return;
     measured.current = entries;
     const prev = snapshot.current;
     // A scroll since the last report (the unread divider brought into view after the last
@@ -452,14 +505,17 @@ export function useMessageWindow({ scrollRef, contentRef, items, sigOf, sigDeps,
     const grew = measure(entries);
     if (prev.resetKey !== resetKey) {
       pinned.current = true;
+    } else if (hold()) {
+      // What you were reading stayed where it was: older messages and their loading row above it,
+      // rows above it that grew or mounted again.
     } else if (firstKey !== prev.firstKey && lastKey === prev.lastKey && !pinned.current) {
-      // Older messages loaded above: keep what you were reading where it was.
+      // Older messages loaded above, the row you were reading gone: keep the distance from the end.
       el.scrollTop = prev.top + (el.scrollHeight - prev.height);
     } else if (grew !== 0 && !pinned.current) {
       el.scrollTop += grew;
     }
     stick();
-    snapshot.current = { resetKey, firstKey, lastKey, height: el.scrollHeight, top: el.scrollTop };
+    snapshot.current = { resetKey, firstKey, lastKey, above, height: el.scrollHeight, top: el.scrollTop };
     report();
     const reveal = pendingReveal.current;
     const row = reveal && el.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(reveal.key)}"]`);
@@ -490,9 +546,10 @@ export function useMessageWindow({ scrollRef, contentRef, items, sigOf, sigDeps,
     return () => clearTimeout(timer);
   }, [toTrim, checked]);
 
-  // Images loading, reactions, edits, a resized window: stay pinned if pinned. A scroll made
-  // in the same frame (bringing an edited message into view) may not have reported yet, so
-  // look at the position first. Rows that changed size are measured again.
+  // Images loading, reactions, edits, a loading row, a resized window: stay pinned if pinned, and
+  // otherwise keep what you are reading where it is. A scroll made in the same frame (bringing an
+  // edited message into view) may not have reported yet, so look at the position first. Rows that
+  // changed size are measured again.
   useEffect(() => {
     const el = scrollRef.current;
     const content = contentRef.current;
@@ -500,7 +557,7 @@ export function useMessageWindow({ scrollRef, contentRef, items, sigOf, sigDeps,
     const observer = new ResizeObserver(() => {
       notice();
       const grew = measured.current ? latest.current.measure(measured.current) : 0;
-      if (grew !== 0 && !pinned.current) el.scrollTop += grew;
+      if (!hold() && grew !== 0 && !pinned.current) el.scrollTop += grew;
       stick();
       report();
       latest.current.follow(true);
@@ -517,7 +574,7 @@ export function useMessageWindow({ scrollRef, contentRef, items, sigOf, sigDeps,
       observer.disconnect();
       content.removeEventListener("animationend", onAnimationEnd);
     };
-  }, [scrollRef, contentRef, notice, stick, report]);
+  }, [scrollRef, contentRef, notice, stick, report, hold]);
 
   const onScroll = useCallback(() => {
     notice();

@@ -201,7 +201,11 @@ CREATE TABLE IF NOT EXISTS "attachments" (
     filename TEXT NOT NULL,
     content_type TEXT NOT NULL,
     size INTEGER NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    -- The pixel size of an image as shown (EXIF orientation applied), so clients can lay it out
+    -- before it loads. NULL for anything else, or an image the server cannot read.
+    width INTEGER,
+    height INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_attachments_message ON attachments(message_id);
 

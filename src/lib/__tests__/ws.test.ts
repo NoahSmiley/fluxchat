@@ -107,16 +107,52 @@ describe("gateway connection", () => {
   });
 });
 
-describe("gateway messages", () => {
-  it("sends JSON only while the socket is open", () => {
-    gateway.send({ type: "ping" });
+describe("gateway status", () => {
+  it("goes from connecting to open, is down from a drop until a retry opens, and idle after disconnect", () => {
+    const seen: string[] = [];
+    gateway.onStatus(() => seen.push(gateway.getStatus()));
+    expect(gateway.getStatus()).toBe("idle");
+
     gateway.connect();
-    gateway.send({ type: "ping" });
+    latest().open();
+    latest().drop();
+    vi.advanceTimersByTime(1_000);
+    expect(gateway.getStatus()).toBe("down");
+    latest().open();
+    gateway.disconnect();
+
+    expect(seen).toEqual(["connecting", "open", "down", "open", "idle"]);
+  });
+
+  it("is down when the first socket never opens", () => {
+    gateway.connect();
+    latest().drop();
+    expect(gateway.getStatus()).toBe("down");
+  });
+
+  it("stops telling a handler once it unsubscribes", () => {
+    const handler = vi.fn();
+    const unsubscribe = gateway.onStatus(handler);
+    gateway.connect();
+    unsubscribe();
+    latest().open();
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("gateway messages", () => {
+  it("sends JSON only while the socket is open, and says whether it went out", () => {
+    expect(gateway.send({ type: "ping" })).toBe(false);
+    gateway.connect();
+    expect(gateway.send({ type: "ping" })).toBe(false);
     expect(latest().sent).toEqual([]);
 
     latest().open();
-    gateway.send({ type: "typing_start", channelId: "ch1" });
+    expect(gateway.send({ type: "typing_start", channelId: "ch1" })).toBe(true);
     expect(latest().sent).toEqual([{ type: "typing_start", channelId: "ch1" }]);
+
+    latest().drop();
+    expect(gateway.send({ type: "send_message", channelId: "ch1", content: "lost?" })).toBe(false);
   });
 
   it("dispatches server events to handlers until they unsubscribe", () => {

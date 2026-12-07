@@ -1,8 +1,10 @@
+import type { CSSProperties } from "react";
 import { Download, FileArchive, FileAudio, FileCode, FileText, FileVideo, type LucideIcon } from "lucide-react";
 import type { Attachment } from "@/types/shared.js";
 import { getFileUrl } from "@/lib/api/index.js";
 import { openExternal } from "@/lib/tauri.js";
 import { IconButton } from "@/components/ui/index.js";
+import { BARE_MEDIA, GALLERY, fit, galleryAreas } from "./embeds/layout.js";
 import { openImage } from "./ImageViewer.js";
 
 export function formatFileSize(bytes: number): string {
@@ -47,31 +49,81 @@ function FileCard({ att, url, children }: { att: Attachment; url: string; childr
   );
 }
 
-/** Images and video inline; audio and other files as cards with name, size and download. */
-export function MessageAttachments({ attachments }: { attachments: Attachment[] }) {
+const isImage = (att: Attachment) => att.contentType.startsWith("image/");
+
+/** A gallery takes up to four photos; more make another gallery under it. */
+const GALLERY_MAX = 4;
+
+/**
+ * One photo, as a button: a click (with any modifier, or the middle button) only enlarges it. The
+ * viewer's "Open original" is the way to the browser.
+ */
+function Photo({ att, className, style }: { att: Attachment; className: string; style?: CSSProperties }) {
+  const url = getFileUrl(att.id, att.filename);
+  return (
+    <button
+      type="button"
+      className={className}
+      style={style}
+      aria-label={`Open image: ${att.filename}`}
+      onClick={(e) => {
+        const img = e.currentTarget.querySelector("img");
+        openImage({ src: url, original: url, width: att.width ?? img?.naturalWidth, height: att.height ?? img?.naturalHeight, alt: att.filename });
+      }}
+    >
+      <img src={url} alt={att.filename} loading="lazy" decoding="async" draggable={false} />
+    </button>
+  );
+}
+
+/**
+ * A message's photos, laid out like link embeds' galleries: one at its own shape (up to 420 x 320,
+ * its box kept from its known size before it loads), two side by side, three as one and two,
+ * four as a square, in a 400 x 300 box. `compact` (search results): 64px thumbnails in a row.
+ */
+function Photos({ images, compact }: { images: Attachment[]; compact: boolean }) {
+  if (compact) {
+    return (
+      <div className="msg-thumbs">
+        {images.map((att) => <Photo key={att.id} att={att} className="msg-thumb" />)}
+      </div>
+    );
+  }
+  const groups: Attachment[][] = [];
+  for (let i = 0; i < images.length; i += GALLERY_MAX) groups.push(images.slice(i, i + GALLERY_MAX));
+  return groups.map((group) => {
+    if (group.length === 1) {
+      const [att] = group;
+      const size = att.width && att.height ? fit(att.width, att.height, BARE_MEDIA) : null;
+      return (
+        <Photo
+          key={att.id}
+          att={att}
+          className="msg-image"
+          style={size ? { width: size.width, aspectRatio: `${size.width} / ${size.height}` } : undefined}
+        />
+      );
+    }
+    const areas = galleryAreas(group.length);
+    return (
+      <div key={group[0].id} className="msg-gallery" style={{ width: GALLERY.width, aspectRatio: `${GALLERY.width} / ${GALLERY.height}` }}>
+        {group.map((att, i) => <Photo key={att.id} att={att} className="msg-gallery-cell" style={{ gridArea: areas[i] }} />)}
+      </div>
+    );
+  });
+}
+
+/**
+ * Photos first, as a gallery; then video inline, and audio and other files as cards with name,
+ * size and download. `compact`: search results, whose photos are thumbnails.
+ */
+export function MessageAttachments({ attachments, compact = false }: { attachments: Attachment[]; compact?: boolean }) {
+  const images = attachments.filter(isImage);
   return (
     <div className="msg-attachments">
-      {attachments.map((att) => {
+      {images.length > 0 && <Photos images={images} compact={compact} />}
+      {attachments.filter((att) => !isImage(att)).map((att) => {
         const url = getFileUrl(att.id, att.filename);
-
-        if (att.contentType.startsWith("image/")) {
-          return (
-            // A button, not a link: a click (with any modifier, or the middle button) only
-            // enlarges the photo. The viewer's "Open original" is the way to the browser.
-            <button
-              key={att.id}
-              type="button"
-              className="msg-image"
-              aria-label={`Open image: ${att.filename}`}
-              onClick={(e) => {
-                const img = e.currentTarget.querySelector("img");
-                openImage({ src: url, original: url, width: img?.naturalWidth, height: img?.naturalHeight, alt: att.filename });
-              }}
-            >
-              <img src={url} alt={att.filename} loading="lazy" draggable={false} />
-            </button>
-          );
-        }
 
         if (att.contentType.startsWith("video/")) {
           return (

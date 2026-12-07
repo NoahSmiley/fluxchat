@@ -209,9 +209,13 @@ export function galleryCell(count: number, index: number): Size {
   return { width: GALLERY.width / 2, height: tall ? GALLERY.height : GALLERY.height / 2 };
 }
 
-/** Media that can stand in for the message text when the text is just their link. */
+/**
+ * An embed that can stand in for the message text when the text is just its link: media shown
+ * alone, or a card whose title links to the page. (A card without a title would leave no way to
+ * the link.)
+ */
 export function replacesLink(layout: EmbedLayout): boolean {
-  return layout.kind === "image" || layout.kind === "gifv" || layout.kind === "video";
+  return layout.kind !== "card" || !!layout.embed.title;
 }
 
 /** "Today at 3:41 PM", "Yesterday at 9:02 AM", or "10/26/2022", for a card's footer. */

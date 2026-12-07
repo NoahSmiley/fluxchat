@@ -54,6 +54,9 @@ const UPGRADES: &[&str] = &[
     r#"ALTER TABLE "dm_devices" ADD COLUMN signing_key TEXT"#,
     // DMs that an old app sent after its account set up its DM keys.
     r#"ALTER TABLE "dm_messages" ADD COLUMN from_old_app INTEGER NOT NULL DEFAULT 0"#,
+    // Image attachments' sizes (routes::files): earlier uploads get theirs at startup.
+    r#"ALTER TABLE "attachments" ADD COLUMN width INTEGER"#,
+    r#"ALTER TABLE "attachments" ADD COLUMN height INTEGER"#,
 ];
 
 /// One-time repairs of existing data, applied in order after UPGRADES. Unlike those they are not

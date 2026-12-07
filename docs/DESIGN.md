@@ -124,13 +124,27 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
 
 ## Screens
 
-- **Chat**: messages sit on the composer and grow upward, opening with a channel-start header.
+- **Chat**: messages sit on the composer and grow upward, opening with a channel-start header once
+  the server has said there is nothing older: a graphite tile (`--bg-tertiary` with a hairline, the
+  channel icon at 20px in `--text-muted`) and "Welcome to" the channel, said once. Until a channel's first page is
+  in, the list shows nothing (a 16px spinner after 300ms); if it fails, one line says "Couldn't
+  load messages." with Retry. Older messages load above what you are reading without moving it.
   Consecutive messages from one person within 5 minutes form a group: avatar, name and time once,
   follow-ups compact with the time in the gutter on hover. Day dividers. No card per message; hover
-  tints the row and shows a floating toolbar (react, reply, edit, more). Mentions of you get a blue
-  bar and tint. Times read "3:41 PM", with "Yesterday" and dates in dividers.
+  tints the row and shows a floating toolbar (react, reply, edit, and More with the rest of the
+  right-click menu, when there is any). A message that is only a link shows its embed in the
+  link's place when the embed can stand in for it (media, or a card with a title). Photos sent
+  together share one gallery, as link embeds' do: one at its own shape up to 420 x 320 (its box
+  kept from the size the server records, before it loads), two side by side, three as one and two,
+  four as a square, in a 400 x 300 box; more start another gallery. Mentions of you get a blue
+  bar and tint; your own messages never do, @here and @everyone included. Times read "3:41 PM",
+  with "Yesterday" and dates in dividers.
+- **Search** keeps what you searched for in its field (filters as tags), so the bar over the results
+  says only how many there are ("No results" once, when there are none). Results mark the words
+  that matched in `--selection` and show photos as 64px thumbnails.
 - **Composer**: one field with attach on the left and emoji plus send inside on the right; send is an
-  icon that enables with text. Enter sends.
+  icon that enables with text. Enter sends. The line above it says who is typing; while the gateway
+  is down it says "Reconnecting…" instead, and a message sent meanwhile stays in the field.
 - **Sidebar**: rooms live with the channels and show who is in them and who is speaking, not a card
   pinned to the bottom. When connected, the voice panel at the bottom shows the room, the
   connection's grade (the figures on hover), mute, deafen and disconnect. While your connected

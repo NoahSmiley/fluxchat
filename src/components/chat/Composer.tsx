@@ -1,9 +1,10 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { AtSign, ClipboardPaste, Paperclip, SendHorizontal, Smile, X } from "lucide-react";
 import type { PresenceStatus } from "@/types/shared.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useUIStore } from "@/stores/ui.js";
+import { gateway } from "@/lib/ws.js";
 import { Avatar, ContextMenu, IconButton, Popover, type AvatarStatus } from "@/components/ui/index.js";
 import {
   getCharOffset, getDivPlainText, getTextBeforeCursor, insertLineBreak, setCursorAtOffset, setEditableText, twemojifyKeepingCaret,
@@ -51,9 +52,11 @@ export interface ComposerProps {
   onEditLast?: () => boolean;
   /** Above the field, inside the composer, under the reply bar: upload chips. */
   top?: ReactNode;
-  /** The line above the composer: who is typing. */
+  /** The line above the composer: who is typing. While the gateway is down it says so instead. */
   status?: ReactNode;
 }
+
+const gatewayDown = () => gateway.getStatus() === "down";
 
 type Option = Suggestion & { value: string };
 
@@ -92,6 +95,8 @@ export function Composer({
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [focused, setFocused] = useState(false);
   const [sending, setSending] = useState(false);
+  // Messages go out through the gateway: while it's down, a send keeps the draft and this says why.
+  const reconnecting = useSyncExternalStore(gateway.onStatus, gatewayDown);
 
   const sync = useCallback((text: string) => {
     textRef.current = text;
@@ -306,7 +311,9 @@ export function Composer({
 
   return (
     <div className="composer">
-      <div className="composer-status" aria-live="polite">{status}</div>
+      <div className="composer-status" aria-live="polite">
+        {reconnecting ? <span className="composer-reconnecting">Reconnecting…</span> : status}
+      </div>
       <div
         ref={shellRef}
         className="composer-shell"
