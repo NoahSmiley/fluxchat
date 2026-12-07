@@ -432,12 +432,18 @@ export class DMKeyAccount {
 
   /**
    * Whether the server's latest version is off this computer's line of versions: older by number
-   * than the one it trusts, or the same number with other contents (a database restored, then
-   * written to again). Version numbers alone can't tell.
+   * than the one it trusts, or one with its number (the latest, or an earlier one) holding other
+   * contents (a database restored, then written to again). Version numbers alone can't tell.
    */
   private async diverged(latest: KeyBackup, from: Trusted): Promise<boolean> {
-    if (latest.version !== from.version) return latest.version < from.version;
-    return !(await this.sameVersion(latest)) && !(await this.openWith(latest, from.backupKey));
+    if (latest.version < from.version) return true;
+    if (latest.version === from.version) return !(await this.sameVersion(latest)) && !(await this.openWith(latest, from.backupKey));
+    // Newer, but the server's version under this computer's number isn't its own, nor sealed with
+    // its backup key: the server went back to before it (a restore) and was written to since, past
+    // its number. (One that is gone, pruned, says nothing: the walk judges what follows.)
+    if (!this.state.versionData) return false;
+    const ours = await this.fetchVersion(from.version).catch(() => null);
+    return !!ours && !(await this.sameVersion(ours)) && !(await this.openWith(ours, from.backupKey));
   }
 
   /** Whether `latest` is the version this computer trusts, as far as it can tell (it kept its data's hash). */
