@@ -23,16 +23,17 @@ import { Conversation, type MyKey, type TheirKey } from "./candidates.js";
 import { safetyCode } from "./codes.js";
 import { observe as observeContact, trustedIds } from "./contacts.js";
 import {
-  claimLegacyIdentity, loadAccount, newDevice, readLegacyIdentity, saveAccount, writeLegacyIdentity, type LocalAccount,
+  claimLegacyIdentity, loadAccount, newDevice, readLegacyIdentity, saveAccount, writeLegacyIdentity, type KnownDevice, type LocalAccount,
 } from "./local.js";
 import {
-  aad, fromBase64, importAesKey, importPrivate, importPublic, keyId, open, parseWireKey, randomBytes, rawPublic, seal, toBase64,
-  toWireKey, utf8,
+  aad, fromBase64, importAesKey, importPrivate, importPublic, keyId, open, parseWireKey, randomBytes, rawPublic, seal, sign, toBase64,
+  toWireKey, utf8, verify,
 } from "./primitives.js";
 import { openBackupKey, parseRecoveryKey, sealBackupKey } from "./recovery-key.js";
 import {
   addKeys, after, emptyRing, isConversationKey, MAX_CONVERSATION_KEYS, MAX_OPENED, mergeContacts, mergeConversationKeys, mergeRings, newStoredKey, nowIso,
-  openForDevice, openRing, sealForDevice, sealRing, soundRing, storedKeyId, type ContactKey, type Ring, type RingDevice, type StoredKey,
+  deviceStatement, fromTheFuture, openForDevice, openRing, samePoint, sealForDevice, sealRing, soundRing, storedKeyId, type ContactKey, type Ring, type RingDevice,
+  type StoredKey,
 } from "./ring.js";
 import { MAX_SHARES, sharedKeys } from "./shares.js";
 import { signVersion, verifyVersion } from "./versions.js";
@@ -206,7 +207,9 @@ export class DMKeyAccount {
    * A newer backup version this computer couldn't trust: it kept its keys. It stays until the
    * person dismisses it, even once this computer has written over that version.
    */
-  alert: "untrusted-backup" | null = null;
+  alert: "untrusted-backup" | "tampered" | null = null;
+  /** Computers that joined the account since this one last looked: announced until dismissed. */
+  joined: { id: string; name: string; platform: string }[] = [];
   private mine: Mine[] = [];
   private sendKey: Mine | null = null;
   /** The id of the account's current key in the server's latest version, once set up. */
@@ -476,6 +479,7 @@ export class DMKeyAccount {
   /** Makes `trusted` the version this computer trusts. What no version held yet stays kept apart. */
   private async adoptVersion(trusted: Trusted): Promise<void> {
     const local = this.state;
+    trusted = { ...trusted, ring: await this.checkRing(trusted.ring) };
     local.ring = trusted.ring;
     local.backupKey = toBase64(trusted.backupKey);
     local.sealedKey = trusted.sealedKey;
@@ -509,6 +513,7 @@ export class DMKeyAccount {
   }
 
   private async useRing(ring: Ring, mode: DMKeyMode): Promise<void> {
+    ring = await this.checkRing(ring);
     this.ring = ring;
     const install = this.local?.installKey;
     await this.useKeys([...ring.keys, ...(install ? [install] : [])], await this.findKey(ring, ring.current), mode);
@@ -742,14 +747,74 @@ export class DMKeyAccount {
   }
 
   /** The ring with this computer in it, with its signing key. */
+  /** The ring with this computer in it as it really is: its own keys, signed by itself. */
   private async withThisDevice(ring: Ring): Promise<Ring> {
     const local = this.state;
-    const signingKey = local.signingKey.publicKey;
+    const keys = { id: local.deviceId, publicKey: local.deviceKey.publicKey, signingKey: local.signingKey.publicKey };
     const listed = ring.devices.find((d) => d.id === local.deviceId);
-    if (listed?.signingKey) return ring;
-    if (listed) return { ...ring, devices: ring.devices.map((d) => (d.id === local.deviceId ? { ...d, signingKey } : d)) };
-    const device: RingDevice = { id: local.deviceId, ...(await this.device()), publicKey: local.deviceKey.publicKey, signingKey, addedAt: nowIso() };
+    if (listed && samePoint(listed.publicKey, keys.publicKey) && samePoint(listed.signingKey, keys.signingKey) && listed.proof) return ring;
+    const proof = await sign(local.signingKey.privateKey, deviceStatement(this.userId, keys));
+    if (listed) return { ...ring, devices: ring.devices.map((d) => (d.id === local.deviceId ? { ...d, ...keys, proof } : d)) };
+    const device: RingDevice = { ...keys, ...(await this.device()), addedAt: nowIso(), proof };
     return { ...ring, devices: [...ring.devices, device] };
+  }
+
+  /**
+   * The ring's computers as this computer knows them. One it has seen keeps the keys it first had
+   * here, whatever a version says: a computer still in the ring (a stolen one, before it is
+   * removed) can't swap another's keys, or this one's, so that a removal seals the new backup key
+   * to it. Such a version raises the alert. One it hasn't seen joins with its keys, unless its
+   * entry carries a signature its own signing key didn't make (then it's left out), and is
+   * announced, except on this computer's first look at the account. A sighting of someone dated
+   * in the future (it would win every merge for good) gives way to what this computer had.
+   */
+  private async checkRing(ring: Ring): Promise<Ring> {
+    const local = this.state;
+    const first = !local.knownDevices || Object.keys(local.knownDevices).length === 0;
+    const known: Record<string, KnownDevice> = { ...local.knownDevices };
+    known[local.deviceId] = { publicKey: local.deviceKey.publicKey, signingKey: local.signingKey.publicKey };
+    const devices: RingDevice[] = [];
+    const joined: RingDevice[] = [];
+    let tampered = false;
+    for (const d of ring.devices) {
+      const k = known[d.id];
+      if (k) {
+        const sameKeys = samePoint(k.publicKey, d.publicKey) && (!k.signingKey || !d.signingKey || samePoint(k.signingKey, d.signingKey));
+        if (!sameKeys) {
+          tampered = true;
+          devices.push({ ...d, publicKey: k.publicKey, signingKey: k.signingKey, proof: k.proof });
+          continue;
+        }
+        // A computer from before signs its entry once it updates: its signing key is taken then.
+        if (!k.signingKey && d.signingKey) known[d.id] = { ...k, signingKey: d.signingKey, proof: d.proof };
+        devices.push(d);
+        continue;
+      }
+      if (d.proof !== undefined && !(d.signingKey && (await verify(d.signingKey, d.proof, deviceStatement(this.userId, d)).catch(() => false)))) {
+        tampered = true;
+        continue;
+      }
+      known[d.id] = { publicKey: d.publicKey, signingKey: d.signingKey, proof: d.proof };
+      if (!first) joined.push(d);
+      devices.push(d);
+    }
+    local.knownDevices = known;
+    const had = this.contacts();
+    const contacts: Record<string, ContactKey> = {};
+    for (const [id, c] of Object.entries(ring.contacts)) {
+      if (!fromTheFuture(c)) contacts[id] = c;
+      else if (had[id]) contacts[id] = had[id];
+    }
+    if (tampered) this.alert = "tampered";
+    if (joined.length) this.joined = [...this.joined, ...joined.map(({ id, name, platform }) => ({ id, name, platform }))];
+    if (tampered || joined.length) this.changed();
+    return { ...ring, devices, contacts };
+  }
+
+  /** The person saw which computers joined. */
+  dismissJoined(): void {
+    this.joined = [];
+    this.changed();
   }
 
   /**
@@ -771,7 +836,7 @@ export class DMKeyAccount {
       if (caught.state === "excluded") throw new DMKeysLocked();
       if (caught.state === "gap") throw new BackupUntrusted();
       if (caught.trusted.version > from.version) await this.adoptVersion(caught.trusted);
-      const next = await build(caught.trusted);
+      const next = await build({ ...caught.trusted, ring: await this.checkRing(caught.trusted.ring) });
       if (options.skipIfSame && caught.state === "current" && sameRing(next.ring, caught.trusted.ring)) {
         await this.useRing(this.withPending(caught.trusted.ring), "ready");
         return;

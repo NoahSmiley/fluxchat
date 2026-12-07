@@ -123,6 +123,17 @@ describe("a conversation's keys around its composer", () => {
     expect(document.querySelector(".composer-stand-in")).not.toBeNull();
   });
 
+  it("says which computers joined the account, and that a version tried to change a computer's keys", async () => {
+    const dismissJoined = vi.fn(() => useCryptoStore.setState({ joined: [] }));
+    useCryptoStore.setState({ mode: "ready", notices: {}, alert: "tampered", joined: [{ id: "d2", name: "Laptop", platform: "macOS" }], dismissJoined });
+    render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
+    const text = [...document.querySelectorAll(".dm-keys-notice")].map((n) => n.textContent).join(" ");
+    expect(text).toContain("A computer was added to your account: Laptop.");
+    expect(text).toContain("Your key backup tried to change the keys of one of your computers");
+    await act(async () => [...document.querySelectorAll(".dm-keys-notice")].find((n) => n.textContent?.includes("Laptop"))!.querySelector("button")!.click());
+    expect(dismissJoined).toHaveBeenCalled();
+  });
+
   it("says when a key changed and changed back, and keeping it accepts the key they had", async () => {
     const acknowledge = vi.fn(async () => true);
     useCryptoStore.setState({

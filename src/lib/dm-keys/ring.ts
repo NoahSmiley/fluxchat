@@ -22,7 +22,24 @@ export interface RingDevice {
   /** Checks the backup versions it writes (versions.ts). Computers from before have none yet. */
   signingKey?: JsonWebKey;
   addedAt: string;
+  /** This entry's keys, signed by its own signing key (deviceStatement). Computers from before have none. */
+  proof?: string;
 }
+
+/** What a computer signs about itself: its id and keys, for this account. */
+export function deviceStatement(userId: string, d: Pick<RingDevice, "id" | "publicKey" | "signingKey">): Uint8Array<ArrayBuffer> {
+  const point = (k: JsonWebKey | undefined) => (k ? `${k.crv}:${k.x}:${k.y}` : "");
+  return new TextEncoder().encode(JSON.stringify(["flux-dm-device-entry-v1", userId, d.id, point(d.publicKey), point(d.signingKey)]));
+}
+
+/** Whether two public keys are the same point. */
+export function samePoint(a: JsonWebKey | undefined, b: JsonWebKey | undefined): boolean {
+  return !!a && !!b && a.crv === b.crv && a.x === b.x && a.y === b.y;
+}
+
+/** How far in the future a sighting may be dated (clocks differ); one later than that is ignored. */
+const MAX_AHEAD_MS = 5 * 60 * 1000;
+export const fromTheFuture = (c: ContactKey) => !(Date.parse(c.seenAt) <= Date.now() + MAX_AHEAD_MS);
 
 /** The key last accepted for someone. A change of a set-up account's key is worth a warning. */
 export interface ContactKey {
@@ -130,8 +147,10 @@ export async function soundRing(ring: Ring): Promise<Ring | null> {
 
 /** The later sighting of each contact wins; of two at the same moment, a set-up one (that is one way). */
 export function mergeContacts(a: Record<string, ContactKey>, b: Record<string, ContactKey>): Record<string, ContactKey> {
-  const out = { ...a };
+  // A sighting dated in the future would win every merge for good: it is ignored.
+  const out = Object.fromEntries(Object.entries(a).filter(([, c]) => !fromTheFuture(c)));
   for (const [userId, contact] of Object.entries(b)) {
+    if (fromTheFuture(contact)) continue;
     const kept = out[userId];
     if (!kept || kept.seenAt < contact.seenAt || (kept.seenAt === contact.seenAt && !kept.setUp && contact.setUp)) out[userId] = contact;
   }
@@ -194,7 +213,8 @@ function wellFormed(ring: unknown): ring is Ring {
   const keys = Array.isArray(ring.keys)
     && ring.keys.every((k) => isObject(k) && isJwk(k.publicKey) && isJwk(k.privateKey) && typeof (k.privateKey as JsonWebKey).d === "string");
   const devices = Array.isArray(ring.devices) && ring.devices.every((d) => isObject(d) && typeof d.id === "string" && typeof d.name === "string"
-    && typeof d.platform === "string" && isJwk(d.publicKey) && (d.signingKey === undefined || isJwk(d.signingKey)));
+    && typeof d.platform === "string" && isJwk(d.publicKey) && (d.signingKey === undefined || isJwk(d.signingKey))
+    && (d.proof === undefined || typeof d.proof === "string"));
   const contacts = isObject(ring.contacts) && Object.values(ring.contacts).every((c) => isObject(c) && typeof c.keyId === "string"
     && typeof c.publicKey === "string" && typeof c.setUp === "boolean" && typeof c.seenAt === "string" && (c.seen === undefined || strings(c.seen))
     && (c.opened === undefined || (strings(c.opened) && (c.opened as string[]).length <= MAX_OPENED)));

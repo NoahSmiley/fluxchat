@@ -52,6 +52,11 @@ describe("key backup", () => {
     const future = contact("k1", "2999-01-01T00:00:00.000Z");
     expect(after(future) > future.seenAt).toBe(true);
     expect(after(undefined) <= new Date(Date.now() + 1000).toISOString()).toBe(true);
+    // A sighting dated in the future (planted to win every merge) loses to the one kept.
+    const planted = { ...contact("k9", "2099-01-01T00:00:00.000Z"), setUp: true };
+    expect(mergeContacts({ bob: setUp }, { bob: planted }).bob.keyId).toBe("k1");
+    expect(mergeContacts({ bob: planted }, { bob: setUp }).bob.keyId).toBe("k1");
+    expect(mergeContacts({ bob: planted }, {})).toEqual({});
   });
 
   it("merges keys, people and re-shared keys, and never brings a removed computer back", async () => {

@@ -172,6 +172,21 @@ describe("DM keys, hardened", () => {
     expect(await mac.read(hello, "bob")).toBe("hello");
   });
 
+  it("announces a computer that joins on the account's other computers, not on itself", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    const win = new Computer(server, "Windows");
+    await win.signIn("alice");
+    await win.account.unlock(recovery);
+    await server.settle();
+    expect({ mac: mac.account.joined.map((d) => d.name), win: win.account.joined.map((d) => d.name) }).toEqual({ mac: ["Windows"], win: [] });
+    mac.account.dismissJoined();
+    expect(mac.account.joined).toEqual([]);
+  });
+
   it("tries each key share once, in one pass at a time per conversation", async () => {
     const server = setting();
     const mac = new Computer(server, "Mac");

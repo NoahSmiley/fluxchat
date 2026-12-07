@@ -64,9 +64,15 @@ interface CryptoState {
   /** Bumps whenever keys change, so open conversations decrypt again. */
   keysVersion: number;
   notices: Record<string, KeyNotice>;
-  /** A newer key backup version this computer couldn't trust: it kept its keys (docs/E2EE.md, "Trusting a version"). */
-  alert: "untrusted-backup" | null;
+  /**
+   * A newer key backup version this computer couldn't trust: it kept its keys (docs/E2EE.md,
+   * "Trusting a version"); or one that changed a known computer's keys: it kept the keys it knew.
+   */
+  alert: "untrusted-backup" | "tampered" | null;
   dismissAlert: () => void;
+  /** Computers that joined the account since this one last looked. */
+  joined: { id: string; name: string; platform: string }[];
+  dismissJoined: () => void;
   recovery: RecoveryDialog | null;
   link: LinkState | null;
 
@@ -184,7 +190,10 @@ let approvalAttempt = 0;
 export const useCryptoStore = create<CryptoState>((set, get) => {
   const sync = () => {
     if (!account) return;
-    set((s) => ({ mode: account!.mode, notices: Object.fromEntries(account!.notices), alert: account!.alert, keysVersion: s.keysVersion + 1 }));
+    set((s) => ({
+      mode: account!.mode, notices: Object.fromEntries(account!.notices), alert: account!.alert, joined: [...account!.joined],
+      keysVersion: s.keysVersion + 1,
+    }));
     if (askWhenStarted && account.mode !== "starting") {
       askWhenStarted = false;
       get().dmsOpened();
@@ -218,6 +227,7 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
     keysVersion: 0,
     notices: {},
     alert: null,
+    joined: [],
     recovery: null,
     link: null,
 
@@ -236,7 +246,7 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
       account = null;
       askWhenStarted = false;
       endLink();
-      set({ mode: "starting", notices: {}, alert: null, recovery: null, keysVersion: get().keysVersion + 1 });
+      set({ mode: "starting", notices: {}, alert: null, joined: [], recovery: null, keysVersion: get().keysVersion + 1 });
     },
 
     retry: async () => {
@@ -360,6 +370,11 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
     dismissAlert: () => {
       current()?.dismissAlert();
       set({ alert: null });
+    },
+
+    dismissJoined: () => {
+      current()?.dismissJoined();
+      set({ joined: [] });
     },
 
     safetyCodeFor: async (otherUserId) => current()?.safetyCodeFor(otherUserId) ?? null,

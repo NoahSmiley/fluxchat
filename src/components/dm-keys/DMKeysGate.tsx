@@ -109,16 +109,35 @@ function UnknownKeyNotice({ other, notice }: { other: DMChannel["otherUser"]; no
   );
 }
 
-/** A newer version of the key backup this computer couldn't trust: it kept its keys. */
-function BackupAlert() {
+/** Computers that joined the account since this one last looked. */
+function JoinedNotice({ joined }: { joined: { id: string; name: string }[] }) {
+  const names = joined.map((d) => d.name).join(", ");
+  return (
+    <div className="dm-keys-notice" role="status">
+      <ShieldAlert aria-hidden="true" />
+      <span className="dm-keys-notice-text">
+        {joined.length === 1 ? `A computer was added to your account: ${names}.` : `Computers were added to your account: ${names}.`}{" "}
+        If you don't know {joined.length === 1 ? "it" : "them"}, remove {joined.length === 1 ? "it" : "them"} in Settings, Privacy.
+      </span>
+      <Button size="sm" variant="ghost" onClick={() => useCryptoStore.getState().dismissJoined()}>Got it</Button>
+    </div>
+  );
+}
+
+/**
+ * A newer version of the key backup this computer couldn't trust, or one that tried to change a
+ * computer's keys: it kept its keys.
+ */
+function BackupAlert({ tampered }: { tampered: boolean }) {
   const [open, setOpen] = useState(false);
   const { unlock } = useCryptoStore.getState();
   return (
     <div className="dm-keys-notice" role="status">
       <ShieldAlert aria-hidden="true" />
       <span className="dm-keys-notice-text">
-        Your key backup changed in a way this computer couldn't check, so it kept its keys. If you started over on another
-        computer, enter your new recovery key here.
+        {tampered
+          ? "Your key backup tried to change the keys of one of your computers, so this computer kept the keys it knew. Check your computers in Settings, Privacy, and remove any you don't have."
+          : "Your key backup changed in a way this computer couldn't check, so it kept its keys. If you started over on another computer, enter your new recovery key here."}
       </span>
       <Button size="sm" variant="ghost" onClick={() => useCryptoStore.getState().dismissAlert()}>Got it</Button>
       <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>Enter recovery key</Button>
@@ -147,6 +166,7 @@ export function DMKeysGate({ dm, children }: { dm: DMChannel | undefined; childr
   const locked = useCryptoStore((s) => s.mode === "locked");
   const notice = useCryptoStore((s) => (dm ? s.notices[dm.otherUser.id] : undefined));
   const alert = useCryptoStore((s) => s.alert);
+  const joined = useCryptoStore((s) => s.joined);
   const changed = notice?.kind === "changed";
   const mode = useCryptoStore((s) => s.mode);
   // Opened from the notice, it goes on to offer a re-share once the codes match. It lives here,
@@ -162,7 +182,8 @@ export function DMKeysGate({ dm, children }: { dm: DMChannel | undefined; childr
   if (!dm) return children;
   return (
     <>
-      {alert && !locked && <BackupAlert />}
+      {alert && !locked && <BackupAlert tampered={alert === "tampered"} />}
+      {joined.length > 0 && !locked && <JoinedNotice joined={joined} />}
       {notice?.kind === "unknown-key" && !locked && <UnknownKeyNotice other={dm.otherUser} notice={notice} />}
       {locked ? <UnlockPanel /> : changed ? <KeyChangeNotice other={dm.otherUser} notice={notice} onCompare={() => setComparing(true)} /> : children}
       <SafetyCodeDialog open={comparing} afterChange={changed} onClose={() => setComparing(false)} dmChannelId={dm.id} other={dm.otherUser} />

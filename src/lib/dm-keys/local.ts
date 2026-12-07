@@ -42,6 +42,18 @@ export interface LocalAccount {
   conversationKeys: Record<string, string[]>;
   /** "Save your recovery key" was offered here. */
   askedSetup: boolean;
+  /**
+   * Every computer of the account as this computer first saw it, by id: a version can't change
+   * their keys here (account.ts checkDevices). Kept on this computer only, not in the ring.
+   */
+  knownDevices?: Record<string, KnownDevice>;
+}
+
+/** A computer's keys as first seen here. */
+export interface KnownDevice {
+  publicKey: JsonWebKey;
+  signingKey?: JsonWebKey;
+  proof?: string;
 }
 
 function settle<T>(req: IDBRequest<T>): Promise<T> {
