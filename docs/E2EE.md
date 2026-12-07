@@ -405,7 +405,13 @@ and `0` for a zero byte:
   the backup), which only grows: a version that lists a removed computer again, or drops a removal,
   brings nothing back there and raises "Your key backup was tampered with", and every ring it goes
   on with or writes carries the removals again. So the computer the person removes can't undo an
-  earlier removal, nor block, by putting a removed computer back, the writes that remove it.
+  earlier removal, nor block, by putting a removed computer back, the writes that remove it. A
+  removal is taken only from the version that made it: one that changes the account key (only an
+  approved change can) and no longer seals the backup key for that computer; from the version a
+  computer joins from, if it no longer seals it. A computer taken in that a version still seals
+  stays, whatever its ring says. A removal any other version lists (an ordinary write of a stolen
+  computer, before its removal) is tampering and isn't taken: it would drop a computer still in the
+  account for good, and every write after would leave it out, which the server refuses.
 
 ## Trusting a version
 
@@ -435,7 +441,11 @@ wrote themselves in, in that version or in one the server keeps (each computer's
 so entering the recovery key can't bring in a computer a version planted. The tampering alert
 doesn't offer the recovery key, which can't mend what it is about; Settings > Privacy does, for an
 account that started over elsewhere ("Started over on another computer?"). Any other computer a version lists is left out, as is any version that changes a
-computer's keys; either raises "Your key backup was tampered with" (keys kept, nothing taken).
+computer's keys; either raises "Your key backup was tampered with" (keys kept, nothing taken), and
+the computer writes the account's own version over it, so the server holds the account's ring again.
+A version whose ring leaves out a computer it seals for was tampered with too (every version a
+computer writes lists exactly the computers it seals): a computer joining starts from an older
+version its key opens, and walks to it.
 
 If the newest version isn't trusted, the computer stays ready with the keys it has, says "Your key
 backup changed in a way this computer couldn't check, so it kept its keys" until the person dismisses

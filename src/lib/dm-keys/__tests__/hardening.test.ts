@@ -21,6 +21,7 @@ import {
 const keyId_ = (wire: string) => keyId(parseWireKey(wire)!);
 import { signVersion, verifyVersion, writeFields } from "../versions.js";
 import { App06, Computer, confirmedLink } from "./computers.js";
+import { ordinaryWrite } from "./hostile.js";
 import { FakeServer } from "./fake-server.js";
 
 const DM = "dm-ab";
@@ -512,6 +513,39 @@ describe("DM keys, hardened", () => {
     await server.settle();
     expect({ alert: mac.account.alert, current: await keyId_(alice.current!) }).toEqual({ alert: null, current: newKey });
     await expect(mac.account.replaceRecoveryKey(generateRecoveryKey())).resolves.toBeUndefined();
+  });
+
+  it("takes a removal only from an approved key change: a member's ordinary write that lists a computer as removed changes nothing, on a walk or a first look", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const pc = new Computer(server, "PC");
+    const laptop = new Computer(server, "Stolen laptop");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    for (const c of [pc, laptop]) {
+      await c.signIn("alice");
+      await c.account.unlock(recovery);
+    }
+    await mac.signIn("alice");
+    const pcId = pc.account.local!.deviceId;
+    const ring = laptop.account.ring!;
+    expect(await ordinaryWrite(laptop, { ...ring, devices: ring.devices.filter((d) => d.id !== pcId), removedDevices: [pcId] })).toBe(true);
+    // A walk (the Mac, online, hears of the version): it keeps the PC, takes no removal, and says
+    // the backup was tampered with.
+    expect({ alert: mac.account.alert, removed: mac.account.local!.removedDevices ?? [], pc: mac.account.ring!.devices.some((d) => d.id === pcId) })
+      .toEqual({ alert: "tampered", removed: [], pc: true });
+    // A first look at that version (a new computer, by the recovery key): the same.
+    const fresh = new Computer(server, "New computer");
+    await fresh.signIn("alice");
+    expect(await fresh.account.unlock(recovery)).toEqual({ ok: true });
+    expect({ removed: fresh.account.local!.removedDevices ?? [], pc: fresh.account.ring!.devices.some((d) => d.id === pcId) }).toEqual({ removed: [], pc: true });
+    // Removing the laptop, with its approval, is the removal: the PC stays in and keeps reading.
+    const laptopId = laptop.account.local!.deviceId;
+    await mac.account.removeDevice(laptopId, generateRecoveryKey(), server.approve("alice"));
+    await server.settle();
+    await pc.signIn("alice");
+    expect({ pc: pc.account.mode, removed: pc.account.local!.removedDevices }).toEqual({ pc: "ready", removed: [laptopId] });
   });
 
   it("takes someone as set up once a message of theirs says so, whatever the server says after", async () => {
