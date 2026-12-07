@@ -436,7 +436,6 @@ describe("review 2 PoCs", () => {
     const started = performance.now();
     await mac.account.receiveShares(DM, "mallory");
     const ms = Math.round(performance.now() - started);
-    // eslint-disable-next-line no-console
     console.log(`R2-8: one receiveShares took ${ms} ms (16 shares x ${mac.account.ring!.keys.length + 1} of Alice's keys x 65 of Mallory's)`);
     expect(ms).toBeLessThan(50);
   }, 120_000);

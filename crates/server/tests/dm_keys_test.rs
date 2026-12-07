@@ -576,6 +576,30 @@ async fn link_messages_stay_between_one_users_connections() {
     }
 }
 
+/// Each key share costs the other person's app some work, so one person may send only a few a
+/// minute in a conversation; other conversations and other people aren't held back.
+#[tokio::test]
+async fn key_shares_are_limited_per_person_and_conversation() {
+    let (server, pool) = common::setup().await;
+    let (alice_id, alice) = common::create_test_user(&pool, "alice").await;
+    let (bob_id, bob) = common::create_test_user(&pool, "bob").await;
+    let (carol_id, _) = common::create_test_user(&pool, "carol").await;
+    let with_bob = dm_between(&pool, &alice_id, &bob_id).await;
+    let with_carol = dm_between(&pool, &alice_id, &carol_id).await;
+    let share = |token: &str, dm: &str| {
+        server
+            .post(&format!("/api/dms/{dm}/key-shares"))
+            .authorization_bearer(token)
+            .json(&json!({ "data": "sealed-keys" }))
+    };
+    for _ in 0..6 {
+        assert_eq!(share(&alice, &with_bob).await.status_code(), StatusCode::NO_CONTENT);
+    }
+    assert_eq!(share(&alice, &with_bob).await.status_code(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(share(&alice, &with_carol).await.status_code(), StatusCode::NO_CONTENT);
+    assert_eq!(share(&bob, &with_bob).await.status_code(), StatusCode::NO_CONTENT);
+}
+
 #[tokio::test]
 async fn re_shared_keys_reach_only_the_other_person() {
     let (base, pool) = start_server().await;

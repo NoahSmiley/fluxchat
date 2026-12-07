@@ -193,6 +193,10 @@ export class DMKeyAccount {
   private mine: Mine[] = [];
   private sendKey: Mine | null = null;
   private readonly theirs = new Map<string, Promise<Theirs>>();
+  /** Key shares already tried, per conversation, and the passes over them running or queued. */
+  private readonly sharesDone = new Map<string, Set<string>>();
+  private readonly sharesRunning = new Map<string, Promise<boolean>>();
+  private readonly sharesNext = new Map<string, Promise<boolean>>();
   private readonly refetching = new Map<string, Promise<Theirs>>();
   private readonly conversations = new Map<string, { userId: string; conv: Promise<Conversation> }>();
   /** The key each person's safety code was last shown for: what accepting their key means. */
@@ -656,6 +660,23 @@ export class DMKeyAccount {
     return sealed;
   }
 
+  /** The keys kept for someone, as candidates: accepted, opened, and (set up) seen in their history. */
+  private async keptKeys(userId: string): Promise<TheirKey[]> {
+    const known = this.contacts()[userId];
+    if (!known) return [];
+    const info = await this.their(userId).catch(() => null);
+    const ids = new Set(known.setUp ? (trustedIds(known) ?? []) : [known.keyId]);
+    const out: TheirKey[] = (info?.keys ?? []).filter((k) => ids.has(k.id));
+    for (const wire of [known.publicKey, ...(known.opened ?? [])]) {
+      const jwk = parseWireKey(wire);
+      const id = jwk && (await keyId(jwk).catch(() => null));
+      if (!jwk || !id || out.some((k) => k.id === id)) continue;
+      const publicKey = await importPublic(jwk).catch(() => null);
+      if (publicKey) out.push({ id, publicKey });
+    }
+    return out;
+  }
+
   /** Keeps the key of theirs that opened the conversation's last message with them. */
   private async keepOpened(dmChannelId: string, otherUserId: string): Promise<void> {
     const id = (await this.conversation(dmChannelId, otherUserId)).openedWith();
@@ -1113,16 +1134,43 @@ export class DMKeyAccount {
    * Takes in conversation keys the other person re-shared: only lists of AES-256 keys, from keys
    * of theirs seen here, so many per share and per conversation. True when any were new.
    */
-  async receiveShares(dmChannelId: string, otherUserId: string): Promise<boolean> {
+  receiveShares(dmChannelId: string, otherUserId: string): Promise<boolean> {
+    // One pass per conversation at a time; calls meanwhile share the one pass that follows it.
+    const next = this.sharesNext.get(dmChannelId);
+    if (next) return next;
+    const running = this.sharesRunning.get(dmChannelId) ?? Promise.resolve(false);
+    const run: Promise<boolean> = running
+      .catch(() => false)
+      .then(() => {
+        if (this.sharesNext.get(dmChannelId) === run) this.sharesNext.delete(dmChannelId);
+        this.sharesRunning.set(dmChannelId, run);
+        return this.receiveSharesNow(dmChannelId, otherUserId);
+      })
+      .finally(() => {
+        if (this.sharesRunning.get(dmChannelId) === run) this.sharesRunning.delete(dmChannelId);
+      });
+    this.sharesNext.set(dmChannelId, run);
+    return run;
+  }
+
+  /**
+   * Opens the shares not yet tried, with the keys kept for the sender only (the one accepted for
+   * them, and the ones that opened their messages; their whole history when set up): a share is
+   * sealed with their current key, which is one of those, so no flood of keys costs more.
+   */
+  private async receiveSharesNow(dmChannelId: string, otherUserId: string): Promise<boolean> {
     const { items } = await this.api.getKeyShares(dmChannelId);
+    const done = this.sharesDone.get(dmChannelId) ?? new Set<string>();
+    this.sharesDone.set(dmChannelId, done);
+    const fresh = items.filter((i) => i.senderId === otherUserId && !done.has(i.id)).slice(-MAX_SHARES);
+    if (fresh.length === 0) return false;
     await this.their(otherUserId, true);
     const conv = await this.conversation(dmChannelId, otherUserId);
-    const info = await this.their(otherUserId);
-    const trusted = trustedIds(this.contacts()[otherUserId]);
-    const theirs = trusted ? info.keys.filter((k) => trusted.has(k.id)) : info.keys;
+    const theirs = await this.keptKeys(otherUserId);
     const have = new Set(this.conversationKeys()[dmChannelId] ?? []);
     const added: string[] = [];
-    for (const item of items.filter((i) => i.senderId === otherUserId).slice(-MAX_SHARES)) {
+    for (const item of fresh) {
+      done.add(item.id);
       for (const mine of this.mine) {
         for (const their of theirs) {
           let plain: Uint8Array;

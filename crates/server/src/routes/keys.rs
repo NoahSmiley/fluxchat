@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::auth::{self, AuthUser};
 use crate::error::{AppError, AppResult};
@@ -776,6 +776,14 @@ pub async fn share_keys(
     let recipient = other_participant(&state.db, &dm_channel_id, &user.id).await?;
     if body.data.is_empty() || body.data.len() > MAX_SHARE_LEN {
         return Err(AppError::bad_request("Invalid key share"));
+    }
+    // Each share costs the other person's app some work: a few a minute is plenty.
+    let key = format!("share:{}:{dm_channel_id}", user.id);
+    if !state.limits.allow(&key, state.config.dm_shares_per_minute, Duration::from_secs(60)) {
+        return Err(AppError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many shares in this conversation. Try again in a minute.",
+        ));
     }
     let mut tx = state.db.begin().await?;
     sqlx::query(

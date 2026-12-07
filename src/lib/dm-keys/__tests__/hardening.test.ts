@@ -172,6 +172,28 @@ describe("DM keys, hardened", () => {
     expect(await mac.read(hello, "bob")).toBe("hello");
   });
 
+  it("tries each key share once, in one pass at a time per conversation", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    const pc = new Computer(server, "Bob's PC");
+    await pc.signIn("bob");
+    await mac.send(DM, "bob", "hi");
+    await server.settle();
+    for (let i = 0; i < 3; i++) await pc.api.shareKeys(DM, toBase64(randomBytes(64)));
+    const fetches = vi.spyOn(mac.api, "getKeyShares");
+    const keyFetches = vi.spyOn(mac.api, "getPublicKeys");
+    // Four dm_key_share events at once: the pass running and one after it.
+    await Promise.all([1, 2, 3, 4].map(() => mac.account.receiveShares(DM, "bob")));
+    expect(fetches.mock.calls.length).toBeLessThanOrEqual(2);
+    // Nothing new since: nothing is tried, nor are Bob's keys fetched again.
+    fetches.mockClear();
+    keyFetches.mockClear();
+    expect(await mac.account.receiveShares(DM, "bob")).toBe(false);
+    expect({ shareFetches: fetches.mock.calls.length, keyFetches: keyFetches.mock.calls.length }).toEqual({ shareFetches: 1, keyFetches: 0 });
+  });
+
   it("keeps what it learns about someone while it restarts", async () => {
     const server = setting();
     const mac = new Computer(server, "Mac");

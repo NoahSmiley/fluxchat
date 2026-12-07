@@ -5,6 +5,7 @@ pub mod db;
 pub mod e2ee;
 pub mod embeds;
 pub mod error;
+pub mod limits;
 pub mod membership;
 pub mod models;
 pub mod profile_images;
@@ -47,6 +48,8 @@ pub struct AppState {
     pub reauth: reauth::Grants,
     /// When each user's DM key change was last announced (routes::keys).
     pub key_announcements: routes::keys::Announcements,
+    /// How often each user has lately done what is limited (crate::limits).
+    pub limits: limits::Limits,
 }
 
 impl AppState {
@@ -71,6 +74,7 @@ impl AppState {
             search_slots: Semaphore::new(SEARCHES_AT_ONCE),
             reauth: reauth::Grants::default(),
             key_announcements: routes::keys::Announcements::default(),
+            limits: limits::Limits::default(),
         })
     }
 }
