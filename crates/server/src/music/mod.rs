@@ -5,6 +5,7 @@
 
 pub mod library;
 pub mod matching;
+pub mod opus;
 pub mod requests;
 pub mod room;
 pub mod stream;
@@ -19,6 +20,7 @@ use serde::Serialize;
 
 use crate::config::Config;
 use library::Library;
+use opus::OpusCache;
 use requests::Requests;
 use room::{Current, Entry, Readiness, RoomState, Rooms, Source};
 use stream::{Budget, Signer};
@@ -26,8 +28,12 @@ use youtube::{FetchState, YouTube};
 
 pub struct Music {
     /// None when Flux has no Jellyfin set up (`JELLYFIN_URL`, `JELLYFIN_TOKEN`).
-    pub library: Option<Library>,
+    pub library: Option<Arc<Library>>,
     pub youtube: Arc<YouTube>,
+    /// Opus copies of library tracks, for listeners who can't take the original.
+    pub opus: Arc<OpusCache>,
+    /// Rooms with a listener on Opus, whose coming tracks get their Opus copy ready ahead.
+    opus_rooms: std::sync::Mutex<HashSet<String>>,
     pub rooms: Rooms,
     pub signer: Signer,
     pub budget: Budget,
@@ -78,7 +84,7 @@ pub fn now_ms() -> i64 {
 impl Music {
     pub fn new(http: reqwest::Client, db: sqlx::SqlitePool, config: &Config) -> Self {
         let library = match (&config.jellyfin_url, &config.jellyfin_token) {
-            (Some(url), Some(token)) => Some(Library::new(http.clone(), url, token)),
+            (Some(url), Some(token)) => Some(Arc::new(Library::new(http.clone(), url, token))),
             _ => None,
         };
         let requests = match (&config.athion_books_url, &config.jellyfin_token) {
@@ -91,6 +97,8 @@ impl Music {
                 config.yt_dlp.clone().map_or_else(|| youtube::YT_DLP.clone(), Into::into),
                 Path::new(&config.upload_dir).join("music-cache").join("youtube"),
             )),
+            opus: Arc::new(OpusCache::new(Path::new(&config.upload_dir).join("music-cache").join("opus"))),
+            opus_rooms: std::sync::Mutex::default(),
             rooms: Rooms::new(db),
             signer: Signer::new(&config.auth_secret),
             budget: Budget::new(config.music_upload_kbps),
@@ -145,12 +153,26 @@ impl Music {
         }
     }
 
-    /// Starts fetching the YouTube entries about to play: the current one and the next two.
-    fn prefetch(&self, state: &RoomState) {
+    /// Starts fetching the YouTube entries about to play (the current one and the next two) and,
+    /// in a room with a listener on Opus, the Opus copies of its current and next library tracks.
+    fn prefetch(&self, channel_id: &str, state: &RoomState) {
         let soon = state.current.iter().map(|c| &c.entry).chain(state.queue.iter().take(2));
         for entry in soon.filter(|e| e.source == Source::Youtube) {
             drop(self.youtube.fetch(&entry.source_id));
         }
+        let Some(library) = &self.library else { return };
+        if !self.opus_rooms.lock().unwrap().contains(channel_id) {
+            return;
+        }
+        let next = state.current.iter().map(|c| &c.entry).chain(state.queue.first());
+        for entry in next.filter(|e| e.source == Source::Library) {
+            drop(self.opus.get(library, &entry.source_id));
+        }
+    }
+
+    /// A listener of `channel_id` is on Opus: the room's coming tracks get their copies ahead.
+    pub fn on_opus(&self, channel_id: &str) {
+        self.opus_rooms.lock().unwrap().insert(channel_id.to_string());
     }
 }
 
@@ -187,22 +209,24 @@ pub fn start(app: Arc<crate::AppState>) {
             let now = now_ms();
             let changed = music
                 .rooms
-                .tick_all(|_, state| {
-                    music.prefetch(state);
+                .tick_all(|channel_id, state| {
+                    music.prefetch(channel_id, state);
                     state.tick(now, |e| music.readiness(e))
                 })
                 .await;
             let mut live = HashSet::new();
             for (channel_id, state) in &changed {
-                music.prefetch(state);
+                music.prefetch(channel_id, state);
                 broadcast(&ticking, channel_id, state).await;
             }
-            for channel_id in music.rooms.playing().await {
-                let state = music.rooms.get(&channel_id).await;
+            let playing = music.rooms.playing().await;
+            for channel_id in &playing {
+                let state = music.rooms.get(channel_id).await;
                 live.extend(state.current.iter().map(|c| c.entry.id.clone()));
                 live.extend(state.next().map(|e| e.id.clone()));
             }
             music.budget.keep_only(&live);
+            music.opus_rooms.lock().unwrap().retain(|channel| playing.contains(channel));
         }
     });
 
@@ -228,10 +252,14 @@ pub fn start(app: Arc<crate::AppState>) {
         let mut every = tokio::time::interval(Duration::from_secs(3600));
         loop {
             every.tick().await;
-            let youtube = sweeping.music.youtube.clone();
-            let removed = tokio::task::spawn_blocking(move || youtube.sweep()).await.unwrap_or(0);
+            let (youtube, opus) = (sweeping.music.youtube.clone(), sweeping.music.opus.clone());
+            let removed = tokio::task::spawn_blocking(move || {
+                youtube.sweep() + youtube::sweep_dir(&opus.dir, youtube::CACHE_BYTES, youtube::CACHE_AGE, &opus.in_flight())
+            })
+            .await
+            .unwrap_or(0);
             if removed > 0 {
-                tracing::info!("Removed {removed} cached YouTube file(s)");
+                tracing::info!("Removed {removed} cached music file(s)");
             }
         }
     });

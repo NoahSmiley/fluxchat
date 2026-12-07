@@ -102,7 +102,7 @@ async fn item(State(seen): State<Shared>, Path((user, id)): Path<(String, String
     Json(track).into_response()
 }
 
-/// `/Audio/{id}/stream?static=true` (the file, by range) and `/Audio/{id}/stream.webm` (a
+/// `/Audio/{id}/stream?static=true` (the file, by range) and `/Audio/{id}/stream.ogg` (a
 /// transcode, no ranges), as Jellyfin's AudioController answers them.
 async fn audio(
     State(seen): State<Shared>,
@@ -117,8 +117,8 @@ async fn audio(
     if seen.lock().unwrap().audio_down {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
-    if file.ends_with("/stream.webm") {
-        return ([("content-type", "audio/webm")], vec![7u8; 4096]).into_response();
+    if file.ends_with("/stream.ogg") {
+        return ([("content-type", "audio/ogg")], vec![7u8; 4096]).into_response();
     }
     let bytes = file_bytes();
     let range = headers.get("range").and_then(|r| r.to_str().ok()).and_then(|r| r.strip_prefix("bytes="));
@@ -276,7 +276,7 @@ impl World {
 
     async fn stream_url(&self, name: &str, entry_id: &str, quality: &str) -> (StatusCode, Value) {
         let path = format!("/music/rooms/{}/stream", self.voice);
-        self.post(name, &path, json!({ "entryId": entry_id, "quality": quality, "startMs": 42_000 })).await
+        self.post(name, &path, json!({ "entryId": entry_id, "quality": quality })).await
     }
 
     /// Joins the voice channel on a fresh gateway connection, with what the join sent read.
@@ -530,7 +530,7 @@ async fn streams_carry_only_the_rooms_current_and_next_tracks_to_its_people() {
     // The current track: the original file, the listener's range passed on.
     let (status, given) = w.stream_url("tim", &current, "original").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!((given["quality"].as_str(), given["startMs"].as_u64()), (Some("original"), Some(0)));
+    assert_eq!(given["quality"], "original");
     let url = given["url"].as_str().unwrap().to_string();
     assert!(url.starts_with("http://flux.test/api/music/stream/"));
     let (status, content_range, body) = fetch(&w, &url, Some("bytes=1000-1999")).await;
@@ -544,7 +544,17 @@ async fn streams_carry_only_the_rooms_current_and_next_tracks_to_its_people() {
     let (status, content_range, body) = fetch(&w, &next_url, Some("bytes=0-")).await;
     assert_eq!((status, content_range.as_deref()), (206, Some("bytes 0-262143/2000000")));
     assert_eq!(body.len(), 262_144);
-    assert_eq!(fetch(&w, &next_url, Some("bytes=300000-")).await.0, 416);
+    // Past its first seconds, a preload's request waits until its track is up.
+    let past_head = tokio::spawn({
+        let url = next_url.replace("http://flux.test", &w.base);
+        async move {
+            let response = reqwest::Client::new().get(url).header("range", "bytes=300000-300099").send().await.unwrap();
+            let range = response.headers().get("content-range").map(|v| v.to_str().unwrap().to_string());
+            (response.status().as_u16(), range, response.bytes().await.unwrap().to_vec())
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(!past_head.is_finished(), "it waits while the track is next");
 
     // Tracks further down can't be streamed yet.
     let (status, _) = w.stream_url("tim", &later, "original").await;
@@ -555,9 +565,13 @@ async fn streams_carry_only_the_rooms_current_and_next_tracks_to_its_people() {
     forged.pop();
     assert_eq!(fetch(&w, &forged, None).await.0, 401);
 
-    // Once the track is no longer up, its URL is gone.
+    // Once the track is no longer up, its URL is gone; the waiting request of the next one gets
+    // its bytes.
     w.control("maya", json!({ "action": "skip" })).await;
     assert_eq!(fetch(&w, &url, Some("bytes=0-99")).await.0, 410);
+    let (status, content_range, body) = past_head.await.unwrap();
+    assert_eq!((status, content_range.as_deref()), (206, Some("bytes 300000-300099/2000000")));
+    assert_eq!(body, bytes[300_000..300_100]);
     // The next track became current: its URL now gives the whole file.
     let (status, content_range, _) = fetch(&w, &next_url, Some("bytes=1900000-")).await;
     assert_eq!((status, content_range.as_deref()), (206, Some("bytes 1900000-1999999/2000000")));
@@ -580,18 +594,60 @@ async fn lossless_goes_to_as_many_as_the_upload_budget_allows_then_opus() {
     assert_eq!((maya["quality"].as_str(), maya["bitrate"].as_u64()), (Some("original"), Some(1_000_000)));
     let (_, tim) = w.stream_url("tim", &current, "original").await;
     assert_eq!((tim["quality"].as_str(), tim["reason"].as_str()), (Some("opus"), Some("budget")));
-    assert_eq!((tim["startMs"].as_u64(), tim["bitrate"].as_u64()), (Some(42_000), Some(160_000)));
+    assert_eq!(tim["bitrate"], 160_000);
     let (_, maya_again) = w.stream_url("maya", &current, "original").await;
     assert_eq!(maya_again["quality"], "original", "a listener keeps their place");
 
-    // Tim's Opus: Jellyfin transcodes for him alone, from where he is.
+    // Tim's Opus: Jellyfin transcodes the track once, whole, and the server serves its copy by
+    // range like any file (WebKit plays no transcode without a length and ranges).
     let (status, _, body) = fetch(&w, tim["url"].as_str().unwrap(), None).await;
     assert_eq!((status, body.len()), (200, 4096));
+    let (status, content_range, body) = fetch(&w, tim["url"].as_str().unwrap(), Some("bytes=100-199")).await;
+    assert_eq!((status, content_range.as_deref(), body.len()), (206, Some("bytes 100-199/4096"), 100));
     let asked = w.seen.lock().unwrap().requests.clone();
-    let transcode = asked.iter().find(|r| r.starts_with("/Audio/t1/stream.webm?")).unwrap();
-    for part in ["audioCodec=opus", "audioBitRate=160000", "startTimeTicks=420000000", "static=false", "audioSampleRate=48000"] {
-        assert!(transcode.contains(part), "{transcode}");
+    let transcodes: Vec<_> = asked.iter().filter(|r| r.starts_with("/Audio/t1/stream.ogg?")).collect();
+    assert_eq!(transcodes.len(), 1, "once, for every Opus listener: {asked:?}");
+    for part in ["audioCodec=opus", "audioBitRate=160000", "static=false", "audioSampleRate=48000"] {
+        assert!(transcodes[0].contains(part), "{}", transcodes[0]);
     }
+
+    // With a listener on Opus, the next track's copy is made ahead, before anyone asks for it.
+    let ogg = |id: &str| w.seen.lock().unwrap().requests.iter().filter(|r| r.starts_with(&format!("/Audio/{id}/stream.ogg?"))).count();
+    assert_eq!(ogg("t2"), 0);
+    w.add("maya", "library", "t2", false).await;
+    let mut made_ahead = false;
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if ogg("t2") == 1 {
+            made_ahead = true;
+            break;
+        }
+    }
+    assert!(made_ahead, "the next track's Opus copy is made ahead");
+
+    // A player that can't play Ogg Opus (WebKit before Safari 18.4) keeps the original.
+    let _sam = w.join("sam").await;
+    let path = format!("/music/rooms/{}/stream", w.voice);
+    let (_, sam) = w.post("sam", &path, json!({ "entryId": current, "quality": "original", "canOpus": false })).await;
+    assert_eq!((sam["quality"].as_str(), sam["reason"].as_str()), (Some("original"), None));
+}
+
+#[tokio::test]
+async fn a_failed_opus_copy_is_one_listeners_problem_and_is_tried_again() {
+    let w = world_with(1_000).await;
+    let _maya = w.join("maya").await;
+    let (_, state) = w.add("maya", "library", "t1", false).await;
+    let current = state["current"]["entry"]["id"].as_str().unwrap().to_string();
+    w.seen.lock().unwrap().audio_down = true;
+    let (_, maya) = w.stream_url("maya", &current, "opus").await;
+    assert_eq!(maya["quality"], "opus");
+    let url = maya["url"].as_str().unwrap().to_string();
+    assert_eq!(fetch(&w, &url, None).await.0, 502);
+    let (_, room) = w.get("maya", &format!("/music/rooms/{}", w.voice)).await;
+    assert!(room["current"]["startedAt"].is_number(), "the room plays on: {room}");
+    w.seen.lock().unwrap().audio_down = false;
+    let (status, _, body) = fetch(&w, &url, None).await;
+    assert_eq!((status, body.len()), (200, 4096), "asked again, the copy is made");
 }
 
 #[tokio::test]

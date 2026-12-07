@@ -366,8 +366,14 @@ pub async fn control(
 pub struct StreamRequest {
     entry_id: String,
     quality: stream::Quality,
-    #[serde(default)]
-    start_ms: u64,
+    /// False from a player that can't play Ogg Opus (WebKit before Safari 18.4): it keeps the
+    /// original whatever the budget.
+    #[serde(default = "yes")]
+    can_opus: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// What a listener will hear.
@@ -376,8 +382,6 @@ pub struct StreamRequest {
 pub struct Delivered {
     url: String,
     quality: stream::Quality,
-    /// Where the stream's own time 0 sits in the track (an Opus transcode starts mid-track).
-    start_ms: u64,
     /// Bits per second the stream carries.
     bitrate: u32,
     /// Why it isn't the original when it was asked for: `budget`.
@@ -398,30 +402,34 @@ pub async fn stream_url(
     let entry = up_now_or_next(&room, &body.entry_id)
         .ok_or_else(|| AppError::new(StatusCode::CONFLICT, "That track isn't up"))?
         .0;
-    let mut quality = body.quality;
+    let mut quality = if body.can_opus { body.quality } else { stream::Quality::Original };
     let mut reason = None;
     if entry.source == Source::Youtube {
         quality = stream::Quality::Original;
     } else if quality == stream::Quality::Original
-        && !state.music.budget.lossless(&entry.id, &user.id, entry.bitrate())
+        && !state.music.budget.lossless(&entry.id, &user.id, entry.bitrate(), !body.can_opus)
     {
         quality = stream::Quality::Opus;
         reason = Some("budget");
     }
-    let start_ms = if quality == stream::Quality::Opus { body.start_ms.min(entry.duration_ms) } else { 0 };
+    if quality == stream::Quality::Opus {
+        // The copy is made while the player gets ready, and the room's next tracks get theirs ahead.
+        if let Some(library) = &state.music.library {
+            drop(state.music.opus.get(library, &entry.source_id));
+        }
+        state.music.on_opus(&channel_id);
+    }
     let grant = Grant {
         channel_id,
         entry_id: entry.id.clone(),
         user_id: user.id,
         quality,
-        start_ms,
         expires: now_ms() + stream::URL_LIFETIME_MS,
     };
     Ok(Json(Delivered {
         url: state.music.stream_url(&state.music.signer.sign(&grant)),
         bitrate: if quality == stream::Quality::Opus { stream::OPUS_BITRATE } else { entry.bitrate() },
         quality,
-        start_ms,
         reason,
     }))
 }
@@ -455,19 +463,73 @@ pub async fn stream_audio(
         return Err(AppError::Status(StatusCode::FORBIDDEN));
     }
     let room = state.music.rooms.get(&grant.channel_id).await;
-    let Some((entry, is_next)) = up_now_or_next(&room, &grant.entry_id) else {
+    let Some((entry, mut is_next)) = up_now_or_next(&room, &grant.entry_id) else {
         return Err(AppError::Status(StatusCode::GONE));
     };
     let entry = entry.clone();
     let range = headers.get(header::RANGE).and_then(|r| r.to_str().ok());
 
+    // A preload asking past its first seconds waits until its track is up, rather than failing:
+    // a player that buffers ahead then simply has more to play from.
+    if is_next && starts_past_head(&state, &entry, grant.quality, range) {
+        if !until_current(&state, &grant.channel_id, &entry.id).await {
+            return Err(AppError::Status(StatusCode::GONE));
+        }
+        is_next = false;
+    }
+
     let mut response = match (entry.source, grant.quality) {
         (Source::Youtube, _) => youtube_audio(&state, &entry, range, is_next).await?,
         (Source::Library, stream::Quality::Original) => library_audio(&state, &grant, &entry, range, is_next).await?,
-        (Source::Library, stream::Quality::Opus) => library_opus(&state, &grant, &entry).await?,
+        (Source::Library, stream::Quality::Opus) => library_opus(&state, &entry, range, is_next).await?,
     };
     audio_headers(&mut response);
     Ok(response)
+}
+
+/// How long a preload's request past its head may wait for its track to come up.
+const PRELOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+/// The byte size of an entry's stream in `quality`, when the server knows it.
+fn stream_size(state: &AppState, entry: &Entry, quality: stream::Quality) -> Option<u64> {
+    match entry.source {
+        Source::Library if quality == stream::Quality::Opus => {
+            let library = state.music.library.as_ref()?;
+            match &*state.music.opus.get(library, &entry.source_id).borrow() {
+                FetchState::Ready { size, .. } => Some(*size),
+                _ => None,
+            }
+        }
+        Source::Library => entry.size,
+        Source::Youtube => match &*state.music.youtube.fetch(&entry.source_id).borrow() {
+            FetchState::Ready { size, .. } => Some(*size),
+            _ => None,
+        },
+    }
+}
+
+/// Whether a request for a preload starts beyond the first seconds it is given.
+fn starts_past_head(state: &AppState, entry: &Entry, quality: stream::Quality, range: Option<&str>) -> bool {
+    let Some(size) = stream_size(state, entry, quality) else {
+        return false;
+    };
+    let head = stream::head_bytes(size, entry.duration_ms);
+    stream::parse_range(range, size).is_some_and(|(start, _)| start >= head)
+}
+
+/// Waits until `entry_id` is the room's current track: true then, false once it is neither current
+/// nor next any more, or after [`PRELOAD_WAIT`].
+async fn until_current(state: &AppState, channel_id: &str, entry_id: &str) -> bool {
+    let deadline = tokio::time::Instant::now() + PRELOAD_WAIT;
+    while tokio::time::Instant::now() < deadline {
+        let room = state.music.rooms.get(channel_id).await;
+        match up_now_or_next(&room, entry_id) {
+            Some((_, false)) => return true,
+            Some((_, true)) => tokio::time::sleep(std::time::Duration::from_millis(250)).await,
+            None => return false,
+        }
+    }
+    false
 }
 
 /// A library track's original file through Jellyfin, the listener's range passed on (narrowed to
@@ -508,19 +570,30 @@ async fn library_audio(
         .map_err(|e| AppError::Internal(Box::new(e)))
 }
 
-/// The track as Opus from `grant.start_ms`, transcoded by Jellyfin for this listener.
-async fn library_opus(state: &AppState, grant: &Grant, entry: &Entry) -> AppResult<Response> {
+/// The track as Opus: the server's copy of Jellyfin's transcode (crate::music::opus), by range,
+/// once it is there.
+async fn library_opus(state: &AppState, entry: &Entry, range: Option<&str>, is_next: bool) -> AppResult<Response> {
     let library = state.music.library.as_ref().ok_or(AppError::Status(StatusCode::NOT_FOUND))?;
-    let session = uuid::Uuid::new_v4().simple().to_string();
-    let upstream = match library.opus(&entry.source_id, grant.start_ms, stream::OPUS_BITRATE, &session).await {
-        Ok(upstream) => upstream,
-        Err(e) => return Err(library_down(state, grant, entry, e).await),
-    };
-    let body = Paced::new(Box::pin(upstream.bytes_stream().map_err(std::io::Error::other)), stream::OPUS_BITRATE);
-    Response::builder()
-        .header(header::CONTENT_TYPE, "audio/webm")
-        .body(Body::from_stream(body))
-        .map_err(|e| AppError::Internal(Box::new(e)))
+    match ready(state.music.opus.get_again(library, &entry.source_id)).await {
+        FetchState::Ready { path, size, mime } => {
+            serve_file(&path, size, mime, range, entry, is_next, stream::OPUS_BITRATE).await
+        }
+        // One listener's copy: the room plays on for the others, and the player asks again.
+        FetchState::Failed(_) => Err(AppError::Status(StatusCode::BAD_GATEWAY)),
+        FetchState::Fetching => Err(AppError::Status(StatusCode::SERVICE_UNAVAILABLE)),
+    }
+}
+
+/// How long a stream request waits for a file being fetched or transcoded.
+const FILE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// A fetch's outcome, waiting up to [`FILE_WAIT`] for one still under way.
+async fn ready(mut rx: tokio::sync::watch::Receiver<FetchState>) -> FetchState {
+    let waited = tokio::time::timeout(FILE_WAIT, rx.wait_for(|s| *s != FetchState::Fetching)).await;
+    match waited {
+        Ok(Ok(state)) => state.clone(),
+        _ => FetchState::Fetching,
+    }
 }
 
 /// Jellyfin failed a stream of the current track: everyone would hit the same wall, so the room
@@ -548,13 +621,25 @@ async fn library_down(state: &AppState, grant: &Grant, entry: &Entry, e: reqwest
     AppError::Status(StatusCode::BAD_GATEWAY)
 }
 
-/// A YouTube video's audio from the server's copy, by range.
+/// A YouTube video's audio from the server's copy, by range, once it is there.
 async fn youtube_audio(state: &AppState, entry: &Entry, range: Option<&str>, is_next: bool) -> AppResult<Response> {
-    let fetched = state.music.youtube.fetch(&entry.source_id).borrow().clone();
-    let FetchState::Ready { path, size, mime } = fetched else {
-        return Err(AppError::Status(StatusCode::SERVICE_UNAVAILABLE));
-    };
-    youtube::touch(&path);
+    match ready(state.music.youtube.fetch(&entry.source_id)).await {
+        FetchState::Ready { path, size, mime } => serve_file(&path, size, mime, range, entry, is_next, entry.bitrate()).await,
+        _ => Err(AppError::Status(StatusCode::SERVICE_UNAVAILABLE)),
+    }
+}
+
+/// A cached file by range, paced at `bitrate`: a preload's first seconds only.
+async fn serve_file(
+    path: &std::path::Path,
+    size: u64,
+    mime: &'static str,
+    range: Option<&str>,
+    entry: &Entry,
+    is_next: bool,
+    bitrate: u32,
+) -> AppResult<Response> {
+    youtube::touch(path);
     let limit = if is_next { stream::head_bytes(size, entry.duration_ms) } else { size };
     let (start, end, partial) = match stream::parse_range(range, size) {
         Some((start, _)) if start >= limit => return Err(AppError::Status(StatusCode::RANGE_NOT_SATISFIABLE)),
@@ -562,11 +647,11 @@ async fn youtube_audio(state: &AppState, entry: &Entry, range: Option<&str>, is_
         None if limit < size => (0, limit - 1, true),
         None => (0, size - 1, false),
     };
-    let mut file = tokio::fs::File::open(&path).await?;
+    let mut file = tokio::fs::File::open(path).await?;
     file.seek(std::io::SeekFrom::Start(start)).await?;
     let length = end - start + 1;
     let reader = tokio_util::io::ReaderStream::with_capacity(file.take(length), 64 * 1024);
-    let body = Paced::new(Box::pin(reader), entry.bitrate());
+    let body = Paced::new(Box::pin(reader), bitrate);
     let mut response = Response::builder()
         .status(if partial { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK })
         .header(header::CONTENT_TYPE, mime)

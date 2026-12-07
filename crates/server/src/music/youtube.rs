@@ -232,10 +232,8 @@ impl YouTube {
 
     fn fetch_with(self: &Arc<Self>, id: &str, retry_failed: bool) -> watch::Receiver<FetchState> {
         let mut fetches = self.fetches.lock().unwrap();
-        if let Some(rx) = fetches.get(id) {
-            if !retry_failed || !matches!(*rx.borrow(), FetchState::Failed(_)) {
-                return rx.clone();
-            }
+        if let Some(rx) = fetches.get(id).filter(|rx| still_good(&rx.borrow(), retry_failed)) {
+            return rx.clone();
         }
         let initial = self.on_disk(id).unwrap_or(FetchState::Fetching);
         let (tx, rx) = watch::channel(initial.clone());
@@ -256,15 +254,7 @@ impl YouTube {
 
     /// The audio of `id` if a finished fetch left it on disk, touching it so the sweep keeps it.
     fn on_disk(&self, id: &str) -> Option<FetchState> {
-        let done: Value = serde_json::from_slice(&std::fs::read(self.dir.join(format!("{id}.done"))).ok()?).ok()?;
-        let ext = done["ext"].as_str()?;
-        let path = self.dir.join(format!("{id}.{ext}"));
-        let size = std::fs::metadata(&path).ok()?.len();
-        if Some(size) != done["size"].as_u64() {
-            return None;
-        }
-        touch(&path);
-        Some(FetchState::Ready { path, size, mime: mime(ext) })
+        on_disk(&self.dir, id)
     }
 
     async fn download(&self, id: &str) -> Result<FetchState, String> {
@@ -420,6 +410,30 @@ pub fn sweep_dir(dir: &Path, max_bytes: u64, max_age: Duration, busy: &[String])
     removed
 }
 
+/// Whether a remembered fetch still stands: not when its file is gone (the sweep took it), nor
+/// a failure when asked to try again.
+pub fn still_good(state: &FetchState, retry_failed: bool) -> bool {
+    match state {
+        FetchState::Ready { path, .. } => path.exists(),
+        FetchState::Failed(_) => !retry_failed,
+        FetchState::Fetching => true,
+    }
+}
+
+/// A cached file of `dir` that a finished fetch left (its `<id>.done` marker names its extension and
+/// size), touched so the sweep keeps it.
+pub fn on_disk(dir: &Path, id: &str) -> Option<FetchState> {
+    let done: Value = serde_json::from_slice(&std::fs::read(dir.join(format!("{id}.done"))).ok()?).ok()?;
+    let ext = done["ext"].as_str()?;
+    let path = dir.join(format!("{id}.{ext}"));
+    let size = std::fs::metadata(&path).ok()?.len();
+    if Some(size) != done["size"].as_u64() {
+        return None;
+    }
+    touch(&path);
+    Some(FetchState::Ready { path, size, mime: mime(ext) })
+}
+
 /// Marks a cached file as just used.
 pub fn touch(path: &Path) {
     if let Ok(file) = std::fs::File::options().append(true).open(path) {
@@ -529,6 +543,13 @@ mod tests {
             names
         };
         assert_eq!(left, ["ccccccccccc.done", "ccccccccccc.webm", "ddddddddddd.done", "ddddddddddd.webm", "fffffffffff.webm"]);
+
+        // A fetch remembered as done whose file the sweep took is fetched again.
+        let ready = |id: &str| FetchState::Ready { path: dir.join(format!("{id}.webm")), size: 100, mime: "audio/webm" };
+        assert!(still_good(&ready("ccccccccccc"), false));
+        assert!(!still_good(&ready("bbbbbbbbbbb"), false));
+        assert!(still_good(&FetchState::Failed("no".into()), false));
+        assert!(!still_good(&FetchState::Failed("no".into()), true), "asked again, a failure is tried again");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -26,6 +26,8 @@ pub const URL_LIFETIME_MS: i64 = 6 * 3600 * 1000;
 pub const HEAD_SECONDS: u64 = 15;
 pub const BURST_SECONDS: u64 = 3;
 pub const PACE: f64 = 1.25;
+/// The most bytes a paced body sends at once: about a tenth of a second of CD-quality FLAC.
+const PIECE: usize = 16 * 1024;
 /// The Opus a listener gets on a weak connection or past the budget.
 pub const OPUS_BITRATE: u32 = 160_000;
 
@@ -48,9 +50,6 @@ pub struct Grant {
     pub user_id: String,
     #[serde(rename = "q")]
     pub quality: Quality,
-    /// Where an Opus transcode starts, in ms.
-    #[serde(rename = "s", default)]
-    pub start_ms: u64,
     /// Server ms after which the URL is dead.
     #[serde(rename = "x")]
     pub expires: i64,
@@ -120,15 +119,16 @@ impl Budget {
     }
 
     /// Whether `user` may have `entry_id` lossless at `bitrate` (bits per second): yes if they
-    /// had it already, or if one more lossless listener still fits the budget.
-    pub fn lossless(&self, entry_id: &str, user_id: &str, bitrate: u32) -> bool {
+    /// had it already, if one more lossless listener still fits the budget, or if their player
+    /// can't play Opus (`must`).
+    pub fn lossless(&self, entry_id: &str, user_id: &str, bitrate: u32, must: bool) -> bool {
         let mut granted = self.granted.lock().unwrap();
         let listeners = granted.entry(entry_id.to_string()).or_default();
         if listeners.contains(user_id) {
             return true;
         }
         let total = (listeners.len() as u64 + 1) * u64::from(bitrate);
-        if total <= u64::from(self.kbps) * 1000 {
+        if must || total <= u64::from(self.kbps) * 1000 {
             listeners.insert(user_id.to_string());
             true
         } else {
@@ -210,23 +210,29 @@ where
                 }
                 this.wait = None;
             }
-            if let Some(chunk) = this.held.take() {
-                this.sent += chunk.len() as u64;
-                return Poll::Ready(Some(Ok(chunk)));
+            let mut chunk = match this.held.take() {
+                Some(chunk) => chunk,
+                None => match Pin::new(&mut this.inner).poll_next(cx) {
+                    Poll::Ready(Some(Ok(chunk))) => chunk,
+                    other => return other,
+                },
+            };
+            if chunk.is_empty() {
+                continue;
             }
-            match Pin::new(&mut this.inner).poll_next(cx) {
-                Poll::Ready(Some(Ok(chunk))) => {
-                    let due = this.due();
-                    if due > Instant::now() {
-                        this.held = Some(chunk);
-                        this.wait = Some(Box::pin(tokio::time::sleep_until(due)));
-                        continue;
-                    }
-                    this.sent += chunk.len() as u64;
-                    return Poll::Ready(Some(Ok(chunk)));
-                }
-                other => return other,
+            let due = this.due();
+            if due > Instant::now() {
+                this.held = Some(chunk);
+                this.wait = Some(Box::pin(tokio::time::sleep_until(due)));
+                continue;
             }
+            // A piece at a time: what the source hands over at once (hundreds of kilobytes from a
+            // fast LAN) would otherwise leave in one burst at the line's full rate.
+            if chunk.len() > PIECE {
+                this.held = Some(chunk.split_off(PIECE));
+            }
+            this.sent += chunk.len() as u64;
+            return Poll::Ready(Some(Ok(chunk)));
         }
     }
 }
@@ -270,7 +276,6 @@ mod tests {
             entry_id: "e1".into(),
             user_id: "u1".into(),
             quality: Quality::Original,
-            start_ms: 0,
             expires: 1_000_000,
         }
     }
@@ -295,10 +300,12 @@ mod tests {
     fn the_budget_gives_lossless_while_it_fits() {
         // 12 Mbps: twelve CD-quality listeners of a 1 Mbps file, four of a 3 Mbps hi-res one.
         let budget = Budget::new(12_000);
-        let lossless = |entry: &str, n: usize, rate: u32| (0..n).filter(|i| budget.lossless(entry, &format!("u{i}"), rate)).count();
+        let lossless = |entry: &str, n: usize, rate: u32| (0..n).filter(|i| budget.lossless(entry, &format!("u{i}"), rate, false)).count();
         assert_eq!(lossless("cd", 14, 1_000_000), 12);
         assert_eq!(lossless("hires", 8, 3_000_000), 4);
-        assert!(budget.lossless("hires", "u0", 3_000_000), "a listener keeps what they had");
+        assert!(budget.lossless("hires", "u0", 3_000_000, false), "a listener keeps what they had");
+        assert!(budget.lossless("hires", "old-mac", 3_000_000, true), "a player that can't play Opus");
+        assert!(!budget.lossless("hires", "u9", 3_000_000, false), "and it counts");
         budget.keep_only(&HashSet::from(["cd".to_string()]));
         assert_eq!(lossless("hires", 8, 3_000_000), 4, "forgotten, counted afresh");
     }
@@ -335,6 +342,30 @@ mod tests {
         // The rest, 875 kB at 156.25 kB/s, takes 5.6 s (minus the last chunk's own share).
         let total = start.elapsed().as_secs_f64();
         assert!((5.4..=5.7).contains(&total), "{total}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_big_chunk_goes_out_in_small_pieces_on_time() {
+        // A megabyte read at once from the LAN leaves in 16 KB pieces, each when it is due.
+        let mut body = Paced::new(futures::stream::iter([Ok::<_, ()>(Bytes::from(vec![0u8; 1_000_000]))]), 1_000_000);
+        let start = Instant::now();
+        let (mut pieces, mut largest, mut sent) = (0, 0, 0);
+        let mut gaps = Vec::new();
+        let mut last = start;
+        while let Some(Ok(piece)) = body.next().await {
+            pieces += 1;
+            largest = largest.max(piece.len());
+            sent += piece.len();
+            gaps.push(last.elapsed());
+            last = Instant::now();
+        }
+        assert_eq!(sent, 1_000_000);
+        assert_eq!(largest, 16 * 1024);
+        assert!(pieces >= 61, "{pieces}");
+        // Past the burst, no piece waits more than its own share (16 KB at 156.25 kB/s: 105 ms).
+        assert!(gaps.iter().all(|g| *g <= Duration::from_millis(106)), "{gaps:?}");
+        let total = start.elapsed().as_secs_f64();
+        assert!((3.8..=4.1).contains(&total), "{total}");
     }
 
     #[test]

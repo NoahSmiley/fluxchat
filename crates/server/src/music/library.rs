@@ -368,20 +368,12 @@ impl Library {
         request.send().await?.error_for_status()
     }
 
-    /// The track as Opus in WebM, transcoded by Jellyfin for one listener from `start_ms`.
-    pub async fn opus(
-        &self,
-        item_id: &str,
-        start_ms: u64,
-        bitrate: u32,
-        session: &str,
-    ) -> reqwest::Result<reqwest::Response> {
+    /// The whole track as Ogg Opus, transcoded by Jellyfin (crate::music::opus keeps it).
+    pub async fn opus(&self, item_id: &str, bitrate: u32) -> reqwest::Result<reqwest::Response> {
         let url = format!(
-            "{}/Audio/{item_id}/stream.webm?static=false&audioCodec=opus&audioBitRate={bitrate}\
-             &audioSampleRate=48000&maxAudioChannels=2&startTimeTicks={}&deviceId=flux-server\
-             &playSessionId={session}",
-            self.base,
-            start_ms * 10_000
+            "{}/Audio/{item_id}/stream.ogg?static=false&audioCodec=opus&audioBitRate={bitrate}\
+             &audioSampleRate=48000&maxAudioChannels=2&deviceId=flux-server",
+            self.base
         );
         self.http
             .get(url)
