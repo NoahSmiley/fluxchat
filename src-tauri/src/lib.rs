@@ -11,6 +11,7 @@ mod idle;
 mod logs;
 mod oauth;
 mod popout;
+mod spotify;
 mod updater;
 mod voice;
 
@@ -31,6 +32,8 @@ pub fn run() -> tauri::Result<()> {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
+        // The Spotify SDK's frame, on an origin of its own (spotify.rs).
+        .register_uri_scheme_protocol(spotify::SCHEME, |_, request| spotify::serve(&request))
         .invoke_handler(tauri::generate_handler![
             activity::detect_activity,
             dm_keys::device_name,

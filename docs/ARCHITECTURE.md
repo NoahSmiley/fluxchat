@@ -106,7 +106,8 @@ from Rust only, so no capability grants the webview a dialog):
 | `voice_*` | The native voice engine (next section): `voice_join`, `voice_leave`, `voice_set_muted`, `voice_set_deafened`, `voice_set_participant_volume`, `voice_set_bitrate`, `voice_configure` (devices, noise model, echo cancellation, gain control, gating, volumes), `voice_devices`, `voice_models`, `voice_mic_test`; everything it reports arrives as `voice-event` events |
 
 `capabilities/default.json` grants the main and popout windows only what the client uses: window
-controls, zoom, opening URLs, relaunching and notifications. The webview sends
+controls, zoom, opening URLs, relaunching and notifications. The shell serves one scheme of its own,
+`flux-spotify`, for the Spotify SDK's frame ("The Spotify SDK's frame", below). The webview sends
 `Cross-Origin-Opener-Policy: same-origin` but no COEP header, so pages are not cross-origin isolated and
 `SharedArrayBuffer` is unavailable; COEP was dropped because it broke the Spotify Web Playback SDK. On
 Windows the shell registers its AppUserModelID so toast notifications are attributed to Flux. On macOS,
@@ -120,21 +121,63 @@ builds need while the server URL is `http://`.
 | Directive | Allows | For |
 | --- | --- | --- |
 | `default-src` | `'self'` | Anything not named below. |
-| `script-src` | `'self' 'wasm-unsafe-eval' https://sdk.scdn.co` | The app's own modules; compiling the call encryption's WebAssembly (`crates/flux-e2ee`); the Spotify Web Playback SDK. No `eval`, no inline script. |
+| `script-src` | `'self' 'wasm-unsafe-eval'` | The app's own modules; compiling the call encryption's WebAssembly (`crates/flux-e2ee`). No `eval`, no inline or remote script: the Spotify SDK runs in a frame of its own (below). |
 | `style-src` | `'self' 'unsafe-inline'` | The stylesheets, and React's `style` attributes. The built pages have no `<style>` element, so Tauri adds no nonce that would void `'unsafe-inline'`. |
 | `img-src` | `'self' data: blob:`, the server, `i.scdn.co`, `i.ytimg.com` | The emoji images, which ship with the app (`public/emoji`); attachments, avatars, custom emoji and embed media (all through the server); Spotify album art; YouTube thumbnails; upload previews. |
 | `media-src` | `'self' blob:`, the server | Video and GIF attachments and embeds, sounds, the YouTube audio proxy. |
 | `font-src` | `'self' data:` | The bundled fonts. |
 | `connect-src` | `'self' ipc: http://ipc.localhost`, the server over https and wss, `api.spotify.com` | The API, the gateway and LiveKit (`/rtc` on the same name), Tauri's IPC (`ipc:` on macOS and Linux, `http://ipc.localhost` on Windows), Spotify playback control. |
 | `worker-src` | `'self' blob:` | LiveKit's frame encryption worker. |
-| `frame-src` | `sdk.scdn.co` and the players' hosts | The Spotify SDK's frame; YouTube (`www.youtube-nocookie.com`, `www.youtube.com`), Vimeo, Spotify and SoundCloud players (the hosts `embeds/layout.ts` allows). |
+| `frame-src` | `flux-spotify: http://flux-spotify.localhost` and the players' hosts | The Spotify SDK's frame (below: `flux-spotify:` on macOS and Linux, `http://flux-spotify.localhost` on Windows); YouTube (`www.youtube-nocookie.com`, `www.youtube.com`), Vimeo, Spotify and SoundCloud players (the hosts `embeds/layout.ts` allows). |
 | `object-src`, `base-uri`, `form-action` | `'none'`, `'self'`, `'none'` | Nothing else. |
 
 `devCsp` is the same for development with the local servers instead: the dev server
 (`ws://localhost:1420` for its reloads), the API and gateway on 3001, LiveKit on 7880, and
 `'unsafe-inline'` scripts for the React refresh preamble. With `devUrl` Tauri doesn't serve the pages,
 so the Vite dev server sends it (`vite.config.ts`), its ports following `VITE_PORT` and the API's.
-`src/lib/__tests__/csp.test.ts` keeps both in step with the hosts the code loads from.
+`src/lib/__tests__/csp.test.ts` keeps both in step with the hosts the code loads from, and the
+Spotify SDK's frame's own policy too.
+
+### The Spotify SDK's frame
+
+The Spotify Web Playback SDK is the only third-party script Flux runs, and it runs where it can
+reach nothing of the window's: in a hidden frame on an origin of its own, `flux-spotify://localhost`
+(`http://flux-spotify.localhost` on Windows), which the shell serves from the binary
+(`src-tauri/src/spotify.rs`; the page and its script are `src-tauri/spotify/`). The browser treats
+the frame as another site: its code can't open the window's storage (the DM keys in IndexedDB
+`flux-dm-keys`, the session token in `localStorage`) or cookies, nor touch the window's objects.
+
+- **Its policy.** The frame's page has a Content Security Policy of its own: its script, the SDK's
+  script and the SDK's player frame on `sdk.scdn.co`, and nothing else; no connections of any kind,
+  no workers, no forms. The window's policy allows no remote script at all.
+- **Its sandbox.** The frame may run scripts on its own origin and nothing more
+  (`sandbox="allow-scripts allow-same-origin"`: no popups, top navigation, forms or dialogs), and may
+  use `encrypted-media` and `autoplay`, which it passes on to the SDK's player frame, where Spotify's
+  DRM and playback run. A sandbox without `allow-same-origin` would give the frame an opaque origin,
+  but the player frame inherits it, and the SDK's script then can't reach its player frame at all
+  (it addresses its messages to `https://sdk.scdn.co`; Chromium also refuses EME there). A hidden
+  window instead would get Tauri's bridge, and need Tauri's IPC to talk to the main window.
+- **The protocol.** The window and the frame talk over `postMessage` in a few messages
+  (`src/stores/spotify/frame.ts` is the window's side, `src-tauri/spotify/player.js` the frame's):
+  the commands connect, disconnect, pause, resume, seek, volume and token, and the events sdk (the
+  SDK loaded), token-request, connected, ready, not-ready, state and error. The window takes only
+  messages from the frame's window, on the frame's origin, of a known type, each rebuilt from the
+  fields it may have (a device id, which goes into a Web API address, only of letters, digits, `-`
+  and `_`; artwork only on https); anything else is dropped. It sends commands to the frame's origin only, so a frame that
+  navigated elsewhere gets nothing. The frame takes commands only from the window that embeds it,
+  and sends only the state fields the window uses.
+- **What crosses.** The one thing of Flux's the frame is given is the Spotify access token, when the
+  SDK asks for one (requests while one is being fetched share it). Starting a track stays in the
+  window, which asks Spotify's Web API to play on the SDK's device, as before.
+- **Tauri's IPC.** Tauri counts a scheme the app registers as the app's own origin, so it could not
+  tell an IPC request from the frame from the window's. What keeps the frame out: on macOS and
+  Linux Tauri puts its bridge, and the invoke key every request must carry, in the main frame only
+  (WKWebView offers its message handler to every frame, but Tauri drops a message without the key),
+  and on every platform the frame's policy allows no connection to the IPC (`ipc:`,
+  `http://ipc.localhost`). On Windows WebView2 runs Tauri's bridge, key and all, in every frame,
+  this one included, so there the policy is what stops it (todo.md).
+
+`src/stores/__tests__/spotify-frame.test.ts` covers the protocol on both sides.
 
 ## Native voice engine (`crates/flux-voice`, `crates/flux-audio`)
 
@@ -366,7 +409,8 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
   or in the desktop app to the loopback listener, which forwards there. The server exchanges the code,
   stores the tokens and refreshes them as needed. Each voice room can hold one listening session with
   a shared queue in SQLite. Playback control and position sync travel over the gateway, and every
-  listener plays through their own Spotify Web Playback SDK (Spotify Premium).
+  listener plays through their own Spotify Web Playback SDK (Spotify Premium), which runs in a
+  frame of its own ("The Spotify SDK's frame").
 - **YouTube.** Search and stream resolution use `yt-dlp` on the server. The server proxies the audio
   (stream URLs are cached for 30 minutes), so clients play it in a plain `<audio>` element, and YouTube
   tracks share the queue with Spotify tracks.
@@ -400,7 +444,9 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
   computers a backup key, put a key in its history or link a computer (`docs/E2EE.md`, "What it
   protects").
 - The webviews run under a Content Security Policy ("Content Security Policy", above): no inline or
-  remote script but the Spotify SDK, and nothing reached outside the server and the listed hosts.
+  remote script, and nothing reached outside the server and the listed hosts. The Spotify SDK, the
+  one third-party script, runs in a frame on an origin of its own, without the window's storage or
+  Tauri's IPC ("The Spotify SDK's frame").
   Message bodies render as HTML, so a script that got past it could still use the DM keys while it
   runs: the device keys can't be exported, but the ring and the backup key can be read.
 - Text channel messages are stored in plaintext on the server, by design.
