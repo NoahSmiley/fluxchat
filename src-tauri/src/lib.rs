@@ -1,19 +1,29 @@
 //! Flux desktop shell: hosts the web client in a Tauri webview and adds the native pieces a
 //! browser cannot provide.
 
+#[cfg(test)]
+mod acl_tests;
 mod activity;
 #[cfg(windows)]
 mod app_user_model_id;
+#[cfg(test)]
+mod commands;
 mod dm_keys;
 #[cfg(windows)]
 mod global_keys;
 mod idle;
+mod ipc_origin;
 mod logs;
 mod oauth;
 mod popout;
 mod spotify;
 mod updater;
 mod voice;
+
+/// The schemes the shell serves besides Tauri's: the Spotify SDK's frame (spotify.rs).
+fn protocols<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
+    builder.register_uri_scheme_protocol(spotify::SCHEME, |_, request| spotify::serve(&request))
+}
 
 pub fn run() -> tauri::Result<()> {
     logs::install();
@@ -25,16 +35,16 @@ pub fn run() -> tauri::Result<()> {
         context.config().product_name.as_deref().unwrap_or("Flux"),
     );
 
-    let builder = tauri::Builder::default()
+    let builder = protocols(tauri::Builder::default())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(dm_keys::KeyFiles::default())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
-        // The Spotify SDK's frame, on an origin of its own (spotify.rs).
-        .register_uri_scheme_protocol(spotify::SCHEME, |_, request| spotify::serve(&request))
-        .invoke_handler(tauri::generate_handler![
+        // Each command needs its permission (build.rs, capabilities/main.json), and runs only for
+        // the app's own pages (ipc_origin.rs). A command added here goes in src/commands.rs too.
+        .invoke_handler(ipc_origin::guard(tauri::generate_handler![
             activity::detect_activity,
             dm_keys::device_name,
             dm_keys::choose_recovery_key_file,
@@ -70,7 +80,7 @@ pub fn run() -> tauri::Result<()> {
             global_keys::start_global_key_listen,
             #[cfg(windows)]
             global_keys::stop_global_key_listen,
-        ]);
+        ]));
 
     let builder = builder.setup(|app| {
         voice::init(app.handle())?;

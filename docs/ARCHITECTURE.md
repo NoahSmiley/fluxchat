@@ -105,14 +105,36 @@ from Rust only, so no capability grants the webview a dialog):
 | `start_global_key_listen`, `stop_global_key_listen` | Windows only: low-level keyboard/mouse hook for push-to-talk and push-to-mute while Flux is unfocused; each press mutes or unmutes the native voice engine directly, then is reported as `global-key-down` / `global-key-up` |
 | `voice_*` | The native voice engine (next section): `voice_join`, `voice_leave`, `voice_set_muted`, `voice_set_deafened`, `voice_set_participant_volume`, `voice_set_bitrate`, `voice_configure` (devices, noise model, echo cancellation, gain control, gating, volumes), `voice_devices`, `voice_models`, `voice_mic_test`; everything it reports arrives as `voice-event` events |
 
-`capabilities/default.json` grants the main and popout windows only what the client uses: window
-controls, zoom, opening URLs, relaunching and notifications. The shell serves one scheme of its own,
-`flux-spotify`, for the Spotify SDK's frame ("The Spotify SDK's frame", below). The webview sends
-`Cross-Origin-Opener-Policy: same-origin` but no COEP header, so pages are not cross-origin isolated and
-`SharedArrayBuffer` is unavailable; COEP was dropped because it broke the Spotify Web Playback SDK. On
-Windows the shell registers its AppUserModelID so toast notifications are attributed to Flux. On macOS,
-`Info.plist` adds the microphone and camera usage strings and allows plain-HTTP loads, which release
-builds need while the server URL is `http://`.
+The shell serves one scheme of its own, `flux-spotify`, for the Spotify SDK's frame ("The Spotify
+SDK's frame", below). The webview sends `Cross-Origin-Opener-Policy: same-origin` but no COEP header,
+so pages are not cross-origin isolated and `SharedArrayBuffer` is unavailable; COEP was dropped
+because it broke the Spotify Web Playback SDK. On Windows the shell registers its AppUserModelID so
+toast notifications are attributed to Flux. On macOS, `Info.plist` adds the microphone and camera
+usage strings and allows plain-HTTP loads, which release builds need while the server URL is
+`http://`.
+
+### Commands and permissions
+
+Every command needs a permission: `build.rs` gives each one in `src-tauri/src/commands.rs` its own
+(`allow-<command>`), so a command no capability grants can't be run from any window or frame. Two
+capabilities grant them, each permission by name (never a plugin's whole default set):
+
+- `capabilities/main.json`: the main window's own pages (`local`: no remote page gets anything) get
+  every command, and the plugin calls the client makes: events (listen, unlisten, emit), its window
+  controls (dragging, minimize, maximize, full screen, close, and titling the pop-out), zoom, the
+  inspector's shortcut in builds that have one, opening URLs in the system browser, relaunching, and
+  notifications.
+- `capabilities/popout.json`: pop-outs (`popout-*`, the screen share viewer) get the events they trade
+  with the main window, and closing, titling and filling their own window. No command.
+
+A frame of another site in the main window (a YouTube, Vimeo, SoundCloud or Spotify player) is remote
+to Tauri, so it gets nothing, though on Windows WebView2 runs Tauri's bridge in every frame. Tauri
+counts every scheme the app registers as local, though, so the Spotify SDK's frame would pass for the
+window's own pages; each command therefore also checks the caller's origin
+(`src-tauri/src/ipc_origin.rs`) and runs only for `tauri://localhost` (`http://tauri.localhost` on
+Windows) or, in development builds, the dev server. `src-tauri/src/acl_tests.rs` keeps the list, the
+handler, the capabilities and the client's calls in step, and asks through Tauri's IPC (its mock
+runtime, with these capabilities) that pop-outs, players' frames and the Spotify frame are refused.
 
 ### Content Security Policy
 
@@ -169,13 +191,15 @@ the frame as another site: its code can't open the window's storage (the DM keys
 - **What crosses.** The one thing of Flux's the frame is given is the Spotify access token, when the
   SDK asks for one (requests while one is being fetched share it). Starting a track stays in the
   window, which asks Spotify's Web API to play on the SDK's device, as before.
-- **Tauri's IPC.** Tauri counts a scheme the app registers as the app's own origin, so it could not
-  tell an IPC request from the frame from the window's. What keeps the frame out: on macOS and
-  Linux Tauri puts its bridge, and the invoke key every request must carry, in the main frame only
-  (WKWebView offers its message handler to every frame, but Tauri drops a message without the key),
-  and on every platform the frame's policy allows no connection to the IPC (`ipc:`,
-  `http://ipc.localhost`). On Windows WebView2 runs Tauri's bridge, key and all, in every frame,
-  this one included, so there the policy is what stops it (todo.md).
+- **Tauri's IPC.** Tauri counts a scheme the app registers as the app's own origin, so its
+  permissions can't tell an IPC request from the frame from the window's. What keeps the frame out:
+  on macOS and Linux Tauri puts its bridge, and the invoke key every request must carry, in the main
+  frame only (WKWebView offers its message handler to every frame, but Tauri drops a message without
+  the key); on every platform the frame's policy allows no connection to the IPC (`ipc:`,
+  `http://ipc.localhost`); and every command checks the caller's origin and refuses this one
+  ("Commands and permissions", above). On Windows WebView2 runs Tauri's bridge, key and all, in every
+  frame, this one included, so there the policy and that check stop it; the plugin calls main.json
+  grants have no such check, so for those the policy is what stops it (todo.md).
 
 `src/stores/__tests__/spotify-frame.test.ts` covers the protocol on both sides.
 

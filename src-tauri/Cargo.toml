@@ -37,6 +37,11 @@ tauri-plugin-shell = "2"
 tauri-plugin-updater = "2"
 url = "2"
 
+[dev-dependencies]
+# Tauri's mock runtime: tests ask for commands through its IPC, under the app's own permissions
+# and capabilities (src/acl_tests.rs).
+tauri = { version = "2", features = ["test"] }
+
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = [
     "Win32_Foundation",

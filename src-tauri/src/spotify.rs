@@ -5,10 +5,11 @@
 //! `src-tauri/spotify/`, served from the binary under a policy of their own.
 //!
 //! Tauri counts a scheme the app registers as the app's own origin, so an IPC request from the
-//! frame would pass for the window's. What keeps the frame from the IPC: on macOS and Linux Tauri
-//! gives frames neither its bridge nor the invoke key every request must carry (WebView2 runs both
-//! in every frame on Windows), and everywhere this policy allows no connections
-//! (docs/ARCHITECTURE.md, "The Spotify SDK's frame").
+//! frame would pass for the window's with capabilities/main.json. What keeps the frame from the
+//! IPC: on macOS and Linux Tauri gives frames neither its bridge nor the invoke key every request
+//! must carry (WebView2 runs both in every frame on Windows), everywhere this policy allows no
+//! connections, and every command refuses this origin (ipc_origin.rs; docs/ARCHITECTURE.md, "The
+//! Spotify SDK's frame").
 
 use std::borrow::Cow;
 
