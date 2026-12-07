@@ -281,7 +281,10 @@ leftover name; nothing else uses it), in one of two formats (`src/lib/crypto.ts`
   so it isn't shown]", and under its own the app keeps one. It still says when each was sent.
 - **v1**, 0.6's: base64(12-byte IV || ciphertext || tag), with no associated data. Still read. Sent
   only to someone not set up, whose 0.6 apps read nothing else, and through a server from before key
-  backups. The server could pass a v1 message off as the other person's, or show it twice.
+  backups by a computer that never held the ring. The server could pass a v1 message off as the other
+  person's, or show it twice. A computer that holds the ring never sends v1 to someone set up: if the
+  server answers as if it predated key backups (legacy), it refuses to send to them ("Your Flux
+  server answers like an older version") rather than drop to v1.
 
 Nothing is shown as text without encryption: epoch 0, plaintext from before Flux encrypted DMs, shows
 as unreadable, since the server could make such a message up dated whenever it liked. Production has

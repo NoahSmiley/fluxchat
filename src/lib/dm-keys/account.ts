@@ -145,6 +145,16 @@ export class KeyOutOfDate extends Error {
   }
 }
 
+/**
+ * The server answers as if it predated key backups, to a computer that holds the account's ring:
+ * it won't send someone set up the 0.6 format, which can be passed off as theirs or shown twice.
+ */
+export class ServerTooOld extends Error {
+  constructor() {
+    super("Your Flux server answers like an older version, so this can't be sent securely. Try again later.");
+  }
+}
+
 /** Newer backup versions this computer can't check: it won't write over them. */
 class BackupUntrusted extends Error {
   constructor() {
@@ -888,7 +898,11 @@ export class DMKeyAccount {
     if (!info.current) throw new Error("The other person has no DM key yet");
     const conv = await this.conversation(dmChannelId, otherUserId);
     const key = await conv.pairKey(mine, info.current);
-    const v2 = this.mode !== "legacy" && (info.setUp || !!this.contacts()[otherUserId]?.setUp);
+    const setUp = info.setUp || !!this.contacts()[otherUserId]?.setUp;
+    // v1 only to someone not set up (their 0.6 apps read nothing else), and never from a computer
+    // that holds the ring to someone set up, even if the server says it predates key backups.
+    if (this.mode === "legacy" && setUp && this.state.ring) throw new ServerTooOld();
+    const v2 = this.mode !== "legacy" && setUp;
     const header = { id: newMessageId(), from: mine.id, to: info.current.id, setUp: this.mode === "ready" };
     const sealed = v2 ? await encryptV2(text, key, { dmChannelId, senderId: this.userId }, header) : await sealMessage(text, key);
     await this.keep(otherUserId, info.current.wire);
