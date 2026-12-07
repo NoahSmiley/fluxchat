@@ -428,12 +428,14 @@ linking), it takes the computers the version it opened seals the backup key for.
 in the account that unlocks again (as after starting over elsewhere) takes in only computers that
 wrote themselves in, in that version or in one the server keeps (each computer's newest is kept),
 so entering the recovery key can't bring in a computer a version planted. The tampering alert
-doesn't offer the recovery key for that reason. Any other computer a version lists is left out, as is any version that changes a
+doesn't offer the recovery key, which can't mend what it is about; Settings > Privacy does, for an
+account that started over elsewhere ("Started over on another computer?"). Any other computer a version lists is left out, as is any version that changes a
 computer's keys; either raises "Your key backup was tampered with" (keys kept, nothing taken).
 
 If the newest version isn't trusted, the computer stays ready with the keys it has, says "Your key
 backup changed in a way this computer couldn't check, so it kept its keys" until the person dismisses
-it (offering the recovery key, for an account that started over elsewhere), and writes the account's
+it (offering the recovery key, for an account that started over elsewhere; Settings > Privacy offers it
+after that too, until the next start shows the alert again), and writes the account's
 own version over it, so the recovery key and the other computers keep working. It doesn't write when
 versions between are gone (the server keeps eight): a change it missed can't be told from a forgery, so
 it keeps its keys and says so. A version older than the newest trusted here is never taken: an old one
@@ -573,7 +575,8 @@ Everyone else keeps reading the earlier messages. This account reads them again 
 signed in again, is unlocked with the new recovery key (it merges its keys in), when an older recovery
 key is added in Settings > Privacy (its version's keys are merged in), or when the other person
 re-shares them. An old computer that wasn't locked keeps its keys and says it couldn't check the
-change; the new recovery key brings it in.
+change; the new recovery key brings it in, entered from that alert or, any time, from Settings >
+Privacy.
 
 ## A fresh sign-in
 

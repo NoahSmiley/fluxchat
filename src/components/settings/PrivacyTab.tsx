@@ -117,6 +117,39 @@ function OlderKey() {
   );
 }
 
+/**
+ * Started over on another computer: this one kept its keys, and its alert said so until dismissed.
+ * The new recovery key brings it in from here as from the alert, any time; it takes in only what
+ * the account's own computers wrote (docs/E2EE.md, "Trusting a version").
+ */
+function NewRecoveryKey() {
+  const [open, setOpen] = useState(false);
+  const { unlock } = useCryptoStore.getState();
+  return (
+    <>
+      <SettingsRow
+        label="Started over on another computer?"
+        description="Enter the new recovery key, and this computer takes your account's new key."
+      >
+        <Button onClick={() => setOpen(true)}>Enter recovery key</Button>
+      </SettingsRow>
+      <Dialog open={open} onClose={() => setOpen(false)} size="md" title="Enter your recovery key">
+        <div className="dm-keys-steps">
+          <RecoveryKeyField
+            action="Unlock"
+            autoFocus
+            onSubmit={async (input) => {
+              const error = unlockError(await unlock(input));
+              if (!error) setOpen(false);
+              return error;
+            }}
+          />
+        </div>
+      </Dialog>
+    </>
+  );
+}
+
 function Locked() {
   const [noKey, setNoKey] = useState(false);
   const { unlock, startLink } = useCryptoStore.getState();
@@ -175,6 +208,7 @@ export function PrivacyTab() {
               <Button onClick={() => openRecovery({ kind: "replace" })}>Make a new one</Button>
             </SettingsRow>
             <OlderKey />
+            <NewRecoveryKey />
           </>
         )}
       </SettingsSection>
