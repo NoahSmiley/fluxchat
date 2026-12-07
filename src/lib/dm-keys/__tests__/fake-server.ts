@@ -189,6 +189,13 @@ export class FakeServer {
     for (const key of user.history.keys()) if (!keep.has(key) && key !== user.current) user.history.delete(key);
   }
 
+  /**
+   * Also keep, as keys.rs prune_versions does, the newest version each computer that started
+   * (dm_devices: it touched, and wasn't removed) wrote. Off by default: the tests written before
+   * review 6 ran without it; the scenario simulator's extended runs turn it on.
+   */
+  realPrune = false;
+
   /** The newest KEPT_VERSIONS, and the newest version of up to KEPT_EARLIER_SEALS older sealed keys. */
   private pruneVersions(userId: string) {
     const user = this.user(userId);
@@ -197,6 +204,11 @@ export class FakeServer {
     const earlier = new Map<string, KeyBackup>();
     for (const b of user.backups.slice(0, -KEPT_VERSIONS)) if (!recent.has(b.sealedKey)) earlier.set(b.sealedKey, b);
     const kept = [...earlier.values()].sort((a, b) => b.version - a.version).slice(0, KEPT_EARLIER_SEALS);
+    if (this.realPrune) {
+      const writers = new Map<string, KeyBackup>();
+      for (const b of user.backups) if (b.writer && user.devices.has(b.writer)) writers.set(b.writer, b);
+      for (const b of writers.values()) if (!newest.includes(b) && !kept.includes(b)) kept.push(b);
+    }
     user.backups = [...kept.sort((a, b) => a.version - b.version), ...newest];
   }
 
@@ -265,12 +277,21 @@ export class FakeServer {
     return this.sessions.has(session);
   }
 
+  /** Each apiFor() session's token, by the routes object it handed out. */
+  private readonly sessionOf = new WeakMap<object, string>();
+
+  /** The computer the session behind `api` said it is (touchDevice), if it is still signed in. */
+  boundDevice(api: DMKeysApi): string | undefined {
+    const session = this.sessionOf.get(api);
+    return session && this.sessions.has(session) ? this.sessionDevice.get(session) : undefined;
+  }
+
   /** The routes as `userId` calls them, in a session of their own until the server signs it out. */
   apiFor(userId: string): DMKeysApi {
     const session = `session-${this.sessions.size + 1}-${Math.random().toString(36).slice(2)}`;
     this.sessions.set(session, userId);
     const routes = this.routesFor(userId, session);
-    return Object.fromEntries(Object.entries(routes).map(([name, route]) => [name, (...args: unknown[]) => {
+    const api = Object.fromEntries(Object.entries(routes).map(([name, route]) => [name, (...args: unknown[]) => {
       if (!this.sessions.has(session)) return Promise.reject(new ApiError(401, { error: "Not signed in" }));
       const call = (route as (...a: unknown[]) => Promise<unknown>)(...args);
       this.inFlight.add(call);
@@ -278,6 +299,8 @@ export class FakeServer {
       call.then(done, done);
       return call;
     }])) as unknown as DMKeysApi;
+    this.sessionOf.set(api, session);
+    return api;
   }
 
   private routesFor(userId: string, session: string): DMKeysApi {
