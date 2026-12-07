@@ -1021,8 +1021,9 @@ export class DMKeyAccount {
       const vouched = !!header || message.senderId === this.userId || !!this.contacts()[otherUserId]?.setUp;
       if (replaced && message.createdAt > replaced && vouched) return AFTER_REPLACED;
       await this.keepOpened(dmChannelId, otherUserId).catch(() => {});
-      // They say, where the server can't change it, that they set up: from now on, for good.
-      if (header?.setUp && message.senderId === otherUserId) await this.setUpSeen(otherUserId).catch(() => {});
+      // They say, where the server can't change it, that they set up: from now on, for good, with
+      // the key their message was sealed with.
+      if (header?.setUp && message.senderId === otherUserId) await this.setUpSeen(otherUserId, header.from).catch(() => {});
       return opened;
     }
     // Perhaps sent with a key of theirs this computer hasn't fetched (a 0.6 computer of theirs just started).
@@ -1103,13 +1104,34 @@ export class DMKeyAccount {
 
   /**
    * A message of theirs that a key kept for them opened says they set up: they are taken as set up
-   * here, whatever the server says from now on, so a change of their key warns.
+   * here, whatever the server says from now on, so a change of their key warns. The key pinned is
+   * the one their message was sealed with (`keyId`), not the one accepted here: while they weren't
+   * set up a server could have swapped that one quietly. If the server names another key as theirs
+   * now, that is a change, which waits for the person.
    */
-  private async setUpSeen(userId: string): Promise<void> {
+  private async setUpSeen(userId: string, keyId: string): Promise<void> {
     const known = this.contacts()[userId];
     if (!known || known.setUp) return;
-    await this.remember(userId, { ...known, setUp: true, seenAt: after(known) });
+    const info = await this.their(userId).catch(() => null);
+    const wire = info?.keys.find((k) => k.id === keyId)?.wire ?? (await this.keptWire(known, keyId));
+    if (!wire) return;
+    const seen = [...new Set([...(known.seen ?? []), known.keyId, keyId])];
+    const pinned: ContactKey = { ...known, keyId, publicKey: wire, setUp: true, seenAt: after(known), seen };
+    await this.remember(userId, pinned);
+    if (info?.current && info.current.id !== keyId) {
+      this.notices.set(userId, {
+        userId, kind: "changed",
+        contact: { keyId: info.current.id, publicKey: info.current.wire, setUp: true, seenAt: after(pinned), seen, ...(known.opened && { opened: known.opened }) },
+      });
+    }
     this.changed();
+  }
+
+  /** One of the keys kept for `known` (the accepted one, or one that opened their messages), as the server hands it out. */
+  private async keptWire(known: ContactKey, keyId: string): Promise<string | null> {
+    if (known.keyId === keyId) return known.publicKey;
+    for (const wire of known.opened ?? []) if ((await wireKeyId(wire)) === keyId) return wire;
+    return null;
   }
 
   /** Keeps the key of theirs that opened the conversation's last message with them. */

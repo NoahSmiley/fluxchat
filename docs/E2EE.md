@@ -278,7 +278,10 @@ leftover name; nothing else uses it), in one of two formats (`src/lib/crypto.ts`
   0 sender's user id 0 sender's key id 0 recipient's key id 0 id 0 set up 0, where set up is `1` if
   the sender's account is set up (has a key backup) and `0` if not. A message of theirs that a key
   kept for them opens and that says `1` makes them set up on that computer for good, whatever the
-  server says from then on. The id is a random UUID the sending app chooses,
+  server says from then on, with the key that message was sealed with (the sender's key id it
+  names), not the one accepted for them: while they weren't set up, the server could have swapped
+  that one quietly. If the server names another key as theirs then, that is a change of a set-up
+  person's key, which waits for the person here. The id is a random UUID the sending app chooses,
   and `send_dm {..., id}` has the server store the message under it, once (a malformed id, or one
   already used, stores nothing). A computer opens it only as the message the server delivers: from
   that sender, in that conversation, under that id. So the server can't show one person's message as

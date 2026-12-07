@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import { ApiError } from "@/lib/api/base.js";
 import { loadAccount, saveAccount } from "../local.js";
-import { AFTER_REPLACED, ApprovalNeeded, CantPutBack, COPIED, SendHeld, ServerBehind } from "../account.js";
+import { AFTER_REPLACED, ApprovalNeeded, CantPutBack, COPIED, SendHeld, ServerBehind, type DMKeysApi } from "../account.js";
 import { deriveDMKey, encrypt, encryptV2, messageHeader, newMessageId } from "@/lib/crypto.js";
 import {
   aad, exportPair, fromBase64, generateDeviceKey, generateEcdhPair, generateSigningKey, importAesKey, importPrivate, importPublic, keyId,
@@ -647,6 +647,39 @@ describe("DM keys, hardened", () => {
     mac.account.dismissJoinedWhile();
     await mac.signIn("alice");
     expect(mac.account.joinedWhile).toBeNull();
+  });
+
+  it("pins, when a message says its sender set up, the key it was sealed with: not a key the server swapped in meanwhile, which waits for the person", async () => {
+    const server = setting();
+    let swapped: string | null = null;
+    const honest = server.apiFor.bind(server);
+    // To Alice only, once it chooses: Bob isn't set up, and his key is the server's.
+    server.apiFor = (userId: string) => {
+      const api = honest(userId);
+      return new Proxy(api, {
+        get: (target, name: keyof DMKeysApi) => (name === "getPublicKeys" && userId === "alice"
+          ? async (id: string) => {
+            const real = await target.getPublicKeys(id);
+            return id === "bob" && swapped ? { current: swapped, setUp: false, keys: [{ publicKey: swapped }, ...real.keys] } : real;
+          }
+          : target[name]),
+      });
+    };
+    const mac = new Computer(server, "Mac");
+    const pc = new Computer(server, "Bob's PC");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    await pc.signIn("bob");
+    expect(await mac.read(await pc.send(DM, "alice", "hi"), "bob")).toBe("hi");
+    const bobKey = await keyId_(server.user("bob").current!);
+    await pc.account.setUp(generateRecoveryKey());
+    swapped = toWireKey((await newStoredKey()).publicKey);
+    await mac.account.theirKeyChanged("bob");
+    // Bob's message says he set up, sealed with his own key: that one is pinned, and the server's waits.
+    expect(await mac.read(await pc.send(DM, "alice", "I set up"), "bob")).toBe("I set up");
+    expect(mac.account.local!.contacts.bob ?? mac.account.ring!.contacts.bob).toMatchObject({ keyId: bobKey, setUp: true });
+    expect(mac.account.notices.get("bob")?.kind).toBe("changed");
+    await expect(mac.send(DM, "bob", "the door code")).rejects.toBeInstanceOf(SendHeld);
   });
 
   it("takes someone as set up once a message of theirs says so, whatever the server says after", async () => {
