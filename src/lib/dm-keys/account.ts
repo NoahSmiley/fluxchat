@@ -236,6 +236,9 @@ export class DMKeyAccount {
   }
 
   private async startNow(): Promise<void> {
+    // Each (re)connect starts here: events missed while offline (someone's key changed) aren't
+    // replayed, so people's keys are fetched again before anything is sent to them.
+    this.clearCaches();
     const previous = this.local;
     const local = (this.local = await loadAccount(this.idb, this.userId));
     // What was learned about people while the record was read isn't lost: it goes on with it.
