@@ -10,6 +10,7 @@ pub mod gifs;
 pub mod limits;
 pub mod membership;
 pub mod models;
+pub mod music;
 pub mod notification_settings;
 pub mod polls;
 pub mod profile_images;
@@ -23,10 +24,9 @@ pub mod threads;
 pub mod validation;
 pub mod ws;
 
-use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
-use tokio::sync::{RwLock, Semaphore};
+use std::time::Duration;
+use tokio::sync::Semaphore;
 
 /// How many message searches may run at once. A search for a single letter or a
 /// very common word reads most of the full-text index (over a second at 500,000
@@ -41,17 +41,14 @@ pub struct AppState {
     pub db: sqlx::SqlitePool,
     pub config: Config,
     pub gateway: Arc<GatewayState>,
-    /// Outbound HTTP: Athion SSO, Spotify and YouTube audio.
+    /// Outbound HTTP: Athion SSO, Jellyfin, athion-books and MusicBrainz.
     pub http: reqwest::Client,
     /// Link embeds and their media proxy.
     pub embeds: Arc<embeds::Unfurler>,
+    /// Room music: queues, timelines, the library, YouTube and the audio streams.
+    pub music: music::Music,
     /// GIFs: the provider, its look-ups and its media (crate::gifs).
     pub gifs: Arc<gifs::Gifs>,
-    /// Spotify OAuth flows awaiting their callback: OAuth `state` nonce to
-    /// `(user_id, code_verifier)`.
-    pub spotify_auth_pending: RwLock<HashMap<String, (String, String)>>,
-    /// Resolved YouTube audio stream URLs by video id, with when they were resolved.
-    pub youtube_url_cache: RwLock<HashMap<String, (String, Instant)>>,
     /// Message searches in progress, at most [`SEARCHES_AT_ONCE`]; the rest wait their turn.
     pub search_slots: Semaphore,
     /// Fresh Athion approvals for DM key changes, not yet used.
@@ -80,6 +77,7 @@ impl AppState {
             gifs.clone(),
         ));
         Ok(Self {
+            music: music::Music::new(http.clone(), db.clone(), &config),
             db,
             gateway: Arc::new(GatewayState::new(config.e2ee)),
             push: push::Push::new(config.apns.as_ref()),
@@ -87,8 +85,6 @@ impl AppState {
             embeds,
             gifs,
             http,
-            spotify_auth_pending: RwLock::default(),
-            youtube_url_cache: RwLock::default(),
             search_slots: Semaphore::new(SEARCHES_AT_ONCE),
             reauth: reauth::Grants::default(),
             key_announcements: routes::keys::Announcements::default(),

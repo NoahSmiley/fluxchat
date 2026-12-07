@@ -3,9 +3,8 @@
 //!
 //! capabilities/main.json grants the commands to the main window's local pages, and Tauri decides
 //! what is local by the calling frame's origin (`Webview::on_message`, `is_local_url`): the app's
-//! own pages, but also any scheme the app registers, so the Spotify SDK's frame
-//! (`flux-spotify://localhost`, `http://flux-spotify.localhost` on Windows: spotify.rs) passes for
-//! the window. And on Windows WebView2 runs Tauri's bridge, invoke key and all, in every frame. So
+//! own pages, but also any scheme the app registers, which would pass for the window. And on
+//! Windows WebView2 runs Tauri's bridge, invoke key and all, in every frame. So
 //! each command also checks the origin itself, and runs only for the app's pages:
 //! `tauri://localhost` (`http(s)://tauri.localhost` on Windows) and, in development builds, the
 //! dev server. A request over Tauri's IPC protocol always names its frame's origin in `Origin`
@@ -105,18 +104,9 @@ mod tests {
     }
 
     #[test]
-    fn the_spotify_frame_is_refused_in_both_forms() {
-        // Tauri counts both as local: macOS and Linux, then Windows.
-        assert!(!from_app(&origin("flux-spotify://localhost"), None));
-        assert!(!from_app(&origin("http://flux-spotify.localhost"), None));
-        assert!(!from_app(&origin("https://flux-spotify.localhost"), None));
-    }
-
-    #[test]
     fn other_frames_are_refused() {
         for frame in [
             "https://www.youtube-nocookie.com",
-            "https://sdk.scdn.co",
             "https://open.spotify.com",
             "http://localhost:1420",
             "tauri://localhost.evil.example",

@@ -3,7 +3,6 @@ import { useShallow } from "zustand/react/shallow";
 import { AlertTriangle } from "lucide-react";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useChatStore } from "@/stores/chat/index.js";
-import { useSpotifyStore } from "@/stores/spotify/index.js";
 import { useCallTabRequest, type CallTab } from "@/stores/voice/call-tab.js";
 import { SoundboardPanel } from "@/components/music/SoundboardPanel.js";
 import { MusicPanel } from "@/components/music/MusicPanel.js";
@@ -46,7 +45,6 @@ export function VoiceChannelView() {
     theatreMode: s.theatreMode,
     floatingDismissed: s.floatingDismissed,
   })));
-  const loadSession = useSpotifyStore((s) => s.loadSession);
   const requestedTab = useCallTabRequest((s) => s.tab);
   const users = useChannelUsers();
   const [activeTab, setActiveTab] = useState<CallTab>("voice");
@@ -59,11 +57,6 @@ export function VoiceChannelView() {
   const pinnedSharer = screenSharers.find((s) => s.participantId === pinnedId);
   const otherSharers = screenSharers.filter((s) => s.participantId !== pinnedId);
   const theatre = theatreMode && activeTab === "streams" && !!pinnedSharer;
-
-  // Pick up a jam session on connect, and again whenever the user changes tabs (debounced in the store).
-  useEffect(() => {
-    if (isConnected && channelId) loadSession(channelId);
-  }, [isConnected, channelId, activeTab, loadSession]);
 
   // Jump to the streams tab when the first share starts.
   const previousSharerCount = useRef(0);
@@ -136,7 +129,7 @@ export function VoiceChannelView() {
           </>
         )}
         {activeTab === "streams" && <StreamsTab pinned={pinnedSharer} others={otherSharers} audienceSize={users.length} />}
-        {activeTab === "music" && <MusicPanel voiceChannelId={channelId} />}
+        {activeTab === "music" && <MusicPanel />}
         {activeTab === "sounds" && activeServerId && <SoundboardPanel serverId={activeServerId} channelId={channelId} />}
       </div>
 

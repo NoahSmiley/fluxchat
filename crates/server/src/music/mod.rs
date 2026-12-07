@@ -1,0 +1,398 @@
+//! Room music: every voice room plays the owner's library first (Jellyfin) and YouTube for the
+//! rest, everyone in the room hearing the same track at the same moment: Opus 256 kbps by default,
+//! CD-quality FLAC for listeners who choose lossless while the upload allows it. The server owns
+//! each room's queue and timeline (`room`), reads the library (`library`) and YouTube
+//! (`youtube`), makes the copies it streams (`copies`, with `ffmpeg`), watches for screen shares
+//! (`share`), and streams the audio to listeners (`stream`). docs/ARCHITECTURE.md, "Room music".
+
+pub mod copies;
+pub mod ffmpeg;
+pub mod library;
+pub mod matching;
+pub mod requests;
+pub mod room;
+pub mod share;
+pub mod stream;
+pub mod youtube;
+
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::Serialize;
+
+use crate::config::Config;
+use copies::{Copies, Kind};
+use ffmpeg::Ffmpeg;
+use library::Library;
+use requests::Requests;
+use share::Share;
+use room::{Current, Entry, Readiness, RoomState, Rooms, Source};
+use stream::{Budget, Signer};
+use youtube::{FetchState, YouTube};
+
+pub struct Music {
+    /// None when Flux has no Jellyfin set up (`JELLYFIN_URL`, `JELLYFIN_TOKEN`).
+    pub library: Option<Arc<Library>>,
+    pub youtube: Arc<YouTube>,
+    pub ffmpeg: Arc<Ffmpeg>,
+    /// The Opus and CD-quality copies of library tracks.
+    pub copies: Arc<Copies>,
+    /// Whether a screen share is live, which puts lossless listeners on Opus meanwhile.
+    pub share: Share,
+    /// Rooms with a lossless listener, whose coming tracks get their CD-quality copy ahead.
+    lossless_rooms: std::sync::Mutex<HashSet<String>>,
+    pub rooms: Rooms,
+    pub signer: Signer,
+    pub budget: Budget,
+    /// None unless `ATHION_BOOKS_URL` is set too.
+    pub requests: Option<Requests>,
+    public_url: String,
+}
+
+/// An entry as clients see it: what plays, and where its cover is.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EntryView {
+    #[serde(flatten)]
+    pub entry: Entry,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub art: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CurrentView {
+    pub entry: EntryView,
+    pub started_at: Option<i64>,
+    pub paused_at: Option<i64>,
+    pub loading: bool,
+}
+
+/// A room's music as clients see it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomView {
+    pub current: Option<CurrentView>,
+    pub queue: Vec<EntryView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice: Option<room::Notice>,
+    /// Server time when this was sent, for clients measuring their clock against it.
+    pub server_time: i64,
+    /// Whether admins can ask for a missing album (athion-books is set up).
+    pub requests: bool,
+    /// Whether the library is set up at all.
+    pub library: bool,
+    /// A screen share is live: lossless listeners get Opus meanwhile.
+    pub share: bool,
+}
+
+/// Where a library entry's audio comes from: its original file, or a copy the server made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Feed {
+    Original,
+    Copy(Kind),
+}
+
+/// An entry's feed for each quality.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Plan {
+    pub opus: Feed,
+    pub lossless: Feed,
+}
+
+impl Plan {
+    pub fn feed(self, quality: stream::Quality) -> Feed {
+        match quality {
+            stream::Quality::Opus => self.opus,
+            stream::Quality::Lossless => self.lossless,
+        }
+    }
+}
+
+pub fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+impl Music {
+    pub fn new(http: reqwest::Client, db: sqlx::SqlitePool, config: &Config) -> Self {
+        let library = match (&config.jellyfin_url, &config.jellyfin_token) {
+            (Some(url), Some(token)) => Some(Arc::new(Library::new(http.clone(), url, token))),
+            _ => None,
+        };
+        let requests = match (&config.athion_books_url, &config.jellyfin_token) {
+            (Some(books), Some(token)) => Some(Requests::new(http.clone(), books, &config.musicbrainz_url, token)),
+            _ => None,
+        };
+        let cache = Path::new(&config.upload_dir).join("music-cache");
+        let ffmpeg = Arc::new(Ffmpeg::new(config.ffmpeg.clone().unwrap_or_else(|| "ffmpeg".into()).into()));
+        Self {
+            library,
+            youtube: Arc::new(YouTube::new(
+                config.yt_dlp.clone().map_or_else(|| youtube::YT_DLP.clone(), Into::into),
+                cache.join("youtube"),
+                ffmpeg.clone(),
+            )),
+            copies: Arc::new(Copies::new(cache.join("copies"), ffmpeg.clone())),
+            ffmpeg,
+            share: Share::new(http.clone(), config),
+            lossless_rooms: std::sync::Mutex::default(),
+            rooms: Rooms::new(db),
+            signer: Signer::new(&config.auth_secret),
+            budget: Budget::new(config.music_upload_kbps),
+            requests,
+            public_url: config.public_url.clone(),
+        }
+    }
+
+    /// Where clients fetch a library item's cover.
+    pub fn art_url(&self, image: &str) -> String {
+        format!("{}/api/music/art/{image}", self.public_url)
+    }
+
+    pub fn stream_url(&self, token: &str) -> String {
+        format!("{}/api/music/stream/{token}", self.public_url)
+    }
+
+    pub fn entry_view(&self, entry: &Entry) -> EntryView {
+        let mut entry = entry.clone();
+        let art = match entry.source {
+            Source::Library => entry.image.as_deref().map(|image| self.art_url(image)),
+            Source::Youtube => {
+                // Measured once the server has the audio.
+                entry.gain = entry.gain.or_else(|| self.youtube.gain(&entry.source_id));
+                Some(format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", entry.source_id))
+            }
+        };
+        EntryView { entry, art }
+    }
+
+    pub fn view(&self, state: &RoomState) -> RoomView {
+        RoomView {
+            current: state.current.as_ref().map(|c: &Current| CurrentView {
+                entry: self.entry_view(&c.entry),
+                started_at: c.started_at,
+                paused_at: c.paused_at,
+                loading: c.loading,
+            }),
+            queue: state.queue.iter().map(|e| self.entry_view(e)).collect(),
+            notice: state.notice.clone(),
+            server_time: now_ms(),
+            requests: self.requests.is_some(),
+            library: self.library.is_some(),
+            share: self.share.live(),
+        }
+    }
+
+    /// Where a library entry's audio comes from, for each quality: Opus is a copy of a lossless
+    /// original; lossless is the original's frames as they are when it is CD-quality FLAC, else a
+    /// CD-quality copy, both from the server's disk. A lossy original (MP3, AAC) goes out as it is
+    /// either way, and so does everything when there is no ffmpeg to make copies with.
+    pub fn plan(&self, entry: &Entry) -> Plan {
+        let quality = entry.quality.clone().unwrap_or_default();
+        if entry.source != Source::Library || !quality.lossless || !self.ffmpeg.available() {
+            return Plan { opus: Feed::Original, lossless: Feed::Original };
+        }
+        Plan {
+            opus: Feed::Copy(Kind::Opus),
+            lossless: Feed::Copy(if quality.is_cd_flac() { Kind::Flac } else { Kind::cd_for(quality.sample_rate) }),
+        }
+    }
+
+    /// Where the `kind` copy of a library entry stands, starting it if need be.
+    pub fn copy(&self, entry: &Entry, kind: Kind) -> Option<tokio::sync::watch::Receiver<FetchState>> {
+        Some(self.copies.get(self.library.as_ref()?, &entry.source_id, kind))
+    }
+
+    /// Whether an entry's audio is there to play: a library track once its Opus copy is made (or
+    /// failed to be: then everyone gets the lossless feed); a YouTube video once the server has
+    /// fetched it. Asking starts either.
+    pub fn readiness(&self, entry: &Entry) -> Readiness {
+        match entry.source {
+            Source::Library => match self.plan(entry).opus {
+                Feed::Copy(kind) => match self.copy(entry, kind).map(|rx| rx.borrow().clone()) {
+                    Some(FetchState::Fetching) => Readiness::Waiting,
+                    _ => Readiness::Ready,
+                },
+                Feed::Original => Readiness::Ready,
+            },
+            Source::Youtube => match &*self.youtube.fetch(&entry.source_id).borrow() {
+                FetchState::Ready { .. } => Readiness::Ready,
+                FetchState::Fetching => Readiness::Waiting,
+                FetchState::Failed(_) => Readiness::Failed("YouTube wouldn't give it".into()),
+            },
+        }
+    }
+
+    /// Gets the entries about to play ready (the current one and the next two): YouTube's fetched,
+    /// the library's Opus copies made and, in a room with a lossless listener, the CD-quality
+    /// copies of its current and next tracks.
+    fn prefetch(&self, channel_id: &str, state: &RoomState) {
+        let soon: Vec<&Entry> = state.current.iter().map(|c| &c.entry).chain(state.queue.iter().take(2)).collect();
+        for entry in &soon {
+            match entry.source {
+                Source::Youtube => drop(self.youtube.fetch(&entry.source_id)),
+                Source::Library => {
+                    if let Feed::Copy(kind) = self.plan(entry).opus {
+                        drop(self.copy(entry, kind));
+                    }
+                }
+            }
+        }
+        if !self.lossless_rooms.lock().unwrap().contains(channel_id) {
+            return;
+        }
+        for entry in soon.iter().take(2) {
+            if let Feed::Copy(kind) = self.plan(entry).lossless {
+                drop(self.copy(entry, kind));
+            }
+        }
+    }
+
+    /// A listener of `channel_id` chose lossless: the room's coming tracks get their copies ahead.
+    pub fn on_lossless(&self, channel_id: &str) {
+        self.lossless_rooms.lock().unwrap().insert(channel_id.to_string());
+    }
+}
+
+/// Sends a room's music to the people in it.
+pub async fn broadcast(app: &crate::AppState, channel_id: &str, state: &RoomState) {
+    let participants: HashSet<String> = app
+        .gateway
+        .voice_channel_participants(channel_id)
+        .await
+        .into_iter()
+        .map(|p| p.user_id)
+        .collect();
+    if participants.is_empty() {
+        return;
+    }
+    let event = crate::ws::events::ServerEvent::MusicState {
+        channel_id: channel_id.to_string(),
+        state: Box::new(app.music.view(state)),
+    };
+    app.gateway.send_to_users(&participants, &event, None).await;
+}
+
+/// The music's background work: rooms' clocks (hand-overs, YouTube tracks that became ready),
+/// the library index, the YouTube cache sweep and yt-dlp updates.
+pub fn start(app: Arc<crate::AppState>) {
+    // Rooms' clocks, four times a second.
+    let ticking = app.clone();
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(Duration::from_millis(250));
+        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            every.tick().await;
+            let music = &ticking.music;
+            let now = now_ms();
+            let changed = music
+                .rooms
+                .tick_all(|channel_id, state| {
+                    music.prefetch(channel_id, state);
+                    state.tick(now, |e| music.readiness(e))
+                })
+                .await;
+            let mut live = HashSet::new();
+            for (channel_id, state) in &changed {
+                music.prefetch(channel_id, state);
+                broadcast(&ticking, channel_id, state).await;
+            }
+            let playing = music.rooms.playing().await;
+            for channel_id in &playing {
+                let state = music.rooms.get(channel_id).await;
+                live.extend(state.current.iter().map(|c| c.entry.id.clone()));
+                live.extend(state.next().map(|e| e.id.clone()));
+            }
+            music.budget.keep_only(&live);
+            music.lossless_rooms.lock().unwrap().retain(|channel| playing.contains(channel));
+        }
+    });
+
+    // ffmpeg: whether it is there, and with which resampler.
+    let checking = app.clone();
+    tokio::spawn(async move { checking.music.ffmpeg.check().await });
+
+    // Screen shares: asked about while music plays; a change goes to every room playing.
+    let watching = app.clone();
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(share::EVERY);
+        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            every.tick().await;
+            let playing = watching.music.rooms.playing().await;
+            if playing.is_empty() || !watching.music.share.refresh().await {
+                continue;
+            }
+            tracing::info!("Screen share {}: lossless listeners on {}", if watching.music.share.live() { "live" } else { "over" }, if watching.music.share.live() { "Opus" } else { "lossless again" });
+            for channel_id in playing {
+                let state = watching.music.rooms.get(&channel_id).await;
+                broadcast(&watching, &channel_id, &state).await;
+            }
+        }
+    });
+
+    // The library index: at once, then every ten minutes.
+    if app.music.library.is_some() {
+        let reading = app.clone();
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(library::REFRESH);
+            loop {
+                every.tick().await;
+                if let Some(library) = &reading.music.library {
+                    if let Err(e) = library.refresh(Duration::from_secs(60)).await {
+                        tracing::warn!("Reading the music library: {e}");
+                    }
+                }
+            }
+        });
+    }
+
+    // The YouTube cache: swept hourly. yt-dlp: updated daily.
+    let sweeping = app.clone();
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(Duration::from_secs(3600));
+        loop {
+            every.tick().await;
+            let (youtube, made) = (sweeping.music.youtube.clone(), sweeping.music.copies.clone());
+            let removed = tokio::task::spawn_blocking(move || {
+                youtube.sweep() + youtube::sweep_dir(&made.dir, copies::CACHE_BYTES, youtube::CACHE_AGE, &made.in_flight())
+            })
+            .await
+            .unwrap_or(0);
+            if removed > 0 {
+                tracing::info!("Removed {removed} cached music file(s)");
+            }
+        }
+    });
+    let youtube = app.music.youtube.clone();
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(Duration::from_secs(86_400));
+        loop {
+            every.tick().await;
+            if let Err(e) = youtube.update().await {
+                tracing::warn!("Updating yt-dlp: {e}");
+            }
+        }
+    });
+
+    // After a restart, clients announce their voice joins again within seconds; music playing in
+    // a room nobody came back to pauses.
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        for channel_id in app.music.rooms.playing().await {
+            if app.gateway.voice_channel_participants(&channel_id).await.is_empty() {
+                pause_empty(&app, &channel_id).await;
+            }
+        }
+    });
+}
+
+/// Pauses a room's music once nobody is left to hear it.
+pub async fn pause_empty(app: &crate::AppState, channel_id: &str) {
+    let now = now_ms();
+    if let Err(e) = app.music.rooms.update(channel_id, |state| state.pause(now)).await {
+        tracing::error!("Pausing the music of {channel_id}: {e}");
+    }
+}

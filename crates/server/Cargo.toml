@@ -44,4 +44,6 @@ uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 axum-test = "18"
+# Paused time, for the music pacing test.
+tokio = { version = "1", features = ["test-util"] }
 tokio-tungstenite = "0.26"

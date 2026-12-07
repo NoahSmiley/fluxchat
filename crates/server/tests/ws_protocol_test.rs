@@ -1,7 +1,8 @@
 //! Pins the gateway's JSON wire format, which the web and desktop clients depend on.
 
-use flux_server::models::{Attachment, Channel, DmMessage, Message, QueueItem, VoiceParticipant};
-use flux_server::ws::events::{ActivityInfo, ClientEvent, E2eeAdd, PlaybackControl, ServerEvent};
+use flux_server::models::{Attachment, Channel, DmMessage, Message, VoiceParticipant};
+use flux_server::music::RoomView;
+use flux_server::ws::events::{ActivityInfo, ClientEvent, E2eeAdd, ServerEvent};
 use serde_json::{json, Value};
 
 fn encode(event: ServerEvent) -> Value {
@@ -253,51 +254,21 @@ fn server_events() {
         }),
         json!({"type": "member_left", "serverId": "s1", "userId": "u1"})
     );
-    let queue_item = QueueItem {
-        id: s("q1"),
-        session_id: s("ls"),
-        track_uri: s("spotify:track:1"),
-        track_name: s("T"),
-        track_artist: s("A"),
-        track_album: None,
-        track_image_url: Some(s("img")),
-        track_duration_ms: 9,
-        added_by_user_id: s("u1"),
-        position: 0,
-        created_at: s("t0"),
-        source: s("spotify"),
-    };
     assert_eq!(
-        encode(ServerEvent::SpotifyQueueUpdate {
-            session_id: s("ls"),
-            voice_channel_id: s("v1"),
-            queue_item
+        encode(ServerEvent::MusicState {
+            channel_id: s("v1"),
+            state: Box::new(RoomView {
+                current: None,
+                queue: vec![],
+                notice: None,
+                server_time: 5,
+                requests: false,
+                library: true,
+                share: false,
+            }),
         }),
-        json!({"type": "spotify_queue_update", "sessionId": "ls", "voiceChannelId": "v1", "queueItem": {
-            "id": "q1", "sessionId": "ls", "trackUri": "spotify:track:1", "trackName": "T", "trackArtist": "A", "trackAlbum": null,
-            "trackImageUrl": "img", "trackDurationMs": 9, "addedByUserId": "u1", "position": 0, "createdAt": "t0", "source": "spotify"}})
-    );
-    assert_eq!(
-        encode(spotify_playback_sync()),
-        json!({
-            "type": "spotify_playback_sync", "sessionId": "ls", "voiceChannelId": "v1", "action": "play",
-            "trackUri": "spotify:track:1", "source": "youtube", "trackName": "T", "trackDurationMs": 5
-        })
-    );
-    assert_eq!(
-        encode(ServerEvent::SpotifyQueueRemove {
-            session_id: s("ls"),
-            voice_channel_id: s("v1"),
-            item_id: s("q1")
-        }),
-        json!({"type": "spotify_queue_remove", "sessionId": "ls", "voiceChannelId": "v1", "itemId": "q1"})
-    );
-    assert_eq!(
-        encode(ServerEvent::SpotifySessionEnded {
-            session_id: s("ls"),
-            voice_channel_id: s("v1")
-        }),
-        json!({"type": "spotify_session_ended", "sessionId": "ls", "voiceChannelId": "v1"})
+        json!({"type": "music_state", "channelId": "v1", "state": {
+            "current": null, "queue": [], "serverTime": 5, "requests": false, "library": true, "share": false}})
     );
     assert_eq!(
         encode(ServerEvent::SoundboardPlay {
@@ -449,23 +420,6 @@ fn e2ee_server_events() {
     );
 }
 
-fn spotify_playback_sync() -> ServerEvent {
-    ServerEvent::SpotifyPlaybackSync {
-        voice_channel_id: s("v1"),
-        playback: PlaybackControl {
-            session_id: s("ls"),
-            action: s("play"),
-            track_uri: Some(s("spotify:track:1")),
-            position_ms: None,
-            source: s("youtube"),
-            track_name: Some(s("T")),
-            track_artist: None,
-            track_image_url: None,
-            track_duration_ms: Some(5),
-        },
-    }
-}
-
 fn decode(value: Value) -> ClientEvent {
     serde_json::from_value(value).unwrap()
 }
@@ -570,7 +524,11 @@ fn client_events() {
         ClientEvent::Ack { channel_id, message_id } if channel_id == "c1" && message_id == "m1"
     ));
     assert!(matches!(decode(json!({"type": "ping"})), ClientEvent::Ping));
-    spotify_playback_control();
+    // Room music is steered over REST now; the Spotify sessions' event is gone.
+    assert!(serde_json::from_value::<ClientEvent>(
+        json!({"type": "spotify_playback_control", "sessionId": "ls", "action": "pause"})
+    )
+    .is_err());
     e2ee_client_events();
 }
 
@@ -596,52 +554,4 @@ fn e2ee_client_events() {
         decode(json!({"type": "e2ee_reset", "channelId": "v1", "keyPackage": "a3A="})),
         ClientEvent::E2eeReset { channel_id, key_package } if channel_id == "v1" && key_package == "a3A="
     ));
-}
-
-fn spotify_playback_control() {
-    match decode(
-        json!({"type": "spotify_playback_control", "sessionId": "ls", "action": "seek", "positionMs": 7}),
-    ) {
-        ClientEvent::SpotifyPlaybackControl(PlaybackControl {
-            session_id,
-            action,
-            track_uri,
-            position_ms,
-            source,
-            track_name,
-            ..
-        }) => {
-            assert_eq!(
-                (session_id.as_str(), action.as_str(), source.as_str()),
-                ("ls", "seek", "spotify")
-            );
-            assert_eq!((track_uri, position_ms, track_name), (None, Some(7), None));
-        }
-        other => panic!("unexpected {other:?}"),
-    }
-    match decode(
-        json!({"type": "spotify_playback_control", "sessionId": "ls", "action": "skip", "trackUri": "yt:1",
-                        "source": "youtube", "trackName": "T", "trackArtist": "A", "trackImageUrl": "i", "trackDurationMs": 5}),
-    ) {
-        ClientEvent::SpotifyPlaybackControl(PlaybackControl {
-            track_uri,
-            source,
-            track_artist,
-            track_image_url,
-            track_duration_ms,
-            ..
-        }) => {
-            assert_eq!(track_uri.as_deref(), Some("yt:1"));
-            assert_eq!(source, "youtube");
-            assert_eq!(
-                (
-                    track_artist.as_deref(),
-                    track_image_url.as_deref(),
-                    track_duration_ms
-                ),
-                (Some("A"), Some("i"), Some(5))
-            );
-        }
-        other => panic!("unexpected {other:?}"),
-    }
 }

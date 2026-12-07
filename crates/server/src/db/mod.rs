@@ -11,7 +11,6 @@ const UPGRADES: &[&str] = &[
     r#"ALTER TABLE "user" ADD COLUMN public_key TEXT"#,
     r#"ALTER TABLE "user" ADD COLUMN banner_css TEXT"#,
     r#"CREATE UNIQUE INDEX IF NOT EXISTS idx_account_user_provider ON "account"(userId, providerId)"#,
-    r#"ALTER TABLE "session_queue" ADD COLUMN source TEXT NOT NULL DEFAULT 'spotify'"#,
     r#"ALTER TABLE "memberships" ADD COLUMN role_updated_at TEXT"#,
     r#"ALTER TABLE "channels" ADD COLUMN parent_id TEXT REFERENCES "channels"(id) ON DELETE CASCADE"#,
     r#"ALTER TABLE "channels" ADD COLUMN position INTEGER NOT NULL DEFAULT 0"#,
@@ -64,6 +63,12 @@ const UPGRADES: &[&str] = &[
     r#"CREATE INDEX IF NOT EXISTS idx_messages_pinned ON messages(channel_id, pinned_at) WHERE pinned_at IS NOT NULL"#,
     // Forwarding (ws::handler::forward): the original's snapshot.
     r#"ALTER TABLE "messages" ADD COLUMN forward TEXT"#,
+    // Spotify's listening sessions and the linked accounts' tokens, replaced by room music
+    // (crate::music). The queue goes before the sessions it references; the account table
+    // stays for Athion's links. Repeating the delete finds nothing.
+    r#"DROP TABLE IF EXISTS "session_queue""#,
+    r#"DROP TABLE IF EXISTS "listening_sessions""#,
+    r#"DELETE FROM "account" WHERE providerId = 'spotify'"#,
     // Threads: cleaning up old ones on their own (threads::clean_up), on unless an admin says not.
     r#"ALTER TABLE "servers" ADD COLUMN thread_cleanup INTEGER NOT NULL DEFAULT 1"#,
 ];

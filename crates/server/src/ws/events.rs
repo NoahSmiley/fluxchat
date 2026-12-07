@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-use crate::models::{Attachment, Channel, DmMessage, Message, QueueItem, VoiceParticipant};
+use crate::models::{Attachment, Channel, DmMessage, Message, VoiceParticipant};
+use crate::music::RoomView;
 
 /// What a user is doing, such as the game they are playing or song they are
 /// listening to.
@@ -17,29 +18,6 @@ pub struct ActivityInfo {
     pub duration_ms: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress_ms: Option<i64>,
-}
-
-/// A playback change in a listening session, relayed to the other listeners.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PlaybackControl {
-    pub session_id: String,
-    /// `play`, `pause`, `seek` or `skip`.
-    pub action: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub track_uri: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub position_ms: Option<i64>,
-    #[serde(default = "crate::models::default_track_source")]
-    pub source: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub track_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub track_artist: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub track_image_url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub track_duration_ms: Option<i64>,
 }
 
 /// Someone to add to a call's MLS group, with their KeyPackage (docs/E2EE.md).
@@ -154,7 +132,6 @@ pub enum ClientEvent {
     RoomKnock {
         channel_id: String,
     },
-    SpotifyPlaybackControl(PlaybackControl),
     UpdateActivity {
         activity: Option<ActivityInfo>,
     },
@@ -390,24 +367,10 @@ pub enum ServerEvent {
         target_channel_id: String,
         target_channel_name: String,
     },
-    SpotifyQueueUpdate {
-        session_id: String,
-        voice_channel_id: String,
-        queue_item: QueueItem,
-    },
-    SpotifyQueueRemove {
-        session_id: String,
-        voice_channel_id: String,
-        item_id: String,
-    },
-    SpotifyPlaybackSync {
-        voice_channel_id: String,
-        #[serde(flatten)]
-        playback: PlaybackControl,
-    },
-    SpotifySessionEnded {
-        session_id: String,
-        voice_channel_id: String,
+    /// A voice room's music (crate::music), to the people in it.
+    MusicState {
+        channel_id: String,
+        state: Box<RoomView>,
     },
     /// The calls' MLS messages (docs/E2EE.md), sent only to the voice
     /// connection in `channel_id`. The first person in creates the group

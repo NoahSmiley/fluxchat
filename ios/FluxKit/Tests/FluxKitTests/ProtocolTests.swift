@@ -110,7 +110,7 @@ func fixtureText(_ path: String) throws -> String {
     }
 
     @Test func framesThisAppDoesntUseStayUnknown() {
-        #expect(ServerEvent.decode(#"{"type":"spotify_queue_update","sessionId":"s"}"#) == .other(type: "spotify_queue_update"))
+        #expect(ServerEvent.decode(#"{"type":"music_state","channelId":"c","state":{}}"#) == .other(type: "music_state"))
         #expect(ServerEvent.decode(#"{"type":"message","message":42}"#) == .other(type: "message"))
         #expect(ServerEvent.decode("not json") == .other(type: "unreadable"))
     }

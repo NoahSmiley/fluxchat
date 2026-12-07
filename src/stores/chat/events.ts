@@ -263,9 +263,6 @@ gateway.onConnect(() => {
   }
 
   useCryptoStore.getState().initialize().catch((e) => dbg("chat", "Crypto init failed:", e));
-  import("@/stores/spotify/store.js").then(({ useSpotifyStore }) => {
-    useSpotifyStore.getState().loadAccount().catch((e) => dbg("chat", "Spotify init failed:", e));
-  });
 
   stopActivityPolling();
   pollActivity();

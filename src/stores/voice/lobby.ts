@@ -1,4 +1,5 @@
 import { dbg } from "@/lib/debug.js";
+import { useMusicStore } from "@/stores/music/store.js";
 import type { VoiceStore } from "./types.js";
 
 export const LOBBY_DEFAULT_VOLUME = 0.15;
@@ -59,6 +60,8 @@ export function rampLobbyMusic(store: VoiceStore) {
 }
 
 function start(store: VoiceStore) {
+  // The room's own music is playing: no waiting-room loop over it.
+  if (useMusicStore.getState().room?.current?.startedAt != null) return;
   const audio = new Audio("/lobby-music.mp3");
   audio.loop = true;
   const ctx = new AudioContext();

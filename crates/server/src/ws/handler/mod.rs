@@ -4,7 +4,6 @@ mod forward;
 mod pins;
 mod polls;
 mod presence;
-mod spotify;
 mod voice;
 
 use axum::{
@@ -315,9 +314,6 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
             sound_id,
         } => voice::play_sound(state, conn, channel_id, sound_id).await,
         ClientEvent::RoomKnock { channel_id } => voice::room_knock(state, conn, channel_id).await,
-        ClientEvent::SpotifyPlaybackControl(playback) => {
-            spotify::playback_control(state, conn, playback).await
-        }
         ClientEvent::UpdateActivity { activity } => {
             presence::update_activity(state, conn, activity).await;
             Ok(())

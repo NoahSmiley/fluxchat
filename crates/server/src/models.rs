@@ -85,42 +85,6 @@ impl<T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin> PaginatedResponse<T> {
     }
 }
 
-#[derive(Debug, Serialize, sqlx::FromRow)]
-#[serde(rename_all = "camelCase")]
-pub struct ListeningSession {
-    pub id: String,
-    pub voice_channel_id: String,
-    pub host_user_id: String,
-    pub current_track_uri: Option<String>,
-    pub current_track_position_ms: i64,
-    pub is_playing: i64,
-    pub created_at: String,
-    pub updated_at: String,
-}
-
-/// Where a queued track plays from when a client doesn't say: `spotify` (the
-/// other source is `youtube`).
-pub fn default_track_source() -> String {
-    "spotify".to_string()
-}
-
-#[derive(Debug, Serialize, sqlx::FromRow)]
-#[serde(rename_all = "camelCase")]
-pub struct QueueItem {
-    pub id: String,
-    pub session_id: String,
-    pub track_uri: String,
-    pub track_name: String,
-    pub track_artist: String,
-    pub track_album: Option<String>,
-    pub track_image_url: Option<String>,
-    pub track_duration_ms: i64,
-    pub added_by_user_id: String,
-    pub position: i64,
-    pub created_at: String,
-    pub source: String,
-}
-
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct Message {

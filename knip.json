@@ -5,7 +5,6 @@
     "scripts/launcher.mjs",
     "scripts/review4-athion-budget.mts",
     "scripts/twemoji.mjs",
-    "src/lib/e2ee/pkg/**",
-    "src-tauri/spotify/player.d.ts"
+    "src/lib/e2ee/pkg/**"
   ]
 }

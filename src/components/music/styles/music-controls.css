@@ -30,6 +30,19 @@
   gap: var(--space-1);
 }
 
+/* The Lossless switch: quiet, its track the accent only when on. */
+.music-lossless {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin-left: auto;
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
 .music-volume {
   display: flex;
   align-items: center;
@@ -39,4 +52,11 @@
 }
 .music-volume-slider {
   flex: 1;
+}
+
+/* "Getting it from YouTube" where the elapsed time goes while a track waits for its audio. */
+.music-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
 }
