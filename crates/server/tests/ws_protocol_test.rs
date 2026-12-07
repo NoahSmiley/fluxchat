@@ -369,6 +369,14 @@ fn server_events() {
         json!({"type": "room_force_move", "targetChannelId": "v2", "targetChannelName": "Other"})
     );
     assert_eq!(
+        encode(ServerEvent::ReadState {
+            channel_id: s("c1"),
+            last_read_at: s("t1"),
+            last_read_message_id: s("m1")
+        }),
+        json!({"type": "read_state", "channelId": "c1", "lastReadAt": "t1", "lastReadMessageId": "m1"})
+    );
+    assert_eq!(
         encode(ServerEvent::error("nope")),
         json!({"type": "error", "message": "nope"})
     );
@@ -539,6 +547,10 @@ fn client_events() {
     assert!(
         matches!(decode(json!({"type": "room_knock", "channelId": "r1"})), ClientEvent::RoomKnock { channel_id } if channel_id == "r1")
     );
+    assert!(matches!(
+        decode(json!({"type": "ack", "channelId": "c1", "messageId": "m1"})),
+        ClientEvent::Ack { channel_id, message_id } if channel_id == "c1" && message_id == "m1"
+    ));
     assert!(matches!(decode(json!({"type": "ping"})), ClientEvent::Ping));
     spotify_playback_control();
     e2ee_client_events();

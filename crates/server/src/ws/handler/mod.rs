@@ -17,6 +17,7 @@ use serde::Deserialize;
 use std::sync::Arc;
 
 use crate::auth::{self, AuthUser};
+use crate::read_states;
 use crate::ws::events::ClientEvent;
 use crate::ws::gateway::{ClientId, Outbox, OutboxReceiver};
 use crate::AppState;
@@ -206,6 +207,18 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
         }
         ClientEvent::RemoveReaction { message_id, emoji } => {
             chat::remove_reaction(state, conn, message_id, emoji).await
+        }
+        ClientEvent::Ack {
+            channel_id,
+            message_id,
+        } => {
+            // One that doesn't fit (no such message there, not the user's channel) is ignored.
+            match read_states::ack_and_announce(state, &conn.user.id, &channel_id, &message_id)
+                .await
+            {
+                Err(read_states::AckRefused::Db(e)) => Err(e),
+                _ => Ok(()),
+            }
         }
         ClientEvent::SendDm {
             dm_channel_id,

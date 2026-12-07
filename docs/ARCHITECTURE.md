@@ -336,10 +336,11 @@ The gateway is one WebSocket per client at `/gateway`. Messages are JSON objects
 `type`; the client-side union is in `src/types/shared.ts`, the server side in `ws/events/`.
 
 - **Client to server:** sending, editing and deleting channel messages, typing, reactions, channel
-  subscriptions (`join_channel`/`leave_channel`), DMs, voice room join/leave, status and activity
-  updates, room knocks, soundboard plays, Spotify playback control, the calls' MLS messages (`e2ee_*`,
-  see `docs/E2EE.md`), linking a computer to an account (`dm_link`), and `ping`.
-- **Server to client:** the resulting messages, edits, deletions, reactions and typing; presence; room
+  subscriptions (`join_channel`/`leave_channel`), read points (`ack`), DMs, voice room join/leave,
+  status and activity updates, room knocks, soundboard plays, Spotify playback control, the calls' MLS
+  messages (`e2ee_*`, see `docs/E2EE.md`), linking a computer to an account (`dm_link`), and `ping`.
+- **Server to client:** the resulting messages, edits, deletions, reactions and typing; the user's own
+  read points (`read_state`); presence; room
   occupancy (`voice_state`) and room events (created, deleted, locked, knock, invite, forced move);
   member, profile, channel and server updates; Spotify queue and playback sync; soundboard plays; the
   calls' MLS messages, relayed in order; DM key changes (`dm_key_changed`, `dm_key_backup_changed`,
@@ -392,6 +393,19 @@ at once store one message; the second waits for the first and gets it back.
 - **Direct messages** reach the server only as ciphertext (next section). DM search therefore runs on the
   client: it fetches the newest 500 messages of the conversation, without the search words, decrypts them
   and filters locally.
+- **Read state** (`src/read_states.rs`) is kept by the server, so reading on one device clears unread on
+  the others and a phone's badge can be counted. Each person has a read point per text channel and DM
+  (`read_states`): a message and its time. The gateway's `ack {channelId, messageId}`, or `POST
+  /api/channels/{id}/ack {messageId}` for a client without a socket, moves it to that message, never
+  back, and `read_state {channelId, lastReadAt, lastReadMessageId}` then goes to every connection of
+  theirs. A person's baseline (`read_baselines`) is set the first time their read state is asked for or
+  written; a channel without a read point reads as read up to it, so nothing old turned unread when
+  this began, and a channel made later counts from its first message. `GET /api/me/read-states` lists
+  every text channel and DM they can read with `unread` (a message from someone else after the read
+  point) and `mentions`: in a text channel, how many of those mention them by the desktop's rule
+  (`src/lib/mention.ts`: `@name`, `@everyone` or `@here`, any case, not glued to a word), counted over
+  at most the newest 500; in a DM, every message of the other person's after it, since a DM can't be
+  read for mentions.
 
 ## End-to-end encryption
 

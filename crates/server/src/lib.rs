@@ -9,6 +9,7 @@ pub mod limits;
 pub mod membership;
 pub mod models;
 pub mod profile_images;
+pub mod read_states;
 pub mod reauth;
 pub mod rooms;
 pub mod routes;

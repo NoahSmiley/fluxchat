@@ -99,6 +99,11 @@ pub enum ClientEvent {
         message_id: String,
         emoji: String,
     },
+    /// The user has read a text channel or DM up to this message (crate::read_states).
+    Ack {
+        channel_id: String,
+        message_id: String,
+    },
     JoinDm {
         dm_channel_id: String,
     },
@@ -218,6 +223,13 @@ pub enum ServerEvent {
     },
     DmMessage {
         message: DmMessage,
+    },
+    /// The user's read point in a text channel or DM moved (crate::read_states), to all of their
+    /// connections.
+    ReadState {
+        channel_id: String,
+        last_read_at: String,
+        last_read_message_id: String,
     },
     /// Other users see an `invisible` user as `offline`.
     Presence {
