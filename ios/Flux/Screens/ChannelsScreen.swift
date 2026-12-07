@@ -8,7 +8,17 @@ struct ChannelsScreen: View {
     @Environment(AuthModel.self) private var auth
     @Environment(Session.self) private var session
     @Environment(ChatStore.self) private var chat
-    @State private var path: [String] = []
+    @State private var path: [Route] = []
+
+    enum Route: Hashable {
+        case channel(String)
+        case members
+    }
+
+    /// The statuses you can set, as the desktop names them.
+    private static let statuses: [(value: String, label: String)] = [
+        ("online", "Online"), ("idle", "Idle"), ("dnd", "Do not disturb"), ("invisible", "Invisible"),
+    ]
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -17,11 +27,31 @@ struct ChannelsScreen: View {
                 .navigationTitle(chat.community?.name ?? "")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) { account }
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        NavigationLink(value: Route.members) {
+                            IconView(icon: .members, size: 20).foregroundStyle(Theme.textSecondary)
+                        }
+                        .accessibilityLabel("Members")
+                        account
+                    }
                 }
-                .navigationDestination(for: String.self) { channelId in
-                    ChatScreen(channelId: channelId)
+                .navigationDestination(for: Route.self) { route in
+                    switch route {
+                    case .channel(let id): ChatScreen(channelId: id)
+                    case .members: MembersScreen()
+                    }
                 }
+                #if DEBUG
+                // For looking at screens: `-FluxOpen general` opens that channel once it's listed.
+                .onChange(of: chat.channels.count) {
+                    guard path.isEmpty, let name = UserDefaults.standard.string(forKey: "FluxOpen") else { return }
+                    if name == "members" {
+                        path = [.members]
+                    } else if let channel = chat.channels.first(where: { $0.name == name }) {
+                        path = [.channel(channel.id)]
+                    }
+                }
+                #endif
         }
     }
 
@@ -47,7 +77,7 @@ struct ChannelsScreen: View {
                         if row.channel.type == .category {
                             CategoryRow(row: row)
                         } else {
-                            Button { path.append(row.channel.id) } label: { ChannelRowLabel(row: row) }
+                            Button { path.append(.channel(row.channel.id)) } label: { ChannelRowLabel(row: row) }
                                 .buttonStyle(RowButtonStyle())
                                 .accessibilityIdentifier("channel-\(row.channel.name)")
                         }
@@ -60,14 +90,21 @@ struct ChannelsScreen: View {
 
     private var account: some View {
         Menu {
-            Text(chat.name(of: session.me.id))
+            Section(chat.name(of: session.me.id)) {
+                Picker("Status", selection: Binding(get: { chat.myStatus }, set: { chat.setStatus($0) })) {
+                    ForEach(Self.statuses, id: \.value) { status in
+                        Text(status.label).tag(status.value)
+                    }
+                }
+            }
             Button {
                 Task { await auth.signOut() }
             } label: {
                 Label { Text("Sign out") } icon: { Image(Icon.signOut.rawValue).renderingMode(.template) }
             }
         } label: {
-            Avatar(name: chat.name(of: session.me.id), url: chat.image(of: session.me.id), size: 28)
+            Avatar(name: chat.name(of: session.me.id), url: chat.image(of: session.me.id), size: 28,
+                   status: chat.myStatus == "invisible" ? nil : chat.myStatus)
         }
         .accessibilityLabel("Account")
     }

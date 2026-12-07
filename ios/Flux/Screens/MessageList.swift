@@ -17,6 +17,15 @@ struct ChatRow: Identifiable, Equatable {
     let kind: Kind
 }
 
+/// A message as its text reads: worked out once per message and kept, not on every redraw.
+struct ParsedMessage: Equatable {
+    let reply: ReplyQuote?
+    let blocks: [Markup.Block]
+    let emojiOnly: Bool
+    let mentionsMe: Bool
+    let hasSpoilers: Bool
+}
+
 struct MessageRowModel: Equatable {
     let message: Message
     /// First of its group: the avatar, name and time.
@@ -31,6 +40,10 @@ struct MessageRowModel: Equatable {
     /// Each attachment's address. Rows live in cells, which the screen's environment doesn't
     /// reach, so they get what they need in here.
     let files: [AttachmentFile]
+    let parsed: ParsedMessage
+    /// The picture of whoever a reply quotes.
+    let replyAvatar: String?
+    let body: BodyContext
 }
 
 struct AttachmentFile: Identifiable, Equatable {
@@ -207,72 +220,135 @@ struct DayDivider: View {
     }
 }
 
-/// A message: the first of a group shows the avatar, name and time; the rest only their text.
-/// No card per message. A long press offers reactions and the text.
+/// A message: the first of a group shows the avatar, name and time (and, for a reply, the quote
+/// above them); the rest only their text. No card per message. A message that mentions you has
+/// the mention bar and tint. A long press offers reactions, replying, editing and the text.
 struct MessageRowView: View {
     let model: MessageRowModel
     let actions: MessageListActions
+    @State private var spoilersShown = false
 
     var body: some View {
-        HStack(alignment: .top, spacing: 16) {
-            Group {
-                if model.head {
-                    Avatar(name: model.author, url: model.avatar, size: 40)
-                        .padding(.top, 2)
-                } else {
-                    Color.clear.frame(height: 1)
-                }
+        VStack(alignment: .leading, spacing: 2) {
+            if let reply = model.parsed.reply, model.head {
+                ReplyLine(reply: reply, avatar: model.replyAvatar)
             }
-            .frame(width: 40)
+            HStack(alignment: .top, spacing: 16) {
+                Group {
+                    if model.head {
+                        Avatar(name: model.author, url: model.avatar, size: 40)
+                            .padding(.top, 2)
+                    } else {
+                        Color.clear.frame(height: 1)
+                    }
+                }
+                .frame(width: 40)
 
-            VStack(alignment: .leading, spacing: 0) {
-                if model.head {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(model.author)
-                            .type(.lg, .semibold)
-                            .foregroundStyle(Theme.textPrimary)
-                            .lineLimit(1)
-                        Text(model.time)
-                            .type(.xs)
-                            .monospacedDigit()
-                            .foregroundStyle(Theme.textMuted)
+                VStack(alignment: .leading, spacing: 0) {
+                    if model.head {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(model.author)
+                                .type(.lg, .semibold)
+                                .foregroundStyle(Theme.textPrimary)
+                                .lineLimit(1)
+                            Text(model.time)
+                                .type(.xs)
+                                .monospacedDigit()
+                                .foregroundStyle(Theme.textMuted)
+                        }
                     }
-                }
-                if !model.message.content.isEmpty {
-                    body(of: model.message)
-                }
-                ForEach(model.files) { file in
-                    AttachmentView(file: file)
+                    if !model.parsed.blocks.isEmpty {
+                        MessageBlocks(
+                            blocks: model.parsed.blocks,
+                            context: BodyContext(me: model.body.me, emoji: model.body.emoji, spoilersShown: spoilersShown),
+                            edited: model.message.editedAt != nil,
+                            emojiOnly: model.parsed.emojiOnly
+                        )
+                        .modifier(RevealOnTap(active: model.parsed.hasSpoilers && !spoilersShown) { spoilersShown = true })
+                    }
+                    ForEach(model.files) { file in
+                        AttachmentView(file: file)
+                            .padding(.top, 4)
+                    }
+                    if !model.reactions.isEmpty {
+                        ReactionChips(messageId: model.message.id, groups: model.reactions, me: model.me) { emoji in
+                            actions.toggleReaction(emoji, model.message)
+                        }
                         .padding(.top, 4)
-                }
-                if !model.reactions.isEmpty {
-                    ReactionChips(messageId: model.message.id, groups: model.reactions, me: model.me) { emoji in
-                        actions.toggleReaction(emoji, model.message)
                     }
-                    .padding(.top, 4)
                 }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
         }
         .padding(.horizontal, 16)
         .padding(.top, model.head ? (model.afterDivider ? 4 : 20) : 2)
         .padding(.bottom, 2)
+        .background {
+            if model.parsed.mentionsMe {
+                Theme.mentionSoft.overlay(alignment: .leading) { Theme.mention.frame(width: 2) }
+            }
+        }
         .contentShape(Rectangle())
         .onLongPressGesture(minimumDuration: 0.35) { actions.openActions(model.message) }
         .accessibilityAction(named: "Message actions") { actions.openActions(model.message) }
     }
+}
 
-    private func body(of message: Message) -> some View {
-        Group {
-            if message.editedAt != nil {
-                Text("\(Text(verbatim: message.content)) \(Text("(edited)").font(Inter.font(12)).foregroundStyle(Theme.textMuted))")
-            } else {
-                Text(verbatim: message.content)
-            }
+/// While a message hides spoilers, a tap on its text shows them; after that its links work as usual.
+struct RevealOnTap: ViewModifier {
+    let active: Bool
+    let reveal: () -> Void
+
+    func body(content: Content) -> some View {
+        if active {
+            content
+                .contentShape(Rectangle())
+                .onTapGesture(perform: reveal)
+                .accessibilityAction(named: "Show spoilers", reveal)
+        } else {
+            content
         }
-        .type(.lg)
-        .foregroundStyle(Theme.textPrimary)
-        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// A reply's quote, above its header: the quoted person's picture and name, and the first line
+/// of what they said, joined to the avatar by a spine.
+struct ReplyLine: View {
+    let reply: ReplyQuote
+    let avatar: String?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ReplySpine()
+                .stroke(Theme.textPrimary.opacity(0.18), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                .frame(width: 40, height: 18)
+                .padding(.trailing, 4)
+            Avatar(name: reply.author, url: avatar, size: 16)
+            Text(reply.ping ? "@\(reply.author)" : reply.author)
+                .type(.sm, .semibold)
+                .foregroundStyle(Theme.textPrimary)
+                .lineLimit(1)
+                .fixedSize()
+            Text(reply.text)
+                .type(.sm)
+                .foregroundStyle(Theme.textSecondary)
+                .lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Replying to \(reply.author): \(reply.text)")
+    }
+}
+
+/// From the middle of the avatar column up and round to the quote.
+struct ReplySpine: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let radius: CGFloat = 6
+        path.move(to: CGPoint(x: rect.midX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.midX, y: rect.midY + radius))
+        path.addQuadCurve(to: CGPoint(x: rect.midX + radius, y: rect.midY), control: CGPoint(x: rect.midX, y: rect.midY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        return path
     }
 }
 
@@ -282,16 +358,15 @@ struct AttachmentView: View {
 
     var body: some View {
         let attachment = file.attachment
-        let url = file.url
         if attachment.isImage {
             let size = Self.fit(width: attachment.width, height: attachment.height)
-            RemoteImage(url: url) { Theme.bgTertiary }
+            RemoteImage(url: file.url) { Theme.bgTertiary }
                 .frame(width: size.width, height: size.height)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.radiusSmall))
                 .overlay(RoundedRectangle(cornerRadius: Theme.radiusSmall).strokeBorder(Theme.border))
                 .accessibilityLabel(attachment.filename)
         } else {
-            Link(destination: url) {
+            Link(destination: file.url) {
                 HStack(spacing: 8) {
                     Text(attachment.filename)
                         .type(.md, .medium)

@@ -9,14 +9,21 @@ struct ChatScreen: View {
     @Environment(ChatStore.self) private var chat
     @Environment(Session.self) private var session
     @State private var draft = ""
+    @State private var mode = ComposerMode.writing
+    /// What was being written before an edit took the field.
+    @State private var savedDraft = ""
     @State private var acting: Message?
+    @State private var deleting: Message?
+    @State private var deleteAfterSheet: Message?
+    @State private var cache = ParseCache()
+    @State private var emojiImages: [String: UIImage] = [:]
 
     var body: some View {
         let name = chat.channel(channelId)?.name ?? ""
         let history = chat.histories[channelId]
         VStack(spacing: 0) {
             ZStack {
-                MessageList(rows: Self.rows(history, in: chat, channelName: name, fileURL: session.api.fileURL), actions: actions)
+                MessageList(rows: rows(history, channelName: name), actions: actions)
                 if history?.messages.isEmpty ?? true {
                     switch history?.firstPage {
                     case .failed(let message)?:
@@ -37,26 +44,92 @@ struct ChatScreen: View {
             Composer(
                 placeholder: "Message \(name)",
                 text: $draft,
-                connected: chat.isConnected,
-                notice: chat.notice
-            ) {
-                chat.send(draft, to: channelId)
-            }
+                mode: $mode,
+                status: status,
+                author: { [chat] in chat.name(of: $0.senderId) },
+                send: send
+            )
         }
         .background(Theme.bgPrimary)
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: channelId) { await chat.open(channelId) }
-        .onDisappear { chat.close(channelId) }
-        .sheet(item: $acting) { message in
-            MessageActions(
-                message: message,
-                quick: quickReactions,
-                mine: Set(chat.reactions(of: message).filter { $0.userIds.contains(chat.me.id) }.map(\.emoji))
-            ) { emoji in
-                chat.toggleReaction(emoji, on: message)
+        .task(id: chat.customEmojis.count) { await loadEmojiImages() }
+        .onDisappear {
+            chat.stopTyping(in: channelId)
+            chat.close(channelId)
+        }
+        .onChange(of: draft) { _, text in
+            guard !mode.isEditing else { return }
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                chat.stopTyping(in: channelId)
+            } else {
+                chat.noteTyping(in: channelId)
             }
         }
+        .sheet(item: $acting, onDismiss: {
+            // Asked only once the sheet has gone: an alert raised while it is still leaving has
+            // nothing to present from, and its buttons do nothing.
+            if let message = deleteAfterSheet {
+                deleteAfterSheet = nil
+                deleting = message
+            }
+        }) { message in
+            MessageActions(
+                message: message,
+                mine: message.senderId == chat.me.id,
+                quick: quickReactions,
+                chosen: Set(chat.reactions(of: message).filter { $0.userIds.contains(chat.me.id) }.map(\.emoji)),
+                react: { chat.toggleReaction($0, on: message) },
+                reply: { mode = .replying(message, ping: true) },
+                edit: {
+                    savedDraft = draft
+                    draft = Replies.parse(message.content, memberNames: chat.memberNames).body
+                    mode = .editing(message)
+                },
+                delete: { deleteAfterSheet = message }
+            )
+        }
+        // The message travels with the alert: closing it clears `deleting` before a button's action
+        // could read it.
+        .alert("Delete message", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+               presenting: deleting) { message in
+            Button("Cancel", role: .cancel) {}
+            Button("Delete", role: .destructive) { chat.delete(message) }
+        } message: { _ in
+            Text("It will be removed for everyone. This can't be undone.")
+        }
+    }
+
+    /// The line above the field: "Reconnecting…" while the socket is down, the server's last
+    /// refusal, or who is typing.
+    private var status: ComposerStatus {
+        if !chat.isConnected { return .reconnecting }
+        if let notice = chat.notice { return .notice(notice) }
+        let names = (chat.typing[channelId] ?? []).map { chat.name(of: $0) }
+        return names.isEmpty ? .none : .typing(names)
+    }
+
+    private func send() -> Bool {
+        switch mode {
+        case .writing:
+            guard chat.send(draft, to: channelId) else { return false }
+        case let .replying(original, ping):
+            guard chat.reply(draft, to: original, ping: ping) else { return false }
+            mode = .writing
+        case .editing(let message):
+            // Emptied, it changes nothing, as on the desktop.
+            let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty {
+                guard chat.edit(message, to: text) else { return false }
+            }
+            mode = .writing
+            draft = savedDraft
+            savedDraft = ""
+            return false
+        }
+        chat.stopTyping(in: channelId)
+        return true
     }
 
     private var actions: MessageListActions {
@@ -76,25 +149,34 @@ struct ChatScreen: View {
             .map { $0 }
     }
 
+    /// The community's emoji pictures, for showing them in the line.
+    private func loadEmojiImages() async {
+        for emoji in chat.customEmojis where emojiImages[emoji.name] == nil {
+            let url = session.api.baseURL.appending(path: "api/files/\(emoji.attachmentId)/\(emoji.filename)")
+            if let image = await ImageStore.shared.load(url) { emojiImages[emoji.name] = image }
+        }
+    }
+
     /// The list's rows, newest first: it is drawn upside down, so it starts at the bottom and
     /// older pages land above without moving what is on screen.
-    static func rows(
-        _ history: ChannelHistory?,
-        in chat: ChatStore,
-        channelName: String,
-        fileURL: (Attachment) -> URL
-    ) -> [ChatRow] {
+    private func rows(_ history: ChannelHistory?, channelName: String) -> [ChatRow] {
         guard let history else { return [] }
+        let context = chat.markupContext
+        let me = chat.name(of: chat.me.id)
+        let body = BodyContext(me: me, emoji: emojiImages)
         var rows: [ChatRow] = []
         rows.reserveCapacity(history.messages.count + 8)
         var afterDivider = false
-        for item in Timeline.items(history.messages) {
+        let items = Timeline.items(history.messages, forceHead: { cache.parsed($0, context, me: me).reply != nil })
+        for item in items {
             switch item.kind {
             case .day(let label):
                 rows.append(ChatRow(id: item.id, kind: .day(label)))
                 afterDivider = true
             case let .message(message, head):
+                let parsed = cache.parsed(message, context, me: me)
                 let time = Timestamp.parse(message.createdAt).map { Timeline.clock($0) } ?? ""
+                let replyAuthor = parsed.reply.flatMap { reply in chat.members.values.first { $0.username == reply.author } }
                 rows.append(ChatRow(id: message.id, kind: .message(MessageRowModel(
                     message: message,
                     head: head,
@@ -104,7 +186,10 @@ struct ChatScreen: View {
                     time: time,
                     reactions: history.reactions[message.id] ?? [],
                     me: chat.me.id,
-                    files: message.attachments.map { AttachmentFile(attachment: $0, url: fileURL($0)) }
+                    files: message.attachments.map { AttachmentFile(attachment: $0, url: session.api.fileURL($0)) },
+                    parsed: parsed,
+                    replyAvatar: replyAuthor?.image,
+                    body: body
                 ))))
                 afterDivider = false
             }
@@ -122,106 +207,64 @@ struct ChatScreen: View {
     }
 }
 
-/// One field: the text, and Send inside it on the right, which lights up with text. The line
-/// above says "Reconnecting…" while the socket is down; what was typed then stays in the field.
-struct Composer: View {
-    let placeholder: String
-    @Binding var text: String
-    let connected: Bool
-    let notice: String?
-    let send: () -> Bool
+/// Each message's text worked out once: the list is rebuilt for every event, and a long history
+/// would parse every message each time.
+@MainActor
+final class ParseCache {
+    private var entries: [String: (content: String, key: Int, parsed: ParsedMessage)] = [:]
 
-    private var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    func parsed(_ message: Message, _ context: Markup.Context, me: String) -> ParsedMessage {
+        var hasher = Hasher()
+        hasher.combine(context)
+        hasher.combine(me)
+        let key = hasher.finalize()
+        if let entry = entries[message.id], entry.content == message.content, entry.key == key { return entry.parsed }
+        let (reply, body) = Replies.parse(message.content, memberNames: context.memberNames)
+        let blocks = body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : Markup.blocks(body, context)
+        let parsed = ParsedMessage(
+            reply: reply,
+            blocks: blocks,
+            emojiOnly: EmojiText.isEmojiOnly(body, customEmoji: context.customEmoji),
+            mentionsMe: Replies.mentionsMe(message.content, username: me, memberNames: context.memberNames),
+            hasSpoilers: blocks.contains(where: Self.hasSpoiler)
+        )
+        entries[message.id] = (message.content, key, parsed)
+        return parsed
+    }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if !connected {
-                Text("Reconnecting…")
-                    .type(.xs)
-                    .foregroundStyle(Theme.textMuted)
-                    .accessibilityIdentifier("reconnecting")
-            } else if let notice {
-                Text(notice)
-                    .type(.xs)
-                    .foregroundStyle(Theme.danger)
-            }
-            HStack(alignment: .bottom, spacing: 4) {
-                TextField("", text: $text, prompt: Text(verbatim: placeholder).foregroundStyle(Theme.textMuted), axis: .vertical)
-                    .lineLimit(1...6)
-                    .type(.lg)
-                    .foregroundStyle(Theme.textPrimary)
-                    .padding(.vertical, 7)
-                    .padding(.leading, 12)
-                    .accessibilityIdentifier("composer")
-                Button {
-                    if send() { text = "" }
-                } label: {
-                    IconView(icon: .send, size: 20)
-                        .foregroundStyle(hasText ? Theme.accent : Theme.textMuted)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .disabled(!hasText)
-                .accessibilityLabel("Send")
-                .accessibilityIdentifier("send")
-            }
-            .background(RoundedRectangle(cornerRadius: Theme.radius).fill(Theme.bgInput))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.border))
+    private static func hasSpoiler(_ block: Markup.Block) -> Bool {
+        switch block {
+        case .paragraph(let inline), .heading(_, let inline), .subtext(let inline): inline.contains(where: hasSpoiler)
+        case .quote(let blocks): blocks.contains(where: hasSpoiler)
+        case .list(_, _, let items): items.contains { $0.blocks.contains(where: hasSpoiler) }
+        case .code: false
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(Theme.bgPrimary)
+    }
+
+    private static func hasSpoiler(_ inline: Markup.Inline) -> Bool {
+        switch inline {
+        case .spoiler: true
+        case .bold(let inner), .italic(let inner), .underline(let inner), .strike(let inner), .link(let inner, _):
+            inner.contains(where: hasSpoiler)
+        default: false
+        }
     }
 }
 
-/// What a long press on a message offers: a reaction, or its text.
-struct MessageActions: View {
-    let message: Message
-    let quick: [String]
-    /// The reactions already yours, which a tap takes back.
-    let mine: Set<String>
-    let react: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
+enum ComposerMode: Equatable {
+    case writing
+    case replying(Message, ping: Bool)
+    case editing(Message)
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                ForEach(quick, id: \.self) { emoji in
-                    let chosen = mine.contains(emoji)
-                    Button {
-                        react(emoji)
-                        dismiss()
-                    } label: {
-                        Text(verbatim: emoji)
-                            .font(.system(size: 24))
-                            .frame(width: 48, height: 48)
-                            .background(Circle().fill(chosen ? Theme.accentSoft : Theme.bgHover))
-                            .overlay(Circle().strokeBorder(chosen ? Theme.accentLine : .clear))
-                    }
-                    .accessibilityLabel(chosen ? "Remove \(emoji)" : "React with \(emoji)")
-                }
-            }
-            Rectangle().fill(Theme.border).frame(height: 1)
-            Button {
-                UIPasteboard.general.string = message.content
-                dismiss()
-            } label: {
-                HStack(spacing: 12) {
-                    IconView(icon: .copy, size: 18)
-                    Text("Copy text").type(.md)
-                    Spacer()
-                }
-                .foregroundStyle(Theme.textPrimary)
-                .frame(height: 44)
-                .contentShape(Rectangle())
-            }
-            .disabled(message.content.isEmpty)
-        }
-        .padding([.horizontal, .top], 16)
-        // Its content, exactly: 16 + 48 + 12 + 1 + 12 + 44. The sheet keeps the home indicator's
-        // strip below that, which is its bottom margin.
-        .presentationDetents([.height(133)])
-        .presentationBackground(Theme.bgTertiary)
-        .presentationCornerRadius(Theme.radiusLarge)
+    var isEditing: Bool {
+        if case .editing = self { return true }
+        return false
     }
+}
+
+enum ComposerStatus: Equatable {
+    case none
+    case reconnecting
+    case notice(String)
+    case typing([String])
 }

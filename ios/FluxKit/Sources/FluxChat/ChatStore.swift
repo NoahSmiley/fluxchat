@@ -64,12 +64,17 @@ public final class ChatStore {
     public private(set) var isConnected = false
     /// What the server last refused, in its words ("Message too long"), until the next send.
     public private(set) var notice: String?
+    /// Who is typing in each channel, other than this person, in the order they started.
+    public private(set) var typing: [String: [String]] = [:]
+    /// This person's own status (online, idle, dnd or invisible), as their own connections see it.
+    public private(set) var myStatus = "online"
 
     @ObservationIgnored private let service: any ChatService
     @ObservationIgnored private weak var gateway: (any EventSending)?
     @ObservationIgnored private var subscribed: Set<String> = []
     @ObservationIgnored private var openChannelId: String?
     @ObservationIgnored private var loading = false
+    @ObservationIgnored private var typingSentAt: [String: Date] = [:]
 
     public init(me: User, service: any ChatService, gateway: any EventSending) {
         self.me = me
@@ -261,6 +266,66 @@ public final class ChatStore {
         return gateway.send(.sendMessage(channelId: channelId, content: content))
     }
 
+    /// A reply: a quote of the original's first line, then the text, as the desktop sends them.
+    @discardableResult
+    public func reply(_ text: String, to original: Message, ping: Bool) -> Bool {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { return false }
+        let quoted = Replies.compose(author: name(of: original.senderId), original: original.content,
+                                     body: body, ping: ping, memberNames: memberNames)
+        return send(quoted, to: original.channelId)
+    }
+
+    /// Changes one of this person's messages to `text`. A reply keeps its quote line: the text is
+    /// the reply's own, which is what the editor shows. False while the socket is down.
+    @discardableResult
+    public func edit(_ message: Message, to text: String) -> Bool {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard message.senderId == me.id, !body.isEmpty, let gateway, gateway.isConnected else { return false }
+        var content = body
+        if Replies.parse(message.content, memberNames: memberNames).reply != nil,
+           let newline = message.content.firstIndex(of: "\n") {
+            content = String(message.content[..<newline]) + "\n" + body
+        }
+        if content == message.content { return true }
+        notice = nil
+        return gateway.send(.editMessage(messageId: message.id, content: content))
+    }
+
+    /// Deletes one of this person's messages; it goes when the server says it went.
+    @discardableResult
+    public func delete(_ message: Message) -> Bool {
+        guard message.senderId == me.id, let gateway, gateway.isConnected else { return false }
+        return gateway.send(.deleteMessage(messageId: message.id))
+    }
+
+    /// Says this person is typing: at most every 2.5 s, as the desktop does; the server times it
+    /// out on its own.
+    public func noteTyping(in channelId: String, now: Date = Date()) {
+        if let last = typingSentAt[channelId], now.timeIntervalSince(last) < 2.5 { return }
+        guard let gateway, gateway.isConnected, gateway.send(.typingStart(channelId: channelId)) else { return }
+        typingSentAt[channelId] = now
+    }
+
+    /// The text was sent or cleared.
+    public func stopTyping(in channelId: String) {
+        guard typingSentAt.removeValue(forKey: channelId) != nil, let gateway, gateway.isConnected else { return }
+        gateway.send(.typingStop(channelId: channelId))
+    }
+
+    /// online, idle, dnd or invisible, on every device of this person's.
+    public func setStatus(_ status: String) {
+        guard let gateway, gateway.isConnected, gateway.send(.updateStatus(status: status)) else { return }
+        myStatus = status
+    }
+
+    /// The names the community's members go by, which make @mentions and reply quotes.
+    public var memberNames: Set<String> { Set(members.values.map(\.username)) }
+
+    public var markupContext: Markup.Context {
+        Markup.Context(memberNames: memberNames, customEmoji: Set(customEmojis.map(\.name)))
+    }
+
     public func reactions(of message: Message) -> [ReactionGroup] {
         histories[message.channelId]?.reactions[message.id] ?? []
     }
@@ -286,6 +351,8 @@ public final class ChatStore {
         switch event {
         case .message(let message):
             insert(message)
+            // A message ends its sender's typing there.
+            typing[message.channelId]?.removeAll { $0 == message.senderId }
         case let .messageEdit(messageId, content, editedAt):
             updateMessage(messageId) {
                 $0.content = content
@@ -305,6 +372,14 @@ public final class ChatStore {
             updateReactions(reaction.messageId) { Reactions.removing(reaction.userId, reaction.emoji, from: $0) }
         case let .presence(userId, status):
             presence[userId] = status
+            // Only this person's own connections hear their real status, invisible included.
+            if userId == me.id, status != "offline" { myStatus = status }
+        case let .typing(channelId, userId, active):
+            guard userId != me.id else { return }
+            var typers = typing[channelId] ?? []
+            typers.removeAll { $0 == userId }
+            if active { typers.append(userId) }
+            typing[channelId] = typers
         case let .profileUpdate(userId, username, image):
             if let username { members[userId]?.username = username }
             if let image { members[userId]?.image = image }
@@ -330,7 +405,7 @@ public final class ChatStore {
             if community?.id == serverId { community?.name = name }
         case .error(let message):
             notice = message
-        case .typing, .voiceState, .other:
+        case .voiceState, .other:
             break
         }
     }

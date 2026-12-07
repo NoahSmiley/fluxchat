@@ -37,6 +37,11 @@ final class AuthModel {
         restored = true
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "FluxSignedOut") { Keychain.clear() }
+        // A development server's session, for looking at screens (`-FluxDevToken <token>`).
+        if let token = UserDefaults.standard.string(forKey: "FluxDevToken"),
+           let user = try? await api.signedIn(as: token).currentUser() {
+            Keychain.save(.init(token: token, user: user))
+        }
         #endif
         guard let stored = Keychain.load() else {
             phase = .signedOut

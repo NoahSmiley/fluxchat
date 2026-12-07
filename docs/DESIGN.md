@@ -190,9 +190,14 @@ only and portrait. It differs only where touch needs it:
 
 - Rows you tap are at least 44pt tall (channels, sheet actions). Reaction chips are 30pt rather than
   26.
-- A long press on a message opens a sheet: quick reactions (your favorites first), then Copy text. That
-  is where the desktop has the hover toolbar and the right-click menu. A reaction that is already yours
-  shows the accent edge in the sheet as on its chip, and a tap takes it back.
+- A long press on a message opens a sheet: quick reactions (your favorites first), then Reply, Edit
+  message and Delete message (your own; Delete in red, asked first in the desktop's words), and Copy
+  text. That is where the desktop has the hover toolbar and the right-click menu. A reaction that is
+  already yours shows the accent edge in the sheet as on its chip, and a tap takes it back.
+- Replying and editing put a bar over the field ("Replying to maya" with the mention toggle, or
+  "Editing message"), as the desktop's composer does. Editing a reply changes its own text; the
+  quote stays.
+- A spoiler is a block of the hover color until a tap on its message shows it.
 - Navigation is a stack: the community's channels, then a channel. The bar is the page's graphite with
   a hairline under it, titled in 15pt semibold. Categories are quiet folder rows above their channels.
 - Emoji in messages and reactions are the system's for now; Twemoji comes with the emoji picker.

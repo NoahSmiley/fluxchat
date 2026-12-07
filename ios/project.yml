@@ -47,6 +47,7 @@ targets:
           UIApplicationSupportsMultipleScenes: false
         UIAppFonts:
           - InterVariable.ttf
+          - InterVariable-Italic.ttf
         # Debug builds reach the dev stack on this Mac; nothing else goes without TLS.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

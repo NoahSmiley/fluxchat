@@ -4,8 +4,19 @@ import UIKit
 /// The lucide icons the app uses, drawn as the desktop draws them (ios/scripts/icons.mjs).
 enum Icon: String {
     case alert = "circle-alert"
+    case attach = "paperclip"
+    case camera
+    case close = "x"
     case copy
+    case delete = "trash-2"
+    case edit = "pencil"
+    case file
     case folder
+    case mention = "at-sign"
+    case members = "users"
+    case photo = "image"
+    case reply
+    case search
     case signOut = "log-out"
     case channelStart = "message-square-text"
     case send = "send-horizontal"
@@ -61,6 +72,10 @@ struct Avatar: View {
     let name: String
     let url: String?
     var size: CGFloat = 40
+    /// online, idle or dnd shows a dot; anything else none.
+    var status: String?
+    /// The surface behind the avatar, which the dot is cut out of.
+    var surface: Color = Theme.bgPrimary
 
     var body: some View {
         ZStack {
@@ -75,7 +90,28 @@ struct Avatar: View {
         .clipShape(Circle())
         // A hairline inside the edge keeps dark pictures from bleeding into dark surfaces.
         .overlay(Circle().strokeBorder(Theme.textPrimary.opacity(0.08), lineWidth: 1))
+        .overlay(alignment: .bottomTrailing) {
+            if let color = Self.statusColor(status) {
+                let dot = min(max(10, size * 0.3), 18)
+                Circle()
+                    .fill(color)
+                    .frame(width: dot, height: dot)
+                    .padding(2)
+                    .background(Circle().fill(surface))
+                    .offset(x: 2, y: 2)
+            }
+        }
         .accessibilityHidden(true)
+    }
+
+    /// DESIGN.md's presence colors.
+    static func statusColor(_ status: String?) -> Color? {
+        switch status {
+        case "online": Color(hex: 0x3ECF8E)
+        case "idle": Color(hex: 0xF5B544)
+        case "dnd": Color(hex: 0xF2555A)
+        default: nil
+        }
     }
 
     private var initials: some View {

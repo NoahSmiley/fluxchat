@@ -467,8 +467,9 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
 ## iPhone app (`ios/`)
 
 SwiftUI for iOS 18 and later, generated with XcodeGen from `ios/project.yml` (bundle `me.athion.flux`,
-team 8656625Z2P). It has Athion sign-in, the channel list, history and live messages, sending and
-reactions; voice, DMs and push come later.
+team 8656625Z2P). It has Athion sign-in, the channel list, history and live messages, formatting,
+sending, replies, editing and deleting, reactions, typing, presence and status; voice, DMs and push
+come later.
 
 - **FluxKit** (`ios/FluxKit`) is a Swift package whose tests run on the Mac with `swift test`.
   `FluxProtocol` holds the server's JSON (models, gateway events both ways, REST) and the gateway
@@ -489,6 +490,12 @@ reactions; voice, DMs and push come later.
     returns to the screen. The socket is closed cleanly when the app leaves the screen.
   - On every connect the app joins every text channel, as the desktop does, and reloads the open
     channel.
+- **Message text.** `Markup` in FluxChat turns it into blocks and inline runs. It follows the desktop's
+  rules for links, mentions, custom emoji, code, quotes and reply quotes, and the Discord syntax for
+  emphasis, spoilers, headings, subtext, lists and masked links. `Replies` and `Mentions` port
+  `renderMessage.ts`'s reply quotes and `mention.ts`. The cases are a JSON file
+  (`ios/FluxKit/Tests/FluxKitTests/Fixtures/markup-cases.json`) in a notation another client's tests
+  can read too.
 - **The message list** is a collection view drawn upside down, with rows in SwiftUI
   (`UIHostingConfiguration`). It opens at the newest message, and older pages load above it without
   moving what is on screen.

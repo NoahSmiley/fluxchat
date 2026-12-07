@@ -76,6 +76,65 @@ final class SignInAndChatTests: XCTestCase {
         keep(app, "5 chat")
     }
 
+    /// Replying from the long-press sheet, then editing and deleting your own message.
+    func testReplyEditAndDelete() async throws {
+        let tag = String(UUID().uuidString.prefix(6))
+        let maya = try await Peer.signIn("maya", server: server)
+        defer { maya.gateway.stop() }
+        let me = try await APIClient(baseURL: server).signInLocally(username: "rae\(tag.lowercased())")
+        let general = try await maya.channel(named: "general")
+        let question = "Who has the keys \(tag)?"
+        try await maya.say(question, in: general)
+
+        let app = XCUIApplication()
+        app.launchArguments += ["-FluxSignedOut", "YES", "-FluxServerURL", server.absoluteString,
+                                "-FluxDevToken", me.token, "-FluxOpen", "general"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts[question].waitForExistence(timeout: 15))
+
+        // Reply: the sheet's Reply puts a bar over the field; what is sent quotes the question.
+        app.staticTexts[question].press(forDuration: 0.6)
+        app.buttons["action-Reply"].tap()
+        XCTAssertTrue(app.buttons["Cancel reply"].waitForExistence(timeout: 5), "the reply bar shows")
+        let composer = app.textViews["composer"].exists ? app.textViews["composer"] : app.textFields["composer"]
+        composer.tap()
+        composer.typeText("I do")
+        app.buttons["send"].tap()
+        let sent = try await maya.message(containing: "> @maya: \(question)\nI do", in: general)
+        XCTAssertTrue(app.staticTexts["I do"].waitForExistence(timeout: 10))
+        keep(app, "6 reply")
+
+        // Edit: the field takes the reply's own text, without its quote.
+        app.staticTexts["I do"].press(forDuration: 0.6)
+        app.buttons["action-Edit message"].tap()
+        XCTAssertEqual(composer.value as? String, "I do")
+        composer.typeText(", by the door")
+        app.buttons["send"].tap()
+        // "(edited)" follows the text in the same line.
+        let edited = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "I do, by the door")).firstMatch
+        XCTAssertTrue(edited.waitForExistence(timeout: 10))
+        XCTAssertTrue(edited.label.hasSuffix("(edited)"))
+        try await waitUntil {
+            let page = try await maya.api.messages(channelId: general.id)
+            return page.items.first { $0.id == sent.id }?.content == "> @maya: \(question)\nI do, by the door"
+        }
+
+        // Delete: asked first, then gone for everyone.
+        edited.press(forDuration: 0.6)
+        app.buttons["action-Delete message"].tap()
+        let confirm = app.alerts["Delete message"].buttons["Delete"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "deleting asks first")
+        keep(app, "7 delete")
+        for _ in 0..<20 where !confirm.isHittable { try await Task.sleep(for: .milliseconds(100)) }
+        confirm.tap()
+        keep(app, "8 deleted")
+        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: edited)
+        await fulfillment(of: [gone], timeout: 10)
+        try await waitUntil {
+            try await !maya.api.messages(channelId: general.id).items.contains { $0.id == sent.id }
+        }
+    }
+
     override func setUp() {
         continueAfterFailure = false
     }

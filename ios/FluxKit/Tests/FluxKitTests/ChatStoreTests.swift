@@ -168,6 +168,75 @@ import Testing
         #expect(service.requests.filter { $0.channel == "builds" }.count == 2)
     }
 
+    @Test func repliesQuoteTheOriginalAndOnlyYourOwnMessagesChange() async {
+        let gateway = FakeGateway()
+        let store = await store(gateway: gateway)
+        let mayas = message("m1", at: 1, from: "maya", "@everyone the build is green")
+        #expect(store.reply("  nice ", to: mayas, ping: true))
+        #expect(gateway.sent.last == .sendMessage(channelId: "general", content: "> @maya: @\u{2060}everyone the build is green\nnice"))
+        #expect(!store.reply("   ", to: mayas, ping: true))
+
+        #expect(!store.edit(mayas, to: "mine now"))
+        #expect(!store.delete(mayas))
+        let mine = message("m2", at: 2, from: "me", "teh")
+        #expect(store.edit(mine, to: " the "))
+        #expect(gateway.sent.last == .editMessage(messageId: "m2", content: "the"))
+        #expect(store.delete(mine))
+        #expect(gateway.sent.last == .deleteMessage(messageId: "m2"))
+
+        // Editing a reply changes its own text and keeps the quote.
+        let myReply = message("m3", at: 3, from: "me", "> @maya: the build\nok")
+        #expect(store.edit(myReply, to: "ok, on it"))
+        #expect(gateway.sent.last == .editMessage(messageId: "m3", content: "> @maya: the build\nok, on it"))
+    }
+
+    @Test func typingGoesOutAtMostEveryTwoAndAHalfSecondsAndShowsWhoTypes() async {
+        let gateway = FakeGateway()
+        let store = await store(gateway: gateway)
+        let start = Date()
+        store.noteTyping(in: "general", now: start)
+        store.noteTyping(in: "general", now: start.addingTimeInterval(1))
+        store.noteTyping(in: "general", now: start.addingTimeInterval(2.6))
+        #expect(gateway.sent.filter { $0 == .typingStart(channelId: "general") }.count == 2)
+        store.stopTyping(in: "general")
+        store.stopTyping(in: "general")
+        #expect(gateway.sent.filter { $0 == .typingStop(channelId: "general") }.count == 1)
+
+        store.handle(.typing(channelId: "general", userId: "maya", active: true))
+        store.handle(.typing(channelId: "general", userId: "tim", active: true))
+        store.handle(.typing(channelId: "general", userId: "me", active: true))
+        #expect(store.typing["general"] == ["maya", "tim"])
+        store.handle(.typing(channelId: "general", userId: "maya", active: false))
+        #expect(store.typing["general"] == ["tim"])
+        store.handle(.message(message("t1", at: 9, from: "tim")))
+        #expect(store.typing["general"] == [])
+    }
+
+    @Test func yourStatusIsWhatYourOwnConnectionsHear() async {
+        let gateway = FakeGateway()
+        let store = await store(gateway: gateway)
+        #expect(store.myStatus == "online")
+        store.setStatus("dnd")
+        #expect(gateway.sent.last == .updateStatus(status: "dnd"))
+        #expect(store.myStatus == "dnd")
+        // Others hear an invisible person as offline; their own connections hear invisible.
+        store.handle(.presence(userId: "me", status: "invisible"))
+        #expect(store.myStatus == "invisible")
+        store.handle(.presence(userId: "me", status: "offline"))
+        #expect(store.myStatus == "invisible")
+        #expect(store.presence["me"] == "offline")
+    }
+
+    @Test func aReplyStartsItsOwnGroup() {
+        let messages = [message("a", at: 1, from: "maya", "first"), message("b", at: 2, from: "maya", "> @tim: hi\nreply")]
+        let items = Timeline.items(messages, forceHead: { Replies.parse($0.content).reply != nil })
+        let heads = items.compactMap { item -> Bool? in
+            if case .message(_, let head) = item.kind { return head }
+            return nil
+        }
+        #expect(heads == [true, true])
+    }
+
     @Test func namesComeFromMembers() async {
         let store = await store()
         #expect(store.name(of: "maya") == "maya")
