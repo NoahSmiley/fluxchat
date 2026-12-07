@@ -258,7 +258,15 @@ describe("review 6 PoCs", () => {
     const fromPc = await pc.send(DM, "bob", "the PC, after the laptop is gone").then((m) => m, () => null);
     // On the Mac, the notice's Accept new key (what most people press).
     let macAccepted: string | null = null;
+    // First she compares codes with Bob, as the notice offers: the code is worked out for Bob's own
+    // key (it matches his), and "The codes match" accepts nothing ("changed again").
+    const code = await mac.account.safetyCodeFor("bob");
+    const codeIsBobs = code?.keyId === (await keyId(parseWireKey(server.user("bob").current!)!));
+    const codesMatchAccepts = code ? await mac.account.acknowledge("bob", code.keyId, true) : null;
+    if (process.env.R6_DEBUG) console.log({ codeIsBobs, codesMatchAccepts });
+    expect({ codeIsBobs, codesMatchAccepts }).toEqual({ codeIsBobs: true, codesMatchAccepts: false });
     if (macNotice?.kind === "changed") {
+      // So she presses Accept new key, the notice's other button.
       await mac.account.acknowledge("bob", macNotice.contact.keyId);
       const fromMac = await mac.send(DM, "bob", "the Mac, after accepting").then((m) => m, () => null);
       macAccepted = fromMac && (await thiefReads(fromMac));
