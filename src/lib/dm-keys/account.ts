@@ -220,6 +220,8 @@ export class DMKeyAccount {
   /** The new account key the next start over or removal uses, made before its approval names it. */
   private pendingKey: StoredKey | null = null;
   private readonly theirs = new Map<string, Promise<Theirs>>();
+  /** People whose keys were fetched before this computer's latest start: fetched again before sending. */
+  private readonly stale = new Set<string>();
   /** Key shares already tried, per conversation, and the passes over them running or queued. */
   private readonly sharesDone = new Map<string, Set<string>>();
   private readonly sharesRunning = new Map<string, Promise<boolean>>();
@@ -264,8 +266,9 @@ export class DMKeyAccount {
 
   private async startNow(): Promise<void> {
     // Each (re)connect starts here: events missed while offline (someone's key changed) aren't
-    // replayed, so people's keys are fetched again before anything is sent to them.
-    this.clearCaches();
+    // replayed, so people's keys are fetched again before anything is sent to them. Reading keeps
+    // the keys it has meanwhile (a computer signed out by its removal still reads what it could).
+    for (const id of this.theirs.keys()) this.stale.add(id);
     const previous = this.local;
     const local = (this.local = await loadAccount(this.idb, this.userId));
     // What was learned about people while the record was read isn't lost: it goes on with it.
@@ -699,7 +702,7 @@ export class DMKeyAccount {
     if (this.mode === "locked") throw new DMKeysLocked();
     const mine = this.sendKey;
     if (!mine) throw new Error("No DM key yet");
-    const info = await this.their(otherUserId);
+    const info = await this.their(otherUserId, this.stale.delete(otherUserId));
     if (this.changeWaits(otherUserId, info)) throw new SendHeld();
     if (this.serverCurrent && mine.id !== this.serverCurrent) throw new KeyOutOfDate();
     if (!info.current) throw new Error("The other person has no DM key yet");

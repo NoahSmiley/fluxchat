@@ -261,6 +261,24 @@ describe("DM keys, hardened", () => {
     expect(mac.account.notices.get("carol")).toMatchObject({ kind: "changed" });
   });
 
+  it("after a restart reads with the keys it has, and fetches them again before sending", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    const pc = new Computer(server, "Bob's PC");
+    await pc.signIn("bob");
+    const hello = await pc.send(DM, "alice", "hello");
+    expect(await mac.read(hello, "bob")).toBe("hello");
+    // It starts again and can't reach the server (its session was signed out with its removal, say).
+    await mac.account.start();
+    const fetches = vi.spyOn(mac.api, "getPublicKeys").mockRejectedValue(new ApiError(401, {}));
+    expect(await mac.read(hello, "bob")).toBe("hello");
+    // Sending fetches Bob's keys again first.
+    await expect(mac.send(DM, "bob", "hi")).rejects.toBeInstanceOf(ApiError);
+    expect(fetches).toHaveBeenCalledTimes(1);
+  });
+
   it("tries each key share once, in one pass at a time per conversation", async () => {
     const server = setting();
     const mac = new Computer(server, "Mac");
