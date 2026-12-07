@@ -2,15 +2,30 @@
 // (docs/E2EE.md) and FAILS while the problem is there; the failure message shows what leaked or
 // what was lost. Nothing here changes the implementation.
 import { describe, expect, it } from "vitest";
+import type { DMMessage } from "@/types/shared.js";
+import { decryptV2, deriveDMKey } from "@/lib/crypto.js";
 import type { DMKeysApi } from "../account.js";
-import { fromBase64 } from "../primitives.js";
+import { fromBase64, importPrivate, importPublic, keyId, parseWireKey } from "../primitives.js";
 import { generateRecoveryKey } from "../recovery-key.js";
-import { sealForDevice, sealRing, type Ring } from "../ring.js";
+import { openRing, sealForDevice, sealRing, type Ring, type StoredKey } from "../ring.js";
 import { signVersion, writeFields } from "../versions.js";
 import { Computer } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
 
 const DM = "dm-ab";
+
+/** The ring's current key pair: what a computer of the account holds and sends with. */
+async function currentKey(ring: Ring): Promise<StoredKey> {
+  for (const k of ring.keys) if ((await keyId(k.publicKey)) === ring.current) return k;
+  throw new Error("the ring has no current key");
+}
+
+/** What the holder of `key` (one of Alice's keys) reads of Alice's v2 `message` to Bob. */
+async function readWith(server: FakeServer, key: StoredKey, message: DMMessage): Promise<string | null> {
+  const bob = parseWireKey(server.user("bob").current!)!;
+  const pair = await deriveDMKey(await importPrivate(key.privateKey), await importPublic(bob), message.dmChannelId);
+  return decryptV2(message.ciphertext, pair, { dmChannelId: message.dmChannelId, senderId: message.senderId }).catch(() => null);
+}
 
 /**
  * One ordinary version the stolen laptop writes through its own session, by every rule the honest
@@ -87,5 +102,81 @@ describe("review 5 PoCs", () => {
       pcAfterRemoval: "ready",
       pcUnlock: "not asked",
     });
+  });
+
+  it("R5-3. after flux.db is restored from before a removal, a computer that missed the removal stays 'behind' once the Mac put its version back: it seals with the removed laptop's key, and its Put mine back makes that key the account's again", async () => {
+    const server = new FakeServer();
+    server.dm(DM, "alice", "bob");
+    const mac = new Computer(server, "Mac");
+    const pc = new Computer(server, "PC");
+    const laptop = new Computer(server, "Stolen laptop");
+    const bobPc = new Computer(server, "Bob's PC");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    for (const c of [pc, laptop]) {
+      await c.signIn("alice");
+      await c.account.unlock(recovery);
+    }
+    await bobPc.signIn("bob");
+    await bobPc.account.setUp(generateRecoveryKey());
+    await mac.send(DM, "bob", "hi");
+    await bobPc.send(DM, "alice", "hi back");
+    await server.settle();
+    // The nightly backup of flux.db is taken here.
+    const alice = server.user("alice");
+    const snapshot = { backups: [...alice.backups], current: alice.current, history: new Map(alice.history), verifiers: new Map(alice.verifiers) };
+
+    // During the day the PC meets two people (each kept in a new version), then sleeps.
+    for (const name of ["carol", "dave"]) {
+      server.dm(`dm-a-${name}`, "alice", name);
+      await new Computer(server, name).signIn(name);
+      await pc.account.safetyCodeFor(name);
+      await server.settle();
+    }
+    pc.goOffline();
+    // The laptop is stolen; it holds the account key of now.
+    const old = await currentKey(laptop.account.ring!);
+    // Alice removes it from her Mac. Bob accepts her new key.
+    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await server.settle();
+    expect(await bobPc.account.acknowledge("alice")).toBe(true);
+
+    // The disk dies and last night's flux.db is restored. The Mac puts its version back, as its
+    // alert asks (it removes the laptop again, with a fresh approval).
+    Object.assign(alice, snapshot);
+    alice.removedDevices.clear();
+    await mac.signIn("alice");
+    await mac.account.restoreServer(server.approve("alice"));
+    await server.settle();
+    expect(mac.account.alert).toBeNull();
+    // Bob writes to Alice's new key; her Mac reads it.
+    const afterRemoval = await bobPc.send(DM, "alice", "sent after the removal");
+    expect(await mac.read(afterRemoval, "bob")).toBe("sent after the removal");
+
+    // The PC wakes up. The server's copy is now the Mac's, newer than anything the PC has seen,
+    // but its number is lower than the PC's last version.
+    await pc.signIn("alice");
+    const pcAlert = pc.account.alert;
+    const sent = await pc.send(DM, "bob", "the door code is 4471").catch(() => null);
+    const stolenRead = sent ? await readWith(server, old, sent) : null;
+    // Its alert offers Put mine back, which asks for an approval to start over to the PC's key.
+    const offer = await pc.account.restoreChange();
+    const putBack = await pc.account.restoreServer(server.approve("alice")).then(() => "put back", (e: Error) => e.message);
+    await server.settle();
+    await mac.signIn("alice");
+    const backups = server.user("alice").backups;
+    const newest = backups[backups.length - 1];
+    const laptopOpensBackup = await openRing(newest.data, fromBase64(laptop.account.local!.backupKey!), "alice", newest.version,
+      await keyId(parseWireKey(newest.publicKey)!)).then(() => true, () => false);
+    // What the Mac read before, and what Bob sends now.
+    const macRereads = await mac.read(afterRemoval, "bob");
+    const macSeesBob = await mac.read(await bobPc.send(DM, "alice", "all good here"), "bob");
+
+    expect({ pcAlert, stolenRead, offerPutsBackOldKey: offer?.keyId === (await keyId(old.publicKey)), putBack, laptopOpensBackup, macRereads, macSeesBob })
+      .toEqual({
+        pcAlert, stolenRead: null, offerPutsBackOldKey: false, putBack, laptopOpensBackup: false,
+        macRereads: "sent after the removal", macSeesBob: "all good here",
+      });
   });
 });
