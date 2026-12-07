@@ -1,6 +1,7 @@
 // Fifth review of the DM keys (2026-12-07, 723d472). Each test states what the design promises
 // (docs/E2EE.md) and FAILS while the problem is there; the failure message shows what leaked or
 // what was lost. Nothing here changes the implementation.
+import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it } from "vitest";
 import type { DMMessage } from "@/types/shared.js";
 import { decryptV2, deriveDMKey, messageHeader } from "@/lib/crypto.js";
@@ -10,7 +11,7 @@ import { fromBase64, importPrivate, importPublic, keyId, parseWireKey, toWireKey
 import { generateRecoveryKey } from "../recovery-key.js";
 import { newStoredKey, openRing, sealForDevice, sealRing, type Ring, type StoredKey } from "../ring.js";
 import { signVersion, writeFields } from "../versions.js";
-import { Computer } from "./computers.js";
+import { App06, Computer } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
 
 const DM = "dm-ab";
@@ -318,5 +319,30 @@ describe("review 5 PoCs", () => {
     const header = sent ? messageHeader(sent.ciphertext) : null;
     const sealedToServer = header?.to === (await keyId(evil.publicKey)) || (!!sent && !header);
     expect({ warned: mac.account.notices.has("bob"), sealedToServer }).toEqual({ warned: true, sealedToServer: false });
+  });
+
+  it("R5-8. after Alice removes a lost laptop, everything her 0.6 contact sends until his app restarts is hidden on her computers for good: 0.6 keeps the key it fetched, and her apps hide messages to a replaced key", async () => {
+    const server = new FakeServer();
+    server.dm(DM, "alice", "bob");
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Lost laptop");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await mac.signIn("alice");
+    // Bob hasn't updated yet: his 0.6.1 app, started this morning.
+    const bob = new App06(server, new IDBFactory(), "bob");
+    await bob.start();
+    expect(await mac.read(await bob.send(DM, "alice", "lunch at noon?"), "bob")).toBe("lunch at noon?");
+
+    // Alice loses her laptop and removes it, as she should.
+    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await server.settle();
+    // Bob's app is still running, as desktop apps are for days.
+    const later = await bob.send(DM, "alice", "running 10 minutes late");
+    const macSees = await mac.read(later, "bob");
+    expect({ macSees }).toEqual({ macSees: "running 10 minutes late" });
   });
 });
