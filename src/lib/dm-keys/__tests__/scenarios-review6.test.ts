@@ -1,0 +1,73 @@
+// Review 6's extended runs of the scenario simulator (simulator.ts, `extended`): reinstalls, two of
+// the person's operations at once, Bob removing a computer, either person accepting a key change,
+// a server forging with the key it swapped in, a thief planting a contact key dated ahead; and
+// the invariants that a send the app takes is one the real server stores, that no tamper alert
+// comes without a hostile version, that nothing is sealed to a planted key, that a thief's linked
+// computer is announced. The fake server keeps the versions the real one keeps, and a restore
+// loses the DMs stored since its backup. These FAIL today; each reproduction is one class found.
+// SIM_RUNS, SIM_STEPS and SIM_SEED run more.
+import { describe, expect, it } from "vitest";
+import { EXTENDED_WEIGHTS, generate, outcome, type Step } from "./simulator.js";
+
+const RUNS = Number(process.env.SIM_RUNS ?? 40);
+const STEPS = Number(process.env.SIM_STEPS ?? 25);
+const FIRST = Number(process.env.SIM_SEED ?? 1);
+
+describe("scenario simulator, review 6's extended runs", () => {
+  it(`holds every invariant over ${RUNS} extended sequences of ${STEPS} steps`, async () => {
+    const failures: string[] = [];
+    for (let seed = FIRST; seed < FIRST + RUNS && failures.length < 5; seed++) {
+      const violation = await outcome(generate(seed, STEPS, EXTENDED_WEIGHTS), { extended: true });
+      if (violation) failures.push(`seed ${seed}: ${violation.message}`);
+    }
+    expect(failures).toEqual([]);
+  }, RUNS * 30_000);
+});
+
+describe("scenario simulator, review 6's reproductions", () => {
+  const found: [string, Step[]][] = [
+    [
+      // The laptop is reinstalled (it joins again under a new id); the server is restored from a
+      // backup taken before; the Mac puts its version back, which can't seal the laptop's new id
+      // (the server's rule) and so leaves it out: the laptop, walking it, says its backup was
+      // tampered with (R6-1).
+      "a restore that lost a computer's joining, then the other's Put mine back: no tamper alert",
+      [{ op: "reinstall", a: 586, b: 922 }, { op: "snapshot", a: 279, b: 771 }, { op: "reinstall", a: 833, b: 847 }, { op: "restore", a: 510, b: 457 }],
+    ],
+    [
+      // The same restore: until something puts it back in, the linked computer is ready and sends
+      // with no error, and the real server drops every message (R6-2).
+      "a computer whose joining a restore lost doesn't send into a server that drops it",
+      [{ op: "snapshot", a: 978, b: 861 }, { op: "addByLink", a: 731, b: 278 }, { op: "restore", a: 726, b: 451 }, { op: "aliceSends", a: 869, b: 640 }],
+    ],
+    [
+      // The Mac removes the laptop; the laptop, signed out and locked, starts over (as the app
+      // offers). Its ring doesn't carry its own removal; the Mac, entering the new recovery key,
+      // says its backup was tampered with (R6-1b).
+      "a removed computer that starts over: entering the new recovery key raises no tamper alert",
+      [{ op: "remove", a: 283, b: 927 }, { op: "snapshot", a: 948, b: 175 }, { op: "restore", a: 53, b: 43 }, { op: "startOver", a: 784, b: 803 }],
+    ],
+    [
+      // The stolen laptop writes Bob's entry with a key of the thief's, dated ahead; a computer
+      // of Alice's reinstalled after that takes it at first look and seals to it (R6-11).
+      "a computer reinstalled after the stolen laptop planted a key as Bob's doesn't seal to it",
+      [
+        { op: "addByKey", a: 293, b: 639 }, { op: "remove", a: 70, b: 845 }, { op: "addByLink", a: 507, b: 60 }, { op: "steal", a: 855, b: 947 },
+        { op: "forge", a: 704, b: 655 }, { op: "failNextWrite", a: 161, b: 808 }, { op: "hostileWrite", a: 951, b: 487 },
+        { op: "reinstall", a: 771, b: 414 }, { op: "sleep", a: 756, b: 535 }, { op: "aliceSends", a: 542, b: 253 },
+      ],
+    ],
+    [
+      // The Mac removes the laptop; a restore loses the removal; the Mac goes on sending with its
+      // newer key (the server's is one the laptop holds) and is reinstalled before Put mine back:
+      // that key was on the Mac alone, and what it sent since the restore no longer opens there.
+      "a computer reinstalled before Put mine back still reads what it sent since the restore",
+      [{ op: "snapshot", a: 784, b: 527 }, { op: "remove", a: 20, b: 703 }, { op: "restore", a: 632, b: 674 }, { op: "aliceSends", a: 64, b: 241 }, { op: "reinstall", a: 830, b: 948 }],
+    ],
+  ];
+  for (const [name, steps] of found) {
+    it(name, async () => {
+      expect((await outcome(steps, { extended: true }))?.message ?? null).toBeNull();
+    }, 60_000);
+  }
+});
