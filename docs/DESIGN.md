@@ -222,10 +222,11 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   threads button in the channel header lists its active threads, the most recently active first,
   then archived ones 25 at a time. A search result from a thread says the thread's name, and
   opens it beside its channel.
-- **Jumping to a message** (a search result, a pin) opens its channel, loads the history back to it
-  (one request, the spinner at the top meanwhile) and brings it into view with the flash a reply
-  quote's jump gives. The list stays whole down to the newest message, so "Jump to present" is the
-  way back. If the message is gone, one line says "That message was deleted." for a few seconds.
+- **Jumping to a message** (a search result, a pin, a forward's line) opens its channel, loads the
+  history back to it (one request, the spinner at the top meanwhile) and brings it into view with
+  the flash a reply quote's jump gives. The list stays whole down to the newest message, so "Jump to
+  present" is the way back. A thread's message opens its thread beside its channel instead. If the
+  message is gone, one line says "That message was deleted." for a few seconds.
 - **Pins**: a pin icon button in the channel header, left of search, opens the channel's pinned
   messages in a popover (420px) hanging from it, the latest pin first, hairlines between them, no
   title (the button names it). Each is compact: a 32px avatar, the name, the date ("Dec 6, 2026,
@@ -233,8 +234,9 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   A click anywhere on one jumps to it; on hover (or focus) "Jump to message" and, for admins,
   "Unpin" show at its top right. With none, one line: "No pinned messages in general." Admins pin
   and unpin from the message menu (right-click and More, not the toolbar). A pinned message carries
-  a 12px muted pin after its text (after "(edited)"), "Pinned by noah" on hover; no system message
-  announces it. A channel holds 50 pins; the 51st is refused in a notice line.
+  a 12px muted pin after its text (after "(edited)"), after a poll's status line or beside a
+  sticker, "Pinned by noah" on hover; no system message announces it. A channel holds 50 pins; the
+  51st is refused in a notice line. A thread's messages aren't pinned: the list is the channel's.
 - **Forwarding**: Forward is in the message menu (right-click and More), in channels and DMs. Its
   dialog, "Forward message" (520px): a search field over the destinations, under two 11px labels:
   Channels (the server's text channels in the sidebar's order, each with its category in muted

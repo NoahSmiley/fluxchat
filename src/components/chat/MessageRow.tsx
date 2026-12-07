@@ -108,6 +108,8 @@ export const MessageRow = memo(function MessageRow({
   // One object per text: React redraws the HTML whenever this object changes, which on every hover
   // would hide revealed spoilers again (and drop a selection in the text).
   const html = useMemo(() => ({ __html: body.html }), [body.html]);
+  // Pinned (channels): a small mark after the text, the poll's status or the sticker.
+  const pinMark = msg.pinnedAt && msg.pinnedBy ? <PinMark by={nameOf?.(msg.pinnedBy) ?? "an admin"} /> : null;
   // Spoilers revealed before stay revealed when the row is drawn again (scrolled back, edited).
   const showText = useCallback((el: HTMLSpanElement | null) => {
     if (el && body.html) restoreSpoilers(el, id);
@@ -169,13 +171,17 @@ export const MessageRow = memo(function MessageRow({
           serverPreviews={serverPreviews}
           nameOf={nameOf}
           forwarder={authorName}
-          trailing={msg.pinnedAt && msg.pinnedBy && <PinMark by={nameOf?.(msg.pinnedBy) ?? "an admin"} />}
+          messageId={id}
+          trailing={pinMark}
         />
       ) : msg.poll && !searchResult ? (
         // Polls: the card shows the question.
-        <PollCard messageId={id} poll={msg.poll} questionHtml={body.html} own={own} selfId={selfId} nameOf={nameOf} />
+        <PollCard messageId={id} poll={msg.poll} questionHtml={body.html} own={own} selfId={selfId} nameOf={nameOf} trailing={pinMark} />
       ) : body.sticker ? (
-        <StickerMessage id={body.sticker} compact={searchResult} dm={dm} />
+        <>
+          <StickerMessage id={body.sticker} compact={searchResult} dm={dm} />
+          {pinMark}
+        </>
       ) : (
         <div className="msg-body" data-emoji-only={body.emojiOnly || undefined} data-link-only={body.linkOnly || undefined}>
           {msg.poll && <PollMark />}
@@ -185,7 +191,7 @@ export const MessageRow = memo(function MessageRow({
               <span className="msg-edited" tabIndex={-1}>(edited)</span>
             </Tooltip>
           )}
-          {msg.pinnedAt && msg.pinnedBy && <PinMark by={nameOf?.(msg.pinnedBy) ?? "an admin"} />}
+          {pinMark}
         </div>
       )}
       {/* Search results show photos as small thumbnails. */}

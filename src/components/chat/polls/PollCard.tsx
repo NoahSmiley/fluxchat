@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ChartBarBig, Check } from "lucide-react";
 import type { Poll } from "@/types/shared.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { endPoll, refreshPoll, votePoll } from "@/stores/chat/polls.js";
 import { Button, Dialog, Tooltip } from "@/components/ui/index.js";
+import { MessageHtml } from "../formatting/MessageHtml.js";
 import { answerHtml, chosenBy, pollStatus, share } from "./pollText.js";
 import "./polls.css";
 
@@ -26,6 +27,8 @@ export interface PollCardProps {
   own: boolean;
   selfId?: string;
   nameOf?: (userId: string) => string;
+  /** The message's own marks (pinned), after the footer's status. */
+  trailing?: ReactNode;
 }
 
 /**
@@ -34,7 +37,7 @@ export interface PollCardProps {
  * tint), its count and percentage, and who chose it on hover. The line under it says how many
  * have voted and how long is left; it closes at its end without waiting for the server.
  */
-export function PollCard({ messageId, poll, questionHtml, own, selfId, nameOf }: PollCardProps) {
+export function PollCard({ messageId, poll, questionHtml, own, selfId, nameOf, trailing }: PollCardProps) {
   const admin = useChatStore((s) => {
     const role = s.servers.find((sv) => sv.id === s.activeServerId)?.role;
     return role === "owner" || role === "admin";
@@ -104,7 +107,7 @@ export function PollCard({ messageId, poll, questionHtml, own, selfId, nameOf }:
   return (
     <div className="poll" data-ended={ended || undefined}>
       {questionHtml
-        ? <div className="poll-question" dangerouslySetInnerHTML={{ __html: questionHtml }} />
+        ? <MessageHtml as="div" className="poll-question" html={questionHtml} messageId={messageId} />
         : <div className="poll-question">{poll.question}</div>}
       <div className="poll-hint">{poll.multi ? "Select one or more answers" : "Select one answer"}</div>
       {choosing ? (
@@ -121,7 +124,7 @@ export function PollCard({ messageId, poll, questionHtml, own, selfId, nameOf }:
                   disabled={pending || ended}
                   onChange={() => setSelected(poll.multi ? (checked ? selected.filter((s) => s !== i) : [...selected, i]) : [i])}
                 />
-                <span className="poll-answer-text" dangerouslySetInnerHTML={{ __html: answer }} />
+                <MessageHtml className="poll-answer-text" html={answer} />
               </label>
             );
           })}
@@ -135,7 +138,7 @@ export function PollCard({ messageId, poll, questionHtml, own, selfId, nameOf }:
             const row = (
               <div key={i} className="poll-answer" role="listitem" data-result="" data-mine={yours || undefined}>
                 {tally && <span className="poll-bar" style={{ "--share": percent / 100 }} aria-hidden="true" />}
-                <span className="poll-answer-text" dangerouslySetInnerHTML={{ __html: answer }} />
+                <MessageHtml className="poll-answer-text" html={answer} />
                 {yours && <Check className="poll-mine" role="img" aria-label="Your vote" />}
                 {tally && (
                   <span className="poll-numbers tabular-nums">
@@ -152,7 +155,7 @@ export function PollCard({ messageId, poll, questionHtml, own, selfId, nameOf }:
         </div>
       )}
       <div className="poll-footer">
-        <span className="poll-status tabular-nums">{pollStatus(poll, ended, endsAt - now)}</span>
+        <span className="poll-status tabular-nums">{pollStatus(poll, ended, endsAt - now)}{trailing}</span>
         {!ended && (
           <span className="poll-actions">
             {(own || admin) && <Button size="sm" variant="ghost" onClick={() => setConfirmingEnd(true)}>End poll</Button>}

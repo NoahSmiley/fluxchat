@@ -7,6 +7,7 @@ import { MessageAttachments } from "../MessageAttachments.js";
 import { MessageEmbeds } from "../embeds/MessageEmbeds.js";
 import type { RenderedMessage } from "../renderMessage.js";
 import { formatFullDate, formatShortDateTime } from "../time.js";
+import { MessageHtml } from "../formatting/MessageHtml.js";
 import "./forward.css";
 
 /**
@@ -16,8 +17,10 @@ import "./forward.css";
  * server can't read a DM, so nothing checked it): its line says so ("according to tim") and goes
  * nowhere.
  */
-export function ForwardFrame({ forward, body, compact, serverPreviews, nameOf, forwarder, trailing }: {
+export function ForwardFrame({ forward, messageId, body, compact, serverPreviews, nameOf, forwarder, trailing }: {
   forward: ForwardedMessage;
+  /** The forward's own id: spoilers revealed in it stay revealed when it is drawn again. */
+  messageId?: string;
   /** The snapshot's text, rendered (forwardBody). */
   body: RenderedMessage;
   /** Search results: photos and linked images as thumbnails. */
@@ -43,7 +46,7 @@ export function ForwardFrame({ forward, body, compact, serverPreviews, nameOf, f
       </div>
       {body.html && (
         <div className="msg-body" data-emoji-only={body.emojiOnly || undefined} data-link-only={body.linkOnly || undefined}>
-          <span dangerouslySetInnerHTML={{ __html: body.html }} />
+          <MessageHtml html={body.html} messageId={messageId} />
           {forward.editedAt && (
             <Tooltip content={`Edited ${formatFullDate(forward.editedAt)}`}>
               <span className="msg-edited" tabIndex={-1}>(edited)</span>

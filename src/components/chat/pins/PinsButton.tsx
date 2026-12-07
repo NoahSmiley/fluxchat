@@ -12,6 +12,7 @@ import { renderMessageCached, type RenderContext } from "../renderMessage.js";
 import { forwardBody } from "../forward/forwardBody.js";
 import "../forward/forward.css";
 import { formatFullDate, formatShortDateTime } from "../time.js";
+import { MessageHtml } from "../formatting/MessageHtml.js";
 import "./pins.css";
 
 /** The channel header's pins: a button opening the channel's pinned messages, the latest pin first. */
@@ -106,7 +107,7 @@ function PinnedMessage({ message, author, ctx, canUnpin }: {
         )}
         {body.html && (
           <div className="msg-body pin-body" data-emoji-only={body.emojiOnly || undefined}>
-            <span dangerouslySetInnerHTML={{ __html: body.html }} />
+            <MessageHtml html={body.html} />
           </div>
         )}
         {!!attachments?.length && <MessageAttachments attachments={attachments} compact />}

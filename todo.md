@@ -105,7 +105,8 @@
 - Pins in DMs (text channels have them). Both people would pin; the server would keep which message
   and when, never what it says, and the list would be decrypted in the app (`src/stores/dm`).
 - Replies exist, as a quote of the message; they could also link to the original and jump to it
-  (`jumpToMessage` in `src/stores/chat/jump.ts` does the jumping).- Links to channels and messages: copy one from the context menu, and pasted links render as tags
+  (`jumpToMessage` in `src/stores/chat/jump.ts` does the jumping).
+- Links to channels and messages: copy one from the context menu, and pasted links render as tags
   that jump to the target.
 - Nicknames per community, which members can set for each other.
 - Richer profiles: join date, connected accounts, bio.
@@ -120,8 +121,8 @@
   "Polls"); DMs have none, since the server can't count what it can't read.
 - Recheck notification settings for channels nested in categories, which were reported as not
   inheriting correctly.
-- Threads: a search result in a thread opens the thread but doesn't bring the message into view
-  (that waits for `jumpToMessage`); a thread can't be muted on its own (its channel's mute and
+- Threads: a search result or a forward from a thread opens the thread beside its channel
+  (`jumpToMessage`), but the panel doesn't yet bring the message into view; a thread can't be muted on its own (its channel's mute and
   notification setting cover it); following or unfollowing on one computer reaches the user's
   others when they reconnect; the message a thread started from shows in its panel without its
   reactions. Threads in DMs would have to be end-to-end encrypted like the DMs, and the server
