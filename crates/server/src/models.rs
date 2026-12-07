@@ -141,6 +141,11 @@ pub struct Attachment {
     pub content_type: String,
     pub size: i64,
     pub created_at: String,
+    /// An image's pixel size as shown (EXIF orientation applied), when the server could read it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<i64>,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]

@@ -93,6 +93,108 @@ async fn an_upload_is_served_back_by_its_id() {
     assert_eq!(res.json::<Value>()["error"], "File not found");
 }
 
+/// A `width` x `height` image in `format`.
+fn image_bytes(width: u32, height: u32, format: image::ImageFormat) -> Vec<u8> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(width, height, image::Rgb([40, 120, 200]))
+        .write_to(&mut out, format)
+        .unwrap();
+    out.into_inner()
+}
+
+/// `jpeg` with an EXIF block saying it is stored on its side (orientation 6: turn 90 degrees
+/// clockwise to show it), as phones write their upright photos.
+fn on_its_side(jpeg: Vec<u8>) -> Vec<u8> {
+    let tiff: &[u8] = &[
+        b'M', b'M', 0, 42, 0, 0, 0, 8, // big-endian TIFF header, first IFD at 8
+        0, 1, // one entry
+        0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, // Orientation, SHORT, 1 value: 6
+        0, 0, 0, 0, // no next IFD
+    ];
+    let payload: Vec<u8> = [b"Exif\0\0".as_slice(), tiff].concat();
+    let len = u16::try_from(payload.len() + 2).unwrap().to_be_bytes();
+    [&jpeg[..2], &[0xFF, 0xE1], &len[..], &payload, &jpeg[2..]].concat()
+}
+
+#[tokio::test]
+async fn an_image_upload_records_the_size_it_is_shown_at() {
+    let (server, pool) = common::setup().await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
+
+    let wide = upload(
+        &server,
+        &token,
+        "wide.png",
+        "image/png",
+        image_bytes(30, 20, image::ImageFormat::Png),
+    )
+    .await;
+    let wide: Value = wide.json();
+    assert_eq!((&wide["width"], &wide["height"]), (&json!(30), &json!(20)));
+
+    let photo = on_its_side(image_bytes(30, 20, image::ImageFormat::Jpeg));
+    let upright: Value = upload(&server, &token, "photo.jpg", "image/jpeg", photo)
+        .await
+        .json();
+    assert_eq!(
+        (&upright["width"], &upright["height"]),
+        (&json!(20), &json!(30))
+    );
+
+    let stored: (Option<i64>, Option<i64>) =
+        sqlx::query_as("SELECT width, height FROM attachments WHERE id = ?")
+            .bind(upright["id"].as_str().unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, (Some(20), Some(30)));
+
+    // Anything else, or an image that can't be read, has no size.
+    for (name, mime, bytes) in [
+        ("notes.txt", "text/plain", b"notes".to_vec()),
+        ("broken.png", "image/png", b"not a png".to_vec()),
+    ] {
+        let body: Value = upload(&server, &token, name, mime, bytes).await.json();
+        assert!(
+            body.get("width").is_none() && body.get("height").is_none(),
+            "{name}: {body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn images_uploaded_before_sizes_were_recorded_get_theirs() {
+    let pool = common::setup_test_db().await;
+    let (user_id, _) = common::create_test_user(&pool, "alice").await;
+    let id = common::create_test_attachment(&pool, &user_id, "old.png", "image/png").await;
+    let missing = common::create_test_attachment(&pool, &user_id, "gone.png", "image/png").await;
+    std::fs::create_dir_all(common::UPLOAD_DIR).unwrap();
+    let path = format!("{}/{id}.png", common::UPLOAD_DIR);
+    std::fs::write(&path, image_bytes(64, 48, image::ImageFormat::Png)).unwrap();
+
+    let filled = flux_server::routes::files::fill_in_image_sizes(&pool, common::UPLOAD_DIR)
+        .await
+        .unwrap();
+    std::fs::remove_file(&path).unwrap();
+
+    assert_eq!(filled, 1);
+    let size = |id: String| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (Option<i64>, Option<i64>)>(
+                "SELECT width, height FROM attachments WHERE id = ?",
+            )
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(size(id).await, (Some(64), Some(48)));
+    // Its file is gone: no size, and it's tried again at the next start.
+    assert_eq!(size(missing).await, (None, None));
+}
+
 #[tokio::test]
 async fn uploads_need_a_session_and_a_file() {
     let (server, pool) = common::setup().await;

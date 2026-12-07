@@ -44,6 +44,9 @@ const UPGRADES: &[&str] = &[
     // The seed of the old preset "doppler" headers, which no account had left
     // when they were removed: headers are uploaded images now.
     r#"ALTER TABLE "user" DROP COLUMN banner_pattern_seed"#,
+    // Image attachments' sizes (routes::files): earlier uploads get theirs at startup.
+    r#"ALTER TABLE "attachments" ADD COLUMN width INTEGER"#,
+    r#"ALTER TABLE "attachments" ADD COLUMN height INTEGER"#,
 ];
 
 /// One-time repairs of existing data, applied in order after UPGRADES. Unlike those they are not

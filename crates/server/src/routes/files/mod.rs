@@ -28,6 +28,82 @@ pub struct UploadResponse {
     filename: String,
     content_type: String,
     size: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    height: Option<u32>,
+}
+
+/// The pixel size an image is shown at, from its header alone: EXIF orientation applied, so a
+/// phone's upright photo stored on its side reads as upright. None if it isn't an image the
+/// server can read.
+fn shown_size(path: &std::path::Path) -> Option<(u32, u32)> {
+    use image::{metadata::Orientation, ImageDecoder};
+    let read = || -> image::ImageResult<(u32, u32)> {
+        let mut decoder = image::ImageReader::open(path)?
+            .with_guessed_format()?
+            .into_decoder()?;
+        let (width, height) = decoder.dimensions();
+        let turned = matches!(
+            decoder.orientation().unwrap_or(Orientation::NoTransforms),
+            Orientation::Rotate90
+                | Orientation::Rotate270
+                | Orientation::Rotate90FlipH
+                | Orientation::Rotate270FlipH
+        );
+        Ok(if turned {
+            (height, width)
+        } else {
+            (width, height)
+        })
+    };
+    // Formats the decoder doesn't take (HEIF) still have a size in their header.
+    read()
+        .ok()
+        .or_else(|| {
+            imagesize::size(path)
+                .ok()
+                .and_then(|s| Some((u32::try_from(s.width).ok()?, u32::try_from(s.height).ok()?)))
+        })
+        .filter(|&(w, h)| w > 0 && h > 0)
+}
+
+/// Reads an image upload's size off the async runtime.
+async fn image_size(path: &std::path::Path, content_type: &str) -> Option<(u32, u32)> {
+    if !content_type.starts_with("image/") {
+        return None;
+    }
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || shown_size(&path))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// Gives image attachments uploaded before sizes were recorded theirs. Runs at startup; an image
+/// whose file can't be read is tried again at the next.
+pub async fn fill_in_image_sizes(db: &sqlx::SqlitePool, upload_dir: &str) -> sqlx::Result<u64> {
+    let missing: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT id, filename, content_type FROM attachments WHERE content_type LIKE 'image/%' AND width IS NULL",
+    )
+    .fetch_all(db)
+    .await?;
+    let mut filled = 0;
+    for (id, filename, content_type) in missing {
+        let Some((width, height)) =
+            image_size(&stored_path(upload_dir, &id, &filename), &content_type).await
+        else {
+            continue;
+        };
+        sqlx::query("UPDATE attachments SET width = ?, height = ? WHERE id = ?")
+            .bind(width)
+            .bind(height)
+            .bind(&id)
+            .execute(db)
+            .await?;
+        filled += 1;
+    }
+    Ok(filled)
 }
 
 /// How much of a file each read takes when it is served. Every read is a trip
@@ -81,9 +157,10 @@ pub async fn upload(
         }
     };
 
+    let shown = image_size(&path, &content_type).await;
     let inserted = sqlx::query(
-        "INSERT INTO attachments (id, message_id, uploader_id, filename, content_type, size, created_at)
-         VALUES (?, NULL, ?, ?, ?, ?, ?)",
+        "INSERT INTO attachments (id, message_id, uploader_id, filename, content_type, size, created_at, width, height)
+         VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&user.id)
@@ -91,6 +168,8 @@ pub async fn upload(
     .bind(&content_type)
     .bind(i64::try_from(size)?)
     .bind(chrono::Utc::now().to_rfc3339())
+    .bind(shown.map(|(w, _)| w))
+    .bind(shown.map(|(_, h)| h))
     .execute(&state.db)
     .await;
     if let Err(e) = inserted {
@@ -107,6 +186,8 @@ pub async fn upload(
         filename,
         content_type,
         size,
+        width: shown.map(|(w, _)| w),
+        height: shown.map(|(_, h)| h),
     }))
 }
 

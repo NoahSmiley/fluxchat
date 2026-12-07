@@ -104,6 +104,9 @@ export interface Attachment {
   filename: string;
   contentType: string;
   size: number;
+  /** An image's pixel size as shown (EXIF orientation applied), when the server could read it. */
+  width?: number;
+  height?: number;
 }
 
 /**
