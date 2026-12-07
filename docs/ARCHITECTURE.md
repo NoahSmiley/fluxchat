@@ -41,7 +41,10 @@ signs the tokens that admit them to a room.
 Sign-in is single sign-on through Athion (`ATHION_URL`); Flux has no passwords.
 
 1. The client calls `POST /api/auth/sso/initiate`. The server asks Athion for a one-time code and returns
-   it with a login URL, which the client opens in the system browser. It asks with its app secret
+   it (with a login URL, for 0.6 apps). The client opens Athion's page for the code in the system
+   browser, an address it builds itself (`VITE_ATHION_URL`, https://www.athion.me by default), and
+   only for a code shaped as Athion makes them (64 hex digits): never an address the server names,
+   which a compromised server could point at a page of its own. The server asks with its app secret
    (`ATHION_APP_SECRET`) when it has one: every sign-in comes from this one server, and Athion counts
    requests with an app's secret against that app (300 a minute for sign-ins, and 120 for key change
    approvals, counted apart), not against their address (30). So the server lets each address start

@@ -14,6 +14,7 @@ vi.mock("../../lib/tauri.js", () => ({ openExternal: vi.fn() }));
 
 import { useAuthStore } from "@/stores/auth.js";
 import * as api from "@/lib/api/index.js";
+import { openExternal } from "@/lib/tauri.js";
 
 const mockedApi = vi.mocked(api);
 
@@ -117,7 +118,22 @@ describe("useAuthStore", () => {
   describe("startSSO", () => {
     beforeEach(() => {
       vi.useFakeTimers();
-      mockedApi.ssoInitiate.mockResolvedValue({ code: "code-1", expiresAt: "", loginUrl: "https://login" });
+      mockedApi.ssoInitiate.mockResolvedValue({ code: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", expiresAt: "", loginUrl: "https://login" });
+    });
+
+    it("opens Athion's own page for the code, whatever address the server answers with", async () => {
+      vi.mocked(openExternal).mockClear();
+      mockedApi.ssoPoll.mockResolvedValue({ status: "pending" });
+      void useAuthStore.getState().startSSO();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.mocked(openExternal).mock.calls).toEqual([["https://www.athion.me/auth/ide-login?code=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&app=flux"]]);
+      useAuthStore.getState().cancelSSO();
+      // A code that isn't Athion's opens nothing.
+      vi.mocked(openExternal).mockClear();
+      mockedApi.ssoInitiate.mockResolvedValue({ code: "c0de", expiresAt: "", loginUrl: "https://www.athion.me/auth/ide-login?code=c0de" });
+      await useAuthStore.getState().startSSO();
+      expect(openExternal).not.toHaveBeenCalled();
+      expect(useAuthStore.getState().error).toMatch(/isn't Athion's/);
     });
 
     it("signs in once the code is redeemed", async () => {

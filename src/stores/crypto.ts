@@ -14,6 +14,7 @@ import {
   type ConfirmedLink, type LinkMessage,
 } from "@/lib/dm-keys/link.js";
 import { generateRecoveryKey } from "@/lib/dm-keys/recovery-key.js";
+import { athionLoginUrl } from "@/lib/athion.js";
 import { openExternal } from "@/lib/tauri.js";
 import { useAuthStore } from "@/stores/auth.js";
 
@@ -188,7 +189,8 @@ const changesKey = (purpose: RecoveryPurpose) => purpose.kind !== "replace";
  * Flux there, and the server hands over a grant. Null once `still()` is false (cancelled).
  */
 async function athionGrant(still: () => boolean, change: api.KeyChange): Promise<string | null> {
-  const { code, loginUrl } = await api.startReauth(change);
+  const { code } = await api.startReauth(change);
+  const loginUrl = athionLoginUrl(code);
   if (!still()) return null;
   await openExternal(loginUrl);
   const deadline = Date.now() + APPROVAL_TIMEOUT_MS;

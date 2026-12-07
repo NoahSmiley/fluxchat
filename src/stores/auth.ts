@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { athionLoginUrl } from "@/lib/athion.js";
 import type { ProfileUpdate, SessionUser } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
@@ -66,7 +67,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (!get().ssoPolling) return;
       code = sso.code;
       set({ ssoCode: code });
-      await openExternal(sso.loginUrl);
+      await openExternal(athionLoginUrl(code));
     } catch (err) {
       finish({ error: err instanceof Error ? err.message : "Failed to start login" });
       return;
