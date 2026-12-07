@@ -247,6 +247,19 @@ export class FakeServer {
     return backup;
   }
 
+  /** The sessions, and which computer each said it is, as a backup of the database holds them. */
+  saveSessions(): { sessions: Map<string, string>; devices: Map<string, string> } {
+    return { sessions: new Map(this.sessions), devices: new Map(this.sessionDevice) };
+  }
+
+  /** Puts back what saveSessions() saved, as restoring the database does: sessions made since answer 401. */
+  restoreSessions(saved: { sessions: Map<string, string>; devices: Map<string, string> }): void {
+    this.sessions.clear();
+    for (const [k, v] of saved.sessions) this.sessions.set(k, v);
+    this.sessionDevice.clear();
+    for (const [k, v] of saved.devices) this.sessionDevice.set(k, v);
+  }
+
   /** A session signed out by the server answers 401 to everything. */
   signedIn(session: string): boolean {
     return this.sessions.has(session);
