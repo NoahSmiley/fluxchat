@@ -1587,6 +1587,17 @@ export class DMKeyAccount {
     if (trusted.ring.removedDevices.includes(local.deviceId)) Object.assign(local, await newDevice());
     const inAccount = trusted.ring.devices.some((d) => d.id === local.deviceId);
     this.noteWalk(caught);
+    // On its first look at the account, what this computer saw of people before (from the server
+    // alone, while it was locked) gives way to what the account keeps for them: a lying server's
+    // key, taken on a first sighting, doesn't override the one the account accepted.
+    if (caught.firstLook) {
+      for (const id of Object.keys(trusted.ring.contacts)) {
+        delete local.contacts[id];
+        if (local.contactKeys) delete local.contactKeys[id];
+        this.notices.delete(id);
+      }
+      if (this.ring) this.ring = { ...this.ring, contacts: Object.fromEntries(Object.entries(this.ring.contacts).filter(([id]) => !(id in trusted.ring.contacts))) };
+    }
     // Saved with this computer's own keys in it (adoptVersion): a write that fails next costs none.
     const adopted = await this.adoptVersion(trusted);
     try {
