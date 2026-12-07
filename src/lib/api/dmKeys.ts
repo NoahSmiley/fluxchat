@@ -1,6 +1,6 @@
 // DM keys on the server (docs/E2EE.md, "Direct messages"). Servers before 0.7 answer 404 to
 // all of these but the two public-key routes.
-import { del, get, post, put } from "./base.js";
+import { get, getStoredToken, post, put } from "./base.js";
 
 export interface PublicKeyHistory {
   /** The key the person sends with now (base64 JWK). */
@@ -88,9 +88,21 @@ export const reauthenticate = (code: string) => post<ApprovalStatus>("/auth/sso/
 /** Development only, as localSignIn: a grant without Athion, from a server with a `test-` secret. */
 export const localReauthenticate = () => post<ApprovalStatus>("/auth/test-reauth");
 
-export const touchDevice = (deviceId: string) => put(`/users/me/dm-devices/${encodeURIComponent(deviceId)}`);
+/** A computer saying which one a session is: its signing key, and its signature over the session. */
+export interface DeviceClaim {
+  signingKey: string;
+  proof: string;
+}
+
+export const touchDevice = (deviceId: string, claim?: DeviceClaim) =>
+  put(`/users/me/dm-devices/${encodeURIComponent(deviceId)}`, claim ?? {});
+
+/** SHA-256 of this session's token, base64: what a computer signs to claim a session (keys.rs). */
+export async function sessionHash(): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(getStoredToken() ?? ""));
+  return btoa(String.fromCharCode(...new Uint8Array(digest)));
+}
 export const listDevices = () => get<DeviceSeen[]>("/users/me/dm-devices");
-export const forgetDevice = (deviceId: string) => del(`/users/me/dm-devices/${encodeURIComponent(deviceId)}`);
 
 export const shareKeys = (dmChannelId: string, data: string) => post(`/dms/${dmChannelId}/key-shares`, { data });
 export const getKeyShares = (dmChannelId: string) => get<{ items: KeyShare[] }>(`/dms/${dmChannelId}/key-shares`);

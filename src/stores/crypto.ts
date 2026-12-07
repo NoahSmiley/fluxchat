@@ -125,9 +125,9 @@ const realApi: DMKeysApi = {
   getKeyBackup: (version) => api.getKeyBackup(version),
   listKeyBackups: () => api.listKeyBackups(),
   putKeyBackup: (write, grant) => api.putKeyBackup(write, grant),
-  touchDevice: (id) => api.touchDevice(id),
+  touchDevice: (id, claim) => api.touchDevice(id, claim),
   listDevices: () => api.listDevices(),
-  forgetDevice: (id) => api.forgetDevice(id),
+  sessionHash: () => api.sessionHash(),
   shareKeys: (dm, data) => api.shareKeys(dm, data),
   getKeyShares: (dm) => api.getKeyShares(dm),
 };

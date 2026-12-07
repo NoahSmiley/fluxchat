@@ -5,7 +5,7 @@ import { ApiError } from "@/lib/api/base.js";
 import type { DeviceSeen, KeyBackup, KeyBackupWrite, KeyShare, PublicKeyHistory } from "@/lib/api/dmKeys.js";
 import type { DMMessage } from "@/types/shared.js";
 import type { DMKeysApi } from "../account.js";
-import { importPublic, parseWireKey } from "../primitives.js";
+import { importPublic, parseWireKey, toBase64, utf8, verify } from "../primitives.js";
 
 type Event =
   | { type: "dm_key_changed"; userId: string }
@@ -18,6 +18,13 @@ interface User {
   backups: KeyBackup[];
   devices: Map<string, DeviceSeen>;
   removedDevices: Set<string>;
+  /** Each computer's signing key, from the first session that claimed its id with it. */
+  signingKeys: Map<string, string>;
+}
+
+/** SHA-256 of a session token, base64. */
+async function sessionHashOf(session: string): Promise<string> {
+  return toBase64(new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(session))));
 }
 
 let clock = Date.parse("2026-12-06T12:00:00Z");
@@ -63,6 +70,8 @@ export class FakeServer {
   private readonly grants = new Map<string, string>();
   /** Signed-in sessions, one for each apiFor() (a computer signing in): session to user. */
   private readonly sessions = new Map<string, string>();
+  /** Which computer each session said it is. */
+  private readonly sessionDevice = new Map<string, string>();
   /** Calls in progress through apiFor(), which settle() waits for. */
   private readonly inFlight = new Set<Promise<unknown>>();
 
@@ -78,7 +87,7 @@ export class FakeServer {
   user(id: string): User {
     let u = this.users.get(id);
     if (!u) {
-      u = { current: null, history: new Map(), backups: [], devices: new Map(), removedDevices: new Set() };
+      u = { current: null, history: new Map(), backups: [], devices: new Map(), removedDevices: new Set(), signingKeys: new Map() };
       this.users.set(id, u);
     }
     return u;
@@ -279,10 +288,31 @@ export class FakeServer {
         this.emit(userId, { type: "dm_key_backup_changed", version });
         return { version };
       },
-      touchDevice: async (id) => {
+      sessionHash: () => sessionHashOf(session),
+      touchDevice: async (id, claim) => {
         notFound();
         if (!validDeviceId(id)) throw new ApiError(400, { error: "Invalid device id" });
-        if (this.user(userId).removedDevices.has(id)) throw new ApiError(410, { error: "This computer was removed from your account" });
+        const user = this.user(userId);
+        if (user.removedDevices.has(id)) throw new ApiError(410, { error: "This computer was removed from your account" });
+        // A session is a computer only if it proves it holds the signing key that computer
+        // first claimed its id with (keys.rs touch_device).
+        const bound = this.sessionDevice.get(session);
+        if (bound && bound !== id) throw new ApiError(409, { error: "This session belongs to another computer" });
+        const statement = utf8(JSON.stringify(["flux-dm-session-v1", userId, id, await sessionHashOf(session)]));
+        const proven = async (key: string) => {
+          const jwk = parseWireKey(key);
+          return !!claim && !!jwk && (await verify(jwk, claim.proof, statement).catch(() => false));
+        };
+        const newKey = claim && (await proven(claim.signingKey)) ? claim.signingKey : null;
+        if (!bound) {
+          const registered = user.signingKeys.get(id);
+          const taken = [...this.sessionDevice].some(([s, d]) => d === id && this.sessions.get(s) === userId);
+          if (registered ? !(await proven(registered)) : taken || (!!claim && !newKey)) {
+            throw new ApiError(409, { error: "Another computer of yours has this id" });
+          }
+          this.sessionDevice.set(session, id);
+        }
+        if (newKey && !user.signingKeys.has(id)) user.signingKeys.set(id, newKey);
         const now = tick();
         const devices = this.user(userId).devices;
         devices.set(id, { id, createdAt: devices.get(id)?.createdAt ?? now, lastSeen: now });
@@ -290,10 +320,6 @@ export class FakeServer {
       listDevices: async () => {
         notFound();
         return [...this.user(userId).devices.values()];
-      },
-      forgetDevice: async (id) => {
-        notFound();
-        this.user(userId).devices.delete(id);
       },
       shareKeys: async (dmChannelId, data) => {
         notFound();

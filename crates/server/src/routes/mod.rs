@@ -117,7 +117,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/users/me/dm-devices", get(keys::list_devices))
         .route(
             "/users/me/dm-devices/{deviceId}",
-            put(keys::touch_device).delete(keys::forget_device),
+            put(keys::touch_device),
         )
         .route(
             "/dms/{dmChannelId}/key-shares",

@@ -14,10 +14,12 @@ use axum::{
 };
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
+use p256::ecdsa::{signature::Verifier, Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
 
 use crate::auth::{self, AuthUser};
@@ -55,14 +57,16 @@ fn now() -> String {
 
 /// Whether `wire` is a public key as the apps send it: base64 of a JWK for a point on P-256.
 fn valid_public_key(wire: &str) -> bool {
-    let Ok(json) = STANDARD.decode(wire) else {
-        return false;
-    };
-    let Ok(jwk) = serde_json::from_slice::<Value>(&json) else {
-        return false;
-    };
+    public_point(wire).is_some()
+}
+
+/// The point (uncompressed SEC1) of a public key as the apps send it: base64 of a JWK for a
+/// point on P-256.
+fn public_point(wire: &str) -> Option<[u8; 65]> {
+    let json = STANDARD.decode(wire).ok()?;
+    let jwk = serde_json::from_slice::<Value>(&json).ok()?;
     if jwk["kty"] != "EC" || jwk["crv"] != "P-256" {
-        return false;
+        return None;
     }
     let coordinate = |name: &str| {
         jwk[name]
@@ -71,12 +75,32 @@ fn valid_public_key(wire: &str) -> bool {
             .filter(|c| c.len() == 32)
     };
     let (Some(x), Some(y)) = (coordinate("x"), coordinate("y")) else {
-        return false;
+        return None;
     };
     let mut point = [4u8; 65];
     point[1..33].copy_from_slice(&x);
     point[33..].copy_from_slice(&y);
-    p256::PublicKey::from_sec1_bytes(&point).is_ok()
+    p256::PublicKey::from_sec1_bytes(&point).ok()?;
+    Some(point)
+}
+
+/// What a computer signs to say a session is it: the account, the computer and the session (the
+/// SHA-256 of its token, which the app knows and the server can work out). As JSON, compact.
+fn session_statement(user_id: &str, device_id: &str, token: &str) -> String {
+    let session = STANDARD.encode(Sha256::digest(token.as_bytes()));
+    json!(["flux-dm-session-v1", user_id, device_id, session]).to_string()
+}
+
+/// Whether `proof` (base64 of r || s) is `signing_key`'s ECDSA P-256 SHA-256 signature over
+/// `statement`, as WebCrypto makes them.
+fn signed_by(signing_key: &str, statement: &str, proof: &str) -> bool {
+    let Some(key) = public_point(signing_key).and_then(|p| VerifyingKey::from_sec1_bytes(&p).ok()) else {
+        return false;
+    };
+    let Some(signature) = STANDARD.decode(proof).ok().and_then(|b| Signature::from_slice(&b).ok()) else {
+        return false;
+    };
+    key.verify(statement.as_bytes(), &signature).is_ok()
 }
 
 fn check_public_key(key: &str) -> AppResult<()> {
@@ -676,14 +700,33 @@ pub async fn list_devices(
 /// PUT /api/users/me/dm-devices/{deviceId}: this computer started now. The calling session
 /// becomes that computer's, so removing the computer signs it out: 409 if it is already
 /// another computer's, 410 if the computer was removed.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TouchRequest {
+    /// The computer's signing key (base64 JWK), which it signs `proof` with.
+    signing_key: Option<String>,
+    /// Its signature over this session (session_statement).
+    proof: Option<String>,
+}
+
 pub async fn touch_device(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     headers: HeaderMap,
     Path(device_id): Path<String>,
+    body: Option<Json<TouchRequest>>,
 ) -> AppResult<StatusCode> {
     if !valid_device_id(&device_id) {
         return Err(AppError::bad_request("Invalid device id"));
+    }
+    let claim = body.map(|Json(b)| b).unwrap_or_default();
+    let valid = claim.signing_key.as_deref().is_none_or(valid_public_key)
+        && claim
+            .proof
+            .as_deref()
+            .is_none_or(|p| !p.is_empty() && p.len() <= MAX_SIGNATURE_LEN);
+    if !valid {
+        return Err(AppError::bad_request("Invalid computer"));
     }
     let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
     let removed: bool = sqlx::query_scalar(
@@ -700,49 +743,83 @@ pub async fn touch_device(
         ));
     }
     let session = auth::session_token(&headers).unwrap_or_default();
-    let bound = sqlx::query(
-        r#"UPDATE "session" SET dm_device_id = ?1
-           WHERE token = ?2 AND userId = ?3 AND (dm_device_id IS NULL OR dm_device_id = ?1)"#,
-    )
-    .bind(&device_id)
-    .bind(session)
-    .bind(&user.id)
-    .execute(&mut *tx)
-    .await?
-    .rows_affected();
-    if bound == 0 {
+    let bound: Option<String> =
+        sqlx::query_scalar(r#"SELECT dm_device_id FROM "session" WHERE token = ? AND userId = ?"#)
+            .bind(session)
+            .bind(&user.id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .flatten();
+    if bound.as_deref().is_some_and(|d| d != device_id) {
         return Err(AppError::new(
             StatusCode::CONFLICT,
             "This session belongs to another computer",
         ));
     }
+    let statement = session_statement(&user.id, &device_id, session);
+    let proven = |key: &str| {
+        claim
+            .proof
+            .as_deref()
+            .is_some_and(|proof| signed_by(key, &statement, proof))
+    };
+    // The key to keep for the computer: one it proved it holds.
+    let new_key = claim.signing_key.as_deref().filter(|k| proven(k));
+    if bound.is_none() {
+        let registered: Option<Option<String>> =
+            sqlx::query_scalar("SELECT signing_key FROM dm_devices WHERE user_id = ? AND id = ?")
+                .bind(&user.id)
+                .bind(&device_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        match registered.flatten() {
+            // The computer is known by its key: a session is it only if it proves it.
+            Some(key) if !proven(&key) => {
+                return Err(AppError::new(
+                    StatusCode::CONFLICT,
+                    "Another computer of yours has this id",
+                ));
+            }
+            Some(_) => {}
+            // New, or known from before computers gave their key: the first session to claim it
+            // is it, unless another already is.
+            None => {
+                let taken: bool = sqlx::query_scalar(
+                    r#"SELECT EXISTS(SELECT 1 FROM "session" WHERE userId = ? AND dm_device_id = ?)"#,
+                )
+                .bind(&user.id)
+                .bind(&device_id)
+                .fetch_one(&mut *tx)
+                .await?;
+                if taken || (claim.signing_key.is_some() && new_key.is_none()) {
+                    return Err(AppError::new(
+                        StatusCode::CONFLICT,
+                        "Another computer of yours has this id",
+                    ));
+                }
+            }
+        }
+        sqlx::query(r#"UPDATE "session" SET dm_device_id = ? WHERE token = ? AND userId = ?"#)
+            .bind(&device_id)
+            .bind(session)
+            .bind(&user.id)
+            .execute(&mut *tx)
+            .await?;
+    }
     let now = now();
     sqlx::query(
-        "INSERT INTO dm_devices (user_id, id, created_at, last_seen) VALUES (?, ?, ?, ?)
-         ON CONFLICT(user_id, id) DO UPDATE SET last_seen = excluded.last_seen",
+        "INSERT INTO dm_devices (user_id, id, created_at, last_seen, signing_key) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(user_id, id) DO UPDATE SET last_seen = excluded.last_seen,
+           signing_key = COALESCE(dm_devices.signing_key, excluded.signing_key)",
     )
     .bind(&user.id)
     .bind(&device_id)
     .bind(&now)
     .bind(&now)
+    .bind(new_key)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-/// DELETE /api/users/me/dm-devices/{deviceId}: forgets when a computer last started. Removing
-/// one from the account is a key backup version without it (`removeDevices`).
-pub async fn forget_device(
-    State(state): State<Arc<AppState>>,
-    user: AuthUser,
-    Path(device_id): Path<String>,
-) -> AppResult<StatusCode> {
-    sqlx::query("DELETE FROM dm_devices WHERE user_id = ? AND id = ?")
-        .bind(&user.id)
-        .bind(&device_id)
-        .execute(&state.db)
-        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

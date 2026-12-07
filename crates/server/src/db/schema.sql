@@ -164,6 +164,9 @@ CREATE TABLE IF NOT EXISTS "dm_devices" (
     id TEXT NOT NULL,
     created_at TEXT NOT NULL,
     last_seen TEXT NOT NULL,
+    -- The computer's signing key (base64 JWK), from the first session that claimed its id with it:
+    -- any other session must prove it holds it (routes::keys touch_device).
+    signing_key TEXT,
     PRIMARY KEY (user_id, id)
 );
 

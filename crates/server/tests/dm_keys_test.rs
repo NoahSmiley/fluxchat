@@ -681,20 +681,80 @@ async fn computers_are_seen_per_account() {
         ids
     };
     assert_eq!(ids(&list(alice.clone()).await), ["mac-1", "win_dows-2"]);
-    assert!(ids(&list(bob.clone()).await).is_empty());
-    // Bob can't forget Alice's computers.
+    assert!(ids(&list(bob).await).is_empty());
+    // Nothing forgets a computer: removing one is a key backup version that names it.
     server
         .delete("/api/users/me/dm-devices/mac-1")
-        .authorization_bearer(&bob)
-        .await
-        .assert_status(StatusCode::NO_CONTENT);
-    assert_eq!(ids(&list(alice.clone()).await).len(), 2);
-    server
-        .delete("/api/users/me/dm-devices/win_dows-2")
         .authorization_bearer(&alice)
         .await
-        .assert_status(StatusCode::NO_CONTENT);
-    assert_eq!(ids(&list(alice).await), ["mac-1"]);
+        .assert_status(StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(ids(&list(alice).await), ["mac-1", "win_dows-2"]);
+}
+
+/// A computer's signing key, made from `seed`, as the apps send keys (base64 of a JWK).
+fn signing_key(seed: u8) -> (p256::ecdsa::SigningKey, String) {
+    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+    use base64::Engine;
+    let key = p256::ecdsa::SigningKey::from_bytes(&[seed; 32].into()).unwrap();
+    let point = key.verifying_key().to_encoded_point(false);
+    let jwk = json!({
+        "kty": "EC", "crv": "P-256",
+        "x": URL_SAFE_NO_PAD.encode(point.x().unwrap()), "y": URL_SAFE_NO_PAD.encode(point.y().unwrap()),
+    });
+    (key, STANDARD.encode(jwk.to_string()))
+}
+
+/// The computer's claim that the session `token` is it: its key and its signature over the session.
+fn claim(key: &(p256::ecdsa::SigningKey, String), user_id: &str, device_id: &str, token: &str) -> Value {
+    use base64::engine::general_purpose::STANDARD;
+    use base64::Engine;
+    use p256::ecdsa::signature::Signer;
+    use sha2::{Digest, Sha256};
+    let session = STANDARD.encode(Sha256::digest(token.as_bytes()));
+    let statement = json!(["flux-dm-session-v1", user_id, device_id, session]).to_string();
+    let signature: p256::ecdsa::Signature = key.0.sign(statement.as_bytes());
+    json!({ "signingKey": key.1, "proof": STANDARD.encode(signature.to_bytes()) })
+}
+
+/// A session says which computer it is by signing it with the computer's signing key. The first
+/// to claim an id gives the key; any other session of the account must prove it holds it, so a
+/// stolen or 0.6 session can't say it is one of the account's computers.
+#[tokio::test]
+async fn a_session_is_a_computer_only_if_it_holds_the_computers_key() {
+    let (server, pool) = common::setup().await;
+    let (alice_id, first) = common::create_test_user(&pool, "alice").await;
+    let again = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
+    let stolen = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
+    let mac = signing_key(7);
+    let thief = signing_key(9);
+    let touch = |token: &str, body: Value| {
+        server
+            .put("/api/users/me/dm-devices/mac-1")
+            .authorization_bearer(token)
+            .json(&body)
+    };
+    assert_eq!(touch(&first, claim(&mac, &alice_id, "mac-1", &first)).await.status_code(), StatusCode::NO_CONTENT);
+    // The Mac signed in again: its new session proves it.
+    assert_eq!(touch(&again, claim(&mac, &alice_id, "mac-1", &again)).await.status_code(), StatusCode::NO_CONTENT);
+    // Another session can't: not with nothing, not with the Mac's claim for another session,
+    // not with a key of its own.
+    for body in [
+        json!({}),
+        claim(&mac, &alice_id, "mac-1", &first),
+        claim(&thief, &alice_id, "mac-1", &stolen),
+    ] {
+        assert_eq!(touch(&stolen, body).await.status_code(), StatusCode::CONFLICT);
+    }
+    // A claim whose signature isn't the key's is no claim, even for a new id.
+    let mut forged = claim(&thief, &alice_id, "thief-1", &stolen);
+    forged["signingKey"] = json!(mac.1);
+    let status = server
+        .put("/api/users/me/dm-devices/thief-1")
+        .authorization_bearer(&stolen)
+        .json(&forged)
+        .await
+        .status_code();
+    assert_eq!(status, StatusCode::CONFLICT);
 }
 
 /// Once set up, a version that keeps the key adds nothing new to the history: keys others read

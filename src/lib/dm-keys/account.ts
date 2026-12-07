@@ -18,7 +18,7 @@
 // it (versions.ts, "Trusting a version" in the docs).
 import { encrypt as sealMessage } from "@/lib/crypto.js";
 import type { DMMessage } from "@/types/shared.js";
-import type { DeviceSeen, KeyBackup, KeyBackupWrite, KeyShare, PublicKeyHistory } from "@/lib/api/dmKeys.js";
+import type { DeviceClaim, DeviceSeen, KeyBackup, KeyBackupWrite, KeyShare, PublicKeyHistory } from "@/lib/api/dmKeys.js";
 import { Conversation, type MyKey, type TheirKey } from "./candidates.js";
 import { safetyCode } from "./codes.js";
 import { observe as observeContact, trustedIds } from "./contacts.js";
@@ -49,9 +49,10 @@ export interface DMKeysApi {
   listKeyBackups(): Promise<{ versions: { version: number; sealedKey: string; createdAt: string }[] }>;
   /** `grant`: a fresh Athion approval, which a version that changes the account's key needs. */
   putKeyBackup(write: KeyBackupWrite, grant?: string): Promise<{ version: number }>;
-  touchDevice(deviceId: string): Promise<void>;
+  touchDevice(deviceId: string, claim?: DeviceClaim): Promise<void>;
   listDevices(): Promise<DeviceSeen[]>;
-  forgetDevice(deviceId: string): Promise<void>;
+  /** SHA-256 of this session's token, base64. */
+  sessionHash(): Promise<string>;
   shareKeys(dmChannelId: string, data: string): Promise<void>;
   getKeyShares(dmChannelId: string): Promise<{ items: KeyShare[] }>;
 }
@@ -384,11 +385,21 @@ export class DMKeyAccount {
   private touch(): void {
     const local = this.local;
     if (!local) return;
-    this.api.touchDevice(local.deviceId).catch(async (e: unknown) => {
+    this.claimSession().then((claim) => this.api.touchDevice(local.deviceId, claim)).catch(async (e: unknown) => {
       if (statusOf(e) !== 410) return;
       Object.assign(local, await newDevice());
       await this.save();
     });
+  }
+
+  /**
+   * This computer's claim that the session is it: its signing key, and its signature over the
+   * account, the computer and the session. Another session can't say it is this computer.
+   */
+  private async claimSession(): Promise<DeviceClaim> {
+    const local = this.state;
+    const statement = utf8(JSON.stringify(["flux-dm-session-v1", this.userId, local.deviceId, await this.api.sessionHash()]));
+    return { signingKey: btoa(JSON.stringify(local.signingKey.publicKey)), proof: await sign(local.signingKey.privateKey, statement) };
   }
 
   // ---- Trusting versions ----
