@@ -46,6 +46,10 @@ final class Session {
         gateway.onRefused = { [weak self] in
             Task { await self?.checkToken() }
         }
+        // Read here or on another device: its notifications go.
+        chat.onRead = { channelId, upTo in
+            Task { await PushCenter.shared.takeBack(channelId, upTo: upTo) }
+        }
     }
 
     func start() {
@@ -65,12 +69,16 @@ final class Session {
     func saveSnapshot() {
         guard let snapshot = chat.snapshot(), let data = try? JSONEncoder().encode(snapshot) else { return }
         try? data.write(to: snapshotFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        // For the notification extension: where each channel is, and how many are here.
+        SharedDirectory(places: Dictionary(snapshot.channels.map { ($0.id, $0.name) }, uniquingKeysWith: { _, last in last }),
+                        members: snapshot.members.count).save()
     }
 
     /// Signing out leaves nothing of the account on the phone.
     func forget() {
         try? FileManager.default.removeItem(at: snapshotFile)
         try? FileManager.default.removeItem(at: URL.cachesDirectory.appending(path: "files"))
+        SharedDirectory.clear()
     }
 
     func end() {
@@ -86,14 +94,16 @@ final class Session {
         } else if !gateway.isConnected {
             gateway.reconnectNow()
         }
+        PushCenter.shared.refresh()
     }
 
-    /// Off screen the socket is closed cleanly, so the server knows at once; catching up happens
-    /// on the way back.
+    /// Off screen the socket is closed cleanly, so the server knows at once (and pushes from
+    /// then on); catching up happens on the way back. The badge becomes the server's count.
     func enteredBackground() {
         saveSnapshot()
         gateway.stop()
         chat.gatewayDisconnected()
+        PushCenter.shared.leftScreen(self)
     }
 
     /// A socket closed before the server spoke is a bad token or no network; the session check

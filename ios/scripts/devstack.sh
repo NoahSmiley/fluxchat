@@ -1,10 +1,13 @@
 #!/bin/sh
 # A private Flux server for the iPhone app's simulator runs and end-to-end tests: flux-server on
-# 127.0.0.1:5250 with its own database, signing in through the fake Athion on 5251. Nothing here
-# reaches the real athion.me or the production server.
+# 127.0.0.1:5250 with its own database, signing in through the fake Athion on 5251 and pushing
+# through the fake Apple push service on 5252, which hands each push to the simulator in
+# FLUX_SIMULATOR (if set). Nothing here reaches the real athion.me, Apple or the production server.
 #
-#   FLUX_SERVER_BIN=/path/to/flux-server ios/scripts/devstack.sh start [dir]
+#   FLUX_SERVER_BIN=/path/to/flux-server [FLUX_SIMULATOR=<udid>] ios/scripts/devstack.sh start [dir]
 #   ios/scripts/devstack.sh stop [dir]
+#
+# The pushes the fake service took are in <dir>/pushes.jsonl, one JSON object a line.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -16,10 +19,21 @@ start)
   mkdir -p "$dir/uploads"
   PORT=5251 node "$here/fake-athion.mjs" >"$dir/athion.log" 2>&1 &
   echo $! >"$dir/athion.pid"
+  # A team key of the stack's own, as Apple issues one (PKCS#8 P-256): the server signs provider
+  # tokens with it, and the fake service checks them with its public half.
+  openssl ecparam -name prime256v1 -genkey -noout 2>/dev/null | openssl pkcs8 -topk8 -nocrypt -out "$dir/apns.p8"
+  openssl ec -in "$dir/apns.p8" -pubout -out "$dir/apns.pub" 2>/dev/null
+  : >"$dir/pushes.jsonl"
+  PORT=5252 APNS_PUBLIC_KEY="$dir/apns.pub" APNS_KEY_ID=FAKEKEY123 APNS_TEAM_ID=8656625Z2P \
+    PUSH_LOG="$dir/pushes.jsonl" FLUX_SIMULATOR=${FLUX_SIMULATOR:-} \
+    node "$here/fake-apns.mjs" >"$dir/apns.log" 2>&1 &
+  echo $! >"$dir/apns.pid"
   # A `test-` secret turns on test-signup, which the app's debug sign-in and the seed use.
   env HOST=127.0.0.1 PORT=5250 PUBLIC_URL=http://127.0.0.1:5250 \
     DATABASE_PATH="$dir/flux.db" UPLOAD_DIR="$dir/uploads" \
     BETTER_AUTH_SECRET=test-ios-devstack ATHION_URL=http://127.0.0.1:5251 \
+    APNS_KEY_PATH="$dir/apns.p8" APNS_KEY_ID=FAKEKEY123 APNS_TEAM_ID=8656625Z2P \
+    APNS_ORIGIN=http://127.0.0.1:5252 \
     RUST_LOG=${RUST_LOG:-info} "$FLUX_SERVER_BIN" >"$dir/server.log" 2>&1 &
   echo $! >"$dir/server.pid"
   for _ in $(seq 1 50); do
@@ -33,7 +47,7 @@ start)
   exit 1
   ;;
 stop)
-  for name in server athion; do
+  for name in server apns athion; do
     if [ -f "$dir/$name.pid" ]; then
       kill "$(cat "$dir/$name.pid")" 2>/dev/null || true
       rm -f "$dir/$name.pid"

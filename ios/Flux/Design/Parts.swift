@@ -129,10 +129,7 @@ struct Avatar: View {
     }
 
     static func initials(of name: String) -> String {
-        let words = name.split(whereSeparator: \.isWhitespace)
-        guard let first = words.first?.first else { return "?" }
-        let last = words.count > 1 ? words.last?.first.map(String.init) ?? "" : ""
-        return (String(first) + last).uppercased()
+        Monogram.initials(of: name)
     }
 }
 

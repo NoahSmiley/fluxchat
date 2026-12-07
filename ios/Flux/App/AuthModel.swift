@@ -2,6 +2,7 @@ import AuthenticationServices
 import FluxProtocol
 import Observation
 import UIKit
+import UserNotifications
 
 /// Who is signed in. Sign-in is Athion's, as on the desktop: the server hands out a one-time
 /// code and a page to approve it on, the page opens in a sign-in sheet, and the app polls with
@@ -36,7 +37,12 @@ final class AuthModel {
         guard !restored else { return }
         restored = true
         #if DEBUG
-        if UserDefaults.standard.bool(forKey: "FluxSignedOut") { Keychain.clear() }
+        if UserDefaults.standard.bool(forKey: "FluxSignedOut") {
+            Keychain.clear()
+            // A fresh start, for tests and screenshots: nothing left on the lock screen or the icon.
+            UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+            try? await UNUserNotificationCenter.current().setBadgeCount(0)
+        }
         // A development server's session, for looking at screens (`-FluxDevToken <token>`).
         if let token = UserDefaults.standard.string(forKey: "FluxDevToken"),
            let user = try? await api.signedIn(as: token).currentUser() {
@@ -95,7 +101,6 @@ final class AuthModel {
             if Task.isCancelled { return }
             switch try? await api.pollSignIn(code: login.code) {
             case .complete(let signedIn)?:
-                Keychain.save(.init(token: signedIn.token, user: signedIn.user))
                 begin(signedIn)
                 return
             case .expired?:
@@ -115,7 +120,6 @@ final class AuthModel {
         error = nil
         do {
             let signedIn = try await api.signInLocally(username: username)
-            Keychain.save(.init(token: signedIn.token, user: signedIn.user))
             begin(signedIn)
         } catch {
             self.error = (error as? APIError)?.message ?? "Local sign-in failed"
@@ -126,23 +130,29 @@ final class AuthModel {
     func signOut() async {
         guard let session else { return }
         session.end()
+        // While the token still works: this phone stops being pushed to.
+        await PushCenter.shared.signedOut(session)
         session.forget()
         try? await session.api.signOut()
         Keychain.clear()
         phase = .signedOut
     }
 
+    /// Kept in the Keychain with the server it is for, which the notification extension reads.
     private func begin(_ signedIn: SignedIn) {
+        Keychain.save(.init(token: signedIn.token, user: signedIn.user, server: AppConfig.serverURL))
         let session = Session(signedIn: signedIn, serverURL: AppConfig.serverURL) { [weak self] in
             // The server no longer takes the token (signed out elsewhere, or 30 days passed).
             guard let self, let session = self.session else { return }
             session.end()
+            Task { await PushCenter.shared.signedOut(session) }
             session.forget()
             Keychain.clear()
             self.phase = .signedOut
         }
         phase = .signedIn(session)
         session.start()
+        PushCenter.shared.signedIn(session)
     }
 }
 

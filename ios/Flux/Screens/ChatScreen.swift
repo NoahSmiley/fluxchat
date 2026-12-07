@@ -27,7 +27,8 @@ struct ChatScreen: View {
     @State private var opening: String?
 
     var body: some View {
-        let name = chat.channel(channelId)?.name ?? ""
+        // A thread opened from a notification isn't in the channel list: the notification named it.
+        let name = chat.channel(channelId)?.name ?? PushCenter.shared.placeNames[channelId] ?? ""
         let history = chat.histories[channelId]
         VStack(spacing: 0) {
             ZStack {

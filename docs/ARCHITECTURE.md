@@ -822,10 +822,11 @@ routes answer 404.
 ## iPhone app (`ios/`)
 
 SwiftUI for iOS 18 and later, generated with XcodeGen from `ios/project.yml` (bundle `me.athion.flux`,
-team 8656625Z2P). It has Athion sign-in, the channel list with unread and mention counts, history and
-live messages, formatting, sending, uploads, link embeds, replies, editing and deleting, reactions,
-@ and :emoji: suggestions, search, typing, presence, status, notification settings, stickers,
-forwarded messages and polls; voice, DMs and push come later.
+its notification extension `me.athion.flux.notifications`, team 8656625Z2P). It has Athion sign-in,
+the channel list with unread and mention counts, history and live messages, formatting, sending,
+uploads, link embeds, replies, editing and deleting, reactions, @ and :emoji: suggestions, search,
+typing, presence, status, notification settings, stickers, forwarded messages, polls, and push
+notifications with the app badge; voice and DMs come later.
 
 - **FluxKit** (`ios/FluxKit`) is a Swift package whose tests run on the Mac with `swift test`.
   `FluxProtocol` holds the server's JSON (models, gateway events both ways, REST) and the gateway
@@ -843,7 +844,8 @@ forwarded messages and polls; voice, DMs and push come later.
   - Athion's page opens in `ASWebAuthenticationSession`, which shares Safari's cookies. Athion's page
     ends on "You can close this tab", so the app closes the sheet itself when the poll returns the
     session.
-  - The token is kept in the Keychain, on this device only, readable after the first unlock.
+  - The token is kept in the Keychain with the server it is for, on this device only, readable after
+    the first unlock, in a group the notification extension shares (`ios/Shared`).
   - Debug builds also offer Sign in locally.
 - **Gateway.** One `URLSessionWebSocketTask`, with the token in `Authorization`.
   - Keepalive: the server answers WebSocket pings but never the app-level `ping`. So a WebSocket ping
@@ -889,12 +891,54 @@ forwarded messages and polls; voice, DMs and push come later.
   - Inter's variable font is used with its weight and optical size set as the browser sets them.
   - Lucide icons are drawn at stroke 1.75 (`ios/scripts/icons.mjs`).
   - The app icon is the desktop's mark (`ios/scripts/app-icon.swift`).
-- **Checking it.** `ios/scripts/selftest.sh` regenerates the project and starts a private server with a
-  fake Athion on 127.0.0.1:5250 and 5251 (`ios/scripts/devstack.sh`). It then runs FluxKit's tests and
-  the app's end-to-end UI tests in a simulator, and prints `failures=0`. Tests make no sound: the
-  simulator's keyboard clicks and lock sound are off, and the app runs with `-FluxSilent` (videos
-  muted, web players unable to start). Debug builds talk to
-  127.0.0.1:5250 (`-FluxServerURL` points them elsewhere); release builds talk to flux.athion.me.
+- **Push notifications** (the server's side is "Push notifications", above).
+  - Registering: after the first sign-in the system asks once whether Flux may notify. A phone that
+    may registers its APNs token for the session (`PUT /api/push/devices/{token}`, at every sign-in
+    and return to the screen, since the token can change), with the environment it was built for:
+    sandbox when its provisioning profile says development (and in the simulator), production for
+    TestFlight and the App Store, whose builds carry no profile. One that may not is taken off the
+    server; signing out takes it off, clears the badge and removes Flux's notifications.
+  - The extension (`ios/FluxNotifications`) fills in each push, which carries ids only: it reads the
+    session from the Keychain group both share and fetches the message (`GET /api/messages/{id}`). It
+    shows it as a communication notification: the sender's picture (or their initials, drawn as the
+    app's avatar draws them, in Inter from the app's bundle), their name, and under it the channel's
+    ("general", or "Mentioned you – general" when it mentions this person), then the text as the
+    desktop's notifications put it (`NotificationText` in FluxChat: marks gone, spoilers named, a
+    reply's quote left out, "Poll: ...", "Sticker", "Sent a photo"). A channel is donated as a group
+    whose picture is the sender's, since a group's notification shows the group's picture. If the
+    message can't be had in time it says where, from the channel names the app keeps in the App Group
+    (`SharedDirectory`): "New message in general".
+  - DMs: the extension finds the conversation and the sealed message and hands them to `DMOpening`,
+    where Phase 5 opens them with the phone's DM keys. Until then it says who wrote, "New direct
+    message", and offers only Mark as read.
+  - On a notification: a tap opens its channel; Reply sends over REST (`POST
+    /api/channels/{id}/messages` with a nonce) and reads the channel up to it; Mark as read acks the
+    message. Both work with the app started only for them, from the Keychain's session. On screen, a
+    push for the open channel shows nothing; others show as banners.
+  - The badge is the server's count (`read_states::badge`): pushes carry it, the app sets it from
+    `GET /api/me/badge` as it leaves the screen, and a read on any device sends the new one. Reading a
+    channel, here or elsewhere, takes its notifications back from the lock screen and Notification
+    Center (the read push wakes the app to do it); the extension notes each message's time for that.
+  - Signing: `Flux.entitlements` holds push, Communication Notifications, the App Group
+    `group.me.athion.flux` and the Keychain group; the extension's holds the App Group and the
+    Keychain group. Until those identifiers are registered, a build for a phone is signed with the
+    team's wildcard profile with `FLUX_ENTITLEMENTS=-wildcard` (the `-wildcard.entitlements` files:
+    the Keychain group only), which gets no pushes. Simulators take the full set.
+- **Checking it.** `ios/scripts/selftest.sh` regenerates the project, makes a simulator and starts a
+  private server with a fake Athion and a fake Apple push service on 127.0.0.1:5250 to 5252
+  (`ios/scripts/devstack.sh`). The server pushes to the fake service as to Apple (HTTP/2, provider
+  tokens signed with a key made for the run, checked as Apple checks them; a token starting `dead`
+  is answered 410), which records each push and hands it to the simulator with `simctl push`. It then
+  runs FluxKit's tests, the extension's tests inside the app (`FluxNotificationsTests`) and the app's
+  end-to-end UI tests, and prints `failures=0`. A simulator never runs a notification extension for
+  `simctl push` (it adds the push to the notification center itself), nor wakes an app for a
+  `content-available` push (it asks for a background fetch), so those two are run by hand in
+  `FluxNotificationsTests`: the extension against the dev server, and the app's handling of a read
+  push. Everything else of a push (delivery, the badge, taps, Reply) runs through the simulator.
+  Tests make no sound: the simulator's keyboard clicks and lock sound are off, the app runs with
+  `-FluxSilent` (videos muted, web players unable to start), and the fake push service leaves out
+  every push's sound. Debug builds talk to 127.0.0.1:5250 (`-FluxServerURL` points them elsewhere);
+  release builds talk to flux.athion.me.
 
 ## Deployment and releases
 

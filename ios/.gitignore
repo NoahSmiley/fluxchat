@@ -1,6 +1,7 @@
 # Made by `xcodegen generate` from project.yml.
 Flux.xcodeproj/
 Flux/Resources/Info.plist
+FluxNotifications/Info.plist
 # Builds and test results.
 build/
 DerivedData/

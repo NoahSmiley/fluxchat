@@ -5,6 +5,8 @@ import UIKit
 
 @main
 struct FluxApp: App {
+    /// Notifications: the device token, pushes, taps (PushCenter).
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var auth = AuthModel()
 
     init() {

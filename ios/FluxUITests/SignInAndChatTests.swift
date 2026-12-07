@@ -231,6 +231,13 @@ final class SignInAndChatTests: XCTestCase {
 
     override func setUp() {
         continueAfterFailure = false
+        // After sign-in the system asks once whether Flux may notify; in a new simulator that
+        // question can stand over the screen these tests use.
+        addUIInterruptionMonitor(withDescription: "Notifications") { alert in
+            guard alert.buttons["Allow"].exists else { return false }
+            alert.buttons["Allow"].tap()
+            return true
+        }
     }
 
     private func tapContinue(in apps: [XCUIApplication], timeout: TimeInterval = 15) -> Bool {

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The app's capabilities, which me.athion.flux must have registered: push (Xcode signs
+     production into App Store builds), sender pictures on notifications, the App Group the
+     notification extension shares, and the Keychain group both read the sign-in from. A build
+     signed with the team's wildcard profile uses Flux-wildcard.entitlements instead. -->
+<plist version="1.0">
+<dict>
+	<key>aps-environment</key>
+	<string>development</string>
+	<key>com.apple.developer.usernotifications.communication</key>
+	<true/>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.me.athion.flux</string>
+	</array>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)me.athion.flux</string>
+	</array>
+</dict>
+</plist>
