@@ -2110,6 +2110,18 @@ export class DMKeyAccount {
       return true;
     }
     const known = this.contacts()[userId];
+    // No change waits, yet the code compared was for a key other than the one kept here: the one
+    // the server names as theirs now, which this computer took for an older key of theirs (one a
+    // server swapped in at first sight hid it, say). The codes matching is the person's word that
+    // it is theirs: it is kept, verified, and sealed to from now on.
+    if (verified && known && id && id !== known.keyId && id === this.shown.get(userId)) {
+      const info = await this.their(userId).catch(() => null);
+      if (info?.current?.id !== id) return false;
+      const seen = [...new Set([...(known.seen ?? []), id])];
+      await this.remember(userId, { ...known, keyId: id, publicKey: info.current.wire, setUp: known.setUp || info.setUp, seenAt: after(known), seen, verified: true });
+      this.changed();
+      return true;
+    }
     if (!known || known.keyId !== id) return false;
     if (verified && !known.verified) await this.remember(userId, { ...known, verified: true, seenAt: after(known) });
     return true;

@@ -682,6 +682,49 @@ describe("DM keys, hardened", () => {
     await expect(mac.send(DM, "bob", "the door code")).rejects.toBeInstanceOf(SendHeld);
   });
 
+  it("accepts the key whose code the person compared when no change waits: after a server that swapped a key in at first sight is honest again, the codes matching moves Alice to Bob's own", async () => {
+    const server = setting();
+    let swapped: string | null = null;
+    const honest = server.apiFor.bind(server);
+    // To Alice only, while it chooses: Bob set up, under the server's key.
+    server.apiFor = (userId: string) => {
+      const api = honest(userId);
+      return new Proxy(api, {
+        get: (target, name: keyof DMKeysApi) => (name === "getPublicKeys" && userId === "alice"
+          ? async (id: string) => {
+            const real = await target.getPublicKeys(id);
+            return id === "bob" && swapped ? { current: swapped, setUp: true, keys: [{ publicKey: swapped }, ...real.keys] } : real;
+          }
+          : target[name]),
+      });
+    };
+    const pc = new Computer(server, "Bob's PC");
+    await pc.signIn("bob");
+    await pc.account.setUp(generateRecoveryKey());
+    const bobKey = await keyId_(server.user("bob").current!);
+    // Alice first sees Bob through the lie: his key is taken on trust (todo.md).
+    swapped = toWireKey((await newStoredKey()).publicKey);
+    const mac = new Computer(server, "Mac");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    const fooled = await mac.send(DM, "bob", "first");
+    expect(messageHeader(fooled.ciphertext)?.to).toBe(await keyId_(swapped));
+    // The server is honest again. Bob's own key looks like an older one of his here, so no change
+    // waits, and Alice goes on sealing to the server's.
+    swapped = null;
+    await mac.account.theirKeyChanged("bob");
+    expect(mac.account.notices.has("bob")).toBe(false);
+    expect(await pc.read(await mac.send(DM, "bob", "still not to you"), "alice")).not.toBe("still not to you");
+    // The code she reads to Bob is for his own key, and it matches his: saying so accepts it.
+    const shown = await mac.account.safetyCodeFor("bob");
+    expect(shown?.keyId).toBe(bobKey);
+    expect(await mac.account.acknowledge("bob", bobKey, true)).toBe(true);
+    expect(mac.account.local!.contacts.bob ?? mac.account.ring!.contacts.bob).toMatchObject({ keyId: bobKey, verified: true });
+    expect(await pc.read(await mac.send(DM, "bob", "now to you"), "alice")).toBe("now to you");
+    // Without having compared that code, nothing changes.
+    expect(await mac.account.acknowledge("bob", await keyId_(toWireKey((await newStoredKey()).publicKey)), true)).toBe(false);
+  });
+
   it("says it set up inside a v1 message to someone the server says isn't, and a 0.6 app reads the text as written", async () => {
     const server = setting();
     // To Bob, Alice never set up.

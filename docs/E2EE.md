@@ -751,7 +751,11 @@ points. Both see the same code; it changes when either key changes. Verify, in t
 header, shows it at any time; it is there while this computer holds the account's key (ready or not
 yet set up), not while it is locked or the server predates key backups. A code is worked out for one key
 of theirs, and "The codes match" accepts that key and no other, marking it verified: if their key
-changes while the dialog is open, the new one waits for its own code.
+changes while the dialog is open, the new one waits for its own code. It accepts it when no change
+waits too: the server names as theirs a key this computer took for an older one of theirs, and sends
+went on to the one accepted. That is how a computer gets off a key a lying server handed it at first
+sight (their own key, listed then, looks older), once the server is honest again: its code doesn't
+match theirs until then.
 
 ## Re-sharing history
 
