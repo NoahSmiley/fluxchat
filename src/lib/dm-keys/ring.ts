@@ -145,14 +145,22 @@ export async function soundRing(ring: Ring): Promise<Ring | null> {
   return current ? { ...ring, keys } : null;
 }
 
-/** The later sighting of each contact wins; of two at the same moment, a set-up one (that is one way). */
+/**
+ * The later sighting of each contact wins; of two at the same moment, a set-up one (that is one
+ * way). The keys of theirs that opened messages (`opened`) are kept from both: one computer's
+ * newer sighting doesn't cost another the key an earlier message of theirs needs (each computer
+ * still opens with only the keys it counts for them).
+ */
 export function mergeContacts(a: Record<string, ContactKey>, b: Record<string, ContactKey>): Record<string, ContactKey> {
   // A sighting dated in the future would win every merge for good: it is ignored.
   const out = Object.fromEntries(Object.entries(a).filter(([, c]) => !fromTheFuture(c)));
   for (const [userId, contact] of Object.entries(b)) {
     if (fromTheFuture(contact)) continue;
     const kept = out[userId];
-    if (!kept || kept.seenAt < contact.seenAt || (kept.seenAt === contact.seenAt && !kept.setUp && contact.setUp)) out[userId] = contact;
+    const newer = !kept || kept.seenAt < contact.seenAt || (kept.seenAt === contact.seenAt && !kept.setUp && contact.setUp);
+    const [winner, other] = newer ? [contact, kept] : [kept, contact];
+    const opened = [...new Set([...(other?.opened ?? []), ...(winner.opened ?? [])])].slice(-MAX_OPENED);
+    out[userId] = opened.length ? { ...winner, opened } : winner;
   }
   return out;
 }
