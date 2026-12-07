@@ -361,6 +361,37 @@ describe("loadMoreMessages", () => {
     expect(shown).toEqual(["with reactions"]);
   });
 
+  it("takes an older page's reactions from the page, without asking again", async () => {
+    useChatStore.setState({ activeChannelId: "ch1", hasMoreMessages: true, messageCursor: "c1", messages: [message({ id: "m2" })] });
+    mockedApi.getMessages.mockResolvedValue({
+      items: [message({ id: "m1" })], hasMore: false, cursor: null,
+      reactions: [{ id: "r1", messageId: "m1", userId: "u2", emoji: "👍", createdAt: "" }],
+    });
+
+    await useChatStore.getState().loadMoreMessages();
+
+    expect(mockedApi.getReactions).not.toHaveBeenCalled();
+    expect(useChatStore.getState().reactions.m1).toEqual([{ emoji: "👍", userIds: ["u2"] }]);
+  });
+
+  it("shows a channel's first page with the reactions it brings, in one step", async () => {
+    useChatStore.setState({ activeServerId: "s1", channels: [channel({ id: "ch1" })] });
+    mockedApi.getMessages.mockResolvedValue({
+      items: [message({ id: "m1" })], hasMore: false, cursor: null,
+      reactions: [{ id: "r1", messageId: "m1", userId: "u2", emoji: "🎉", createdAt: "" }],
+    });
+    const shown: string[] = [];
+    const unsubscribe = useChatStore.subscribe((s) => {
+      if (s.messages.some((m) => m.id === "m1")) shown.push(s.reactions.m1 ? "with reactions" : "without");
+    });
+
+    await useChatStore.getState().selectChannel("ch1");
+    unsubscribe();
+
+    expect(mockedApi.getReactions).not.toHaveBeenCalled();
+    expect(shown[0]).toBe("with reactions");
+  });
+
   it("shows an older page without reactions when they can't be had", async () => {
     useChatStore.setState({ activeChannelId: "ch1", hasMoreMessages: true, messageCursor: "c1", messages: [message({ id: "m2" })] });
     mockedApi.getMessages.mockResolvedValue({ items: [message({ id: "m1" })], hasMore: false, cursor: null });

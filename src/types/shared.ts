@@ -209,6 +209,11 @@ export interface PaginatedResponse<T> {
   hasMore: boolean;
 }
 
+/** A page of a channel's messages with their reactions, so both show at once (older servers sent none). */
+export interface MessagesPage extends PaginatedResponse<Message> {
+  reactions?: Reaction[];
+}
+
 export interface ActivityInfo {
   name: string;
   activityType: "playing" | "listening";

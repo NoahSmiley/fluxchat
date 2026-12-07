@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { Message, PaginatedResponse, Reaction, ServerWithRole } from "@/types/shared.js";
+import type { Message, MessagesPage, Reaction, ServerWithRole } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
 import { gateway } from "@/lib/ws.js";
 import { dbg } from "@/lib/debug.js";
@@ -49,25 +49,28 @@ export function prefetchServers() {
 }
 
 /** A channel's first page already on its way (selectServer asks before rendering the channel list). */
-let firstPage: { channelId: string; page: Promise<PaginatedResponse<Message>> } | null = null;
+let firstPage: { channelId: string; page: Promise<MessagesPage> } | null = null;
 
 /**
- * Shows the open channel's first page once it's in, then its reactions (asked for before the
- * messages render). `shown`: the channel's snapshot is on screen, and a failed refresh leaves it
- * there; otherwise the list says the page couldn't load.
+ * Shows the open channel's first page once it's in, with its reactions, which the page brings.
+ * (From a server that sends none, they are asked for before the messages render, and shown when
+ * they come.) `shown`: the channel's snapshot is on screen, and a failed refresh leaves it there;
+ * otherwise the list says the page couldn't load.
  */
-async function showFirstPage(channelId: string, pending: Promise<PaginatedResponse<Message>>, shown: boolean) {
+async function showFirstPage(channelId: string, pending: Promise<MessagesPage>, shown: boolean) {
   const { getState: get, setState: set } = useChatStore;
   try {
     const page = await pending;
     if (get().activeChannelId !== channelId) return;
-    const reactionsPending = page.items.length > 0 ? api.getReactions(page.items.map((m) => m.id)) : null;
+    const brought = page.reactions ? groupReactions(page.reactions) : null;
+    const reactionsPending = !brought && page.items.length > 0 ? api.getReactions(page.items.map((m) => m.id)) : null;
     reactionsPending?.catch(() => {});
     // Coming back to a channel its snapshot is on screen: messages that haven't changed keep
     // their objects, so their rows don't render again.
     set((s) => ({
       messages: reuseMessages(page.items, s.messages), hasMoreMessages: page.hasMore, messageCursor: page.cursor,
       loadingMessages: false, messagesLoad: "done",
+      ...(brought && { reactions: reuseReactions(brought, s.reactions) }),
     }));
     snapshotChannel(channelId, get());
     if (!reactionsPending) return;
@@ -239,10 +242,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
       const page = await api.getMessages(channelId, messageCursor ?? undefined);
       if (get().activeChannelId !== channelId) return;
       // An older page shows with its reactions, in one layout: reactions landing a moment after
-      // would grow rows above what you are reading. Without them (the request failed) it shows as is.
-      const reactions = page.items.length > 0
-        ? groupReactions(await api.getReactions(page.items.map((m) => m.id)).catch(() => []))
-        : {};
+      // would grow rows above what you are reading. The page brings them; from a server that
+      // sends none they are asked for first (and if that fails, it shows without).
+      const reactions = groupReactions(page.reactions ?? (page.items.length > 0
+        ? await api.getReactions(page.items.map((m) => m.id)).catch(() => [])
+        : []));
       if (get().activeChannelId !== channelId) return;
       // The messages already shown keep their reaction lists (and their rows don't render again).
       set((s) => ({

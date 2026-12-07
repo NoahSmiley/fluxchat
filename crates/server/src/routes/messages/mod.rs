@@ -61,13 +61,38 @@ async fn with_attachments(
         .collect())
 }
 
+/// A page of a channel's messages, with their reactions, so a client shows them together: a
+/// second request for the reactions would add a round trip, and reactions arriving after the
+/// messages grow rows that are already on screen.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessagesPage {
+    #[serde(flatten)]
+    page: PaginatedResponse<MessageWithAttachments>,
+    reactions: Vec<Reaction>,
+}
+
+/// The reactions to the messages `ids`, read in one query.
+async fn reactions_for(db: &SqlitePool, ids: &[&str]) -> sqlx::Result<Vec<Reaction>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut sql = QueryBuilder::<Sqlite>::new("SELECT * FROM reactions WHERE message_id IN (");
+    let mut binds = sql.separated(", ");
+    for id in ids {
+        binds.push_bind(*id);
+    }
+    binds.push_unseparated(")");
+    sql.build_query_as().fetch_all(db).await
+}
+
 /// GET /api/channels/{channelId}/messages
 pub async fn list_messages(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(channel_id): Path<String>,
     Query(query): Query<PageQuery>,
-) -> AppResult<Json<PaginatedResponse<MessageWithAttachments>>> {
+) -> AppResult<Json<MessagesPage>> {
     membership::require_channel_access(&state.db, &user.id, &channel_id).await?;
     let page = PaginatedResponse::load(
         &state.db,
@@ -76,10 +101,15 @@ pub async fn list_messages(
         |m: &Message| &m.created_at,
     )
     .await?;
-    Ok(Json(PaginatedResponse {
-        items: with_attachments(&state.db, page.items).await?,
-        cursor: page.cursor,
-        has_more: page.has_more,
+    let ids: Vec<&str> = page.items.iter().map(|m| m.id.as_str()).collect();
+    let reactions = reactions_for(&state.db, &ids).await?;
+    Ok(Json(MessagesPage {
+        page: PaginatedResponse {
+            items: with_attachments(&state.db, page.items).await?,
+            cursor: page.cursor,
+            has_more: page.has_more,
+        },
+        reactions,
     }))
 }
 
@@ -114,12 +144,5 @@ pub async fn get_reactions(
     for channel_id in &channel_ids {
         membership::require_channel_access(&state.db, &user.id, channel_id).await?;
     }
-
-    let mut sql = QueryBuilder::<Sqlite>::new("SELECT * FROM reactions WHERE message_id IN (");
-    let mut binds = sql.separated(", ");
-    for id in ids {
-        binds.push_bind(id);
-    }
-    binds.push_unseparated(")");
-    Ok(Json(sql.build_query_as().fetch_all(&state.db).await?))
+    Ok(Json(reactions_for(&state.db, &ids).await?))
 }
