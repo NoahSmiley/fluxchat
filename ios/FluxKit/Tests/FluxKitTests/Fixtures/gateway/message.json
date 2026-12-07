@@ -1,0 +1,11 @@
+{
+  "type": "message",
+  "message": {
+    "id": "cb10d41c-45d2-4cb6-8d80-253009c4863a",
+    "channelId": "e0a5dd44-4b9a-4a06-b03e-e1da8b675c63",
+    "senderId": "dbc45958-0a48-4d2d-abb2-4e69bf970e8e",
+    "content": "First light on the new build",
+    "createdAt": "2026-12-07T17:31:45.084330+00:00",
+    "editedAt": null
+  }
+}

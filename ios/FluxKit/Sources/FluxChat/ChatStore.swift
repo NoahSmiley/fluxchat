@@ -1,0 +1,376 @@
+import Foundation
+import Observation
+import FluxProtocol
+
+/// What the chat state reads from the server. `APIClient` in the app, a fake in tests.
+public protocol ChatService: Sendable {
+    func servers() async throws -> [Server]
+    func channels(serverId: String) async throws -> [Channel]
+    func members(serverId: String) async throws -> [Member]
+    func customEmojis(serverId: String) async throws -> [CustomEmoji]
+    func emojiFavorites() async throws -> EmojiFavorites
+    func messages(channelId: String, before cursor: String?) async throws -> MessagesPage
+}
+
+extension APIClient: ChatService {}
+
+/// Where the chat state sends gateway events. `Gateway` in the app, a fake in tests.
+@MainActor
+public protocol EventSending: AnyObject {
+    var isConnected: Bool { get }
+    @discardableResult func send(_ event: ClientEvent) -> Bool
+}
+
+extension Gateway: EventSending {}
+
+public enum LoadState: Equatable, Sendable {
+    case loading
+    case loaded
+    case failed(String)
+}
+
+/// What is loaded of one channel: a run of its newest messages, oldest first, and their reactions.
+public struct ChannelHistory: Equatable, Sendable {
+    public internal(set) var messages: [Message] = []
+    public internal(set) var reactions: [String: [ReactionGroup]] = [:]
+    /// Older messages exist before the first loaded one.
+    public internal(set) var hasMore = false
+    public internal(set) var firstPage: LoadState = .loading
+    public internal(set) var loadingOlder = false
+    public internal(set) var olderFailed = false
+    /// The socket dropped since this was loaded, so messages may be missing: opening it loads again.
+    var stale = false
+
+    public init() {}
+}
+
+/// The community as this person sees it: channels, members, and the history of the channels
+/// they have opened, kept current by the gateway's events. History comes from REST; everything
+/// after it from the gateway, merged by message id, so the two can overlap without a message
+/// showing twice or going missing.
+@MainActor
+@Observable
+public final class ChatStore {
+    public let me: User
+    public private(set) var community: Server?
+    public private(set) var channels: [Channel] = []
+    public private(set) var members: [String: Member] = [:]
+    public private(set) var customEmojis: [CustomEmoji] = []
+    /// The standard emoji this person favorited, most recent first.
+    public private(set) var favoriteEmoji: [String] = []
+    public private(set) var state: LoadState = .loading
+    public private(set) var histories: [String: ChannelHistory] = [:]
+    public private(set) var presence: [String: String] = [:]
+    public private(set) var isConnected = false
+    /// What the server last refused, in its words ("Message too long"), until the next send.
+    public private(set) var notice: String?
+
+    @ObservationIgnored private let service: any ChatService
+    @ObservationIgnored private weak var gateway: (any EventSending)?
+    @ObservationIgnored private var subscribed: Set<String> = []
+    @ObservationIgnored private var openChannelId: String?
+    @ObservationIgnored private var loading = false
+
+    public init(me: User, service: any ChatService, gateway: any EventSending) {
+        self.me = me
+        self.service = service
+        self.gateway = gateway
+    }
+
+    /// Text channels and their categories, in the sidebar's order.
+    public var channelRows: [ChannelRow] { ChannelTree.rows(channels) }
+
+    public func channel(_ id: String) -> Channel? { channels.first { $0.id == id } }
+
+    public func name(of userId: String) -> String {
+        members[userId]?.username ?? (userId == me.id ? me.username : "Someone")
+    }
+
+    public func image(of userId: String) -> String? {
+        members[userId]?.image ?? (userId == me.id ? me.image : nil)
+    }
+
+    // MARK: Loading
+
+    /// The community, its channels and members. Called at sign-in and again after every
+    /// reconnect, since any of them may have changed while the socket was down.
+    public func load() async {
+        guard !loading else { return }
+        loading = true
+        defer { loading = false }
+        let community: Server
+        do {
+            guard let first = try await service.servers().first else {
+                state = .failed("You aren't in a community yet.")
+                return
+            }
+            community = first
+            async let channels = service.channels(serverId: community.id)
+            async let members = service.members(serverId: community.id)
+            let (loadedChannels, loadedMembers) = try await (channels, members)
+            self.community = community
+            self.channels = loadedChannels
+            self.members = Dictionary(loadedMembers.map { ($0.userId, $0) }, uniquingKeysWith: { _, last in last })
+            state = .loaded
+        } catch {
+            if self.community == nil { state = .failed("Couldn't load the channels.") }
+            return
+        }
+        subscribeToText()
+        // The rest only adds to what shows; the channels work without it.
+        if let emojis = try? await service.customEmojis(serverId: community.id) { customEmojis = emojis }
+        if let favorites = try? await service.emojiFavorites() { favoriteEmoji = favorites.standard }
+    }
+
+    // MARK: The gateway
+
+    public func gatewayConnected() {
+        isConnected = true
+        // Subscriptions belonged to the old socket.
+        subscribed = []
+        subscribeToText()
+        for id in histories.keys where id != openChannelId {
+            histories[id]?.stale = true
+        }
+        let open = openChannelId
+        Task { [weak self] in
+            await self?.load()
+            if let open { await self?.loadNewest(open) }
+        }
+    }
+
+    public func gatewayDisconnected() {
+        isConnected = false
+    }
+
+    /// Every text channel, not only the open one, as the desktop does: new messages anywhere
+    /// arrive while the app is open.
+    private func subscribeToText() {
+        guard let gateway, gateway.isConnected else { return }
+        for channel in channels where channel.type == .text && !subscribed.contains(channel.id) {
+            if gateway.send(.joinChannel(channelId: channel.id)) { subscribed.insert(channel.id) }
+        }
+    }
+
+    // MARK: A channel's history
+
+    /// Subscribed first, then the newest page asked for: nothing sent in between is missed.
+    public func open(_ channelId: String) async {
+        openChannelId = channelId
+        if let gateway, gateway.isConnected, !subscribed.contains(channelId), gateway.send(.joinChannel(channelId: channelId)) {
+            subscribed.insert(channelId)
+        }
+        let history = histories[channelId]
+        if history == nil || history?.stale == true || history?.firstPage != .loaded {
+            await loadNewest(channelId)
+        }
+    }
+
+    public func close(_ channelId: String) {
+        if openChannelId == channelId { openChannelId = nil }
+    }
+
+    public func loadNewest(_ channelId: String) async {
+        if histories[channelId] == nil { histories[channelId] = ChannelHistory() }
+        if histories[channelId]?.messages.isEmpty == true { histories[channelId]?.firstPage = .loading }
+        do {
+            let page = try await service.messages(channelId: channelId, before: nil)
+            mergeNewest(page, into: channelId)
+        } catch {
+            if histories[channelId]?.messages.isEmpty ?? true {
+                histories[channelId]?.firstPage = .failed("Couldn't load messages.")
+            }
+        }
+    }
+
+    public func loadOlder(_ channelId: String) async {
+        guard let history = histories[channelId], history.hasMore, !history.loadingOlder,
+              let cursor = history.messages.first?.createdAt else { return }
+        histories[channelId]?.loadingOlder = true
+        histories[channelId]?.olderFailed = false
+        do {
+            let page = try await service.messages(channelId: channelId, before: cursor)
+            guard var current = histories[channelId] else { return }
+            let known = Set(current.messages.map(\.id))
+            current.messages = page.items.filter { !known.contains($0.id) } + current.messages
+            for (id, groups) in Reactions.grouped(page.reactions) where current.reactions[id] == nil {
+                current.reactions[id] = groups
+            }
+            current.hasMore = page.hasMore
+            current.loadingOlder = false
+            histories[channelId] = current
+        } catch {
+            histories[channelId]?.loadingOlder = false
+            histories[channelId]?.olderFailed = true
+        }
+    }
+
+    /// The newest page into what is loaded. A page covers its span of time completely, so a
+    /// loaded message inside that span which the page lacks was deleted meanwhile. When the page
+    /// doesn't reach what was loaded (more arrived than a page holds), the gap can't be filled
+    /// from here: the history starts over from the page.
+    func mergeNewest(_ page: MessagesPage, into channelId: String) {
+        var history = histories[channelId] ?? ChannelHistory()
+        let pageIds = Set(page.items.map(\.id))
+        let pageGroups = Reactions.grouped(page.reactions)
+        let oldest = page.items.first.flatMap { Timestamp.parse($0.createdAt) }
+        let newest = page.items.last.flatMap { Timestamp.parse($0.createdAt) }
+        let overlaps = history.messages.contains { pageIds.contains($0.id) }
+
+        // Messages newer than the page arrived over the gateway while it loaded.
+        let arrivedSince = history.messages.filter { message in
+            guard !pageIds.contains(message.id) else { return false }
+            guard let newest else { return true }
+            return (Timestamp.parse(message.createdAt) ?? .distantFuture) > newest
+        }
+
+        if history.messages.isEmpty || (!overlaps && page.hasMore) {
+            history.messages = page.items + arrivedSince
+            history.reactions = pageGroups.merging(
+                arrivedSince.compactMap { m in history.reactions[m.id].map { (m.id, $0) } },
+                uniquingKeysWith: { page, _ in page }
+            )
+            history.hasMore = page.hasMore
+        } else {
+            let before = history.messages.filter { message in
+                guard !pageIds.contains(message.id), let oldest, let time = Timestamp.parse(message.createdAt) else { return false }
+                return time < oldest
+            }
+            history.messages = (page.hasMore ? before : []) + page.items + arrivedSince
+            for message in page.items {
+                history.reactions[message.id] = pageGroups[message.id]
+            }
+            // Older than what was loaded exists only if it did before, and the page doesn't say
+            // the channel begins inside it.
+            history.hasMore = page.hasMore && history.hasMore
+        }
+        history.firstPage = .loaded
+        history.stale = false
+        histories[channelId] = history
+    }
+
+    // MARK: Sending
+
+    /// Sends a message over the gateway. False when the socket is down, so the composer keeps
+    /// the text; the message shows when the server sends it back.
+    @discardableResult
+    public func send(_ text: String, to channelId: String) -> Bool {
+        let content = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !content.isEmpty, let gateway, gateway.isConnected else { return false }
+        notice = nil
+        return gateway.send(.sendMessage(channelId: channelId, content: content))
+    }
+
+    public func reactions(of message: Message) -> [ReactionGroup] {
+        histories[message.channelId]?.reactions[message.id] ?? []
+    }
+
+    /// Adds this person's reaction, or takes it back. It shows at once; the server's echo of it
+    /// changes nothing.
+    public func toggleReaction(_ emoji: String, on message: Message) {
+        guard let gateway, gateway.isConnected else { return }
+        let groups = reactions(of: message)
+        let mine = groups.first { $0.emoji == emoji }?.userIds.contains(me.id) ?? false
+        let event: ClientEvent = mine
+            ? .removeReaction(messageId: message.id, emoji: emoji)
+            : .addReaction(messageId: message.id, emoji: emoji)
+        guard gateway.send(event) else { return }
+        histories[message.channelId]?.reactions[message.id] = mine
+            ? Reactions.removing(me.id, emoji, from: groups)
+            : Reactions.adding(me.id, emoji, to: groups)
+    }
+
+    // MARK: Events
+
+    public func handle(_ event: ServerEvent) {
+        switch event {
+        case .message(let message):
+            insert(message)
+        case let .messageEdit(messageId, content, editedAt):
+            updateMessage(messageId) {
+                $0.content = content
+                $0.editedAt = editedAt
+            }
+        case let .messageDelete(messageId, channelId):
+            histories[channelId]?.messages.removeAll { $0.id == messageId }
+            histories[channelId]?.reactions[messageId] = nil
+        case let .messageEmbeds(messageId, _, embeds, suppressEmbeds):
+            updateMessage(messageId) {
+                $0.embeds = embeds
+                $0.suppressEmbeds = suppressEmbeds
+            }
+        case .reactionAdd(let reaction):
+            updateReactions(reaction.messageId) { Reactions.adding(reaction.userId, reaction.emoji, to: $0) }
+        case .reactionRemove(let reaction):
+            updateReactions(reaction.messageId) { Reactions.removing(reaction.userId, reaction.emoji, from: $0) }
+        case let .presence(userId, status):
+            presence[userId] = status
+        case let .profileUpdate(userId, username, image):
+            if let username { members[userId]?.username = username }
+            if let image { members[userId]?.image = image }
+        case .memberJoined(let member):
+            if member.serverId == community?.id { members[member.userId] = member }
+        case let .memberLeft(serverId, userId):
+            if serverId == community?.id { members[userId] = nil }
+        case let .memberRoleUpdated(_, userId, role):
+            members[userId]?.role = role
+        case let .channelUpdate(channelId, name):
+            if let name, let index = channels.firstIndex(where: { $0.id == channelId }) {
+                channels[index].name = name
+            }
+        case .channelCreated(let channel):
+            guard channel.serverId == community?.id, !channels.contains(where: { $0.id == channel.id }) else { return }
+            channels.append(channel)
+            subscribeToText()
+        case let .channelDeleted(channelId, _):
+            channels.removeAll { $0.id == channelId }
+            histories[channelId] = nil
+            subscribed.remove(channelId)
+        case let .serverUpdated(serverId, name):
+            if community?.id == serverId { community?.name = name }
+        case .error(let message):
+            notice = message
+        case .typing, .voiceState, .other:
+            break
+        }
+    }
+
+    /// A message from the gateway, into the channel's history if it is loaded. Until a channel
+    /// is opened its history loads from the server, newest first, so nothing is lost by skipping.
+    private func insert(_ message: Message) {
+        guard var history = histories[message.channelId] else { return }
+        if let index = history.messages.firstIndex(where: { $0.id == message.id }) {
+            history.messages[index] = message
+        } else if let last = history.messages.last, Self.isBefore(message, last) {
+            let index = history.messages.firstIndex { Self.isBefore(message, $0) } ?? history.messages.endIndex
+            history.messages.insert(message, at: index)
+        } else {
+            history.messages.append(message)
+        }
+        histories[message.channelId] = history
+    }
+
+    private func channelOf(message id: String) -> String? {
+        histories.first { $0.value.messages.contains { $0.id == id } }?.key
+    }
+
+    private func updateMessage(_ id: String, _ change: (inout Message) -> Void) {
+        guard let channelId = channelOf(message: id),
+              let index = histories[channelId]?.messages.firstIndex(where: { $0.id == id }) else { return }
+        change(&histories[channelId]!.messages[index])
+    }
+
+    private func updateReactions(_ messageId: String, _ change: ([ReactionGroup]) -> [ReactionGroup]) {
+        guard let channelId = channelOf(message: messageId) else { return }
+        // Worked out first: an optional-chained assignment starts writing before its right side
+        // runs, and reading `histories` there would overlap that write.
+        let groups = change(histories[channelId]?.reactions[messageId] ?? [])
+        histories[channelId]?.reactions[messageId] = groups
+    }
+
+    static func isBefore(_ a: Message, _ b: Message) -> Bool {
+        let ta = Timestamp.parse(a.createdAt) ?? .distantPast
+        let tb = Timestamp.parse(b.createdAt) ?? .distantPast
+        return ta == tb ? a.id < b.id : ta < tb
+    }
+}

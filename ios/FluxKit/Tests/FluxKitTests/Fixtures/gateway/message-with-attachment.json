@@ -1,0 +1,24 @@
+{
+  "type": "message",
+  "message": {
+    "id": "8cbe06e1-ec24-493d-9307-a7d496ce3223",
+    "channelId": "e0a5dd44-4b9a-4a06-b03e-e1da8b675c63",
+    "senderId": "dbc45958-0a48-4d2d-abb2-4e69bf970e8e",
+    "content": "With a picture",
+    "createdAt": "2026-12-07T17:31:45.094194+00:00",
+    "editedAt": null
+  },
+  "attachments": [
+    {
+      "id": "180a8555-7b8a-4f16-8dd2-7a9244532c75",
+      "messageId": "8cbe06e1-ec24-493d-9307-a7d496ce3223",
+      "uploaderId": "dbc45958-0a48-4d2d-abb2-4e69bf970e8e",
+      "filename": "pixel.png",
+      "contentType": "image/png",
+      "size": 70,
+      "createdAt": "2026-12-07T17:31:45.092705+00:00",
+      "width": 2,
+      "height": 1
+    }
+  ]
+}
