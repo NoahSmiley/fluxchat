@@ -48,8 +48,9 @@ Sign-in is single sign-on through Athion (`ATHION_URL`); Flux has no passwords.
    (`ATHION_APP_SECRET`) when it has one: every sign-in comes from this one server, and Athion counts
    requests with an app's secret against that app (300 a minute for sign-ins, and 120 for key change
    approvals, counted apart), not against their address (30). So the server lets each address start
-   only 10 sign-ins a minute (behind a proxy on its own network, the address the proxy names in
-   `X-Forwarded-For`). Approvals are counted per computer of the account (6 a minute each), per
+   only 10 sign-ins a minute (behind a proxy on the same machine, or one named in `TRUSTED_PROXIES`,
+   the address the proxy names in `X-Forwarded-For`; another host that reaches the server directly is
+   a client like any other). Approvals are counted per computer of the account (6 a minute each), per
    other session (6) and for all other sessions together (6), with a ceiling of 30 a minute per
    user that a computer's first 2 a minute never wait on: nobody can use up Flux's budget at
    Athion, and no stolen session holds off the approval that removes it.

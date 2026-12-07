@@ -105,7 +105,7 @@ pub async fn sso_initiate(
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
 ) -> AppResult<Json<InitiateResponse>> {
-    let address = crate::limits::client_address(&headers, peer.map(|Extension(ConnectInfo(addr))| addr));
+    let address = crate::limits::client_address(&headers, peer.map(|Extension(ConnectInfo(addr))| addr), &state.config.trusted_proxies);
     if !state.limits.allow(&format!("sign-in-start:{address}"), state.config.sign_in_starts_per_minute, MINUTE) {
         return Err(too_many("Too many sign-ins from here. Try again in a minute."));
     }

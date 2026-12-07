@@ -44,6 +44,9 @@ pub struct Config {
     /// Most refused key backup writes one session may make per minute (routes::keys); then it is
     /// held off until the minute is over, unless it carries a live approval.
     pub dm_backup_refusals_per_minute: usize,
+    /// Proxies besides one on this machine whose `X-Forwarded-For` names the client, for limits
+    /// per address (crate::limits::client_address; TRUSTED_PROXIES, comma-separated addresses).
+    pub trusted_proxies: Vec<std::net::IpAddr>,
     /// Most sign-ins one address may start per minute (routes::auth::sso): every one asks Athion
     /// with this server's app secret, so a flood from anywhere would use up Flux's budget there.
     pub sign_in_starts_per_minute: usize,
@@ -104,6 +107,7 @@ impl Default for Config {
             dm_shares_per_minute: 6,
             dm_backup_writes_per_minute: 30,
             dm_backup_refusals_per_minute: 20,
+            trusted_proxies: Vec::new(),
             sign_in_starts_per_minute: 10,
             approval_starts_per_minute: 6,
             approval_starts_by_others_per_minute: 6,
@@ -150,6 +154,9 @@ impl Config {
             dm_shares_per_minute: defaults.dm_shares_per_minute,
             dm_backup_writes_per_minute: defaults.dm_backup_writes_per_minute,
             dm_backup_refusals_per_minute: defaults.dm_backup_refusals_per_minute,
+            trusted_proxies: non_empty("TRUSTED_PROXIES")
+                .map(|list| list.split(',').filter_map(|a| a.trim().parse().ok()).collect())
+                .unwrap_or_default(),
             sign_in_starts_per_minute: defaults.sign_in_starts_per_minute,
             approval_starts_per_minute: defaults.approval_starts_per_minute,
             approval_starts_by_others_per_minute: defaults.approval_starts_by_others_per_minute,

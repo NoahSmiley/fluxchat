@@ -9,22 +9,24 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// The address a request comes from, for limits per address: the peer's, or, when the peer is a
-/// proxy on this machine or its private network (Caddy in front of the server), the last address in
-/// `X-Forwarded-For`, which that proxy wrote (it doesn't pass on what a client sent there).
-pub fn client_address(headers: &HeaderMap, peer: Option<SocketAddr>) -> String {
+/// proxy on this machine (Caddy in front of the server) or one of `proxies` (TRUSTED_PROXIES), the
+/// last address in `X-Forwarded-For`, which that proxy wrote (it doesn't pass on what a client sent
+/// there). Another host on the network that reaches the server directly is a client like any
+/// other: what it puts there isn't taken. Addresses are taken in one form (an IPv4 address the
+/// server sees as IPv6 when it listens on `::` is the IPv4 one), so neither the proxy nor a client
+/// counts as two, or all clients as the proxy.
+pub fn client_address(headers: &HeaderMap, peer: Option<SocketAddr>, proxies: &[IpAddr]) -> String {
     let forwarded = headers
         .get("x-forwarded-for")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.rsplit(',').next())
-        .map(str::trim)
-        .filter(|v| v.parse::<IpAddr>().is_ok());
-    let behind_proxy = |ip: IpAddr| match ip {
-        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private(),
-        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local(),
-    };
+        .and_then(|v| v.trim().parse::<IpAddr>().ok())
+        .map(|ip| ip.to_canonical());
+    let peer = peer.map(|p| p.ip().to_canonical());
+    let trusted = |ip: IpAddr| ip.is_loopback() || proxies.iter().any(|p| p.to_canonical() == ip);
     match (peer, forwarded) {
-        (Some(peer), Some(client)) if behind_proxy(peer.ip()) => client.to_string(),
-        (Some(peer), _) => peer.ip().to_string(),
+        (Some(peer), Some(client)) if trusted(peer) => client.to_string(),
+        (Some(peer), _) => peer.to_string(),
         (None, Some(client)) => client.to_string(),
         (None, None) => "unknown".to_string(),
     }
@@ -86,19 +88,27 @@ mod tests {
     }
 
     #[test]
-    fn a_proxy_on_this_network_names_the_client_others_dont() {
+    fn a_proxy_on_this_machine_or_named_names_the_client_others_dont() {
         let mut headers = HeaderMap::new();
         headers.insert("x-forwarded-for", "203.0.113.7, 198.51.100.2".parse().unwrap());
         let proxy: SocketAddr = "127.0.0.1:50000".parse().unwrap();
+        // The proxy on this machine as a server listening on `::` sees it.
+        let mapped_proxy: SocketAddr = "[::ffff:127.0.0.1]:50000".parse().unwrap();
         let lan_proxy: SocketAddr = "192.168.0.10:50000".parse().unwrap();
         let client: SocketAddr = "198.51.100.9:50000".parse().unwrap();
-        assert_eq!(client_address(&headers, Some(proxy)), "198.51.100.2");
-        assert_eq!(client_address(&headers, Some(lan_proxy)), "198.51.100.2");
+        assert_eq!(client_address(&headers, Some(proxy), &[]), "198.51.100.2");
+        assert_eq!(client_address(&headers, Some(mapped_proxy), &[]), "198.51.100.2");
+        // A host on the network is a proxy only if named: else it is a client, like any other.
+        assert_eq!(client_address(&headers, Some(lan_proxy), &[]), "192.168.0.10");
+        assert_eq!(client_address(&headers, Some(lan_proxy), &["192.168.0.10".parse().unwrap()]), "198.51.100.2");
         // A client on the internet can't name another address for itself.
-        assert_eq!(client_address(&headers, Some(client)), "198.51.100.9");
-        assert_eq!(client_address(&HeaderMap::new(), Some(proxy)), "127.0.0.1");
+        assert_eq!(client_address(&headers, Some(client), &[]), "198.51.100.9");
+        assert_eq!(client_address(&HeaderMap::new(), Some(proxy), &[]), "127.0.0.1");
+        // One client is one address, however the server sees it.
+        let mapped_client: SocketAddr = "[::ffff:198.51.100.9]:50000".parse().unwrap();
+        assert_eq!(client_address(&HeaderMap::new(), Some(mapped_client), &[]), "198.51.100.9");
         headers.insert("x-forwarded-for", "not an address".parse().unwrap());
-        assert_eq!(client_address(&headers, Some(proxy)), "127.0.0.1");
+        assert_eq!(client_address(&headers, Some(proxy), &[]), "127.0.0.1");
     }
 
     #[test]
