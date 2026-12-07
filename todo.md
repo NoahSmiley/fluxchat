@@ -3,7 +3,16 @@
 ## Known issues
 
 - Native voice on Windows has run calls and Go Live on one PC (2026-12-04). Not checked there yet:
-  the global push-to-talk path into the engine and the audio workers' MMCSS priority.
+  the global push-to-talk path into the engine and the audio workers' MMCSS priority. The push-to-talk
+  hook (`src-tauri/src/global_keys.rs`, Windows only) changed since, to report presses over the page's
+  channel (53f6043), and hasn't been compiled on Windows: build it there before a release.
+- The native voice engine's reports (`voice-event`: participants, speaking, the call's connection,
+  frame decryption, stats, devices, the stream's state) still arrive as app events, which any page or
+  frame allowed to emit events can fake (the pop-outs; on Windows, the Spotify player's frame). None
+  reaches the microphone, which push-to-talk's own channel now guards, but a fake one can make the
+  app leave a call, show who is speaking wrongly, or show a participant whose frames it can't decrypt
+  as readable. Sending them over a channel the page hands the engine, as push-to-talk does, would
+  close it.
 - Voice RED is off everywhere. The LiveKit Rust SDK (0.12.1) sets codec preferences only for video,
   so the desktop microphone cannot send `audio/red`. Turning it back on needs the SDK to order audio
   codecs, then a check between two desktop apps.
@@ -50,6 +59,16 @@
   it would let every computer drop a removed one's.
 - DMs to and from people who aren't set up stay v1: the server could pass one off as the other
   person's or show it twice. Every DM still carries the time the server says it was sent.
+- DMs: a removed computer that also controls the server can still send the account's contacts
+  messages sealed with the account key of before the removal (an honest server drops them: the
+  session isn't a sealed computer's). The account's own computers don't show them (sealed with a key
+  replaced before they were sent, by the server's date); its contacts show them as the person's, from
+  an earlier key. Contacts could refuse messages sealed with a key of the person's they were told was
+  replaced, by when they were told rather than by the server's date.
+- Sign-in: Flux's server lets each address start 10 sign-ins a minute, and Athion lets Flux's server
+  start 300; a flood from 30 addresses or more can still use those up for a minute at a time. Key
+  change approvals are counted apart at Athion (120 a minute) and per user here, so a removal still
+  gets its approval.
 - A 0.6 install made after its account set up sends DMs nobody can read (the server no longer records
   its key, which a stolen session could use to forge messages); the apps say they came from an old
   version. Everyone is to update.
