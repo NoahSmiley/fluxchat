@@ -23,7 +23,11 @@
 !include "LogicLib.nsh"
 !include "WinMessages.nsh"
 
-!define FLUX_UI_DIR "${__FILEDIR__}"
+; This file's folder, without a trailing separator (makensis gives one on some systems), for the art
+; and the fonts beside it.
+!searchreplace FLUX_UI_DIR_A "${__FILEDIR__}|" "/|" "|"
+!searchreplace FLUX_UI_DIR_B "${FLUX_UI_DIR_A}" "\|" "|"
+!searchreplace FLUX_UI_DIR "${FLUX_UI_DIR_B}" "|" ""
 
 ; The client and the art's rectangles at 100% (scripts/installer-art/draw.mjs: PAGE, MARK, FIGURE).
 !define FLUX_W 497
