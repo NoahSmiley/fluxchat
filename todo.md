@@ -18,17 +18,16 @@
   DMs turn out unreadable.
 - The Content Security Policy allows `'unsafe-inline'` styles (React's `style` attributes); moving
   them to classes would let it drop that.
-- On Windows, WebView2 runs Tauri's bridge, with its invoke key, in every frame, not only the
-  window's (wry can't keep it to the main frame there). The app's own commands now need a
-  permission, which only the main window's own pages get, and a guard refuses any other origin,
-  the Spotify frame's included (Tauri counts registered schemes as its own). The plugins'
-  permissions in `capabilities/main.json` have no such guard: on Windows, the Spotify SDK's frame is
-  kept from them only by its policy (it may connect nowhere) and by WebView2 not delivering a
-  frame's messages to the app. Moving the SDK into a window of its own with no capability would
-  close it.
-- `start_oauth_listener` hands the Spotify code to whatever server address the page passes; only the
-  main window's own pages can call it, but it could check the address against the window's
-  `connect-src`, as the voice engine does for LiveKit.
+- Windows, the Spotify player frame and the plugins' permissions, left as they are for this release
+  (real playback can't be tested here). WebView2 runs Tauri's bridge, with its invoke key, in every
+  frame, not only the window's (wry can't keep it to the main frame there). The app's own commands
+  need a permission, which only the main window's own pages get, and a guard refuses any other
+  origin, the Spotify frame's included (Tauri counts registered schemes as its own). The plugins'
+  permissions in `capabilities/main.json` have no such guard: on Windows the Spotify SDK's frame is
+  kept from them (opening links, notifications, restarting the app, window controls) only by its
+  own policy, which lets it connect nowhere, and by WebView2 not delivering a frame's messages to
+  the app. Moving the SDK into a window of its own, with no capability, would close it; it needs
+  checking with real playback on Windows.
 - Release builds have no web inspector; a diagnostic build is `npm run tauri build -- --features
   devtools`.
 - DM backups: a computer offline across more than eight backup versions can't check the ones it
@@ -37,14 +36,14 @@
   lagging computer a version under the old backup key (that computer has nothing newer to give away).
 - DM key changes from a computer that never was one of the account's (starting over elsewhere) leave
   its old computers ready with the old key, saying they couldn't check it; they need the new recovery key.
-- DM contacts: a computer about to be removed can't change the key accepted for someone on the
-  others (it waits for the person there), but it can add keys to the ones kept for them (`seen`,
-  `opened`): after its removal, a message the server forges with such a key would read as theirs
-  (nothing anyone sends goes to it).
+- DM contacts: a computer about to be removed can neither change the key accepted for someone on
+  the others nor add keys that count for them there (each computer counts only the keys it took
+  itself, and the removal writes the remover's). What it plants is still taken by a computer whose
+  first look at the account, or first sight of that person, comes from a version it wrote before
+  the removal, as a first key is taken on trust. Signing each kept key by the computer that added
+  it would let every computer drop a removed one's.
 - DMs to and from people who aren't set up stay v1: the server could pass one off as the other
   person's or show it twice. Every DM still carries the time the server says it was sent.
-- Athion limits initiate to 30 a minute per address, and every Flux sign-in and key change approval
-  comes from Flux's server.
 - A 0.6 install made after its account set up sends DMs nobody can read (the server no longer records
   its key, which a stolen session could use to forge messages); the apps say they came from an old
   version. Everyone is to update.
