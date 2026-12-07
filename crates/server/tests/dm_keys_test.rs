@@ -526,6 +526,38 @@ async fn once_set_up_only_a_sealed_computer_sends_dms() {
     assert_eq!(stored, ["before-setup", "from-a-computer"]);
 }
 
+/// Re-shared keys open earlier messages, so once the account set up only one of its computers
+/// shares them, as only one sends DMs: not an old app, nor a session of a computer no version seals.
+#[tokio::test]
+async fn once_set_up_only_a_sealed_computer_shares_keys() {
+    let (base, pool) = start_server().await;
+    let (alice_id, alice) = common::create_test_user(&pool, "alice").await;
+    let (bob_id, _) = common::create_test_user(&pool, "bob").await;
+    let mac = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
+    let laptop = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
+    let dm = dm_between(&pool, &alice_id, &bob_id).await;
+    let client = reqwest::Client::new();
+    let share = |token: String| {
+        client
+            .post(format!("{base}/api/dms/{dm}/key-shares"))
+            .bearer_auth(token)
+            .json(&json!({ "data": "sealed-keys" }))
+            .send()
+    };
+    assert_eq!(share(alice.clone()).await.unwrap().status(), 204);
+    for (token, device) in [(&mac, "mac"), (&laptop, "laptop")] {
+        let touched = client.put(format!("{base}/api/users/me/dm-devices/{device}")).bearer_auth(token).send().await.unwrap();
+        assert_eq!(touched.status(), 204);
+    }
+    let mut first = backup(0, "k1");
+    first["writer"] = json!("mac");
+    first["deviceKeys"] = json!({ "mac": "d3JhcHBlZA==" });
+    assert_eq!(rest_put_backup(&base, &mac, &first).await, 200);
+    assert_eq!(share(alice.clone()).await.unwrap().status(), 403);
+    assert_eq!(share(laptop.clone()).await.unwrap().status(), 403);
+    assert_eq!(share(mac.clone()).await.unwrap().status(), 204);
+}
+
 /// The id the server gave `ws`'s connection, learned from a link message it relays.
 async fn connection_id(sender: &mut WsStream, receiver: &mut WsStream) -> u64 {
     send_json(sender, &json!({ "type": "dm_link", "payload": { "kind": "hello" } })).await;

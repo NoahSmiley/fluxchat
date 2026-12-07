@@ -763,7 +763,7 @@ dm_channel_id, sender_id, recipient_id, data, created_at)`, the newest 16 per DM
 | `POST /api/auth/test-reauth {action, deviceId?, keyId}` | `{status: "complete", grant}` for that change without Athion; test deployments only (404 otherwise). |
 | `PUT /api/users/me/dm-devices/{id}` | This computer started; the session becomes its. 409 if the session is another computer's, 410 if this one was removed. |
 | `GET /api/users/me/dm-devices` | When each computer last started. |
-| `POST /api/dms/{id}/key-shares {data}`, `GET` | The DM's two people only; `GET` gives the shares kept for the caller, oldest first. |
+| `POST /api/dms/{id}/key-shares {data}`, `GET` | The DM's two people only; once the sender's account set up, `POST` only from one of its computers the latest version seals (403 else), as for sending; `GET` gives the shares kept for the caller, oldest first. |
 
 | Event | To |
 | --- | --- |

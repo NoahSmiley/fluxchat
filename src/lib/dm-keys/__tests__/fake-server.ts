@@ -402,6 +402,12 @@ export class FakeServer {
         notFound();
         const pair = this.dms.get(dmChannelId);
         if (!pair?.includes(userId)) throw new ApiError(403, { error: "Not a participant in this DM" });
+        // Once set up, only one of the account's computers shares keys (keys.rs share_keys).
+        const backups = this.user(userId).backups;
+        const device = this.sessionDevice.get(session);
+        if (backups.length > 0 && !(device && backups[backups.length - 1].deviceKeys[device])) {
+          throw new ApiError(403, { error: "Only one of your computers can share your keys" });
+        }
         const recipientId = pair[0] === userId ? pair[1] : pair[0];
         this.shares.push({ id: `s${this.shares.length + 1}`, dmChannelId, senderId: userId, recipientId, data, createdAt: tick() });
         const mine = this.shares.filter((share) => share.dmChannelId === dmChannelId && share.senderId === userId);
