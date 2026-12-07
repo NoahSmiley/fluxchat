@@ -2,10 +2,10 @@
 // tests that run several computers against one server. crates/server/tests/dm_keys_test.rs holds
 // the real server to the same rules. `legacy` answers as a server from before key backups.
 import { ApiError } from "@/lib/api/base.js";
-import type { DeviceSeen, KeyBackup, KeyBackupWrite, KeyShare, PublicKeyHistory } from "@/lib/api/dmKeys.js";
+import type { DeviceSeen, KeyBackup, KeyBackupWrite, KeyChange, KeyShare, PublicKeyHistory } from "@/lib/api/dmKeys.js";
 import type { DMMessage } from "@/types/shared.js";
 import type { DMKeysApi } from "../account.js";
-import { importPublic, parseWireKey, toBase64, utf8, verify } from "../primitives.js";
+import { importPublic, keyId, parseWireKey, toBase64, utf8, verify } from "../primitives.js";
 
 type Event =
   | { type: "dm_key_changed"; userId: string }
@@ -20,6 +20,12 @@ interface User {
   removedDevices: Set<string>;
   /** Each computer's signing key, from the first session that claimed its id with it. */
   signingKeys: Map<string, string>;
+}
+
+/** A public key's id, as the apps make it (primitives.ts keyId). */
+async function wireKeyId(wire: string): Promise<string> {
+  const jwk = parseWireKey(wire);
+  return jwk ? keyId(jwk) : "";
 }
 
 /** SHA-256 of a session token, base64. */
@@ -66,8 +72,8 @@ export class FakeServer {
   calls: string[] = [];
   /** Backup writes refused because another was written first. */
   conflicts = 0;
-  /** Fresh Athion approvals not yet used: grant to the user it was given to. */
-  private readonly grants = new Map<string, string>();
+  /** Fresh Athion approvals not yet used: grant to the user it was given to, and the change it allows if named. */
+  private readonly grants = new Map<string, { userId: string; change?: KeyChange }>();
   /** Signed-in sessions, one for each apiFor() (a computer signing in): session to user. */
   private readonly sessions = new Map<string, string>();
   /** Which computer each session said it is. */
@@ -77,10 +83,14 @@ export class FakeServer {
 
   constructor(public legacy = false) {}
 
-  /** As the server after `userId` approved Flux in Athion: a grant for one key change. */
-  approve(userId: string): string {
+  /**
+   * As the server after `userId` confirmed with their Athion password: a grant for one key change;
+   * for exactly `change` when given (as the real server always is), else for any (tests that
+   * aren't about it).
+   */
+  approve(userId: string, change?: KeyChange): string {
     const grant = `grant-${this.grants.size + 1}-${userId}`;
-    this.grants.set(grant, userId);
+    this.grants.set(grant, { userId, change });
     return grant;
   }
 
@@ -253,6 +263,9 @@ export class FakeServer {
         call("putKeyBackup");
         if (!(await validBackup(write))) throw new ApiError(400, { error: "Invalid key backup" });
         if (this.held && this.holding === userId) await new Promise<void>((go) => this.held!.push(go));
+        // Worked out before the version check: from it to storing the version nothing waits, as
+        // the real server does both in one transaction.
+        const newKeyId = await wireKeyId(write.publicKey);
         const user = this.user(userId);
         const latest = user.backups[user.backups.length - 1]?.version ?? 0;
         if (write.expectedVersion !== latest) {
@@ -261,7 +274,12 @@ export class FakeServer {
         }
         // Once set up, a new key needs a fresh approval, used up by the change.
         const changesKey = latest > 0 && user.current !== null && user.current !== write.publicKey;
-        const approved = changesKey && !!grant && this.grants.get(grant) === userId;
+        const given = grant ? this.grants.get(grant) : undefined;
+        const wanted: KeyChange = write.signOutOthers || write.removeDevices?.length !== 1
+          ? { action: "start-over", keyId: newKeyId }
+          : { action: "remove", deviceId: write.removeDevices[0], keyId: newKeyId };
+        const allowed = !given?.change || JSON.stringify(given.change) === JSON.stringify(wanted);
+        const approved = changesKey && given?.userId === userId && allowed;
         if (changesKey && !approved) {
           throw new ApiError(403, { error: "Changing your encryption key needs you to approve it in Athion first", reauth: true });
         }

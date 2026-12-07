@@ -52,6 +52,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/sso/initiate", post(auth::sso_initiate))
         .route("/sso/poll", post(auth::sso_poll))
         .route("/sso/reauth", post(auth::sso_reauth))
+        .route("/sso/reauth/start", post(auth::sso_reauth_start))
         .route("/test-signup", post(auth::test_signup))
         .route("/test-reauth", post(auth::test_reauth))
         .route("/sign-out", post(auth::sign_out))

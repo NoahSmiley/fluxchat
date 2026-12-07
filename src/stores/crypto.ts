@@ -155,8 +155,8 @@ const changesKey = (purpose: RecoveryPurpose) => purpose.kind === "start-over" |
  * The approval through Athion, as signing in: its page opens in the browser, the person approves
  * Flux there, and the server hands over a grant. Null once `still()` is false (cancelled).
  */
-async function athionGrant(still: () => boolean): Promise<string | null> {
-  const { code, loginUrl } = await api.ssoInitiate();
+async function athionGrant(still: () => boolean, change: api.KeyChange): Promise<string | null> {
+  const { code, loginUrl } = await api.startReauth(change);
   if (!still()) return null;
   await openExternal(loginUrl);
   const deadline = Date.now() + APPROVAL_TIMEOUT_MS;
@@ -179,8 +179,8 @@ async function athionGrant(still: () => boolean): Promise<string | null> {
 }
 
 /** Dev builds, against a server with a `test-` secret, as signing in locally. */
-async function localGrant(): Promise<string> {
-  const { grant } = await api.localReauthenticate();
+async function localGrant(change: api.KeyChange): Promise<string> {
+  const { grant } = await api.localReauthenticate(change);
   if (!grant) throw new Error("The server gave no approval");
   return grant;
 }
@@ -304,7 +304,14 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
       };
       setApproval({ step: "waiting" });
       try {
-        const grant = locally ? await localGrant() : await athionGrant(still);
+        // The approval names the change: which computer goes (if one does) and the new key's id.
+        const a = current();
+        if (!a) throw new Error("Not signed in");
+        const purpose = dialog.purpose;
+        const change: api.KeyChange = purpose.kind === "remove"
+          ? { action: "remove", deviceId: purpose.deviceId, keyId: await a.prepareKeyChange() }
+          : { action: "start-over", keyId: await a.prepareKeyChange() };
+        const grant = locally ? await localGrant(change) : await athionGrant(still, change);
         if (!grant || !still()) return;
         setApproval({ step: "approved", grant });
         if (get().recovery?.finishWhenApproved) await get().confirmRecovery();

@@ -14,7 +14,7 @@ import { RecoveryKeyDialog } from "../RecoveryKeyDialog.js";
 vi.mock("@/lib/tauri.js", () => ({ openExternal: vi.fn(async () => {}) }));
 vi.mock("@/lib/api/index.js", async (original) => ({
   ...(await original<typeof import("@/lib/api/index.js")>()),
-  ssoInitiate: vi.fn(),
+  startReauth: vi.fn(),
   reauthenticate: vi.fn(),
   localReauthenticate: vi.fn(),
 }));
@@ -22,6 +22,8 @@ vi.mock("@/lib/api/index.js", async (original) => ({
 setupRender();
 
 const LOGIN_URL = "https://www.athion.me/auth/ide-login?code=c0de&app=flux";
+/** The id of the new key the account makes for the change. */
+const NEW_KEY = "n".repeat(43);
 const initial = useCryptoStore.getState();
 const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent === label);
 const heading = () => document.querySelector('[role="dialog"] h2')?.textContent;
@@ -56,11 +58,12 @@ beforeEach(() => {
   Object.assign(globalThis, { indexedDB: new IDBFactory() });
   useAuthStore.setState({ user: { id: "u-noah", email: "noah@example.com", username: "noah" } });
   useCryptoStore.setState(initial, true);
-  vi.mocked(api.ssoInitiate).mockResolvedValue({ code: "c0de", expiresAt: "", loginUrl: LOGIN_URL });
+  vi.mocked(api.startReauth).mockResolvedValue({ code: "c0de", expiresAt: "", loginUrl: LOGIN_URL });
   vi.mocked(api.reauthenticate).mockReset();
   vi.mocked(openExternal).mockClear();
   removeDevice = vi.spyOn(DMKeyAccount.prototype, "removeDevice").mockResolvedValue();
   startOver = vi.spyOn(DMKeyAccount.prototype, "startOver").mockResolvedValue();
+  vi.spyOn(DMKeyAccount.prototype, "prepareKeyChange").mockResolvedValue(NEW_KEY);
 });
 
 afterEach(() => {
@@ -87,6 +90,8 @@ describe("a fresh Athion approval before a key change", () => {
     expect(heading()).toBe("Confirm it's you");
     await wait(2000);
     expect(api.reauthenticate).toHaveBeenCalledWith("c0de");
+    // Asked for exactly this removal, to the new key made for it.
+    expect(api.startReauth).toHaveBeenCalledWith({ action: "remove", deviceId: "d-old", keyId: NEW_KEY });
 
     expect(heading()).toBe("Your new recovery key");
     expect(shownKey()).not.toBeNull();

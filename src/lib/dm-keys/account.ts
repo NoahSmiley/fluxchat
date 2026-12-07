@@ -215,6 +215,8 @@ export class DMKeyAccount {
   private sendKey: Mine | null = null;
   /** The id of the account's current key in the server's latest version, once set up. */
   private serverCurrent: string | null = null;
+  /** The new account key the next start over or removal uses, made before its approval names it. */
+  private pendingKey: StoredKey | null = null;
   private readonly theirs = new Map<string, Promise<Theirs>>();
   /** Key shares already tried, per conversation, and the passes over them running or queued. */
   private readonly sharesDone = new Map<string, Set<string>>();
@@ -1014,16 +1016,26 @@ export class DMKeyAccount {
    * computers', and old apps'). Others keep reading earlier messages; this account's earlier keys
    * come back when an old computer, signed in again, is unlocked or an old recovery key is added.
    */
+  /**
+   * Makes the new account key the next start over or removal will use (once; again after it is
+   * used), and gives its id: the approval names it, and allows no other key.
+   */
+  async prepareKeyChange(): Promise<string> {
+    this.pendingKey ??= await newStoredKey();
+    return storedKeyId(this.pendingKey);
+  }
+
   startOver(digits: string, grant?: string): Promise<void> {
     return this.serial(async () => {
       if (this.mode !== "locked") throw new Error("Only a computer that can't open the backup starts over");
-      const account = await newStoredKey();
+      const account = this.pendingKey ?? (await newStoredKey());
       const backupKey = randomBytes(32);
       const sealedKey = await sealBackupKey(backupKey, digits, this.userId);
       await this.writeOver(async () => {
         const ring = await this.mergeLocal(emptyRing(this.userId, account, await storedKeyId(account)), [this.state.ring]);
         return { ring: await this.withThisDevice({ ...ring, devices: [], removedDevices: [] }), backupKey, sealedKey };
       }, { grant, signOutOthers: true });
+      this.pendingKey = null;
       this.touch();
     });
   }
@@ -1044,7 +1056,7 @@ export class DMKeyAccount {
   removeDevice(deviceId: string, digits: string, grant?: string): Promise<void> {
     return this.serial(async () => {
       if (deviceId === this.state.deviceId) throw new Error("A computer can't remove itself");
-      const account = await newStoredKey();
+      const account = this.pendingKey ?? (await newStoredKey());
       const accountId = await storedKeyId(account);
       const backupKey = randomBytes(32);
       const sealedKey = await sealBackupKey(backupKey, digits, this.userId);
@@ -1061,6 +1073,7 @@ export class DMKeyAccount {
           sealedKey,
         };
       }, { grant, removeDevices: [deviceId] });
+      this.pendingKey = null;
     });
   }
 

@@ -77,19 +77,21 @@ fn backup(expected: i64, key: &str) -> Value {
     })
 }
 
-/// A grant for one DM key change; test deployments hand one out without Athion. Key changes
-/// need one (tests/reauth_test.rs); these tests are about the rest, so every write carries one.
-async fn grant(server: &TestServer, token: &str) -> String {
+/// A grant for the DM key change `body` is; test deployments hand one out without Athion. Key
+/// changes need one (tests/reauth_test.rs); these tests are about the rest, so every write
+/// carries one (none for a body that isn't valid).
+async fn grant(server: &TestServer, token: &str, body: &Value) -> String {
     let body: Value = server
         .post("/api/auth/test-reauth")
         .authorization_bearer(token)
+        .json(&common::binding_for(body))
         .await
         .json();
-    body["grant"].as_str().unwrap().to_string()
+    body["grant"].as_str().unwrap_or_default().to_string()
 }
 
 async fn put_backup(server: &TestServer, token: &str, body: &Value) -> (StatusCode, Value) {
-    let grant = grant(server, token).await;
+    let grant = grant(server, token, body).await;
     let res = server
         .put("/api/users/me/dm-key-backup")
         .authorization_bearer(token)
@@ -222,8 +224,10 @@ async fn a_backup_is_written_only_over_the_version_its_writer_read() {
     // Another computer read version 0 too: refused, told the latest.
     let (status, body) = put_backup(&server, &alice, &backup(0, "k-other")).await;
     assert_eq!((status, body["version"].as_i64()), (StatusCode::CONFLICT, Some(1)));
+    // A new key (here starting over, approved).
     let mut next = backup(1, "k2");
     next["pastPublicKeys"] = json!([k("k1"), k("old-install-key")]);
+    next["signOutOthers"] = json!(true);
     let (status, body) = put_backup(&server, &alice, &next).await;
     assert_eq!((status, body["version"].as_i64()), (StatusCode::OK, Some(2)));
     let (status, _) = put_backup(&server, &alice, &backup(1, "k3")).await;
@@ -363,6 +367,7 @@ async fn rest_put_backup(base: &str, token: &str, body: &Value) -> reqwest::Stat
     let grant: Value = client
         .post(format!("{base}/api/auth/test-reauth"))
         .bearer_auth(token)
+        .json(&common::binding_for(body))
         .send()
         .await
         .unwrap()
@@ -372,7 +377,7 @@ async fn rest_put_backup(base: &str, token: &str, body: &Value) -> reqwest::Stat
     client
         .put(format!("{base}/api/users/me/dm-key-backup"))
         .bearer_auth(token)
-        .header("x-flux-reauth", grant["grant"].as_str().unwrap())
+        .header("x-flux-reauth", grant["grant"].as_str().unwrap_or_default())
         .json(body)
         .send()
         .await
@@ -580,7 +585,12 @@ async fn link_messages_stay_between_one_users_connections() {
 /// minute in a conversation; other conversations and other people aren't held back.
 #[tokio::test]
 async fn key_shares_are_limited_per_person_and_conversation() {
-    let (server, pool) = common::setup().await;
+    let pool = common::setup_test_db().await;
+    let config = Config {
+        dm_shares_per_minute: Config::default().dm_shares_per_minute,
+        ..common::test_config()
+    };
+    let server = common::serve(pool.clone(), config);
     let (alice_id, alice) = common::create_test_user(&pool, "alice").await;
     let (bob_id, bob) = common::create_test_user(&pool, "bob").await;
     let (carol_id, _) = common::create_test_user(&pool, "carol").await;

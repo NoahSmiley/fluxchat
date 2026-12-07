@@ -86,7 +86,21 @@ export interface ApprovalStatus {
 export const reauthenticate = (code: string) => post<ApprovalStatus>("/auth/sso/reauth", { code });
 
 /** Development only, as localSignIn: a grant without Athion, from a server with a `test-` secret. */
-export const localReauthenticate = () => post<ApprovalStatus>("/auth/test-reauth");
+export const localReauthenticate = (change: KeyChange) => post<ApprovalStatus>("/auth/test-reauth", change);
+
+/** A key change, named before its approval: starting over or removing which computer, and the new key's id. */
+export interface KeyChange {
+  action: "start-over" | "remove";
+  deviceId?: string;
+  keyId: string;
+}
+
+/**
+ * Starts Athion's approval for exactly `change` (crates/server/src/reauth.rs), on which Athion
+ * asks the person for their password; then reauthenticate() with the code.
+ */
+export const startReauth = (change: KeyChange) =>
+  post<{ code: string; expiresAt: string; loginUrl: string }>("/auth/sso/reauth/start", change);
 
 /** A computer saying which one a session is: its signing key, and its signature over the session. */
 export interface DeviceClaim {

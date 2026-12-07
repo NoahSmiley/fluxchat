@@ -10,6 +10,38 @@ use std::sync::Arc;
 pub const UPLOAD_DIR: &str = "/tmp/flux-test-uploads";
 
 /// A DM public key as the apps send it, base64 of a P-256 JWK: a different point for each `n`.
+/// A public key's id as the apps make it (routes::keys key_id): base64url of SHA-256 over the
+/// point's coordinates. Empty if `wire` isn't a key.
+pub fn key_id(wire: &str) -> String {
+    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+    use base64::Engine;
+    use sha2::{Digest, Sha256};
+    let jwk: serde_json::Value = STANDARD
+        .decode(wire)
+        .ok()
+        .and_then(|json| serde_json::from_slice(&json).ok())
+        .unwrap_or_default();
+    let coordinate = |name: &str| jwk[name].as_str().and_then(|c| URL_SAFE_NO_PAD.decode(c).ok()).unwrap_or_default();
+    let mut point = coordinate("x");
+    point.extend(coordinate("y"));
+    if point.len() != 64 {
+        return String::new();
+    }
+    URL_SAFE_NO_PAD.encode(Sha256::digest(&point))
+}
+
+/// What the approval for a key backup write must allow (crate::reauth::Binding): the removal
+/// (of the one computer it names) or the start over it is, to its key.
+pub fn binding_for(body: &serde_json::Value) -> serde_json::Value {
+    let key_id = key_id(body["publicKey"].as_str().unwrap_or_default());
+    match body["removeDevices"].as_array() {
+        Some(removed) if removed.len() == 1 && body["signOutOthers"] != serde_json::json!(true) => {
+            serde_json::json!({ "action": "remove", "deviceId": removed[0], "keyId": key_id })
+        }
+        _ => serde_json::json!({ "action": "start-over", "keyId": key_id }),
+    }
+}
+
 pub fn public_key(n: u64) -> String {
     use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
     use base64::Engine;
@@ -55,6 +87,9 @@ pub fn test_config() -> Config {
         max_upload_bytes: 10 * 1024 * 1024,
         room_cleanup_delay_secs: 2,
         athion_url: "http://localhost:0".into(),
+        // Tests that post many key shares are about what is kept, not how fast; the limit's own
+        // test sets it (dm_keys_test.rs).
+        dm_shares_per_minute: 1_000,
         ..Config::default()
     }
 }

@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use crate::auth::{self, AuthUser};
 use crate::error::{AppError, AppResult};
-use crate::reauth;
+use crate::reauth::{self, Action, Binding};
 use crate::routes::dms::dm_participants;
 use crate::ws::events::ServerEvent;
 use crate::AppState;
@@ -82,6 +82,12 @@ fn public_point(wire: &str) -> Option<[u8; 65]> {
     point[33..].copy_from_slice(&y);
     p256::PublicKey::from_sec1_bytes(&point).ok()?;
     Some(point)
+}
+
+/// A public key's id, as the apps make it: base64url (no padding) of SHA-256 over the point's
+/// coordinates. Empty if it isn't a key.
+fn key_id(wire: &str) -> String {
+    public_point(wire).map_or_else(String::new, |p| URL_SAFE_NO_PAD.encode(Sha256::digest(&p[1..])))
 }
 
 /// What a computer signs to say a session is it: the account, the computer and the session (the
@@ -513,8 +519,14 @@ pub async fn put_backup(
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
     let session = auth::session_token(&headers).unwrap_or_default();
-    // Used up here, under the grant's lock, so one approval can't allow two changes.
-    let approved = changes_key && state.reauth.take(grant, &user.id, session);
+    // Used up here, under the grant's lock, so one approval can't allow two changes; and only
+    // for the change it was asked for: this removal or this start over, to this key.
+    let wanted = Binding {
+        action: if body.sign_out_others { Action::StartOver } else { Action::Remove },
+        device_id: (!body.sign_out_others && body.remove_devices.len() == 1).then(|| body.remove_devices[0].clone()),
+        key_id: key_id(&body.public_key),
+    };
+    let approved = changes_key && wanted.is_valid() && state.reauth.take(grant, &user.id, session, &wanted);
     if changes_key && !approved {
         return Ok((
             StatusCode::FORBIDDEN,

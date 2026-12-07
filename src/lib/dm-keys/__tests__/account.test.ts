@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import { ApprovalNeeded, DECRYPTION_FAILED } from "../account.js";
 import { readLegacyIdentity, saveAccount, loadAccount } from "../local.js";
-import { fromBase64, keyId, toBase64, toWireKey } from "../primitives.js";
+import { fromBase64, keyId, parseWireKey, toBase64, toWireKey } from "../primitives.js";
 import { formatRecoveryKey, generateRecoveryKey } from "../recovery-key.js";
 import { openRing } from "../ring.js";
 import { App06, Computer, link } from "./computers.js";
@@ -11,6 +11,8 @@ import { FakeServer } from "./fake-server.js";
 import { ALICE_PUBLIC, BOB_PRIVATE, BOB_PUBLIC, KAT } from "./vectors.js";
 
 const DM = "dm-ab";
+/** The id of a key as the server hands it out. */
+const keyId_ = (wire: string) => keyId(parseWireKey(wire)!);
 
 function setting(...users: string[]) {
   const server = new FakeServer();
@@ -228,6 +230,30 @@ describe("DM keys on one computer", () => {
     await laptop.account.removeDevice(signedInAgain[1].account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
     expect({ mac: await refused(signedInAgain[0].api.listDevices()), laptop: await refused(laptop.api.listDevices()) })
       .toEqual({ mac: null, laptop: null });
+  });
+
+  it("removes a computer with the new key its approval names, and only that computer", async () => {
+    const server = setting("alice", "bob");
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Laptop");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await server.settle();
+    const laptopId = laptop.account.local!.deviceId;
+    // The key is made before the approval, which names it and the computer.
+    const keyId = await mac.account.prepareKeyChange();
+    expect(await mac.account.prepareKeyChange()).toBe(keyId);
+    const forAnother = server.approve("alice", { action: "remove", deviceId: "another-computer", keyId });
+    await expect(mac.account.removeDevice(laptopId, generateRecoveryKey(), forAnother)).rejects.toBeInstanceOf(ApprovalNeeded);
+    const forAnotherKey = server.approve("alice", { action: "remove", deviceId: laptopId, keyId: "k".repeat(43) });
+    await expect(mac.account.removeDevice(laptopId, generateRecoveryKey(), forAnotherKey)).rejects.toBeInstanceOf(ApprovalNeeded);
+    await mac.account.removeDevice(laptopId, generateRecoveryKey(), server.approve("alice", { action: "remove", deviceId: laptopId, keyId }));
+    expect(await keyId_(server.user("alice").current!)).toBe(keyId);
+    // Used up: the next change makes a new key.
+    expect(await mac.account.prepareKeyChange()).not.toBe(keyId);
   });
 
   it("reads re-shared conversation keys in the known format", async () => {

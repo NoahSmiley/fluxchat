@@ -46,8 +46,8 @@ function Approve({ dialog }: { dialog: RecoveryDialog }) {
   return (
     <div className="dm-keys-steps" aria-live="polite">
       <p className="dialog-text">
-        {what} gives your account a new encryption key, so Flux checks with Athion that it's you. Approve Flux in your
-        browser, then come back here.
+        {what} gives your account a new encryption key, so Athion asks for your password to confirm it's you. Continue in
+        your browser, then come back here.
       </p>
       {approval?.step === "waiting" && (
         <p className="dm-keys-waiting">

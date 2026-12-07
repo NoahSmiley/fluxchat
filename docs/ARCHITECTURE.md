@@ -57,12 +57,14 @@ Flux does not restrict who may join: anyone Athion lets through gets an account 
 locally" field on the login screen rely on it.
 
 Changing an account's DM key (starting over, removing a computer) needs a fresh approval through
-Athion: the same code from `initiate`, polled with `POST /api/auth/sso/reauth` by the signed-in client
-until the person approves, gives a grant for one key change by that session within five minutes, if
-the approving Athion account has this user's email. Starting over also signs out every other session
-of the user; removing a computer signs out that computer's. The client sends it in the `x-flux-reauth` header,
-which CORS allows. `POST /api/auth/test-reauth` gives one without Athion on test deployments, as
-test-signup does. docs/E2EE.md, "A fresh sign-in", has the details.
+Athion, where the person enters their Athion password. The client names the change
+(`POST /api/auth/sso/reauth/start`), the server starts Athion's approval for it and polls Athion
+(`POST /api/auth/sso/reauth`, by the signed-in client) until the person has approved; if Athion says
+the password was entered and the approving account has this user's email, the server gives a grant
+for that one change by that session, within five minutes. Starting over also signs out every other
+session of the user; removing a computer signs out that computer's. The client sends the grant in
+the `x-flux-reauth` header, which CORS allows. `POST /api/auth/test-reauth` gives one without Athion
+on test deployments, as test-signup does. docs/E2EE.md, "A fresh sign-in", has the details.
 
 ## Web client (`src/`)
 

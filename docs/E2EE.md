@@ -453,17 +453,21 @@ change; the new recovery key brings it in.
 ## A fresh sign-in
 
 Starting over and removing a computer change the account's key, so they first ask Athion: "Confirm
-it's you", then Continue in browser opens Athion's page (the same code flow as signing in), where the
-person approves Flux. Athion can't be made to ask for the password again, so the bar is a fresh
-approval in the browser where they're signed in to Athion. Flux's server polls Athion with the code
-(`POST /api/auth/sso/reauth`) and, once the approving Athion account is this user's (by email, as
-sign-in matches), hands the app a grant. The app sends it in `x-flux-reauth` with the backup version
-that changes the key.
+it's you". The app makes the new account key first, then names the change to Flux's server
+(`POST /api/auth/sso/reauth/start {action, deviceId?, keyId}`: start over, or remove that computer,
+to the key with that id), which starts an Athion approval for it with the change in words ("Flux
+wants to confirm it's you to remove a computer"). Continue in browser opens Athion's page, where the
+person enters their Athion password, even when the browser is signed in to Athion; one click isn't
+enough. Flux's server polls Athion with the code (`POST /api/auth/sso/reauth`) and, only if Athion
+says the password was entered for it (`reauthenticated`) and the Athion account is this user's (by
+email, as sign-in matches), hands the app a grant for that change. An Athion that can't ask for the
+password can't confirm anything (502). The app sends the grant in `x-flux-reauth` with the version.
 
 The server holds that line: once an account has a backup, a version whose key differs from the
 current one is refused with 403 `{"reauth": true}` unless it carries a grant that is unused, less than
-five minutes old, and was issued to this user's same session. A grant is used up by the change it
-allowed. Grants live in the server's memory, so a restart drops them. The first backup needs none:
+five minutes old, was issued to this user's same session, and names exactly that change: a removal
+of the one computer the version removes, or a start over (which signs out the other sessions), to the
+version's key. A grant is checked and used up in one step, by the change it allowed. Grants live in the server's memory, so a restart drops them. The first backup needs none:
 until then the key is 0.6's, which any of the person's installs can replace, and setting up may keep
 another of their computers' 0.6 keys. If the grant ran out while the person saved the new recovery
 key, the dialog asks for the approval again and then finishes by itself.
@@ -556,8 +560,9 @@ dm_channel_id, sender_id, recipient_id, data, created_at)`, the newest 16 per DM
 | `GET /api/users/me/dm-key-backup[?version=n]` | `{backup}`: `{version, publicKey, sealedKey, deviceKeys, data, createdAt, writer, signature}`, or null before the first; 404 for a version that doesn't exist (or was pruned). The caller's own only. |
 | `GET /api/users/me/dm-key-backups` | `{versions: [{version, sealedKey, createdAt}]}`, newest first. |
 | `PUT /api/users/me/dm-key-backup {expectedVersion, publicKey, sealedKey, deviceKeys, data, pastPublicKeys, writer?, signature?, removeDevices?, signOutOthers?}` | `{version}`, or 409 `{error, version}` with the latest. Keys up to 1 KB and points on P-256, data up to 1 MB, up to 64 computers and 256 past keys; device ids base64url, up to 64 characters; signatures up to 256 characters. Once set up, a new `publicKey` needs a grant in `x-flux-reauth`, else 403 `{error, reauth: true}`; `removeDevices` and `signOutOthers` only with one (else 400). `signOutOthers` signs out every session of the user but the caller's. |
+| `POST /api/auth/sso/reauth/start {action, deviceId?, keyId}` | `{code, expiresAt, loginUrl}` for an Athion approval of that change (`start-over`, or `remove` naming the computer; the new key's id); 502 if Athion can't ask for the password. |
 | `POST /api/auth/sso/reauth {code}` | Athion's `{status}` until the person approves; then `{status: "complete", grant}` if the approving Athion account is the caller's, else 403. |
-| `POST /api/auth/test-reauth` | `{status: "complete", grant}` without Athion; test deployments only (404 otherwise). |
+| `POST /api/auth/test-reauth {action, deviceId?, keyId}` | `{status: "complete", grant}` for that change without Athion; test deployments only (404 otherwise). |
 | `PUT /api/users/me/dm-devices/{id}` | This computer started; the session becomes its. 409 if the session is another computer's, 410 if this one was removed. |
 | `GET /api/users/me/dm-devices`, `DELETE .../{id}` | When each computer last started; forgetting that. |
 | `POST /api/dms/{id}/key-shares {data}`, `GET` | The DM's two people only; `GET` gives the shares kept for the caller, oldest first. |

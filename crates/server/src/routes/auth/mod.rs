@@ -3,7 +3,7 @@ mod session;
 mod sso;
 
 pub use session::{get_session, sign_out};
-pub use sso::{sso_initiate, sso_poll, sso_reauth};
+pub use sso::{sso_initiate, sso_poll, sso_reauth, sso_reauth_start};
 
 use axum::{
     extract::State,
@@ -53,14 +53,18 @@ pub async fn test_reauth(
     State(state): State<Arc<AppState>>,
     user: auth::AuthUser,
     headers: HeaderMap,
+    Json(binding): Json<crate::reauth::Binding>,
 ) -> AppResult<Json<serde_json::Value>> {
     if !is_test_deployment(&state.config.auth_secret) {
         return Err(AppError::new(StatusCode::NOT_FOUND, "not found"));
     }
+    if !binding.is_valid() {
+        return Err(AppError::bad_request("Invalid key change"));
+    }
     let session = auth::session_token(&headers).unwrap_or_default();
     let grant = state
         .reauth
-        .issue(&user.id, session, state.config.reauth_window);
+        .issue(&user.id, session, binding, state.config.reauth_window);
     Ok(Json(
         serde_json::json!({ "status": "complete", "grant": grant }),
     ))
