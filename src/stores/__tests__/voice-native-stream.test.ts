@@ -238,6 +238,24 @@ describe("going live", () => {
     expect(calls("stream_set_codec")).toHaveLength(2);
   });
 
+  it("asks for the encoders each time the picker opens, so a larger display plugged in since counts", async () => {
+    await join();
+    await useVoiceStore.getState().toggleScreenShare();
+    await flush();
+    expect(useGoLiveStore.getState().caps).toEqual(CAPS);
+    useGoLiveStore.getState().closePicker();
+
+    // A 5K display arrives: the app measures the encoders up to its size.
+    const larger: NativeStreamCaps[] = CAPS.map((c) => ({ ...c, maxWidth: 5120, maxHeight: 2880, maxFps: 120 }));
+    const fallback = mocks.invoke.getMockImplementation()!;
+    mocks.invoke.mockImplementation(async (command: string, args?: unknown) =>
+      command === "stream_caps" ? larger : fallback(command, args));
+    useGoLiveStore.getState().openPicker();
+    await flush();
+    expect(calls("stream_caps")).toHaveLength(2);
+    expect(useGoLiveStore.getState().caps).toEqual(larger);
+  });
+
   it("explains a missing Screen Recording permission", async () => {
     await join();
     mocks.invoke.mockImplementation(async (command: string) => {

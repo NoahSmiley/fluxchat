@@ -374,7 +374,8 @@ impl StreamClient {
         Ok(list)
     }
 
-    /// The hardware encoders (measured once per process: about a second the first time).
+    /// The hardware encoders, up to the size the attached displays stream at (measured the first
+    /// time, about a second, then kept: `flux_stream::set_caps_file`).
     pub async fn caps(&self) -> Vec<StreamCaps> {
         self.inner
             .rt
@@ -522,13 +523,14 @@ fn stream_error(e: flux_stream::StreamError) -> VoiceError {
     VoiceError::Stream(e.to_string())
 }
 
-/// The capture size for a preset: inside its box (Source: at most 4K worth of pixels).
+/// The capture size for a preset: inside its box (Source: at most 4K worth of pixels, the rule
+/// the encoder probe sizes itself by, `flux_stream::source_size`).
 fn capture_size(native: (u32, u32), preset: StreamPreset) -> (u32, u32) {
-    let (w, h) = (native.0 as f64, native.1 as f64);
-    let s = match preset.limits().0 {
-        Some((bw, bh)) => (bw as f64 / w).min(bh as f64 / h).min(1.0),
-        None => ((3840.0 * 2160.0) / (w * h)).sqrt().min(1.0),
+    let Some((bw, bh)) = preset.limits().0 else {
+        return flux_stream::source_size(native.0, native.1);
     };
+    let (w, h) = (native.0 as f64, native.1 as f64);
+    let s = (bw as f64 / w).min(bh as f64 / h).min(1.0);
     (
         ((w * s).round() as u32 & !1).max(2),
         ((h * s).round() as u32 & !1).max(2),

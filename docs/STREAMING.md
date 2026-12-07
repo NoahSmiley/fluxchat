@@ -83,6 +83,30 @@ join get a picture ("zero hertz").
   is too big only when frames are lost to the encoder being full.
 - Software encoding is never used for screen share.
 
+### The encoder probe
+
+`encoder_caps` (`stream_caps`, which the Go Live picker asks for each time it opens) finds what
+each hardware encoder really does by opening sessions and timing encodes, at the largest size
+any attached display streams at: its Source size (`flux_stream::source_size`, up to 4K worth of
+pixels), read from CoreGraphics or GDI, which need no permission (`crates/flux-stream/src/caps.rs`).
+
+- macOS: first the size that covers every display, by pixels and longer side (a 3456 x 2234
+  panel is measured there; beside a 5120 x 1440 display, at 5120 x 1508), then for an engine
+  that refuses it the 16:9 sizes from 8K down that are smaller on a side. `create_encoder` takes
+  sizes that fit what the probe saw encode, by pixel count and longer side, since VideoToolbox
+  opens sessions it then can't encode with; a frame that doesn't fit makes it measure again up
+  to that size.
+- Windows: the 16:9 sizes (4K, 1440p, 1080p, 720p) from the smallest with the pixels of the
+  largest display, down: a 5120 x 1440 display from 4K as before, a 1080p one from 1080p.
+- The result is kept for the run and in `encoder-caps.txt` in the app's cache directory, for
+  this machine as it is: its model and macOS build on a Mac; on Windows the GPU's PCI ids, its
+  driver version and the system's Media Foundation. It is measured again when a display needs
+  a larger size than the kept result covers, when any of those change, after 30 days, or when
+  the file is gone; a probe that found no encoder is never kept in the file.
+- On an M4 Pro (3582 x 2314, the panel's More Space mode) the first probe took 1.0 s, 132 ms of
+  CPU and a 129 MB peak (from 8K down: 2.1 s, 178 ms and 343 MB); a later run reads the file in
+  12 ms.
+
 ## Quality
 
 | Preset | Resolution | Frame rate | Starting bitrate |
@@ -96,7 +120,7 @@ Two modes: **Motion** (games, video: hold the frame rate, give up resolution fir
 **Detail** (text, code: hold resolution, give up frame rate first).
 
 The starting rung is the largest the encoder sustains at the frame rate, from its throughput
-with two frames in flight (measured once per run, about a second). On an M4 Pro, Source at
+with two frames in flight ("The encoder probe", above). On an M4 Pro, Source at
 3456 x 2234 holds 60 fps in HEVC (9.2 ms per frame, 2x headroom) and in H.264 (the engine's
 limit, about 62 fps), and 2560 x 1440 holds 120 fps in both.
 
@@ -320,8 +344,8 @@ default adapter (the one driving the primary display).
   run CBR without B-frames, IDR on request plus a time-based safety keyframe, and drop (and count)
   the oldest waiting frame rather than queue more than two or three. A session that fails every
   frame for half a second makes `encode` return an error, so the caller can open another.
-  `encoder_caps` opens real sessions from 4K down and times encodes (about a second, then
-  cached).
+  `encoder_caps` opens real sessions from the smallest 16:9 size that holds the displays, down,
+  and times encodes (about a second, then kept: "The encoder probe").
 - Contract addition (additive, with a default): `Encoder::name`.
 
 What's verified, and how: written on a Mac, then run with a capture-and-encode harness (since
