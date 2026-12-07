@@ -397,6 +397,72 @@ async fn a_message_counts_in_its_thread_and_its_sender_follows() {
 }
 
 #[tokio::test]
+async fn a_thread_names_the_last_three_people_who_wrote_in_it() {
+    let w = world().await;
+    let sam = common::create_test_user(&w.pool, "sam").await;
+    common::add_member(&w.pool, &sam.0, &w.server_id, "member").await;
+    let starter = w.message(&w.general, &w.tim.0, "plans").await;
+    let thread = w.start(&w.tim.1, &starter, Some("plans")).await;
+    let thread_id = thread["id"].as_str().unwrap().to_string();
+    assert_eq!(thread["recentSenderIds"], json!([]));
+
+    // Each person once, by their latest message, the newest first.
+    for (sender, content) in [
+        (&w.tim.0, "a"),
+        (&w.maya.0, "b"),
+        (&w.tim.0, "c"),
+        (&w.noah.0, "d"),
+    ] {
+        w.message(&thread_id, sender, content).await;
+    }
+    let read = w.get(&w.maya.1, &format!("/threads/{thread_id}")).await;
+    assert_eq!(
+        read["recentSenderIds"],
+        json!([w.noah.0, w.tim.0, w.maya.0])
+    );
+
+    // A new one: three at most, in the update the starter's line takes, the list and history.
+    let mut noah = w.watch(&w.noah.1, &[&w.general]).await;
+    let mut sam_ws = w.watch(&sam.1, &[&thread_id]).await;
+    say(&mut sam_ws, &thread_id, "e").await;
+    let sent = drain_messages(&mut sam_ws).await;
+    let message = of_type(&sent, "message")[0]["message"].clone();
+    let update = drain_messages(&mut noah).await;
+    let now = json!([sam.0, w.noah.0, w.tim.0]);
+    assert_eq!(
+        of_type(&update, "thread_update")[0]["thread"]["recentSenderIds"],
+        now
+    );
+    let listed = w
+        .get(&w.maya.1, &format!("/servers/{}/threads", w.server_id))
+        .await;
+    assert_eq!(listed["items"][0]["recentSenderIds"], now);
+    let page = w
+        .get(&w.noah.1, &format!("/channels/{}/messages", w.general))
+        .await;
+    let line = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == starter.as_str())
+        .unwrap()["thread"]
+        .clone();
+    assert_eq!(line["recentSenderIds"], now);
+
+    // Deleting it gives the place back.
+    send_json(
+        &mut sam_ws,
+        &json!({ "type": "delete_message", "messageId": message["id"] }),
+    )
+    .await;
+    let update = drain_messages(&mut noah).await;
+    assert_eq!(
+        of_type(&update, "thread_update")[0]["thread"]["recentSenderIds"],
+        json!([w.noah.0, w.tim.0, w.maya.0])
+    );
+}
+
+#[tokio::test]
 async fn history_pages_show_each_thread_under_the_message_it_started_from() {
     let w = world().await;
     let starter = w.message(&w.general, &w.tim.0, "first").await;

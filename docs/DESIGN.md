@@ -224,9 +224,17 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
     (the 940px window at the default sidebar) the thread takes the channel's place, its close
     becoming a back arrow before its name; the channel stays laid out under it and comes back as it
     was.
-  - **Under a message that started one**, a quiet line: the mark, the name, its count in the
-    accent (the part you open, "4 messages", "No messages yet"), the time of its last message (the
-    clock today, else the day) and "Archived" once it is.
+  - **Under a message that started one** hangs a card, so a starter reads as one at a glance: a
+    1.5px spine, the reply quote's turned down (`--text-primary` at 18%), runs from under the
+    author's avatar (from under the first line of a follow-up) down the gutter and into the card's
+    middle. The card is 32px, a hairline box as wide as it needs: the mark (16px, muted), the name
+    when someone gave one (a name that is only the start of the message isn't said again under
+    it), the last three people who wrote in it (18px faces overlapping by 5px, each cut where the
+    next lies over it), the count ("4 messages", "No messages yet") in `--text-secondary`, the time
+    of the last message (the clock today, else the day) and "Archived" in muted text. No color at
+    rest: once there is something new in it for you (you follow it, or someone mentioned you
+    there) the count takes the accent and the name its weight. Hover tints it and firms its edge;
+    the open thread's card takes the active tint, as its sidebar row.
   - **In the sidebar** a text channel's active threads sit under it, oldest first, in its slot (they
     fold and move with it): 24px rows, the mark at 14px a step in from the channel's name, then 12px
     text, muted at rest, with a channel row's marks (unread bold with the pill on the column's

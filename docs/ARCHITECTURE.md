@@ -498,10 +498,15 @@ routes in `src/routes/threads.rs`). Channels only: DMs are end-to-end encrypted 
   /api/threads/{threadId}/follow` follow and unfollow. `GET /api/servers/{serverId}/channels` never
   lists threads (older apps would show them as channels), and the channel routes don't edit, delete
   or reorder them.
+- **Who wrote last.** A thread carries `recentSenderIds`: the last three people who wrote in it,
+  each once by their latest message, the newest first, read from its messages
+  (`idx_messages_channel_time`) wherever a thread is read, so a message or a deletion changes them
+  in the same `thread_update` as the count.
 - **History pages** attach each starter message's thread (`thread`: its id, name, count, last
-  message time, archived and the rest), read per page in one query, as reactions are.
+  message time, archived, who wrote last and the rest), read per page in one query, as reactions
+  are.
 - **Gateway.** `thread_created`, `thread_update` (the whole thread: name, count, last message time,
-  starter, archived) and `thread_deleted` go to the server's members. A message in a thread updates
+  who wrote last, starter, archived) and `thread_deleted` go to the server's members. A message in a thread updates
   the thread's count and last message time in the same write as the message, and the sender follows
   it; the `thread_update` for that goes to the parent channel's subscribers, who show it under the
   starter message, before the message goes out. Deleting a message counts it out the same way. A new

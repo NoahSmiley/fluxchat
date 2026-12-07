@@ -217,7 +217,7 @@ export const MessageRow = memo(function MessageRow({
           onAdd={searchResult || !onAddReaction ? undefined : (el) => onAddReaction(id, el)}
         />
       )}
-      {msg.thread && onOpenThread && !searchResult && <ThreadLine thread={msg.thread} onOpen={onOpenThread} />}
+      {msg.thread && onOpenThread && !searchResult && <ThreadLine thread={msg.thread} starterContent={msg.content ?? ""} onOpen={onOpenThread} />}
       {toolbar}
     </div>
   );

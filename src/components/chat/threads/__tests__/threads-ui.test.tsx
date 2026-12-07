@@ -244,3 +244,59 @@ describe("the panel", () => {
     expect(text()).not.toContain("Create thread");
   });
 });
+
+describe("the card under a message that started a thread", () => {
+  const MAYA = { ...TIM, userId: "u3", username: "maya" };
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
+    useChatStore.setState({ members: [TIM, MAYA] });
+  });
+  const started = (id: string, content: string, t: Partial<Thread>) => ({
+    ...message(id, "general", "u2", content), thread: thread(`t-${id}`, { starterMessageId: id, ...t }),
+  });
+  const card = (id: string) => container.querySelector<HTMLButtonElement>(`[data-message-id="${id}"] .thread-line`)!;
+
+  it("hangs from its message: who wrote in it last, how many and when, and the name only when someone gave one", async () => {
+    useChatStore.setState({
+      activeChannelId: "general", messagesLoad: "done",
+      messages: [
+        started("m1", "anyone up for friday?", { name: "friday", messageCount: 4, recentSenderIds: ["u3", "u2", "someone-who-left"] }),
+        started("m2", "the soundboard needs a volume per sound", { name: "the soundboard needs a volume per sound", messageCount: 1, recentSenderIds: ["u2"] }),
+      ],
+    });
+    render(<ChatView />);
+
+    // Joined to its message by the spine.
+    expect(container.querySelector('[data-message-id="m1"] > .thread-spine')).not.toBeNull();
+    expect(card("m1").querySelector(".thread-line-name")?.textContent).toBe("friday");
+    expect([...card("m1").querySelectorAll(".thread-line-people .ui-avatar")].map((a) => a.textContent)).toEqual(["M", "T"]);
+    expect(card("m1").querySelector(".thread-line-count")?.textContent).toBe("4 messages");
+    // A name that is only the start of the message isn't said again under it.
+    expect(card("m2").querySelector(".thread-line-name")).toBeNull();
+    expect(card("m2").getAttribute("aria-label")).toBe("Thread the soundboard needs a volume per sound, 1 message");
+    expect(card("m2").querySelectorAll(".thread-line-people .ui-avatar")).toHaveLength(1);
+  });
+
+  it("takes the accent once there is something new in it for you, and the active tint while it is open", async () => {
+    useChatStore.setState({
+      activeChannelId: "general", messagesLoad: "done",
+      messages: [started("m1", "one", { name: "a", messageCount: 2 }), started("m2", "two", { name: "b", messageCount: 2 }), started("m3", "three", { name: "c", messageCount: 2 })],
+      unreadChannels: new Set(["t-m1"]), mentionCounts: { "t-m2": 1 },
+    });
+    useThreadStore.setState({
+      threads: { "t-m1": thread("t-m1", { name: "a", starterMessageId: "m1" }), "t-m3": thread("t-m3", { name: "c", starterMessageId: "m3" }) },
+    });
+    render(<ChatView />);
+    expect(card("m1").hasAttribute("data-unread")).toBe(true);
+    expect(card("m2").hasAttribute("data-unread")).toBe(true);
+    expect(card("m3").hasAttribute("data-unread")).toBe(false);
+
+    await act(async () => card("m3").click());
+    expect(card("m3").hasAttribute("data-active")).toBe(true);
+    await act(async () => card("m1").click());
+    // Opening it reads it.
+    expect(card("m1").hasAttribute("data-unread")).toBe(false);
+    expect(card("m1").hasAttribute("data-active")).toBe(true);
+    expect(card("m3").hasAttribute("data-active")).toBe(false);
+  });
+});

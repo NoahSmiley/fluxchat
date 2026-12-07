@@ -191,6 +191,8 @@ export interface Thread {
   /** No message for three days: out of the lists of active threads until the next one. */
   archived: boolean;
   archivedAt: string | null;
+  /** The last three people who wrote in it (fewer if fewer did), the most recent first. Older servers send none. */
+  recentSenderIds?: string[];
   /** Whether you follow it: in answers to you, never in gateway events. */
   following?: boolean;
 }

@@ -40,6 +40,27 @@ pub struct Thread {
     pub message_count: i64,
     pub archived: bool,
     pub archived_at: Option<String>,
+    /// The last three people who wrote in it (fewer if fewer did), the most recent first: the
+    /// faces on the line under its starter message.
+    #[sqlx(try_from = "Option<String>")]
+    pub recent_sender_ids: RecentSenders,
+}
+
+/// User ids, read as one column of them joined by commas (ids have none).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct RecentSenders(pub Vec<String>);
+
+impl From<Option<String>> for RecentSenders {
+    fn from(joined: Option<String>) -> Self {
+        let ids = joined.unwrap_or_default();
+        RecentSenders(
+            ids.split(',')
+                .filter(|id| !id.is_empty())
+                .map(str::to_string)
+                .collect(),
+        )
+    }
 }
 
 /// A thread with whether the person asking follows it (never broadcast: it is theirs alone).
@@ -53,10 +74,15 @@ pub struct ThreadForUser {
 }
 
 /// The [`Thread`] columns, over `threads t JOIN channels c ON c.id = t.channel_id` ([`FROM`]).
+/// Its recent senders come from its messages (`idx_messages_channel_time`): each sender once, by
+/// their latest message, newest first.
 const COLUMNS: &str =
     "t.channel_id AS id, c.server_id, t.parent_channel_id, c.name, t.starter_message_id, \
      t.creator_id, t.created_at, t.last_message_at, t.message_count, \
-     t.archived_at IS NOT NULL AS archived, t.archived_at";
+     t.archived_at IS NOT NULL AS archived, t.archived_at, \
+     (SELECT group_concat(sender_id, ',' ORDER BY latest DESC, sender_id) FROM \
+        (SELECT m.sender_id, MAX(m.created_at) AS latest FROM messages m WHERE m.channel_id = t.channel_id \
+         GROUP BY m.sender_id ORDER BY latest DESC, m.sender_id LIMIT 3)) AS recent_sender_ids";
 const FROM: &str = "threads t JOIN channels c ON c.id = t.channel_id";
 
 /// The thread `id`, if there is one.

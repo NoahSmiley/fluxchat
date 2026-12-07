@@ -103,7 +103,7 @@ interface ThreadState {
 }
 
 /** The name a thread gets unless you give one: the first line of its message, past a reply's quote. */
-export function defaultThreadName(message: Message): string {
+export function defaultThreadName(message: Pick<Message, "content">): string {
   const line = message.content.split("\n").map((l) => l.trim()).find((l) => l && !l.startsWith(">")) ?? "";
   const flat = line.replace(/```[A-Za-z0-9_+-]*/g, "").replace(/\s+/g, " ").trim();
   return flat ? [...flat].slice(0, 100).join("").trimEnd() : "Thread";

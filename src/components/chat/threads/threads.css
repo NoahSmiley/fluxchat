@@ -90,55 +90,109 @@
   color: var(--danger);
 }
 
-/* ── The line under a message that started a thread ── */
+/* ── Under a message that started a thread: a card, joined to the message by a spine ──
+   The spine is the reply quote's (chat-context.css), turned down: from under the author's avatar
+   (or the first line of a follow-up) down the gutter and into the card's middle. The card is the
+   last thing in its row, so its middle sits a fixed distance from the row's foot. */
+.msg {
+  --thread-line-h: 32px;
+  --thread-spine: color-mix(in srgb, var(--text-primary) 18%, transparent);
+}
+.thread-spine {
+  position: absolute;
+  top: calc(var(--space-0-5) + var(--leading-lg) + var(--space-1));
+  bottom: calc(var(--space-0-5) + var(--thread-line-h) / 2);
+  left: calc(var(--msg-pad-x) + var(--msg-avatar) / 2 - 0.75px);
+  width: calc(var(--msg-gutter) - var(--msg-pad-x) - var(--msg-avatar) / 2 - var(--space-1));
+  border-left: 1.5px solid var(--thread-spine);
+  border-bottom: 1.5px solid var(--thread-spine);
+  border-bottom-left-radius: var(--radius-sm);
+  pointer-events: none;
+}
+.msg[data-head] > .thread-spine {
+  top: calc(var(--space-1) + var(--space-0-5) + var(--msg-avatar) + var(--space-1));
+}
+.msg[data-head]:has(.msg-reply) > .thread-spine {
+  top: calc(var(--space-1) + var(--leading-sm) + var(--space-0-5) * 2 + var(--msg-avatar) + var(--space-1));
+}
+
 .thread-line {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  width: fit-content;
   max-width: 100%;
-  margin: var(--space-1) 0 0 calc(var(--space-1-5) * -1);
-  padding: var(--space-0-5) var(--space-1-5);
+  height: var(--thread-line-h);
+  margin-top: var(--space-1);
+  padding: 0 var(--space-3) 0 var(--space-2);
   font: inherit;
   font-size: var(--font-sm);
   line-height: var(--leading-sm);
-  color: var(--text-muted);
+  color: var(--text-secondary);
   text-align: left;
+  white-space: nowrap;
   background: none;
-  border: none;
-  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
   cursor: pointer;
-  transition: background-color var(--dur-1) var(--ease-out);
+  transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out);
 }
 .thread-line:hover {
   background: var(--bg-modifier-hover);
+  border-color: color-mix(in srgb, var(--text-primary) 16%, var(--border));
+}
+/* Open beside the channel: the active tint, as its sidebar row. */
+.thread-line[data-active] {
+  background: var(--bg-modifier-active);
 }
 .thread-line:focus-visible {
   outline-offset: -2px;
 }
 .thread-line-icon {
   flex: none;
-  width: 14px;
-  height: 14px;
+  width: var(--icon-dense);
+  height: var(--icon-dense);
+  color: var(--text-muted);
 }
 .thread-line-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
   font-weight: var(--weight-medium);
   color: var(--text-primary);
 }
-/* What you open: the accent, as a link. */
+/* The last few who wrote in it, overlapping. Each face but the last is cut where the next one
+   lies over it, so they read apart on any ground (a mask reads only alpha; the color is any
+   opaque one). */
+.thread-line-people {
+  --face: 18px;
+  --overlap: 5px;
+  --cut: calc(var(--face) / 2 + 1.5px);
+
+  display: flex;
+  flex: none;
+}
+.thread-line-people > .ui-avatar + .ui-avatar {
+  margin-left: calc(var(--overlap) * -1);
+}
+.thread-line-people > .ui-avatar:not(:last-child) {
+  -webkit-mask-image: radial-gradient(circle at calc(100% + var(--face) / 2 - var(--overlap)) 50%, transparent var(--cut), var(--text-primary) calc(var(--cut) + 0.5px));
+  mask-image: radial-gradient(circle at calc(100% + var(--face) / 2 - var(--overlap)) 50%, transparent var(--cut), var(--text-primary) calc(var(--cut) + 0.5px));
+}
 .thread-line-count {
   flex: none;
-  font-weight: var(--weight-medium);
-  color: var(--accent);
-}
-.thread-line:hover .thread-line-count {
-  color: var(--accent-hover);
 }
 .thread-line-time {
   flex: none;
+  color: var(--text-muted);
+}
+/* Something new for you in it: the count takes the accent and the name its weight. */
+.thread-line[data-unread] .thread-line-count {
+  font-weight: var(--weight-medium);
+  color: var(--accent);
+}
+.thread-line[data-unread] .thread-line-name {
+  font-weight: var(--weight-semibold);
 }
 
 /* ── The sidebar: a channel's active threads under its row, indented and smaller ── */
