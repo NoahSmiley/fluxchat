@@ -28,15 +28,15 @@ signs the tokens that admit them to a room.
   channel removes its rows there by hand). Uploaded files live on disk under `UPLOAD_DIR`, referenced from
   the `attachments` table.
 - **Routes.** `src/routes/` holds one module per area (servers and channels, rooms, messages and search,
-  DMs, users, DM keys, voice, files and link previews, Spotify, YouTube, soundboard, emoji, stickers,
-  SSO). Every handler that needs a user takes the `AuthUser` extractor (`src/middleware/auth.rs`), which
-  accepts the session token as `Authorization: Bearer`, or as the `better-auth.session_token` cookie
-  (the name dates from the Better Auth days). CORS mirrors the request origin, with credentials. JSON
-  answers go out brotli-compressed to clients that ask for it, as the desktop webviews do over TLS
-  (`src/routes/mod.rs`).
+  threads, DMs, users, DM keys, voice, files and link previews, Spotify, YouTube, soundboard, emoji,
+  stickers, SSO). Every handler that needs a user takes the `AuthUser` extractor
+  (`src/middleware/auth.rs`), which accepts the session token as `Authorization: Bearer`, or as the
+  `better-auth.session_token` cookie (the name dates from the Better Auth days). CORS mirrors the
+  request origin, with credentials. JSON answers go out brotli-compressed to clients that ask for it,
+  as the desktop webviews do over TLS (`src/routes/mod.rs`).
 - **Startup.** Rooms are deleted on boot, because their cleanup timers only live in memory, open
-  polls get their end timers again ("Polls", below), and the server logs whether `yt-dlp` is
-  available.
+  polls get their end timers again ("Polls", below), the archive sweep for threads starts, and the
+  server logs whether `yt-dlp` is available.
 
 ## Authentication
 
@@ -355,11 +355,12 @@ The gateway is one WebSocket per client at `/gateway`. Messages are JSON objects
   and ending a poll (`poll_vote`, `poll_end`), and `ping`.
 - **Server to client:** the resulting messages, edits, deletions, reactions and typing; presence; room
   occupancy (`voice_state`) and room events (created, deleted, locked, knock, invite, forced move);
-  member, profile, channel and server updates; sticker set changes (`stickers_changed`); Spotify queue
-  and playback sync; soundboard plays; the calls' MLS messages, relayed in order; DM key changes
-  (`dm_key_changed`, `dm_key_backup_changed`, `dm_key_share`) and linking messages (`dm_link`), relayed
-  between one user's own connections only; pins (`message_pin`); polls' voter counts and results
-  (`poll_update`, `poll_results`, to whom in "Polls").
+  member, profile, channel and server updates; threads started, changed and deleted (`thread_*`, see
+  "Threads"); sticker set changes (`stickers_changed`); Spotify queue and playback sync; soundboard
+  plays; the calls' MLS messages, relayed in order; DM key changes (`dm_key_changed`,
+  `dm_key_backup_changed`, `dm_key_share`) and linking messages (`dm_link`), relayed between one
+  user's own connections only; pins (`message_pin`); polls' voter counts and results (`poll_update`,
+  `poll_results`, to whom in "Polls").
 - **Refusals** come back as an `error` event with a plain sentence and nothing else. The client logs
   them, except after a request the user should hear the answer to (pinning, forwarding): the next
   error within five seconds shows as a notice over the messages (`src/stores/chat/notice.ts`).
@@ -471,6 +472,44 @@ A poll is a channel message (`crates/server/src/polls.rs`, the gateway side in
   timers live in memory, so the server sets them again at startup, and one whose time passed while
   it was down ends at once. The apps close a poll at its end themselves too, and ask
   `GET /api/messages/{id}/poll` if the results haven't come over the gateway.
+
+## Threads
+
+A thread is a conversation started from a text channel's message (`crates/server/src/threads.rs`,
+routes in `src/routes/threads.rs`). Channels only: DMs are end-to-end encrypted and have none.
+
+- **Model.** A thread is a channel of its own, as in Discord: a `channels` row of type `thread` whose
+  `parent_id` is its text channel, so everything messages do (history pages, sending, editing,
+  deleting, reactions, attachments, typing, search and the full-text index, the gateway's channel
+  subscriptions and membership checks) works in it unchanged. The `threads` table adds what it
+  started from (`starter_message_id`, unique: one thread per message, cleared when that message is
+  deleted), who started it, when, its `message_count`, `last_message_at` and `archived_at`;
+  `thread_members` says who follows it: whoever started it or posted in it, and whoever chose to.
+  Deleting the parent channel deletes its threads with their messages and their rows in the search
+  index (`db::delete_channel` follows `parent_id` down).
+- **Routes.** `POST /api/channels/{channelId}/threads` (`messageId`, `name`) starts one: any member,
+  from a message in a text channel (not a thread's, and never a DM's), with a name of up to 100
+  characters, the start of the message by default (past a reply's quote). `GET
+  /api/servers/{serverId}/threads` lists the active ones with the caller's `following`, or, with
+  `archived=true`, a page of 25 archived ones (`cursor` for the next), either only one channel's
+  with `channel_id`. `GET /api/threads/{threadId}` gives one with its starter message, `PATCH` renames
+  it (its creator or an admin) and `DELETE` deletes it (admins); `PUT` and `DELETE
+  /api/threads/{threadId}/follow` follow and unfollow. `GET /api/servers/{serverId}/channels` never
+  lists threads (older apps would show them as channels), and the channel routes don't edit, delete
+  or reorder them.
+- **History pages** attach each starter message's thread (`thread`: its id, name, count, last
+  message time, archived and the rest), read per page in one query, as reactions are.
+- **Gateway.** `thread_created`, `thread_update` (the whole thread: name, count, last message time,
+  starter, archived) and `thread_deleted` go to the server's members. A message in a thread updates
+  the thread's count and last message time in the same write as the message, and the sender follows
+  it; the `thread_update` for that goes to the parent channel's subscribers, who show it under the
+  starter message, before the message goes out. Deleting a message counts it out the same way. A new
+  thread, and one a message brings back from the archive, gets the parent channel's subscribers as
+  its own at once, so they hear its messages before their own `join_channel` arrives.
+- **Archive.** A thread without a message for three days is archived: a sweep on the server
+  (`threads::spawn_archiver`) looks every quarter of that time, at most every ten minutes, and tells
+  the members with a `thread_update`. Posting in an archived thread reopens it. The time is
+  `THREAD_ARCHIVE_AFTER_SECS` (259200), which tests and test stacks shorten.
 
 ## End-to-end encryption
 

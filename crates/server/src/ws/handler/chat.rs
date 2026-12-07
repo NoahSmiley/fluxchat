@@ -121,8 +121,8 @@ pub(super) async fn send_message(
         forward: None,
         poll: None,
     };
-    let attachments = match store_message(&state.db, &message, &attachment_ids).await {
-        Ok(attachments) => attachments,
+    let (attachments, thread) = match store_message(&state.db, &message, &attachment_ids).await {
+        Ok(stored) => stored,
         Err(e) => {
             tracing::error!("Saving message in {}: {e}", message.channel_id);
             send_error(state, conn, "Failed to save message").await;
@@ -135,6 +135,9 @@ pub(super) async fn send_message(
         message.channel_id.clone(),
         message.content.clone(),
     );
+    if let Some(activity) = &thread {
+        crate::threads::announce_message(state, activity).await;
+    }
     state
         .gateway
         .broadcast_channel(
@@ -209,12 +212,12 @@ fn unfurl_in_background(
 }
 
 /// Saves the message, indexes it for search and claims the sender's pending
-/// uploads as its attachments, which are returned.
+/// uploads as its attachments, which are returned, with what it did to its thread if it is in one.
 async fn store_message(
     db: &SqlitePool,
     message: &Message,
     attachment_ids: &[String],
-) -> sqlx::Result<Vec<Attachment>> {
+) -> sqlx::Result<(Vec<Attachment>, Option<crate::threads::Activity>)> {
     let mut tx = db.begin().await?;
     sqlx::query("INSERT INTO messages (id, channel_id, sender_id, content, created_at) VALUES (?, ?, ?, ?, ?)")
         .bind(&message.id)
@@ -247,8 +250,9 @@ async fn store_message(
             .fetch_all(&mut *tx)
             .await?;
     }
+    let thread = crate::threads::record_message(&mut tx, message).await?;
     tx.commit().await?;
-    Ok(attachments)
+    Ok((attachments, thread))
 }
 
 pub(super) async fn edit_message(
@@ -358,6 +362,7 @@ pub(super) async fn delete_message(
 
     let mut tx = state.db.begin().await?;
     unindex_message(&mut tx, &message_id).await?;
+    let threads = crate::threads::record_delete(&mut tx, &message_id, &channel_id).await?;
     sqlx::query("DELETE FROM messages WHERE id = ?")
         .bind(&message_id)
         .execute(&mut *tx)
@@ -372,6 +377,7 @@ pub(super) async fn delete_message(
         .gateway
         .broadcast_channel(&channel_id, &event, None)
         .await;
+    crate::threads::announce_changed(state, &threads).await;
     Ok(())
 }
 

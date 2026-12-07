@@ -26,6 +26,9 @@ pub struct MessageWithAttachments {
     message: Message,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     attachments: Vec<Attachment>,
+    /// The thread it started (crate::threads), on history pages.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thread: Option<crate::threads::Thread>,
 }
 
 #[derive(Deserialize)]
@@ -35,7 +38,7 @@ pub struct ReactionQuery {
 }
 
 /// Pairs each message with its attachments, loaded in one query.
-async fn with_attachments(
+pub(crate) async fn with_attachments(
     db: &SqlitePool,
     messages: Vec<Message>,
 ) -> sqlx::Result<Vec<MessageWithAttachments>> {
@@ -60,6 +63,7 @@ async fn with_attachments(
         .map(|message| MessageWithAttachments {
             attachments: by_message.remove(&message.id).unwrap_or_default(),
             message,
+            thread: None,
         })
         .collect())
 }
@@ -114,9 +118,15 @@ pub async fn list_messages(
     crate::polls::attach(&state.db, &user.id, &mut page.items).await?;
     let ids: Vec<&str> = page.items.iter().map(|m| m.id.as_str()).collect();
     let reactions = reactions_for(&state.db, &ids).await?;
+    // The threads its messages started, for the line under each.
+    let mut threads = crate::threads::started_by(&state.db, &ids).await?;
+    let mut items = with_attachments(&state.db, page.items).await?;
+    for item in &mut items {
+        item.thread = threads.remove(&item.message.id);
+    }
     Ok(Json(MessagesPage {
         page: PaginatedResponse {
-            items: with_attachments(&state.db, page.items).await?,
+            items,
             cursor: page.cursor,
             has_more: page.has_more,
         },

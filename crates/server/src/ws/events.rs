@@ -460,6 +460,24 @@ pub enum ServerEvent {
     StickersChanged {
         server_id: String,
     },
+    // Threads (crate::threads).
+    /// A thread was started, to the server's members.
+    ThreadCreated {
+        thread: crate::threads::Thread,
+    },
+    /// A thread's name, count, last message time, starter or archived state changed: to the
+    /// server's members, or for a new message (its count and time) to the parent channel's
+    /// subscribers, who show it under the starter message.
+    ThreadUpdate {
+        thread: crate::threads::Thread,
+    },
+    /// An admin deleted a thread, to the server's members.
+    ThreadDeleted {
+        thread_id: String,
+        parent_channel_id: String,
+        server_id: String,
+        starter_message_id: Option<String>,
+    },
     Error {
         message: String,
     },

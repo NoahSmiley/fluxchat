@@ -8,6 +8,7 @@ pub mod servers;
 pub mod soundboard;
 pub mod spotify;
 pub mod stickers;
+pub mod threads;
 pub mod users;
 pub mod voice;
 pub mod youtube;
@@ -211,7 +212,23 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/me/gif-favorites",
             get(gifs::list_favorites).post(gifs::add_favorite),
         )
-        .route("/me/gif-favorites/{id}", delete(gifs::remove_favorite));
+        .route("/me/gif-favorites/{id}", delete(gifs::remove_favorite))
+        // Threads (crate::threads).
+        .route(
+            "/channels/{channelId}/threads",
+            post(threads::create_thread),
+        )
+        .route("/servers/{serverId}/threads", get(threads::list_threads))
+        .route(
+            "/threads/{threadId}",
+            get(threads::get_thread)
+                .patch(threads::update_thread)
+                .delete(threads::delete_thread),
+        )
+        .route(
+            "/threads/{threadId}/follow",
+            put(threads::follow_thread).delete(threads::unfollow_thread),
+        );
 
     Router::new()
         .nest("/api/auth", auth_routes)

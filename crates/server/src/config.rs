@@ -20,6 +20,9 @@ pub struct Config {
     pub upload_dir: String,
     pub max_upload_bytes: u64,
     pub room_cleanup_delay_secs: u64,
+    /// Threads: how long one goes without a message before it is archived (crate::threads).
+    /// Three days (`THREAD_ARCHIVE_AFTER_SECS`); tests and test stacks shorten it.
+    pub thread_archive_after_secs: u64,
     /// The e2ee relay's waits (docs/E2EE.md). Fixed by the protocol; tests shorten them.
     pub e2ee: crate::e2ee::E2eeTiming,
     /// Bytes of events a gateway connection may have waiting before it is closed
@@ -88,6 +91,7 @@ impl Default for Config {
             upload_dir: "./uploads".into(),
             max_upload_bytes: 1024 * 1024 * 1024,
             room_cleanup_delay_secs: 120,
+            thread_archive_after_secs: 3 * 86_400,
             e2ee: Default::default(),
             gateway_outbox_limit: crate::ws::gateway::DEFAULT_OUTBOX_LIMIT,
             athion_url: "https://www.athion.me".into(),
@@ -131,6 +135,10 @@ impl Config {
             room_cleanup_delay_secs: parsed(
                 "ROOM_CLEANUP_DELAY_SECS",
                 defaults.room_cleanup_delay_secs,
+            ),
+            thread_archive_after_secs: parsed(
+                "THREAD_ARCHIVE_AFTER_SECS",
+                defaults.thread_archive_after_secs,
             ),
             e2ee: defaults.e2ee,
             gateway_outbox_limit: defaults.gateway_outbox_limit,

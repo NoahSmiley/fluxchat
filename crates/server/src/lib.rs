@@ -14,6 +14,7 @@ pub mod profile_images;
 pub mod reauth;
 pub mod rooms;
 pub mod routes;
+pub mod threads;
 pub mod validation;
 pub mod ws;
 

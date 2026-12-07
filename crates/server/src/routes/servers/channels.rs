@@ -60,12 +60,13 @@ pub(super) fn can_manage(channel: &Channel, user_id: &str, role: Option<&str>) -
     })
 }
 
+/// A channel of the server; never a thread (crate::threads), which its own routes manage.
 pub(super) async fn find_channel(
     db: &sqlx::SqlitePool,
     server_id: &str,
     channel_id: &str,
 ) -> sqlx::Result<Option<Channel>> {
-    sqlx::query_as("SELECT * FROM channels WHERE id = ? AND server_id = ?")
+    sqlx::query_as("SELECT * FROM channels WHERE id = ? AND server_id = ? AND type != 'thread'")
         .bind(channel_id)
         .bind(server_id)
         .fetch_optional(db)
@@ -73,6 +74,9 @@ pub(super) async fn find_channel(
 }
 
 /// GET /api/servers/{serverId}/channels
+///
+/// Threads are channels too, but are listed by GET /api/servers/{serverId}/threads: apps from
+/// before threads would show them as channels.
 pub async fn list_channels(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
@@ -80,7 +84,7 @@ pub async fn list_channels(
 ) -> AppResult<Json<Vec<Channel>>> {
     membership::require_member(&state.db, &user.id, &server_id).await?;
     let channels = sqlx::query_as(
-        "SELECT * FROM channels WHERE server_id = ? ORDER BY position ASC, created_at ASC",
+        "SELECT * FROM channels WHERE server_id = ? AND type != 'thread' ORDER BY position ASC, created_at ASC",
     )
     .bind(&server_id)
     .fetch_all(&state.db)
@@ -290,10 +294,11 @@ pub async fn reorder_channels(
 ) -> AppResult<StatusCode> {
     membership::require_admin(&state.db, &user.id, &server_id).await?;
 
-    let channels: Vec<Channel> = sqlx::query_as("SELECT * FROM channels WHERE server_id = ?")
-        .bind(&server_id)
-        .fetch_all(&state.db)
-        .await?;
+    let channels: Vec<Channel> =
+        sqlx::query_as("SELECT * FROM channels WHERE server_id = ? AND type != 'thread'")
+            .bind(&server_id)
+            .fetch_all(&state.db)
+            .await?;
     let by_id: HashMap<&str, &Channel> = channels.iter().map(|c| (c.id.as_str(), c)).collect();
 
     for item in &body.items {

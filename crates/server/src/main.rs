@@ -79,6 +79,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
+    // Threads without a message for a while are archived (crate::threads).
+    flux_server::threads::spawn_archiver(state.clone());
     let app = routes::build_router(state)
         .layer(cors)
         .layer(SetResponseHeaderLayer::overriding(

@@ -366,4 +366,30 @@ CREATE TABLE IF NOT EXISTS "gif_favorites" (
     gif_id TEXT NOT NULL,
     created_at TEXT NOT NULL,
     PRIMARY KEY (user_id, provider, gif_id)
+);
+
+-- Threads (crate::threads): a thread is a channel of type 'thread' whose parent_id is the text
+-- channel it started in. This says what it started from and how busy it is: the count and the
+-- last message time change in the same write as each message, and archived_at is set by the
+-- archive sweep after a while without one (cleared by the next message).
+CREATE TABLE IF NOT EXISTS "threads" (
+    channel_id TEXT PRIMARY KEY REFERENCES "channels"(id) ON DELETE CASCADE,
+    parent_channel_id TEXT NOT NULL REFERENCES "channels"(id) ON DELETE CASCADE,
+    starter_message_id TEXT UNIQUE REFERENCES "messages"(id) ON DELETE SET NULL,
+    creator_id TEXT NOT NULL REFERENCES "user"(id),
+    created_at TEXT NOT NULL,
+    last_message_at TEXT NOT NULL,
+    message_count INTEGER NOT NULL DEFAULT 0,
+    archived_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_threads_parent ON threads(parent_channel_id);
+-- The archive sweep starts at the active threads that have been quiet longest.
+CREATE INDEX IF NOT EXISTS idx_threads_activity ON threads(archived_at, last_message_at);
+
+-- Who follows each thread: whoever started it or posted in it, and whoever chose to.
+CREATE TABLE IF NOT EXISTS "thread_members" (
+    thread_id TEXT NOT NULL REFERENCES "threads"(channel_id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    joined_at TEXT NOT NULL,
+    PRIMARY KEY (thread_id, user_id)
 )
