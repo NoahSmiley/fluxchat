@@ -129,6 +129,11 @@ pub struct DmMessage {
     pub ciphertext: String,
     pub mls_epoch: i64,
     pub created_at: String,
+    /// Sent by a sign-in that isn't one of the account's computers after the account set up its
+    /// DM keys: an old app (0.6), whose messages nobody can open. The apps say so when they can't
+    /// read one. Only sent when true.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub from_old_app: bool,
 }
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]

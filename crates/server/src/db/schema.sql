@@ -27,7 +27,9 @@ CREATE TABLE IF NOT EXISTS "session" (
     ipAddress TEXT,
     userAgent TEXT,
     createdAt TEXT NOT NULL,
-    updatedAt TEXT NOT NULL
+    updatedAt TEXT NOT NULL,
+    -- The DM computer (docs/E2EE.md, "Computers") this session belongs to, once its app says.
+    dm_device_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS "account" (
@@ -120,9 +122,77 @@ CREATE TABLE IF NOT EXISTS "dm_messages" (
     sender_id TEXT NOT NULL REFERENCES "user"(id),
     ciphertext TEXT NOT NULL,
     mls_epoch INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    -- Sent by a sign-in that isn't one of the account's computers after it set up its DM keys: an
+    -- old app (0.6), which seals with a key nobody can open it with (docs/E2EE.md).
+    from_old_app INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_dm_messages_channel_time ON dm_messages(dm_channel_id, created_at);
+
+-- DM keys (docs/E2EE.md, "Direct messages"). Every DM public key each user has uploaded, never
+-- deleted: reading an older message takes the key it was sent with.
+CREATE TABLE IF NOT EXISTS "dm_public_keys" (
+    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    public_key TEXT NOT NULL,
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    PRIMARY KEY (user_id, public_key)
+);
+
+-- Each account's DM key ring, sealed by its apps with a backup key the server never sees.
+-- public_key is the ring's current key, sealed_key the backup key sealed by the recovery
+-- key, device_keys the backup key sealed for each of the account's computers (JSON object),
+-- writer the computer that wrote the version and signature its signature over it (the apps
+-- check both). Versions count up from 1. The newest eight are kept, and the newest version of
+-- up to eight earlier sealed keys, so an older recovery key still opens a version it sealed.
+CREATE TABLE IF NOT EXISTS "dm_key_backups" (
+    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    public_key TEXT NOT NULL,
+    sealed_key TEXT NOT NULL,
+    device_keys TEXT NOT NULL,
+    data TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    writer TEXT,
+    signature TEXT,
+    -- SHA-256 (base64) of a key made from this version's backup key: the next write shows that key
+    -- (routes::keys put_backup), so only a holder of the backup key writes.
+    write_verifier TEXT,
+    PRIMARY KEY (user_id, version)
+);
+
+-- When each of an account's computers last started. Their names and keys are in the ring.
+CREATE TABLE IF NOT EXISTS "dm_devices" (
+    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    -- The computer's signing key (base64 JWK), from the first session that claimed its id with it:
+    -- any other session must prove it holds it (routes::keys touch_device).
+    signing_key TEXT,
+    PRIMARY KEY (user_id, id)
+);
+
+-- Computers removed from an account: their sessions were signed out, and no session may
+-- claim them again.
+CREATE TABLE IF NOT EXISTS "dm_removed_devices" (
+    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    device_id TEXT NOT NULL,
+    removed_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, device_id)
+);
+
+-- Earlier conversation keys that one person in a DM re-shared with the other after the
+-- other's key changed, sealed under their current conversation key.
+CREATE TABLE IF NOT EXISTS "dm_key_shares" (
+    id TEXT PRIMARY KEY,
+    dm_channel_id TEXT NOT NULL REFERENCES "dm_channels"(id) ON DELETE CASCADE,
+    sender_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    recipient_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    data TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_dm_key_shares_recipient ON dm_key_shares(recipient_id, dm_channel_id);
 
 CREATE TABLE IF NOT EXISTS "attachments" (
     id TEXT PRIMARY KEY,

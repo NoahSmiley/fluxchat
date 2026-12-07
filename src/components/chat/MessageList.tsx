@@ -449,6 +449,7 @@ export function MessageList() {
               <MessageRow
                 key={item.key}
                 message={msg}
+                serverPreviews
                 body={body}
                 head={item.head}
                 authorName={nameOf(msg.senderId)}

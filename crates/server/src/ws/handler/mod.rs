@@ -33,6 +33,8 @@ const READ_BUFFER: usize = 16 * 1024;
 struct Connection {
     id: ClientId,
     user: AuthUser,
+    /// The session token it signed in with.
+    session: String,
 }
 
 #[derive(Deserialize)]
@@ -55,25 +57,31 @@ pub async fn ws_handler(
         .or_else(|| auth::session_token(&headers))
         .filter(|t| !t.is_empty());
     let user = match token {
-        Some(token) => auth::authenticate(&state.db, token).await.ok(),
+        Some(token) => auth::authenticate(&state.db, token)
+            .await
+            .ok()
+            .map(|user| (user, token.to_string())),
         None => None,
     };
     ws.read_buffer_size(READ_BUFFER)
         .on_upgrade(move |socket| async move {
-            if let Some(user) = user {
-                run(socket, state, user).await;
+            if let Some((user, session)) = user {
+                run(socket, state, user, session).await;
             }
         })
 }
 
-async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser) {
+async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser, session: String) {
     let conn = Connection {
         id: state.gateway.next_client_id(),
         user,
+        session: session.clone(),
     };
     let (sink, mut stream) = socket.split();
     let (outbox, rx) = Outbox::new(state.config.gateway_outbox_limit);
     presence::connect(&state, &conn, outbox.clone()).await;
+    state.gateway.set_session(conn.id, session.clone()).await;
+    close_if_signed_out(&state, &session, &outbox).await;
 
     let mut send_task = tokio::spawn(write_events(sink, rx));
     let mut recv_task = tokio::spawn({
@@ -101,15 +109,33 @@ async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser) {
         _ = &mut send_task => recv_task.abort(),
         _ = &mut recv_task => send_task.abort(),
         () = outbox.overflowed() => {
-            tracing::warn!(
-                "Closing a connection of {}: it stopped reading its events",
-                conn.user.id
-            );
+            if outbox.revoked() {
+                tracing::info!("Closing a connection of {}: its session was signed out", conn.user.id);
+            } else {
+                tracing::warn!(
+                    "Closing a connection of {}: it stopped reading its events",
+                    conn.user.id
+                );
+            }
             send_task.abort();
             recv_task.abort();
         }
     }
     presence::disconnect(&state, &conn).await;
+}
+
+/// Closes a connection whose session is gone. One signed out between authenticating and
+/// registering wasn't among the connections the sign-out closed (Gateway::close_sessions), so
+/// each connection checks once it is registered.
+pub async fn close_if_signed_out(state: &AppState, session: &str, outbox: &Outbox) {
+    let alive: bool = sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "session" WHERE token = ?)"#)
+        .bind(session)
+        .fetch_one(&state.db)
+        .await
+        .unwrap_or(true);
+    if !alive {
+        outbox.close();
+    }
 }
 
 /// Writes the connection's queued events to its socket. What is already queued
@@ -181,7 +207,8 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
             dm_channel_id,
             ciphertext,
             mls_epoch,
-        } => dm::send_dm(state, conn, dm_channel_id, ciphertext, mls_epoch).await,
+            id,
+        } => dm::send_dm(state, conn, dm_channel_id, ciphertext, mls_epoch, id).await,
         ClientEvent::VoiceStateUpdate {
             channel_id,
             action,
@@ -228,6 +255,10 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
         ClientEvent::E2eeReady { channel_id, epoch } => {
             let relay = &state.gateway.e2ee;
             relay.ready(&channel_id, &conn.user.id, conn.id, epoch);
+            Ok(())
+        }
+        ClientEvent::DmLink { to, payload } => {
+            dm::relay_link(state, conn, to, payload).await;
             Ok(())
         }
         ClientEvent::Ping => Ok(()),

@@ -4,7 +4,8 @@
 //! [`REDIRECT_URI`] and calls `start_oauth_listener` before opening the consent page. The listener
 //! accepts that one redirect and forwards the browser to the backend's
 //! `GET /api/spotify/callback`, which exchanges the code using the PKCE verifier the client
-//! registered through `/api/spotify/init-auth`.
+//! registered through `/api/spotify/init-auth`. The backend must be the Flux server itself, as the
+//! window's policy names it (crate::reach): the code goes nowhere else.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -12,6 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+use tauri::{AppHandle, Runtime};
 use url::Url;
 
 const LISTEN_ADDR: &str = "127.0.0.1:29170";
@@ -45,9 +47,15 @@ impl OAuthRedirect {
 }
 
 /// Waits for Spotify to redirect the browser to [`REDIRECT_URI`] and hands the authorization
-/// code to the backend at `server_url`.
+/// code to the backend at `server_url`, which must be the Flux server the window's policy names
+/// (its API over https and its gateway over wss on the same name; the local server in
+/// development builds).
 #[tauri::command]
-pub async fn start_oauth_listener(server_url: String) -> Result<OAuthRedirect, String> {
+pub async fn start_oauth_listener<R: Runtime>(app: AppHandle<R>, server_url: String) -> Result<OAuthRedirect, String> {
+    if !crate::reach::window_policy(&app).is_some_and(|csp| crate::reach::flux_server(&server_url, &csp)) {
+        log::warn!("oauth: refused to forward the Spotify code to {server_url}");
+        return Err(format!("{server_url} isn't this app's Flux server"));
+    }
     tauri::async_runtime::spawn_blocking(move || receive_redirect(&server_url))
         .await
         .map_err(|e| e.to_string())?

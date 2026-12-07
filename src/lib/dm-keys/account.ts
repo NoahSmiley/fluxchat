@@ -1,0 +1,1788 @@
+// One signed-in account's DM keys on this computer (docs/E2EE.md, "Direct messages").
+//
+// Modes:
+// - legacy: the server predates key backups (404 on them). A computer that never held the ring
+//   is exactly 0.6: one key per install, uploaded on every start. One that holds it keeps its
+//   keys and the keys it accepted for people, and uploads the account's key as 0.6 would.
+// - unset: the account has no key backup yet. This computer's own key (its 0.6 identity, or a
+//   new one) is uploaded on start as before; reading tries every key.
+// - ready: the account has a backup and this computer holds a ring it trusts.
+// - locked: the account has a backup this computer can't open (a new computer, cleared data,
+//   a removed computer). It reads what its own keys open and can't send until it is unlocked
+//   with the recovery key or linked from another computer.
+//
+// A computer trusts a backup version it opens with the backup key it holds (only holders could
+// have sealed it), or one signed by a computer of the account it already trusts and hasn't seen
+// removed, which may hand it a new backup key. It walks every version since the last it trusted,
+// and judges each by the computers it has taken in, with the keys it first saw for them. A newer
+// version it can't trust changes nothing here: it keeps its keys, says so, and writes over it
+// (versions.ts, "Trusting a version" in the docs). A computer enters the ring here only from a
+// version it wrote itself; one version leaves this computer out only by changing the account key.
+import { encrypt as sealMessage, encryptV2, messageHeader, newMessageId } from "@/lib/crypto.js";
+import type { DMMessage } from "@/types/shared.js";
+import type { DeviceClaim, DeviceSeen, KeyBackup, KeyBackupWrite, KeyChange, KeyShare, PublicKeyHistory } from "@/lib/api/dmKeys.js";
+import { Conversation, type MyKey, type TheirKey } from "./candidates.js";
+import { safetyCode } from "./codes.js";
+import { observe as observeContact, trustedIds } from "./contacts.js";
+import { isConfirmedLink, LinkNotConfirmed, type ConfirmedLink } from "./link.js";
+import {
+  claimLegacyIdentity, loadAccount, newDevice, readLegacyIdentity, saveAccount, writeLegacyIdentity, type KnownDevice, type LocalAccount,
+} from "./local.js";
+import {
+  aad, fromBase64, importAesKey, importPrivate, importPublic, keyId, open, parseWireKey, randomBytes, rawPublic, seal, sign, toBase64,
+  toWireKey, utf8, verify,
+} from "./primitives.js";
+import { openBackupKey, parseRecoveryKey, sealBackupKey } from "./recovery-key.js";
+import {
+  addKeys, after, emptyRing, isConversationKey, MAX_CONVERSATION_KEYS, MAX_OPENED, mergeContacts, mergeConversationKeys, mergeRings, newStoredKey, nowIso,
+  deviceStatement, fromTheFuture, openForDevice, openRing, samePoint, sealForDevice, sealRing, soundRing, storedKeyId, type ContactKey, type Ring, type RingDevice,
+  type StoredKey,
+} from "./ring.js";
+import { MAX_SHARE_LEN, MAX_SHARES, sharedKeys } from "./shares.js";
+import { signVersion, verifyVersion, writeFields } from "./versions.js";
+
+export type DMKeyMode = "starting" | "legacy" | "unset" | "ready" | "locked";
+
+/** The server's DM key routes (src/lib/api/dmKeys.ts); tests pass a fake. */
+export interface DMKeysApi {
+  setPublicKey(publicKey: string): Promise<void>;
+  getPublicKey(userId: string): Promise<{ publicKey: string | null }>;
+  getPublicKeys(userId: string): Promise<PublicKeyHistory>;
+  getKeyBackup(version?: number): Promise<{ backup: KeyBackup | null }>;
+  listKeyBackups(): Promise<{ versions: { version: number; sealedKey: string; createdAt: string }[] }>;
+  /** `grant`: a fresh Athion approval, which a version that changes the account's key needs. */
+  putKeyBackup(write: KeyBackupWrite, grant?: string): Promise<{ version: number; createdAt?: string }>;
+  touchDevice(deviceId: string, claim?: DeviceClaim): Promise<void>;
+  listDevices(): Promise<DeviceSeen[]>;
+  /** SHA-256 of this session's token, base64. */
+  sessionHash(): Promise<string>;
+  shareKeys(dmChannelId: string, data: string): Promise<void>;
+  getKeyShares(dmChannelId: string): Promise<{ items: KeyShare[] }>;
+}
+
+export interface DeviceInfo {
+  name: string;
+  platform: string;
+  fingerprint: string | null;
+}
+
+/**
+ * Something about a person's keys for the person here to see. `changed`: a set-up contact's key
+ * isn't the one accepted here (`contact` is the new one); messages to them go to the accepted key
+ * until the new one is accepted. `unknown-key`: a message from them opened only with a key never
+ * seen for them (`contact` is that key); it isn't shown.
+ */
+export interface KeyNotice {
+  userId: string;
+  kind: "changed" | "unknown-key";
+  contact: ContactKey;
+  /** Their key changed and then changed back to the one accepted here: `contact` is that one. */
+  back?: boolean;
+}
+
+export type UnlockResult = { ok: true } | { ok: false; reason: "format" | "mismatch" | "older"; replacedAt?: string };
+
+export type AccountDevice = RingDevice & { lastSeen: string | null; current: boolean };
+
+export const KEY_UNAVAILABLE = "[encrypted message - key unavailable]";
+export const DECRYPTION_FAILED = "[encrypted message - decryption failed]";
+/** In place of a message no key opens that the server says an old app (0.6) sent after its account set up. */
+export const FROM_OLD_APP = "[sent from an old version of Flux, so it can't be read]";
+/** In place of a message the server delivers under another id than the one its encryption names. */
+export const COPIED = "[a copy of another message, so it isn't shown]";
+/** In place of a message sealed with a key of this account's dated after that key was replaced. */
+export const AFTER_REPLACED = "[sealed with a key that was replaced before it was sent, so it isn't shown]";
+const RESHARE = "flux-dm-reshare-v1";
+const WRITE_ATTEMPTS = 5;
+/** How soon a message no key opens may fetch the sender's keys again. */
+const REFETCH_AFTER_MS = 10_000;
+/** Keys of someone's history tried on a message: the most recently seen (the server keeps 256). */
+const MAX_THEIR_KEYS = 64;
+/** Ids of someone's keys counted for them here (local.contactKeys), the newest. */
+const MAX_COUNTED = 256;
+
+/** The account was set up elsewhere while this computer was setting it up. */
+class AlreadySetUp extends Error {
+  constructor() {
+    super("Your account was just set up on another computer");
+  }
+}
+
+/** This computer can't send until it is unlocked. */
+export class DMKeysLocked extends Error {
+  constructor() {
+    super("Unlock this computer to send messages");
+  }
+}
+
+/**
+ * The server wants a fresh Athion approval for this key change (starting over, removing a
+ * computer): there was none, or it ran out (they last five minutes) or was used.
+ */
+export class ApprovalNeeded extends Error {
+  constructor() {
+    super("Changing your encryption key needs you to approve it in Athion first");
+  }
+}
+
+/**
+ * A set-up contact's key changed and the person here hasn't accepted the new one: nothing is
+ * sealed for them until then, neither to the new key, which only the server vouches for, nor to
+ * the old one, which a computer they removed may still hold.
+ */
+export class SendHeld extends Error {
+  constructor() {
+    super("Their encryption key changed. Compare codes or accept the new key before sending.");
+  }
+}
+
+/**
+ * The account's current key, as the server's latest version has it, isn't this computer's: the
+ * account moved on in a way this computer couldn't follow (starting over elsewhere). It sends
+ * nothing under the old key until the recovery key brings it up to date.
+ */
+export class KeyOutOfDate extends Error {
+  constructor() {
+    super("Your account has a newer encryption key than this computer. Enter your recovery key to send from it again.");
+  }
+}
+
+/**
+ * The server answers as if it predated key backups, to a computer that holds the account's ring:
+ * it won't send someone set up the 0.6 format, which can be passed off as theirs or shown twice.
+ */
+export class ServerTooOld extends Error {
+  constructor() {
+    super("Your Flux server answers like an older version, so this can't be sent securely. Try again later.");
+  }
+}
+
+/**
+ * The server's latest key backup version is older than the one this computer trusts (its database
+ * restored from a backup, say): nothing is written over it until this computer's version is put back.
+ */
+export class ServerBehind extends Error {
+  constructor() {
+    super("Your Flux server has an older copy of your keys than this computer. Put yours back on it first.");
+  }
+}
+
+/** Newer backup versions this computer can't check: it won't write over them. */
+class BackupUntrusted extends Error {
+  constructor() {
+    super("Your key backup has changes this computer can't check. Unlock it with your recovery key.");
+  }
+}
+
+interface Mine extends MyKey {
+  stored: StoredKey;
+  publicKey: CryptoKey;
+}
+
+type TheirCurrent = TheirKey & { wire: string };
+
+interface Theirs {
+  current: TheirCurrent | null;
+  setUp: boolean;
+  keys: TheirCurrent[];
+  fetchedAt: number;
+}
+
+interface Written {
+  ring: Ring;
+  backupKey: Uint8Array<ArrayBuffer>;
+  sealedKey: string;
+}
+
+/** A backup version this computer trusts: its ring, the backup key that opens it, and its sealed key. */
+interface Trusted extends Written {
+  version: number;
+}
+
+/**
+ * Where the versions after a trusted one leave this computer. `current`: the latest is trusted.
+ * `untrusted`: newer versions, none of which it can trust; it may write over them. `gap`: newer
+ * versions it can't check, some of those between being gone; it won't write over them.
+ * `excluded`: a computer of the account it trusts wrote one without it (it was removed, or the
+ * account started over), or, for a computer joining, replaced the version it joined from.
+ */
+interface CaughtUp extends Walk {
+  latest: KeyBackup;
+  trusted: Trusted;
+  state: "current" | "untrusted" | "gap" | "excluded";
+  /** When the first version after `trusted` that it doesn't trust was written. */
+  replacedAt?: string;
+}
+
+/** What walking the versions learned about the account's computers, kept once the walk is taken. */
+interface Walk {
+  /** Every computer taken in, with the keys first seen for it (this computer's own included). */
+  known: Record<string, KnownDevice>;
+  /** Computers taken in on this walk. */
+  joined: RingDevice[];
+  /** The walk of a computer joining, from the version it opened: what it finds isn't news to announce. */
+  firstLook: boolean;
+  /** Every computer removed from the account, as this computer has seen them: it only grows. */
+  removed: Set<string>;
+  /** The account's keys replaced on this walk, with the time of the version that replaced each. */
+  replaced: Record<string, string>;
+  /**
+   * A version gave a computer taken in other keys, listed a computer that never wrote itself in,
+   * or, written by a computer of the account, left this one out without changing the account key.
+   */
+  tampered: boolean;
+}
+
+type Verdict =
+  | { kind: "open"; ring: Ring; backupKey: Uint8Array<ArrayBuffer> }
+  | { kind: "excluded" }
+  /** `leftOut`: signed by a computer it trusts, with nothing sealed for this one and the same account key. */
+  | { kind: "untrusted"; leftOut?: boolean };
+
+/** A public key's id, as the server hands it out; null if it isn't one. */
+async function wireKeyId(wire: string): Promise<string | null> {
+  const jwk = parseWireKey(wire);
+  return jwk ? keyId(jwk).catch(() => null) : null;
+}
+
+const statusOf = (e: unknown) => (typeof e === "object" && e !== null ? (e as { status?: number }).status : undefined);
+const wantsApproval = (e: unknown) =>
+  statusOf(e) === 403 && (e as { body?: { reauth?: unknown } }).body?.reauth === true;
+const sameRing = (a: Ring, b: Ring) => JSON.stringify(a) === JSON.stringify(b);
+
+export class DMKeyAccount {
+  mode: DMKeyMode = "starting";
+  local: LocalAccount | null = null;
+  /** The ring in use: the newest trusted version's, with what this computer hasn't written into one yet. */
+  ring: Ring | null = null;
+  readonly notices = new Map<string, KeyNotice>();
+  /**
+   * A newer backup version this computer couldn't trust: it kept its keys. It stays until the
+   * person dismisses it, even once this computer has written over that version.
+   */
+  alert: "untrusted-backup" | "tampered" | "server-behind" | null = null;
+  /**
+   * The server's latest version is older than the one this computer trusts: it sends with its own
+   * (newer) key all the same, writes nothing, and offers to put its version back (restoreServer).
+   */
+  serverBehind = false;
+  /** Computers that joined the account since this one last looked: announced until dismissed. */
+  joined: { id: string; name: string; platform: string }[] = [];
+  private mine: Mine[] = [];
+  private sendKey: Mine | null = null;
+  /** The id of the account's current key in the server's latest version, once set up. */
+  private serverCurrent: string | null = null;
+  /** This computer's claim on its session, made on each start; writes wait for it (the server wants it). */
+  private claimed: Promise<void> = Promise.resolve();
+  /** The new account key the next start over or removal uses, made before its approval names it. */
+  private pendingKey: StoredKey | null = null;
+  private readonly theirs = new Map<string, Promise<Theirs>>();
+  /** People whose keys were fetched before this computer's latest start: fetched again before sending. */
+  private readonly stale = new Set<string>();
+  /** Key shares already tried, per conversation, and the passes over them running or queued. */
+  private readonly sharesDone = new Map<string, Set<string>>();
+  private readonly sharesRunning = new Map<string, Promise<boolean>>();
+  private readonly sharesNext = new Map<string, Promise<boolean>>();
+  private readonly refetching = new Map<string, Promise<Theirs>>();
+  private readonly conversations = new Map<string, { userId: string; conv: Promise<Conversation> }>();
+  /** The key each person's safety code was last shown for: what accepting their key means. */
+  private readonly shown = new Map<string, string>();
+  private queue: Promise<unknown> = Promise.resolve();
+
+  constructor(
+    readonly userId: string,
+    private readonly api: DMKeysApi,
+    private readonly idb: IDBFactory,
+    private readonly device: () => Promise<DeviceInfo>,
+    /** Something the UI shows changed. */
+    private readonly changed: () => void = () => {},
+  ) {}
+
+  /** Operations that read and write the account's state run one at a time. */
+  private serial<T>(run: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(run);
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
+
+  private get state(): LocalAccount {
+    if (!this.local) throw new Error("DM keys not started");
+    return this.local;
+  }
+
+  private async save() {
+    if (this.local) await saveAccount(this.idb, this.local);
+  }
+
+  // ---- Starting ----
+
+  /** On every gateway connection: works out the mode from the server and this computer. */
+  start(): Promise<void> {
+    return this.serial(() => this.startNow());
+  }
+
+  private async startNow(): Promise<void> {
+    // Each (re)connect starts here: events missed while offline (someone's key changed) aren't
+    // replayed, so people's keys are fetched again before anything is sent to them. Reading keeps
+    // the keys it has meanwhile (a computer signed out by its removal still reads what it could).
+    for (const id of this.theirs.keys()) this.stale.add(id);
+    const previous = this.local;
+    const local = (this.local = await loadAccount(this.idb, this.userId));
+    // What was learned about people while the record was read isn't lost: it goes on with it.
+    if (previous) {
+      local.contacts = mergeContacts(local.contacts, previous.contacts);
+      local.conversationKeys = mergeConversationKeys(local.conversationKeys, previous.conversationKeys);
+    }
+    // Says which computer this session is first: only then does the server take its writes.
+    this.touch();
+    let latest: KeyBackup | null;
+    try {
+      latest = (await this.api.getKeyBackup()).backup;
+    } catch (e) {
+      if (statusOf(e) === 404) return this.startOnOldServer();
+      // No answer: carry on with what this computer has until the next connection.
+      return this.carryOn();
+    }
+    // A computer that holds the ring never takes "no backup" for an answer: the server lost it, or lies.
+    this.serverCurrent = latest ? await wireKeyId(latest.publicKey) : null;
+    if (!latest) return local.ring ? this.carryOn() : this.startUnset();
+    // This computer's 0.6 key goes into the account's ring: messages it sent or received were sealed with it.
+    await this.claimInstallKey(false);
+    const from = await this.trustedVersion();
+    if (!from) return this.lock();
+    // Older than a version this computer trusts: not taken (it could undo a removal). The server
+    // has gone back (a database restored from before): this computer says so and offers to put its
+    // version back.
+    this.serverBehind = latest.version < from.version;
+    if (this.serverBehind) {
+      this.alert = "server-behind";
+      this.changed();
+      return this.useRing(this.withPending(from.ring), "ready");
+    }
+    if (this.alert === "server-behind") this.alert = null;
+    const caught = await this.catchUp(latest, from, true);
+    if (caught.state === "excluded") return this.lock();
+    this.noteWalk(caught);
+    if (caught.trusted.version > from.version) await this.adoptVersion(caught.trusted);
+    if (caught.state !== "current" && this.alert !== "tampered") this.alert = "untrusted-backup";
+    await this.useRing(this.withPending(caught.trusted.ring), "ready");
+    // Bring in what only this computer has (its own keys, people's keys, itself), and write over
+    // a version it can't trust, so the recovery key and the other computers keep working.
+    try {
+      await this.write(async (base) => ({ ...base, ring: await this.withThisDevice(await this.mergeLocal(base.ring)) }), { skipIfSame: true });
+    } catch {
+      // Kept as it is here; the next start tries again.
+    }
+    this.touch();
+  }
+
+  /** Carries on with what this computer has: the ring if it trusts one, else its own key. */
+  private async carryOn(): Promise<void> {
+    const local = this.state;
+    if (local.ring && local.backupKey) return this.useRing(this.withPending(local.ring), "ready");
+    if (local.ring) return this.lock();
+    if (local.installKey) return this.useKeys([local.installKey], local.installKey, "unset");
+  }
+
+  /**
+   * The key backup route is a 404. A computer that never held the ring is 0.6. One that holds it
+   * keeps its keys and pins whatever the server says, and uploads the account's key as 0.6 does,
+   * so 0.6 apps keep encrypting to it. Only a server that also answers 404 to the other newer
+   * routes is taken for one from before key backups: otherwise this is an error.
+   */
+  private async startOnOldServer(): Promise<void> {
+    const local = this.state;
+    if (!local.ring) return this.startLegacy();
+    const ring = this.withPending(local.ring);
+    const current = await this.findKey(ring, ring.current);
+    await this.api.setPublicKey(toWireKey(current.publicKey)).catch(() => {});
+    const old = await this.api.getPublicKeys(this.userId).then(() => false, (e: unknown) => statusOf(e) === 404);
+    await this.useRing(ring, old ? "legacy" : "ready");
+  }
+
+  /** As 0.6: the install's key from `flux-crypto`, uploaded on every start. */
+  private async startLegacy(): Promise<void> {
+    let pair = await readLegacyIdentity(this.idb);
+    if (!pair) {
+      pair = await newStoredKey();
+      await writeLegacyIdentity(this.idb, pair);
+    }
+    const key = { ...pair, addedAt: nowIso() };
+    await this.useKeys([key], key, "legacy");
+    await this.api.setPublicKey(toWireKey(key.publicKey)).catch(() => {});
+  }
+
+  private async startUnset(): Promise<void> {
+    const install = await this.claimInstallKey(true);
+    await this.useKeys([install, ...(this.state.ring?.keys ?? [])], install, "unset");
+    // As 0.6 does until the account has a backup. 409 means it got one meanwhile, elsewhere.
+    await this.api.setPublicKey(toWireKey(install.publicKey)).catch((e: unknown) => {
+      if (statusOf(e) === 409) void this.start();
+    });
+  }
+
+  /**
+   * This computer's own key for the account: its 0.6 identity, unless another account signed in
+   * here took that first (one install key was everyone's in 0.6), else a new key when `make`. An
+   * account that didn't get the 0.6 identity still reads its own 0.6 messages here with it.
+   */
+  private async claimInstallKey(make: true): Promise<StoredKey>;
+  private async claimInstallKey(make: false): Promise<StoredKey | null>;
+  private async claimInstallKey(make: boolean): Promise<StoredKey | null> {
+    const local = this.state;
+    if (local.installKey) return local.installKey;
+    let key: StoredKey | null = null;
+    if (await claimLegacyIdentity(this.idb, this.userId)) {
+      const pair = await readLegacyIdentity(this.idb);
+      if (pair) key = { ...pair, addedAt: nowIso() };
+    } else if (!local.legacyKey) {
+      const pair = await readLegacyIdentity(this.idb);
+      if (pair) {
+        local.legacyKey = { ...pair, addedAt: nowIso() };
+        await this.save();
+      }
+    }
+    if (!key && make) key = await newStoredKey();
+    if (key) {
+      local.installKey = key;
+      await this.save();
+    }
+    return key;
+  }
+
+  private async lock(): Promise<void> {
+    const local = this.state;
+    this.ring = local.ring;
+    await this.useKeys([...(local.ring?.keys ?? []), ...(local.installKey ? [local.installKey] : [])], null, "locked");
+  }
+
+  /** Tells the server this computer started; one removed comes back as a new computer. */
+  private touch(): void {
+    const local = this.local;
+    if (!local) return;
+    const claim = () => this.claimSession().then((c) => this.api.touchDevice(local.deviceId, c));
+    this.claimed = claim().catch(async (e: unknown) => {
+      if (statusOf(e) !== 410) return;
+      // Removed: this computer comes back as a new one, and says so.
+      Object.assign(local, await newDevice());
+      await this.save();
+      await claim().catch(() => {});
+    });
+  }
+
+  /**
+   * This computer's claim that the session is it: its signing key, and its signature over the
+   * account, the computer and the session. Another session can't say it is this computer.
+   */
+  private async claimSession(): Promise<DeviceClaim> {
+    const local = this.state;
+    const statement = utf8(JSON.stringify(["flux-dm-session-v1", this.userId, local.deviceId, await this.api.sessionHash()]));
+    return { signingKey: btoa(JSON.stringify(local.signingKey.publicKey)), proof: await sign(local.signingKey.privateKey, statement) };
+  }
+
+  // ---- Trusting versions ----
+
+  /**
+   * One version by its number. A backup the server answers with under another number (an older
+   * one replayed, say) is no answer: it counts as missing.
+   */
+  private fetchVersion(version: number): Promise<KeyBackup | null> {
+    return this.api.getKeyBackup(version).then(
+      ({ backup }) => (backup && backup.version === version ? backup : null),
+      (e: unknown) => (statusOf(e) === 404 ? null : Promise.reject(e)),
+    );
+  }
+
+  /** The version this computer trusts, from its record. */
+  private async trustedVersion(): Promise<Trusted | null> {
+    const local = this.state;
+    if (!local.ring || !local.backupKey) return null;
+    if (!local.sealedKey) local.sealedKey = (await this.fetchVersion(local.version).catch(() => null))?.sealedKey ?? null;
+    if (!local.sealedKey) return null;
+    return { ring: local.ring, backupKey: fromBase64(local.backupKey), sealedKey: local.sealedKey, version: local.version };
+  }
+
+  /** A version's ring with `backupKey`, if that opens it and it is sound. */
+  private async openWith(backup: KeyBackup, backupKey: Uint8Array): Promise<Ring | null> {
+    const jwk = parseWireKey(backup.publicKey);
+    if (!jwk) return null;
+    try {
+      return await soundRing(await openRing(backup.data, backupKey, this.userId, backup.version, await keyId(jwk)));
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Whether a version can be trusted after `trusted`: sealed with the backup key this computer
+   * holds, or signed by one of the account's computers in `trusted`'s ring (as this computer
+   * took them in, with the keys it first saw) that it removed. A computer that is a `member`
+   * opens a new backup key with its device key. Such a version with nothing sealed for this
+   * computer replaces it only if it changes the account key, as removing a computer and starting
+   * over do (with an approval), or, for a computer joining, the recovery key's seal: otherwise
+   * it locks nobody out, and this computer keeps its keys.
+   */
+  private async judge(backup: KeyBackup, trusted: Trusted, member: boolean): Promise<Verdict> {
+    const same = await this.openWith(backup, trusted.backupKey);
+    if (same) return { kind: "open", ring: same, backupKey: trusted.backupKey };
+    const writer = trusted.ring.devices.find((d) => d.id === backup.writer && !trusted.ring.removedDevices.includes(d.id));
+    if (!writer?.signingKey || !(await this.signedBy(backup, writer.signingKey))) return { kind: "untrusted" };
+    const local = this.state;
+    const sealed = backup.deviceKeys[local.deviceId];
+    if (member && sealed) {
+      try {
+        const backupKey = await openForDevice(sealed, local.deviceKey.privateKey, this.userId, local.deviceId, backup.version);
+        const ring = await this.openWith(backup, backupKey);
+        if (ring) return { kind: "open", ring, backupKey };
+      } catch {
+        // A seal for this computer that doesn't open: nothing to take from it.
+      }
+      return { kind: "untrusted" };
+    }
+    const newKey = (await wireKeyId(backup.publicKey)) !== trusted.ring.current;
+    const newRecoveryKey = !member && backup.sealedKey !== trusted.sealedKey;
+    return newKey || newRecoveryKey ? { kind: "excluded" } : { kind: "untrusted", leftOut: member };
+  }
+
+  /** Whether `backup` carries its writer's signature by `signingKey`. */
+  private async signedBy(backup: KeyBackup, signingKey: JsonWebKey): Promise<boolean> {
+    if (!backup.writer || !backup.signature) return false;
+    return verifyVersion({
+      userId: this.userId, version: backup.version, writer: backup.writer, publicKey: backup.publicKey, sealedKey: backup.sealedKey,
+      deviceKeys: backup.deviceKeys, data: backup.data,
+    }, backup.signature, signingKey).catch(() => false);
+  }
+
+  /** Whether a computer's entry carries its own signature, by the signing key it names. */
+  private async selfSigned(d: RingDevice): Promise<boolean> {
+    return !!d.signingKey && d.proof !== undefined && (await verify(d.signingKey, d.proof, deviceStatement(this.userId, d)).catch(() => false));
+  }
+
+  /** The computers this one has taken in, with the keys it first saw (its own as they are). */
+  private knownHere(): Record<string, KnownDevice> {
+    const local = this.state;
+    return { ...local.knownDevices, [local.deviceId]: { publicKey: local.deviceKey.publicKey, signingKey: local.signingKey.publicKey } };
+  }
+
+  /**
+   * A version's ring as this computer takes it. A computer it has taken in keeps the keys it
+   * first saw, whatever the version says (other keys are tampering): one still in the ring (a
+   * stolen one, before it is removed) can't swap another's keys, or this one's, so that a removal
+   * seals the new backup key to it, or so that versions it signs pass as another's. A computer it
+   * hasn't taken in is taken only from a version that computer wrote and signed itself, with its
+   * entry signed by itself (it joined by writing itself in), or, on this computer's first look at
+   * the account, from the version its recovery key or link opened, if that seals the backup key
+   * for it. Any other computer the version lists is left out (`unverified`): a computer still in
+   * the account can't add one of its own. And a computer removed from the account never comes
+   * back: a version that lists one again, or drops its removal, was tampered with, and the
+   * removal stands here.
+   */
+  private async screen(
+    ring: Ring,
+    backup: KeyBackup,
+    walk: Walk,
+    firstLook: boolean,
+    /** For the version a computer already in the account opened: whether `d` wrote itself in in a version the server keeps. */
+    wroteItselfIn?: (d: RingDevice) => Promise<boolean>,
+  ): Promise<{ ring: Ring; unverified: string[] }> {
+    const devices: RingDevice[] = [];
+    const unverified: string[] = [];
+    if ([...walk.removed].some((id) => !ring.removedDevices.includes(id))) walk.tampered = true;
+    for (const id of ring.removedDevices) walk.removed.add(id);
+    for (const d of ring.devices) {
+      if (walk.removed.has(d.id)) {
+        walk.tampered = true;
+        continue;
+      }
+      const k = walk.known[d.id];
+      if (k) {
+        const sameKeys = samePoint(k.publicKey, d.publicKey) && (!k.signingKey || !d.signingKey || samePoint(k.signingKey, d.signingKey));
+        if (!sameKeys) {
+          walk.tampered = true;
+          devices.push({ ...d, publicKey: k.publicKey, signingKey: k.signingKey, proof: k.proof });
+          continue;
+        }
+        // A computer from before signs its entry once it updates: its signing key is taken then.
+        if (!k.signingKey && d.signingKey && (await this.selfSigned(d))) walk.known[d.id] = { ...k, signingKey: d.signingKey, proof: d.proof };
+        devices.push(d);
+        continue;
+      }
+      const wroteItself = (backup.writer === d.id && !!d.signingKey && (await this.selfSigned(d)) && (await this.signedBy(backup, d.signingKey)))
+        || (!!wroteItselfIn && !!backup.deviceKeys[d.id] && (await wroteItselfIn(d)));
+      const sealedOnFirstLook = firstLook && !!backup.deviceKeys[d.id] && (d.proof === undefined || (await this.selfSigned(d)));
+      if (!wroteItself && !sealedOnFirstLook) {
+        unverified.push(d.id);
+        continue;
+      }
+      walk.known[d.id] = { publicKey: d.publicKey, signingKey: d.signingKey, proof: d.proof };
+      walk.joined.push(d);
+      devices.push(d);
+    }
+    return { ring: { ...ring, devices, removedDevices: [...walk.removed] }, unverified };
+  }
+
+  /**
+   * A check of whether a computer wrote itself in, in one of the versions the server keeps (each
+   * computer's newest is kept): signed by it, with its entry signed by itself. Versions are
+   * fetched once per check.
+   */
+  private ownVersionFinder(): (d: RingDevice) => Promise<boolean> {
+    let kept: Promise<KeyBackup[]> | null = null;
+    const versions = () => (kept ??= this.api.listKeyBackups().then(
+      async ({ versions: list }) => (await Promise.all(list.map((v) => this.fetchVersion(v.version).catch(() => null)))).filter((b): b is KeyBackup => !!b),
+      () => [],
+    ));
+    return async (d) => {
+      if (!d.signingKey || !(await this.selfSigned(d))) return false;
+      for (const backup of await versions()) if (backup.writer === d.id && (await this.signedBy(backup, d.signingKey))) return true;
+      return false;
+    };
+  }
+
+  /** Records when the account's keys were replaced (the earliest time seen for each). */
+  private keysReplaced(replaced: Record<string, string>): void {
+    const local = this.state;
+    const kept = (local.replacedKeys ??= {});
+    for (const [id, at] of Object.entries(replaced)) if (!kept[id] || at < kept[id]) kept[id] = at;
+  }
+
+  /** The computers this computer has seen removed from the account: its own record, and its ring's. */
+  private removedHere(): Set<string> {
+    const local = this.state;
+    return new Set([...(local.removedDevices ?? []), ...(local.ring?.removedDevices ?? [])]);
+  }
+
+  /**
+   * Keeps what a walk learned: the computers taken in (announced, except on a computer's first
+   * look at the account), and the alert if a version was tampered with.
+   */
+  private noteWalk(walk: Walk): void {
+    const local = this.state;
+    const before = local.knownDevices ?? {};
+    local.knownDevices = walk.known;
+    local.removedDevices = [...new Set([...(local.removedDevices ?? []), ...walk.removed])];
+    this.keysReplaced(walk.replaced);
+    const joined = walk.firstLook ? [] : walk.joined.filter((d) => !before[d.id] && d.id !== local.deviceId);
+    if (joined.length) this.joined = [...this.joined, ...joined.map(({ id, name, platform }) => ({ id, name, platform }))];
+    if (walk.tampered) this.alert = "tampered";
+    if (joined.length || walk.tampered) this.changed();
+  }
+
+  /**
+   * Walks the versions after `from` to `latest`, keeping the newest it can trust, each judged by
+   * the computers as this computer took them in up to there. `opened`: the version a recovery key
+   * or a link opened (`from`). On a computer's first look at the account (it has taken in no
+   * computer but itself) it takes that version's computers as it seals them; a computer already in
+   * the account (unlocking again, as after starting over elsewhere) takes in only computers that
+   * wrote themselves in, in that version or in one the server keeps, as on any walk.
+   */
+  private async catchUp(latest: KeyBackup, from: Trusted, member: boolean, opened?: KeyBackup): Promise<CaughtUp> {
+    const local = this.state;
+    const firstLook = !!opened && Object.keys(local.knownDevices ?? {}).every((id) => id === local.deviceId);
+    const walk: Walk = { known: this.knownHere(), joined: [], tampered: false, firstLook, removed: this.removedHere(), replaced: {} };
+    let trusted = from;
+    let unverified: string[] = [];
+    if (opened) {
+      const first = await this.screen(from.ring, opened, walk, firstLook, firstLook ? undefined : this.ownVersionFinder());
+      trusted = { ...from, ring: first.ring };
+      unverified = first.unverified;
+    }
+    let gap = false;
+    let replacedAt: string | undefined;
+    for (let v = from.version + 1; v <= latest.version; v++) {
+      const backup = v === latest.version ? latest : await this.fetchVersion(v);
+      if (!backup) {
+        gap = true;
+        continue;
+      }
+      const verdict = await this.judge(backup, trusted, member);
+      if (verdict.kind === "excluded") return { latest, trusted, state: "excluded", replacedAt: backup.createdAt, ...walk };
+      if (verdict.kind === "open") {
+        if (verdict.ring.current !== trusted.ring.current) walk.replaced[trusted.ring.current] ??= backup.createdAt;
+        const screened = await this.screen(verdict.ring, backup, walk, false);
+        trusted = { ring: screened.ring, backupKey: verdict.backupKey, sealedKey: backup.sealedKey, version: v };
+        unverified = screened.unverified;
+        gap = false;
+        replacedAt = undefined;
+      } else {
+        if (verdict.leftOut) walk.tampered = true;
+        replacedAt ??= backup.createdAt;
+      }
+    }
+    // A computer the newest trusted version lists that never wrote itself in was put there.
+    if (unverified.length > 0) walk.tampered = true;
+    const state = trusted.version === latest.version ? "current" : gap ? "gap" : "untrusted";
+    return { latest, trusted, state, replacedAt, ...walk };
+  }
+
+  /** Makes `trusted` the version this computer trusts. What no version held yet stays kept apart. */
+  private async adoptVersion(trusted: Trusted): Promise<void> {
+    const local = this.state;
+    trusted = { ...trusted, ring: await this.checkRing(trusted.ring) };
+    local.ring = trusted.ring;
+    local.backupKey = toBase64(trusted.backupKey);
+    local.sealedKey = trusted.sealedKey;
+    local.version = trusted.version;
+    // Kept apart only until a version holds them.
+    local.contacts = Object.fromEntries(Object.entries(local.contacts).filter(([id, c]) => (trusted.ring.contacts[id]?.seenAt ?? "") < c.seenAt));
+    local.conversationKeys = Object.fromEntries(Object.entries(local.conversationKeys)
+      .map(([dm, keys]) => [dm, keys.filter((k) => !trusted.ring.conversationKeys[dm]?.includes(k))] as const)
+      .filter(([, keys]) => keys.length > 0));
+    await this.save();
+  }
+
+  // ---- Keys in use ----
+
+  private async useKeys(keys: StoredKey[], send: StoredKey | null, mode: DMKeyMode): Promise<void> {
+    const seen = new Set<string>();
+    const mine: Mine[] = [];
+    const legacy = this.local?.legacyKey;
+    // The send key first: it is the likeliest for recent messages.
+    for (const stored of [...(send ? [send] : []), ...keys, ...(legacy ? [legacy] : [])]) {
+      const id = await storedKeyId(stored);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      mine.push({ id, stored, privateKey: await importPrivate(stored.privateKey), publicKey: await importPublic(stored.publicKey) });
+    }
+    this.mine = mine;
+    this.sendKey = send ? mine[0] : null;
+    this.mode = mode;
+    this.conversations.clear();
+    this.changed();
+  }
+
+  private async useRing(ring: Ring, mode: DMKeyMode): Promise<void> {
+    ring = await this.checkRing(ring);
+    this.ring = ring;
+    const install = this.local?.installKey;
+    await this.useKeys([...ring.keys, ...(install ? [install] : [])], await this.findKey(ring, ring.current), mode);
+  }
+
+  /** `ring` with what this computer knows that no version holds yet. */
+  private withPending(ring: Ring): Ring {
+    const local = this.local;
+    if (!local) return ring;
+    return {
+      ...ring,
+      contacts: mergeContacts(ring.contacts, local.contacts),
+      conversationKeys: mergeConversationKeys(ring.conversationKeys, local.conversationKeys),
+    };
+  }
+
+  private async findKey(ring: Ring, id: string): Promise<StoredKey> {
+    for (const key of ring.keys) if ((await storedKeyId(key)) === id) return key;
+    throw new Error("the ring has no current key");
+  }
+
+  /** Forgets fetched keys and conversation keys (Retry). */
+  clearCaches(): void {
+    this.theirs.clear();
+    this.conversations.clear();
+  }
+
+  // ---- Other people's keys ----
+
+  /** Their keys, fetched once; `fresh` fetches them again. */
+  private their(userId: string, fresh = false): Promise<Theirs> {
+    const cached = this.theirs.get(userId);
+    if (cached && !fresh) return cached;
+    const info = this.fetchTheirs(userId);
+    this.theirs.set(userId, info);
+    info.catch(() => this.theirs.delete(userId));
+    for (const [dm, entry] of this.conversations) if (entry.userId === userId) this.conversations.delete(dm);
+    return info;
+  }
+
+  /** Fetches their keys again for messages none opened, once for all of them. */
+  private refetch(userId: string): Promise<Theirs> {
+    let pending = this.refetching.get(userId);
+    if (!pending) {
+      pending = this.their(userId, true).finally(() => this.refetching.delete(userId));
+      this.refetching.set(userId, pending);
+    }
+    return pending;
+  }
+
+  private async fetchTheirs(userId: string): Promise<Theirs> {
+    const history: PublicKeyHistory = this.mode === "legacy"
+      ? await this.api.getPublicKey(userId).then(({ publicKey }) => ({ current: publicKey, setUp: false, keys: publicKey ? [{ publicKey }] : [] }))
+      : await this.api.getPublicKeys(userId);
+    const keys: TheirCurrent[] = [];
+    for (const wire of [history.current, ...history.keys.slice(0, MAX_THEIR_KEYS).map((k) => k.publicKey)]) {
+      const jwk = wire ? parseWireKey(wire) : null;
+      if (!jwk || !wire) continue;
+      try {
+        const id = await keyId(jwk);
+        if (!keys.some((k) => k.id === id)) keys.push({ id, wire, publicKey: await importPublic(jwk) });
+      } catch {
+        // Not a point on P-256: one bad key doesn't cost the rest.
+      }
+    }
+    const current = history.current ? keys.find((k) => k.wire === history.current) ?? null : null;
+    const info = { current, setUp: history.setUp, keys, fetchedAt: Date.now() };
+    await this.observe(userId, info);
+    return info;
+  }
+
+  /** Their account key changed (dm_key_changed): fetch their keys again. */
+  async theirKeyChanged(userId: string): Promise<void> {
+    await this.their(userId, true).catch(() => {});
+    this.changed();
+  }
+
+  private conversation(dmChannelId: string, otherUserId: string): Promise<Conversation> {
+    let entry = this.conversations.get(dmChannelId);
+    if (!entry) {
+      const conv = this.buildConversation(dmChannelId, otherUserId);
+      entry = { userId: otherUserId, conv };
+      this.conversations.set(dmChannelId, entry);
+      conv.catch(() => this.conversations.delete(dmChannelId));
+    }
+    return entry.conv;
+  }
+
+  private async buildConversation(dmChannelId: string, otherUserId: string): Promise<Conversation> {
+    const info = await this.their(otherUserId);
+    const direct: CryptoKey[] = [];
+    for (const raw of this.conversationKeys()[dmChannelId] ?? []) {
+      if (!isConversationKey(raw)) continue;
+      try {
+        direct.push(await importAesKey(fromBase64(raw), true));
+      } catch {
+        // Skipped: one bad key doesn't cost the conversation.
+      }
+    }
+    // Only keys counted for them here: the server's word that a key is their current one isn't
+    // enough, nor another computer's. Keys that opened their messages before come too, whatever
+    // the server lists now.
+    const known = this.contacts()[otherUserId];
+    const trusted = this.counted(otherUserId, known);
+    const theirs = trusted ? info.keys.filter((k) => trusted.has(k.id)) : [...info.keys];
+    for (const wire of known?.opened ?? []) {
+      const jwk = parseWireKey(wire);
+      if (!jwk) continue;
+      const id = await keyId(jwk).catch(() => null);
+      if (!id || (trusted && !trusted.has(id)) || theirs.some((k) => k.id === id)) continue;
+      const publicKey = await importPublic(jwk).catch(() => null);
+      if (publicKey) theirs.push({ id, wire, publicKey });
+    }
+    const untrusted = trusted ? info.keys.filter((k) => !theirs.includes(k)) : [];
+    return new Conversation(dmChannelId, this.mine, theirs, direct, untrusted);
+  }
+
+  private conversationKeys(): Record<string, string[]> {
+    const local = this.local;
+    return mergeConversationKeys(mergeConversationKeys(local?.ring?.conversationKeys ?? {}, this.ring?.conversationKeys ?? {}), local?.conversationKeys ?? {});
+  }
+
+  // ---- Reading and sending ----
+
+  /**
+   * A message's text, or a placeholder when no key it may be read with opens it: one that says so
+   * plainly when the server marked it as sent by an old app (0.6) after its account set up.
+   */
+  async decrypt(
+    dmChannelId: string,
+    otherUserId: string,
+    message: Pick<DMMessage, "id" | "senderId" | "ciphertext" | "mlsEpoch" | "createdAt" | "fromOldApp">,
+  ): Promise<string> {
+    // A v2 message names the id it was sent under: under another, it is a copy (the server can
+    // show a message again, but not under its own id twice).
+    const header = messageHeader(message.ciphertext);
+    if (header && header.id !== message.id) return COPIED;
+    if (this.mine.length === 0) return KEY_UNAVAILABLE;
+    const reading = { messageId: message.id, senderId: message.senderId, me: this.userId };
+    let mine: string | null = null;
+    const read = async () => {
+      const conv = await this.conversation(dmChannelId, otherUserId);
+      const found = await conv.openWith(message.ciphertext, reading);
+      if (found) {
+        mine = found.mine;
+        return found.text;
+      }
+      const forged = await conv.openUntrusted(message.ciphertext, reading);
+      if (forged) await this.flagUnknownKey(otherUserId, forged.keyId);
+      return null;
+    };
+    const opened = await read().catch(() => undefined);
+    if (opened === undefined) return KEY_UNAVAILABLE;
+    if (opened !== null) {
+      // Sent from a sign-in that wasn't one of its account's computers (as the server marks it):
+      // whatever key opens it, it isn't shown as theirs.
+      if (message.fromOldApp) return FROM_OLD_APP;
+      // Sealed with a key of this account's after another replaced it (a removal, starting over):
+      // only a computer removed with that key, or the server, makes those.
+      const replaced = mine ? this.local?.replacedKeys?.[mine] : undefined;
+      if (replaced && message.createdAt > replaced) return AFTER_REPLACED;
+      await this.keepOpened(dmChannelId, otherUserId).catch(() => {});
+      // They say, where the server can't change it, that they set up: from now on, for good.
+      if (header?.setUp && message.senderId === otherUserId) await this.setUpSeen(otherUserId).catch(() => {});
+      return opened;
+    }
+    // Perhaps sent with a key of theirs this computer hasn't fetched (a 0.6 computer of theirs just started).
+    const info = await this.their(otherUserId).catch(() => null);
+    if (info && Date.now() - info.fetchedAt > REFETCH_AFTER_MS) {
+      await this.refetch(otherUserId).catch(() => null);
+      const again = await read().catch(() => null);
+      if (again !== null) return again;
+    }
+    return message.fromOldApp ? FROM_OLD_APP : DECRYPTION_FAILED;
+  }
+
+  /**
+   * Encrypts with this account's current key and the other person's current key. While a change of
+   * a set-up person's key waits for the person here, it refuses (SendHeld). To a set-up person as
+   * v2, naming a new message id (the server stores it under that id, crypto.ts messageHeader); to
+   * someone not set up (their 0.6 apps read v1 only), or through a server from before, as v1.
+   */
+  async encrypt(dmChannelId: string, otherUserId: string, text: string): Promise<string> {
+    if (this.mode === "locked") throw new DMKeysLocked();
+    const mine = this.sendKey;
+    if (!mine) throw new Error("No DM key yet");
+    const info = await this.their(otherUserId, this.stale.delete(otherUserId));
+    if (this.changeWaits(otherUserId, info)) throw new SendHeld();
+    // The server's key for this account being another is news only when the server isn't behind.
+    if (this.serverCurrent && mine.id !== this.serverCurrent && !this.serverBehind) throw new KeyOutOfDate();
+    const target = await this.sendTarget(otherUserId, info);
+    if (!target) throw new Error("The other person has no DM key yet");
+    const conv = await this.conversation(dmChannelId, otherUserId);
+    const key = await conv.pairKey(mine, target);
+    const setUp = info.setUp || !!this.contacts()[otherUserId]?.setUp;
+    // v1 only to someone not set up (their 0.6 apps read nothing else), and never from a computer
+    // that holds the ring to someone set up, even if the server says it predates key backups.
+    if (this.mode === "legacy" && setUp && this.state.ring) throw new ServerTooOld();
+    const v2 = this.mode !== "legacy" && setUp;
+    const header = { id: newMessageId(), from: mine.id, to: target.id, setUp: this.mode === "ready" };
+    const sealed = v2 ? await encryptV2(text, key, { dmChannelId, senderId: this.userId }, header) : await sealMessage(text, key);
+    await this.keep(otherUserId, target.wire);
+    return sealed;
+  }
+
+  /**
+   * The key of theirs to seal to: their current one, unless the server names an older key of a
+   * set-up person's than the one accepted here (a server gone back, or one pretending to be): then
+   * the accepted one, which they still hold, and never the older, which a computer they removed may.
+   */
+  private async sendTarget(userId: string, info: Theirs): Promise<TheirCurrent | null> {
+    if (!info.current || !this.wentBack(userId, info)) return info.current;
+    const known = this.contacts()[userId]!;
+    const jwk = parseWireKey(known.publicKey);
+    return jwk ? { id: known.keyId, wire: known.publicKey, publicKey: await importPublic(jwk) } : null;
+  }
+
+  /** The server names, as a set-up person's current key, an older key of theirs than the one accepted here. */
+  private wentBack(userId: string, info: Theirs | null): boolean {
+    const known = this.contacts()[userId];
+    if (!known?.setUp || !info?.current || info.current.id === known.keyId) return false;
+    return this.counted(userId, known)?.has(info.current.id) ?? false;
+  }
+
+  /** The keys kept for someone, as candidates: accepted, opened, and (set up) seen in their history. */
+  private async keptKeys(userId: string): Promise<TheirKey[]> {
+    const known = this.contacts()[userId];
+    if (!known) return [];
+    const info = await this.their(userId).catch(() => null);
+    const counted = this.counted(userId, known) ?? new Set<string>();
+    const ids = known.setUp ? counted : new Set([known.keyId]);
+    const out: TheirKey[] = (info?.keys ?? []).filter((k) => ids.has(k.id));
+    for (const wire of [known.publicKey, ...(known.opened ?? [])]) {
+      const jwk = parseWireKey(wire);
+      const id = jwk && (await keyId(jwk).catch(() => null));
+      if (!jwk || !id || !counted.has(id) || out.some((k) => k.id === id)) continue;
+      const publicKey = await importPublic(jwk).catch(() => null);
+      if (publicKey) out.push({ id, publicKey });
+    }
+    return out;
+  }
+
+  /**
+   * A message of theirs that a key kept for them opened says they set up: they are taken as set up
+   * here, whatever the server says from now on, so a change of their key warns.
+   */
+  private async setUpSeen(userId: string): Promise<void> {
+    const known = this.contacts()[userId];
+    if (!known || known.setUp) return;
+    await this.remember(userId, { ...known, setUp: true, seenAt: after(known) });
+    this.changed();
+  }
+
+  /** Keeps the key of theirs that opened the conversation's last message with them. */
+  private async keepOpened(dmChannelId: string, otherUserId: string): Promise<void> {
+    const id = (await this.conversation(dmChannelId, otherUserId)).openedWith();
+    if (!id) return;
+    const known = this.contacts()[otherUserId];
+    const info = await this.theirs.get(otherUserId)?.catch(() => null);
+    const wire = info?.keys.find((k) => k.id === id)?.wire ?? (id === known?.keyId ? known.publicKey : null);
+    if (wire) await this.keep(otherUserId, wire);
+  }
+
+  /**
+   * Adds one of their keys to the ones kept for them (`opened`), if it isn't there yet: on this
+   * computer now, in the backup with its next write.
+   */
+  private async keep(userId: string, wire: string): Promise<void> {
+    const known = this.contacts()[userId];
+    if (!known || known.opened?.includes(wire)) return;
+    await this.remember(userId, { ...known, opened: [...(known.opened ?? []), wire].slice(-MAX_OPENED), seenAt: after(known) }, false);
+  }
+
+  /**
+   * A set-up person's current key isn't the one accepted here: their change waits for the person.
+   * An older key of theirs named again isn't a change (sendTarget seals to the accepted one).
+   */
+  private changeWaits(userId: string, info: Theirs | null): boolean {
+    const known = this.contacts()[userId];
+    if (this.notices.get(userId)?.kind === "changed") return true;
+    return !!known?.setUp && !!info?.current && info.current.id !== known.keyId && !this.wentBack(userId, info);
+  }
+
+  // ---- Writing the backup ----
+
+  /** `base` with what this computer knows: keys, people's keys, re-shared keys, removals. */
+  private async mergeLocal(base: Ring, rings: (Ring | null)[] = [this.ring, this.local?.ring ?? null]): Promise<Ring> {
+    const local = this.state;
+    const known = rings.filter((r): r is Ring => r !== null);
+    return mergeRings(base, {
+      keys: [...known.flatMap((r) => r.keys), ...(local.installKey ? [local.installKey] : [])],
+      contacts: known.reduce((all, r) => mergeContacts(all, r.contacts), local.contacts),
+      conversationKeys: known.reduce((all, r) => mergeConversationKeys(all, r.conversationKeys), local.conversationKeys),
+      removedDevices: known.flatMap((r) => r.removedDevices),
+    });
+  }
+
+  /** The ring with this computer in it, with its signing key. */
+  /** The ring with this computer in it as it really is: its own keys, signed by itself. */
+  private async withThisDevice(ring: Ring): Promise<Ring> {
+    const local = this.state;
+    const keys = { id: local.deviceId, publicKey: local.deviceKey.publicKey, signingKey: local.signingKey.publicKey };
+    const listed = ring.devices.find((d) => d.id === local.deviceId);
+    if (listed && samePoint(listed.publicKey, keys.publicKey) && samePoint(listed.signingKey, keys.signingKey) && listed.proof) return ring;
+    const proof = await sign(local.signingKey.privateKey, deviceStatement(this.userId, keys));
+    if (listed) return { ...ring, devices: ring.devices.map((d) => (d.id === local.deviceId ? { ...d, ...keys, proof } : d)) };
+    const device: RingDevice = { ...keys, ...(await this.device()), addedAt: nowIso(), proof };
+    return { ...ring, devices: [...ring.devices, device] };
+  }
+
+  /**
+   * A ring this computer goes on with, as it knows the account: its computers as it took them in,
+   * with the keys it first saw (a computer it hasn't taken in is left out: versions bring them in,
+   * catchUp), and the keys it accepted for people. A computer whose keys differ raises the alert.
+   * A record from before computers were remembered here takes the ring's as they are, unless an
+   * entry carries a signature its own signing key didn't make. A sighting of someone dated in the
+   * future (it would win every merge for good) gives way to what this computer had. And another
+   * computer's change of a key accepted here isn't taken as it is: this computer keeps the key it
+   * accepted, and, if the change is newer, tells the person as when the server shows a new key, so
+   * nothing goes to the new key until they accept it here (a computer about to be removed can't
+   * leave a key behind that a server hands out later). Nor are keys it lists for them besides
+   * the accepted one: only the ones this computer counts for them stay in its ring (and in what it
+   * writes), so one a computer about to be removed adds opens nothing here, then or after.
+   */
+  private async checkRing(ring: Ring): Promise<Ring> {
+    const local = this.state;
+    const first = !local.knownDevices || Object.keys(local.knownDevices).length === 0;
+    const known = this.knownHere();
+    // A removal is for good: every ring this computer goes on with, or writes, keeps them all.
+    const removed = new Set([...this.removedHere(), ...ring.removedDevices]);
+    local.removedDevices = [...removed];
+    const devices: RingDevice[] = [];
+    let tampered = false;
+    for (const d of ring.devices) {
+      if (removed.has(d.id)) continue;
+      const k = known[d.id];
+      if (k) {
+        const sameKeys = samePoint(k.publicKey, d.publicKey) && (!k.signingKey || !d.signingKey || samePoint(k.signingKey, d.signingKey));
+        if (!sameKeys) tampered = true;
+        devices.push(sameKeys ? d : { ...d, publicKey: k.publicKey, signingKey: k.signingKey, proof: k.proof });
+        continue;
+      }
+      if (!first) continue;
+      if (d.proof !== undefined && !(await this.selfSigned(d))) {
+        tampered = true;
+        continue;
+      }
+      known[d.id] = { publicKey: d.publicKey, signingKey: d.signingKey, proof: d.proof };
+      devices.push(d);
+    }
+    if (first) local.knownDevices = known;
+    const had = this.contacts();
+    const contacts: Record<string, ContactKey> = {};
+    for (const [id, c] of Object.entries(ring.contacts)) {
+      const mine = had[id];
+      let taken: ContactKey | undefined = c;
+      if (fromTheFuture(c)) {
+        taken = mine;
+      } else if (mine && c.keyId !== mine.keyId && (mine.setUp || c.setUp)) {
+        taken = mine;
+        if (c.seenAt > mine.seenAt) this.changeSeen(id, c);
+      }
+      if (!taken) continue;
+      // The keys this computer counts for them: on first meeting them, the ones it then has.
+      if (!local.contactKeys?.[id]) this.countHere(id, await this.idsOf(mine ?? taken));
+      contacts[id] = await this.countedOnly(id, taken);
+    }
+    if (tampered) {
+      this.alert = "tampered";
+      this.changed();
+    }
+    return { ...ring, devices, removedDevices: [...removed], contacts };
+  }
+
+  /** Ids of a contact's keys: the accepted one, the ones seen, and the ones that opened messages. */
+  private async idsOf(contact: ContactKey): Promise<string[]> {
+    const ids = [contact.keyId, ...(contact.seen ?? [])];
+    for (const wire of contact.opened ?? []) {
+      const id = await wireKeyId(wire);
+      if (id) ids.push(id);
+    }
+    return [...new Set(ids)];
+  }
+
+  /** From now on, these keys of theirs count here (local.contactKeys). */
+  private countHere(userId: string, ids: string[]): void {
+    const local = this.state;
+    const counted = (local.contactKeys ??= {});
+    counted[userId] = [...new Set([...(counted[userId] ?? []), ...ids])].slice(-MAX_COUNTED);
+  }
+
+  /** The ids of their keys that count here: the ones this computer took for them, and the one accepted. */
+  private counted(userId: string, contact: ContactKey | undefined): Set<string> | null {
+    if (!contact) return null;
+    const counted = this.local?.contactKeys?.[userId];
+    return counted ? new Set([...counted, contact.keyId]) : trustedIds(contact);
+  }
+
+  /** `contact` with only the keys that count here in its lists. */
+  private async countedOnly(userId: string, contact: ContactKey): Promise<ContactKey> {
+    const counted = this.counted(userId, contact)!;
+    const opened: string[] = [];
+    for (const wire of contact.opened ?? []) {
+      const id = await wireKeyId(wire);
+      if (id && counted.has(id)) opened.push(wire);
+    }
+    return {
+      ...contact,
+      ...(contact.seen && { seen: contact.seen.filter((id) => counted.has(id)) }),
+      ...(contact.opened && { opened }),
+    };
+  }
+
+  /** Someone's key, as another computer of the account accepted it, waits for the person here. */
+  private changeSeen(userId: string, contact: ContactKey): void {
+    const waiting = this.notices.get(userId);
+    if (waiting?.kind === "changed" && !waiting.back && waiting.contact.keyId === contact.keyId) return;
+    this.notices.set(userId, { userId, kind: "changed", contact: { ...contact, verified: false } });
+    this.changed();
+  }
+
+  /** The person saw which computers joined. */
+  dismissJoined(): void {
+    this.joined = [];
+    this.changed();
+  }
+
+  /**
+   * Writes the next backup version on the newest one this computer trusts. `build` gets that and
+   * returns the ring to store with its backup key and sealed key: the same backup key for an
+   * ordinary write (the one that opened that version), a new one for a rotation. It writes over
+   * newer versions it can't trust, unless some between are gone. A 409 runs it again.
+   */
+  private async write(
+    build: (base: Trusted) => Promise<Written>,
+    options: { grant?: string; removeDevices?: string[]; skipIfSame?: boolean } = {},
+  ): Promise<void> {
+    for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
+      const latest = (await this.api.getKeyBackup()).backup;
+      const from = await this.trustedVersion();
+      if (!latest || !from) throw new DMKeysLocked();
+      if (latest.version < from.version) throw new ServerBehind();
+      const caught = await this.catchUp(latest, from, true);
+      if (caught.state === "excluded") throw new DMKeysLocked();
+      this.noteWalk(caught);
+      if (caught.state === "gap") throw new BackupUntrusted();
+      // Writing over a version it can't check (whichever write found it): the person is told.
+      if (caught.state === "untrusted" && this.alert !== "tampered") {
+        this.alert = "untrusted-backup";
+        this.changed();
+      }
+      if (caught.trusted.version > from.version) await this.adoptVersion(caught.trusted);
+      const base = await this.checkRing(caught.trusted.ring);
+      const next = await build({ ...caught.trusted, ring: base });
+      // How this computer keeps people's keys differently from the version (a change not accepted
+      // here, keys it doesn't count) isn't news by itself: written alone, it would undo what another
+      // computer wrote, which would write it back. What it learned that no version holds yet is.
+      const quiet = { ...base.contacts };
+      for (const id of Object.keys(this.state.contacts)) {
+        const theirs = caught.trusted.ring.contacts[id];
+        if (theirs) quiet[id] = theirs;
+        else delete quiet[id];
+      }
+      if (options.skipIfSame && caught.state === "current" && sameRing(next.ring, { ...caught.trusted.ring, contacts: quiet })) {
+        await this.useRing(this.withPending(caught.trusted.ring), "ready");
+        return;
+      }
+      // It shows the write key of the newest version it trusts: the latest's, if that is the one,
+      // or of the same backup key (a version a holder of it wrote that this computer can't check).
+      if (await this.put(latest.version, next, { ...options, replacing: caught.trusted.backupKey })) return;
+    }
+    throw new Error("Your key backup kept changing. Try again.");
+  }
+
+  /** Like write(), for a ring that replaces whatever the latest version holds (setting up, starting over). */
+  private async writeOver(
+    build: (latest: KeyBackup | null) => Promise<Written>,
+    options: { grant?: string; signOutOthers?: boolean } = {},
+  ): Promise<void> {
+    for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
+      const latest = (await this.api.getKeyBackup()).backup;
+      if (await this.put(latest?.version ?? 0, await build(latest), options)) return;
+    }
+    throw new Error("Your key backup kept changing. Try again.");
+  }
+
+  /** Signs and sends one version; false when another was written first (409). */
+  private async put(
+    expected: number,
+    next: Written,
+    options: { grant?: string; removeDevices?: string[]; signOutOthers?: boolean; replacing?: Uint8Array<ArrayBuffer> },
+  ): Promise<boolean> {
+    const local = this.state;
+    await this.claimed;
+    const version = expected + 1;
+    const current = await this.findKey(next.ring, next.ring.current);
+    const deviceKeys: Record<string, string> = {};
+    for (const device of next.ring.devices) deviceKeys[device.id] = await sealForDevice(next.backupKey, device, this.userId, version);
+    const content = {
+      publicKey: toWireKey(current.publicKey),
+      sealedKey: next.sealedKey,
+      deviceKeys,
+      data: await sealRing(next.ring, next.backupKey, version),
+    };
+    const signature = await signVersion({ userId: this.userId, version, writer: local.deviceId, ...content }, local.signingKey.privateKey);
+    const write: KeyBackupWrite = {
+      expectedVersion: expected,
+      ...content,
+      pastPublicKeys: next.ring.keys.filter((k) => k !== current).map((k) => toWireKey(k.publicKey)),
+      writer: local.deviceId,
+      signature,
+      ...(options.removeDevices?.length && { removeDevices: options.removeDevices }),
+      ...(options.signOutOthers && { signOutOthers: true }),
+      ...(await writeFields(next.backupKey, options.replacing ?? null, this.userId)),
+    };
+    let createdAt: string | undefined;
+    try {
+      createdAt = (await this.api.putKeyBackup(write, options.grant)).createdAt;
+    } catch (e) {
+      if (statusOf(e) === 409) return false;
+      if (wantsApproval(e)) throw new ApprovalNeeded();
+      // The answer may be what got lost: the version may be there all the same.
+      const landed = await this.api.getKeyBackup().then(({ backup }) => (backup?.version === version && backup.data === write.data ? backup : null), () => null);
+      if (!landed) throw e;
+      createdAt = landed.createdAt;
+    }
+    // A new account key (a removal, starting over) replaces the one this computer had.
+    const before = local.ring?.current;
+    if (before && before !== next.ring.current) this.keysReplaced({ [before]: createdAt ?? nowIso() });
+    await this.adoptVersion({ ...next, version });
+    this.serverCurrent = next.ring.current;
+    await this.useRing(this.withPending(next.ring), "ready");
+    return true;
+  }
+
+  /** Writes what this computer has that the ring lacks. */
+  private sync(): Promise<void> {
+    return this.serial(async () => {
+      if (this.mode !== "ready" || !this.local?.backupKey) return;
+      await this.write(async (base) => ({ ...base, ring: await this.withThisDevice(await this.mergeLocal(base.ring)) }), { skipIfSame: true });
+    });
+  }
+
+  // ---- Setting up, unlocking, starting over ----
+
+  /** Sets the account up from this computer once the person has saved `digits` (backup version 1). */
+  /**
+   * The account key setting up will use, chosen now (and kept for setUp): the key this computer
+   * already uses if the account has used it, so nothing changes for anyone; else a new one. Its
+   * id, for the approval, which allows no other key.
+   */
+  async prepareSetup(): Promise<string> {
+    if (!this.pendingKey) {
+      const install = this.state.installKey;
+      if (this.mode !== "unset" || !install) throw new Error("This account is already set up");
+      const installId = await storedKeyId(install);
+      const history = await this.api.getPublicKeys(this.userId);
+      const used = await Promise.all(history.keys.map((k) => parseWireKey(k.publicKey)).map((jwk) => (jwk ? keyId(jwk).catch(() => null) : null)));
+      this.pendingKey = used.includes(installId) ? install : await newStoredKey();
+    }
+    return storedKeyId(this.pendingKey);
+  }
+
+  setUp(digits: string, grant?: string): Promise<void> {
+    return this.serial(async () => {
+      if (this.mode !== "unset" || !this.state.installKey) throw new Error("This account is already set up");
+      await this.prepareSetup();
+      const account = this.pendingKey!;
+      const backupKey = randomBytes(32);
+      const sealedKey = await sealBackupKey(backupKey, digits, this.userId);
+      try {
+        await this.writeOver(async (latest) => {
+          if (latest) throw new AlreadySetUp();
+          const ring = await this.mergeLocal(emptyRing(this.userId, account, await storedKeyId(account)), []);
+          return { ring: await this.withThisDevice(ring), backupKey, sealedKey };
+        }, { grant });
+        this.pendingKey = null;
+      } catch (e) {
+        if (e instanceof AlreadySetUp) await this.startNow();
+        throw e;
+      }
+      this.touch();
+    });
+  }
+
+  /**
+   * Unlocks this computer with the recovery key and adds it to the account: from the newest
+   * version the key opens, if nothing an account's computer wrote since replaced it.
+   */
+  unlock(input: string): Promise<UnlockResult> {
+    return this.serial(async () => {
+      const parsed = parseRecoveryKey(input);
+      if (!parsed.ok) return { ok: false, reason: "format" };
+      const latest = (await this.api.getKeyBackup()).backup;
+      if (!latest) return { ok: false, reason: "mismatch" };
+      const { versions } = await this.api.listKeyBackups();
+      for (const v of versions) {
+        let backupKey: Uint8Array<ArrayBuffer>;
+        try {
+          backupKey = await openBackupKey(v.sealedKey, parsed.digits, this.userId);
+        } catch {
+          continue;
+        }
+        const backup = v.version === latest.version ? latest : await this.fetchVersion(v.version);
+        const ring = backup && (await this.openWith(backup, backupKey));
+        if (!backup || !ring) continue;
+        const caught = await this.catchUp(latest, { ring, backupKey, sealedKey: backup.sealedKey, version: v.version }, false, backup);
+        // Replaced by a computer of the account, or the key changed in ways this can't check: an older recovery key.
+        const current = await this.findKey(caught.trusted.ring, caught.trusted.ring.current);
+        if (caught.state === "excluded" || caught.state === "gap" || toWireKey(current.publicKey) !== latest.publicKey) {
+          return { ok: false, reason: "older", replacedAt: caught.replacedAt };
+        }
+        await this.joinFrom(caught);
+        return { ok: true };
+      }
+      return { ok: false, reason: "mismatch" };
+    });
+  }
+
+  /**
+   * Joins the account from a version it trusts (by the recovery key or linking): it writes itself
+   * in. A computer already in the account that can't write (a newer version it can't trust holds
+   * the backup off: its alert says so) goes on with the keys it has, and tries again on its next
+   * start.
+   */
+  private async joinFrom(caught: CaughtUp): Promise<void> {
+    const local = this.state;
+    const trusted = caught.trusted;
+    // A removed computer comes back as a new one.
+    if (trusted.ring.removedDevices.includes(local.deviceId)) Object.assign(local, await newDevice());
+    const inAccount = trusted.ring.devices.some((d) => d.id === local.deviceId);
+    this.noteWalk(caught);
+    await this.adoptVersion(trusted);
+    try {
+      await this.write(async (base) => ({ ...base, ring: await this.withThisDevice(await this.mergeLocal(base.ring)) }));
+    } catch (e) {
+      if (!inAccount) throw e;
+      await this.useRing(this.withPending(trusted.ring), "ready");
+    }
+    this.touch();
+  }
+
+  /**
+   * Linking handed this computer the backup key and the version it opens, and the person typed the
+   * other computer's second code here (`link`, from LinkRequester.confirm): nothing else is taken
+   * (LinkNotConfirmed). A server whose latest is older than that version has gone back: refused.
+   */
+  joinWithBackupKey(backupKey: Uint8Array<ArrayBuffer>, version: number, link?: ConfirmedLink): Promise<void> {
+    return this.serial(async () => {
+      if (!isConfirmedLink(link, backupKey, version)) throw new LinkNotConfirmed();
+      const latest = (await this.api.getKeyBackup()).backup;
+      if (!latest || latest.version < version) throw new Error("The server's copy of your keys is older than your other computer's. Try again later.");
+      const backup = version === latest.version ? latest : await this.fetchVersion(version);
+      const ring = backup && (await this.openWith(backup, backupKey));
+      if (!backup || !ring) throw new Error("That key doesn't open your account's backup");
+      const caught = await this.catchUp(latest, { ring, backupKey, sealedKey: backup.sealedKey, version }, false, backup);
+      if (caught.state === "excluded" || caught.state === "gap") throw new Error("Your keys changed while linking. Try again.");
+      await this.joinFrom(caught);
+    });
+  }
+
+  /**
+   * For someone with no recovery key and no other computer: a new account key, backup key and
+   * recovery key, and the server signs out every other session of the account (the lost
+   * computers', and old apps'). Others keep reading earlier messages; this account's earlier keys
+   * come back when an old computer, signed in again, is unlocked or an old recovery key is added.
+   */
+  /**
+   * Makes the new account key the next start over or removal will use (once; again after it is
+   * used), and gives its id: the approval names it, and allows no other key.
+   */
+  async prepareKeyChange(): Promise<string> {
+    this.pendingKey ??= await newStoredKey();
+    return storedKeyId(this.pendingKey);
+  }
+
+  startOver(digits: string, grant?: string): Promise<void> {
+    return this.serial(async () => {
+      if (this.mode !== "locked") throw new Error("Only a computer that can't open the backup starts over");
+      const account = this.pendingKey ?? (await newStoredKey());
+      const backupKey = randomBytes(32);
+      const sealedKey = await sealBackupKey(backupKey, digits, this.userId);
+      await this.writeOver(async () => {
+        const ring = await this.mergeLocal(emptyRing(this.userId, account, await storedKeyId(account)), [this.state.ring]);
+        return { ring: await this.withThisDevice({ ...ring, devices: [], removedDevices: [...this.removedHere(), ...ring.removedDevices] }), backupKey, sealedKey };
+      }, { grant, signOutOthers: true });
+      this.pendingKey = null;
+      this.touch();
+    });
+  }
+
+  /**
+   * What putting this computer's version back on a server that has gone behind needs approved:
+   * null when the server's account key is this computer's already (then it needs none). Else a
+   * removal of a computer this computer's ring removed but the server's version still seals (its
+   * removal was lost), or, with none, a start over: both put this computer's key back.
+   */
+  async restoreChange(): Promise<KeyChange | null> {
+    const latest = (await this.api.getKeyBackup()).backup;
+    const from = await this.trustedVersion();
+    if (!latest || !from || latest.version >= from.version) return null;
+    if ((await wireKeyId(latest.publicKey)) === from.ring.current) return null;
+    const removing = this.lostRemovals(latest, from.ring)[0];
+    return removing ? { action: "remove", deviceId: removing, keyId: from.ring.current } : { action: "start-over", keyId: from.ring.current };
+  }
+
+  /** Computers `ring` removed that the server's `latest` version still seals for. */
+  private lostRemovals(latest: KeyBackup, ring: Ring): string[] {
+    return [...new Set([...ring.removedDevices, ...this.removedHere()])].filter((id) => !!latest.deviceKeys[id]);
+  }
+
+  /**
+   * Puts the version this computer trusts back on a server that has gone behind, as the next
+   * version there: its ring, keys and backup key, sealed for the computers the server's version
+   * seals that it has taken in. With `grant` (restoreChange's) when the account key differs: then
+   * it removes again a computer whose removal was lost (signing it out), or starts over.
+   */
+  restoreServer(grant?: string): Promise<void> {
+    return this.serial(async () => {
+      const latest = (await this.api.getKeyBackup()).backup;
+      const from = await this.trustedVersion();
+      if (!latest || !from) throw new DMKeysLocked();
+      if (latest.version >= from.version) {
+        this.serverBehind = false;
+        if (this.alert === "server-behind") this.alert = null;
+        this.changed();
+        return;
+      }
+      const sameKey = (await wireKeyId(latest.publicKey)) === from.ring.current;
+      const removing = sameKey ? [] : this.lostRemovals(latest, from.ring).slice(0, 1);
+      const base = await this.checkRing(from.ring);
+      const sealed = base.devices.filter((d) => !!latest.deviceKeys[d.id] || d.id === this.state.deviceId);
+      const ring = await this.withThisDevice(await this.mergeLocal({ ...base, devices: sealed }));
+      const written = await this.put(latest.version, { ring, backupKey: from.backupKey, sealedKey: from.sealedKey }, {
+        grant, removeDevices: removing, signOutOthers: !sameKey && removing.length === 0, replacing: from.backupKey,
+      });
+      if (!written) throw new Error("Your key backup changed meanwhile. Try again.");
+      this.serverBehind = false;
+      if (this.alert === "server-behind") this.alert = null;
+      this.changed();
+    });
+  }
+
+  /** A new recovery key, and a new backup key with it, so the old recovery key opens no later version. */
+  replaceRecoveryKey(digits: string): Promise<void> {
+    return this.serial(async () => {
+      const backupKey = randomBytes(32);
+      const sealedKey = await sealBackupKey(backupKey, digits, this.userId);
+      await this.write(async (base) => ({ ring: await this.mergeLocal(base.ring), backupKey, sealedKey }));
+    });
+  }
+
+  /**
+   * Removes a computer: a new account key, backup key and recovery key. The removed computer
+   * keeps what it could read but opens nothing written after, and the server signs it out.
+   */
+  removeDevice(deviceId: string, digits: string, grant?: string): Promise<void> {
+    return this.serial(async () => {
+      if (deviceId === this.state.deviceId) throw new Error("A computer can't remove itself");
+      const account = this.pendingKey ?? (await newStoredKey());
+      const accountId = await storedKeyId(account);
+      const backupKey = randomBytes(32);
+      const sealedKey = await sealBackupKey(backupKey, digits, this.userId);
+      await this.write(async (base) => {
+        const ring = await addKeys(await this.mergeLocal(base.ring), [account]);
+        return {
+          ring: {
+            ...ring,
+            current: accountId,
+            devices: ring.devices.filter((d) => d.id !== deviceId),
+            removedDevices: [...new Set([...ring.removedDevices, deviceId])],
+          },
+          backupKey,
+          sealedKey,
+        };
+      }, { grant, removeDevices: [deviceId] });
+      this.pendingKey = null;
+    });
+  }
+
+  /** Adds the keys of the backup an older recovery key opens (after starting over). */
+  addOlderRecoveryKey(input: string): Promise<"ok" | "format" | "mismatch"> {
+    return this.serial(async () => {
+      const parsed = parseRecoveryKey(input);
+      if (!parsed.ok) return "format";
+      if (this.mode !== "ready" || !this.state.backupKey) return "mismatch";
+      const { versions } = await this.api.listKeyBackups();
+      for (const v of versions) {
+        let backupKey: Uint8Array<ArrayBuffer>;
+        try {
+          backupKey = await openBackupKey(v.sealedKey, parsed.digits, this.userId);
+        } catch {
+          continue;
+        }
+        const backup = await this.fetchVersion(v.version);
+        const old = backup && (await this.openWith(backup, backupKey));
+        if (!old) continue;
+        await this.write(async (base) => ({ ...base, ring: await this.mergeLocal(base.ring, [this.ring, { ...old, removedDevices: [] }]) }));
+        return "ok";
+      }
+      return "mismatch";
+    });
+  }
+
+  /** A new backup version was written (dm_key_backup_changed). */
+  backupChanged(version: number): Promise<void> {
+    if (this.local && this.mode === "ready" && version <= this.local.version) return Promise.resolve();
+    return this.start();
+  }
+
+  /** The backup key and its version, to hand to a computer being linked. */
+  backupKeyForLink(): { backupKey: Uint8Array; version: number } | null {
+    const local = this.local;
+    return this.mode === "ready" && local?.backupKey ? { backupKey: fromBase64(local.backupKey), version: local.version } : null;
+  }
+
+  /** The person saw the alert. */
+  dismissAlert(): void {
+    this.alert = null;
+    this.changed();
+  }
+
+  /** "Save your recovery key" is offered once per account and computer. */
+  async markAskedSetup(): Promise<void> {
+    this.state.askedSetup = true;
+    await this.save();
+  }
+
+  // ---- People's keys, safety codes and re-sharing ----
+
+  /** The keys kept for people: the trusted ring's, this ring's, and what no version holds yet. */
+  private contacts(): Record<string, ContactKey> {
+    const local = this.local;
+    return mergeContacts(mergeContacts(local?.ring?.contacts ?? {}, this.ring?.contacts ?? {}), local?.contacts ?? {});
+  }
+
+  /** Checks a fetch of someone's keys against what is kept for them, in every mode. */
+  private async observe(userId: string, info: Theirs): Promise<void> {
+    if (!this.local || !info.current || userId === this.userId) return;
+    const known = this.contacts()[userId];
+    const counted = this.local.contactKeys?.[userId];
+    const result = observeContact(known, {
+      currentId: info.current.id, currentWire: info.current.wire, setUp: info.setUp, historyIds: info.keys.map((k) => k.id), at: after(known),
+    }, counted && known ? [...new Set([...counted, known.keyId])] : undefined);
+    const waiting = this.notices.get(userId);
+    if (result.kind === "changed") {
+      if (waiting?.kind !== "changed" || waiting.back || waiting.contact.keyId !== result.contact.keyId) {
+        this.notices.set(userId, { userId, kind: "changed", contact: result.contact });
+        this.changed();
+      }
+      return;
+    }
+    // Back to the key accepted here: the warning stays, for that key, until the person looks.
+    if (known && waiting?.kind === "changed" && !waiting.back) {
+      this.notices.set(userId, { userId, kind: "changed", contact: known, back: true });
+      this.changed();
+    }
+    if (result.kind === "pin") await this.remember(userId, result.contact);
+  }
+
+  /**
+   * Keeps a key for someone. It is kept on this computer until a version holds it, so a write
+   * already under way can't drop it, then synced.
+   */
+  private async remember(userId: string, contact: ContactKey, sync = true): Promise<void> {
+    const local = this.local;
+    if (!local) return;
+    // What this computer keeps for them itself (from the server, or accepted here) counts here.
+    this.countHere(userId, await this.idsOf(contact));
+    local.contacts = { ...local.contacts, [userId]: contact };
+    if (this.ring) this.ring = { ...this.ring, contacts: { ...this.ring.contacts, [userId]: contact } };
+    await this.save();
+    if (sync && this.mode === "ready") void this.sync().catch(() => {});
+  }
+
+  /** A message from them opened only with a key never seen for them. */
+  private async flagUnknownKey(userId: string, keyIdUsed: string): Promise<void> {
+    if (this.notices.has(userId)) return;
+    const info = await this.their(userId).catch(() => null);
+    const key = info?.keys.find((k) => k.id === keyIdUsed);
+    if (!key) return;
+    this.notices.set(userId, { userId, kind: "unknown-key", contact: { keyId: key.id, publicKey: key.wire, setUp: true, seenAt: nowIso() } });
+    this.changed();
+  }
+
+  /**
+   * The person here accepted a contact's key: `keyId`, the one they were shown. Without it, the
+   * key whose safety code was last shown, or the notice's own when no code was. A change to any
+   * other key keeps waiting. `verified` when the codes were compared and matched. Dismisses an
+   * unknown-key notice. Whether anything was accepted.
+   */
+  async acknowledge(userId: string, keyId?: string, verified = false): Promise<boolean> {
+    const notice = this.notices.get(userId);
+    if (notice?.kind === "unknown-key") {
+      this.notices.delete(userId);
+      this.changed();
+      return true;
+    }
+    const id = keyId ?? this.shown.get(userId) ?? notice?.contact.keyId;
+    if (notice) {
+      if (notice.contact.keyId !== id) return false;
+      this.notices.delete(userId);
+      await this.remember(userId, { ...notice.contact, verified, seenAt: after(this.contacts()[userId]) });
+      this.changed();
+      return true;
+    }
+    const known = this.contacts()[userId];
+    if (!known || known.keyId !== id) return false;
+    if (verified && !known.verified) await this.remember(userId, { ...known, verified: true, seenAt: after(known) });
+    return true;
+  }
+
+  /** The conversation's safety code from both people's current keys, with the key it is for. */
+  async safetyCodeFor(otherUserId: string): Promise<{ code: string; keyId: string; verified: boolean } | null> {
+    const info = await this.their(otherUserId);
+    if (!this.sendKey || !info.current) return null;
+    const code = await safetyCode(
+      { userId: this.userId, key: await rawPublic(this.sendKey.publicKey) },
+      { userId: otherUserId, key: await rawPublic(info.current.publicKey) },
+    );
+    this.shown.set(otherUserId, info.current.id);
+    const known = this.contacts()[otherUserId];
+    return { code, keyId: info.current.id, verified: !!known?.verified && known.keyId === info.current.id };
+  }
+
+  async safetyCode(otherUserId: string): Promise<string | null> {
+    return (await this.safetyCodeFor(otherUserId))?.code ?? null;
+  }
+
+  /**
+   * Shares with the other person, after their key changed, every conversation key this
+   * computer can derive for their earlier keys, sealed under the conversation key with their key
+   * accepted here (`keyId`, if given, must be that one): never one only the server vouches for.
+   * Only on the person here's word, once they compared safety codes.
+   */
+  async reshare(dmChannelId: string, otherUserId: string, keyId?: string): Promise<number> {
+    const known = this.contacts()[otherUserId];
+    if (this.changeWaits(otherUserId, null)) throw new SendHeld();
+    // As for sending: the server's key being another is news only when the server isn't behind.
+    if (this.serverCurrent && this.sendKey && this.sendKey.id !== this.serverCurrent && !this.serverBehind) throw new KeyOutOfDate();
+    if (!this.sendKey || !known || (keyId !== undefined && known.keyId !== keyId)) throw new Error("Accept their new key first");
+    const jwk = parseWireKey(known.publicKey);
+    if (!jwk) throw new Error("No key to share with");
+    const accepted: TheirKey = { id: known.keyId, publicKey: await importPublic(jwk) };
+    const conv = await this.conversation(dmChannelId, otherUserId);
+    const keys = await conv.earlierKeys(accepted.id);
+    const cipher = await conv.pairKey(this.sendKey, accepted);
+    const body = utf8(JSON.stringify({ keys: keys.slice(0, MAX_CONVERSATION_KEYS / 2).map((k) => toBase64(k)) }));
+    await this.api.shareKeys(dmChannelId, await seal(cipher, body, aad(RESHARE, dmChannelId, this.userId, accepted.id)));
+    return keys.length;
+  }
+
+  /**
+   * Takes in conversation keys the other person re-shared: only lists of AES-256 keys, from keys
+   * of theirs seen here, so many per share and per conversation. True when any were new.
+   */
+  receiveShares(dmChannelId: string, otherUserId: string): Promise<boolean> {
+    // One pass per conversation at a time; calls meanwhile share the one pass that follows it.
+    const next = this.sharesNext.get(dmChannelId);
+    if (next) return next;
+    const running = this.sharesRunning.get(dmChannelId) ?? Promise.resolve(false);
+    const run: Promise<boolean> = running
+      .catch(() => false)
+      .then(() => {
+        if (this.sharesNext.get(dmChannelId) === run) this.sharesNext.delete(dmChannelId);
+        this.sharesRunning.set(dmChannelId, run);
+        return this.receiveSharesNow(dmChannelId, otherUserId);
+      })
+      .finally(() => {
+        if (this.sharesRunning.get(dmChannelId) === run) this.sharesRunning.delete(dmChannelId);
+      });
+    this.sharesNext.set(dmChannelId, run);
+    return run;
+  }
+
+  /**
+   * Opens the shares not yet tried, with the keys kept for the sender only (the one accepted for
+   * them, and the ones that opened their messages; their whole history when set up): a share is
+   * sealed with their current key, which is one of those, so no flood of keys costs more.
+   */
+  private async receiveSharesNow(dmChannelId: string, otherUserId: string): Promise<boolean> {
+    const { items } = await this.api.getKeyShares(dmChannelId);
+    const done = this.sharesDone.get(dmChannelId) ?? new Set<string>();
+    this.sharesDone.set(dmChannelId, done);
+    const fresh = items.filter((i) => i.senderId === otherUserId && !done.has(i.id)).slice(-MAX_SHARES);
+    // One longer than any this app makes is passed over, untried.
+    for (const item of fresh) if (item.data.length > MAX_SHARE_LEN) done.add(item.id);
+    if (fresh.every((i) => done.has(i.id))) return false;
+    await this.their(otherUserId, true);
+    const conv = await this.conversation(dmChannelId, otherUserId);
+    const theirs = await this.keptKeys(otherUserId);
+    const have = new Set(this.conversationKeys()[dmChannelId] ?? []);
+    const added: string[] = [];
+    for (const item of fresh.filter((i) => !done.has(i.id))) {
+      done.add(item.id);
+      for (const mine of this.mine) {
+        for (const their of theirs) {
+          let plain: Uint8Array;
+          try {
+            plain = await open(await conv.pairKey(mine, their), item.data, aad(RESHARE, dmChannelId, otherUserId, mine.id));
+          } catch {
+            continue;
+          }
+          for (const key of sharedKeys(plain) ?? []) {
+            if (!have.has(key) && have.size < MAX_CONVERSATION_KEYS) {
+              have.add(key);
+              added.push(key);
+            }
+          }
+        }
+      }
+    }
+    if (added.length === 0) return false;
+    const local = this.state;
+    local.conversationKeys = mergeConversationKeys(local.conversationKeys, { [dmChannelId]: added });
+    if (this.ring) this.ring = { ...this.ring, conversationKeys: mergeConversationKeys(this.ring.conversationKeys, { [dmChannelId]: added }) };
+    await this.save();
+    if (this.mode === "ready") void this.sync().catch(() => {});
+    this.conversations.delete(dmChannelId);
+    this.changed();
+    return true;
+  }
+
+  // ---- Computers ----
+
+  /** The account's computers, from the ring, with when each last started. */
+  async devices(): Promise<AccountDevice[]> {
+    const ring = this.ring;
+    if (!ring || this.mode !== "ready") return [];
+    const seen = await this.api.listDevices().catch((): DeviceSeen[] => []);
+    return ring.devices.map((d) => ({ ...d, lastSeen: seen.find((s) => s.id === d.id)?.lastSeen ?? null, current: d.id === this.local?.deviceId }));
+  }
+}

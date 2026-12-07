@@ -154,10 +154,25 @@ fn server_events() {
                 sender_id: s("u1"),
                 ciphertext: s("xx"),
                 mls_epoch: 3,
-                created_at: s("t0")
+                created_at: s("t0"),
+                from_old_app: false,
             },
         }),
         json!({"type": "dm_message", "message": {"id": "d1", "dmChannelId": "dc", "senderId": "u1", "ciphertext": "xx", "mlsEpoch": 3, "createdAt": "t0"}})
+    );
+    assert_eq!(
+        encode(ServerEvent::DmMessage {
+            message: DmMessage {
+                id: s("d2"),
+                dm_channel_id: s("dc"),
+                sender_id: s("u1"),
+                ciphertext: s("xx"),
+                mls_epoch: 1,
+                created_at: s("t1"),
+                from_old_app: true,
+            },
+        }),
+        json!({"type": "dm_message", "message": {"id": "d2", "dmChannelId": "dc", "senderId": "u1", "ciphertext": "xx", "mlsEpoch": 1, "createdAt": "t1", "fromOldApp": true}})
     );
     assert_eq!(
         encode(ServerEvent::MemberJoined {
@@ -458,7 +473,11 @@ fn client_events() {
     ));
     assert!(matches!(
         decode(json!({"type": "send_dm", "dmChannelId": "d1", "ciphertext": "xx", "mlsEpoch": 2})),
-        ClientEvent::SendDm { dm_channel_id, ciphertext, mls_epoch } if dm_channel_id == "d1" && ciphertext == "xx" && mls_epoch == 2
+        ClientEvent::SendDm { dm_channel_id, ciphertext, mls_epoch, id } if dm_channel_id == "d1" && ciphertext == "xx" && mls_epoch == 2 && id.is_none()
+    ));
+    assert!(matches!(
+        decode(json!({"type": "send_dm", "dmChannelId": "d1", "ciphertext": "xx", "mlsEpoch": 1, "id": "m1"})),
+        ClientEvent::SendDm { id, .. } if id.as_deref() == Some("m1")
     ));
     assert!(
         matches!(decode(json!({"type": "delete_message", "messageId": "m1"})), ClientEvent::DeleteMessage { message_id } if message_id == "m1")

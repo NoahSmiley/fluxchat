@@ -1,0 +1,806 @@
+// The DM keys after the security review (docs/E2EE.md, "Trusting a version"): what the review's
+// own proofs (review-poc.test.ts) don't already pin down.
+import { describe, expect, it, vi } from "vitest";
+import { IDBFactory } from "fake-indexeddb";
+import { ApiError } from "@/lib/api/base.js";
+import { loadAccount, saveAccount } from "../local.js";
+import { AFTER_REPLACED, ApprovalNeeded, COPIED, SendHeld, ServerBehind } from "../account.js";
+import { deriveDMKey, encryptV2, messageHeader, newMessageId } from "@/lib/crypto.js";
+import {
+  aad, exportPair, fromBase64, generateDeviceKey, generateEcdhPair, generateSigningKey, importAesKey, importPrivate, importPublic, keyId,
+  parseWireKey, randomBytes, seal, sign, toBase64, toBase64Url, toWireKey, utf8,
+} from "../primitives.js";
+import { LinkNotConfirmed } from "../link.js";
+import { MAX_SHARE_LEN } from "../shares.js";
+import { generateRecoveryKey, openBackupKey } from "../recovery-key.js";
+import {
+  deviceStatement, newStoredKey, openRing, sealForDevice, sealRing, type Ring, type RingDevice, type StoredKey,
+} from "../ring.js";
+
+/** The id of a key as the server hands it out. */
+const keyId_ = (wire: string) => keyId(parseWireKey(wire)!);
+import { signVersion, verifyVersion, writeFields } from "../versions.js";
+import { App06, Computer, confirmedLink } from "./computers.js";
+import { FakeServer } from "./fake-server.js";
+
+const DM = "dm-ab";
+
+// Reading one account's record can be held after the read, so something can happen in between.
+const { gate } = vi.hoisted(() => ({ gate: { wait: Promise.resolve(), userId: "" } as { wait: Promise<void>; userId: string } }));
+vi.mock("../local.js", async (original) => {
+  const real = await original<typeof import("../local.js")>();
+  return {
+    ...real,
+    loadAccount: async (...args: Parameters<typeof real.loadAccount>) => {
+      const record = await real.loadAccount(...args);
+      if (args[1] === gate.userId) await gate.wait;
+      return record;
+    },
+  };
+});
+
+function setting() {
+  const server = new FakeServer();
+  server.dm(DM, "alice", "bob");
+  return server;
+}
+
+describe("DM keys, hardened", () => {
+  it("keeps this computer's device keys where page script can use them but not take them, upgrading older records", async () => {
+    const idb = new IDBFactory();
+    const fresh = await loadAccount(idb, "alice");
+    for (const pair of [fresh.deviceKey, fresh.signingKey]) {
+      expect(pair.privateKey).toBeInstanceOf(CryptoKey);
+      expect(pair.privateKey.extractable).toBe(false);
+      await expect(crypto.subtle.exportKey("jwk", pair.privateKey)).rejects.toThrow();
+    }
+    // A record from before kept its device key as a JWK and had no signing key.
+    const jwk = await exportPair(await generateEcdhPair());
+    const { signingKey: _gone, legacyKey: _l, sealedKey: _s, ...older } = fresh;
+    await saveAccount(idb, { ...older, userId: "bob", deviceKey: jwk } as unknown as typeof fresh);
+    const upgraded = await loadAccount(idb, "bob");
+    expect(upgraded.deviceKey.publicKey).toEqual(jwk.publicKey);
+    expect(upgraded.deviceKey.privateKey.extractable).toBe(false);
+    expect(upgraded.signingKey.privateKey.extractable).toBe(false);
+    // Saved that way: the JWK is gone from the record.
+    expect(JSON.stringify(await loadAccount(idb, "bob"))).not.toContain(jwk.privateKey.d);
+  });
+
+  it("signs every version it writes, as the computer that wrote it", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    const [version] = server.user("alice").backups;
+    expect(version.writer).toBe(mac.account.local!.deviceId);
+    const signingKey = mac.account.ring!.devices.find((d) => d.id === version.writer)!.signingKey!;
+    const signed = { ...version, userId: "alice", writer: version.writer! };
+    expect(await verifyVersion(signed, version.signature!, signingKey)).toBe(true);
+    expect(await verifyVersion({ ...signed, data: version.data.slice(1) }, version.signature!, signingKey)).toBe(false);
+  });
+
+  it("after a version it can't trust: stays ready, says so, and writes the account's own over it", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    // Junk from something holding the backup key (a stolen computer): a session alone can't write.
+    const latest = server.user("alice").backups[server.user("alice").backups.length - 1];
+    const { writeVerifier } = await writeFields(fromBase64(mac.account.local!.backupKey!), null, "alice");
+    server.inject("alice", {
+      publicKey: latest.publicKey, sealedKey: toBase64(randomBytes(60)), deviceKeys: {}, data: toBase64(randomBytes(100)), writer: null, signature: null,
+    }, writeVerifier);
+    await server.settle();
+    expect(mac.account.mode).toBe("ready");
+    expect(mac.account.alert).toBe("untrusted-backup");
+    // The newest version is the account's again: the recovery key opens it.
+    const backups = server.user("alice").backups;
+    const newest = backups[backups.length - 1];
+    expect(newest.version).toBe(latest.version + 2);
+    const backupKey = await openBackupKey(newest.sealedKey, recovery, "alice");
+    const current = await keyId(parseWireKey(newest.publicKey)!);
+    await expect(openRing(newest.data, backupKey, "alice", newest.version, current)).resolves.toMatchObject({ userId: "alice" });
+  });
+
+  it("says so when a write of its own finds a version it can't check, as well as writing over it", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    const pc = new Computer(server, "Bob's PC");
+    await pc.signIn("bob");
+    await server.settle();
+    // The Mac hears of Carol and writes her down; while that write is on its way, a version it
+    // can't check lands first (from something holding the backup key). Its write is refused (409),
+    // and the retry writes over that version.
+    server.dm("dm-ac", "alice", "carol");
+    server.holdWrites("alice");
+    const carol = new Computer(server, "Carol's PC");
+    await carol.signIn("carol");
+    await server.writesWaiting(1);
+    const latest = server.user("alice").backups[server.user("alice").backups.length - 1];
+    const { writeVerifier } = await writeFields(fromBase64(mac.account.local!.backupKey!), null, "alice");
+    server.inject("alice", {
+      publicKey: latest.publicKey, sealedKey: toBase64(randomBytes(60)), deviceKeys: {}, data: toBase64(randomBytes(100)), writer: null, signature: null,
+    }, writeVerifier);
+    server.releaseWrites();
+    await server.settle();
+    const newest = server.user("alice").backups[server.user("alice").backups.length - 1];
+    expect({ alert: mac.account.alert, writer: newest.writer, version: newest.version })
+      .toEqual({ alert: "untrusted-backup", writer: mac.account.local!.deviceId, version: latest.version + 2 });
+  });
+
+  it("won't write over versions it can't check when some between are gone", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const win = new Computer(server, "Windows");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await win.signIn("alice");
+    await win.account.unlock(recovery);
+    win.goOffline();
+    // While Windows is away, Mac replaces the recovery key (a new backup key, signed by Mac)
+    // and nine more versions follow: the server keeps the newest eight.
+    await mac.account.replaceRecoveryKey(generateRecoveryKey());
+    // Written by something holding the backup key (a session alone can't write).
+    const { writeVerifier } = await writeFields(fromBase64(mac.account.local!.backupKey!), null, "alice");
+    for (let i = 0; i < 9; i++) {
+      const latest = server.user("alice").backups[server.user("alice").backups.length - 1];
+      server.inject("alice", {
+        publicKey: latest.publicKey, sealedKey: latest.sealedKey, deviceKeys: latest.deviceKeys, data: toBase64(randomBytes(100)),
+        writer: null, signature: null,
+      }, writeVerifier);
+    }
+    const before = server.user("alice").backups.length;
+    await win.signIn("alice");
+    // It can't tell the newer versions from forgeries: it keeps its keys and writes nothing.
+    expect(win.account.mode).toBe("ready");
+    expect(win.account.alert).toBe("untrusted-backup");
+    expect(server.user("alice").backups.length).toBe(before);
+  });
+
+  it("counts a version as written when only the answer was lost", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    await mac.signIn("alice");
+    const honest = server.apiFor.bind(server);
+    let lose = true;
+    server.apiFor = (userId: string) => {
+      const api = honest(userId);
+      return {
+        ...api,
+        putKeyBackup: async (write, grant) => {
+          const answer = await api.putKeyBackup(write, grant);
+          if (lose) {
+            lose = false;
+            throw new TypeError("Failed to fetch");
+          }
+          return answer;
+        },
+      };
+    };
+    await mac.signIn("alice");
+    await expect(mac.account.setUp(generateRecoveryKey())).resolves.toBeUndefined();
+    expect(server.user("alice").backups.length).toBe(1);
+    expect(mac.account.mode).toBe("ready");
+  });
+
+  it("won't join from a link when the server's backup is older than the linking computer's", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const fresh = new Computer(server, "New PC");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    await fresh.signIn("alice");
+    const { backupKey, version } = mac.account.backupKeyForLink()!;
+    const ahead = (await confirmedLink("alice", { backupKey, version: version + 3 })).link;
+    await expect(fresh.account.joinWithBackupKey(ahead.backupKey, ahead.version, ahead)).rejects.toThrow(/older than your other computer/);
+    expect(fresh.account.mode).toBe("locked");
+    // Nor from a backup key the person didn't confirm here with the other computer's code.
+    await expect(fresh.account.joinWithBackupKey(new Uint8Array(backupKey), version)).rejects.toBeInstanceOf(LinkNotConfirmed);
+    expect(fresh.account.mode).toBe("locked");
+    const right = (await confirmedLink("alice", { backupKey, version })).link;
+    await fresh.account.joinWithBackupKey(right.backupKey, right.version, right);
+    expect(fresh.account.mode).toBe("ready");
+  });
+
+  it("reads a contact's keys one by one: a malformed one is skipped, the rest still work", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const pc = new Computer(server, "Bob's PC");
+    await mac.signIn("alice");
+    await pc.signIn("bob");
+    const hello = await pc.send(DM, "alice", "hello");
+    server.user("bob").history.set(btoa(JSON.stringify({ kty: "EC", crv: "P-256", x: "AAAA", y: "AAAA" })), { firstSeen: "", lastSeen: "9" });
+    mac.account.clearCaches();
+    expect(await mac.read(hello, "bob")).toBe("hello");
+  });
+
+  it("announces a computer that joins on the account's other computers, not on itself", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    const win = new Computer(server, "Windows");
+    await win.signIn("alice");
+    await win.account.unlock(recovery);
+    await server.settle();
+    expect({ mac: mac.account.joined.map((d) => d.name), win: win.account.joined.map((d) => d.name) }).toEqual({ mac: ["Windows"], win: [] });
+    mac.account.dismissJoined();
+    expect(mac.account.joined).toEqual([]);
+  });
+
+  it("sets up only with an approval for the key it sets up with", async () => {
+    const server = setting();
+    server.requireSetupApproval = true;
+    const mac = new Computer(server, "Mac");
+    await mac.signIn("alice");
+    await expect(mac.account.setUp(generateRecoveryKey())).rejects.toBeInstanceOf(ApprovalNeeded);
+    const keyId = await mac.account.prepareSetup();
+    await expect(mac.account.setUp(generateRecoveryKey(), server.approve("alice", { action: "setup", keyId: "k".repeat(43) })))
+      .rejects.toBeInstanceOf(ApprovalNeeded);
+    await mac.account.setUp(generateRecoveryKey(), server.approve("alice", { action: "setup", keyId }));
+    expect(mac.account.mode).toBe("ready");
+    expect(await keyId_(server.user("alice").current!)).toBe(keyId);
+  });
+
+  it("warns when someone who wasn't set up sets up under a key never seen for them", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    const pc = new Computer(server, "Bob's PC");
+    await pc.signIn("bob");
+    await mac.send(DM, "bob", "hi");
+    // Bob sets up keeping the key Alice knew: nothing to say.
+    await pc.account.setUp(generateRecoveryKey());
+    await server.settle();
+    expect(mac.account.notices.size).toBe(0);
+    // Carol, not set up, is set up under a key Alice never saw for her.
+    server.dm("dm-ac", "alice", "carol");
+    const carol = new Computer(server, "Carol's PC");
+    await carol.signIn("carol");
+    await mac.send("dm-ac", "carol", "hi carol");
+    const wire = toWireKey((await newStoredKey()).publicKey);
+    server.user("carol").history.set(wire, { firstSeen: "", lastSeen: "" });
+    server.user("carol").current = wire;
+    server.user("carol").backups.push({
+      version: 1, publicKey: wire, sealedKey: "c2VhbGVk", deviceKeys: {}, data: "ZGF0YQ==", createdAt: "", writer: null, signature: null,
+    });
+    await mac.account.theirKeyChanged("carol");
+    expect(mac.account.notices.get("carol")).toMatchObject({ kind: "changed" });
+  });
+
+  it("after a restart reads with the keys it has, and fetches them again before sending", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    const pc = new Computer(server, "Bob's PC");
+    await pc.signIn("bob");
+    const hello = await pc.send(DM, "alice", "hello");
+    expect(await mac.read(hello, "bob")).toBe("hello");
+    // It starts again and can't reach the server (its session was signed out with its removal, say).
+    await mac.account.start();
+    const fetches = vi.spyOn(mac.api, "getPublicKeys").mockRejectedValue(new ApiError(401, {}));
+    expect(await mac.read(hello, "bob")).toBe("hello");
+    // Sending fetches Bob's keys again first.
+    await expect(mac.send(DM, "bob", "hi")).rejects.toBeInstanceOf(ApiError);
+    expect(fetches).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes over shares longer than any this app makes, and the longest it makes fits", async () => {
+    const keys = Array.from({ length: 256 }, () => toBase64(randomBytes(32)));
+    const sealed = await seal(await importAesKey(randomBytes(32)), utf8(JSON.stringify({ keys })), aad("flux-dm-reshare-v1", "dm", "alice", "k"));
+    expect(sealed.length).toBeLessThanOrEqual(MAX_SHARE_LEN);
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    const pc = new Computer(server, "Bob's PC");
+    await pc.signIn("bob");
+    await mac.send(DM, "bob", "hi");
+    await server.settle();
+    await pc.api.shareKeys(DM, toBase64(randomBytes(MAX_SHARE_LEN)));
+    const keyFetches = vi.spyOn(mac.api, "getPublicKeys");
+    expect(await mac.account.receiveShares(DM, "bob")).toBe(false);
+    expect(keyFetches).not.toHaveBeenCalled();
+  });
+
+  it("tries each key share once, in one pass at a time per conversation", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    const pc = new Computer(server, "Bob's PC");
+    await pc.signIn("bob");
+    await mac.send(DM, "bob", "hi");
+    await server.settle();
+    for (let i = 0; i < 3; i++) await pc.api.shareKeys(DM, toBase64(randomBytes(64)));
+    const fetches = vi.spyOn(mac.api, "getKeyShares");
+    const keyFetches = vi.spyOn(mac.api, "getPublicKeys");
+    // Four dm_key_share events at once: the pass running and one after it.
+    await Promise.all([1, 2, 3, 4].map(() => mac.account.receiveShares(DM, "bob")));
+    expect(fetches.mock.calls.length).toBeLessThanOrEqual(2);
+    // Nothing new since: nothing is tried, nor are Bob's keys fetched again.
+    fetches.mockClear();
+    keyFetches.mockClear();
+    expect(await mac.account.receiveShares(DM, "bob")).toBe(false);
+    expect({ shareFetches: fetches.mock.calls.length, keyFetches: keyFetches.mock.calls.length }).toEqual({ shareFetches: 1, keyFetches: 0 });
+  });
+
+  it("keeps what it learns about someone while it restarts", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const pc = new Computer(server, "Bob's PC");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    await pc.signIn("bob");
+    await server.settle();
+    expect(mac.account.ring?.contacts.bob ?? mac.account.local!.contacts.bob).toMatchObject({ setUp: false });
+    // The Mac starts again (a new gateway connection). Its record is read, and before the start
+    // goes on with it, Bob sets up and the Mac hears so: that he did must survive the restart.
+    let release!: () => void;
+    gate.wait = new Promise<void>((go) => (release = go));
+    gate.userId = "alice";
+    const restart = mac.account.start();
+    await new Promise((r) => setTimeout(r, 50));
+    await pc.account.setUp(generateRecoveryKey());
+    // (Not settle(): the Mac's own backup event waits behind the held start.)
+    await new Promise((r) => setTimeout(r, 200));
+    release();
+    gate.wait = Promise.resolve();
+    await restart;
+    // Right after the restart, before anything reads the record again.
+    const kept = () => ({ ...mac.account.local!.ring?.contacts, ...mac.account.local!.contacts }.bob);
+    expect(kept()).toMatchObject({ setUp: true });
+    await server.settle();
+    expect(kept()).toMatchObject({ setUp: true });
+  });
+
+  it("refuses a public key that isn't a point on P-256, as the server does", async () => {
+    const server = setting();
+    const bad = btoa(JSON.stringify({ kty: "EC", crv: "P-256", x: "A".repeat(43), y: "A".repeat(43) }));
+    await expect(server.apiFor("bob").setPublicKey(bad)).rejects.toBeInstanceOf(ApiError);
+    expect(server.user("bob").history.size).toBe(0);
+  });
+
+  it("waits for the person here when another of their computers accepted someone's new key", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Laptop");
+    const pc = new Computer(server, "Bob's PC");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await pc.signIn("bob");
+    await pc.account.setUp(generateRecoveryKey());
+    await mac.send(DM, "bob", "hi");
+    await server.settle();
+    // While the Mac is asleep, Bob starts over and Alice accepts his new key on her laptop.
+    mac.goOffline();
+    pc.clearData();
+    await pc.signIn("bob");
+    await pc.account.startOver(generateRecoveryKey(), server.approve("bob"));
+    await server.settle();
+    expect(await laptop.account.acknowledge("bob")).toBe(true);
+    await server.settle();
+    // The Mac takes the laptop's version, but not that acceptance: it says Bob's key changed, and
+    // sends nothing to him until Alice accepts it there too.
+    await mac.signIn("alice");
+    expect(mac.account.notices.get("bob")).toMatchObject({ kind: "changed", contact: { publicKey: server.user("bob").current } });
+    await expect(mac.send(DM, "bob", "to the new key?")).rejects.toBeInstanceOf(SendHeld);
+    expect(await mac.account.acknowledge("bob")).toBe(true);
+    const sent = await mac.send(DM, "bob", "accepted here too");
+    expect(await pc.read(sent, "alice")).toBe("accepted here too");
+  });
+
+  it("sends a set-up person v2, which names its sender, keys and id, and a 0.6 app v1", async () => {
+    const server = setting();
+    server.dm("dm-ac", "alice", "carol");
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Laptop");
+    const pc = new Computer(server, "Bob's PC");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await pc.signIn("bob");
+    await pc.account.setUp(generateRecoveryKey());
+    const carol = new App06(server, new IDBFactory(), "carol");
+    await carol.start();
+    const toBob = await mac.send(DM, "bob", "to Bob");
+    expect(messageHeader(toBob.ciphertext)).toEqual({
+      id: toBob.id, from: await keyId_(server.user("alice").current!), to: await keyId_(server.user("bob").current!), setUp: true,
+    });
+    expect(await pc.read(toBob, "alice")).toBe("to Bob");
+    expect(await laptop.read(toBob, "bob")).toBe("to Bob");
+    const fromBob = await pc.send(DM, "alice", "from Bob");
+    expect(await mac.read(fromBob, "bob")).toBe("from Bob");
+    // Carol's 0.6 app reads v1 only.
+    const toCarol = await mac.send("dm-ac", "carol", "to Carol");
+    expect(messageHeader(toCarol.ciphertext)).toBeNull();
+    expect(await carol.read(toCarol, "alice")).toBe("to Carol");
+    // Delivered under another id it is a copy; said to be from Bob, it doesn't open.
+    expect(await pc.read({ ...toBob, id: "m-elsewhere" }, "alice")).toBe(COPIED);
+    expect(await pc.read({ ...toBob, senderId: "bob" }, "alice")).toMatch(/^\[encrypted message/);
+  });
+
+  it("doesn't show a message sealed with a key of hers dated after a removal replaced it, on any computer that saw the removal; earlier ones still read", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const win = new Computer(server, "Windows");
+    const laptop = new Computer(server, "Laptop");
+    const pc = new Computer(server, "Bob's PC");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    for (const c of [win, laptop]) {
+      await c.signIn("alice");
+      await c.account.unlock(recovery);
+    }
+    await pc.signIn("bob");
+    await pc.account.setUp(generateRecoveryKey());
+    const before = await pc.send(DM, "alice", "before the removal");
+    await server.settle();
+    // What a removed laptop keeps: the account key of the time.
+    const ring = laptop.account.ring!;
+    let old: StoredKey | undefined;
+    for (const k of ring.keys) if ((await keyId(k.publicKey)) === ring.current) old = k;
+    if (!old) throw new Error("the laptop holds the account key");
+    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await server.settle();
+    // A message to the old key, dated after the removal: made with the laptop's copy of it.
+    const bob = server.user("bob").current!;
+    const pair = await deriveDMKey(await importPrivate(old.privateKey), await importPublic(parseWireKey(bob)!), DM);
+    const id = newMessageId();
+    const forged = server.sendDm("bob", DM, await encryptV2("from the laptop, as Bob", pair, { dmChannelId: DM, senderId: "bob" },
+      { id, from: await keyId_(bob), to: ring.current, setUp: true }), 1, false, id);
+    // The Mac, which removed it, and Windows, which saw the removal, don't show it; both read Bob's
+    // earlier message as before.
+    for (const c of [mac, win]) {
+      expect(await c.read(forged, "bob")).toBe(AFTER_REPLACED);
+      expect(await c.read(before, "bob")).toBe("before the removal");
+    }
+  });
+
+  it("goes on past a server gone back: Alice sends with her newer key and offers to put it back, Bob seals to the key he accepted, not the older one named again", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Laptop");
+    const pc = new Computer(server, "Bob's PC");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await pc.signIn("bob");
+    await pc.account.setUp(generateRecoveryKey());
+    await mac.send(DM, "bob", "hi");
+    await pc.send(DM, "alice", "hi back");
+    await server.settle();
+    const alice = server.user("alice");
+    const snapshot = { backups: [...alice.backups], current: alice.current, history: new Map(alice.history), verifiers: new Map(alice.verifiers) };
+    const laptopId = laptop.account.local!.deviceId;
+    await mac.account.removeDevice(laptopId, generateRecoveryKey(), server.approve("alice"));
+    await server.settle();
+    expect(await pc.account.acknowledge("alice")).toBe(true);
+    const newKey = mac.account.ring!.current;
+    // The server's database goes back to before the removal.
+    Object.assign(alice, snapshot);
+    alice.removedDevices.clear();
+    await mac.signIn("alice");
+    await pc.signIn("bob");
+    expect(mac.account.alert).toBe("server-behind");
+    await expect(mac.account.replaceRecoveryKey(generateRecoveryKey())).rejects.toBeInstanceOf(ServerBehind);
+    // Bob isn't asked to take Alice's older key back, and seals to the one he accepted.
+    const toAlice = await pc.send(DM, "alice", "to your new key");
+    expect(pc.account.notices.has("alice")).toBe(false);
+    expect(messageHeader(toAlice.ciphertext)?.to).toBe(newKey);
+    expect(await mac.read(toAlice, "bob")).toBe("to your new key");
+    // Re-sharing to Bob isn't refused either, as sending isn't (it was, as out of date).
+    await expect(mac.account.reshare(DM, "bob")).resolves.toBeTypeOf("number");
+    // Putting the Mac's version back removes the laptop again; then Alice writes as before.
+    expect(await mac.account.restoreChange()).toEqual({ action: "remove", deviceId: laptopId, keyId: newKey });
+    await mac.account.restoreServer(server.approve("alice"));
+    await server.settle();
+    expect({ alert: mac.account.alert, current: await keyId_(alice.current!) }).toEqual({ alert: null, current: newKey });
+    await expect(mac.account.replaceRecoveryKey(generateRecoveryKey())).resolves.toBeUndefined();
+  });
+
+  it("takes someone as set up once a message of theirs says so, whatever the server says after", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const pc = new Computer(server, "Bob's PC");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    await pc.signIn("bob");
+    // Bob hasn't set up: his message says so, and nothing is pinned.
+    const before = await pc.send(DM, "alice", "not set up yet");
+    expect(messageHeader(before.ciphertext)?.setUp).toBe(false);
+    expect(await mac.read(before, "bob")).toBe("not set up yet");
+    // Once he has, his message says that, and Alice's Mac keeps it: a server that later says he
+    // isn't set up and hands out another key gets a warning, not a silent swap.
+    await pc.account.setUp(generateRecoveryKey());
+    await server.settle();
+    expect(await mac.read(await pc.send(DM, "alice", "set up now"), "bob")).toBe("set up now");
+    const honest = server.apiFor.bind(server);
+    const swapped = toWireKey((await newStoredKey()).publicKey);
+    server.apiFor = (userId: string) => {
+      const api = honest(userId);
+      return new Proxy(api, {
+        get: (target, name: keyof typeof api) => (userId === "alice" && name === "getPublicKeys"
+          ? async (id: string) => (id === "bob" ? { current: swapped, setUp: false, keys: [{ publicKey: swapped }] } : target.getPublicKeys(id))
+          : target[name]),
+      });
+    };
+    await mac.signIn("alice");
+    await expect(mac.send(DM, "bob", "to whom?")).rejects.toBeInstanceOf(SendHeld);
+    expect(mac.account.notices.get("bob")?.kind).toBe("changed");
+  });
+
+  it("judges each version's writer by the keys it first saw for it, whatever a version before said", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Laptop");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await server.settle();
+    mac.goOffline();
+    laptop.goOffline();
+    // With the laptop's backup key, a first version gives the laptop a signing key of the
+    // thief's; a second, signed with it as the laptop, hands every computer a new backup key.
+    const backupKey = fromBase64(laptop.account.local!.backupKey!);
+    const laptopId = laptop.account.local!.deviceId;
+    const base = laptop.account.ring!;
+    const thief = await generateSigningKey();
+    const swapped: Ring = { ...base, devices: base.devices.map((d) => (d.id === laptopId ? { ...d, signingKey: thief.publicKey } : d)) };
+    const write = async (ring: Ring, key: Uint8Array<ArrayBuffer>, signer?: CryptoKey) => {
+      const latest = (await laptop.api.getKeyBackup()).backup!;
+      const version = latest.version + 1;
+      const deviceKeys: Record<string, string> = {};
+      for (const d of base.devices) deviceKeys[d.id] = await sealForDevice(key, d, "alice", version);
+      const content = { publicKey: latest.publicKey, sealedKey: latest.sealedKey, deviceKeys, data: await sealRing(ring, key, version) };
+      const signature = signer ? await signVersion({ userId: "alice", version, writer: laptopId, ...content }, signer) : null;
+      server.inject("alice", { ...content, writer: signer ? laptopId : null, signature }, (await writeFields(key, null, "alice")).writeVerifier);
+      await server.settle();
+    };
+    await write(swapped, backupKey);
+    await write(swapped, randomBytes(32), thief.privateKey);
+    // The Mac judges the second by the laptop's signing key as it first saw it: not trusted.
+    await mac.signIn("alice");
+    expect(mac.account.mode).toBe("ready");
+    expect(mac.account.local!.backupKey).toBe(toBase64(backupKey));
+    expect(mac.account.alert).toBe("tampered");
+  });
+
+  it("counts for someone only keys this computer took for them itself: ones another computer adds open nothing as theirs, and a removal drops them", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Laptop");
+    const pc = new Computer(server, "Bob's PC");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await pc.signIn("bob");
+    await pc.account.setUp(generateRecoveryKey());
+    await mac.send(DM, "bob", "hi");
+    await server.settle();
+    // Before it is removed, the laptop keeps two keys of the thief's as Bob's, with the key accepted
+    // for him unchanged (so no notice): one among the keys seen for him, one among those that
+    // opened his messages.
+    const seenKey = await newStoredKey();
+    const openedKey = await newStoredKey();
+    const seenId = await keyId(seenKey.publicKey);
+    const base = laptop.account.ring!;
+    const bob = base.contacts.bob;
+    const backupKey = fromBase64(laptop.account.local!.backupKey!);
+    const latest = (await laptop.api.getKeyBackup()).backup!;
+    const version = latest.version + 1;
+    const planted: Ring = {
+      ...base,
+      contacts: {
+        ...base.contacts,
+        bob: { ...bob, seen: [...(bob.seen ?? []), seenId], opened: [...(bob.opened ?? []), toWireKey(openedKey.publicKey)], seenAt: new Date().toISOString() },
+      },
+    };
+    const deviceKeys: Record<string, string> = {};
+    for (const d of base.devices) deviceKeys[d.id] = await sealForDevice(backupKey, d, "alice", version);
+    server.inject("alice", {
+      publicKey: latest.publicKey, sealedKey: latest.sealedKey, deviceKeys, data: await sealRing(planted, backupKey, version), writer: null, signature: null,
+    }, (await writeFields(backupKey, null, "alice")).writeVerifier);
+    await server.settle();
+    // A server that lists the first among Bob's keys, and delivers what the thief seals as his.
+    server.user("bob").history.set(toWireKey(seenKey.publicKey), { firstSeen: "", lastSeen: "9" });
+    const forge = async (key: StoredKey, text: string) => {
+      const alice = server.user("alice").current!;
+      const pair = await deriveDMKey(await importPrivate(key.privateKey), await importPublic(parseWireKey(alice)!), DM);
+      const id = newMessageId();
+      const header = { id, from: await keyId(key.publicKey), to: await keyId_(alice), setUp: true };
+      return server.sendDm("bob", DM, await encryptV2(text, pair, { dmChannelId: DM, senderId: "bob" }, header), 1, false, id);
+    };
+    const forged = [await forge(seenKey, "from the thief, as Bob"), await forge(openedKey, "the thief again")];
+    mac.account.clearCaches();
+    for (const message of forged) expect(await mac.read(message, "bob")).toMatch(/^\[encrypted message/);
+    const real = await pc.send(DM, "alice", "the real Bob");
+    expect(await mac.read(real, "bob")).toBe("the real Bob");
+    // Removing the laptop writes Bob's keys as the Mac counts them: a computer that joins after
+    // doesn't take the thief's either.
+    const fresh = generateRecoveryKey();
+    await mac.account.removeDevice(laptop.account.local!.deviceId, fresh, server.approve("alice"));
+    await server.settle();
+    const backups = server.user("alice").backups;
+    const newest = backups[backups.length - 1];
+    const ring = await openRing(newest.data, fromBase64(mac.account.local!.backupKey!), "alice", newest.version, await keyId_(newest.publicKey));
+    expect(ring.contacts.bob.seen ?? []).not.toContain(seenId);
+    expect(ring.contacts.bob.opened ?? []).not.toContain(toWireKey(openedKey.publicKey));
+    const win = new Computer(server, "Windows");
+    await win.signIn("alice");
+    expect(await win.account.unlock(fresh)).toEqual({ ok: true });
+    for (const message of forged) expect(await win.read(message, "bob")).toMatch(/^\[encrypted message/);
+    expect(await win.read(real, "bob")).toBe("the real Bob");
+  });
+
+  it("keeps a removed computer out for good: a version that lists it again or drops the removal raises the alert, and the next write puts the removal back", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const old = new Computer(server, "Old laptop");
+    const laptop = new Computer(server, "Laptop");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    for (const c of [old, laptop]) {
+      await c.signIn("alice");
+      await c.account.unlock(recovery);
+    }
+    await server.settle();
+    const oldEntry = mac.account.ring!.devices.find((d) => d.name === "Old laptop")!;
+    await mac.account.removeDevice(oldEntry.id, generateRecoveryKey(), server.approve("alice"));
+    await server.settle();
+    mac.account.dismissAlert();
+    // A version, with the backup key the laptop holds, lists the old laptop again and no removals.
+    await laptop.signIn("alice");
+    const backupKey = fromBase64(laptop.account.local!.backupKey!);
+    const latest = (await laptop.api.getKeyBackup()).backup!;
+    const version = latest.version + 1;
+    const ring: Ring = { ...laptop.account.ring!, devices: [...laptop.account.ring!.devices, oldEntry], removedDevices: [] };
+    const deviceKeys: Record<string, string> = {};
+    for (const d of laptop.account.ring!.devices) deviceKeys[d.id] = await sealForDevice(backupKey, d, "alice", version);
+    server.inject("alice", {
+      publicKey: latest.publicKey, sealedKey: latest.sealedKey, deviceKeys, data: await sealRing(ring, backupKey, version), writer: null, signature: null,
+    }, (await writeFields(backupKey, null, "alice")).writeVerifier);
+    await server.settle();
+    expect(mac.account.alert).toBe("tampered");
+    expect(mac.account.ring!.removedDevices).toContain(oldEntry.id);
+    expect(mac.account.ring!.devices.map((d) => d.id)).not.toContain(oldEntry.id);
+    // The Mac's next version carries the removal again, and the old laptop gets nothing.
+    await mac.account.replaceRecoveryKey(generateRecoveryKey());
+    const backups = server.user("alice").backups;
+    const newest = backups[backups.length - 1];
+    const written = await openRing(newest.data, fromBase64(mac.account.local!.backupKey!), "alice", newest.version, await keyId_(newest.publicKey));
+    expect(written.removedDevices).toContain(oldEntry.id);
+    expect(written.devices.map((d) => d.id)).not.toContain(oldEntry.id);
+    expect(Object.keys(newest.deviceKeys)).not.toContain(oldEntry.id);
+  });
+
+  it("takes in, when a computer already in the account unlocks again, only computers that wrote themselves in: the one that started over and one that joined it", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Laptop");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await server.settle();
+    // The laptop's data is cleared and Alice, without her recovery key, starts over on it; then a
+    // new PC joins with the new recovery key. The Mac can't check the start over (a computer it
+    // never took in signed it): it keeps its keys and says so.
+    laptop.clearData();
+    await laptop.signIn("alice");
+    const fresh = generateRecoveryKey();
+    await laptop.account.startOver(fresh, server.approve("alice"));
+    const pc = new Computer(server, "New PC");
+    await pc.signIn("alice");
+    expect(await pc.account.unlock(fresh)).toEqual({ ok: true });
+    await server.settle();
+    await mac.signIn("alice");
+    expect({ mode: mac.account.mode, alert: mac.account.alert }).toEqual({ mode: "ready", alert: "untrusted-backup" });
+    // The Mac, which knows the account's computers from before, unlocks with the new key: the
+    // newest version it opens is the PC's, but the laptop wrote itself in, in a version the
+    // server keeps, so both come in, and the Mac writes itself in for both.
+    expect(await mac.account.unlock(fresh)).toEqual({ ok: true });
+    await server.settle();
+    expect((await mac.account.devices()).map((d) => d.name).sort()).toEqual(["Laptop", "Mac", "New PC"]);
+    const backups = server.user("alice").backups;
+    expect(Object.keys(backups[backups.length - 1].deviceKeys).sort())
+      .toEqual([laptop.account.local!.deviceId, mac.account.local!.deviceId, pc.account.local!.deviceId].sort());
+  });
+
+  it("doesn't write back and forth while two computers keep different keys for someone", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Laptop");
+    const pc = new Computer(server, "Bob's PC");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await pc.signIn("bob");
+    await pc.account.setUp(generateRecoveryKey());
+    await mac.send(DM, "bob", "hi");
+    await server.settle();
+    pc.clearData();
+    await pc.signIn("bob");
+    await pc.account.startOver(generateRecoveryKey(), server.approve("bob"));
+    await server.settle();
+    // Alice accepts Bob's new key on her laptop; her Mac still waits for her.
+    expect(await laptop.account.acknowledge("bob")).toBe(true);
+    await server.settle();
+    const written = () => server.user("alice").backups[server.user("alice").backups.length - 1].version;
+    const before = written();
+    // Each starts again, as on a reconnect: neither writes its own view of Bob over the other's.
+    await mac.signIn("alice");
+    await server.settle();
+    await laptop.signIn("alice");
+    await server.settle();
+    expect(written() - before).toBeLessThanOrEqual(1);
+    // Each still goes by its own: the Mac holds what it sends Bob until Alice accepts there.
+    await expect(mac.send(DM, "bob", "still waiting")).rejects.toBeInstanceOf(SendHeld);
+    expect(mac.account.notices.get("bob")?.kind).toBe("changed");
+    expect(await pc.read(await laptop.send(DM, "bob", "accepted here"), "alice")).toBe("accepted here");
+  });
+
+  it("leaves out, on a new computer's first look, a computer the version it opens doesn't seal the backup key for", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Laptop");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await server.settle();
+    // A version that lists a computer of someone else's making, signed by itself, which the
+    // backup key isn't sealed for (the server seals it only for a computer writing itself in).
+    const keys = { id: toBase64Url(randomBytes(12)), publicKey: (await generateDeviceKey()).publicKey, signingKey: (await generateSigningKey()).publicKey };
+    const signing = await generateSigningKey();
+    const plantedKeys = { ...keys, signingKey: signing.publicKey };
+    const planted: RingDevice = {
+      ...plantedKeys, name: "Mac", platform: "macOS", fingerprint: null, addedAt: new Date().toISOString(),
+      proof: await sign(signing.privateKey, deviceStatement("alice", plantedKeys)),
+    };
+    const backupKey = fromBase64(laptop.account.local!.backupKey!);
+    const latest = (await laptop.api.getKeyBackup()).backup!;
+    const ring = { ...laptop.account.ring!, devices: [...laptop.account.ring!.devices, planted] };
+    const version = latest.version + 1;
+    const deviceKeys: Record<string, string> = {};
+    for (const d of laptop.account.ring!.devices) deviceKeys[d.id] = await sealForDevice(backupKey, d, "alice", version);
+    server.inject("alice", {
+      publicKey: latest.publicKey, sealedKey: latest.sealedKey, deviceKeys, data: await sealRing(ring, backupKey, version), writer: null, signature: null,
+    }, (await writeFields(backupKey, null, "alice")).writeVerifier);
+    await server.settle();
+    const win = new Computer(server, "Windows");
+    await win.signIn("alice");
+    expect(await win.account.unlock(recovery)).toEqual({ ok: true });
+    await server.settle();
+    expect((await win.account.devices()).map((d) => d.name).sort()).toEqual(["Laptop", "Mac", "Windows"]);
+    expect(win.account.alert).toBe("tampered");
+    expect(win.account.joined).toEqual([]);
+    const backups = server.user("alice").backups;
+    const newest = backups[backups.length - 1];
+    expect(Object.keys(newest.deviceKeys)).not.toContain(planted.id);
+  });
+});

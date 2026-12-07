@@ -28,7 +28,7 @@ signs the tokens that admit them to a room.
   channel removes its rows there by hand). Uploaded files live on disk under `UPLOAD_DIR`, referenced from
   the `attachments` table.
 - **Routes.** `src/routes/` holds one module per area (servers and channels, rooms, messages and search,
-  DMs, users, keys, voice, files and link previews, Spotify, YouTube, soundboard, emoji, SSO). Every
+  DMs, users, DM keys, voice, files and link previews, Spotify, YouTube, soundboard, emoji, SSO). Every
   handler that needs a user takes the `AuthUser` extractor (`src/middleware/auth.rs`), which accepts the
   session token as `Authorization: Bearer`, or as the `better-auth.session_token` cookie (the name dates
   from the Better Auth days). CORS mirrors the request origin, with credentials. JSON answers go out
@@ -41,7 +41,15 @@ signs the tokens that admit them to a room.
 Sign-in is single sign-on through Athion (`ATHION_URL`); Flux has no passwords.
 
 1. The client calls `POST /api/auth/sso/initiate`. The server asks Athion for a one-time code and returns
-   it with a login URL, which the client opens in the system browser.
+   it (with a login URL, for 0.6 apps). The client opens Athion's page for the code in the system
+   browser, an address it builds itself (`VITE_ATHION_URL`, https://www.athion.me by default), and
+   only for a code shaped as Athion makes them (64 hex digits): never an address the server names,
+   which a compromised server could point at a page of its own. The server asks with its app secret
+   (`ATHION_APP_SECRET`) when it has one: every sign-in comes from this one server, and Athion counts
+   requests with an app's secret against that app (300 a minute for sign-ins, and 120 for key change
+   approvals, counted apart), not against their address (30). So the server lets each address start
+   only 10 sign-ins a minute (behind a proxy on its own network, the address the proxy names in
+   `X-Forwarded-For`), and each user 6 approvals: nobody can use up Flux's budget at Athion.
 2. The client polls `POST /api/auth/sso/poll` with the code every two seconds, for up to ten minutes. The
    server relays each poll to Athion. Once the user approves, it validates Athion's token against
    `/api/auth/ide/me`, then finds the user by email or creates one. The very first user also creates the
@@ -56,12 +64,25 @@ Flux does not restrict who may join: anyone Athion lets through gets an account 
 `BETTER_AUTH_SECRET` starts with `test-` or `e2e-`; local development and the dev-only "Sign in
 locally" field on the login screen rely on it.
 
+Changing an account's DM key (setting up, starting over, removing a computer) needs a fresh
+approval through Athion, where the person enters their Athion password. The client names the change
+(`POST /api/auth/sso/reauth/start`), the server starts Athion's approval for it and polls Athion
+(`POST /api/auth/sso/reauth`, by the signed-in client) until the person has approved; if Athion says
+the password was entered and the approving account has this user's email, the server gives a grant
+for that one change by that session, within five minutes. Only Flux's own server can start such an
+approval: it asks with its app secret (`ATHION_APP_SECRET`, Athion's `IDE_APP_SECRET_FLUX`), naming
+the change by its id on Athion's fixed list, and Athion answers about one only to that secret.
+Sign-in (`/api/auth/sso/poll`) refuses a code that confirms a change, so one is never a sign-in. Starting over also signs out every other
+session of the user; removing a computer signs out that computer's. The client sends the grant in
+the `x-flux-reauth` header, which CORS allows. `POST /api/auth/test-reauth` gives one without Athion
+on test deployments, as test-signup does. docs/E2EE.md, "A fresh sign-in", has the details.
+
 ## Web client (`src/`)
 
 - React 19 with one Zustand store per domain under `src/stores/` (auth, chat, dm, voice, spotify, crypto,
   notifications, keybinds, ui). REST helpers live in `src/lib/api/`, the gateway client in
   `src/lib/ws.ts` (reconnects with exponential backoff from 1 to 30 seconds and sends a heartbeat every
-  30 seconds), and the Web Crypto code in `src/lib/crypto.ts`.
+  30 seconds), and the DM keys and their Web Crypto code in `src/lib/dm-keys/` and `src/lib/crypto.ts`.
 - `src/lib/serverUrl.ts` decides where the server is: `VITE_SERVER_URL` when it is set at build time
   (release builds get it from `.env.production`); otherwise, in the dev build, REST goes to the page's
   own origin, which the Vite dev server proxies to `localhost:3001`, and the gateway connects to the
@@ -79,25 +100,122 @@ locally" field on the login screen rely on it.
 
 Tauri 2 loads the Vite dev server in debug builds and the bundled `dist/` in release builds, in a
 frameless window with the client's own title bar. The shell adds the shell (open URLs), updater,
-process (relaunch) and notification plugins, plus these commands:
+process (relaunch), notification and dialog plugins, plus these commands (the dialog plugin is driven
+from Rust only, so no capability grants the webview a dialog):
 
 | Command | Purpose |
 | --- | --- |
-| `check_for_update`, `download_and_install_update` | Update against the endpoint the client passes, which is how the stable/beta toggle works; progress arrives as `update-progress` events |
+| `check_for_update`, `download_and_install_update` | Update against the endpoint the client passes, which is how the stable/beta toggle works: the stable channel's (the one in `tauri.conf.json`) or the beta channel's (the rolling `latest-beta` release), and no other; progress arrives as `update-progress` events |
 | `open_popout_window` | Opens or focuses the `popout-<kind>` window |
 | `get_system_idle_ms` | Time since the last input anywhere on the system (`GetLastInputInfo` on Windows, CoreGraphics on macOS); drives automatic idle status |
 | `detect_activity` | Matches running processes against known games and Spotify; the client polls it every 15 seconds while in a voice room and publishes the result as the user's activity |
-| `start_oauth_listener` | Receives the Spotify OAuth redirect on `127.0.0.1:29170` and forwards it to the server's callback |
-| `start_global_key_listen`, `stop_global_key_listen` | Windows only: low-level keyboard/mouse hook for push-to-talk and push-to-mute while Flux is unfocused; each press mutes or unmutes the native voice engine directly, then is reported as `global-key-down` / `global-key-up` |
-| `voice_*` | The native voice engine (next section): `voice_join`, `voice_leave`, `voice_set_muted`, `voice_set_deafened`, `voice_set_participant_volume`, `voice_set_bitrate`, `voice_configure` (devices, noise suppression, echo cancellation, gain control, gating, volumes), `voice_devices`, `voice_mic_test`; everything it reports arrives as `voice-event` events |
+| `start_oauth_listener` | Receives the Spotify OAuth redirect on `127.0.0.1:29170` and forwards it to the server's callback, only on the Flux server itself: one the window's `connect-src` names over https and, on the same name, over wss (`src-tauri/src/reach.rs`; the local server in development builds) |
+| `device_name` | The computer's network name, for the account's list of computers (`docs/E2EE.md`, "Computers") |
+| `choose_recovery_key_file` | Asks where to save the DM recovery key in the system's save dialog (Documents, `Flux recovery key.txt`) and writes nothing: returns a one-use token for the place and its path (null if cancelled). The webview never names a path |
+| `write_recovery_key_file` | Once the key change is done: writes the key's text (only a recovery key file) to the place chosen for the token, owner-only on macOS and Linux, and returns the path |
+| `start_global_key_listen`, `stop_global_key_listen` | Windows only: low-level keyboard/mouse hook for push-to-talk and push-to-mute while Flux is unfocused; each press mutes or unmutes the native voice engine directly, then is reported over the channel the main window's page hands the command (`onKey`, `src-tauri/src/hold_channel.rs`), never as an app event: any page or frame allowed to emit events could fake one and open the microphone |
+| `voice_*` | The native voice engine (next section): `voice_join`, `voice_leave`, `voice_set_muted`, `voice_set_deafened`, `voice_set_participant_volume`, `voice_set_bitrate`, `voice_set_e2ee_key`, `voice_set_send_key_index`, `voice_configure` (devices, noise suppression, echo cancellation, gain control, gating, volumes), `voice_devices`, `voice_mic_test`; everything it reports arrives as `voice-event` events. `voice_join` connects only to the app's own LiveKit: a `ws:`/`wss:` server the window's `connect-src` names (the server's name over `wss:` in release builds, the local LiveKit in development) |
+| `stream_*` | The native stream (`docs/STREAMING.md`): `stream_caps`, `stream_list_targets`, `stream_thumbnails` (at most 1920 pixels square), `stream_open_permission_settings`, `stream_start` (to the app's own LiveKit only, as `voice_join`), `stream_stop`, `stream_set_key`, `stream_set_send_key_index`, `stream_set_codec` |
 
-`capabilities/default.json` grants the main and popout windows only what the client uses: window
-controls, zoom, opening URLs, relaunching and notifications. The webview sends
-`Cross-Origin-Opener-Policy: same-origin` but no COEP header, so pages are not cross-origin isolated and
-`SharedArrayBuffer` is unavailable; COEP was dropped because it broke the Spotify Web Playback SDK. On
-Windows the shell registers its AppUserModelID so toast notifications are attributed to Flux. On macOS,
-`Info.plist` adds the microphone and camera usage strings and allows plain-HTTP loads, which release
-builds need while the server URL is `http://`.
+The shell serves one scheme of its own, `flux-spotify`, for the Spotify SDK's frame ("The Spotify
+SDK's frame", below). The webview sends `Cross-Origin-Opener-Policy: same-origin` but no COEP header,
+so pages are not cross-origin isolated and `SharedArrayBuffer` is unavailable; COEP was dropped
+because it broke the Spotify Web Playback SDK. On Windows the shell registers its AppUserModelID so
+toast notifications are attributed to Flux. On macOS, `Info.plist` adds the microphone and camera
+usage strings and allows plain-HTTP loads, which release builds need while the server URL is
+`http://`. Release builds have no web inspector; a build made to diagnose a problem gets it back with
+the `devtools` feature (`npm run tauri build -- --features devtools`), and debug builds always have
+it.
+
+### Commands and permissions
+
+Every command needs a permission: `build.rs` gives each one in `src-tauri/src/commands.rs` its own
+(`allow-<command>`), so a command no capability grants can't be run from any window or frame. Two
+capabilities grant them, each permission by name (never a plugin's whole default set):
+
+- `capabilities/main.json`: the main window's own pages (`local`: no remote page gets anything) get
+  every command, and the plugin calls the client makes: events (listen, unlisten, emit), its window
+  controls (dragging, minimize, maximize, full screen, close, and titling the pop-out), zoom, the
+  inspector's shortcut in builds that have one, opening URLs in the system browser, relaunching, and
+  notifications.
+- `capabilities/popout.json`: pop-outs (`popout-*`, the screen share viewer) get the events they trade
+  with the main window, and closing, titling and filling their own window. No command.
+
+A frame of another site in the main window (a YouTube, Vimeo, SoundCloud or Spotify player) is remote
+to Tauri, so it gets nothing, though on Windows WebView2 runs Tauri's bridge in every frame. Tauri
+counts every scheme the app registers as local, though, so the Spotify SDK's frame would pass for the
+window's own pages; each command therefore also checks the caller's origin
+(`src-tauri/src/ipc_origin.rs`) and runs only for `tauri://localhost` (`http://tauri.localhost` on
+Windows) or, in development builds, the dev server. `src-tauri/src/acl_tests.rs` keeps the list, the
+handler, the capabilities and the client's calls in step, and asks through Tauri's IPC (its mock
+runtime, with these capabilities) that pop-outs, players' frames and the Spotify frame are refused.
+
+### Content Security Policy
+
+`app.security.csp` in `tauri.conf.json`, which Tauri sends with the bundled pages:
+
+| Directive | Allows | For |
+| --- | --- | --- |
+| `default-src` | `'self'` | Anything not named below. |
+| `script-src` | `'self' 'wasm-unsafe-eval'` | The app's own modules; compiling the call encryption's WebAssembly (`crates/flux-e2ee`). No `eval`, no inline or remote script: the Spotify SDK runs in a frame of its own (below). |
+| `style-src` | `'self' 'unsafe-inline'` | The stylesheets, and React's `style` attributes. The built pages have no `<style>` element, so Tauri adds no nonce that would void `'unsafe-inline'`. |
+| `img-src` | `'self' data: blob:`, the server, `i.scdn.co`, `i.ytimg.com` | The emoji images, which ship with the app (`public/emoji`); attachments, avatars, custom emoji and embed media (all through the server); Spotify album art; YouTube thumbnails; upload previews. |
+| `media-src` | `'self' blob:`, the server | Video and GIF attachments and embeds, sounds, the YouTube audio proxy. |
+| `font-src` | `'self' data:` | The bundled fonts. |
+| `connect-src` | `'self' ipc: http://ipc.localhost`, the server over https and wss, `api.spotify.com` | The API, the gateway and LiveKit (`/rtc` on the same name), Tauri's IPC (`ipc:` on macOS and Linux, `http://ipc.localhost` on Windows), Spotify playback control. |
+| `worker-src` | `'self' blob:` | LiveKit's frame encryption worker. |
+| `frame-src` | `flux-spotify: http://flux-spotify.localhost` and the players' hosts | The Spotify SDK's frame (below: `flux-spotify:` on macOS and Linux, `http://flux-spotify.localhost` on Windows); YouTube (`www.youtube-nocookie.com`, `www.youtube.com`), Vimeo, Spotify and SoundCloud players (the hosts `embeds/layout.ts` allows). |
+| `object-src`, `base-uri`, `form-action` | `'none'`, `'self'`, `'none'` | Nothing else. |
+
+`devCsp` is the same for development with the local servers instead: the dev server
+(`ws://localhost:1420` for its reloads), the API and gateway on 3001, LiveKit on 7880, and
+`'unsafe-inline'` scripts for the React refresh preamble. With `devUrl` Tauri doesn't serve the pages,
+so the Vite dev server sends it (`vite.config.ts`), its ports following `VITE_PORT` and the API's.
+`src/lib/__tests__/csp.test.ts` keeps both in step with the hosts the code loads from, and the
+Spotify SDK's frame's own policy too.
+
+### The Spotify SDK's frame
+
+The Spotify Web Playback SDK is the only third-party script Flux runs, and it runs where it can
+reach nothing of the window's: in a hidden frame on an origin of its own, `flux-spotify://localhost`
+(`http://flux-spotify.localhost` on Windows), which the shell serves from the binary
+(`src-tauri/src/spotify.rs`; the page and its script are `src-tauri/spotify/`). The browser treats
+the frame as another site: its code can't open the window's storage (the DM keys in IndexedDB
+`flux-dm-keys`, the session token in `localStorage`) or cookies, nor touch the window's objects.
+
+- **Its policy.** The frame's page has a Content Security Policy of its own: its script, the SDK's
+  script and the SDK's player frame on `sdk.scdn.co`, and nothing else; no connections of any kind,
+  no workers, no forms. The window's policy allows no remote script at all.
+- **Its sandbox.** The frame may run scripts on its own origin and nothing more
+  (`sandbox="allow-scripts allow-same-origin"`: no popups, top navigation, forms or dialogs), and may
+  use `encrypted-media` and `autoplay`, which it passes on to the SDK's player frame, where Spotify's
+  DRM and playback run. A sandbox without `allow-same-origin` would give the frame an opaque origin,
+  but the player frame inherits it, and the SDK's script then can't reach its player frame at all
+  (it addresses its messages to `https://sdk.scdn.co`; Chromium also refuses EME there). A hidden
+  window instead would get Tauri's bridge, and need Tauri's IPC to talk to the main window.
+- **The protocol.** The window and the frame talk over `postMessage` in a few messages
+  (`src/stores/spotify/frame.ts` is the window's side, `src-tauri/spotify/player.js` the frame's):
+  the commands connect, disconnect, pause, resume, seek, volume and token, and the events sdk (the
+  SDK loaded), token-request, connected, ready, not-ready, state and error. The window takes only
+  messages from the frame's window, on the frame's origin, of a known type, each rebuilt from the
+  fields it may have (a device id, which goes into a Web API address, only of letters, digits, `-`
+  and `_`; artwork only on https); anything else is dropped. It sends commands to the frame's origin only, so a frame that
+  navigated elsewhere gets nothing. The frame takes commands only from the window that embeds it,
+  and sends only the state fields the window uses.
+- **What crosses.** The one thing of Flux's the frame is given is the Spotify access token, when the
+  SDK asks for one (requests while one is being fetched share it). Starting a track stays in the
+  window, which asks Spotify's Web API to play on the SDK's device, as before.
+- **Tauri's IPC.** Tauri counts a scheme the app registers as the app's own origin, so its
+  permissions can't tell an IPC request from the frame from the window's. What keeps the frame out:
+  on macOS and Linux Tauri puts its bridge, and the invoke key every request must carry, in the main
+  frame only (WKWebView offers its message handler to every frame, but Tauri drops a message without
+  the key); on every platform the frame's policy allows no connection to the IPC (`ipc:`,
+  `http://ipc.localhost`); and every command checks the caller's origin and refuses this one
+  ("Commands and permissions", above). On Windows WebView2 runs Tauri's bridge, key and all, in every
+  frame, this one included, so there the policy and that check stop it; the plugin calls main.json
+  grants have no such check, so for those the policy is what stops it (todo.md).
+
+`src/stores/__tests__/spotify-frame.test.ts` covers the protocol on both sides.
 
 ## Native voice engine (`crates/flux-voice`, `crates/flux-audio`)
 
@@ -212,11 +330,12 @@ The gateway is one WebSocket per client at `/gateway`. Messages are JSON objects
 - **Client to server:** sending, editing and deleting channel messages, typing, reactions, channel
   subscriptions (`join_channel`/`leave_channel`), DMs, voice room join/leave, status and activity
   updates, room knocks, soundboard plays, Spotify playback control, the calls' MLS messages (`e2ee_*`,
-  see `docs/E2EE.md`), and `ping`.
+  see `docs/E2EE.md`), linking a computer to an account (`dm_link`), and `ping`.
 - **Server to client:** the resulting messages, edits, deletions, reactions and typing; presence; room
   occupancy (`voice_state`) and room events (created, deleted, locked, knock, invite, forced move);
   member, profile, channel and server updates; Spotify queue and playback sync; soundboard plays; the
-  calls' MLS messages, relayed in order.
+  calls' MLS messages, relayed in order; DM key changes (`dm_key_changed`, `dm_key_backup_changed`,
+  `dm_key_share`) and linking messages (`dm_link`), relayed between one user's own connections only.
 - **State.** `GatewayState` holds the connected clients, which channels each one subscribes to, who is
   in which voice room, and room cleanup timers. All of it is in memory and resets with the process.
 
@@ -239,7 +358,7 @@ them to the channel's subscribers. Loading history, search and everything else g
   straight into `<img src>`). The server moves the data URLs an older database holds into files at
   startup.
 - **Link embeds** (`crates/server/src/embeds/`) are fetched by the server, from public addresses only, and cached in
-  `link_previews`. Their images go through the server's media proxy, `GET /api/embed-media/{id}?w=`:
+  `link_previews`, for channel messages; a DM's links never reach the server (docs/E2EE.md, "Links and search"). Their images go through the server's media proxy, `GET /api/embed-media/{id}?w=`:
   each is fetched once and kept under `UPLOAD_DIR/embed-media`, and served at the width it is shown,
   which the client asks for in device pixels (rounded up to 64, 160, 320, 480, 640, 840, 1280, 1920 or
   2560; 840 without `w`). Each width is made on first request and kept beside the original: scaled
@@ -249,23 +368,38 @@ them to the channel's subscribers. Loading history, search and everything else g
   megapixels and anything re-encoding wouldn't make smaller are served as fetched. Files nobody has
   rewritten in 30 days are deleted and fetched again when asked for. Videos stream through.
 - **Direct messages** reach the server only as ciphertext (next section). DM search therefore runs on the
-  client: it fetches the newest 500 messages of the conversation, decrypts them and filters locally.
+  client: it fetches the newest 500 messages of the conversation, without the search words, decrypts them
+  and filters locally.
 
 ## End-to-end encryption
 
-All cryptography runs in the clients. DMs use Web Crypto (`src/lib/crypto.ts`, `src/stores/crypto.ts`);
-calls use MLS (`crates/flux-e2ee`, `src/lib/e2ee/`).
+All cryptography runs in the clients. DMs use Web Crypto (`src/lib/dm-keys/`, `src/lib/crypto.ts`,
+`src/stores/crypto.ts`); calls use MLS (`crates/flux-e2ee`, `src/lib/e2ee/`). The design of both, with
+every format, is in `docs/E2EE.md`.
 
-**Identity keys.** On first run each install generates an ECDH P-256 key pair and keeps it in
-IndexedDB; the private key never leaves the device. The public key is uploaded as base64 JWK
-(`PUT /api/users/me/public-key`). The server stores one public key per user, and the latest upload wins.
+**DM keys.** Each account has one ECDH P-256 DM key, held by every computer it uses, in a key ring that
+also keeps every earlier key (IndexedDB `flux-dm-keys`, a record per user id). The server keeps the
+public keys each user has had (`dm_public_keys`, 256 at most) and each account's ring, sealed with a
+random backup key that a 40-digit recovery key seals, and each computer's device key too
+(`dm_key_backups`, versioned, written only over the version its writer read, the newest eight kept).
+Every version is signed by the computer that wrote it, and a computer takes a new backup key only from
+a version signed by one of the account's computers it trusts. Its own device keys can't be exported
+from the webview. A new computer joins with the recovery key or is linked from one already set up,
+where the person chose Add a computer (a committed-key exchange; the new computer's 10-digit code is
+typed on the old one). Removing a computer, after a fresh Athion approval, gives the account a new
+key, backup key and recovery key, and signs that computer's sessions out (a session is one computer).
+Settings > Privacy holds the recovery key, the computers and Start over.
 
 **Direct messages.** Both sides derive the same AES-256-GCM key: HKDF-SHA-256 over the ECDH shared
-secret, with the DM channel ID as salt and `flux-dm` as info. Each message is encrypted with a random
-12-byte IV, and `base64(iv || ciphertext || tag)` is sent and stored as `ciphertext`. The client always
-sends `mls_epoch = 1`; the field is a leftover name, there is no MLS, and nothing reads it. The key
-depends on both users' current key pairs, so a new install or cleared app data makes the DM history
-unreadable for both participants.
+secret of one key of each, with the DM channel ID as salt and `flux-dm` as info. Each message is
+encrypted with a random 12-byte IV, and `base64(iv || ciphertext || tag)` is sent and stored as
+`ciphertext`. The client always sends `mls_epoch = 1`, a leftover name; nothing is shown as text
+without encryption. Reading tries every key that might open a message: each of this account's keys
+with each key seen for the other person, plus conversation keys they re-shared after starting over; a
+message only a key never seen for them opens isn't shown. When a set-up contact's key changes, the
+conversation says so, sends them nothing until the new key is accepted, and offers a 30-digit safety
+code to compare (Verify shows it at any time). Servers and apps from before 0.7 keep working beside
+these (`docs/E2EE.md`, "Moving from 0.6").
 
 **Calls.** Voice and screen share are end-to-end encrypted with an MLS group per call
 (`crates/flux-e2ee`, built to WASM for the webview) and LiveKit frame encryption with a key per sender,
@@ -315,7 +449,8 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
   or in the desktop app to the loopback listener, which forwards there. The server exchanges the code,
   stores the tokens and refreshes them as needed. Each voice room can hold one listening session with
   a shared queue in SQLite. Playback control and position sync travel over the gateway, and every
-  listener plays through their own Spotify Web Playback SDK (Spotify Premium).
+  listener plays through their own Spotify Web Playback SDK (Spotify Premium), which runs in a
+  frame of its own ("The Spotify SDK's frame").
 - **YouTube.** Search and stream resolution use `yt-dlp` on the server. The server proxies the audio
   (stream URLs are cached for 30 minutes), so clients play it in a plain `<audio>` element, and YouTube
   tracks share the queue with Spotify tracks.
@@ -343,6 +478,17 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
   The plain `:3001` and `:7880` ports stay open only for clients older than 0.6.
 - Voice and screen share are end-to-end encrypted (see above and `docs/E2EE.md`). Who is in a call,
   and when, is not.
+- Direct messages are end-to-end encrypted, without forward secrecy: whoever gets a DM private key, or
+  a recovery key together with the server's data, reads what that key opened. Who writes to whom, and
+  when, is not hidden. A stolen session token alone can't change a set-up account's DM key, hand its
+  computers a backup key, put a key in its history or link a computer (`docs/E2EE.md`, "What it
+  protects").
+- The webviews run under a Content Security Policy ("Content Security Policy", above): no inline or
+  remote script, and nothing reached outside the server and the listed hosts. The Spotify SDK, the
+  one third-party script, runs in a frame on an origin of its own, without the window's storage or
+  Tauri's IPC ("The Spotify SDK's frame").
+  Message bodies render as HTML, so a script that got past it could still use the DM keys while it
+  runs: the device keys can't be exported, but the ring and the backup key can be read.
 - Text channel messages are stored in plaintext on the server, by design.
 - Account creation is open to anyone Athion authenticates.
 - Attachment URLs grant access to whoever holds them.

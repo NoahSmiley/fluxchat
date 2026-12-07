@@ -22,7 +22,121 @@
       }
     ],
     "security": {
-      "csp": null,
+      "csp": {
+        "default-src": "'self'",
+        "script-src": [
+          "'self'",
+          "'wasm-unsafe-eval'"
+        ],
+        "style-src": [
+          "'self'",
+          "'unsafe-inline'"
+        ],
+        "img-src": [
+          "'self'",
+          "data:",
+          "blob:",
+          "https://flux.athion.me",
+          "https://i.scdn.co",
+          "https://i.ytimg.com"
+        ],
+        "media-src": [
+          "'self'",
+          "blob:",
+          "https://flux.athion.me"
+        ],
+        "font-src": [
+          "'self'",
+          "data:"
+        ],
+        "connect-src": [
+          "'self'",
+          "ipc:",
+          "http://ipc.localhost",
+          "https://flux.athion.me",
+          "wss://flux.athion.me",
+          "https://api.spotify.com"
+        ],
+        "worker-src": [
+          "'self'",
+          "blob:"
+        ],
+        "frame-src": [
+          "flux-spotify:",
+          "http://flux-spotify.localhost",
+          "https://www.youtube-nocookie.com",
+          "https://www.youtube.com",
+          "https://player.vimeo.com",
+          "https://open.spotify.com",
+          "https://w.soundcloud.com"
+        ],
+        "object-src": "'none'",
+        "base-uri": "'self'",
+        "form-action": "'none'"
+      },
+      "devCsp": {
+        "default-src": "'self'",
+        "script-src": [
+          "'self'",
+          "'unsafe-inline'",
+          "'wasm-unsafe-eval'"
+        ],
+        "style-src": [
+          "'self'",
+          "'unsafe-inline'"
+        ],
+        "img-src": [
+          "'self'",
+          "data:",
+          "blob:",
+          "http://localhost:3001",
+          "http://127.0.0.1:3001",
+          "https://i.scdn.co",
+          "https://i.ytimg.com"
+        ],
+        "media-src": [
+          "'self'",
+          "blob:",
+          "http://localhost:3001",
+          "http://127.0.0.1:3001"
+        ],
+        "font-src": [
+          "'self'",
+          "data:"
+        ],
+        "connect-src": [
+          "'self'",
+          "ipc:",
+          "http://ipc.localhost",
+          "ws://localhost:1420",
+          "ws://127.0.0.1:1420",
+          "http://localhost:3001",
+          "http://127.0.0.1:3001",
+          "ws://localhost:3001",
+          "ws://127.0.0.1:3001",
+          "ws://localhost:7880",
+          "ws://127.0.0.1:7880",
+          "http://localhost:7880",
+          "http://127.0.0.1:7880",
+          "https://api.spotify.com"
+        ],
+        "worker-src": [
+          "'self'",
+          "blob:"
+        ],
+        "frame-src": [
+          "flux-spotify:",
+          "http://flux-spotify.localhost",
+          "https://www.youtube-nocookie.com",
+          "https://www.youtube.com",
+          "https://player.vimeo.com",
+          "https://open.spotify.com",
+          "https://w.soundcloud.com"
+        ],
+        "object-src": "'none'",
+        "base-uri": "'self'",
+        "form-action": "'none'"
+      },
       "headers": {
         "Cross-Origin-Opener-Policy": "same-origin"
       }

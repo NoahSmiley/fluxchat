@@ -15,11 +15,11 @@ async fn a_public_key_is_stored_and_handed_out() {
     server
         .put("/api/users/me/public-key")
         .authorization_bearer(&token)
-        .json(&json!({ "publicKey": "dGVzdC1rZXk=" }))
+        .json(&json!({ "publicKey": common::public_key(0) }))
         .await
         .assert_status(StatusCode::NO_CONTENT);
     let body: Value = server.get(&path).authorization_bearer(&token).await.json();
-    assert_eq!(body["publicKey"], "dGVzdC1rZXk=");
+    assert_eq!(body["publicKey"], common::public_key(0));
 }
 
 #[tokio::test]

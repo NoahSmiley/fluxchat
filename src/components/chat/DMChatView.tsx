@@ -19,6 +19,8 @@ import { buildListItems } from "./messageGroups.js";
 import { renderMessageCached } from "./renderMessage.js";
 import { useMessageWindow } from "./useMessageWindow.js";
 import { useChatUi } from "./chatUiStore.js";
+import { DMKeysGate } from "@/components/dm-keys/DMKeysGate.js";
+import { DMVerify } from "@/components/dm-keys/DMVerify.js";
 
 const LOAD_MORE_PX = 400;
 const STATUS_LABELS: Record<string, string> = { online: "Online", idle: "Idle", dnd: "Do not disturb", offline: "Offline", invisible: "Offline" };
@@ -33,6 +35,22 @@ function undecryptedText(ciphertext: string): string {
   } catch {
     return "[encrypted message]";
   }
+}
+
+/**
+ * What a DM's row takes from the message besides its text: its id and time. The server can't read
+ * a DM, so it can't have unfurled its links, attached files to it or edited it: embeds, attachments
+ * or an edit time arriving with one were made up, and aren't shown. One object per message, so
+ * memoized rows stay put.
+ */
+const rowMessages = new WeakMap<DMMessage, { id: string; createdAt: string }>();
+function rowMessage(msg: DMMessage): { id: string; createdAt: string } {
+  let row = rowMessages.get(msg);
+  if (!row) {
+    row = { id: msg.id, createdAt: msg.createdAt };
+    rowMessages.set(msg, row);
+  }
+  return row;
 }
 
 /** DM search: a compact field in the header; Enter searches, the X clears. */
@@ -179,7 +197,7 @@ export function DMChatView() {
         icon={other ? <Avatar name={other.username} src={other.image} size={24} status={otherStatus as AvatarStatus} decorative /> : null}
         title={<span>{other?.username}</span>}
         topic={STATUS_LABELS[otherStatus]}
-        actions={<DMSearch active={searching} onSearch={searchDMMessages} onClear={clearDMSearch} />}
+        actions={<><DMVerify dm={dm} /><DMSearch active={searching} onSearch={searchDMMessages} onClear={clearDMSearch} /></>}
       />
       {searching && (
         <SearchResultsBar count={dmSearchResults.length} description={[`"${dmSearchQuery}"`]} onClear={clearDMSearch} />
@@ -224,7 +242,7 @@ export function DMChatView() {
               return (
                 <MessageRow
                   key={item.key}
-                  message={msg}
+                  message={rowMessage(msg)}
                   body={body}
                   head={item.head}
                   authorName={nameOf(msg.senderId)}
@@ -264,15 +282,17 @@ export function DMChatView() {
         </div>
       )}
 
-      <Composer
-        draftKey={activeDMChannelId}
-        placeholder={other ? `Message @${other.username}` : "Message"}
-        onSend={async (text) => {
-          await sendDM(text);
-          if (useDMStore.getState().dmError) return false;
-        }}
-        memberNames={memberNames}
-      />
+      <DMKeysGate dm={dm}>
+        <Composer
+          draftKey={activeDMChannelId}
+          placeholder={other ? `Message @${other.username}` : "Message"}
+          onSend={async (text) => {
+            await sendDM(text);
+            if (useDMStore.getState().dmError) return false;
+          }}
+          memberNames={memberNames}
+        />
+      </DMKeysGate>
 
       {menu && menuMsg && (
         <ContextMenu

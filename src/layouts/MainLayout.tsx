@@ -18,6 +18,7 @@ import { VoiceChannelView } from "@/components/voice/VoiceChannelView.js";
 import { VoiceStatusBar } from "@/components/voice/VoiceStatusBar.js";
 import { RoomToasts } from "@/components/voice/RoomToasts.js";
 import { NoiseToast } from "@/components/voice/NoiseToast.js";
+import { DMKeysDialogs } from "@/components/dm-keys/DMKeysDialogs.js";
 import { FloatingStream } from "@/components/voice/FloatingStream.js";
 import { useMainFloor } from "./mainFloor.js";
 
@@ -180,6 +181,7 @@ export function MainLayout() {
       <Suspense fallback={null}><SettingsModal /></Suspense>
       <RoomToasts />
       <NoiseToast />
+      <DMKeysDialogs />
       <FloatingStream viewingVoice={!showingDMs && viewingVoice} />
     </div>
   );

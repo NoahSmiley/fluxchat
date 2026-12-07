@@ -26,6 +26,29 @@ pub struct Config {
     /// for not reading them (ws::gateway::outbox). Fixed; tests lower it.
     pub gateway_outbox_limit: usize,
     pub athion_url: String,
+    /// What Athion knows this server by (its `IDE_APP_SECRET_FLUX`): Athion makes and answers
+    /// re-auth codes (crate::reauth) only for a request carrying it. Without it, key changes
+    /// can't be approved; signing in doesn't need it.
+    pub athion_app_secret: Option<String>,
+    /// How long a fresh Athion approval allows a DM key change (crate::reauth). Fixed; tests
+    /// shorten it.
+    pub reauth_window: std::time::Duration,
+    /// How often partners may hear a 0.6 upload's DM key change (routes::keys). Fixed; tests
+    /// shorten it.
+    pub key_announce_every: std::time::Duration,
+    /// Most DM key shares one person may send in one conversation per minute (routes::keys).
+    pub dm_shares_per_minute: usize,
+    /// Most DM key backup versions one person may write per minute (routes::keys). Approved key
+    /// changes don't count, nor wait.
+    pub dm_backup_writes_per_minute: usize,
+    /// Most refused key backup writes one session may make per minute (routes::keys); then it is
+    /// held off until the minute is over, unless it carries a live approval.
+    pub dm_backup_refusals_per_minute: usize,
+    /// Most sign-ins one address may start per minute (routes::auth::sso): every one asks Athion
+    /// with this server's app secret, so a flood from anywhere would use up Flux's budget there.
+    pub sign_in_starts_per_minute: usize,
+    /// Most key change approvals one user may start per minute (routes::auth::sso).
+    pub approval_starts_per_minute: usize,
     pub spotify_client_id: Option<String>,
     pub spotify_redirect_uri: String,
     /// Browser origins allowed to make credentialed cross-origin requests:
@@ -65,6 +88,14 @@ impl Default for Config {
             e2ee: Default::default(),
             gateway_outbox_limit: crate::ws::gateway::DEFAULT_OUTBOX_LIMIT,
             athion_url: "https://www.athion.me".into(),
+            athion_app_secret: None,
+            reauth_window: std::time::Duration::from_secs(5 * 60),
+            key_announce_every: std::time::Duration::from_secs(2),
+            dm_shares_per_minute: 6,
+            dm_backup_writes_per_minute: 30,
+            dm_backup_refusals_per_minute: 20,
+            sign_in_starts_per_minute: 10,
+            approval_starts_per_minute: 6,
             spotify_client_id: None,
             spotify_redirect_uri: "http://127.0.0.1:3001/api/spotify/callback".into(),
             cors_origins: DEFAULT_CORS_ORIGINS.iter().map(|o| o.to_string()).collect(),
@@ -100,6 +131,14 @@ impl Config {
             e2ee: defaults.e2ee,
             gateway_outbox_limit: defaults.gateway_outbox_limit,
             athion_url: string("ATHION_URL", defaults.athion_url),
+            athion_app_secret: non_empty("ATHION_APP_SECRET"),
+            reauth_window: defaults.reauth_window,
+            key_announce_every: defaults.key_announce_every,
+            dm_shares_per_minute: defaults.dm_shares_per_minute,
+            dm_backup_writes_per_minute: defaults.dm_backup_writes_per_minute,
+            dm_backup_refusals_per_minute: defaults.dm_backup_refusals_per_minute,
+            sign_in_starts_per_minute: defaults.sign_in_starts_per_minute,
+            approval_starts_per_minute: defaults.approval_starts_per_minute,
             spotify_client_id: non_empty("SPOTIFY_CLIENT_ID"),
             spotify_redirect_uri: string("SPOTIFY_REDIRECT_URI", defaults.spotify_redirect_uri),
             cors_origins: match non_empty("CORS_ORIGINS") {

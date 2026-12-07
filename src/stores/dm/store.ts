@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import type { DMChannel, DMMessage } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
-import { decryptMessage, encrypt } from "@/lib/crypto.js";
+import { messageHeader } from "@/lib/crypto.js";
+import { DMKeysLocked, KEY_UNAVAILABLE, KeyOutOfDate, SendHeld, ServerTooOld } from "@/lib/dm-keys/account.js";
 import { gateway } from "@/lib/ws.js";
 import { dbg } from "@/lib/debug.js";
 import { useChatStore } from "@/stores/chat/store.js";
@@ -42,15 +43,19 @@ function snapshotDM(dmChannelId: string, { dmMessages, dmHasMore, dmCursor }: DM
   dmSnapshots.set(dmChannelId, { dmMessages, dmHasMore, dmCursor });
 }
 
-/** The conversation key, or null when it can't be derived (decryption then yields a placeholder). */
-export async function getDMKey(dmChannelId: string, otherUserId: string): Promise<CryptoKey | null> {
-  const crypto = useCryptoStore.getState();
-  if (!crypto.keyPair) return null;
-  try {
-    return await crypto.getDMKey(dmChannelId, otherUserId);
-  } catch {
-    return null;
-  }
+/** A message's text, tried with every key that might open it; a placeholder when none does. */
+export async function decryptDM(dm: DMChannel | undefined, message: DMMessage): Promise<string> {
+  if (!dm) return KEY_UNAVAILABLE;
+  return useCryptoStore.getState().decryptDM(dm.id, dm.otherUser.id, message);
+}
+
+/**
+ * `incoming` without the messages `have` already holds, or that come twice: a message id is shown
+ * once, wherever the server repeats it (docs/E2EE.md, "Messages").
+ */
+export function newMessages(have: DMMessage[], incoming: DMMessage[]): DMMessage[] {
+  const seen = new Set(have.map((m) => m.id));
+  return incoming.filter((m) => !seen.has(m.id) && seen.add(m.id));
 }
 
 export function rememberDecrypted(texts: Record<string, string>) {
@@ -61,8 +66,7 @@ export function rememberDecrypted(texts: Record<string, string>) {
 async function decryptPage(dmChannelId: string, messages: DMMessage[]) {
   const dm = useDMStore.getState().dmChannels.find((d) => d.id === dmChannelId);
   if (!dm) return;
-  const key = await getDMKey(dmChannelId, dm.otherUser.id);
-  const texts = await Promise.all(messages.map(async (m) => [m.id, await decryptMessage(m.ciphertext, key)] as const));
+  const texts = await Promise.all(messages.map(async (m) => [m.id, await decryptDM(dm, m)] as const));
   rememberDecrypted(Object.fromEntries(texts));
 }
 
@@ -83,6 +87,7 @@ export const useDMStore = create<DMState>((set, get) => ({
     useChatStore.getState().leaveServerView();
     set({ showingDMs: true });
     get().loadDMChannels();
+    useCryptoStore.getState().dmsOpened();
   },
 
   loadDMChannels: async () => {
@@ -112,11 +117,12 @@ export const useDMStore = create<DMState>((set, get) => ({
     const cached = dmSnapshots.get(dmChannelId);
     set({ showingDMs: true, activeDMChannelId: dmChannelId, dmMessages: [], dmHasMore: false, dmCursor: null, ...cached, loadingDMMessages: !cached });
     gateway.send({ type: "join_dm", dmChannelId });
+    useCryptoStore.getState().dmsOpened();
 
     try {
       const page = await api.getDMMessages(dmChannelId);
       if (get().activeDMChannelId !== dmChannelId) return;
-      set({ dmMessages: page.items, dmHasMore: page.hasMore, dmCursor: page.cursor, loadingDMMessages: false });
+      set({ dmMessages: newMessages([], page.items), dmHasMore: page.hasMore, dmCursor: page.cursor, loadingDMMessages: false });
       snapshotDM(dmChannelId, get());
       await decryptPage(dmChannelId, page.items);
     } catch (e) {
@@ -149,30 +155,33 @@ export const useDMStore = create<DMState>((set, get) => ({
 
     const dm = dmChannels.find((d) => d.id === activeDMChannelId);
     const crypto = useCryptoStore.getState();
-    if (!dm || !crypto.keyPair) {
+    if (!dm || crypto.mode === "starting") {
       set({ dmError: "Encryption keys not available. Try reinitializing encryption." });
       return;
     }
     let ciphertext: string;
     try {
-      ciphertext = await encrypt(content, await crypto.getDMKey(activeDMChannelId, dm.otherUser.id));
+      ciphertext = await crypto.encryptDM(activeDMChannelId, dm.otherUser.id, content);
     } catch (e) {
       dbg("chat", "DM encryption failed:", e);
-      set({ dmError: "Failed to encrypt message. Try reinitializing encryption." });
+      const plain = e instanceof DMKeysLocked || e instanceof SendHeld || e instanceof KeyOutOfDate || e instanceof ServerTooOld;
+      set({ dmError: plain ? e.message : "Failed to encrypt message. Try reinitializing encryption." });
       return;
     }
     set({ dmError: null });
-    // The server requires an epoch, but DMs don't use MLS; it is always 1.
-    gateway.send({ type: "send_dm", dmChannelId: activeDMChannelId, ciphertext, mlsEpoch: 1 });
+    // The server requires an epoch, but DMs don't use MLS; it is always 1. A v2 message is stored
+    // under the id it names.
+    const id = messageHeader(ciphertext)?.id;
+    gateway.send({ type: "send_dm", dmChannelId: activeDMChannelId, ciphertext, mlsEpoch: 1, ...(id && { id }) });
   },
 
   clearDmError: () => set({ dmError: null }),
 
+  // Fetches everyone's keys again (they may have changed) and decrypts the conversation again.
   retryEncryptionSetup: async () => {
     set({ dmError: null });
-    useCryptoStore.setState({ initialized: false });
-    await useCryptoStore.getState().initialize();
-    if (!useCryptoStore.getState().keyPair) {
+    await useCryptoStore.getState().retry();
+    if (useCryptoStore.getState().mode === "starting") {
       set({ dmError: "Encryption setup failed. Please restart the app." });
     }
   },
@@ -186,7 +195,7 @@ export const useDMStore = create<DMState>((set, get) => ({
       const page = await api.getDMMessages(dmChannelId, dmCursor ?? undefined);
       if (get().activeDMChannelId !== dmChannelId) return;
       set((s) => ({
-        dmMessages: [...page.items, ...s.dmMessages],
+        dmMessages: [...newMessages(s.dmMessages, page.items), ...s.dmMessages],
         dmHasMore: page.hasMore,
         dmCursor: page.cursor,
         loadingDMMessages: false,
@@ -198,25 +207,25 @@ export const useDMStore = create<DMState>((set, get) => ({
     }
   },
 
-  // The server can't read DMs, so it returns candidates and we match on the decrypted text.
+  // The server can't read DMs, so it returns the newest messages and we match on the decrypted
+  // text. What is searched for stays here.
   searchDMMessages: async (query) => {
     const { activeDMChannelId: dmChannelId, dmChannels } = get();
     if (!dmChannelId || !query.trim()) return;
     set({ dmSearchQuery: query });
 
     try {
-      const { items } = await api.searchDMMessages(dmChannelId, query);
+      const { items } = await api.searchDMMessages(dmChannelId);
       const dm = dmChannels.find((d) => d.id === dmChannelId);
       if (!dm) {
         set({ dmSearchResults: [] });
         return;
       }
-      const key = await getDMKey(dmChannelId, dm.otherUser.id);
       const needle = query.toLowerCase();
       const matches: DMMessage[] = [];
       const texts: Record<string, string> = {};
       for (const msg of items) {
-        const text = await decryptMessage(msg.ciphertext, key);
+        const text = await decryptDM(dm, msg);
         if (text.toLowerCase().includes(needle)) {
           matches.push(msg);
           texts[msg.id] = text;
@@ -233,3 +242,11 @@ export const useDMStore = create<DMState>((set, get) => ({
 
   clearDMSearch: () => set({ dmSearchQuery: "", dmSearchResults: null }),
 }));
+
+// New keys (this computer unlocked, a re-share arrived, someone's key changed): decrypt the open
+// conversation again.
+useCryptoStore.subscribe((state, prev) => {
+  if (state.keysVersion === prev.keysVersion) return;
+  const { activeDMChannelId, dmMessages, dmSearchResults } = useDMStore.getState();
+  if (activeDMChannelId) void decryptPage(activeDMChannelId, [...dmMessages, ...(dmSearchResults ?? [])]);
+});

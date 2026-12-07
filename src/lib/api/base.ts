@@ -19,9 +19,19 @@ export function authHeaders(init?: HeadersInit): Headers {
   return headers;
 }
 
-/** JSON request against the API; throws with the server's `error` message on failure. */
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const headers = authHeaders();
+/** A failed request: the server's `error` message, its status and the rest of its answer. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly body: Record<string, unknown>,
+  ) {
+    super(typeof body.error === "string" ? body.error : `Request failed: ${status}`);
+  }
+}
+
+/** JSON request against the API; throws an ApiError on failure. */
+async function request<T>(method: string, path: string, body?: unknown, extra?: Record<string, string>): Promise<T> {
+  const headers = authHeaders(extra);
   if (body !== undefined) headers.set("Content-Type", "application/json");
 
   const res = await fetch(`${API_BASE}${path}`, {
@@ -31,8 +41,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     ...(body !== undefined && { body: JSON.stringify(body) }),
   });
   if (!res.ok) {
-    const error: { error?: string } = await res.json().catch(() => ({}));
-    throw new Error(error.error ?? `Request failed: ${res.status}`);
+    const error: unknown = await res.json().catch(() => ({}));
+    throw new ApiError(res.status, typeof error === "object" && error !== null ? (error as Record<string, unknown>) : {});
   }
   if (res.status === 204) return undefined as T;
   return res.json();
@@ -44,6 +54,7 @@ export function cursorQuery(cursor?: string) {
 
 export const get = <T>(path: string) => request<T>("GET", path);
 export const post = <T = void>(path: string, body?: unknown) => request<T>("POST", path, body);
-export const put = <T = void>(path: string, body?: unknown) => request<T>("PUT", path, body);
+export const put = <T = void>(path: string, body?: unknown, headers?: Record<string, string>) =>
+  request<T>("PUT", path, body, headers);
 export const patch = <T = void>(path: string, body?: unknown) => request<T>("PATCH", path, body);
 export const del = <T = void>(path: string, body?: unknown) => request<T>("DELETE", path, body);
