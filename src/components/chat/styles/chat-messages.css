@@ -153,8 +153,10 @@
   width: 64px;
   height: 64px;
   margin-bottom: var(--space-2);
+  /* Graphite, with the hairline cards have (room cards, files): it marks a place, not something
+     to act on, and keeps its edge where a theme's raised surface is its background's color. */
+  border: 1px solid var(--border);
   border-radius: var(--radius);
-  /* Graphite: the start marks a place, not something to act on. */
   background: var(--bg-tertiary);
   color: var(--text-muted);
 }
@@ -164,6 +166,7 @@
 }
 /* A person's start (DMs) shows their avatar instead of a tile. */
 .msg-start-tile:has(.ui-avatar) {
+  border: none;
   background: none;
   border-radius: var(--radius-pill);
 }

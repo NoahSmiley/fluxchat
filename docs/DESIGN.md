@@ -125,8 +125,8 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
 ## Screens
 
 - **Chat**: messages sit on the composer and grow upward, opening with a channel-start header once
-  the server has said there is nothing older: a graphite tile (`--bg-tertiary`, the channel icon at
-  20px in `--text-muted`) and "Welcome to" the channel, said once. Until a channel's first page is
+  the server has said there is nothing older: a graphite tile (`--bg-tertiary` with a hairline, the
+  channel icon at 20px in `--text-muted`) and "Welcome to" the channel, said once. Until a channel's first page is
   in, the list shows nothing (a 16px spinner after 300ms); if it fails, one line says "Couldn't
   load messages." with Retry. Older messages load above what you are reading without moving it.
   Consecutive messages from one person within 5 minutes form a group: avatar, name and time once,
