@@ -18,6 +18,13 @@
   DMs turn out unreadable.
 - The Content Security Policy allows `'unsafe-inline'` styles (React's `style` attributes); moving
   them to classes would let it drop that.
+- On Windows, WebView2 runs Tauri's bridge, with its invoke key, in every frame, not only the
+  window's (wry can't keep it to the main frame there). A frame from another site, a player in chat
+  or Spotify's own player frame, could then call the app's own commands through
+  `http://ipc.localhost`: Flux has no permission manifest for them, so no capability limits them
+  (the plugins' commands are refused to other origins). The Spotify SDK's frame can't, as it may
+  connect nowhere. Found in the sources, not tried on Windows; permissions for the app's commands,
+  granted to the app's own origin, would close it.
 - DM backups: a computer offline across more than eight backup versions can't check the ones it
   missed, so it keeps its keys and asks for the recovery key; a hash chain over versions would let it.
   A removed computer that also controls the server could, with a version it hides, still feed a
