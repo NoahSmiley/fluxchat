@@ -1,0 +1,215 @@
+import SwiftUI
+import UIKit
+
+/// The lucide icons the app uses, drawn as the desktop draws them (ios/scripts/icons.mjs).
+enum Icon: String {
+    case alert = "circle-alert"
+    case copy
+    case folder
+    case signOut = "log-out"
+    case channelStart = "message-square-text"
+    case send = "send-horizontal"
+    case react = "smile-plus"
+}
+
+struct IconView: View {
+    let icon: Icon
+    var size: CGFloat = 16
+
+    var body: some View {
+        Image(icon.rawValue)
+            .renderingMode(.template)
+            .resizable()
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The Flux mark: a ring with two arrows leaving it (src/components/FluxLogo.tsx).
+struct FluxMark: View {
+    var size: CGFloat = 44
+
+    var body: some View {
+        Canvas { context, canvas in
+            let s = canvas.width / 100
+            var ring = Path()
+            ring.addEllipse(in: CGRect(x: 26 * s, y: 26 * s, width: 48 * s, height: 48 * s))
+            ring.addEllipse(in: CGRect(x: 36 * s, y: 36 * s, width: 28 * s, height: 28 * s))
+            context.fill(ring, with: .color(Theme.textPrimary), style: FillStyle(eoFill: true))
+            let arrows: [(CGPoint, CGPoint, [CGPoint])] = [
+                (CGPoint(x: 68, y: 32), CGPoint(x: 80, y: 20), [CGPoint(x: 74, y: 18), CGPoint(x: 82, y: 18), CGPoint(x: 82, y: 26)]),
+                (CGPoint(x: 32, y: 68), CGPoint(x: 20, y: 80), [CGPoint(x: 18, y: 74), CGPoint(x: 18, y: 82), CGPoint(x: 26, y: 82)]),
+            ]
+            for (start, end, head) in arrows {
+                var line = Path()
+                line.move(to: CGPoint(x: start.x * s, y: start.y * s))
+                line.addLine(to: CGPoint(x: end.x * s, y: end.y * s))
+                context.stroke(line, with: .color(Theme.textPrimary), style: StrokeStyle(lineWidth: 3.5 * s, lineCap: .round))
+                var tip = Path()
+                tip.addLines(head.map { CGPoint(x: $0.x * s, y: $0.y * s) })
+                tip.closeSubpath()
+                context.fill(tip, with: .color(Theme.textPrimary))
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A person: their picture, or their initials on graphite (identity is not cyan's job).
+struct Avatar: View {
+    let name: String
+    let url: String?
+    var size: CGFloat = 40
+
+    var body: some View {
+        ZStack {
+            Circle().fill(Theme.avatarFace)
+            if let url, let address = URL(string: url) {
+                RemoteImage(url: address) { initials }
+            } else {
+                initials
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        // A hairline inside the edge keeps dark pictures from bleeding into dark surfaces.
+        .overlay(Circle().strokeBorder(Theme.textPrimary.opacity(0.08), lineWidth: 1))
+        .accessibilityHidden(true)
+    }
+
+    private var initials: some View {
+        let letters = Self.initials(of: name)
+        return Text(letters)
+            .font(Inter.font(size * (letters.count == 2 ? 0.36 : 0.4), .semibold))
+            .foregroundStyle(Theme.textSecondary)
+    }
+
+    static func initials(of name: String) -> String {
+        let words = name.split(whereSeparator: \.isWhitespace)
+        guard let first = words.first?.first else { return "?" }
+        let last = words.count > 1 ? words.last?.first.map(String.init) ?? "" : ""
+        return (String(first) + last).uppercased()
+    }
+}
+
+/// Decoded pictures, kept in memory; the bytes are kept on disk by URLCache, and profile
+/// pictures and uploads come with long cache lifetimes.
+@MainActor
+final class ImageStore {
+    static let shared = ImageStore()
+    private let cache = NSCache<NSURL, UIImage>()
+    private var loading: [URL: Task<UIImage?, Never>] = [:]
+
+    func cached(_ url: URL) -> UIImage? { cache.object(forKey: url as NSURL) }
+
+    func load(_ url: URL) async -> UIImage? {
+        if let image = cached(url) { return image }
+        if let task = loading[url] { return await task.value }
+        let task = Task<UIImage?, Never> {
+            guard let (data, response) = try? await URLSession.shared.data(from: url),
+                  (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            return await Task.detached(priority: .userInitiated) { UIImage(data: data)?.preparingForDisplay() }.value
+        }
+        loading[url] = task
+        let image = await task.value
+        loading[url] = nil
+        if let image { cache.setObject(image, forKey: url as NSURL) }
+        return image
+    }
+}
+
+struct RemoteImage<Placeholder: View>: View {
+    let url: URL
+    @ViewBuilder var placeholder: () -> Placeholder
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image = image ?? ImageStore.shared.cached(url) {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                placeholder()
+            }
+        }
+        .task(id: url) {
+            if image == nil { image = await ImageStore.shared.load(url) }
+        }
+    }
+}
+
+/// The desktop's Button primitive: primary (accent), secondary (hairline) or ghost.
+struct FluxButtonStyle: ButtonStyle {
+    enum Variant {
+        case primary
+        case secondary
+        case ghost
+    }
+
+    var variant: Variant
+    /// 40 is the desktop's large size, 32 its default.
+    var height: CGFloat = 40
+    var fullWidth = true
+
+    func makeBody(configuration: Configuration) -> some View {
+        FluxButton(configuration: configuration, variant: variant, height: height, fullWidth: fullWidth)
+    }
+
+    private struct FluxButton: View {
+        let configuration: ButtonStyleConfiguration
+        let variant: Variant
+        let height: CGFloat
+        let fullWidth: Bool
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            configuration.label
+                .font(Inter.font(height >= 40 ? 14 : 13, .medium))
+                .foregroundStyle(foreground)
+                .padding(.horizontal, height >= 40 ? 16 : 12)
+                .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: height)
+                .background(RoundedRectangle(cornerRadius: Theme.radiusMedium).fill(background))
+                .overlay {
+                    if variant == .secondary {
+                        RoundedRectangle(cornerRadius: Theme.radiusMedium).strokeBorder(Theme.border)
+                    }
+                }
+                .opacity(isEnabled ? 1 : 0.45)
+                .contentShape(Rectangle())
+        }
+
+        private var foreground: Color {
+            switch variant {
+            case .primary: Theme.onAccent
+            case .secondary: Theme.textPrimary
+            case .ghost: configuration.isPressed ? Theme.textPrimary : Theme.textSecondary
+            }
+        }
+
+        private var background: Color {
+            switch variant {
+            case .primary: configuration.isPressed ? Theme.accentPressed : Theme.accent
+            case .secondary: configuration.isPressed ? Theme.pressed : Theme.textPrimary.opacity(0.05)
+            case .ghost: configuration.isPressed ? Theme.pressed : .clear
+            }
+        }
+    }
+}
+
+/// A spinner that appears only once something has taken a moment (300 ms), so quick loads
+/// flash nothing.
+struct DelayedSpinner: View {
+    @State private var shown = false
+
+    var body: some View {
+        ProgressView()
+            .controlSize(.small)
+            .tint(Theme.textMuted)
+            .opacity(shown ? 1 : 0)
+            .task {
+                try? await Task.sleep(for: .milliseconds(300))
+                shown = true
+            }
+            .accessibilityLabel("Loading")
+    }
+}

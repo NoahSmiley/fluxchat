@@ -1,0 +1,180 @@
+import FluxProtocol
+import XCTest
+
+/// The app end to end, against a private dev stack (ios/scripts/devstack.sh): Athion sign-in
+/// through the real sign-in sheet (the fake Athion approves on page load), the channel list,
+/// history, sending, and another person's message and reactions arriving live. That person,
+/// maya, is driven from here over the same REST and gateway the app uses.
+@MainActor
+final class SignInAndChatTests: XCTestCase {
+    let server = URL(string: ProcessInfo.processInfo.environment["FLUX_TEST_SERVER"] ?? "http://127.0.0.1:5250")!
+
+    @MainActor
+    func testSignInWithAthionThenChat() async throws {
+        let tag = String(UUID().uuidString.prefix(6))
+        let maya = try await Peer.signIn("maya", server: server)
+        defer { maya.gateway.stop() }
+        let general = try await maya.channel(named: "general")
+        try await maya.say("Morning, everyone \(tag)", in: general)
+
+        let app = XCUIApplication()
+        app.launchArguments += ["-FluxSignedOut", "YES", "-FluxServerURL", server.absoluteString]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Sign in to Flux"].waitForExistence(timeout: 10))
+        keep(app, "1 sign in")
+
+        app.buttons["Sign in with Athion"].tap()
+        // The system asks before a sign-in sheet that shares Safari's cookies ("“Flux” Wants to
+        // Use “127.0.0.1” to Sign In"). Which process draws the question has moved between iOS
+        // versions, so each is looked in.
+        XCTAssertTrue(tapContinue(in: [app, XCUIApplication(bundleIdentifier: "com.apple.springboard"),
+                                       XCUIApplication(bundleIdentifier: "com.apple.SafariViewService")]),
+                      "the system asks to open the sign-in sheet")
+
+        let channel = app.buttons["channel-general"]
+        XCTAssertTrue(channel.waitForExistence(timeout: 30), "the sheet closes and the channels show once Athion approves")
+        keep(app, "2 channels")
+
+        channel.tap()
+        XCTAssertTrue(app.staticTexts["Morning, everyone \(tag)"].waitForExistence(timeout: 10), "history loads")
+        keep(app, "3 history")
+
+        // Sending: the message shows once the server sends it back.
+        let mine = "Hello from the phone \(tag)"
+        let composer = app.textViews["composer"].exists ? app.textViews["composer"] : app.textFields["composer"]
+        composer.tap()
+        composer.typeText(mine)
+        app.buttons["send"].tap()
+        XCTAssertTrue(app.staticTexts[mine].waitForExistence(timeout: 10), "the sent message comes back")
+
+        // Someone else's message and reaction arrive live.
+        try await maya.say("Hi phone \(tag)", in: general)
+        XCTAssertTrue(app.staticTexts["Hi phone \(tag)"].waitForExistence(timeout: 10), "a live message arrives")
+        let sent = try await maya.message(containing: mine, in: general)
+        try await maya.react("🔥", to: sent)
+        let fire = app.buttons["reaction-\(sent.id)-🔥"]
+        XCTAssertTrue(fire.waitForExistence(timeout: 10), "a live reaction arrives")
+        await expect(fire, label: "🔥, 1 reaction")
+
+        // Adding to it, and reacting from the long-press sheet.
+        fire.tap()
+        await expect(fire, label: "🔥, 2 reactions, including yours")
+        app.staticTexts[mine].press(forDuration: 0.6)
+        let thumbs = app.buttons["React with 👍"]
+        XCTAssertTrue(thumbs.waitForExistence(timeout: 5), "the long-press sheet offers reactions")
+        keep(app, "4 reactions sheet")
+        thumbs.tap()
+        let thumbsChip = app.buttons["reaction-\(sent.id)-👍"]
+        XCTAssertTrue(thumbsChip.waitForExistence(timeout: 10))
+        await expect(thumbsChip, label: "👍, 1 reaction, including yours")
+
+        // The server holds what the app showed.
+        try await waitUntil {
+            let reactions = try await maya.api.messages(channelId: general.id).reactions.filter { $0.messageId == sent.id }
+            return Set(reactions.map(\.emoji)) == ["🔥", "👍"] && reactions.count == 3
+        }
+        keep(app, "5 chat")
+    }
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    private func tapContinue(in apps: [XCUIApplication], timeout: TimeInterval = 15) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            for candidate in apps {
+                let button = candidate.buttons["Continue"]
+                if button.exists, button.isHittable {
+                    button.tap()
+                    return true
+                }
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        return false
+    }
+
+    private func expect(_ element: XCUIElement, label: String, timeout: TimeInterval = 10) async {
+        let changed = expectation(for: NSPredicate(format: "label == %@", label), evaluatedWith: element)
+        await fulfillment(of: [changed], timeout: timeout)
+    }
+
+    private func keep(_ app: XCUIApplication, _ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    private func waitUntil(_ seconds: Double = 10, _ condition: () async throws -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(seconds)
+        while try await !condition() {
+            guard Date() < deadline else { return XCTFail("timed out") }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+    }
+}
+
+/// Another person, signed in on a development server (its auth secret starts with `test-`).
+@MainActor
+struct Peer {
+    let api: APIClient
+    let gateway: Gateway
+
+    static func signIn(_ name: String, server: URL) async throws -> Peer {
+        let anonymous = APIClient(baseURL: server)
+        let signedIn = try await anonymous.signInLocally(username: name)
+        let api = anonymous.signedIn(as: signedIn.token)
+        let gateway = Gateway(url: api.gatewayURL, token: signedIn.token)
+        gateway.start()
+        let deadline = Date().addingTimeInterval(10)
+        while !gateway.isConnected, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        return Peer(api: api, gateway: gateway)
+    }
+
+    func channel(named name: String) async throws -> Channel {
+        let servers = try await api.servers()
+        let server = try XCTUnwrap(servers.first)
+        let channels = try await api.channels(serverId: server.id)
+        let channel = try XCTUnwrap(channels.first { $0.name == name })
+        gateway.send(.joinChannel(channelId: channel.id))
+        return channel
+    }
+
+    /// Waits until the server has the message. The gateway runs on the main actor, as these tests
+    /// do, and a UI wait blocks it: what isn't awaited here would only go out after that wait.
+    func say(_ text: String, in channel: Channel) async throws {
+        XCTAssertTrue(gateway.send(.sendMessage(channelId: channel.id, content: text)))
+        _ = try await message(containing: text, in: channel)
+    }
+
+    /// Waits until the server has the reaction, for the same reason.
+    func react(_ emoji: String, to message: Message) async throws {
+        XCTAssertTrue(gateway.send(.addReaction(messageId: message.id, emoji: emoji)))
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline {
+            let page = try await api.messages(channelId: message.channelId)
+            if page.reactions.contains(where: { $0.messageId == message.id && $0.emoji == emoji }) { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw NotFound(text: "\(emoji) on \(message.content)")
+    }
+
+    func message(containing text: String, in channel: Channel) async throws -> Message {
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline {
+            if let found = try await api.messages(channelId: channel.id).items.first(where: { $0.content == text }) {
+                return found
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw NotFound(text: text)
+    }
+
+    struct NotFound: Error {
+        let text: String
+    }
+}

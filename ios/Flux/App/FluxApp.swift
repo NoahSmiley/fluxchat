@@ -1,0 +1,71 @@
+import FluxChat
+import SwiftUI
+import UIKit
+
+@main
+struct FluxApp: App {
+    @State private var auth = AuthModel()
+
+    init() {
+        // Profile pictures and uploads come with long cache lifetimes: keep them across launches.
+        URLCache.shared = URLCache(memoryCapacity: 32 << 20, diskCapacity: 200 << 20)
+        Self.styleNavigationBars()
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environment(auth)
+                .preferredColorScheme(.dark)
+                .tint(Theme.accent)
+        }
+    }
+
+    /// The bar is the page's own graphite with a hairline under it, titled in Inter.
+    private static func styleNavigationBars() {
+        let bar = UINavigationBarAppearance()
+        bar.configureWithOpaqueBackground()
+        bar.backgroundColor = UIColor(Theme.bgPrimary)
+        bar.shadowColor = UIColor(Theme.border)
+        bar.titleTextAttributes = [
+            .font: Inter.uiFont(15, .semibold),
+            .foregroundColor: UIColor(Theme.textPrimary),
+        ]
+        let back = UIBarButtonItemAppearance()
+        back.normal.titleTextAttributes = [.font: Inter.uiFont(15), .foregroundColor: UIColor(Theme.textSecondary)]
+        bar.backButtonAppearance = back
+        UINavigationBar.appearance().standardAppearance = bar
+        UINavigationBar.appearance().scrollEdgeAppearance = bar
+        UINavigationBar.appearance().compactAppearance = bar
+        UINavigationBar.appearance().tintColor = UIColor(Theme.textSecondary)
+    }
+}
+
+struct RootView: View {
+    @Environment(AuthModel.self) private var auth
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        ZStack {
+            Theme.bgPrimary.ignoresSafeArea()
+            switch auth.phase {
+            case .restoring:
+                EmptyView()
+            case .signedOut:
+                SignInView()
+            case .signedIn(let session):
+                ChannelsScreen()
+                    .environment(session)
+                    .environment(session.chat)
+            }
+        }
+        .task { await auth.restore() }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .active: auth.session?.enteredForeground()
+            case .background: auth.session?.enteredBackground()
+            default: break
+            }
+        }
+    }
+}

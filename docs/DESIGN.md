@@ -324,6 +324,20 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
 - **Lists that scroll with a hidden scrollbar** (the call grid, the rail, Go Live's targets) fade
   their end edge while more lies past it: a mask on the content, not a painted gradient.
 
+## iPhone
+
+The phone app (`ios/`) uses these tokens, type steps, icons and copy as they are, in Liminal, dark
+only and portrait. It differs only where touch needs it:
+
+- Rows you tap are at least 44pt tall (channels, sheet actions). Reaction chips are 30pt rather than
+  26.
+- A long press on a message opens a sheet: quick reactions (your favorites first), then Copy text. That
+  is where the desktop has the hover toolbar and the right-click menu. A reaction that is already yours
+  shows the accent edge in the sheet as on its chip, and a tap takes it back.
+- Navigation is a stack: the community's channels, then a channel. The bar is the page's graphite with
+  a hairline under it, titled in 15pt semibold. Categories are quiet folder rows above their channels.
+- Emoji in messages and reactions are the system's for now; Twemoji comes with the emoji picker.
+
 ## Removed
 
 The animated app border and avatar ring styles (the server no longer stores the ring fields either),
