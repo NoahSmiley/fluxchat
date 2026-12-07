@@ -88,6 +88,16 @@ async fn renew_if_due(db: &SqlitePool, token: &str, expires_at: &str) {
     }
 }
 
+/// Deletes sessions that have ended, with what is bound to them (a phone's push device). They
+/// are refused anyway. Returns how many went.
+pub async fn prune_expired_sessions(db: &SqlitePool) -> sqlx::Result<u64> {
+    let pruned = sqlx::query(r#"DELETE FROM "session" WHERE expiresAt < ?"#)
+        .bind(chrono::Utc::now().to_rfc3339())
+        .execute(db)
+        .await?;
+    Ok(pruned.rows_affected())
+}
+
 /// Session expiry timestamps are RFC 3339 strings in UTC, which order correctly as text.
 pub fn is_expired(expires_at: &str) -> bool {
     expires_at < chrono::Utc::now().to_rfc3339().as_str()

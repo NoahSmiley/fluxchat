@@ -5,6 +5,7 @@ pub mod files;
 pub mod keys;
 pub mod messages;
 pub mod notification_settings;
+pub mod push;
 pub mod read_states;
 pub mod servers;
 pub mod soundboard;
@@ -102,6 +103,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/me/notification-settings",
             get(notification_settings::get).put(notification_settings::put),
+        )
+        .route(
+            "/push/devices/{token}",
+            put(push::put_device).delete(push::delete_device),
         )
         .route(
             "/servers/{serverId}/messages/search",

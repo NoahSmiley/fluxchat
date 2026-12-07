@@ -176,6 +176,15 @@ impl GatewayState {
         Some(client)
     }
 
+    /// Whether the user has any connection open.
+    pub async fn is_connected(&self, user_id: &str) -> bool {
+        self.clients
+            .read()
+            .await
+            .values()
+            .any(|client| client.user_id == user_id)
+    }
+
     /// Whether any of the user's connections has the DM open.
     pub async fn is_user_subscribed_to_dm(&self, user_id: &str, dm_channel_id: &str) -> bool {
         let subs = self.dm_subs.0.read().await;

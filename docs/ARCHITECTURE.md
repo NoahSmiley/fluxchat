@@ -422,6 +422,37 @@ at once store one message; the second waits for the first and gets it back.
   `notification_settings {settings}` to the person's connections on their other sessions (their other
   devices). The phone's pushes follow it.
 
+## Push notifications (`crates/server/src/push/`)
+
+The iPhone app is told of messages while it is away through Apple's push service (APNs).
+
+- **Devices.** The app registers its device token with `PUT /api/push/devices/{token} {environment}`
+  (64 to 200 hex digits; `sandbox` or `production`, the APNs environment it was built for), and
+  `DELETE` removes one of the caller's. A device belongs to the session that registered it
+  (`push_devices`, deleted with its session), so signing out stops that phone's notifications, as does
+  its session ending: ended sessions are deleted every six hours, and a device on one gets nothing
+  meanwhile. A token seen before under another session moves to the new one.
+- **Who.** For a channel message, each member but the sender who has a device, has no gateway connection
+  open, isn't on Do Not Disturb (the stored status) and whose notification settings call for it: the
+  channel's level (its own, else its category's, else the default, as the desktop resolves it) is `all`,
+  or `only_mentions` and the message mentions them by the read state's rule; never while the channel or
+  its category is muted, and a mention doesn't count where mentions are muted. For a DM, the other
+  person, unless they are connected or on Do Not Disturb.
+- **What.** Ids only, never a message's text: `{"aps": {"alert": {"title": "Flux", "body": "New
+  message"}, "sound": "default", "mutable-content": 1, "thread-id": <channel or DM id>, "badge": <the
+  person's mentions over all their read states>}, "flux": {"kind": "message" | "dm", "channelId",
+  "messageId"}}`. The app's notification extension fetches the message (`GET /api/messages/{id}`) and,
+  for a DM, decrypts it on the phone.
+- **How.** HTTP/2 to `api.push.apple.com` or `api.sandbox.push.apple.com` by the device's environment,
+  `POST /3/device/{token}` with `apns-push-type: alert`, `apns-priority: 10` and `apns-topic` (the
+  app's bundle id), authorised by a provider token: an ES256 JWT (`kid`, `iss` the team, `iat`) signed
+  with the .p8 key, used for 50 minutes. Apple answering 410, or 400 `BadDeviceToken` or
+  `DeviceTokenNotForTopic`, deletes the device; other failures are logged and dropped, with no retries.
+- **Settings.** `APNS_KEY_PATH`, `APNS_KEY_ID` and `APNS_TEAM_ID` turn it on, `APNS_TOPIC` names the app
+  (`me.athion.flux` by default), and `APNS_ORIGIN` replaces Apple's hosts for tests (which run a stand-in
+  that speaks HTTP/2 without TLS, `tests/common/apns.rs`). Without the key settings push is off, and the
+  server says so once at startup.
+
 ## End-to-end encryption
 
 All cryptography runs in the clients. DMs use Web Crypto (`src/lib/dm-keys/`, `src/lib/crypto.ts`,

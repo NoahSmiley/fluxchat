@@ -57,6 +57,8 @@ pub struct Config {
     pub sign_in_starts_per_minute: usize,
     /// Most key change approvals one user may start per minute (routes::auth::sso).
     pub approval_starts_per_minute: usize,
+    /// Apple's push service, for the iPhone app's notifications (crate::push). Off without it.
+    pub apns: Option<ApnsConfig>,
     pub spotify_client_id: Option<String>,
     pub spotify_redirect_uri: String,
     /// Browser origins allowed to make credentialed cross-origin requests:
@@ -68,6 +70,33 @@ pub struct Config {
     pub link_preview_allow: Vec<std::net::SocketAddr>,
     /// The services link previews call for YouTube, X, GitHub and the rest.
     pub link_preview_endpoints: crate::embeds::Endpoints,
+}
+
+/// How the server reaches Apple's push service (crate::push): `APNS_KEY_PATH` (the .p8 key Apple
+/// issues), `APNS_KEY_ID` and `APNS_TEAM_ID` turn it on.
+#[derive(Clone, Debug)]
+pub struct ApnsConfig {
+    pub key_path: String,
+    pub key_id: String,
+    pub team_id: String,
+    /// The app's bundle id (`APNS_TOPIC`, `me.athion.flux` by default).
+    pub topic: String,
+    /// Where to send instead of Apple's hosts (`APNS_ORIGIN`), for tests.
+    pub origin: Option<String>,
+}
+
+pub const DEFAULT_APNS_TOPIC: &str = "me.athion.flux";
+
+impl ApnsConfig {
+    fn from_env() -> Option<Self> {
+        Some(Self {
+            key_path: non_empty("APNS_KEY_PATH")?,
+            key_id: non_empty("APNS_KEY_ID")?,
+            team_id: non_empty("APNS_TEAM_ID")?,
+            topic: non_empty("APNS_TOPIC").unwrap_or_else(|| DEFAULT_APNS_TOPIC.into()),
+            origin: non_empty("APNS_ORIGIN").map(|o| o.trim_end_matches('/').to_string()),
+        })
+    }
 }
 
 /// The desktop app's webview origins (macOS/Linux, then Windows) and the dev server.
@@ -107,6 +136,7 @@ impl Default for Config {
             dm_backup_refusals_per_minute: 20,
             sign_in_starts_per_minute: 10,
             approval_starts_per_minute: 6,
+            apns: None,
             spotify_client_id: None,
             spotify_redirect_uri: "http://127.0.0.1:3001/api/spotify/callback".into(),
             cors_origins: DEFAULT_CORS_ORIGINS.iter().map(|o| o.to_string()).collect(),
@@ -153,6 +183,7 @@ impl Config {
             dm_backup_refusals_per_minute: defaults.dm_backup_refusals_per_minute,
             sign_in_starts_per_minute: defaults.sign_in_starts_per_minute,
             approval_starts_per_minute: defaults.approval_starts_per_minute,
+            apns: ApnsConfig::from_env(),
             spotify_client_id: non_empty("SPOTIFY_CLIENT_ID"),
             spotify_redirect_uri: string("SPOTIFY_REDIRECT_URI", defaults.spotify_redirect_uri),
             cors_origins: match non_empty("CORS_ORIGINS") {

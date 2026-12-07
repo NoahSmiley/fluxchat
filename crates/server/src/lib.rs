@@ -10,6 +10,7 @@ pub mod membership;
 pub mod models;
 pub mod notification_settings;
 pub mod profile_images;
+pub mod push;
 pub mod read_states;
 pub mod reauth;
 pub mod rooms;
@@ -55,6 +56,8 @@ pub struct AppState {
     pub limits: limits::Limits,
     /// The nonces of the last two minutes' sends, with the message each stored (crate::sending).
     pub sent_nonces: sending::Nonces,
+    /// Notifications to the iPhone app through Apple's push service (crate::push).
+    pub push: push::Push,
 }
 
 impl AppState {
@@ -71,6 +74,7 @@ impl AppState {
         Ok(Self {
             db,
             gateway: Arc::new(GatewayState::new(config.e2ee)),
+            push: push::Push::new(config.apns.as_ref()),
             config,
             embeds,
             http,

@@ -57,8 +57,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let state = Arc::new(AppState::new(db, config)?);
 
     // Embed images nobody has asked for in a month leave the disk; they are
-    // fetched again if they are.
+    // fetched again if they are. Sessions that have ended go, and with them the
+    // phones' push devices bound to them.
     let embeds = state.embeds.clone();
+    let db = state.db.clone();
     tokio::spawn(async move {
         let mut every = tokio::time::interval(std::time::Duration::from_secs(6 * 3600));
         loop {
@@ -69,6 +71,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .await;
             if removed > 0 {
                 tracing::info!("Removed {removed} cached embed image(s)");
+            }
+            match flux_server::auth::prune_expired_sessions(&db).await {
+                Ok(0) => {}
+                Ok(pruned) => tracing::info!("Removed {pruned} ended session(s)"),
+                Err(e) => tracing::warn!("Removing ended sessions: {e}"),
             }
         }
     });

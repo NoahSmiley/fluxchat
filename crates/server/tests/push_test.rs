@@ -1,0 +1,772 @@
+//! Push to the iPhone app (crate::push): devices registered per session, the provider token, the
+//! payload (ids only), who is pushed, and pushes through a stand-in for Apple's service.
+
+mod common;
+
+use common::apns::{self, MockApns};
+use common::ws_helpers::{drain_messages, send_json, start_server_with, ws_connect};
+use flux_server::notification_settings::NotificationSettings;
+use flux_server::push::jwt::ProviderToken;
+use flux_server::push::rules::{wants_channel_message, wants_dm, Candidate, ChannelMessage};
+use flux_server::push::{self as push, Kind};
+use serde_json::{json, Value};
+use sqlx::SqlitePool;
+use std::time::{Duration, Instant};
+
+async fn put_device(base: &str, token: &str, device: &str, body: Value) -> u16 {
+    reqwest::Client::new()
+        .put(format!("{base}/api/push/devices/{device}"))
+        .bearer_auth(token)
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16()
+}
+
+async fn delete_device(base: &str, token: &str, device: &str) -> u16 {
+    reqwest::Client::new()
+        .delete(format!("{base}/api/push/devices/{device}"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16()
+}
+
+/// The device's owner, session token and environment, if it is registered.
+async fn device_row(pool: &SqlitePool, device: &str) -> Option<(String, String, String)> {
+    sqlx::query_as(
+        r#"SELECT p.user_id, s.token, p.environment FROM push_devices p
+           JOIN "session" s ON s.id = p.session_id WHERE p.token = ?"#,
+    )
+    .bind(device)
+    .fetch_optional(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_device_is_registered_to_the_session_that_puts_it() {
+    let (base, pool) = start_server_with(common::test_config()).await;
+    let (alice, alice_token) = common::create_test_user(&pool, "alice").await;
+    let (bob, bob_token) = common::create_test_user(&pool, "bob").await;
+    let device = apns::ok_device();
+
+    let sandbox = json!({"environment": "sandbox"});
+    assert_eq!(
+        put_device(&base, &bob_token, &device, sandbox.clone()).await,
+        204
+    );
+    assert_eq!(
+        device_row(&pool, &device).await,
+        Some((bob.clone(), bob_token.clone(), "sandbox".into()))
+    );
+    let production = json!({"environment": "production"});
+    assert_eq!(
+        put_device(&base, &bob_token, &device, production).await,
+        204
+    );
+    assert_eq!(device_row(&pool, &device).await.unwrap().2, "production");
+
+    // The same phone signed in as someone else: it moves to that session.
+    assert_eq!(
+        put_device(&base, &alice_token, &device, sandbox.clone()).await,
+        204
+    );
+    assert_eq!(
+        device_row(&pool, &device).await,
+        Some((alice.clone(), alice_token.clone(), "sandbox".into()))
+    );
+
+    // Only the device's own person removes it.
+    assert_eq!(delete_device(&base, &bob_token, &device).await, 204);
+    assert!(device_row(&pool, &device).await.is_some());
+    assert_eq!(delete_device(&base, &alice_token, &device).await, 204);
+    assert!(device_row(&pool, &device).await.is_none());
+
+    // Tokens are hex, kept in lowercase.
+    let upper = "AB".repeat(32);
+    assert_eq!(
+        put_device(&base, &bob_token, &upper, sandbox.clone()).await,
+        204
+    );
+    assert!(device_row(&pool, &"ab".repeat(32)).await.is_some());
+}
+
+#[tokio::test]
+async fn devices_and_environments_that_arent_are_refused() {
+    let (base, pool) = start_server_with(common::test_config()).await;
+    let (_, token) = common::create_test_user(&pool, "bob").await;
+    let sandbox = json!({"environment": "sandbox"});
+    for device in ["a".repeat(63), "a".repeat(201), "zz".repeat(32)] {
+        assert_eq!(
+            put_device(&base, &token, &device, sandbox.clone()).await,
+            400,
+            "{device}"
+        );
+        assert_eq!(delete_device(&base, &token, &device).await, 400, "{device}");
+    }
+    let device = apns::ok_device();
+    assert_eq!(
+        put_device(&base, &token, &"a".repeat(200), sandbox.clone()).await,
+        204
+    );
+    for body in [
+        json!({"environment": "staging"}),
+        json!({}),
+        json!("sandbox"),
+    ] {
+        assert_eq!(
+            put_device(&base, &token, &device, body.clone()).await,
+            400,
+            "{body}"
+        );
+    }
+    assert_eq!(put_device(&base, "nobody", &device, sandbox).await, 401);
+}
+
+#[tokio::test]
+async fn signing_out_or_an_ended_session_takes_the_device_with_it() {
+    let (base, pool) = start_server_with(common::test_config()).await;
+    let (_, bob_token) = common::create_test_user(&pool, "bob").await;
+    let (_, carol_token) = common::create_test_user(&pool, "carol").await;
+    let sandbox = json!({"environment": "sandbox"});
+    assert_eq!(
+        put_device(&base, &bob_token, &apns::ok_device(), sandbox.clone()).await,
+        204
+    );
+    assert_eq!(
+        put_device(&base, &carol_token, &apns::bad_device(), sandbox).await,
+        204
+    );
+
+    let signed_out = reqwest::Client::new()
+        .post(format!("{base}/api/auth/sign-out"))
+        .bearer_auth(&bob_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(signed_out.status(), 200);
+    assert!(device_row(&pool, &apns::ok_device()).await.is_none());
+
+    sqlx::query(r#"UPDATE "session" SET expiresAt = ? WHERE token = ?"#)
+        .bind((chrono::Utc::now() - chrono::Duration::minutes(1)).to_rfc3339())
+        .bind(&carol_token)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        flux_server::auth::prune_expired_sessions(&pool)
+            .await
+            .unwrap(),
+        1
+    );
+    assert!(device_row(&pool, &apns::bad_device()).await.is_none());
+}
+
+#[tokio::test]
+async fn the_provider_token_is_an_es256_jwt_of_the_teams_key_used_for_50_minutes() {
+    let (key_path, public) = apns::key_file();
+    let pem = std::fs::read_to_string(&key_path).unwrap();
+    let token = ProviderToken::from_pem(&pem, apns::KEY_ID, apns::TEAM_ID).unwrap();
+
+    let start = Instant::now();
+    let first = token.at(start, 1_700_000_000);
+    assert_eq!(
+        apns::verify_provider_token(&first, &public),
+        json!({"iss": apns::TEAM_ID, "iat": 1_700_000_000})
+    );
+    // The same one for 50 minutes, then a new one.
+    assert_eq!(
+        token.at(start + Duration::from_secs(49 * 60), 1_700_002_940),
+        first
+    );
+    let renewed = token.at(start + Duration::from_secs(51 * 60), 1_700_003_060);
+    assert_ne!(renewed, first);
+    assert_eq!(
+        apns::verify_provider_token(&renewed, &public)["iat"],
+        1_700_003_060
+    );
+    // Apple saying it expired drops it.
+    token.forget();
+    let again = token.at(start + Duration::from_secs(52 * 60), 1_700_003_120);
+    assert_eq!(
+        apns::verify_provider_token(&again, &public)["iat"],
+        1_700_003_120
+    );
+
+    assert!(ProviderToken::from_pem("not a key", apns::KEY_ID, apns::TEAM_ID).is_err());
+    std::fs::remove_file(key_path).unwrap();
+}
+
+#[test]
+fn the_payload_carries_ids_and_never_text() {
+    assert_eq!(
+        push::payload(Kind::Message, "c1", "m1", 3),
+        json!({"aps": {"alert": {"title": "Flux", "body": "New message"}, "sound": "default",
+                       "mutable-content": 1, "thread-id": "c1", "badge": 3},
+               "flux": {"kind": "message", "channelId": "c1", "messageId": "m1"}})
+    );
+    assert_eq!(
+        push::payload(Kind::Dm, "d1", "m2", 0),
+        json!({"aps": {"alert": {"title": "Flux", "body": "New message"}, "sound": "default",
+                       "mutable-content": 1, "thread-id": "d1", "badge": 0},
+               "flux": {"kind": "dm", "channelId": "d1", "messageId": "m2"}})
+    );
+}
+
+#[test]
+fn pushes_go_to_apples_host_for_the_apps_environment() {
+    assert_eq!(
+        push::origin("production", None),
+        "https://api.push.apple.com"
+    );
+    assert_eq!(
+        push::origin("sandbox", None),
+        "https://api.sandbox.push.apple.com"
+    );
+    assert_eq!(
+        push::origin("production", Some("http://127.0.0.1:9")),
+        "http://127.0.0.1:9"
+    );
+}
+
+fn settings(json: Value) -> NotificationSettings {
+    let mut document = serde_json::to_value(NotificationSettings::default()).unwrap();
+    for (key, value) in json.as_object().unwrap() {
+        document[key] = value.clone();
+    }
+    serde_json::from_value(document).unwrap()
+}
+
+#[test]
+fn who_is_pushed_for_a_channel_message() {
+    let now = 1_000_000;
+    let away = |json: Value| Candidate {
+        username: "bob".into(),
+        status: "online".into(),
+        connected: false,
+        settings: settings(json),
+    };
+    let at = |content: &'static str, category: Option<&'static str>| ChannelMessage {
+        channel_id: "ch",
+        category_id: category,
+        content,
+    };
+    let cases: Vec<(&str, Candidate, ChannelMessage, bool)> = vec![
+        (
+            "mentions by default: a plain message",
+            away(json!({})),
+            at("hello", None),
+            false,
+        ),
+        (
+            "mentions by default: @bob",
+            away(json!({})),
+            at("hi @bob", None),
+            true,
+        ),
+        (
+            "mentions by default: any case",
+            away(json!({})),
+            at("hi @BOB", None),
+            true,
+        ),
+        (
+            "mentions by default: @everyone",
+            away(json!({})),
+            at("@everyone up", None),
+            true,
+        ),
+        (
+            "mentions by default: @here",
+            away(json!({})),
+            at("@here?", None),
+            true,
+        ),
+        (
+            "not glued to a word",
+            away(json!({})),
+            at("mail x@bob.com", None),
+            false,
+        ),
+        ("someone else", away(json!({})), at("@bobby", None), false),
+        (
+            "default all",
+            away(json!({"defaultChannelSetting": "all"})),
+            at("hello", None),
+            true,
+        ),
+        (
+            "default none",
+            away(json!({"defaultChannelSetting": "none"})),
+            at("@bob", None),
+            false,
+        ),
+        (
+            "the channel's own level",
+            away(json!({"channelSettings": {"ch": "all"}})),
+            at("hello", None),
+            true,
+        ),
+        (
+            "the channel's none over a mention",
+            away(json!({"channelSettings": {"ch": "none"}})),
+            at("@bob", None),
+            false,
+        ),
+        (
+            "the category's level",
+            away(json!({"categorySettings": {"cat": "all"}})),
+            at("hello", Some("cat")),
+            true,
+        ),
+        (
+            "a channel on default takes its category's",
+            away(
+                json!({"channelSettings": {"ch": "default"}, "categorySettings": {"cat": "none"}}),
+            ),
+            at("@bob", Some("cat")),
+            false,
+        ),
+        (
+            "the channel's own over its category's",
+            away(
+                json!({"channelSettings": {"ch": "only_mentions"}, "categorySettings": {"cat": "all"}}),
+            ),
+            at("hello", Some("cat")),
+            false,
+        ),
+        (
+            "another category's level",
+            away(json!({"categorySettings": {"other": "all"}})),
+            at("hello", Some("cat")),
+            false,
+        ),
+        (
+            "a muted channel",
+            away(json!({"mutedChannels": {"ch": -1}})),
+            at("@bob", None),
+            false,
+        ),
+        (
+            "a channel muted until later",
+            away(json!({"mutedChannels": {"ch": now + 1}})),
+            at("@bob", None),
+            false,
+        ),
+        (
+            "a mute that ended",
+            away(json!({"mutedChannels": {"ch": now - 1}})),
+            at("@bob", None),
+            true,
+        ),
+        (
+            "a muted category",
+            away(json!({"mutedCategories": {"cat": -1}})),
+            at("@bob", Some("cat")),
+            false,
+        ),
+        (
+            "a muted channel on level all",
+            away(json!({"defaultChannelSetting": "all", "mutedChannels": {"ch": -1}})),
+            at("hello", None),
+            false,
+        ),
+        (
+            "mentions muted in the channel",
+            away(json!({"mutedMentionChannels": {"ch": true}})),
+            at("@bob", None),
+            false,
+        ),
+        (
+            "mentions muted in the category",
+            away(json!({"mutedMentionCategories": {"cat": true}})),
+            at("@everyone", Some("cat")),
+            false,
+        ),
+        (
+            "mentions muted, level all",
+            away(json!({"defaultChannelSetting": "all", "mutedMentionChannels": {"ch": true}})),
+            at("@bob", None),
+            true,
+        ),
+        (
+            "mention mute off",
+            away(json!({"mutedMentionChannels": {"ch": false}})),
+            at("@bob", None),
+            true,
+        ),
+        (
+            "connected",
+            Candidate {
+                connected: true,
+                ..away(json!({"defaultChannelSetting": "all"}))
+            },
+            at("@bob", None),
+            false,
+        ),
+        (
+            "do not disturb",
+            Candidate {
+                status: "dnd".into(),
+                ..away(json!({"defaultChannelSetting": "all"}))
+            },
+            at("@bob", None),
+            false,
+        ),
+        (
+            "idle",
+            Candidate {
+                status: "idle".into(),
+                ..away(json!({}))
+            },
+            at("@bob", None),
+            true,
+        ),
+        (
+            "invisible",
+            Candidate {
+                status: "invisible".into(),
+                ..away(json!({}))
+            },
+            at("@bob", None),
+            true,
+        ),
+    ];
+    for (case, candidate, message, wanted) in cases {
+        assert_eq!(
+            wants_channel_message(&candidate, &message, now),
+            wanted,
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn a_dm_pushes_to_the_other_person_unless_on_do_not_disturb() {
+    let candidate = |status: &str, connected: bool| Candidate {
+        username: "bob".into(),
+        status: status.into(),
+        connected,
+        // A DM counts whatever the levels.
+        settings: settings(json!({"defaultChannelSetting": "none"})),
+    };
+    assert!(wants_dm(&candidate("online", false)));
+    assert!(wants_dm(&candidate("idle", false)));
+    assert!(!wants_dm(&candidate("dnd", false)));
+    assert!(!wants_dm(&candidate("online", true)));
+}
+
+/// alice sends; bob is away with a phone; dave has a phone but is connected; erin has a phone but
+/// is on Do Not Disturb; frank has no phone.
+struct Room {
+    base: String,
+    pool: SqlitePool,
+    mock: MockApns,
+    key: p256::ecdsa::VerifyingKey,
+    channel: String,
+    alice: (String, String),
+    bob: (String, String),
+    _dave_connected: common::ws_helpers::WsStream,
+}
+
+impl Room {
+    async fn new() -> Self {
+        let mock = MockApns::start().await;
+        let (key_path, key) = apns::key_file();
+        let (base, pool) = start_server_with(apns::config(&mock, &key_path)).await;
+        let alice = common::create_test_user(&pool, "alice").await;
+        let bob = common::create_test_user(&pool, "bob").await;
+        let dave = common::create_test_user(&pool, "dave").await;
+        let erin = common::create_test_user(&pool, "erin").await;
+        let frank = common::create_test_user(&pool, "frank").await;
+        let server = common::create_test_server(&pool, &alice.0, "S").await;
+        for member in [&bob, &dave, &erin, &frank] {
+            common::add_member(&pool, &member.0, &server, "member").await;
+        }
+        let channel = common::create_text_channel(&pool, &server, "chat").await;
+        let sandbox = json!({"environment": "sandbox"});
+        assert_eq!(
+            put_device(&base, &bob.1, &apns::ok_device(), sandbox.clone()).await,
+            204
+        );
+        assert_eq!(
+            put_device(&base, &dave.1, &"ab".repeat(32), sandbox.clone()).await,
+            204
+        );
+        assert_eq!(
+            put_device(&base, &erin.1, &"ac".repeat(32), sandbox).await,
+            204
+        );
+        sqlx::query(r#"UPDATE "user" SET status = 'dnd' WHERE id = ?"#)
+            .bind(&erin.0)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut dave_ws = ws_connect(&base, &dave.1).await;
+        drain_messages(&mut dave_ws).await;
+        let room = Self {
+            base,
+            pool,
+            mock,
+            key,
+            channel,
+            alice,
+            bob,
+            _dave_connected: dave_ws,
+        };
+        // The phone reads its read state as it starts, so its badge counts from then.
+        room.get(&room.bob.1, "/api/me/read-states").await;
+        room
+    }
+
+    async fn get(&self, token: &str, path: &str) -> Value {
+        reqwest::Client::new()
+            .get(format!("{}{path}", self.base))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap()
+    }
+
+    /// alice sends `content` over REST; the message's id.
+    async fn say(&self, content: &str) -> String {
+        let res = reqwest::Client::new()
+            .post(format!(
+                "{}/api/channels/{}/messages",
+                self.base, self.channel
+            ))
+            .bearer_auth(&self.alice.1)
+            .json(&json!({"content": content}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 201);
+        res.json::<Value>().await.unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    async fn bob_settings(&self, document: Value) {
+        let res = reqwest::Client::new()
+            .put(format!("{}/api/me/notification-settings", self.base))
+            .bearer_auth(&self.bob.1)
+            .json(&serde_json::to_value(settings(document)).unwrap())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 204);
+    }
+}
+
+#[tokio::test]
+async fn a_mention_is_pushed_to_the_person_away_with_ids_only() {
+    let room = Room::new().await;
+
+    room.say("hello all").await;
+    room.mock.settled_at(0).await;
+
+    let mentioned = room.say("hi @bob, the build is green").await;
+    let pushes = room.mock.wait_for(1).await;
+    let push = &pushes[0];
+    assert_eq!(push.version, axum::http::Version::HTTP_2);
+    assert_eq!(push.device, apns::ok_device());
+    let header = |name: &str| push.headers[name].to_str().unwrap().to_string();
+    assert_eq!(header("apns-push-type"), "alert");
+    assert_eq!(header("apns-priority"), "10");
+    assert_eq!(header("apns-topic"), "me.athion.flux");
+    let authorization = header("authorization");
+    let jwt = authorization
+        .strip_prefix("Bearer ")
+        .expect("a bearer token");
+    let claims = apns::verify_provider_token(jwt, &room.key);
+    assert_eq!(claims["iss"], apns::TEAM_ID);
+    assert!(claims["iat"].as_u64().unwrap() > 1_700_000_000);
+    assert_eq!(
+        push.body,
+        push::payload(Kind::Message, &room.channel, &mentioned, 1)
+    );
+    assert!(!push.raw.contains("build"), "no text: {}", push.raw);
+
+    // @everyone too; still only bob: dave is connected, erin on Do Not Disturb, frank has no phone.
+    room.say("@everyone lunch").await;
+    let pushes = room.mock.wait_for(2).await;
+    assert_eq!(pushes[1].device, apns::ok_device());
+    assert_eq!(pushes[1].body["aps"]["badge"], 2);
+    room.mock.settled_at(2).await;
+
+    // Reading the channel on any device clears the badge.
+    let read = room.say("@bob one more").await;
+    room.mock.wait_for(3).await;
+    let acked = reqwest::Client::new()
+        .post(format!("{}/api/channels/{}/ack", room.base, room.channel))
+        .bearer_auth(&room.bob.1)
+        .json(&json!({"messageId": read}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(acked.status(), 204);
+    room.say("@bob after reading").await;
+    assert_eq!(room.mock.wait_for(4).await[3].body["aps"]["badge"], 1);
+}
+
+#[tokio::test]
+async fn the_persons_settings_decide() {
+    let room = Room::new().await;
+
+    room.bob_settings(json!({"defaultChannelSetting": "all"}))
+        .await;
+    room.say("plain").await;
+    room.mock.wait_for(1).await;
+
+    room.bob_settings(json!({"mutedChannels": {room.channel.clone(): -1}}))
+        .await;
+    room.say("@bob muted").await;
+    room.mock.settled_at(1).await;
+
+    room.bob_settings(json!({"mutedMentionChannels": {room.channel.clone(): true}}))
+        .await;
+    room.say("@bob mentions muted").await;
+    room.mock.settled_at(1).await;
+
+    room.bob_settings(json!({})).await;
+    room.say("@bob back").await;
+    room.mock.wait_for(2).await;
+}
+
+#[tokio::test]
+async fn a_dm_is_pushed_to_the_other_person() {
+    let room = Room::new().await;
+    let dm = reqwest::Client::new()
+        .post(format!("{}/api/dms", room.base))
+        .bearer_auth(&room.alice.1)
+        .json(&json!({"userId": room.bob.0}))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut alice = ws_connect(&room.base, &room.alice.1).await;
+    drain_messages(&mut alice).await;
+    let id = uuid::Uuid::new_v4().to_string();
+    send_json(
+        &mut alice,
+        &json!({"type": "send_dm", "dmChannelId": dm, "ciphertext": "c2VhbGVk", "mlsEpoch": 1, "id": id}),
+    )
+    .await;
+
+    let pushes = room.mock.wait_for(1).await;
+    assert_eq!(pushes[0].device, apns::ok_device());
+    assert_eq!(pushes[0].body, push::payload(Kind::Dm, &dm, &id, 1));
+
+    // Not on Do Not Disturb.
+    sqlx::query(r#"UPDATE "user" SET status = 'dnd' WHERE id = ?"#)
+        .bind(&room.bob.0)
+        .execute(&room.pool)
+        .await
+        .unwrap();
+    send_json(
+        &mut alice,
+        &json!({"type": "send_dm", "dmChannelId": dm, "ciphertext": "c2VhbGVk", "mlsEpoch": 1,
+                "id": uuid::Uuid::new_v4().to_string()}),
+    )
+    .await;
+    room.mock.settled_at(1).await;
+}
+
+#[tokio::test]
+async fn devices_apple_says_are_gone_are_forgotten() {
+    let room = Room::new().await;
+    let sandbox = json!({"environment": "sandbox"});
+    for device in [
+        apns::gone_device(),
+        apns::bad_device(),
+        apns::other_app_device(),
+        apns::failing_device(),
+    ] {
+        assert_eq!(
+            put_device(&room.base, &room.bob.1, &device, sandbox.clone()).await,
+            204
+        );
+    }
+    room.say("@bob").await;
+    let mut pushed: Vec<String> = room
+        .mock
+        .wait_for(5)
+        .await
+        .into_iter()
+        .map(|p| p.device)
+        .collect();
+    pushed.sort();
+    let mut wanted = vec![
+        apns::ok_device(),
+        apns::gone_device(),
+        apns::bad_device(),
+        apns::other_app_device(),
+        apns::failing_device(),
+    ];
+    wanted.sort();
+    assert_eq!(pushed, wanted);
+    room.mock.settled_at(5).await;
+
+    let mut kept: Vec<String> =
+        sqlx::query_scalar("SELECT token FROM push_devices WHERE user_id = ?")
+            .bind(&room.bob.0)
+            .fetch_all(&room.pool)
+            .await
+            .unwrap();
+    kept.sort();
+    assert_eq!(kept, [apns::ok_device(), apns::failing_device()]);
+}
+
+#[tokio::test]
+async fn a_device_on_an_ended_session_gets_nothing() {
+    let room = Room::new().await;
+    sqlx::query(r#"UPDATE "session" SET expiresAt = ? WHERE token = ?"#)
+        .bind((chrono::Utc::now() - chrono::Duration::minutes(1)).to_rfc3339())
+        .bind(&room.bob.1)
+        .execute(&room.pool)
+        .await
+        .unwrap();
+    room.say("@bob are you there").await;
+    room.mock.settled_at(0).await;
+}
+
+#[tokio::test]
+async fn push_is_off_without_the_key_settings() {
+    assert!(!flux_server::push::Push::new(None).is_on());
+    let unreadable = flux_server::config::ApnsConfig {
+        key_path: "/nonexistent/AuthKey.p8".into(),
+        key_id: apns::KEY_ID.into(),
+        team_id: apns::TEAM_ID.into(),
+        topic: "me.athion.flux".into(),
+        origin: None,
+    };
+    assert!(!flux_server::push::Push::new(Some(&unreadable)).is_on());
+
+    // A server without it sends as before.
+    let (base, pool) = start_server_with(common::test_config()).await;
+    let (alice, token) = common::create_test_user(&pool, "alice").await;
+    let server = common::create_test_server(&pool, &alice, "S").await;
+    let channel = common::create_text_channel(&pool, &server, "chat").await;
+    let res = reqwest::Client::new()
+        .post(format!("{base}/api/channels/{channel}/messages"))
+        .bearer_auth(&token)
+        .json(&json!({"content": "@everyone"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+}

@@ -221,6 +221,19 @@ CREATE TABLE IF NOT EXISTS "notification_settings" (
     updated_at TEXT NOT NULL
 );
 
+-- The iPhone app's APNs device tokens (src/push/), each bound to the session that registered it:
+-- signing out, or the session ending and being pruned, takes the device with it.
+CREATE TABLE IF NOT EXISTS "push_devices" (
+    token TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL REFERENCES "session"(id) ON DELETE CASCADE,
+    environment TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_push_devices_user ON push_devices(user_id);
+CREATE INDEX IF NOT EXISTS idx_push_devices_session ON push_devices(session_id);
+
 CREATE TABLE IF NOT EXISTS "attachments" (
     id TEXT PRIMARY KEY,
     message_id TEXT REFERENCES "messages"(id) ON DELETE CASCADE,

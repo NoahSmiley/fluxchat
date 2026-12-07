@@ -193,7 +193,8 @@ pub async fn send(
     }
 }
 
-/// Sends a message just stored to the channel's subscribers, then unfurls its links.
+/// Sends a message just stored to the channel's subscribers and pushes it to the members away
+/// (crate::push), then unfurls its links.
 async fn deliver(state: &Arc<AppState>, sent: &MessageWithAttachments, nonce: Option<String>) {
     let message = &sent.message;
     let event = ServerEvent::Message {
@@ -205,6 +206,7 @@ async fn deliver(state: &Arc<AppState>, sent: &MessageWithAttachments, nonce: Op
         .gateway
         .broadcast_channel(&message.channel_id, &event, None)
         .await;
+    crate::push::Push::channel_message(state, message);
     unfurl_in_background(
         state,
         message.id.clone(),
