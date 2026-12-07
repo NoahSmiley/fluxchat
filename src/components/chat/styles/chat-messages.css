@@ -154,12 +154,13 @@
   height: 64px;
   margin-bottom: var(--space-2);
   border-radius: var(--radius);
-  background: var(--accent-soft);
-  color: var(--accent);
+  /* Graphite: the start marks a place, not something to act on. */
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
 }
 .msg-start-tile > svg {
-  width: 32px;
-  height: 32px;
+  width: 20px;
+  height: 20px;
 }
 /* A person's start (DMs) shows their avatar instead of a tile. */
 .msg-start-tile:has(.ui-avatar) {

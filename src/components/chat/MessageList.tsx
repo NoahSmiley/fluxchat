@@ -403,7 +403,7 @@ export function MessageList() {
       >
         <div ref={contentRef} className="msg-content">
           {showStart && (
-            <ChannelStart icon={<MessageSquareText />} title={<>Welcome to {channelName}</>} description={<>This is the start of the {channelName} channel.</>} />
+            <ChannelStart icon={<MessageSquareText />} title={<>Welcome to {channelName}</>} />
           )}
           {/* The first page: nothing at first, a spinner if it takes a while (CSS), or a way to try again. */}
           {firstPage === "loading" && <div className="msg-loading" data-first=""><Spinner size={16} label="Loading messages" /></div>}
