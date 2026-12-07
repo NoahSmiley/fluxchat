@@ -252,6 +252,8 @@ struct MessageActions: View {
     let reply: () -> Void
     let edit: () -> Void
     let delete: () -> Void
+    /// The whole picker, once the sheet has gone.
+    var more: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -271,6 +273,17 @@ struct MessageActions: View {
                     }
                     .accessibilityLabel(isChosen ? "Remove \(emoji)" : "React with \(emoji)")
                 }
+                Button {
+                    more()
+                    dismiss()
+                } label: {
+                    IconView(icon: .react, size: 22)
+                        .foregroundStyle(Theme.textSecondary)
+                        .frame(width: 48, height: 48)
+                        .background(Circle().fill(Theme.bgHover))
+                }
+                .accessibilityLabel("More reactions")
+                .accessibilityIdentifier("more-reactions")
             }
             .padding(.bottom, 12)
             Rectangle().fill(Theme.border).frame(height: 1)

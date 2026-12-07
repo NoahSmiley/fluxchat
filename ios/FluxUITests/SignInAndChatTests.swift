@@ -147,6 +147,8 @@ final class SignInAndChatTests: XCTestCase {
         try await maya.share(TestMedia.png(), as: "photo-\(tag).png", type: "image/png", saying: "a photo \(tag)", in: general)
         try await maya.share(TestMedia.pdf(), as: "plan-\(tag).pdf", type: "application/pdf", saying: "the plan \(tag)", in: general)
         try await maya.share(try await TestMedia.clip(), as: "clip-\(tag).mp4", type: "video/mp4", saying: "a clip \(tag)", in: general)
+        try await maya.say("react to this \(tag)", in: general)
+        let plain = try await maya.message(containing: "react to this \(tag)", in: general)
 
         let app = XCUIApplication()
         app.launchArguments += ["-FluxSilent", "YES", "-FluxSignedOut", "YES", "-FluxServerURL", server.absoluteString,
@@ -161,6 +163,25 @@ final class SignInAndChatTests: XCTestCase {
         keep(app, "9 photo")
         app.buttons["viewer-close"].tap()
         try require(photo, timeout: 5)
+
+        // The whole emoji picker, from the actions sheet: search, and react.
+        // A message of text alone, the newest, so the press lands on nothing but it.
+        let caption = app.staticTexts["react to this \(tag)"]
+        try require(caption, timeout: 5)
+        let more = app.buttons["more-reactions"]
+        for _ in 0..<3 where !more.exists {
+            caption.press(forDuration: 0.6)
+            _ = more.waitForExistence(timeout: 3)
+        }
+        try require(more, "the actions sheet opens", timeout: 2)
+        more.tap()
+        let emojiSearch = app.textFields["emoji-search"]
+        try require(emojiSearch, "the picker opens", timeout: 5)
+        emojiSearch.tap()
+        emojiSearch.typeText("taco")
+        try require(app.buttons["Taco"], "the search finds it", timeout: 5)
+        app.buttons["Taco"].tap()
+        try require(app.buttons["reaction-\(plain.id)-\u{1F32E}"], "the reaction shows", timeout: 10)
 
         // The document, in Quick Look.
         let plan = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "plan-\(tag).pdf")).firstMatch

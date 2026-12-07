@@ -15,6 +15,9 @@ struct ChatScreen: View {
     @State private var acting: Message?
     @State private var deleting: Message?
     @State private var deleteAfterSheet: Message?
+    /// The message to react to from the whole picker, once the actions sheet has gone.
+    @State private var reactAfterSheet: Message?
+    @State private var reacting: Message?
     @State private var cache = ParseCache()
     @State private var emojiImages: [String: UIImage] = [:]
     /// The list's width: pictures and cards fit the text column inside it.
@@ -107,6 +110,10 @@ struct ChatScreen: View {
                 deleteAfterSheet = nil
                 deleting = message
             }
+            if let message = reactAfterSheet {
+                reactAfterSheet = nil
+                reacting = message
+            }
         }) { message in
             MessageActions(
                 message: message,
@@ -120,8 +127,12 @@ struct ChatScreen: View {
                     draft = Replies.parse(message.content, memberNames: chat.memberNames).body
                     mode = .editing(message)
                 },
-                delete: { deleteAfterSheet = message }
+                delete: { deleteAfterSheet = message },
+                more: { reactAfterSheet = message }
             )
+        }
+        .sheet(item: $reacting) { message in
+            EmojiPicker(custom: chat.customEmojis, images: emojiImages) { emoji in chat.toggleReaction(emoji, on: message) }
         }
         // The message travels with the alert: closing it clears `deleting` before a button's action
         // could read it.
@@ -189,7 +200,8 @@ struct ChatScreen: View {
         var seen = Set<String>()
         return (chat.favoriteEmoji + ["👍", "❤️", "😂", "😮", "😢", "🔥"])
             .filter { seen.insert($0).inserted }
-            .prefix(6)
+            // Five, then the whole picker: what fits across the sheet.
+            .prefix(5)
             .map { $0 }
     }
 
