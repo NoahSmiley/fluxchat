@@ -1,4 +1,4 @@
-import { Copy, ExternalLink, ImageDown, Image, Link, Pencil, Pin, PinOff, Reply, SmilePlus, Trash2 } from "lucide-react";
+import { Copy, ExternalLink, Forward, ImageDown, Image, Link, Pencil, Pin, PinOff, Reply, SmilePlus, Trash2 } from "lucide-react";
 import type { MenuEntry } from "@/components/ui/index.js";
 import { openExternal } from "@/lib/tauri.js";
 import { confirmLink } from "./formatting/confirmLink.js";
@@ -32,6 +32,8 @@ export interface MessageCapabilities {
   /** Pins: admins pin and unpin channel messages; `pinned` offers Unpin instead. */
   canPin?: boolean;
   pinned?: boolean;
+  /** Forwarding: anyone who reads a message may forward it. */
+  canForward?: boolean;
 }
 
 /** React, edit, remove and pin show only with their handler (DMs have none of them). */
@@ -43,6 +45,8 @@ export interface MessageActionHandlers {
   remove?: () => void;
   /** Pins the message, or unpins it if it is pinned. */
   togglePin?: () => void;
+  /** Opens the Forward dialog for it. */
+  forward?: () => void;
 }
 
 function saveImage(src: string) {
@@ -63,7 +67,8 @@ export function messageMenuEntries(caps: MessageCapabilities, on: MessageActionH
     if (caps.canReply) entries.push({ label: "Reply", icon: <Reply />, shortcut: MESSAGE_SHORTCUTS.reply, onClick: on.reply });
     if (caps.canEdit && on.edit) entries.push({ label: "Edit message", icon: <Pencil />, shortcut: MESSAGE_SHORTCUTS.edit, onClick: on.edit });
   }
-  // Pins: not on the toolbar, so in its More menu as well.
+  // Forwarding and pins: not on the toolbar, so in its More menu as well.
+  if (caps.canForward && on.forward) entries.push({ label: "Forward", icon: <Forward />, onClick: on.forward });
   if (caps.canPin && on.togglePin) {
     entries.push(caps.pinned
       ? { label: "Unpin message", icon: <PinOff />, onClick: on.togglePin }

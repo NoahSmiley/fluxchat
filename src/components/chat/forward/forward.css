@@ -1,0 +1,211 @@
+/* ── A forwarded message in a list: a quiet frame, a hairline down its side ── */
+.msg-forward {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: var(--space-0-5) 0;
+  padding: var(--space-0-5) 0 var(--space-0-5) var(--space-3);
+  border-left: 2px solid color-mix(in srgb, var(--text-primary) 20%, transparent);
+}
+
+.msg-forward-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-muted);
+}
+.msg-forward-label > svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Who wrote it, where and when: it jumps to the original. */
+.msg-forward-source {
+  align-self: flex-start;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.msg-forward-source:hover {
+  color: var(--text-primary);
+}
+.msg-forward-source:focus-visible {
+  border-radius: var(--radius-xs);
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+
+/* ── Forward message ── */
+.fwd-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* The destinations: about six rows (fewer in a short window), then it scrolls. */
+.fwd-destinations {
+  display: flex;
+  flex-direction: column;
+  max-height: min(228px, 30vh);
+  margin: 0 calc(var(--space-2) * -1);
+  overflow-y: auto;
+}
+
+.fwd-destination {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+  min-height: 36px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-md);
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.fwd-destination:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.fwd-destination[data-checked] {
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+.fwd-destination:has(:focus-visible) {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -2px;
+}
+
+.fwd-destination-icon {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  color: var(--text-muted);
+}
+
+.fwd-destination-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fwd-destination-category {
+  flex-shrink: 0;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+}
+
+/* One choice: a ring, filled with the accent when chosen. */
+.fwd-destination-radio {
+  display: grid;
+  place-content: center;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  border: 1.5px solid var(--text-muted);
+  border-radius: 999px;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  outline: none;
+}
+.fwd-destination-radio::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  transform: scale(0);
+  transition: transform var(--dur-1) var(--ease-out);
+}
+.fwd-destination-radio:checked {
+  border-color: var(--accent);
+}
+.fwd-destination-radio:checked::before {
+  transform: scale(1);
+}
+
+.fwd-none {
+  margin: 0;
+  padding: var(--space-3) var(--space-2);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+}
+
+/* What is forwarded, framed as it will show. */
+.fwd-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-0-5) 0 var(--space-0-5) var(--space-3);
+  border-left: 2px solid color-mix(in srgb, var(--text-primary) 20%, transparent);
+}
+
+.fwd-preview-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.fwd-preview-author {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.fwd-preview-time {
+  flex-shrink: 0;
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.fwd-preview-text {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow-wrap: anywhere;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+}
+
+.fwd-offline {
+  margin-right: auto;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--danger);
+}

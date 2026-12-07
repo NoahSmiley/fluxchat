@@ -167,6 +167,11 @@ pub enum ClientEvent {
     UnpinMessage {
         message_id: String,
     },
+    // Forwarding: a channel message into `channel_id`, a text channel of the same server.
+    ForwardMessage {
+        message_id: String,
+        channel_id: String,
+    },
     Ping,
 }
 

@@ -112,8 +112,8 @@ pub async fn fill_in_image_sizes(db: &sqlx::SqlitePool, upload_dir: &str) -> sql
 const READ_CHUNK: usize = 256 * 1024;
 
 /// Uploads are stored as `<id>.<ext>`, with the extension taken from the
-/// original filename when it looks like one.
-fn stored_path(upload_dir: &str, id: &str, filename: &str) -> PathBuf {
+/// original filename when it looks like one. (Forwards hard-link their copies here too.)
+pub(crate) fn stored_path(upload_dir: &str, id: &str, filename: &str) -> PathBuf {
     let ext = filename
         .rsplit('.')
         .next()

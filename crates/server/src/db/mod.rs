@@ -62,6 +62,8 @@ const UPGRADES: &[&str] = &[
     r#"ALTER TABLE "messages" ADD COLUMN pinned_at TEXT"#,
     r#"ALTER TABLE "messages" ADD COLUMN pinned_by TEXT REFERENCES "user"(id)"#,
     r#"CREATE INDEX IF NOT EXISTS idx_messages_pinned ON messages(channel_id, pinned_at) WHERE pinned_at IS NOT NULL"#,
+    // Forwarding (ws::handler::forward): the original's snapshot.
+    r#"ALTER TABLE "messages" ADD COLUMN forward TEXT"#,
 ];
 
 /// One-time repairs of existing data, applied in order after UPGRADES. Unlike those they are not

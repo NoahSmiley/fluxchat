@@ -1,5 +1,6 @@
 mod chat;
 mod dm;
+mod forward;
 mod pins;
 mod presence;
 mod spotify;
@@ -269,6 +270,11 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
         ClientEvent::UnpinMessage { message_id } => {
             pins::set_pinned(state, conn, message_id, false).await
         }
+        // Forwarding
+        ClientEvent::ForwardMessage {
+            message_id,
+            channel_id,
+        } => forward::forward_message(state, conn, message_id, channel_id).await,
         ClientEvent::Ping => Ok(()),
     };
     if let Err(e) = result {

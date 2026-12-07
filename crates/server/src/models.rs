@@ -113,10 +113,62 @@ pub struct Message {
     pub pinned_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pinned_by: Option<String>,
+    /// A forward's copy of the original; `content` then holds its text with the mentions defused.
+    #[sqlx(json(nullable))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forward: Option<Forward>,
 }
 
 /// The most messages a channel can have pinned.
 pub const MAX_PINS: i64 = 50;
+
+/// What a forward holds of the message it forwards (Discord's message snapshot): its text,
+/// files and embeds as they were, and where it came from. A forward of a forward holds the
+/// first original.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Forward {
+    pub message_id: String,
+    pub channel_id: String,
+    pub author_id: String,
+    pub content: String,
+    pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited_at: Option<String>,
+    /// The forward's own copies of the files, which outlive the original.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<ForwardedFile>,
+    /// Its link embeds; absent if none had been unfurled yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embeds: Option<Vec<serde_json::Value>>,
+}
+
+/// A file in a forward: one of the forward's own attachments, as clients show it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForwardedFile {
+    pub id: String,
+    pub filename: String,
+    pub content_type: String,
+    pub size: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<i64>,
+}
+
+impl From<&Attachment> for ForwardedFile {
+    fn from(a: &Attachment) -> Self {
+        Self {
+            id: a.id.clone(),
+            filename: a.filename.clone(),
+            content_type: a.content_type.clone(),
+            size: a.size,
+            width: a.width,
+            height: a.height,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]

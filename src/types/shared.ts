@@ -180,6 +180,24 @@ export interface Message {
   /** When an admin pinned it, and who; absent while it isn't pinned. */
   pinnedAt?: string;
   pinnedBy?: string;
+  /** A forward's copy of the original, which it shows; `content` then holds that text with the mentions defused. */
+  forward?: ForwardedMessage;
+}
+
+/**
+ * What a forward holds of the message it forwards, as it was (Discord's message snapshot): its text,
+ * files and embeds, and where it came from. A forward of a forward holds the first original.
+ */
+export interface ForwardedMessage {
+  messageId: string;
+  channelId: string;
+  authorId: string;
+  content: string;
+  createdAt: string;
+  editedAt?: string;
+  /** The forward's own copies of the files, which outlive the original. */
+  attachments?: Attachment[];
+  embeds?: Embed[];
 }
 
 export interface Reaction {
@@ -354,7 +372,9 @@ export type WSClientEvent =
   | { type: "ping" }
   // Pins (admins)
   | { type: "pin_message"; messageId: string }
-  | { type: "unpin_message"; messageId: string };
+  | { type: "unpin_message"; messageId: string }
+  // Forwarding: a channel message into a text channel of the same server.
+  | { type: "forward_message"; messageId: string; channelId: string };
 
 export type WSServerEvent =
   | E2EEServerEvent

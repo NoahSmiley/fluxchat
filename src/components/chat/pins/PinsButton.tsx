@@ -1,6 +1,6 @@
 import { useEffect, useMemo, type MouseEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { CornerDownRight, Pin, PinOff } from "lucide-react";
+import { CornerDownRight, Forward, Pin, PinOff } from "lucide-react";
 import type { Message } from "@/types/shared.js";
 import { API_BASE } from "@/lib/serverUrl.js";
 import { useAuthStore } from "@/stores/auth.js";
@@ -9,6 +9,8 @@ import { mayPin, setPinned, showPins, usePinsStore } from "@/stores/chat/pins.js
 import { Avatar, Button, IconButton, Popover, Spinner, Tooltip } from "@/components/ui/index.js";
 import { MessageAttachments } from "../MessageAttachments.js";
 import { renderMessageCached, type RenderContext } from "../renderMessage.js";
+import { forwardBody } from "../forward/forwardBody.js";
+import "../forward/forward.css";
 import { formatFullDate, formatShortDateTime } from "../time.js";
 import "./pins.css";
 
@@ -79,7 +81,9 @@ function PinnedMessage({ message, author, ctx, canUnpin }: {
   ctx: RenderContext;
   canUnpin: boolean;
 }) {
-  const body = renderMessageCached(message, message.content, ctx);
+  // A pinned forward shows what it forwards, as the list does.
+  const body = message.forward ? forwardBody(message.forward, ctx) : renderMessageCached(message, message.content, ctx);
+  const attachments = message.forward ? message.forward.attachments : message.attachments;
   // Its own controls (the photos, links, the buttons) do what they do; anywhere else jumps.
   const onClick = (e: MouseEvent<HTMLLIElement>) => {
     if (!(e.target as HTMLElement).closest("a, button, video, audio")) jumpTo(message);
@@ -94,12 +98,18 @@ function PinnedMessage({ message, author, ctx, canUnpin }: {
             <time className="pin-time" dateTime={message.createdAt}>{formatShortDateTime(message.createdAt)}</time>
           </Tooltip>
         </div>
+        {message.forward && (
+          <div className="msg-forward-label">
+            <Forward aria-hidden="true" />
+            <span>Forwarded</span>
+          </div>
+        )}
         {body.html && (
           <div className="msg-body pin-body" data-emoji-only={body.emojiOnly || undefined}>
             <span dangerouslySetInnerHTML={{ __html: body.html }} />
           </div>
         )}
-        {!!message.attachments?.length && <MessageAttachments attachments={message.attachments} compact />}
+        {!!attachments?.length && <MessageAttachments attachments={attachments} compact />}
       </div>
       <div className="pin-actions">
         <IconButton label="Jump to message" icon={<CornerDownRight />} size="sm" onClick={() => jumpTo(message)} />

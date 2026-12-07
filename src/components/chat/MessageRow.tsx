@@ -1,5 +1,5 @@
 import { memo, useCallback, useMemo, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import type { Attachment, CustomEmoji, Embed } from "@/types/shared.js";
+import type { Attachment, CustomEmoji, Embed, ForwardedMessage } from "@/types/shared.js";
 import type { ReactionGroup } from "@/stores/chat/types.js";
 import { Avatar, Tooltip } from "@/components/ui/index.js";
 import { MessageAttachments } from "./MessageAttachments.js";
@@ -10,6 +10,7 @@ import { visibleEmbeds, type RenderedMessage } from "./renderMessage.js";
 import { restoreSpoilers } from "./formatting/spoilers.js";
 import { formatClock, formatFullDate, formatShortDateTime } from "./time.js";
 import { PinMark } from "./pins/PinMark.js";
+import { ForwardFrame } from "./forward/ForwardFrame.js";
 
 /** For messages without reactions: one array, so rows memoized on it stay put. */
 export const NO_REACTIONS: ReactionGroup[] = [];
@@ -24,6 +25,8 @@ export interface MessageRowProps {
     id: string; content?: string; createdAt: string; editedAt?: string; attachments?: Attachment[]; embeds?: Embed[]; suppressEmbeds?: boolean;
     /** Pinned (channels): when, and by whom. */
     pinnedAt?: string; pinnedBy?: string;
+    /** A forward: it shows this snapshot of the original instead of its own text, files and embeds. */
+    forward?: ForwardedMessage;
   };
   /**
    * A channel message: links the server hasn't unfurled yet are asked for there. Never for a DM,
@@ -146,6 +149,16 @@ export const MessageRow = memo(function MessageRow({
       )}
       {editing && onSaveEdit && onCancelEdit ? (
         <MessageEditor initialText={msg.content ?? ""} onSave={(text) => onSaveEdit(id, text)} onCancel={onCancelEdit} />
+      ) : msg.forward ? (
+        // A forward shows its snapshot (`body` is the snapshot's), with its own files and embeds.
+        <ForwardFrame
+          forward={msg.forward}
+          body={body}
+          compact={searchResult}
+          serverPreviews={serverPreviews}
+          nameOf={nameOf}
+          trailing={msg.pinnedAt && msg.pinnedBy && <PinMark by={nameOf?.(msg.pinnedBy) ?? "an admin"} />}
+        />
       ) : (
         <div className="msg-body" data-emoji-only={body.emojiOnly || undefined} data-link-only={body.linkOnly || undefined}>
           <span ref={showText} dangerouslySetInnerHTML={html} />
@@ -158,8 +171,8 @@ export const MessageRow = memo(function MessageRow({
         </div>
       )}
       {/* Search results show photos as small thumbnails. */}
-      {!!msg.attachments?.length && <MessageAttachments attachments={msg.attachments} compact={searchResult} />}
-      {(body.urls.length > 0 || !!msg.embeds?.length) && (
+      {!msg.forward && !!msg.attachments?.length && <MessageAttachments attachments={msg.attachments} compact={searchResult} />}
+      {!msg.forward && (body.urls.length > 0 || !!msg.embeds?.length) && (
         <MessageEmbeds
           links={body.urls}
           embeds={visibleEmbeds(msg.embeds, body)}

@@ -22,6 +22,8 @@ import { useEmojiTooltip } from "./useEmojiTooltip.js";
 import { formatClock, formatShortDateTime } from "./time.js";
 import { linkAt } from "./formatting/confirmLink.js";
 import { ChatNotice } from "./pins/ChatNotice.js";
+import { ForwardDialog, openForward } from "./forward/ForwardDialog.js";
+import { forwardBody } from "./forward/forwardBody.js";
 
 const EmojiPicker = lazy(() => import("@/components/EmojiPicker.js"));
 
@@ -88,7 +90,8 @@ export function MessageList() {
   const terms = useMemo(() => (searching ? searchTerms(searchQuery) : []), [searching, searchQuery]);
   const rendered = useMemo(
     () => new Map(list.map((msg): [string, RenderedMessage] => {
-      const body = renderMessageCached(msg, msg.content, renderCtx);
+      // A forward shows its snapshot's text, not `content` (its mentions defused).
+      const body = msg.forward ? forwardBody(msg.forward, renderCtx) : renderMessageCached(msg, msg.content, renderCtx);
       return [msg.id, terms.length > 0 ? { ...body, html: highlightHtml(body.html, terms) } : body];
     })),
     [list, renderCtx, terms],
@@ -232,11 +235,13 @@ export function MessageList() {
     return {
       canReact: !searching,
       canReply: !searching,
-      canEdit: own && !searching,
+      // A forward shows the original as it was.
+      canEdit: own && !searching && !msg.forward,
       canDelete: own,
       hasText: msg.content.trim().length > 0,
       canPin,
       pinned: !!msg.pinnedAt,
+      canForward: true,
       ...extra,
     };
   }, [selfId, searching, canPin]);
@@ -276,7 +281,7 @@ export function MessageList() {
         if (caps.canEdit) startEditing(id);
         return;
       case "copy":
-        if (caps.hasText) navigator.clipboard.writeText(msg.content).catch(() => {});
+        if (caps.hasText) navigator.clipboard.writeText(msg.forward?.content ?? msg.content).catch(() => {});
         return;
       case "delete":
         if (!caps.canDelete) return;
@@ -293,6 +298,7 @@ export function MessageList() {
       copyText: () => act(msg.id, "copy"),
       remove: () => act(msg.id, "delete"),
       togglePin: () => setPinned(msg.id, !msg.pinnedAt),
+      forward: () => openForward(msg),
     }, { besideToolbar: from.besideToolbar })
   );
 
@@ -533,6 +539,7 @@ export function MessageList() {
         />
       )}
       <ChatNotice />
+      <ForwardDialog />
 
       {emojiTip.tip && (
         <TooltipBubble

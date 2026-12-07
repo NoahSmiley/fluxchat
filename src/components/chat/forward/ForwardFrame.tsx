@@ -1,0 +1,65 @@
+import type { ReactNode } from "react";
+import { Forward } from "lucide-react";
+import type { ForwardedMessage } from "@/types/shared.js";
+import { useChatStore } from "@/stores/chat/index.js";
+import { Tooltip } from "@/components/ui/index.js";
+import { MessageAttachments } from "../MessageAttachments.js";
+import { MessageEmbeds } from "../embeds/MessageEmbeds.js";
+import type { RenderedMessage } from "../renderMessage.js";
+import { formatFullDate, formatShortDateTime } from "../time.js";
+import "./forward.css";
+
+/**
+ * A forwarded message in a list: a quiet frame, a hairline down its side, with "Forwarded", the
+ * original's text, files and embeds as they were, and a line saying who wrote it, where and when,
+ * which jumps to the original.
+ */
+export function ForwardFrame({ forward, body, compact, serverPreviews, nameOf, trailing }: {
+  forward: ForwardedMessage;
+  /** The snapshot's text, rendered (forwardBody). */
+  body: RenderedMessage;
+  /** Search results: photos and linked images as thumbnails. */
+  compact: boolean;
+  serverPreviews?: boolean;
+  nameOf?: (userId: string) => string;
+  /** The forward's own marks (pinned), after the text. */
+  trailing?: ReactNode;
+}) {
+  const channelName = useChatStore((s) => s.channels.find((c) => c.id === forward.channelId)?.name);
+  const author = nameOf?.(forward.authorId) ?? "Someone";
+  const source = `${author}${channelName ? ` in ${channelName}` : ""} · ${formatShortDateTime(forward.createdAt)}`;
+  return (
+    <div className="msg-forward">
+      <div className="msg-forward-label">
+        <Forward aria-hidden="true" />
+        <span>Forwarded</span>
+        {!body.html && trailing}
+      </div>
+      {body.html && (
+        <div className="msg-body" data-emoji-only={body.emojiOnly || undefined} data-link-only={body.linkOnly || undefined}>
+          <span dangerouslySetInnerHTML={{ __html: body.html }} />
+          {forward.editedAt && (
+            <Tooltip content={`Edited ${formatFullDate(forward.editedAt)}`}>
+              <span className="msg-edited" tabIndex={-1}>(edited)</span>
+            </Tooltip>
+          )}
+          {trailing}
+        </div>
+      )}
+      {!!forward.attachments?.length && <MessageAttachments attachments={forward.attachments} compact={compact} />}
+      {(body.urls.length > 0 || !!forward.embeds?.length) && (
+        <MessageEmbeds links={body.urls} embeds={forward.embeds} serverPreviews={serverPreviews} compact={compact} />
+      )}
+      <button
+        type="button"
+        className="msg-forward-source"
+        aria-label={`Jump to the original: ${source}`}
+        onClick={() => void useChatStore.getState().jumpToMessage({
+          channelId: forward.channelId, messageId: forward.messageId, createdAt: forward.createdAt,
+        })}
+      >
+        {source}
+      </button>
+    </div>
+  );
+}

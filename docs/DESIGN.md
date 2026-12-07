@@ -195,6 +195,17 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   and unpin from the message menu (right-click and More, not the toolbar). A pinned message carries
   a 12px muted pin after its text (after "(edited)"), "Pinned by noah" on hover; no system message
   announces it. A channel holds 50 pins; the 51st is refused in a notice line.
+- **Forwarding**: Forward is in the message menu (right-click and More). Its dialog, "Forward
+  message" (520px): a search field over the server's text channels in the sidebar's order, each with
+  its category in muted text; one is chosen (a ring at the row's end that fills with the accent, and
+  the row takes the accent tint); Enter in the search takes the first match. Under them, what goes,
+  framed as it will show (author, date, three lines, thumbnails), and a field for a message sent
+  right after it. Cancel, and Forward (primary) once a channel is chosen. A forward shows in the list
+  as a quiet frame: a 2px hairline down its left, "Forwarded" with its icon (12px, muted), the
+  original's text through the normal renderer (mention pills, but it mentions no one), its files and
+  embeds, and a muted line, "noah in plans · Dec 5, 2026, 9:30 AM", that jumps to the original (the
+  text takes the body color on hover). It can't be edited. Forwarding to another channel says
+  "Forwarded to plans." in a notice.
 - **Notices** over the bottom of the messages ("That message was deleted.", a refused pin) are one
   line on a raised pill for four seconds, above "Jump to present" when that shows.
 - **Composer**: one field with attach on the left and emoji plus send inside on the right; send is an

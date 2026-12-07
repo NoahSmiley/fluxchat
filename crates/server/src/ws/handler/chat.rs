@@ -97,6 +97,7 @@ pub(super) async fn send_message(
         suppress_embeds: false,
         pinned_at: None,
         pinned_by: None,
+        forward: None,
     };
     let attachments = match store_message(&state.db, &message, &attachment_ids).await {
         Ok(attachments) => attachments,
@@ -243,6 +244,11 @@ pub(super) async fn edit_message(
     };
     if sender_id != conn.user.id {
         send_error(state, conn, "Not your message").await;
+        return Ok(());
+    }
+    // A forward shows the original as it was.
+    if super::forward::is_forward(&state.db, &message_id).await? {
+        send_error(state, conn, "A forwarded message can't be edited").await;
         return Ok(());
     }
 

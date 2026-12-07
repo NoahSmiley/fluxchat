@@ -349,7 +349,7 @@ The gateway is one WebSocket per client at `/gateway`. Messages are JSON objects
   subscriptions (`join_channel`/`leave_channel`), DMs, voice room join/leave, status and activity
   updates, room knocks, soundboard plays, Spotify playback control, the calls' MLS messages (`e2ee_*`,
   see `docs/E2EE.md`), linking a computer to an account (`dm_link`), pinning
-  (`pin_message`/`unpin_message`), and `ping`.
+  (`pin_message`/`unpin_message`), forwarding (`forward_message`), and `ping`.
 - **Server to client:** the resulting messages, edits, deletions, reactions and typing; presence; room
   occupancy (`voice_state`) and room events (created, deleted, locked, knock, invite, forced move);
   member, profile, channel and server updates; Spotify queue and playback sync; soundboard plays; the
@@ -357,8 +357,8 @@ The gateway is one WebSocket per client at `/gateway`. Messages are JSON objects
   `dm_key_share`) and linking messages (`dm_link`), relayed between one user's own connections only;
   pins (`message_pin`).
 - **Refusals** come back as an `error` event with a plain sentence and nothing else. The client logs
-  them, except after a request the user should hear the answer to (pinning): the next error within
-  five seconds shows as a notice over the messages (`src/stores/chat/notice.ts`).
+  them, except after a request the user should hear the answer to (pinning, forwarding): the next
+  error within five seconds shows as a notice over the messages (`src/stores/chat/notice.ts`).
 - **State.** `GatewayState` holds the connected clients, which channels each one subscribes to, who is
   in which voice room, and room cleanup timers. All of it is in memory and resets with the process.
 
@@ -384,6 +384,16 @@ them to the channel's subscribers. Loading history, search and everything else g
   (`pinnedAt` and `pinnedBy`, both null on unpin). `GET /api/channels/{channelId}/pins` lists a
   channel's pins with their attachments, the latest pin first, members only, from a partial index
   (`idx_messages_pinned`). A deleted message leaves the list with its row. DMs have no pins yet.
+- **Forwarding.** Anyone who can read a channel message forwards it into a text channel of the same
+  server, that channel too (`forward_message`, both channels checked on the server). As in Discord,
+  the forward is a new message by the forwarder: its `forward` column holds a snapshot of the
+  original (id, channel, author, text, time, edit time, files and embeds; a forward of a forward
+  keeps the first original's), and its `content` the same text with every mention defused (a word
+  joiner after the `@`, as reply quotes have), so search finds it, older apps show it, and nobody
+  is pinged again. Apps show the snapshot. Its files are its own: new attachment rows whose files are
+  hard links to the original's under `UPLOAD_DIR` (copies where the file system can't link), so it
+  keeps them when the original is deleted. It goes to the destination's subscribers as an ordinary
+  `message` event, and can't be edited.
 - **Attachments** are uploaded as multipart to `POST /api/upload`, written under `UPLOAD_DIR`, and served
   from `GET /api/files/{id}/{filename}`. Serving needs no session: the random attachment ID acts as the
   capability.
