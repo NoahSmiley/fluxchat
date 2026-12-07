@@ -13,6 +13,7 @@ export const KAT = {
   deviceSealed: "BPcnAZFFJo0rB0KkFxGwziPVzeDxmgulms8aSGonZvnd0Owhv3XaswsjAIq0Exk7yS46z5C/LCGiClfdRuYPlcyMjY6PkJGSk5SVlpdseciehDgG7fyiT7XzTw0KSntjAomL8kYUqby/QKa4r5wUCh58zu3SpSGxUQAhs2I=",
   safetyCode: "36241 29770 31650 93957 75827 55670",
   linkCode: "32721 05158",
+  linkConfirmCode: "18434 21010",
   linkCommitment: "dEapEkz6Ff30hHLKUvGMfcqRnIxs+74i7dJoaKWD5EY=",
   reshare: "oKGio6SlpqeoqaqrCns+YmdN/KUNFAxXS2Wg+0RI9RP97lcmekVp2fTYGaXDga8Lbp7jgD/bktgc0xp2qF8mUKdMM5o5fswk6hYsD5lbFTO7Z3FfIAkXn3XmlzVEaVCjxisq+Nj7pWho9irie7Fgnt52bBbkZhR7OabefmjKrZco72xfczk=",
   sharedKeyMessage: "tLW2t7i5uru8vb6/R7z3d3WdXVTIuzpasILfKAR0ssSbNOkz3tpo9OY=",

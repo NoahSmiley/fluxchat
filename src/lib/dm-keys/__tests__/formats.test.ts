@@ -2,7 +2,7 @@
 // independently in Python (`cryptography`) from the format as written down, not from this
 // code. A change that breaks one makes existing backups, links or codes unusable.
 import { describe, expect, it } from "vitest";
-import { digitGroups, linkCode, safetyCode } from "../codes.js";
+import { digitGroups, linkCode, linkConfirmCode, safetyCode } from "../codes.js";
 import { linkCommitment } from "../link.js";
 import { fromBase64, importPrivate, keyId, parseWireKey, toBase64, toWireKey } from "../primitives.js";
 import { openBackupKey } from "../recovery-key.js";
@@ -61,6 +61,7 @@ describe("DM key formats", () => {
 
   it("makes the linking code and commitment from both keys and the request", async () => {
     expect(await linkCode(point(ALICE_PUBLIC), point(BOB_PRIVATE), "req-123")).toBe(KAT.linkCode);
+    expect(await linkConfirmCode(point(ALICE_PUBLIC), point(BOB_PRIVATE), "req-123")).toBe(KAT.linkConfirmCode);
     expect(toBase64(await linkCommitment("req-123", point(ALICE_PUBLIC)))).toBe(KAT.linkCommitment);
   });
 });
