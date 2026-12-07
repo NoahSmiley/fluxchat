@@ -36,6 +36,11 @@ export interface LocalAccount {
   sealedKey: string | null;
   /** The newest backup version trusted here; an older one offered later is not taken. */
   version: number;
+  /**
+   * SHA-256 (base64) of that version's data as the server held it: another version under the same
+   * number (written after a restore) is told apart by it (account.ts sameVersion).
+   */
+  versionData?: string;
   /** Keys seen for other people that no version holds yet (they go into the next one). */
   contacts: Record<string, ContactKey>;
   /** Conversation keys others re-shared that no version holds yet, by DM channel id. */

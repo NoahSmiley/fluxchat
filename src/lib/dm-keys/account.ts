@@ -214,6 +214,13 @@ interface Written {
 /** A backup version this computer trusts: its ring, the backup key that opens it, and its sealed key. */
 interface Trusted extends Written {
   version: number;
+  /** The version's sealed data as the server holds it, when known: tells this version from another under its number. */
+  data?: string;
+}
+
+/** SHA-256 of a version's data, base64: what a computer keeps to know its version again. */
+async function dataHash(data: string): Promise<string> {
+  return toBase64(new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(data))));
 }
 
 /**
@@ -406,10 +413,11 @@ export class DMKeyAccount {
       return this.useRing(this.withPending(from.ring), "ready");
     }
     if (this.alert === "server-behind") this.alert = null;
-    const caught = await this.catchUp(latest, from, true);
+    const start = await this.walkFrom(latest, from);
+    const caught = await this.catchUp(latest, start, true);
     if (caught.state === "excluded") return this.lock();
     this.noteWalk(caught);
-    const trusted = caught.trusted.version > from.version ? await this.adoptVersion(caught.trusted) : caught.trusted;
+    const trusted = caught.trusted.version > start.version ? await this.adoptVersion(caught.trusted) : caught.trusted;
     if (caught.state !== "current") this.raise("untrusted-backup");
     await this.useRing(this.withPending(trusted.ring), "ready");
     // Bring in what only this computer has (its own keys, people's keys, itself), and write over
@@ -429,8 +437,23 @@ export class DMKeyAccount {
    */
   private async diverged(latest: KeyBackup, from: Trusted): Promise<boolean> {
     if (latest.version !== from.version) return latest.version < from.version;
-    return latest.sealedKey !== from.sealedKey || (await wireKeyId(latest.publicKey)) !== from.ring.current
-      || !(await this.openWith(latest, from.backupKey));
+    return !(await this.sameVersion(latest)) && !(await this.openWith(latest, from.backupKey));
+  }
+
+  /** Whether `latest` is the version this computer trusts, as far as it can tell (it kept its data's hash). */
+  private async sameVersion(latest: KeyBackup): Promise<boolean> {
+    const kept = this.state.versionData;
+    return !kept || (await dataHash(latest.data)) === kept;
+  }
+
+  /**
+   * Where a walk to `latest` starts from: `from`, or, when the server's latest has `from`'s number
+   * but isn't that version (and opens with its backup key: not diverged), from just before it, so
+   * it is judged like any newer one. It is another computer's under that number (one that put its
+   * version back after a restore), which this computer would otherwise take for its own.
+   */
+  private async walkFrom(latest: KeyBackup, from: Trusted): Promise<Trusted> {
+    return latest.version === from.version && !(await this.sameVersion(latest)) ? { ...from, version: from.version - 1 } : from;
   }
 
   /** Raises the backup alert (a tampering one stays over a lesser one), kept until dismissed. */
@@ -798,7 +821,7 @@ export class DMKeyAccount {
       if (verdict.kind === "open") {
         if (verdict.ring.current !== trusted.ring.current) walk.replaced[trusted.ring.current] ??= backup.createdAt;
         const screened = await this.screen(verdict.ring, backup, walk, false, undefined, trusted.ring);
-        trusted = { ring: screened.ring, backupKey: verdict.backupKey, sealedKey: backup.sealedKey, version: v };
+        trusted = { ring: screened.ring, backupKey: verdict.backupKey, sealedKey: backup.sealedKey, version: v, data: backup.data };
         unverified = screened.unverified;
         gap = false;
         replacedAt = undefined;
@@ -831,6 +854,7 @@ export class DMKeyAccount {
     local.backupKey = backupKey;
     local.sealedKey = trusted.sealedKey;
     local.version = trusted.version;
+    local.versionData = trusted.data ? await dataHash(trusted.data) : undefined;
     // Kept apart only until a version holds them.
     local.contacts = Object.fromEntries(Object.entries(local.contacts).filter(([id, c]) => (trusted.ring.contacts[id]?.seenAt ?? "") < c.seenAt));
     local.conversationKeys = Object.fromEntries(Object.entries(local.conversationKeys)
@@ -1352,13 +1376,14 @@ export class DMKeyAccount {
       if (await this.diverged(latest, from)) {
         throw (await this.holdsKey(from.ring, await wireKeyId(latest.publicKey))) ? new ServerBehind() : new BackupUntrusted();
       }
-      const caught = await this.catchUp(latest, from, true);
+      const start = await this.walkFrom(latest, from);
+      const caught = await this.catchUp(latest, start, true);
       if (caught.state === "excluded") throw new DMKeysLocked();
       this.noteWalk(caught);
       if (caught.state === "gap") throw new BackupUntrusted();
       // Writing over a version it can't check (whichever write found it): the person is told.
       if (caught.state === "untrusted") this.raise("untrusted-backup");
-      const adopted = caught.trusted.version > from.version ? await this.adoptVersion(caught.trusted) : caught.trusted;
+      const adopted = caught.trusted.version > start.version ? await this.adoptVersion(caught.trusted) : caught.trusted;
       const base = await this.checkRing(adopted.ring);
       const next = await build({ ...caught.trusted, ring: base });
       // How this computer keeps people's keys differently from the version (a change not accepted
@@ -1438,7 +1463,7 @@ export class DMKeyAccount {
     // A new account key (a removal, starting over) replaces the one this computer had.
     const before = local.ring?.current;
     if (before && before !== next.ring.current) this.keysReplaced({ [before]: createdAt ?? nowIso() });
-    const adopted = await this.adoptVersion({ ...next, version });
+    const adopted = await this.adoptVersion({ ...next, version, data: write.data });
     this.serverCurrent = next.ring.current;
     await this.useRing(this.withPending(adopted.ring), "ready");
     return true;
@@ -1517,7 +1542,7 @@ export class DMKeyAccount {
         // One that leaves out a computer it seals for was tampered with: it is walked to from an
         // older one the key opens, which brings that computer along.
         if (!backup || !ring || !listsItsSeals(ring, backup)) continue;
-        const caught = await this.catchUp(latest, { ring, backupKey, sealedKey: backup.sealedKey, version: v.version }, false, backup);
+        const caught = await this.catchUp(latest, { ring, backupKey, sealedKey: backup.sealedKey, version: v.version, data: backup.data }, false, backup);
         // Replaced by a computer of the account, or the key changed in ways this can't check: an older recovery key.
         const current = await this.findKey(caught.trusted.ring, caught.trusted.ring.current);
         if (caught.state === "excluded" || caught.state === "gap" || toWireKey(current.publicKey) !== latest.publicKey) {
@@ -1578,7 +1603,7 @@ export class DMKeyAccount {
         }
       }
       const { backup, ring } = opened;
-      const caught = await this.catchUp(latest, { ring, backupKey, sealedKey: backup.sealedKey, version: backup.version }, false, backup);
+      const caught = await this.catchUp(latest, { ring, backupKey, sealedKey: backup.sealedKey, version: backup.version, data: backup.data }, false, backup);
       if (caught.state === "excluded" || caught.state === "gap") throw new Error("Your keys changed while linking. Try again.");
       await this.joinFrom(caught);
     });
