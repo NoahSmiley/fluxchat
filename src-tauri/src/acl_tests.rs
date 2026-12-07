@@ -5,10 +5,13 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 use tauri::http::{header::ORIGIN, HeaderMap};
-use tauri::ipc::{CallbackFn, InvokeBody};
+use tauri::ipc::{CallbackFn, Channel, InvokeBody, InvokeResponseBody};
+use tauri::Listener;
 use tauri::test::{get_ipc_response, mock_builder, MockRuntime, INVOKE_KEY};
 use tauri::webview::InvokeRequest;
 use tauri::{WebviewUrl, WebviewWindow, WebviewWindowBuilder};
@@ -363,4 +366,71 @@ fn ipc_refuses_pop_outs_remote_frames_and_the_spotify_frame() {
     // it in; the origin check refuses it.
     assert!(ask(&main, "device_name", "flux-spotify://localhost", true).is_err());
     assert!(ask(&main, "native_logs", "http://flux-spotify.localhost", true).is_err());
+}
+
+/// What the shell sends on a channel, as the page receives it.
+fn channel_json(body: InvokeResponseBody) -> Value {
+    match body {
+        InvokeResponseBody::Json(json) => serde_json::from_str(&json).unwrap(),
+        InvokeResponseBody::Raw(_) => panic!("push-to-talk sends JSON"),
+    }
+}
+
+/// Push-to-talk's presses reach the page only over the channel it handed the shell
+/// (hold_channel.rs). A pop-out's page, the Spotify frame and the main window's own page may all
+/// emit `global-key-down` and `global-key-up` through the IPC (main.json and popout.json allow
+/// events, and Tauri counts the frame's scheme as the app's own): every listener of those events
+/// hears them, but push-to-talk never does.
+#[test]
+fn an_emitted_key_event_never_reaches_push_to_talk() {
+    let app = mock_app();
+    let main = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default())
+        .build()
+        .unwrap();
+    let popout = WebviewWindowBuilder::new(&app, "popout-screenshare", WebviewUrl::default())
+        .build()
+        .unwrap();
+    let presses = Arc::new(Mutex::new(Vec::new()));
+    let heard = presses.clone();
+    crate::hold_channel::listen(Channel::new(move |body| {
+        heard.lock().unwrap().push(channel_json(body));
+        Ok(())
+    }));
+    let emitted = Arc::new(AtomicUsize::new(0));
+    for event in ["global-key-down", "global-key-up"] {
+        let emitted = emitted.clone();
+        app.listen_any(event, move |_| {
+            emitted.fetch_add(1, Ordering::SeqCst);
+        });
+    }
+
+    // The Spotify SDK's frame, as Tauri sees its origin on this platform (spotify.rs).
+    let spotify = if cfg!(windows) {
+        "http://flux-spotify.localhost"
+    } else {
+        "flux-spotify://localhost"
+    };
+    for (webview, origin) in [
+        (&popout, "tauri://localhost"),
+        (&main, spotify),
+        (&main, "tauri://localhost"),
+    ] {
+        for event in ["global-key-down", "global-key-up"] {
+            let body = InvokeBody::Json(serde_json::json!({ "event": event, "payload": null }));
+            let answer = ask_with(webview, "plugin:event|emit", origin, true, body);
+            assert!(answer.is_ok(), "{origin} couldn't emit {event}: {answer:?}");
+        }
+    }
+    assert_eq!(emitted.load(Ordering::SeqCst), 6, "every emit went out as an event");
+    assert!(presses.lock().unwrap().is_empty(), "an event reached push-to-talk");
+
+    // The hook's own presses do, and only while a page listens.
+    crate::hold_channel::report(true);
+    crate::hold_channel::report(false);
+    crate::hold_channel::stop();
+    crate::hold_channel::report(true);
+    assert_eq!(
+        *presses.lock().unwrap(),
+        [serde_json::json!({ "down": true }), serde_json::json!({ "down": false })]
+    );
 }

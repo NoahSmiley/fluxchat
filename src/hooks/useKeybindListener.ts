@@ -1,6 +1,5 @@
 import { useEffect } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { useKeybindsStore, type KeybindAction, type KeybindEntry } from "@/stores/keybinds.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 
@@ -38,10 +37,21 @@ function holdKeybind() {
 // A native hook reports the hold key even while Flux is in the background, and mutes or
 // unmutes the native voice engine itself. It runs only while in voice with a hold key bound.
 let globalHookActive = false;
+/**
+ * The channel the hook reports presses on: this page's own, handed to the shell when the hook
+ * starts. Not an app event: any page or frame allowed to emit events could fake one and open the
+ * microphone (src-tauri/src/hold_channel.rs). Messages on an earlier channel are ignored.
+ */
+let globalKeys: Channel<{ down: boolean }> | null = null;
 
-async function startGlobalHook(keyCode: string, action: HoldAction) {
+async function startGlobalHook(keyCode: string, action: HoldAction, onKey: (down: boolean) => void) {
+  const channel = new Channel<{ down: boolean }>();
+  channel.onmessage = (message) => {
+    if (globalKeys === channel && typeof message?.down === "boolean") onKey(message.down);
+  };
+  globalKeys = channel;
   try {
-    await invoke("start_global_key_listen", { keyCode, action });
+    await invoke("start_global_key_listen", { keyCode, action, onKey: channel });
     globalHookActive = true;
   } catch {
     globalHookActive = false;
@@ -49,6 +59,7 @@ async function startGlobalHook(keyCode: string, action: HoldAction) {
 }
 
 async function stopGlobalHook() {
+  globalKeys = null;
   if (!globalHookActive) return;
   globalHookActive = false;
   await invoke("stop_global_key_listen").catch(() => {});
@@ -56,9 +67,9 @@ async function stopGlobalHook() {
 
 const inVoice = () => !!useVoiceStore.getState().connectedChannelId;
 
-function syncGlobalHook() {
+function syncGlobalHook(onKey: (down: boolean) => void) {
   const kb = holdKeybind();
-  if (inVoice() && kb) startGlobalHook(kb.key, kb.action);
+  if (inVoice() && kb) startGlobalHook(kb.key, kb.action, onKey);
   else stopGlobalHook();
 }
 
@@ -68,29 +79,21 @@ export function listenForKeybinds(): () => void {
   const held = new Set<string>();
   // The action the global hook's key-down started, so its key-up undoes the same one.
   let globalHold: HoldAction | null = null;
-  let disposed = false;
-  let unlistenGlobal: (() => void)[] = [];
 
-  void Promise.all([
-    listen("global-key-down", () => {
+  /** The global hook's report of the bound key or button going down or up. */
+  function onGlobalKey(down: boolean) {
+    if (down) {
       const kb = holdKeybind();
       if (!kb || !inVoice()) return;
       globalHold = kb.action;
       hold(kb.action, true);
-    }),
-    listen("global-key-up", () => {
+    } else {
       const action = globalHold;
       globalHold = null;
       if (action && inVoice()) hold(action, false);
-    }),
-  ]).then((unlisten) => {
-    if (disposed) {
-      unlisten.forEach((stop) => stop());
-      return;
     }
-    unlistenGlobal = unlisten;
-    syncGlobalHook();
-  });
+  }
+  syncGlobalHook(onGlobalKey);
 
   let prevChannel = useVoiceStore.getState().connectedChannelId;
   const unsubVoice = useVoiceStore.subscribe(({ connectedChannelId }) => {
@@ -100,7 +103,7 @@ export function listenForKeybinds(): () => void {
       held.clear();
       globalHold = null;
     }
-    syncGlobalHook();
+    syncGlobalHook(onGlobalKey);
   });
 
   let prevKeybinds = useKeybindsStore.getState().keybinds;
@@ -109,7 +112,7 @@ export function listenForKeybinds(): () => void {
     prevKeybinds = keybinds;
     held.clear();
     globalHold = null;
-    syncGlobalHook();
+    syncGlobalHook(onGlobalKey);
   });
 
   /** While Settings is recording a keybind, the next key or button becomes it. */
@@ -191,14 +194,12 @@ export function listenForKeybinds(): () => void {
   window.addEventListener("blur", onBlur);
 
   return () => {
-    disposed = true;
     window.removeEventListener("keydown", onKeyDown, true);
     window.removeEventListener("keyup", onKeyUp, true);
     window.removeEventListener("mousedown", onMouseDown, true);
     window.removeEventListener("mouseup", onMouseUp, true);
     window.removeEventListener("contextmenu", onContextMenu, true);
     window.removeEventListener("blur", onBlur);
-    unlistenGlobal.forEach((stop) => stop());
     unsubVoice();
     unsubKeybinds();
     stopGlobalHook();

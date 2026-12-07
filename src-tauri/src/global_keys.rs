@@ -3,14 +3,16 @@
 //! Webview key events only fire while Flux is focused, so the key or mouse button bound to
 //! push-to-talk/push-to-mute is watched with a low-level input hook instead. Each press and
 //! release mutes or unmutes the native voice engine directly (no round trip through the
-//! webview, so the first syllable is not clipped), then is forwarded to the client as
-//! `global-key-down` / `global-key-up` so its state follows.
+//! webview, so the first syllable is not clipped), then is reported to the client over the
+//! channel its page handed `start_global_key_listen` (hold_channel.rs), so its state follows.
+//! Not as an app event: any page or frame allowed to emit events could fake one.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Mutex, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle};
 
-use tauri::{AppHandle, Emitter};
+use tauri::ipc::Channel;
+use tauri::AppHandle;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -36,18 +38,21 @@ static PUSH_TO_TALK: AtomicBool = AtomicBool::new(true);
 static NATIVE_HOLD: AtomicBool = AtomicBool::new(false);
 static HOOK: Mutex<Option<HookThread>> = Mutex::new(None);
 
-/// Starts reporting presses of `key_code`: a `KeyboardEvent.code` such as `"KeyV"`, or
-/// `"Mouse<n>"` for `MouseEvent.button` n. Replaces any previous binding. With `action`
-/// (`"push-to-talk"` or `"push-to-mute"`) presses also drive the native voice engine.
+/// Starts reporting presses of `key_code` (a `KeyboardEvent.code` such as `"KeyV"`, or
+/// `"Mouse<n>"` for `MouseEvent.button` n) to `on_key`, the calling page's channel, and to no
+/// other. Replaces any previous binding and channel. With `action` (`"push-to-talk"` or
+/// `"push-to-mute"`) presses also drive the native voice engine.
 #[tauri::command]
 pub fn start_global_key_listen(
     app: AppHandle,
     key_code: String,
     action: Option<String>,
+    on_key: Channel<crate::hold_channel::HoldKey>,
 ) -> Result<(), String> {
     let binding =
         Binding::parse(&key_code).ok_or_else(|| format!("unsupported key code: {key_code}"))?;
     APP.get_or_init(|| app);
+    crate::hold_channel::listen(on_key);
     match action.as_deref() {
         Some("push-to-talk") => {
             PUSH_TO_TALK.store(true, Ordering::Relaxed);
@@ -73,6 +78,7 @@ pub fn stop_global_key_listen() {
     if let Some(hook) = HOOK.lock().unwrap_or_else(PoisonError::into_inner).take() {
         hook.stop();
     }
+    crate::hold_channel::stop();
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -308,14 +314,14 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
 fn press() {
     if !HELD.swap(true, Ordering::Relaxed) {
         hold_native(true);
-        emit("global-key-down");
+        crate::hold_channel::report(true);
     }
 }
 
 fn release() {
     if HELD.swap(false, Ordering::Relaxed) {
         hold_native(false);
-        emit("global-key-up");
+        crate::hold_channel::report(false);
     }
 }
 
@@ -325,12 +331,6 @@ fn hold_native(down: bool) {
     }
     if let Some(app) = APP.get() {
         crate::voice::hold(app, PUSH_TO_TALK.load(Ordering::Relaxed), down);
-    }
-}
-
-fn emit(event: &str) {
-    if let Some(app) = APP.get() {
-        let _ = app.emit(event, ());
     }
 }
 

@@ -11,6 +11,8 @@ mod commands;
 mod dm_keys;
 #[cfg(windows)]
 mod global_keys;
+#[cfg(any(windows, test))]
+mod hold_channel;
 mod idle;
 mod ipc_origin;
 mod logs;
