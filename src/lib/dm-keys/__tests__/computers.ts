@@ -166,7 +166,15 @@ export class App06 {
     }
   }
 
+  /** Sends; the server stores it unless the account set up (then it drops it, and this throws). */
   async send(dmChannelId: string, otherUserId: string, text: string): Promise<DMMessage> {
+    const sent = await this.trySend(dmChannelId, otherUserId, text);
+    if (!sent) throw new Error("The server dropped it: the account set up, and a 0.6 app isn't one of its computers");
+    return sent;
+  }
+
+  /** Sends: what the server stored, or null if it dropped it (the account set up). */
+  async trySend(dmChannelId: string, otherUserId: string, text: string): Promise<DMMessage | null> {
     const key = await this.dmKey(dmChannelId, otherUserId);
     return this.server.sendDm(this.userId, dmChannelId, await encrypt(text, key!), 1, true);
   }

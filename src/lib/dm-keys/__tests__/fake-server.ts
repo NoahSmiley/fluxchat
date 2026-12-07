@@ -208,18 +208,29 @@ export class FakeServer {
   }
 
   /**
-   * As the gateway stores a DM; `oldApp` for a 0.6 app's session, which never says which computer
-   * it is; `id` as the app chose it (the server stores it once under that id), else a new one.
+   * As the gateway stores a DM; `id` as the app chose it (the server stores it once under that id),
+   * else a new one. `oldApp` for a session that never said which computer it is (a 0.6 app, or a
+   * fresh sign-in on a removed computer): once the account set up, the server drops what it sends
+   * (ws/handler/dm.rs send_dm), and this answers null. Without it, the server stores what it is
+   * given: as an honest server from one of the account's computers, or as a compromised one.
    */
-  sendDm(senderId: string, dmChannelId: string, ciphertext: string, mlsEpoch = 1, oldApp = false, id?: string): DMMessage {
+  sendDm(senderId: string, dmChannelId: string, ciphertext: string, mlsEpoch?: number, oldApp?: false, id?: string): DMMessage;
+  sendDm(senderId: string, dmChannelId: string, ciphertext: string, mlsEpoch: number, oldApp: boolean, id?: string): DMMessage | null;
+  sendDm(senderId: string, dmChannelId: string, ciphertext: string, mlsEpoch = 1, oldApp = false, id?: string): DMMessage | null {
     const pair = this.dms.get(dmChannelId);
     if (!pair?.includes(senderId)) throw new Error("not in this DM");
     if (id && this.messages.some((m) => m.id === id)) throw new Error("a message with that id is stored already");
-    const fromOldApp = oldApp && !this.legacy && this.user(senderId).backups.length > 0;
-    const message = { id: id ?? `m${this.messages.length + 1}`, dmChannelId, senderId, ciphertext, mlsEpoch, createdAt: tick(), ...(fromOldApp && { fromOldApp }) };
+    if (oldApp && !this.legacy && this.user(senderId).backups.length > 0) {
+      this.dropped++;
+      return null;
+    }
+    const message = { id: id ?? `m${this.messages.length + 1}`, dmChannelId, senderId, ciphertext, mlsEpoch, createdAt: tick() };
     this.messages.push(message);
     return message;
   }
+
+  /** DMs dropped because the sending session wasn't one of its set-up account's computers. */
+  dropped = 0;
 
   /**
    * A version put straight on the server, as a compromised server could (or a computer it lets
