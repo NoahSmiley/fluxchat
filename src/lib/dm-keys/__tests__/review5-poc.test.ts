@@ -210,4 +210,30 @@ describe("review 5 PoCs", () => {
       .then(() => "removed", (e: Error) => e.message);
     expect({ alert, putBack, removal }).toEqual({ alert: "server-behind", putBack: "put back", removal: "removed" });
   });
+
+  it("R5-5. after flux.db is restored from before Alice set up, her set-up computers say nothing, offer no way back, and can't write: not even to remove a stolen laptop", async () => {
+    const server = new FakeServer();
+    server.dm(DM, "alice", "bob");
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Laptop");
+    await mac.signIn("alice");
+    // The nightly backup of flux.db is taken here, the night before Alice set up.
+    const alice = server.user("alice");
+    const snapshot = { backups: [...alice.backups], current: alice.current, history: new Map(alice.history), verifiers: new Map(alice.verifiers) };
+    const recovery = generateRecoveryKey();
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await mac.signIn("alice");
+
+    // The disk dies and last night's flux.db is restored.
+    Object.assign(alice, snapshot);
+    await mac.signIn("alice");
+    const seen = { mode: mac.account.mode, alert: mac.account.alert };
+    const offer = await mac.account.restoreChange().catch(() => null);
+    const putBack = await mac.account.restoreServer(offer ? server.approve("alice") : undefined).then(() => "put back", (e: Error) => e.message);
+    const removal = await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"))
+      .then(() => "removed", (e: Error) => e.message);
+    expect({ ...seen, putBack, removal }).toEqual({ mode: "ready", alert: "server-behind", putBack: "put back", removal: "removed" });
+  });
 });
