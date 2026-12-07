@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type R
 import { useShallow } from "zustand/react/shallow";
 import { useChatStore, teardownChatEvents } from "@/stores/chat/index.js";
 import { useDMStore } from "@/stores/dm/index.js";
+import { startNotificationSync } from "@/stores/notificationSync.js";
 import { useUIStore } from "@/stores/ui.js";
 import { gateway } from "@/lib/ws.js";
 import { glide } from "@/lib/glide.js";
@@ -149,10 +150,13 @@ export function MainLayout() {
   useMainFloor(main);
 
   useEffect(() => {
+    // Before connecting: it loads the server's copy of the settings on each connect.
+    const stopNotificationSync = startNotificationSync();
     gateway.connect();
     loadServers();
     requestNotificationPermission();
     return () => {
+      stopNotificationSync();
       teardownChatEvents();
       gateway.disconnect();
     };

@@ -105,6 +105,12 @@ on test deployments, as test-signup does. docs/E2EE.md, "A fresh sign-in", has t
   channel's newest message too. A `read_state` from another device clears a channel's badges when it
   covers everything seen there, and otherwise asks for the counts again. Live messages count as before.
   The DM list shows no unread, so DMs' read states go unused here.
+- Notification settings are kept on the server as well (`src/stores/notificationSync.ts`, started with
+  the gateway after sign-in). On each connect the server's copy replaces this computer's; a change is
+  saved a moment after it is made (once for a run of changes); a save on another device arrives as
+  `notification_settings` and is taken at once. The store's own persisted copy stays, for when the
+  server can't be reached. The first time, a server that has none takes this computer's settings, if
+  it has any of its own; a server from before keeps nothing, and the settings stay this computer's.
 
 ## Desktop shell (`src-tauri/`)
 

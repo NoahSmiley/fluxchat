@@ -393,6 +393,8 @@ export type WSServerEvent =
   | { type: "dm_link"; from: number; payload: unknown }
   /** Your read point in a channel moved, on this device or another. */
   | { type: "read_state"; channelId: string; lastReadAt: string; lastReadMessageId: string }
+  /** You saved your notification settings on another device. */
+  | { type: "notification_settings"; settings: NotificationSettings }
   | { type: "error"; message: string };
 
 export type WSServerEventOf<T extends WSServerEvent["type"]> = Extract<WSServerEvent, { type: T }>;
@@ -407,4 +409,15 @@ export interface ReadState {
   unread: boolean;
   /** Of those, the ones that mention you (in a DM, all of them). */
   mentions: number;
+}
+
+/** Your notification settings as the server keeps them: src/stores/notifications.ts's persisted fields. */
+export interface NotificationSettings {
+  defaultChannelSetting: "all" | "only_mentions" | "none";
+  channelSettings: Record<string, "all" | "only_mentions" | "none" | "default">;
+  categorySettings: Record<string, "all" | "only_mentions" | "none">;
+  mutedChannels: Record<string, number>;
+  mutedCategories: Record<string, number>;
+  mutedMentionChannels: Record<string, boolean>;
+  mutedMentionCategories: Record<string, boolean>;
 }

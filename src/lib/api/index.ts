@@ -1,6 +1,6 @@
 import type {
   Attachment, Channel, CreateChannelRequest, CustomEmoji, DMChannel, DMMessage, Embed, EmojiFavorites,
-  ListeningSession, MemberRole, MemberWithUser, Message, MessagesPage, PaginatedResponse, ProfileUpdate,
+  ListeningSession, MemberRole, MemberWithUser, Message, MessagesPage, NotificationSettings, PaginatedResponse, ProfileUpdate,
   QueueItem, Reaction, ReadState, ReorderItem, Server, ServerWithRole, SessionUser, SoundboardSound, SpotifyAccount,
   SpotifyTrack, UpdateChannelRequest, UpdateServerRequest, UserProfile, YouTubeTrack
 } from "@/types/shared.js";
@@ -147,6 +147,11 @@ export const getReadStates = () => get<ReadState[]>("/me/read-states");
 
 /** The gateway's `ack`, for when it is down. */
 export const ackChannel = (channelId: string, messageId: string) => post(`/channels/${channelId}/ack`, { messageId });
+
+export const getNotificationSettings = () =>
+  get<{ settings: NotificationSettings; stored: boolean }>("/me/notification-settings");
+
+export const putNotificationSettings = (settings: NotificationSettings) => put("/me/notification-settings", settings);
 
 export const getDMChannels = () => get<DMChannel[]>("/dms");
 
