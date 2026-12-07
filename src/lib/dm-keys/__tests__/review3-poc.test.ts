@@ -3,13 +3,20 @@
 // or what was lost. Nothing here changes the implementation.
 import { describe, expect, it } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
-import type { KeyBackup, KeyBackupWrite } from "@/lib/api/dmKeys.js";
+import type { KeyBackup, KeyBackupWrite, PublicKeyHistory } from "@/lib/api/dmKeys.js";
 import { decrypt, deriveDMKey } from "@/lib/crypto.js";
 import { DMKeyAccount, type DMKeysApi } from "../account.js";
+import { Conversation, type MyKey, type TheirKey } from "../candidates.js";
 import { LinkRequester, LinkResponder, type LinkMessage } from "../link.js";
-import { importPrivate, importPublic, keyId, parseWireKey, randomBytes, toWireKey } from "../primitives.js";
+import {
+  fromBase64, generateDeviceKey, generateSigningKey, importPrivate, importPublic, keyId, parseWireKey, randomBytes, sign, toBase64Url,
+  toWireKey,
+} from "../primitives.js";
 import { generateRecoveryKey } from "../recovery-key.js";
-import { newStoredKey, sealRing, type Ring, type StoredKey } from "../ring.js";
+import {
+  deviceStatement, newStoredKey, openForDevice, openRing, sealForDevice, sealRing, type Ring, type RingDevice, type StoredKey,
+} from "../ring.js";
+import { writeFields } from "../versions.js";
 import { Computer } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
 
@@ -21,6 +28,51 @@ async function conversationKey(privateKey: StoredKey, wirePublic: string): Promi
 }
 
 const readOrNull = (ciphertext: string, key: CryptoKey) => decrypt(ciphertext, key).catch(() => null);
+
+/** A server whose answers to one user the test can rewrite (a malicious or compromised server). */
+function hostileServer(a = "alice", b = "bob") {
+  const server = new FakeServer();
+  server.dm(DM, a, b);
+  const honest = server.apiFor.bind(server);
+  const overrides = new Map<string, Partial<DMKeysApi>>();
+  server.apiFor = (userId: string) => {
+    const api = honest(userId);
+    return new Proxy(api, { get: (target, name: keyof DMKeysApi) => overrides.get(userId)?.[name] ?? target[name] });
+  };
+  return { server, honest, overrides };
+}
+
+async function myKeys(keys: StoredKey[]): Promise<MyKey[]> {
+  return Promise.all(keys.map(async (k) => ({ id: await keyId(k.publicKey), privateKey: await importPrivate(k.privateKey) })));
+}
+
+async function theirKeys(server: FakeServer, userId: string): Promise<TheirKey[]> {
+  const out: TheirKey[] = [];
+  for (const wire of server.user(userId).history.keys()) {
+    const jwk = parseWireKey(wire);
+    if (jwk) out.push({ id: await keyId(jwk), publicKey: await importPublic(jwk) });
+  }
+  return out;
+}
+
+/**
+ * What a computer of the account (here a stolen one, before it is removed) can write with the
+ * backup key it holds: `ring` in place of the latest version's, with the same account key and
+ * sealed key, sealed for every computer the ring lists. Put on the server directly, as R2-5 does,
+ * rather than rebuilt with the laptop's signature and write key (the server takes it from the
+ * laptop's own session, which holds both).
+ */
+async function writeAsMember(server: FakeServer, laptop: Computer, ring: Ring): Promise<void> {
+  const backupKey = fromBase64(laptop.account.local!.backupKey!);
+  const latest = (await laptop.api.getKeyBackup()).backup!;
+  const version = latest.version + 1;
+  const deviceKeys: Record<string, string> = {};
+  for (const d of ring.devices) deviceKeys[d.id] = await sealForDevice(backupKey, d, "alice", version);
+  server.inject("alice", {
+    publicKey: latest.publicKey, sealedKey: latest.sealedKey, deviceKeys, data: await sealRing(ring, backupKey, version), writer: null, signature: null,
+  }, (await writeFields(backupKey, null, "alice")).writeVerifier);
+  await server.settle();
+}
 
 describe("review 3 PoCs", () => {
   it("R3-1. a new computer takes a backup key from whoever answers its link request first: a server in the middle gives it a ring of its own, with nothing typed anywhere, and reads what it sends", async () => {
@@ -98,5 +150,102 @@ describe("review 3 PoCs", () => {
     const serverRead = sealed ? await readOrNull(sealed, await conversationKey(evil, server.user("bob").current!)) : null;
     expect({ joined, mode: laptop.mode, sendKeyIsTheServers: laptop.ring?.current === ring.current, serverRead })
       .toEqual({ joined: expect.anything(), mode: "locked", sendKeyIsTheServers: false, serverRead: null });
+  });
+
+  it("R3-2a. a computer about to be removed adds a computer of its own: the removal keeps it and seals it the new backup key", async () => {
+    const server = new FakeServer();
+    server.dm(DM, "alice", "bob");
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Stolen laptop");
+    const pc = new Computer(server, "Bob's PC");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await pc.signIn("bob");
+    await pc.account.setUp(generateRecoveryKey());
+    await mac.send(DM, "bob", "hi");
+    await server.settle();
+    // Alice saw her laptop join.
+    mac.account.dismissJoined();
+
+    // Before Alice notices, the thief writes one ordinary version from the laptop: the same ring
+    // and keys, plus a computer whose keys only the thief holds, named like Alice's own Mac. Its
+    // entry is signed by its own signing key, as a real computer's is.
+    const plantedKey = await generateDeviceKey();
+    const plantedSigning = await generateSigningKey();
+    const plantedId = toBase64Url(randomBytes(12));
+    const keys = { id: plantedId, publicKey: plantedKey.publicKey, signingKey: plantedSigning.publicKey };
+    const planted: RingDevice = {
+      ...keys, name: "Mac", platform: "macOS", fingerprint: null, addedAt: new Date().toISOString(),
+      proof: await sign(plantedSigning.privateKey, deviceStatement("alice", keys)),
+    };
+    const base = laptop.account.ring!;
+    await writeAsMember(server, laptop, { ...base, devices: [...base.devices, planted] });
+    // The Mac says "A computer was added to your account: Mac." once; that is all.
+    expect(mac.account.joined.map((d) => d.name)).toEqual(["Mac"]);
+
+    // Alice removes the stolen laptop, with a fresh approval and a new recovery key.
+    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await server.settle();
+    await pc.account.acknowledge("alice");
+    const secret = await pc.send(DM, "alice", "sent after the laptop was removed");
+
+    // The thief opens the removal's backup key with the planted computer's device key.
+    const backups = server.user("alice").backups;
+    const newest = backups[backups.length - 1];
+    let stolenRead: string | null = null;
+    if (newest.deviceKeys[plantedId]) {
+      const stolen = await openForDevice(newest.deviceKeys[plantedId], plantedKey.privateKey, "alice", plantedId, newest.version);
+      const loot = await openRing(newest.data, stolen, "alice", newest.version, await keyId(parseWireKey(newest.publicKey)!));
+      stolenRead = await new Conversation(DM, await myKeys(loot.keys), await theirKeys(server, "bob")).open(secret.ciphertext);
+    }
+    expect({ computersAfterRemoval: (await mac.account.devices()).map((d) => d.name).sort(), stolenRead })
+      .toEqual({ computersAfterRemoval: ["Mac"], stolenRead: null });
+  });
+
+  it("R3-2b. the same write plants an 'accepted' key for a contact, dated now (R2-5b's fix covers only future dates): after the removal, a server that hands it out reads what is sent, unwarned", async () => {
+    const { server, honest, overrides } = hostileServer();
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Stolen laptop");
+    const pc = new Computer(server, "Bob's PC");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await pc.signIn("bob");
+    await pc.account.setUp(generateRecoveryKey());
+    await mac.send(DM, "bob", "hi");
+    await server.settle();
+
+    const evil = await newStoredKey();
+    const evilWire = toWireKey(evil.publicKey);
+    const evilId = await keyId(evil.publicKey);
+    await new Promise((r) => setTimeout(r, 5));
+    const base = laptop.account.ring!;
+    await writeAsMember(server, laptop, {
+      ...base,
+      contacts: {
+        ...base.contacts,
+        bob: { ...base.contacts.bob, keyId: evilId, publicKey: evilWire, setUp: true, seenAt: new Date().toISOString(), seen: [evilId] },
+      },
+    });
+    // Alice removes the laptop before her Mac looks at Bob's key again.
+    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await server.settle();
+
+    // From now on the server hands out the planted key as Bob's, to Alice only.
+    overrides.set("alice", {
+      getPublicKeys: async (id): Promise<PublicKeyHistory> => {
+        const real = await honest("alice").getPublicKeys(id);
+        return id === "bob" ? { ...real, current: evilWire, keys: [{ publicKey: evilWire }, ...real.keys] } : real;
+      },
+    });
+    await mac.signIn("alice");
+    const secret = await mac.send(DM, "bob", "something private").catch(() => null);
+    const read = secret ? await readOrNull(secret.ciphertext, await conversationKey(evil, server.user("alice").current!)) : null;
+    expect({ warned: mac.account.notices.has("bob"), read }).toEqual({ warned: true, read: null });
   });
 });
