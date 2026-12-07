@@ -938,7 +938,8 @@ notifications with the app badge; voice and DMs come later.
   Tests make no sound: the simulator's keyboard clicks and lock sound are off, the app runs with
   `-FluxSilent` (videos muted, web players unable to start), and the fake push service leaves out
   every push's sound. Debug builds talk to 127.0.0.1:5250 (`-FluxServerURL` points them elsewhere);
-  release builds talk to flux.athion.me.
+  release builds talk to flux.athion.me. `ios/scripts/install.sh` puts a release build on a phone
+  over the network with devicectl.
 
 ## Deployment and releases
 
@@ -950,6 +951,21 @@ notifications with the app badge; voice and DMs come later.
   on networks that block both can't join calls, enable LiveKit's built-in TURN over TLS (`turn:` in
   `livekit-server/livekit.yaml`: `enabled: true`, a `domain` with a certificate, `tls_port: 5349` or
   443 behind Caddy's TLS passthrough) and open that port; clients then fall back to it on their own.
+- **iPhone app (TestFlight).** `ios/scripts/testflight.sh --check` builds an unsigned Release archive
+  and checks what an upload needs (the extension embedded with the app's version, flux.athion.me, the
+  icon, launch screen, background mode, intents, usage strings, both privacy manifests, no debug-only
+  code). `testflight.sh --registered` archives, exports with `app-store-connect` to a file
+  (`ios/scripts/ExportOptions.plist`, signed by Xcode's account) and uploads with `xcrun altool` and
+  the App Store Connect API key QH65JF3WYG, as Volumes does. TestFlight build N is version 0.1.0 (N):
+  each upload needs a higher `CURRENT_PROJECT_VERSION` (or `--build N`). Before the first upload
+  Apple needs, besides the record and testers: `me.athion.flux` registered with Push Notifications,
+  App Groups (`group.me.athion.flux`) and Communication Notifications, `me.athion.flux.notifications`
+  with App Groups, and the APNs key on the server (`APNS_KEY_PATH`, `APNS_KEY_ID`, `APNS_TEAM_ID`).
+  Export compliance (`ITSAppUsesNonExemptEncryption`) is the owner's answer and is unset: build 1
+  uses only Apple's HTTPS, which is exempt (`false`); from build 2 calls use MLS and WebRTC's own
+  encryption, standard algorithms outside Apple's, so the answer changes then. The App Privacy answers
+  follow the app's privacy manifest: user id, email address, photos or videos and other user content,
+  linked to the account, for app functionality only, no tracking.
 - **Desktop app.** Pushing a `v*` tag runs `.github/workflows/release.yml`. It builds the Windows NSIS
   installer and the macOS DMG, signs the updater artifacts with the minisign key whose public half is in
   `tauri.conf.json`, and publishes a GitHub release with `latest.json`. Beta and RC tags become

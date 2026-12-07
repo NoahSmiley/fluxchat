@@ -13,6 +13,8 @@ settings:
   base:
     DEVELOPMENT_TEAM: "8656625Z2P"
     CODE_SIGN_STYLE: Automatic
+    # TestFlight build N uploads as 0.1.0 (N): raise the build number for every upload
+    # (ios/scripts/testflight.sh --build N does it for one run).
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "6.0"
@@ -20,7 +22,7 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     DEAD_CODE_STRIPPING: YES
     # "-wildcard" signs with only what the team's wildcard profile can carry (no push, no App
-    # Group), for a phone before me.athion.flux and its extension are registered.
+    # Group), for a phone before me.athion.flux and its extension are registered (install.sh).
     FLUX_ENTITLEMENTS: ""
 targets:
   Flux:
@@ -69,6 +71,9 @@ targets:
           NSAllowsLocalNetworking: true
         FluxServerURL: "$(FLUX_SERVER_URL)"
         FluxKeychainGroup: "$(AppIdentifierPrefix)me.athion.flux"
+        # Export compliance: the owner's answer (docs/ARCHITECTURE.md, "TestFlight") goes here once
+        # given, so uploads stop asking. For build 1, which uses only Apple's HTTPS, it would be:
+        # ITSAppUsesNonExemptEncryption: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: me.athion.flux
