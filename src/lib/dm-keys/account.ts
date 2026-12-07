@@ -1325,7 +1325,9 @@ export class DMKeyAccount {
       if (!taken) continue;
       // The keys this computer counts for them: on first meeting them, the ones it then has.
       if (!local.contactKeys?.[id]) this.countHere(id, await this.idsOf(mine ?? taken));
-      contacts[id] = await this.countedOnly(id, taken);
+      // The keys of theirs that opened messages here stay, whichever entry is taken.
+      const opened = [...new Set([...(mine?.opened ?? []), ...(taken.opened ?? [])])].slice(-MAX_OPENED);
+      contacts[id] = await this.countedOnly(id, opened.length ? { ...taken, opened } : taken);
     }
     if (tampered) this.raise("tampered");
     return { ...ring, devices, removedDevices: [...removed], contacts };
@@ -1985,6 +1987,10 @@ export class DMKeyAccount {
   private async remember(userId: string, contact: ContactKey, sync = true): Promise<void> {
     const local = this.local;
     if (!local) return;
+    // Whatever is kept for them now, the keys of theirs that opened messages stay (an accepted key
+    // change, or a notice made before a message opened, doesn't cost one).
+    const opened = [...new Set([...(this.contacts()[userId]?.opened ?? []), ...(contact.opened ?? [])])].slice(-MAX_OPENED);
+    if (opened.length) contact = { ...contact, opened };
     // What this computer keeps for them itself (from the server, or accepted here) counts here.
     this.countHere(userId, await this.idsOf(contact));
     local.contacts = { ...local.contacts, [userId]: contact };
