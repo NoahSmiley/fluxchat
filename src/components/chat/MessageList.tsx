@@ -25,9 +25,9 @@ const EmojiPicker = lazy(() => import("@/components/EmojiPicker.js"));
 const LOAD_MORE_PX = 400;
 const FLASH_MS = 1_600;
 
-/** What's open on a message: its More menu, or the reaction picker. */
+/** What's open on a message: its menu (from a right-click, or the toolbar's More), or the reaction picker. */
 type Overlay =
-  | { kind: "menu"; messageId: string; x: number; y: number; link: string | null; imageSrc: string | null }
+  | { kind: "menu"; messageId: string; x: number; y: number; link: string | null; imageSrc: string | null; besideToolbar: boolean }
   | { kind: "picker"; messageId: string; anchor: HTMLElement };
 
 /** The reading state of the open channel, reset when it changes. */
@@ -266,6 +266,17 @@ export function MessageList() {
     }
   }, [byId, capsFor, activeChannelId, startReply, nameOf, startEditing, membersById, selfId, self?.image]);
 
+  /** A message's menu: everything from a right-click, the rest of it from the toolbar's More. */
+  const menuFor = (msg: Message, from: { besideToolbar: boolean; link?: string | null; imageSrc?: string | null }) => (
+    messageMenuEntries(capsFor(msg, { link: from.link, imageSrc: from.imageSrc }), {
+      react: () => act(msg.id, "react", rowElement(scrollRef.current, msg.id)?.querySelector<HTMLElement>(".msg-toolbar button")),
+      reply: () => act(msg.id, "reply"),
+      edit: () => act(msg.id, "edit"),
+      copyText: () => act(msg.id, "copy"),
+      remove: () => act(msg.id, "delete"),
+    }, { besideToolbar: from.besideToolbar })
+  );
+
   const onRowContextMenu = useCallback((e: MouseEvent<HTMLDivElement>, id: string) => {
     e.preventDefault();
     const target = e.target as HTMLElement;
@@ -274,6 +285,7 @@ export function MessageList() {
       kind: "menu", messageId: id, x: e.clientX, y: e.clientY,
       link: target.closest("a")?.href ?? null,
       imageSrc: isImage ? target.src : null,
+      besideToolbar: false,
     });
   }, []);
 
@@ -470,10 +482,10 @@ export function MessageList() {
                       onReact={(el) => act(msg.id, "react", el)}
                       onReply={() => act(msg.id, "reply")}
                       onEdit={() => act(msg.id, "edit")}
-                      onMore={(el) => {
+                      onMore={menuFor(msg, { besideToolbar: true }).length > 0 ? (el) => {
                         const rect = el.getBoundingClientRect();
-                        setOverlay({ kind: "menu", messageId: msg.id, x: rect.right, y: rect.bottom + 4, link: null, imageSrc: null });
-                      }}
+                        setOverlay({ kind: "menu", messageId: msg.id, x: rect.right, y: rect.bottom + 4, link: null, imageSrc: null, besideToolbar: true });
+                      } : undefined}
                     />
                   )
                 ) : undefined}
@@ -533,13 +545,7 @@ export function MessageList() {
           aria-label="Message actions"
           // An item may open the picker in the menu's place; only close what is still the menu.
           onClose={() => setOverlay((o) => (o?.kind === "menu" ? null : o))}
-          items={messageMenuEntries(capsFor(overlayMsg, { link: overlay.link, imageSrc: overlay.imageSrc }), {
-            react: () => act(overlayMsg.id, "react", rowElement(scrollRef.current, overlayMsg.id)?.querySelector<HTMLElement>(".msg-toolbar button")),
-            reply: () => act(overlayMsg.id, "reply"),
-            edit: () => act(overlayMsg.id, "edit"),
-            copyText: () => act(overlayMsg.id, "copy"),
-            remove: () => act(overlayMsg.id, "delete"),
-          })}
+          items={menuFor(overlayMsg, overlay)}
         />
       )}
 

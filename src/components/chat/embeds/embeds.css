@@ -8,8 +8,9 @@
   display: none;
 }
 
-/* A message that is only a link to an image, GIF or video shows the media instead of the link. */
-.msg:has(.msg-embeds > .embed-slot[data-bare]:only-child) .msg-body[data-link-only] {
+/* A message that is only a link shows its embed instead of the link: an image, GIF or video, or a
+   card whose title links to the page. */
+.msg:has(.msg-embeds > .embed-slot[data-stands-in]:only-child) .msg-body[data-link-only] {
   display: none;
 }
 

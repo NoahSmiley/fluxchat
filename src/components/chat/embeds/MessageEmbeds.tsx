@@ -24,7 +24,7 @@ function EmbedView({ layout }: { layout: EmbedLayout }) {
 /** One embed, with the author's remove control. */
 function Slot({ layout, onRemove }: { layout: EmbedLayout; onRemove?: (skipConfirm: boolean) => void }) {
   return (
-    <div className="embed-slot" data-bare={replacesLink(layout) || undefined}>
+    <div className="embed-slot" data-stands-in={replacesLink(layout) || undefined}>
       <EmbedView layout={layout} />
       {onRemove && (
         <IconButton
