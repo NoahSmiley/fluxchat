@@ -1013,6 +1013,17 @@ notifications with the app badge; voice and DMs come later.
   `tauri.conf.json`, and publishes a GitHub release with `latest.json`. Beta and RC tags become
   prereleases and refresh the rolling `latest-beta` release, which clients on the beta channel follow.
   Release builds bake in the server address from `.env.production`.
+- **The installers' look** (docs/DESIGN.md, "Installers"). The DMG's window is `bundle.macOS.dmg` in
+  `tauri.conf.json` with its background in `src-tauri/dmg/background.tiff`. Tauri lays that window out
+  with Finder and skips the step whenever `CI` is set, so the release workflow sets
+  `TAURI_BUNDLER_DMG_IGNORE_CI=true`. The Windows installer is built from `src-tauri/windows/installer.nsi`
+  (`bundle.windows.nsis.template`): Tauri's own template from the pinned CLI with only its page layer
+  changed, each change marked "Flux:", and the pages in `src-tauri/windows/flux-ui.nsh` (the installer
+  hooks file), drawing `src-tauri/windows/art/*.bmp` and Inter from `src-tauri/windows/fonts`. A new
+  `@tauri-apps/cli` brings a new template: merge it into ours and move the version pin at its top
+  (`src/lib/__tests__/installers.test.ts` fails until then). The art is drawn in
+  `scripts/installer-art/draw.mjs`; `node scripts/installer-art/build.mjs` (macOS) rasterizes it into
+  those files, and `scripts/installer-art/fonts.py` makes the two static Inter fonts.
 
 ## Security notes
 

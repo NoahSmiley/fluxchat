@@ -431,6 +431,51 @@ only and portrait. It differs only where touch needs it:
   unread DM messages. Reading on any device lowers it, and takes the notifications it covers off the
   lock screen.
 
+## Installers
+
+The Mac disk image and the Windows installer are Athion's, not the toolkits' stock ones: black, the
+Athion mark in the corner, plain words, and a patent drawing in athion.me's line (white hairlines, mono
+reference numerals, a spaced "FIG." label) made for each window, never reused. The drawings are in
+`scripts/installer-art/draw.mjs`; how they are built and shipped is in docs/ARCHITECTURE.md, "The
+installers' look".
+
+- **Mac disk image.** A 660 x 400 window with Flux at 170, 176 and Applications at 490, 176 (Tauri
+  draws the icons at 128 pt). The background is FIG. 1: the install itself, the two icons as parts 10
+  and 12, the path Flux takes between them (14) ending in the right-angled head of Flux's own arrows,
+  and one line, "To install, drag Flux into Applications." Finder writes the icons' names in black over
+  any background picture, in dark mode too, so on black they vanish: that line names both, and nothing
+  is drawn where the names sit (the hidden black text would cut it). The title bar takes the window's
+  top 32 pt, so the art is laid out for the 660 x 368 that shows. The background is one TIFF holding the
+  1x and 2x pictures. The disk's own icon is the app's: Tauri has no separate one.
+- **Windows installer.** Black throughout, the title bar too (on Windows 11; Windows 10 keeps its dark
+  grey), Inter for the words, and the Flux mark drawn as a machined part: taken apart on the first page
+  (FIG. 1), closing up while it installs, assembled when it's installed (FIG. 2), in phantom lines in
+  the uninstaller (FIG. 3). The pages:
+  - **Welcome:** "Flux", what it is in three lines, where it goes (the folder, and Change… to pick
+    another; Flux goes in its own folder inside it), Cancel and Install. There is no separate folder
+    page. When Flux is already installed, Install says Next and Tauri's choices follow on their own page.
+  - **Installing:** "Installing Flux", a 2 px white line filling a dim track, and under it NSIS's
+    status line, quiet, which also says what failed if anything does; Cancel waits beside it for that.
+    There is no file-by-file list. It moves on by itself.
+  - **Updating:** the same page, "Updating Flux" with "Flux opens again when it's done." It is the only
+    window an update shows, and it closes itself.
+  - **Finished:** "Flux is installed", Open Flux and Add Flux to the desktop (both ticked), and Done.
+  - **Uninstaller:** "Uninstall Flux", what goes and what stays ("Your account and messages stay on
+    the server."), "Also delete its settings and data" (unticked), Cancel and Uninstall; then its
+    progress page, with Close when it's done.
+- **Layout.** In 100% pixels, the art's own: a 497 x 361 client, the page in its top 314 with the words
+  in a 230 px column on the left and the figure on the right, and 88 x 28 buttons in the strip below,
+  the primary one at the right edge. The window takes that size at the nearest of 100, 125, 150 and
+  200% (175% and above use 200%), with a bitmap of the art for each, so nothing is stretched.
+- **What Windows draws.** The buttons, check boxes and radio buttons, in its own dark style (their
+  shape, hover, focus ring and the tick's colour are Windows'), the title bar, and the folder picker; we
+  set their words, sizes and places. Before Windows 10 1809 those controls come out light on the black
+  page. A check box's words are ours beside it, since a themed check box won't take a text colour, and
+  clicking them ticks it too. The progress bar is Windows' with its visual style taken off, so it takes
+  our colours. The folder and the status line, which are not our words, are in Segoe UI; Inter is
+  carried in the installer for this process only, and Segoe UI stands in if it can't be loaded.
+- **Icons.** The installer and the uninstaller both wear Flux's icon.
+
 ## Removed
 
 The animated app border and avatar ring styles (the server no longer stores the ring fields either),

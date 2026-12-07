@@ -105,6 +105,10 @@ notarized.
 
 Icons are generated from `src-tauri/icons/flux-icon.svg` with `npx tauri icon src-tauri/icons/flux-icon.svg`.
 
+The installers' look (the DMG's window and background, the Windows installer's pages) is in
+`src-tauri/dmg` and `src-tauri/windows`, drawn by `scripts/installer-art`; docs/ARCHITECTURE.md, "The
+installers' look", says how it is built and kept in step with the Tauri CLI.
+
 ## Deploying the server
 
 `docker-compose.yml` runs the server image (built from `Dockerfile`) next to a LiveKit container. It reads
