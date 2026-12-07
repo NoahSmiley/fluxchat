@@ -11,7 +11,7 @@ import { fromBase64, importPrivate, importPublic, keyId, parseWireKey, toWireKey
 import { generateRecoveryKey } from "../recovery-key.js";
 import { newStoredKey, openRing, sealForDevice, sealRing, type Ring, type StoredKey } from "../ring.js";
 import { signVersion, writeFields } from "../versions.js";
-import { App06, Computer } from "./computers.js";
+import { App06, Computer, link } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
 
 const DM = "dm-ab";
@@ -395,5 +395,43 @@ describe("review 5 PoCs", () => {
     await server.settle();
     expect({ unlock, again, laptopReads: await laptop.read(fromBefore, "bob") })
       .toEqual({ unlock: "Failed to fetch", again: "ready", laptopReads: "the flat's wifi password is hunter2" });
+  });
+
+  it("R5-10. a computer the thief links from the stolen laptop is announced only in memory: one restart of Alice's app and nothing ever says it joined, and it reads on after the laptop's removal", async () => {
+    const server = new FakeServer();
+    server.dm(DM, "alice", "bob");
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Stolen laptop");
+    // The thief's own machine, which it names as Alice's is.
+    const thief = new Computer(server, "Mac");
+    const bobPc = new Computer(server, "Bob's PC");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await bobPc.signIn("bob");
+    await bobPc.account.setUp(generateRecoveryKey());
+    await mac.signIn("alice");
+    mac.account.dismissJoined();
+    // The thief signs in to Flux on its machine (approving the sign-in in the laptop's browser,
+    // which is signed in to Athion), and links it from the laptop with the app's own Add a
+    // computer, typing both codes: the honest server takes it, as it does any link.
+    await thief.signIn("alice");
+    await link(thief, laptop);
+    await server.settle();
+    const whileRunning = mac.account.joined.map((d) => d.name);
+    // Alice's Mac restarts (an update, a reboot) before she opens a DM and sees the notice.
+    await mac.signIn("alice");
+    const afterRestart = mac.account.joined.map((d) => d.name);
+    // She learns the laptop was stolen and removes it.
+    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await server.settle();
+    await bobPc.account.acknowledge("alice");
+    const secret = await bobPc.send(DM, "alice", "sent after the laptop was removed");
+    await thief.signIn("alice");
+    const thiefReads = await thief.read(secret, "bob");
+    expect({ whileRunning, afterRestart, computers: (await mac.account.devices()).map((d) => d.name), thiefReads })
+      .toEqual({ whileRunning: ["Mac"], afterRestart: ["Mac"], computers: ["Mac", "Mac"], thiefReads });
   });
 });
