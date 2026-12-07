@@ -1,0 +1,253 @@
+/*
+ * Polls (docs/DESIGN.md, "Chat"). A poll is a hairline card under the author's line, like an
+ * embed's, with no color on its edge. Its answers are rows you pick, with a radio or checkbox
+ * look; after you vote, or at its end, each row shows its share as a quiet bar behind it: yours in
+ * the accent tint, the others in a neutral one. Tokens only.
+ */
+
+.poll {
+  box-sizing: border-box;
+  width: min(100%, 440px);
+  margin-top: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+}
+
+.poll-question {
+  font-size: var(--font-lg);
+  line-height: var(--leading-lg);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.poll-hint {
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+}
+
+.poll-answers {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  margin-top: var(--space-3);
+}
+
+.poll-answer {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  box-sizing: border-box;
+  min-height: 40px;
+  padding: var(--space-2) var(--space-3);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  color: var(--text-primary);
+  transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
+}
+
+.poll-answer-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ── Picking ── */
+
+label.poll-answer {
+  cursor: pointer;
+}
+label.poll-answer:hover {
+  background: var(--bg-hover);
+}
+label.poll-answer[data-checked] {
+  border-color: var(--accent-line);
+}
+label.poll-answer[data-closed] {
+  cursor: default;
+  background: none;
+  color: var(--text-secondary);
+}
+
+.poll-check {
+  appearance: none;
+  -webkit-appearance: none;
+  display: grid;
+  place-content: center;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  border: 1.5px solid var(--text-muted);
+  border-radius: var(--radius-pill);
+  background: none;
+  cursor: inherit;
+  transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
+}
+.poll-check[type="checkbox"] {
+  border-radius: var(--radius-xs);
+}
+.poll-check:checked {
+  border-color: var(--accent);
+}
+.poll-check[type="radio"]:checked::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+.poll-check[type="checkbox"]:checked {
+  background: var(--accent);
+}
+.poll-check[type="checkbox"]:checked::before {
+  content: "";
+  width: 8px;
+  height: 4px;
+  margin-top: -2px;
+  border-left: 2px solid var(--on-accent);
+  border-bottom: 2px solid var(--on-accent);
+  transform: rotate(-45deg);
+}
+.poll-check:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+.poll-check:disabled {
+  opacity: 0.5;
+}
+
+/* ── Results ── */
+
+.poll-bar {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  transform-origin: left center;
+  transform: scaleX(var(--share));
+  background: var(--bg-modifier-active);
+  transition: transform var(--dur-3) var(--ease-out);
+}
+.poll-answer[data-mine] .poll-bar {
+  background: var(--accent-soft);
+}
+
+.poll-mine {
+  flex-shrink: 0;
+  width: var(--icon-dense);
+  height: var(--icon-dense);
+  margin-left: calc(-1 * var(--space-1));
+  color: var(--accent);
+}
+
+.poll-numbers {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+}
+.poll-count {
+  color: var(--text-muted);
+}
+.poll-share {
+  min-width: 4ch;
+  text-align: right;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+/* ── The line under it ── */
+
+.poll-footer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+  margin-top: var(--space-3);
+}
+
+.poll-status {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+}
+
+.poll-actions {
+  display: flex;
+  gap: var(--space-1);
+  flex-shrink: 0;
+}
+
+/* Search results show a poll as its question, after this mark. */
+.poll-mark {
+  width: var(--icon-dense);
+  height: var(--icon-dense);
+  margin-right: var(--space-1-5);
+  vertical-align: -3px;
+  color: var(--text-muted);
+}
+
+/* ── Create poll ── */
+
+.poll-form-answers {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.poll-form-answer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.poll-form-answer > .ui-input {
+  flex: 1;
+}
+/* Room for the remove buttons once there are any, so the fields stay aligned. */
+.poll-form-answer-spacer {
+  flex-shrink: 0;
+  width: 28px;
+}
+
+.poll-form-add {
+  align-self: flex-start;
+}
+
+.poll-form-rows {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+}
+
+.poll-form-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-height: 48px;
+  border-bottom: 1px solid var(--border);
+}
+.poll-form-row:last-child {
+  border-bottom: none;
+}
+
+.poll-form-row-label {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}

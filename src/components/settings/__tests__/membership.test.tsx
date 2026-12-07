@@ -1,0 +1,117 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { act } from "react";
+import type { MemberRole, MemberWithUser, ServerWithRole } from "@/types/shared.js";
+
+vi.mock("@/lib/api/index.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api/index.js")>()),
+  removeMember: vi.fn(async () => undefined),
+  leaveServer: vi.fn(async () => undefined),
+  getDMChannels: vi.fn(async () => []),
+}));
+vi.mock("@/lib/ws.js", () => ({
+  gateway: { send: vi.fn(() => true), on: vi.fn(() => () => {}), onConnect: vi.fn(() => () => {}), getStatus: () => "open", onStatus: () => () => {} },
+}));
+
+import * as api from "@/lib/api/index.js";
+import { useAuthStore } from "@/stores/auth.js";
+import { useChatStore } from "@/stores/chat/index.js";
+import { useDMStore } from "@/stores/dm/store.js";
+import { useUIStore } from "@/stores/ui.js";
+import { ServerMembersTab } from "@/components/settings/ServerMembersTab.js";
+import { ServerOverviewTab } from "@/components/settings/ServerOverviewTab.js";
+import { container, render, root, setupRender } from "@/test/render.js";
+
+setupRender();
+
+const member = (userId: string, username: string, role: MemberRole): MemberWithUser => ({
+  userId, serverId: "s1", role, joinedAt: "", username, image: null, bannerCss: null,
+});
+const MEMBERS = [member("u0", "noah", "owner"), member("u1", "tim", "admin"), member("u2", "maya", "admin"), member("u3", "jordan", "member")];
+const server = (role: MemberRole): ServerWithRole => ({ id: "s1", name: "flux", ownerId: "u0", createdAt: "2026-12-01", role });
+
+/** The row actions on each member's row, by name. */
+function actions() {
+  return Object.fromEntries([...container.querySelectorAll(".member-row")].map((row) => [
+    row.querySelector(".settings-row-label")!.firstChild!.textContent,
+    [...row.querySelectorAll("button")].map((b) => b.textContent),
+  ]));
+}
+const rowOf = (name: string) => [...container.querySelectorAll(".member-row")]
+  .find((row) => row.querySelector(".settings-row-label")!.firstChild!.textContent === name)!;
+const rowButton = (name: string, label: string) => [...rowOf(name).querySelectorAll("button")].find((b) => b.textContent === label)!;
+const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+const dialogButton = (label: string) => [...dialog()!.querySelectorAll("button")].find((b) => b.textContent === label)!;
+
+const INITIAL = useChatStore.getState();
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  useChatStore.setState(INITIAL, true);
+  useDMStore.setState({ showingDMs: false });
+  useChatStore.setState({ servers: [server("owner")], activeServerId: "s1", members: MEMBERS });
+});
+
+describe("Members: removing someone", () => {
+  it("lets the owner remove anyone else, and an admin only members", () => {
+    useAuthStore.setState({ user: { id: "u0", email: "", username: "noah" } });
+    render(<ServerMembersTab server={server("owner")} />);
+    expect(actions()).toEqual({
+      noah: [], tim: ["Demote", "Remove"], maya: ["Demote", "Remove"], jordan: ["Promote", "Remove"],
+    });
+
+    act(() => root.unmount());
+    container.remove();
+    useAuthStore.setState({ user: { id: "u1", email: "", username: "tim" } });
+    render(<ServerMembersTab server={server("admin")} />);
+    expect(actions()).toEqual({ noah: [], tim: [], maya: ["Demote"], jordan: ["Promote", "Remove"] });
+  });
+
+  it("offers a member nothing to do to anyone", () => {
+    useAuthStore.setState({ user: { id: "u3", email: "", username: "jordan" } });
+    render(<ServerMembersTab server={server("member")} />);
+    expect(Object.values(actions()).flat()).toEqual([]);
+  });
+
+  it("asks first, says they can't come back, and removes them on Remove", async () => {
+    useAuthStore.setState({ user: { id: "u0", email: "", username: "noah" } });
+    render(<ServerMembersTab server={server("owner")} />);
+    act(() => rowButton("jordan", "Remove").click());
+    expect(api.removeMember).not.toHaveBeenCalled();
+    expect(dialog()?.querySelector(".ui-dialog-title")?.textContent).toBe("Remove jordan");
+    expect(dialog()?.textContent).toContain("There are no invites, so they can't rejoin.");
+
+    await act(async () => dialogButton("Remove").click());
+    expect(api.removeMember).toHaveBeenCalledWith("s1", "u3");
+  });
+
+  it("says why when the server refuses", async () => {
+    vi.mocked(api.removeMember).mockRejectedValueOnce(new Error("Only the owner can remove an admin"));
+    useAuthStore.setState({ user: { id: "u0", email: "", username: "noah" } });
+    render(<ServerMembersTab server={server("owner")} />);
+    act(() => rowButton("tim", "Remove").click());
+    await act(async () => dialogButton("Remove").click());
+    expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe("Only the owner can remove an admin");
+  });
+});
+
+describe("Overview: leaving", () => {
+  it("says plainly that there is no way back", () => {
+    useAuthStore.setState({ user: { id: "u3", email: "", username: "jordan" } });
+    render(<ServerOverviewTab server={server("member")} />);
+    expect(container.textContent).toContain("There are no invites, so you can't rejoin.");
+    expect(container.textContent).not.toContain("invite code");
+  });
+
+  it("drops the server and lands in your direct messages", async () => {
+    useAuthStore.setState({ user: { id: "u3", email: "", username: "jordan" } });
+    useUIStore.setState({ settingsOpen: true });
+    render(<ServerOverviewTab server={server("member")} />);
+    const leave = [...container.querySelectorAll("button")].find((b) => b.textContent === "Leave server")!;
+    await act(async () => leave.click());
+
+    expect(api.leaveServer).toHaveBeenCalledWith("s1");
+    expect(useChatStore.getState()).toMatchObject({ servers: [], activeServerId: null, members: [] });
+    expect(useDMStore.getState().showingDMs).toBe(true);
+    expect(useUIStore.getState().settingsOpen).toBe(false);
+  });
+});

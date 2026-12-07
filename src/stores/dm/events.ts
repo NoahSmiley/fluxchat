@@ -1,6 +1,7 @@
 import type { DMMessage } from "@/types/shared.js";
 import { gateway } from "@/lib/ws.js";
 import { playMessageSound, showDesktopNotification } from "@/lib/notifications.js";
+import { plainTextOf } from "@/lib/markdown.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/store.js";
 import { useCryptoStore } from "@/stores/crypto.js";
@@ -32,7 +33,7 @@ async function receiveDM(message: DMMessage) {
   if (!self || message.senderId === self.id) return;
   if (message.dmChannelId === useDMStore.getState().activeDMChannelId && document.hasFocus()) return;
   playMessageSound();
-  showDesktopNotification(dm?.otherUser.username ?? "Someone", text);
+  showDesktopNotification(dm?.otherUser.username ?? "Someone", plainTextOf(text));
 }
 
 gateway.on((event) => {

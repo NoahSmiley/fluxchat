@@ -89,7 +89,7 @@ export function isEmojiOnly(text: string, customEmojis: CustomEmoji[]): boolean 
 function customEmojiImg(emoji: CustomEmoji, apiBase: string, uploader?: string): string {
   const label = escapeHtml(`:${emoji.name}:`);
   const uploaderAttr = uploader === undefined ? "" : ` data-uploader="${escapeHtml(uploader)}"`;
-  return `<img src="${customEmojiUrl(emoji, apiBase)}" alt="${label}" class="custom-emoji" title="${label}"${uploaderAttr}>`;
+  return `<img src="${escapeHtml(customEmojiUrl(emoji, apiBase))}" alt="${label}" class="custom-emoji" title="${label}"${uploaderAttr}>`;
 }
 
 /** Escaped text with known `:name:` custom emoji and native emoji rendered as images. */

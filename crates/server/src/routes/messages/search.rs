@@ -76,7 +76,8 @@ pub async fn search_server_messages(
     // SEARCHES_AT_ONCE of them run, so the pool always has room for the rest.
     let _slot = state.search_slots.acquire().await?;
     let mut sql = QueryBuilder::<Sqlite>::new(
-        "SELECT m.id, m.channel_id, m.sender_id, m.content, m.created_at, m.edited_at, m.embeds, m.suppress_embeds
+        "SELECT m.id, m.channel_id, m.sender_id, m.content, m.created_at, m.edited_at, m.embeds, m.suppress_embeds,
+                m.pinned_at, m.pinned_by, m.forward
          FROM messages m
          JOIN channels c ON c.id = m.channel_id
          WHERE c.server_id = ",
@@ -129,7 +130,8 @@ pub async fn search_server_messages(
     };
     sql.push(order).push_bind(MAX_RESULTS);
 
-    let messages = sql.build_query_as::<Message>().fetch_all(&state.db).await?;
+    let mut messages = sql.build_query_as::<Message>().fetch_all(&state.db).await?;
+    crate::polls::attach(&state.db, &user.id, &mut messages).await?;
     Ok(Json(SearchResults {
         items: with_attachments(&state.db, messages).await?,
     }))

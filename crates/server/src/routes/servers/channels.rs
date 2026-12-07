@@ -4,9 +4,11 @@ use axum::{
     Json,
 };
 use serde::Deserialize;
+use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::audit::{self, Action, Target};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::membership;
@@ -60,12 +62,13 @@ pub(super) fn can_manage(channel: &Channel, user_id: &str, role: Option<&str>) -
     })
 }
 
+/// A channel of the server; never a thread (crate::threads), which its own routes manage.
 pub(super) async fn find_channel(
     db: &sqlx::SqlitePool,
     server_id: &str,
     channel_id: &str,
 ) -> sqlx::Result<Option<Channel>> {
-    sqlx::query_as("SELECT * FROM channels WHERE id = ? AND server_id = ?")
+    sqlx::query_as("SELECT * FROM channels WHERE id = ? AND server_id = ? AND type != 'thread'")
         .bind(channel_id)
         .bind(server_id)
         .fetch_optional(db)
@@ -73,6 +76,9 @@ pub(super) async fn find_channel(
 }
 
 /// GET /api/servers/{serverId}/channels
+///
+/// Threads are channels too, but are listed by GET /api/servers/{serverId}/threads: apps from
+/// before threads would show them as channels.
 pub async fn list_channels(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
@@ -80,7 +86,7 @@ pub async fn list_channels(
 ) -> AppResult<Json<Vec<Channel>>> {
     membership::require_member(&state.db, &user.id, &server_id).await?;
     let channels = sqlx::query_as(
-        "SELECT * FROM channels WHERE server_id = ? ORDER BY position ASC, created_at ASC",
+        "SELECT * FROM channels WHERE server_id = ? AND type != 'thread' ORDER BY position ASC, created_at ASC",
     )
     .bind(&server_id)
     .fetch_all(&state.db)
@@ -100,6 +106,7 @@ pub async fn create_channel(
 ) -> AppResult<(StatusCode, Json<Channel>)> {
     let role = membership::role(&state.db, &user.id, &server_id).await?;
     let name = body.name.trim();
+    let mut parent_name = None;
     let (channel_type, parent_id) = if body.is_room {
         if role.is_none() {
             return Err(AppError::forbidden("Not a member of this server"));
@@ -128,6 +135,7 @@ pub async fn create_channel(
             if channel_type == "category" {
                 check_category_depth(&state.db, parent_id).await?;
             }
+            parent_name = Some(parent.name);
         }
         (channel_type, body.parent_id.as_deref())
     };
@@ -151,6 +159,19 @@ pub async fn create_channel(
     .bind(chrono::Utc::now().to_rfc3339())
     .fetch_one(&state.db)
     .await?;
+    // Anyone may open a room: only the channels admins make are recorded.
+    if !body.is_room {
+        let details = parent_name.map(|parent| json!({ "parent": parent }));
+        audit::record(
+            &state.db,
+            &server_id,
+            &user.id,
+            Action::ChannelCreate,
+            Target::channel(&channel),
+            details,
+        )
+        .await;
+    }
 
     state
         .gateway
@@ -222,6 +243,29 @@ pub async fn update_channel(
     .bind(&channel_id)
     .fetch_one(&state.db)
     .await?;
+    // A room's runner changes it freely; an admin changing a room someone else runs is recorded.
+    if !audit::runs_room(&channel, &user.id) {
+        let mut changes = audit::Changes::new();
+        audit::change(&mut changes, "name", &*channel.name, &*updated.name);
+        audit::change(&mut changes, "bitrate", channel.bitrate, updated.bitrate);
+        audit::change(
+            &mut changes,
+            "locked",
+            channel.is_locked == 1,
+            updated.is_locked == 1,
+        );
+        if !changes.is_empty() {
+            audit::record(
+                &state.db,
+                &server_id,
+                &user.id,
+                Action::ChannelUpdate,
+                Target::channel(&channel),
+                Some(changes.into()),
+            )
+            .await;
+        }
+    }
 
     state
         .gateway
@@ -262,8 +306,33 @@ pub async fn delete_channel(
     if !can_manage(&channel, &user.id, role.as_deref()) {
         return Err(AppError::Status(StatusCode::FORBIDDEN));
     }
+    // A room's runner closes it freely; an admin deleting a room someone else runs is recorded.
+    let audited = !audit::runs_room(&channel, &user.id);
+    // Only for the record: the deletion goes ahead without it.
+    let taken_with = if audited && channel.channel_type == "category" {
+        channels_under(&state.db, &channel.id)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!("Naming the channels under {}: {e}", channel.id);
+                Vec::new()
+            })
+    } else {
+        Vec::new()
+    };
 
     crate::db::delete_channel(&state.db, &channel.id).await?;
+    if audited {
+        let details = (!taken_with.is_empty()).then(|| json!({ "channels": taken_with }));
+        audit::record(
+            &state.db,
+            &server_id,
+            &user.id,
+            Action::ChannelDelete,
+            Target::channel(&channel),
+            details,
+        )
+        .await;
+    }
 
     if channel.channel_type == "voice" {
         // Occupied voice channels can be deleted: drop their participants and
@@ -290,10 +359,11 @@ pub async fn reorder_channels(
 ) -> AppResult<StatusCode> {
     membership::require_admin(&state.db, &user.id, &server_id).await?;
 
-    let channels: Vec<Channel> = sqlx::query_as("SELECT * FROM channels WHERE server_id = ?")
-        .bind(&server_id)
-        .fetch_all(&state.db)
-        .await?;
+    let channels: Vec<Channel> =
+        sqlx::query_as("SELECT * FROM channels WHERE server_id = ? AND type != 'thread'")
+            .bind(&server_id)
+            .fetch_all(&state.db)
+            .await?;
     let by_id: HashMap<&str, &Channel> = channels.iter().map(|c| (c.id.as_str(), c)).collect();
 
     for item in &body.items {
@@ -338,5 +408,48 @@ pub async fn reorder_channels(
         .await?;
     }
     tx.commit().await?;
+
+    // One entry per reorder, if anything moved.
+    let moved = body
+        .items
+        .iter()
+        .filter(|item| {
+            by_id.get(item.id.as_str()).is_some_and(|channel| {
+                channel.parent_id != item.parent_id || channel.position != item.position
+            })
+        })
+        .count();
+    if moved > 0 {
+        let target = Target {
+            kind: "channels",
+            id: None,
+            name: None,
+        };
+        let details = json!({ "moved": moved });
+        audit::record(
+            &state.db,
+            &server_id,
+            &user.id,
+            Action::ChannelReorder,
+            target,
+            Some(details),
+        )
+        .await;
+    }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// The text and voice channels under a category, at any depth, by name: what deleting it takes.
+async fn channels_under(db: &sqlx::SqlitePool, category_id: &str) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(
+        "WITH RECURSIVE under(id) AS (
+            SELECT id FROM channels WHERE parent_id = ?1
+            UNION SELECT c.id FROM channels c JOIN under ON c.parent_id = under.id
+        )
+        SELECT name FROM channels WHERE id IN (SELECT id FROM under) AND type != 'category'
+        ORDER BY position, created_at",
+    )
+    .bind(category_id)
+    .fetch_all(db)
+    .await
 }

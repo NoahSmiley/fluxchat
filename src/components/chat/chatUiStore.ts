@@ -16,12 +16,18 @@ interface ChatUiState {
   editingId: string | null;
   /** Bumped to ask the composer to take focus (after Reply, after closing an edit). */
   focusTick: number;
+  /**
+   * Which composer, by its conversation (its draftKey), when more than one is on screen: the
+   * channel's and an open thread's. Null asks whichever there is.
+   */
+  focusKey: string | null;
   startReply: (target: ReplyTarget) => void;
   cancelReply: () => void;
   setReplyPing: (ping: boolean) => void;
   startEditing: (messageId: string) => void;
-  stopEditing: () => void;
-  focusComposer: () => void;
+  /** `key`: the conversation whose composer takes focus after. */
+  stopEditing: (key?: string | null) => void;
+  focusComposer: (key?: string | null) => void;
 }
 
 /** Chat state that lives only in this window: replying, editing, composer focus. */
@@ -30,12 +36,13 @@ export const useChatUi = create<ChatUiState>((set) => ({
   replyPing: true,
   editingId: null,
   focusTick: 0,
-  startReply: (reply) => set((s) => ({ reply, editingId: null, focusTick: s.focusTick + 1 })),
+  focusKey: null,
+  startReply: (reply) => set((s) => ({ reply, editingId: null, focusTick: s.focusTick + 1, focusKey: reply.channelId })),
   cancelReply: () => set({ reply: null }),
   setReplyPing: (replyPing) => set({ replyPing }),
   startEditing: (editingId) => set({ editingId }),
-  stopEditing: () => set((s) => ({ editingId: null, focusTick: s.focusTick + 1 })),
-  focusComposer: () => set((s) => ({ focusTick: s.focusTick + 1 })),
+  stopEditing: (key = null) => set((s) => ({ editingId: null, focusTick: s.focusTick + 1, focusKey: key })),
+  focusComposer: (key = null) => set((s) => ({ focusTick: s.focusTick + 1, focusKey: key })),
 }));
 
 const LAST_SEEN_KEY = "flux-chat-last-seen";

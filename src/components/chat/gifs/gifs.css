@@ -1,0 +1,145 @@
+/* ── The picker's GIFs tab: two columns of 156px, each GIF at its own shape ── */
+
+.xp-gif-grid {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding-bottom: var(--space-2);
+}
+.xp-gif-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 156px;
+  min-width: 0;
+}
+
+.xp-gif {
+  position: relative;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  /* A quiet tint of its size until it arrives. */
+  background: var(--bg-hover);
+}
+.xp-gif-pick {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+.xp-gif-pick img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.xp-gif-pick:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -2px;
+}
+
+/* The star: on hover or focus, and always on a favorite. */
+.xp-gif-star {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+.xp-gif-star svg {
+  width: var(--icon-dense);
+  height: var(--icon-dense);
+}
+.xp-gif:is(:hover, :focus-within) .xp-gif-star,
+.xp-gif-star[aria-pressed="true"] {
+  opacity: 1;
+}
+.xp-gif-star:hover {
+  color: var(--text-primary);
+}
+.xp-gif-star[aria-pressed="true"] {
+  color: var(--accent);
+}
+.xp-gif-star[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+
+.xp-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-2) 0 var(--space-3);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+}
+
+/* Off, seen by admins only: what the server needs, and where it goes. */
+.xp-gifs-off {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--space-1);
+  flex: 1;
+  padding: 0 var(--space-6);
+  text-align: center;
+}
+.xp-gifs-off-title {
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+.xp-gifs-off-where {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+}
+
+/* ── A GIF in a DM that hasn't been shown: a quiet tile, nothing loaded ── */
+
+.dm-gif {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  box-sizing: border-box;
+  max-width: 320px;
+  min-width: 0;
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+}
+.dm-gif-mark {
+  flex-shrink: 0;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  font-size: var(--font-2xs);
+  line-height: var(--leading-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-2xs);
+  color: var(--text-muted);
+}
+.dm-gif-title {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+}

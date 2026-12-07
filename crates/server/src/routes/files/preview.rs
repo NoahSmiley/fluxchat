@@ -67,6 +67,10 @@ pub async fn embed_media(
     if row.kind == "video" {
         return stream_video(&state, &row.url, row.content_type.as_deref(), &headers).await;
     }
+    // GIFs: from their provider, on request (crate::gifs).
+    if row.kind == crate::embeds::media::STREAM {
+        return crate::gifs::serve_media(&state, &row, &headers).await;
+    }
 
     let width = resize::served_width(query.w);
     let path = media.image_file(&row, width).await.ok_or_else(not_found)?;
@@ -160,7 +164,7 @@ async fn stream_video(
 }
 
 /// Proxied media (and profile images) are never a document: no sniffing, no script, no framing.
-pub(super) fn harden(headers: &mut HeaderMap) {
+pub(crate) fn harden(headers: &mut HeaderMap) {
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),

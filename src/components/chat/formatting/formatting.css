@@ -1,0 +1,126 @@
+/* ── Message formatting (renderMessage.ts draws what lib/markdown.ts parses) ──
+   Discord's markup in Flux's type: sizes from the type scale, weights 400/500/600, the 4px grid,
+   tokens only. Inter's own italic is bundled with the app (loaded the first time italics show). */
+@import "@fontsource-variable/inter/opsz-italic.css";
+
+.msg-body strong {
+  font-weight: var(--weight-semibold);
+}
+
+.msg-body em {
+  font-style: italic;
+}
+
+.msg-body u {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+
+.msg-body s {
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+
+/* Headings: three steps of the type scale above the 15px text, in the text's own color. */
+.msg-h1,
+.msg-h2,
+.msg-h3 {
+  margin: var(--space-2) 0 var(--space-1);
+  font-weight: var(--weight-semibold);
+}
+.msg-h1 {
+  font-size: var(--font-2xl);
+  line-height: var(--leading-2xl);
+  letter-spacing: var(--tracking-2xl);
+}
+.msg-h2 {
+  font-size: var(--font-xl);
+  line-height: var(--leading-xl);
+}
+.msg-h3 {
+  font-size: var(--font-lg);
+  line-height: var(--leading-lg);
+}
+
+/* -# subtext: a quiet line. */
+.msg-subtext {
+  display: block;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+}
+
+/* Lists: the marks hang inside the text column, the items line up after them. */
+.msg-list {
+  margin: var(--space-1) 0;
+  padding-left: var(--space-6);
+}
+.msg-list .msg-list {
+  margin: 0;
+}
+ul.msg-list {
+  list-style-type: disc;
+}
+ul.msg-list ul.msg-list {
+  list-style-type: circle;
+}
+ul.msg-list ul.msg-list ul.msg-list {
+  list-style-type: square;
+}
+ol.msg-list {
+  list-style-type: decimal;
+}
+ol.msg-list[data-digits="2"] {
+  padding-left: var(--space-8);
+}
+ol.msg-list[data-digits="3"] {
+  padding-left: var(--space-10);
+}
+ol.msg-list[data-digits="4"] {
+  padding-left: var(--space-12);
+}
+.msg-list > li::marker {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A message or a quote that opens with a heading or a list starts at its top. */
+:is(.msg-body > span, .msg-quote) > :is(.msg-h1, .msg-h2, .msg-h3, .msg-list):first-child {
+  margin-top: 0;
+}
+:is(.msg-body > span, .msg-quote) > :is(.msg-h1, .msg-h2, .msg-h3, .msg-list):last-child {
+  margin-bottom: 0;
+}
+
+/* Spoilers: a quiet graphite block, revealed in place. Hidden text keeps its place, so revealing
+   moves nothing; it only fades in. While hidden nothing inside shows or answers the pointer: no
+   emoji's name, no link's address. */
+.msg-spoiler {
+  padding: 0 var(--space-0-5);
+  border-radius: var(--radius-xs);
+  background: var(--bg-modifier-hover);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  transition: color var(--dur-2) var(--ease-out), background-color var(--dur-2) var(--ease-out);
+}
+.msg-spoiler * {
+  transition: opacity var(--dur-2) var(--ease-out);
+}
+.msg-spoiler:not([data-revealed]) {
+  background: color-mix(in srgb, var(--text-primary) 16%, transparent);
+  color: transparent;
+  cursor: pointer;
+}
+.msg-spoiler:not([data-revealed]):hover {
+  background: color-mix(in srgb, var(--text-primary) 22%, transparent);
+}
+.msg-spoiler:not([data-revealed]) * {
+  opacity: 0;
+  pointer-events: none;
+}
+.msg-spoiler:not([data-revealed])::selection,
+.msg-spoiler:not([data-revealed]) *::selection {
+  color: transparent;
+  background: transparent;
+}

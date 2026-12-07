@@ -1,0 +1,12 @@
+/* ── The composer's picker: tabs over the emoji picker's frame (emoji-picker.css) ── */
+
+/* With tabs the picker is a little taller, so the emoji grid keeps its rows; a short window
+   still caps it (.ep's max-height). */
+.ep[data-tabs] {
+  height: 456px;
+}
+
+.xp-tabs {
+  flex-shrink: 0;
+  padding: var(--space-2) var(--space-2) 0;
+}

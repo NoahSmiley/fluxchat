@@ -1,4 +1,4 @@
-import type { CSSProperties, MouseEvent } from "react";
+import type { CSSProperties, MouseEvent, ReactNode } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { BellOff, ChevronRight, Folder, Settings, Volume2 } from "lucide-react";
@@ -20,7 +20,7 @@ export function ChannelIcon({ type }: { type: ChannelType }) {
 
 export function SortableChannelItem({
   node, hidden, isActive, isUnread, mentionCount, isMuted, isCollapsed, isOwnerOrAdmin, isDropTarget,
-  onToggleCollapse, onSelect, onSettings, onContextMenu,
+  onToggleCollapse, onSelect, onSettings, onContextMenu, children,
 }: {
   node: TreeNode;
   /** Inside a collapsed category. */
@@ -36,6 +36,8 @@ export function SortableChannelItem({
   onSelect: () => void;
   onSettings: () => void;
   onContextMenu: (e: MouseEvent, channel: Channel) => void;
+  /** Under the row, in its slot (a channel's threads): they fold and move with it. */
+  children?: ReactNode;
 }) {
   const { channel, depth, pinned = false } = node;
   /*
@@ -107,6 +109,7 @@ export function SortableChannelItem({
             )}
           </div>
         )}
+        {children}
       </div>
     </div>
   );

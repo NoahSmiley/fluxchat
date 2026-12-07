@@ -1,0 +1,190 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { act } from "react";
+import type { Channel, Message, Thread } from "@/types/shared.js";
+
+vi.mock("@/lib/api/index.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api/index.js")>()),
+  getMessages: vi.fn(async () => ({ items: [], hasMore: false, cursor: null, reactions: [] })),
+  getReactions: vi.fn(async () => []),
+  getLinkPreview: vi.fn(async () => null),
+  getThreads: vi.fn(async () => ({ items: [], hasMore: false, cursor: null })),
+  getThread: vi.fn(),
+  createThread: vi.fn(),
+  followThread: vi.fn(async () => undefined),
+  unfollowThread: vi.fn(async () => undefined),
+}));
+vi.mock("@/lib/ws.js", () => ({
+  gateway: { send: vi.fn(() => true), on: vi.fn(() => () => {}), onConnect: vi.fn(() => () => {}), getStatus: () => "open", onStatus: () => () => {} },
+}));
+
+import * as api from "@/lib/api/index.js";
+import { gateway } from "@/lib/ws.js";
+import { useAuthStore } from "@/stores/auth.js";
+import { useChatStore } from "@/stores/chat/index.js";
+import { useThreadStore } from "@/stores/chat/threads.js";
+import { ChannelTree } from "@/components/sidebar/ChannelTree.js";
+import { ChatView } from "@/components/chat/ChatView.js";
+import { container, render, setupRender } from "@/test/render.js";
+
+setupRender();
+
+const channel = (id: string, overrides: Partial<Channel> = {}): Channel => ({
+  id, serverId: "s1", name: id, type: "text", bitrate: null, parentId: null, position: 0, isRoom: false, creatorId: null,
+  isLocked: false, createdAt: "2026-01-01", ...overrides,
+});
+const thread = (id: string, overrides: Partial<Thread> = {}): Thread => ({
+  id, serverId: "s1", parentChannelId: "general", name: id, starterMessageId: null, creatorId: "u2", createdAt: "2026-12-07T09:00:00Z",
+  lastMessageAt: "2026-12-07T09:00:00Z", messageCount: 0, archived: false, archivedAt: null, ...overrides,
+});
+const message = (id: string, channelId: string, senderId: string, content: string): Message => ({
+  id, channelId, senderId, content, createdAt: "2026-12-07T09:00:00Z",
+});
+const TIM = { userId: "u2", serverId: "s1", role: "member" as const, joinedAt: "", username: "tim", image: null, bannerCss: null };
+
+const CHAT = useChatStore.getState();
+const THREADS = useThreadStore.getState();
+
+beforeEach(async () => {
+  vi.clearAllMocks();
+  useChatStore.setState(CHAT, true);
+  useThreadStore.setState(THREADS, true);
+  useAuthStore.setState({ user: { id: "u1", email: "alice@test.com", username: "alice" } });
+  useChatStore.setState({ activeServerId: "s1", channels: [channel("general"), channel("random")], members: [TIM] });
+  // Opening the server asks for its threads (none here).
+  await vi.waitFor(() => expect(api.getThreads).toHaveBeenCalled());
+});
+afterEach(() => vi.restoreAllMocks());
+
+const text = () => document.body.textContent ?? "";
+
+describe("the sidebar", () => {
+  it("lists each channel's active threads under it, with their marks, and opens one beside its channel", async () => {
+    useThreadStore.setState({
+      threads: {
+        t2: thread("t2", { name: "stutter", createdAt: "2026-12-07T09:00:00Z" }),
+        t1: thread("t1", { name: "plans", createdAt: "2026-12-07T08:00:00Z" }),
+        t3: thread("t3", { name: "old news", archived: true, archivedAt: "2026-12-07T10:00:00Z" }),
+        t4: thread("t4", { name: "elsewhere", parentChannelId: "random" }),
+      },
+    });
+    useChatStore.setState({ unreadChannels: new Set(["t2"]), mentionCounts: { t1: 2 } });
+    render(<ChannelTree serverId="s1" isOwnerOrAdmin={false} collapsed={new Set()} onToggleCollapse={() => {}} onOverlay={() => {}} />);
+
+    const rows = (channelName: string) => [...container.querySelectorAll(`[aria-label="Threads in ${channelName}"] .thread-row`)];
+    expect(rows("general").map((r) => r.textContent)).toEqual(["plans2", "stutter"]);
+    expect(rows("random").map((r) => r.textContent)).toEqual(["elsewhere"]);
+    const [plans, stutter] = rows("general") as HTMLElement[];
+    expect(stutter.hasAttribute("data-unread")).toBe(true);
+    expect(plans.hasAttribute("data-unread")).toBe(false);
+    expect(plans.querySelector(".ui-badge")?.textContent).toBe("2");
+    // Under its channel's row, in its slot.
+    expect(plans.closest(".channel-slot")?.querySelector(".channel-row")?.textContent).toContain("general");
+
+    await act(async () => (stutter.querySelector("button") as HTMLButtonElement).click());
+    expect(useThreadStore.getState().panel).toEqual({ threadId: "t2" });
+    expect(useChatStore.getState()).toMatchObject({ activeChannelId: "general", unreadChannels: new Set() });
+    expect(stutter.hasAttribute("data-active")).toBe(true);
+    expect(stutter.hasAttribute("data-unread")).toBe(false);
+  });
+});
+
+describe("the panel", () => {
+  beforeEach(() => {
+    // Wide enough for the thread beside the channel.
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
+  });
+
+  it("shows a thread beside its channel: its name, where it is, the message it started from, its own messages and composer", async () => {
+    const starter = message("m1", "general", "u2", "anyone up for friday?");
+    useChatStore.setState({ activeChannelId: "general", messagesLoad: "done", messages: [{ ...starter, thread: thread("t1", { name: "friday", starterMessageId: "m1", messageCount: 1 }) }] });
+    useThreadStore.setState({ threads: { t1: thread("t1", { name: "friday", starterMessageId: "m1", messageCount: 1 }) } });
+    vi.mocked(api.getMessages).mockImplementation(async (id) => ({
+      items: id === "t1" ? [message("r1", "t1", "u2", "I'm in after 8")] : [], hasMore: false, cursor: null, reactions: [],
+    }));
+    vi.mocked(api.getThread).mockResolvedValue({ ...thread("t1", { name: "friday", starterMessageId: "m1" }), following: false, starterMessage: starter });
+    render(<ChatView />);
+
+    // The line under the message it started from opens it.
+    const line = container.querySelector<HTMLButtonElement>('[data-message-id="m1"] .thread-line')!;
+    expect(line.querySelector(".thread-line-name")?.textContent).toBe("friday");
+    expect(line.querySelector(".thread-line-count")?.textContent).toBe("1 message");
+    await act(async () => line.click());
+
+    const panel = container.querySelector(".thread-panel")!;
+    expect(container.querySelector(".chat-split")?.getAttribute("data-thread")).toBe("beside");
+    expect(panel.querySelector(".conv-header-title")?.textContent).toBe("friday");
+    expect(panel.querySelector(".thread-header-where")?.textContent).toBe("in general");
+    await vi.waitFor(() => expect(panel.querySelector('[data-message-id="r1"]')).not.toBeNull());
+    // The message it started from sits at its top, above its own.
+    const rows = [...panel.querySelectorAll("[data-message-id]")].map((r) => r.getAttribute("data-message-id"));
+    expect(rows).toEqual(["m1", "r1"]);
+    expect(panel.querySelector(".thread-starter")?.textContent).toContain("anyone up for friday?");
+
+    // Follow, then write in it: the message goes to the thread.
+    const follow = [...panel.querySelectorAll("button")].find((b) => b.textContent === "Follow")!;
+    await act(async () => follow.click());
+    expect(api.followThread).toHaveBeenCalledWith("t1");
+    expect([...panel.querySelectorAll("button")].some((b) => b.textContent === "Unfollow")).toBe(true);
+
+    const field = panel.querySelector<HTMLElement>(".composer-field")!;
+    expect(field.getAttribute("aria-label")).toBe("Message friday");
+    await act(async () => {
+      field.textContent = "see you there";
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(vi.mocked(gateway.send).mock.calls.map(([e]) => e)).toContainEqual({ type: "send_message", channelId: "t1", content: "see you there" });
+
+    // Close: the channel has the room again.
+    await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label="Close thread"]')!.click());
+    expect(container.querySelector(".thread-panel")).toBeNull();
+  });
+
+  it("in a narrow window takes the channel's place, with a way back", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(640);
+    useChatStore.setState({ activeChannelId: "general", messagesLoad: "done", messages: [] });
+    useThreadStore.setState({ threads: { t1: thread("t1", { name: "friday" }) }, panel: { threadId: "t1" }, messagesLoad: "done" });
+    render(<ChatView />);
+
+    const split = container.querySelector(".chat-split")!;
+    expect(split.getAttribute("data-thread")).toBe("over");
+    expect(split.querySelector(":scope > .chat-view:not(.thread-panel)")?.hasAttribute("inert")).toBe(true);
+    expect(split.querySelector('[aria-label="Close thread"]')).toBeNull();
+    await act(async () => split.querySelector<HTMLButtonElement>('[aria-label="Back to general"]')!.click());
+    expect(useThreadStore.getState().panel).toBeNull();
+  });
+
+  it("starts a thread from a channel message's menu, not from a thread's", async () => {
+    const starter = message("m1", "general", "u2", "> @maya: when?\nranked at 9, who's in");
+    useChatStore.setState({ activeChannelId: "general", messagesLoad: "done", messages: [starter] });
+    vi.mocked(api.createThread).mockResolvedValue({ ...thread("t9", { name: "ranked at 9, who's in", starterMessageId: "m1", creatorId: "u1" }), following: true });
+    render(<ChatView />);
+
+    const row = container.querySelector<HTMLElement>('[data-message-id="m1"]')!;
+    await act(async () => row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 10, clientY: 10 })));
+    const create = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.includes("Create thread"))!;
+    await act(async () => create.click());
+
+    const panel = container.querySelector(".thread-panel")!;
+    expect(panel.querySelector(".conv-header-title")?.textContent).toBe("New thread");
+    expect(panel.querySelector<HTMLInputElement>(".thread-new input")?.placeholder).toBe("ranked at 9, who's in");
+    const field = panel.querySelector<HTMLElement>(".composer-field")!;
+    await act(async () => {
+      field.textContent = "I'm in";
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(api.createThread).toHaveBeenCalledWith("general", "m1", "ranked at 9, who's in");
+    expect(vi.mocked(gateway.send).mock.calls.map(([e]) => e)).toContainEqual({ type: "send_message", channelId: "t9", content: "I'm in" });
+
+    // In the thread, its messages start none.
+    useThreadStore.setState({ messages: [message("r1", "t9", "u2", "same")], messagesLoad: "done" });
+    await act(async () => {});
+    const inThread = panel.querySelector<HTMLElement>('.thread-panel [data-message-id="r1"]')!;
+    await act(async () => inThread.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 10, clientY: 10 })));
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((i) => i.textContent);
+    expect(items.some((t) => t?.includes("Reply"))).toBe(true);
+    expect(items.some((t) => t?.includes("thread"))).toBe(false);
+    expect(text()).not.toContain("Create thread");
+  });
+});

@@ -20,6 +20,9 @@ pub struct Config {
     pub upload_dir: String,
     pub max_upload_bytes: u64,
     pub room_cleanup_delay_secs: u64,
+    /// Threads: how long one goes without a message before it is archived (crate::threads).
+    /// Three days (`THREAD_ARCHIVE_AFTER_SECS`); tests and test stacks shorten it.
+    pub thread_archive_after_secs: u64,
     /// The e2ee relay's waits (docs/E2EE.md). Fixed by the protocol; tests shorten them.
     pub e2ee: crate::e2ee::E2eeTiming,
     /// Bytes of events a gateway connection may have waiting before it is closed
@@ -60,6 +63,9 @@ pub struct Config {
     pub link_preview_allow: Vec<std::net::SocketAddr>,
     /// The services link previews call for YouTube, X, GitHub and the rest.
     pub link_preview_endpoints: crate::embeds::Endpoints,
+    /// GIFs: the provider and its key (`GIF_PROVIDER`, `GIF_API_KEY`, `GIF_CONTENT_FILTER`,
+    /// `GIF_LOCALE`; crate::gifs).
+    pub gifs: crate::gifs::GifConfig,
 }
 
 /// The desktop app's webview origins (macOS/Linux, then Windows) and the dev server.
@@ -85,6 +91,7 @@ impl Default for Config {
             upload_dir: "./uploads".into(),
             max_upload_bytes: 1024 * 1024 * 1024,
             room_cleanup_delay_secs: 120,
+            thread_archive_after_secs: 3 * 86_400,
             e2ee: Default::default(),
             gateway_outbox_limit: crate::ws::gateway::DEFAULT_OUTBOX_LIMIT,
             athion_url: "https://www.athion.me".into(),
@@ -101,6 +108,7 @@ impl Default for Config {
             cors_origins: DEFAULT_CORS_ORIGINS.iter().map(|o| o.to_string()).collect(),
             link_preview_allow: Vec::new(),
             link_preview_endpoints: crate::embeds::Endpoints::default(),
+            gifs: crate::gifs::GifConfig::default(),
         }
     }
 }
@@ -127,6 +135,10 @@ impl Config {
             room_cleanup_delay_secs: parsed(
                 "ROOM_CLEANUP_DELAY_SECS",
                 defaults.room_cleanup_delay_secs,
+            ),
+            thread_archive_after_secs: parsed(
+                "THREAD_ARCHIVE_AFTER_SECS",
+                defaults.thread_archive_after_secs,
             ),
             e2ee: defaults.e2ee,
             gateway_outbox_limit: defaults.gateway_outbox_limit,
@@ -157,6 +169,7 @@ impl Config {
             },
             link_preview_allow: Vec::new(),
             link_preview_endpoints: defaults.link_preview_endpoints,
+            gifs: crate::gifs::GifConfig::from_env(),
         })
     }
 }

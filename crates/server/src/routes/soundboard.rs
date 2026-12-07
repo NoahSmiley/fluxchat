@@ -4,8 +4,10 @@ use axum::{
     Json,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::sync::Arc;
 
+use crate::audit::{self, Action, Target};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::membership;
@@ -127,6 +129,19 @@ pub async fn create_sound(
     .execute(&state.db)
     .await
     .map_err(|e| failed("Failed to create sound", e))?;
+    let details = (body.emoji.as_deref())
+        .filter(|emoji| !emoji.is_empty())
+        .map(|emoji| json!({ "emoji": emoji }));
+    let target = Target::new("sound", &id, name);
+    audit::record(
+        &state.db,
+        &server_id,
+        &user.id,
+        Action::SoundCreate,
+        target,
+        details,
+    )
+    .await;
 
     let sound = fetch_sound(&state.db, &id)
         .await?
@@ -143,16 +158,48 @@ pub async fn update_sound(
 ) -> AppResult<Json<Sound>> {
     membership::require_admin(&state.db, &user.id, &server_id).await?;
     let name = required_name(&body.name)?;
+    let volume = body.volume.clamp(0.0, 1.0);
+    // What it was, for the record only: the edit goes ahead without it.
+    let before: Option<(String, Option<String>, f64)> = sqlx::query_as(
+        "SELECT name, emoji, volume FROM soundboard_sounds WHERE id = ? AND server_id = ?",
+    )
+    .bind(&sound_id)
+    .bind(&server_id)
+    .fetch_optional(&state.db)
+    .await
+    .unwrap_or_else(|e| {
+        tracing::warn!("Reading sound {sound_id} before its edit: {e}");
+        None
+    });
 
     sqlx::query("UPDATE soundboard_sounds SET name = ?, emoji = ?, volume = ? WHERE id = ? AND server_id = ?")
         .bind(name)
         .bind(&body.emoji)
-        .bind(body.volume.clamp(0.0, 1.0))
+        .bind(volume)
         .bind(&sound_id)
         .bind(&server_id)
         .execute(&state.db)
         .await
         .map_err(|e| failed("Failed to update sound", e))?;
+    if let Some((old_name, old_emoji, old_volume)) = before {
+        let mut changes = audit::Changes::new();
+        audit::change(&mut changes, "name", old_name.as_str(), name);
+        audit::change(&mut changes, "emoji", old_emoji, body.emoji.clone());
+        audit::change(&mut changes, "volume", old_volume, volume);
+        if !changes.is_empty() {
+            let target = Target::new("sound", &sound_id, &old_name);
+            let action = Action::SoundUpdate;
+            audit::record(
+                &state.db,
+                &server_id,
+                &user.id,
+                action,
+                target,
+                Some(changes.into()),
+            )
+            .await;
+        }
+    }
 
     fetch_sound(&state.db, &sound_id)
         .await?
@@ -167,11 +214,25 @@ pub async fn delete_sound(
     Path((server_id, sound_id)): Path<(String, String)>,
 ) -> AppResult<StatusCode> {
     membership::require_admin(&state.db, &user.id, &server_id).await?;
-    sqlx::query("DELETE FROM soundboard_sounds WHERE id = ? AND server_id = ?")
-        .bind(&sound_id)
-        .bind(&server_id)
-        .execute(&state.db)
-        .await?;
+    let deleted: Option<String> = sqlx::query_scalar(
+        "DELETE FROM soundboard_sounds WHERE id = ? AND server_id = ? RETURNING name",
+    )
+    .bind(&sound_id)
+    .bind(&server_id)
+    .fetch_optional(&state.db)
+    .await?;
+    if let Some(name) = deleted {
+        let target = Target::new("sound", &sound_id, &name);
+        audit::record(
+            &state.db,
+            &server_id,
+            &user.id,
+            Action::SoundDelete,
+            target,
+            None,
+        )
+        .await;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

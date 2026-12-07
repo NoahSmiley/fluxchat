@@ -9,6 +9,13 @@ function bottomBarOf(view: Element | null): HTMLElement | null {
   return null;
 }
 
+/** The view's bottom bars: its own, or each of its columns' (a channel with a thread beside it). */
+function bottomBarsOf(view: Element | null): HTMLElement[] {
+  const own = bottomBarOf(view);
+  if (own || !view) return own ? [own] : [];
+  return [...view.children].map(bottomBarOf).filter((bar): bar is HTMLElement => bar !== null);
+}
+
 /**
  * Keeps `--main-floor` on the document: how far the open view's bottom bar reaches up from the
  * main view's bottom edge (unset without one). Toasts (layout-toasts.css) and the floating stream
@@ -20,13 +27,14 @@ export function useMainFloor(main: HTMLElement | null) {
   useLayoutEffect(() => {
     if (!main) return;
     const root = document.documentElement;
-    let bar: HTMLElement | null = null;
+    let bars: HTMLElement[] = [];
     const measure = () => {
-      if (!bar) {
+      if (bars.length === 0) {
         root.style.removeProperty("--main-floor");
         return;
       }
-      const floor = main.getBoundingClientRect().bottom - bar.getBoundingClientRect().top;
+      // The tallest, so nothing covers any of them.
+      const floor = Math.max(...bars.map((bar) => main.getBoundingClientRect().bottom - bar.getBoundingClientRect().top));
       root.style.setProperty("--main-floor", `${Math.max(0, Math.round(floor))}px`);
     };
     const sizes = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
@@ -34,13 +42,16 @@ export function useMainFloor(main: HTMLElement | null) {
     const find = () => {
       views.disconnect();
       views.observe(main, { childList: true });
-      if (main.firstElementChild) views.observe(main.firstElementChild, { childList: true });
-      const next = bottomBarOf(main.firstElementChild);
-      if (next !== bar) {
-        if (bar) sizes?.unobserve(bar);
-        bar = next;
-        if (bar) sizes?.observe(bar);
+      const view = main.firstElementChild;
+      if (view) {
+        views.observe(view, { childList: true });
+        // A channel with a thread beside it: each column's bar comes and goes in it.
+        if (!bottomBarOf(view)) for (const column of view.children) views.observe(column, { childList: true });
       }
+      const next = bottomBarsOf(view);
+      for (const bar of bars) if (!next.includes(bar)) sizes?.unobserve(bar);
+      for (const bar of next) if (!bars.includes(bar)) sizes?.observe(bar);
+      bars = next;
       measure();
     };
     sizes?.observe(main);
