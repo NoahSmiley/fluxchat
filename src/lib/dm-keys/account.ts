@@ -1513,9 +1513,14 @@ export class DMKeyAccount {
         await this.useRing(this.withPending(base), "ready");
         return;
       }
+      // A version seals the backup key only for computers the latest seals and the one writing it
+      // (the server's rule): a computer this one knows that the server's copy doesn't seal (its
+      // joining lost by a restore, then written past) isn't sealed for nor listed, or the write
+      // would be refused, a removal too. It comes back by writing itself in, or by its recovery key.
+      const sealable = { ...next, ring: { ...next.ring, devices: next.ring.devices.filter((d) => !!latest.deviceKeys[d.id] || d.id === this.state.deviceId) } };
       // It shows the write key of the newest version it trusts: the latest's, if that is the one,
       // or of the same backup key (a version a holder of it wrote that this computer can't check).
-      if (await this.put(latest.version, next, { ...options, replacing: caught.trusted.backupKey })) return;
+      if (await this.put(latest.version, sealable, { ...options, replacing: caught.trusted.backupKey })) return;
     }
     throw new Error("Your key backup kept changing. Try again.");
   }

@@ -211,6 +211,16 @@ describe("scenario simulator, reproductions", () => {
         { op: "restore", a: 326, b: 990 },
       ],
     ],
+    [
+      // A PC joins, a restore loses that, and the stolen laptop writes past the PC's version number:
+      // the Mac, still counting the PC in, sealed for it in every write, which the server refused,
+      // the laptop's removal too.
+      "a write seals only for computers the server's copy seals, so the stolen one can be removed",
+      [
+        { op: "steal", a: 451, b: 56 }, { op: "addByLink", a: 619, b: 357 }, { op: "snapshot", a: 847, b: 853 },
+        { op: "addByKey", a: 835, b: 385 }, { op: "restore", a: 510, b: 130 }, { op: "hostileWrite", a: 705, b: 104 },
+      ],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {

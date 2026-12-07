@@ -517,7 +517,10 @@ An approved key change needs only its approval: starting over is for someone who
 No version may seal the backup key for a computer the account removed. A version may seal it for a
 computer the latest version doesn't only if that computer is the one writing it: a computer joins by
 writing itself in, and one about to be removed can't put a computer of its own in a version (it can
-link one, which then writes itself in, as any computer joins: "Computers"). And a version leaves
+link one, which then writes itself in, as any computer joins: "Computers"). So a computer seals for,
+and lists, only the computers the latest seals and itself: one it knows that the server's copy
+doesn't seal (its joining lost by a restore, then written past) comes back by writing itself in, or
+by its recovery key, and a removal isn't refused for it. And a version leaves
 out a computer the latest seals it for only as an approved removal or start over, so an ordinary
 write can't lock the others out. The server keeps the newest
 version each of the account's computers wrote, besides the newest eight, so a computer still in the
