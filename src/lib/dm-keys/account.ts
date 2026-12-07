@@ -186,7 +186,7 @@ export class CantPutBack extends Error {
 }
 
 /** A computer this one removed is in the server's key backup again: it is removed again first. */
-export class RemovalLost extends Error {
+class RemovalLost extends Error {
   constructor() {
     super("A computer you removed is back in your key backup, as when your Flux server is restored from a backup. Remove it again first.");
   }
