@@ -1,0 +1,175 @@
+import AuthenticationServices
+import FluxProtocol
+import Observation
+import UIKit
+
+/// Who is signed in. Sign-in is Athion's, as on the desktop: the server hands out a one-time
+/// code and a page to approve it on, the page opens in a sign-in sheet, and the app polls with
+/// the code every two seconds until the server returns a Flux session. Athion's page ends on
+/// "You can close this tab", so the app closes the sheet itself once the session arrives.
+@MainActor
+@Observable
+final class AuthModel {
+    enum Phase {
+        case restoring
+        case signedOut
+        case signedIn(Session)
+    }
+
+    private(set) var phase: Phase = .restoring
+    private(set) var signingIn = false
+    private(set) var error: String?
+
+    @ObservationIgnored private let api = APIClient(baseURL: AppConfig.serverURL)
+    @ObservationIgnored private var sheet: WebSignIn?
+    @ObservationIgnored private var polling: Task<Void, Never>?
+    @ObservationIgnored private var restored = false
+
+    var session: Session? {
+        if case .signedIn(let session) = phase { return session }
+        return nil
+    }
+
+    /// The session from a previous launch. Offline, the app opens on it anyway and the gateway
+    /// keeps trying; only a server that says the token is no good signs it out.
+    func restore() async {
+        guard !restored else { return }
+        restored = true
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "FluxSignedOut") { Keychain.clear() }
+        #endif
+        guard let stored = Keychain.load() else {
+            phase = .signedOut
+            return
+        }
+        do {
+            if let user = try await api.signedIn(as: stored.token).currentUser() {
+                begin(SignedIn(user: user, token: stored.token))
+            } else {
+                Keychain.clear()
+                phase = .signedOut
+            }
+        } catch {
+            begin(SignedIn(user: stored.user, token: stored.token))
+        }
+    }
+
+    func signInWithAthion() {
+        guard !signingIn else { return }
+        error = nil
+        signingIn = true
+        polling = Task { await runAthionSignIn() }
+    }
+
+    private func runAthionSignIn() async {
+        defer {
+            signingIn = false
+            sheet?.close()
+            sheet = nil
+            polling = nil
+        }
+        let login: SSOLogin
+        do {
+            login = try await api.startSignIn()
+        } catch {
+            self.error = (error as? APIError)?.message ?? "Can't reach the server"
+            return
+        }
+        guard let url = URL(string: login.loginUrl) else {
+            error = "Failed to start login"
+            return
+        }
+        let sheet = WebSignIn()
+        self.sheet = sheet
+        // Closing the sheet without finishing ends the sign-in.
+        sheet.open(url) { [weak self] in self?.polling?.cancel() }
+
+        // Every two seconds for ten minutes, as the desktop polls.
+        for _ in 0..<300 {
+            try? await Task.sleep(for: .seconds(2))
+            if Task.isCancelled { return }
+            switch try? await api.pollSignIn(code: login.code) {
+            case .complete(let signedIn)?:
+                Keychain.save(.init(token: signedIn.token, user: signedIn.user))
+                begin(signedIn)
+                return
+            case .expired?:
+                error = "Login expired. Please try again."
+                return
+            default:
+                // Still waiting, or one poll failed: the next one asks again.
+                continue
+            }
+        }
+        error = "Login timed out. Please try again."
+    }
+
+    #if DEBUG
+    /// Development servers only (an auth secret starting `test-`), as the desktop's dev build offers.
+    func signInLocally(_ username: String) async {
+        error = nil
+        do {
+            let signedIn = try await api.signInLocally(username: username)
+            Keychain.save(.init(token: signedIn.token, user: signedIn.user))
+            begin(signedIn)
+        } catch {
+            self.error = (error as? APIError)?.message ?? "Local sign-in failed"
+        }
+    }
+    #endif
+
+    func signOut() async {
+        guard let session else { return }
+        session.end()
+        try? await session.api.signOut()
+        Keychain.clear()
+        phase = .signedOut
+    }
+
+    private func begin(_ signedIn: SignedIn) {
+        let session = Session(signedIn: signedIn, serverURL: AppConfig.serverURL) { [weak self] in
+            // The server no longer takes the token (signed out elsewhere, or 30 days passed).
+            guard let self, let session = self.session else { return }
+            session.end()
+            Keychain.clear()
+            self.phase = .signedOut
+        }
+        phase = .signedIn(session)
+        session.start()
+    }
+}
+
+/// Athion's page in a sign-in sheet that shares Safari's cookies, so someone already signed in
+/// to athion.me in Safari only taps Continue.
+@MainActor
+final class WebSignIn: NSObject, ASWebAuthenticationPresentationContextProviding {
+    private var session: ASWebAuthenticationSession?
+    private var closing = false
+
+    func open(_ url: URL, onDismiss: @escaping @MainActor () -> Void) {
+        // The page never calls this scheme back; the sheet ends when the person closes it or
+        // when `close` is called.
+        let session = ASWebAuthenticationSession(url: url, callback: .customScheme("flux")) { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.closing else { return }
+                onDismiss()
+            }
+        }
+        session.presentationContextProvider = self
+        session.prefersEphemeralWebBrowserSession = false
+        self.session = session
+        session.start()
+    }
+
+    func close() {
+        closing = true
+        session?.cancel()
+        session = nil
+    }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+            .first ?? ASPresentationAnchor()
+    }
+}

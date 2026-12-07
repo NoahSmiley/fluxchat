@@ -1,0 +1,70 @@
+#!/bin/sh
+# Everything the iPhone app is checked with before it goes on a phone: FluxKit's tests on this Mac
+# (the live ones against a fresh private server), then the app's end-to-end UI tests in a
+# simulator against that server. Prints failures=0 when all of it passes.
+#
+#   FLUX_SERVER_BIN=/path/to/flux-server ios/scripts/selftest.sh
+#
+# FLUX_IOS_BUILD   where builds, results and the server's data go (default ios/build)
+# FLUX_SIMULATOR   a simulator to use; without it one is made for the run and deleted after
+set -u
+
+here=$(cd "$(dirname "$0")" && pwd)
+ios=$(cd "$here/.." && pwd)
+build=${FLUX_IOS_BUILD:-$ios/build}
+: "${FLUX_SERVER_BIN:?set FLUX_SERVER_BIN to a built flux-server}"
+mkdir -p "$build"
+failures=0
+
+(cd "$ios" && xcodegen generate --quiet) || { echo "xcodegen failed"; echo "failures=1"; exit 1; }
+
+stack="$build/stack"
+"$here/devstack.sh" stop "$stack" 2>/dev/null
+rm -rf "$stack"
+FLUX_SERVER_BIN=$FLUX_SERVER_BIN "$here/devstack.sh" start "$stack" || { echo "failures=1"; exit 1; }
+
+made=""
+simulator=${FLUX_SIMULATOR:-}
+if [ -z "$simulator" ]; then
+  simulator=$(xcrun simctl create "Flux selftest" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro com.apple.CoreSimulator.SimRuntime.iOS-26-2)
+  made=$simulator
+fi
+
+cleanup() {
+  "$here/devstack.sh" stop "$stack"
+  if [ -n "$made" ]; then
+    xcrun simctl shutdown "$made" 2>/dev/null
+    xcrun simctl delete "$made"
+  fi
+}
+trap cleanup EXIT
+
+echo "== FluxKit"
+FLUX_TEST_SERVER=http://127.0.0.1:5250 swift test --package-path "$ios/FluxKit" --scratch-path "$build/spm" >"$build/fluxkit.log" 2>&1
+if grep -q "Test run with .* passed" "$build/fluxkit.log"; then
+  grep "Test run with" "$build/fluxkit.log"
+else
+  grep -E "✘|error" "$build/fluxkit.log" | head -20
+  failures=$((failures + $(grep -c "✘ Test .* failed" "$build/fluxkit.log") ))
+  [ "$failures" -eq 0 ] && failures=1
+fi
+
+echo "== The app, in a simulator"
+rm -rf "$build/ui.xcresult"
+TEST_RUNNER_FLUX_TEST_SERVER=http://127.0.0.1:5250 xcodebuild -project "$ios/Flux.xcodeproj" -scheme Flux \
+  -destination "id=$simulator" -derivedDataPath "$build/DerivedData" -resultBundlePath "$build/ui.xcresult" \
+  COMPILER_INDEX_STORE_ENABLE=NO test >"$build/ui.log" 2>&1
+passed=$(grep -c "^Test Case .* passed" "$build/ui.log")
+failed=$(grep -c "^Test Case .* failed" "$build/ui.log")
+echo "$passed passed, $failed failed"
+if grep -q "TEST SUCCEEDED" "$build/ui.log" && [ "$passed" -gt 0 ] && [ "$failed" -eq 0 ]; then
+  :
+else
+  # A failure, or a run that never got to its tests, counts at least once.
+  [ "$failed" -gt 0 ] || failed=1
+  failures=$((failures + failed))
+  grep -E "error: -\[|error:" "$build/ui.log" | head -10
+fi
+
+echo "failures=$failures"
+[ "$failures" -eq 0 ]
