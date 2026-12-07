@@ -16,7 +16,7 @@ import { generateRecoveryKey } from "../recovery-key.js";
 import {
   deviceStatement, newStoredKey, openForDevice, openRing, sealForDevice, sealRing, type Ring, type RingDevice, type StoredKey,
 } from "../ring.js";
-import { writeFields } from "../versions.js";
+import { signVersion, writeFields } from "../versions.js";
 import { Computer } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
 
@@ -270,5 +270,81 @@ describe("review 3 PoCs", () => {
     const aliceSeesAgain = await mac.read(replayed, "bob");
     expect({ aliceSeesFromBob, bobSeesFromHimself, aliceSeesAgain })
       .toEqual({ aliceSeesFromBob: expect.stringMatching(/^\[/), bobSeesFromHimself: expect.stringMatching(/^\[/), aliceSeesAgain: expect.stringMatching(/^\[/) });
+  });
+
+  /** Alice's Mac and Windows PC, and her laptop, which is about to be stolen; Bob to write to. */
+  async function threeComputers() {
+    const server = new FakeServer();
+    server.dm(DM, "alice", "bob");
+    const mac = new Computer(server, "Mac");
+    const win = new Computer(server, "Windows");
+    const laptop = new Computer(server, "Laptop");
+    const pc = new Computer(server, "Bob's PC");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    for (const c of [win, laptop]) {
+      await c.signIn("alice");
+      await c.account.unlock(recovery);
+    }
+    await pc.signIn("bob");
+    await pc.account.setUp(generateRecoveryKey());
+    await mac.send(DM, "bob", "hi");
+    await server.settle();
+    return { server, mac, win, laptop, recovery };
+  }
+
+  /**
+   * A version only the laptop can open: a new backup key sealed for the laptop alone, the same
+   * account key (so no approval is asked), signed by `signingKey` as the laptop. The server takes
+   * it from the laptop's session, which shows the latest version's write key; put there directly.
+   */
+  async function evict(server: FakeServer, laptop: Computer, signingKey: CryptoKey): Promise<void> {
+    const latest = (await laptop.api.getKeyBackup()).backup!;
+    const version = latest.version + 1;
+    const backupKey = randomBytes(32);
+    const ring = laptop.account.ring!;
+    const self = ring.devices.find((d) => d.id === laptop.account.local!.deviceId)!;
+    const content = {
+      publicKey: latest.publicKey, sealedKey: latest.sealedKey, deviceKeys: { [self.id]: await sealForDevice(backupKey, self, "alice", version) },
+      data: await sealRing({ ...ring, devices: [self] }, backupKey, version),
+    };
+    const signature = await signVersion({ userId: "alice", version, writer: self.id, ...content }, signingKey);
+    server.inject("alice", { ...content, writer: self.id, signature }, (await writeFields(backupKey, null, "alice")).writeVerifier);
+    await server.settle();
+  }
+
+  it("R3-6a. one ordinary write from the laptop (no approval: the account key stays) locks the Mac and the Windows PC, and the recovery key is called 'older': only starting over helps", async () => {
+    const { server, mac, win, laptop, recovery } = await threeComputers();
+    // The thief runs Flux on the laptop (its session and keys are there; the inspector is one
+    // shortcut away in release builds) and signs one version with the laptop's signing key.
+    await evict(server, laptop, laptop.account.local!.signingKey.privateKey);
+    await mac.signIn("alice");
+    await win.signIn("alice");
+    const unlock = await mac.account.unlock(recovery);
+    const sent = await mac.send(DM, "bob", "still here").then(() => "sent", (e: Error) => e.message);
+    expect({ modes: [mac.account.mode, win.account.mode], unlock, sent })
+      .toEqual({ modes: ["ready", "ready"], unlock: { ok: true }, sent: "sent" });
+  });
+
+  it("R3-6b. the same with only the laptop's data at rest (backup key, session): a first version swaps the laptop's signing key, and the next one is judged against that unchecked ring", async () => {
+    const { server, mac, win, laptop, recovery } = await threeComputers();
+    // Alice's computers are asleep while the thief writes two versions back to back, with what it
+    // copied off the laptop's disk (the laptop's own app isn't running).
+    mac.goOffline();
+    win.goOffline();
+    laptop.goOffline();
+    const thiefSigning = await generateSigningKey();
+    const laptopId = laptop.account.local!.deviceId;
+    const base = laptop.account.ring!;
+    await writeAsMember(server, laptop, {
+      ...base, devices: base.devices.map((d) => (d.id === laptopId ? { ...d, signingKey: thiefSigning.publicKey } : d)),
+    });
+    await evict(server, laptop, thiefSigning.privateKey);
+    await mac.signIn("alice");
+    await win.signIn("alice");
+    const unlock = await mac.account.unlock(recovery);
+    expect({ modes: [mac.account.mode, win.account.mode], unlock, alert: mac.account.alert })
+      .toEqual({ modes: ["ready", "ready"], unlock: { ok: true }, alert: "tampered" });
   });
 });
