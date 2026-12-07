@@ -29,11 +29,12 @@
   removed, and it plays on the system's default output rather than the device chosen for voice.
   Screen-share audio could move into the engine as a subscribe-only screen-room participant, and room
   music as a source the playout thread mixes (it would also start exactly on time).
-- Room music was proven against a stand-in Jellyfin and athion-books (the routes and fields the real
-  ones serve) and against real YouTube; its first run against the real Jellyfin, with the `flux`
-  user's token, is still to do: check the library index, a FLAC stream with a seek, and an Opus
-  copy (`/Audio/{id}/stream.ogg`, which only the stand-in has served so far) and how long Jellyfin
-  takes to make one.
+- Room music hands over from one track to the next with two `<audio>` elements, within tens of
+  milliseconds: near gapless, not sample-exact. A gapless album (a live set, a classical work) needs a
+  player that decodes and schedules the audio itself (Web Audio, or one MediaSource fed track after
+  track).
+- Room music in the macOS app needs WebKit from Safari 18.4 (macOS 15.4) for Ogg Opus; an older
+  WebKit gets lossless whatever the upload. A WebM copy would reach back to Safari 17.4.
 - Native voice: changing a room's bitrate republishes the microphone (LiveKit has no in-place Opus
   bitrate change), a short gap for listeners.
 - A 0.6 computer of an account that has set up its DM recovery key can't read DMs sealed with the

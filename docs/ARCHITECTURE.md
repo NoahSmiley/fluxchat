@@ -598,12 +598,13 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
 ## Room music, soundboard, emoji and stickers
 
 - **Room music** (`crates/server/src/music/`, `src/stores/music/`). Every voice room plays the
-  owner's library first, lossless, and YouTube for the rest. Anyone in the room searches, queues, plays, pauses, seeks, skips and removes; there are no
-  votes. Music is only for the people in the room: every route checks that the caller is one of its
-  voice participants.
+  owner's library first and YouTube for the rest: Opus 256 kbps to everyone, CD-quality FLAC to
+  whoever chooses lossless while the upload allows it. Anyone in the room searches, queues, plays,
+  pauses, seeks, skips and removes; there are no votes. Music is only for the people in the room:
+  every route checks that the caller is one of its voice participants.
   - *The library.* The server reads Jellyfin (`JELLYFIN_URL`) as a user of its own (`JELLYFIN_TOKEN`:
-    not an administrator, its access the Music library) and keeps an index of every track in memory,
-    read again every 10 minutes. Search runs on it (every word must start a word of the title, an
+    not an administrator, its access the Music library) and keeps an index of every track and album
+    in memory, with Jellyfin's normalization gains, read again every 10 minutes. Search runs on it (every word must start a word of the title, an
     artist or the album), and so does matching: a YouTube video of a song the library has (the same
     title once edition and upload noise is stripped, an artist in common, lengths within 3 s) is
     answered by the library's track instead, unless its link was pasted.
@@ -613,8 +614,9 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
     copy. The next two YouTube entries are fetched ahead. The server updates `yt-dlp` daily.
   - *The timeline.* The server owns each room's queue and timeline (`music_rooms`, one row per channel,
     going with it): the server time at which the current track's position 0 plays, or the position
-    while paused. New tracks start a second ahead, so every listener buffers and starts together, and a
-    track that ends hands over to the next at that instant. Changes go to the room as `music_state`, and
+    while paused. A library track starts once its Opus copy is made, YouTube's once it is fetched; new
+    tracks start a second ahead, so every listener buffers and starts together, and a track that ends
+    hands over to the next at that instant. Changes go to the room as `music_state`, and
     the state goes with every voice join. An empty room pauses; a playing room nobody rejoins within 30
     s of a restart pauses too. A YouTube video that can't be fetched is skipped with a notice; a library
     the server can't stream pauses the room with one.
@@ -631,19 +633,35 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
   - *Streams.* Each stream URL is signed for one listener (`/api/music/stream/<token>`, HMAC on a key
     from `BETTER_AUTH_SECRET`, six hours) and works only while its track is the room's current or next
     one, for someone still in the room: the next one's first 15 seconds at once, a request past them
-    waiting until it is current. Bytes go out paced in 16 KB pieces: three seconds of audio at once,
-    then 1.25 times the audio's rate. A stream that errors, or stands still for five seconds with
-    nothing coming (ten at most), is asked for again and plays on from the room's place.
-  - *Quality.* The original file goes to listeners while they fit the upload budget
-    (`MUSIC_UPLOAD_KBPS`, 12,000 by default; Opus at 160 kbps past it). A listener whose connection
-    can't keep up with it drops to Opus: over ten to twenty seconds of play, the element stood still
-    more than 15% of the time while its data kept coming (standing still with nothing coming is the
-    server or the connection gone, which no lower quality mends). Opus is a copy of the whole track
-    that Jellyfin transcodes once to Ogg, kept in `UPLOAD_DIR/music-cache/opus` under the YouTube
-    cache's limits and served by range like any file; once a room has a listener on Opus, its next
-    track's copy is made ahead. A player that can't play Ogg Opus (WebKit before Safari 18.4) keeps the
-    original. Music plays through the webview, so the native voice engine's echo canceller doesn't
-    hear it, and deafening silences it.
+    waiting until it is current. Bytes go out paced in 16 KB pieces: three seconds of audio at once
+    (256 KB at least, which lets a browser seeking in an Ogg file bisect it fast), then 1.25 times the
+    audio's rate. A stream that errors, or stands still for five seconds with nothing coming (ten at
+    most), is asked for again and plays on from the room's place.
+  - *Copies.* The server makes what it streams of a library track with ffmpeg (`FFMPEG`), from the
+    original fetched from Jellyfin, and keeps it in `UPLOAD_DIR/music-cache/copies` (4 GB at most,
+    unplayed for 7 days deleted): Opus at 256 kbps (stereo, 48 kHz, full band, no processing) for
+    every track that plays, the next two made ahead; and for lossless listeners FLAC in an MP4 whose
+    index comes first, so a seek is one request: a CD-quality original's frames as they are, or
+    hi-res, multichannel, ALAC or WAV brought down to 16 bits at 44.1 kHz (that family) or 48,
+    stereo, resampled with soxr where ffmpeg has it and dithered (high-passed triangular). A lossy
+    original (MP3, AAC) goes out as it is; a copy that can't be made falls back to the original
+    through Jellyfin.
+  - *Quality.* Each listener chooses lossless or not (the player's switch, Settings, Voice & Audio).
+    Lossless is granted while the room's lossless listeners fit the upload budget, counted at the
+    rate streams are sent (`MUSIC_UPLOAD_KBPS`, 10,000 by default: eight listeners of a 1 Mbps file),
+    and while no screen share is live: the server asks LiveKit (`ListRooms`) every 5 s while music
+    plays whether a screen room has someone publishing, and tells the rooms when that changes. A
+    lossless listener past the budget, during a share, or whose connection can't keep up gets Opus,
+    and the player says why. Can't keep up: over ten to twenty seconds of play, the element stood
+    still more than 15% of the time while its data kept coming (a seek finding its place isn't
+    counted; standing still with nothing coming is the server or the connection gone, which no
+    lower quality mends). A player that can't play Ogg Opus (WebKit before Safari 18.4) gets
+    lossless. YouTube is whatever YouTube gives.
+  - *Loudness.* Each track plays at the gain that brings it to -18 LUFS (Jellyfin's for the library,
+    the track's or, beside a track of its album, the album's; the server measures YouTube audio with
+    ffmpeg's EBU R128 meter), as one multiplier on the element's volume, never above the track's own
+    level, with no limiter or compressor. Music plays through the webview, so the native voice
+    engine's echo canceller doesn't hear it, and deafening silences it.
   - *Missing songs.* An admin can ask for a YouTube track's album (`ATHION_BOOKS_URL`): MusicBrainz
     names the album, and athion-books files it as `mb:<release-group>` under the Jellyfin user Flux uses,
     pending the owner's approval in Volumes.

@@ -37,9 +37,11 @@ FROM debian:bookworm-slim
 
 # yt-dlp (a Python zipapp) searches YouTube and fetches its audio for room music, and needs a
 # JavaScript runtime for YouTube's challenges (Deno, its default): without one YouTube serves it fewer
-# formats, and has served none at all. The server updates yt-dlp daily (`yt-dlp -U`).
+# formats, and has served none at all. The server updates yt-dlp daily (`yt-dlp -U`). ffmpeg (Debian's,
+# with libopus and soxr) makes the Opus and CD-quality copies of library tracks and measures YouTube
+# audio's loudness.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl python3 unzip \
+    && apt-get install -y --no-install-recommends ca-certificates curl python3 unzip ffmpeg \
     && curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp \
     && chmod a+rx /usr/local/bin/yt-dlp \
     && curl -fsSL https://github.com/denoland/deno/releases/latest/download/deno-x86_64-unknown-linux-gnu.zip -o /tmp/deno.zip \

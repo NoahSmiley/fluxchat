@@ -2,9 +2,9 @@
 
 Flux is a self-hosted, Discord-style chat app for a small group: text channels with search, end-to-end
 encrypted direct messages, drop-in voice rooms with screen sharing (LiveKit), music for each room from
-the owner's lossless library (Jellyfin) and YouTube, a soundboard, and custom emoji. People use it
-through a desktop app for Windows and macOS (Tauri around a React client) that talks to one Rust
-server.
+the owner's library (Jellyfin, lossless for whoever chooses it) and YouTube, a soundboard, and custom
+emoji. People use it through a desktop app for Windows and macOS (Tauri around a React client) that
+talks to one Rust server.
 
 How the pieces fit together, the encryption design and the deployment model are in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Open work is in [todo.md](todo.md).
@@ -29,7 +29,8 @@ You need Rust (stable), Node.js 20 or newer, a LiveKit server binary (`brew inst
 a [release build](https://github.com/livekit/livekit/releases) dropped into `livekit-server/`), and for
 the desktop app the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS.
 `yt-dlp` on `PATH` (with Deno, which it needs for YouTube) is optional and enables YouTube in room
-music; `JELLYFIN_URL` and `JELLYFIN_TOKEN` (`.env.example`) add the library.
+music; `JELLYFIN_URL` and `JELLYFIN_TOKEN` (`.env.example`) add the library, and `ffmpeg` on `PATH`
+makes the Opus and CD-quality copies its tracks stream as.
 
 ```sh
 cp .env.example .env     # the defaults work for local development
@@ -118,8 +119,9 @@ Icons are generated from `src-tauri/icons/flux-icon.svg` with `npx tauri icon sr
   budget (300);
 - for room music from the library, set `JELLYFIN_URL` (as the server reaches Jellyfin) and
   `JELLYFIN_TOKEN`, the access token of a Jellyfin user made for Flux: not an administrator, with the
-  Music library only and transcoding allowed (`.env.example` says how to get one), and optionally
-  `ATHION_BOOKS_URL`, where admins' requests for missing albums go;
+  Music library only (`.env.example` says how to get one), and optionally `ATHION_BOOKS_URL`, where
+  admins' requests for missing albums go, and `MUSIC_UPLOAD_KBPS`, what lossless listeners may use
+  of the home upload (10,000 by default);
 - keep `test` and `e2e` out of `BETTER_AUTH_SECRET`.
 
 ```sh
