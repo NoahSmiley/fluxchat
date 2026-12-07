@@ -12,11 +12,65 @@ use flux_voice::{
     StreamCaps, StreamClient, StreamCodec, StreamInfo, StreamRequest, StreamTarget, VoiceClient,
     VoiceEvent, VoiceSettings,
 };
+use std::collections::HashMap;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::utils::config::{Csp, CspDirectiveSources};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+use url::Url;
 
 /// The event every native voice notification arrives on, tagged by `type`.
 pub const EVENT: &str = "voice-event";
+
+/// Whether `url` is a LiveKit server `csp` lets the window reach: one of the `ws:`/`wss:` sources
+/// of its `connect-src`, the same scheme, host and port (and under its path, if it names one), with
+/// no user name or password.
+fn livekit_allowed(url: &str, csp: &Csp) -> bool {
+    let Ok(url) = Url::parse(url) else {
+        return false;
+    };
+    if !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    let directives: HashMap<String, CspDirectiveSources> = csp.clone().into();
+    let sources: Vec<String> = directives
+        .get("connect-src")
+        .cloned()
+        .map(Vec::from)
+        .unwrap_or_default();
+    sources
+        .iter()
+        .filter_map(|source| Url::parse(source).ok())
+        .filter(|source| matches!(source.scheme(), "ws" | "wss"))
+        .any(|source| {
+            source.scheme() == url.scheme()
+                && source.host_str() == url.host_str()
+                && source.port_or_known_default() == url.port_or_known_default()
+                && url.path().starts_with(source.path())
+        })
+}
+
+/// The window's own policy: `devCsp` in development builds (Tauri's `dev`), else `csp`
+/// (tauri.conf.json).
+fn window_policy<R: Runtime>(app: &AppHandle<R>) -> Option<Csp> {
+    let security = &app.config().app.security;
+    if cfg!(dev) {
+        security.dev_csp.clone().or_else(|| security.csp.clone())
+    } else {
+        security.csp.clone()
+    }
+}
+
+/// Calls and streams go only to the app's own LiveKit: a server the window's policy names for
+/// connections (the Flux server's name over `wss:` in release builds, where Caddy passes `/rtc` to
+/// LiveKit; the local one in development). A frame or page that reached the IPC can't send the
+/// microphone or the screen anywhere else.
+fn check_livekit<R: Runtime>(app: &AppHandle<R>, url: &str) -> Result<(), String> {
+    if window_policy(app).is_some_and(|csp| livekit_allowed(url, &csp)) {
+        return Ok(());
+    }
+    log::warn!("voice: refused a LiveKit server the app doesn't use: {url}");
+    Err(format!("{url} isn't this app's LiveKit server"))
+}
 
 pub struct Voice(VoiceClient);
 
@@ -125,8 +179,14 @@ pub async fn voice_configure(
     Ok(settings)
 }
 
+/// Joins the call at `request.url`, which must be the app's own LiveKit (`check_livekit`).
 #[tauri::command]
-pub async fn voice_join(voice: State<'_, Voice>, request: JoinRequest) -> Result<JoinInfo, String> {
+pub async fn voice_join(
+    app: AppHandle,
+    voice: State<'_, Voice>,
+    request: JoinRequest,
+) -> Result<JoinInfo, String> {
+    check_livekit(&app, &request.url)?;
     voice.0.join(request).await.map_err(|e| e.to_string())
 }
 
@@ -293,12 +353,14 @@ pub async fn stream_caps(stream: State<'_, Stream>) -> Result<Vec<StreamCaps>, S
 /// Starts the native stream with the `streamToken` from `POST /api/voice/token` (`stream:
 /// true`): `{ url, token, targetId, preset, mode, codec, audio }`. Its frame key and send index
 /// should be set first (`stream_set_key`, `stream_set_send_key_index`); until they are, nothing
-/// it sends can be decrypted.
+/// it sends can be decrypted. `url` must be the app's own LiveKit (`check_livekit`).
 #[tauri::command]
 pub async fn stream_start(
+    app: AppHandle,
     stream: State<'_, Stream>,
     request: StreamRequest,
 ) -> Result<StreamInfo, String> {
+    check_livekit(&app, &request.url)?;
     stream.0.start(request).await.map_err(|e| e.to_string())
 }
 
@@ -341,4 +403,61 @@ pub async fn stream_set_codec(
     codec: StreamCodec,
 ) -> Result<StreamCodec, String> {
     stream.0.set_codec(codec).await.map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The app's own policies, from tauri.conf.json: `csp` (release) and `devCsp`.
+    fn policy(name: &str) -> Csp {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        serde_json::from_value(config["app"]["security"][name].clone()).unwrap()
+    }
+
+    #[test]
+    fn release_builds_reach_only_the_servers_livekit() {
+        let csp = policy("csp");
+        for url in [
+            "wss://flux.athion.me",
+            "wss://flux.athion.me/",
+            "wss://flux.athion.me:443",
+            "wss://flux.athion.me/rtc",
+        ] {
+            assert!(livekit_allowed(url, &csp), "{url}");
+        }
+        for url in [
+            "ws://flux.athion.me",
+            "https://flux.athion.me",
+            "wss://flux.athion.me:8443",
+            "wss://flux.athion.me.evil.example",
+            "wss://evil.example",
+            "wss://evil.example/flux.athion.me",
+            "wss://user:pass@flux.athion.me",
+            "wss://api.spotify.com",
+            "ws://localhost:7880",
+            "ipc://localhost",
+            "not a url",
+            "",
+        ] {
+            assert!(!livekit_allowed(url, &csp), "{url}");
+        }
+    }
+
+    #[test]
+    fn development_builds_reach_only_the_local_livekit() {
+        let csp = policy("devCsp");
+        assert!(livekit_allowed("ws://localhost:7880", &csp));
+        assert!(livekit_allowed("ws://127.0.0.1:7880", &csp));
+        assert!(!livekit_allowed("ws://localhost:7881", &csp));
+        assert!(!livekit_allowed("wss://flux.athion.me", &csp));
+        assert!(!livekit_allowed("ws://evil.example:7880", &csp));
+    }
+
+    #[test]
+    fn a_policy_without_connections_allows_none() {
+        let csp = Csp::Policy("default-src 'self'; connect-src 'none'".into());
+        assert!(!livekit_allowed("wss://flux.athion.me", &csp));
+    }
 }
