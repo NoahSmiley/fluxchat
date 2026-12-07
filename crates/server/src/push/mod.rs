@@ -34,7 +34,8 @@ pub enum Kind {
 
 /// A notification's payload: ids and the badge, no text. `thread-id` groups a channel's (or
 /// DM's) notifications; `mutable-content` lets the extension fill in the message. The alert is
-/// what shows if it can't (the system heads it with the app's name already).
+/// what shows if it can't (the system heads it with the app's name already), and `category` gives
+/// it its actions either way (Reply and Mark as read; a DM's only Mark as read).
 pub fn payload(kind: Kind, channel_id: &str, message_id: &str, badge: i64) -> Value {
     let kind = match kind {
         Kind::Message => "message",
@@ -46,6 +47,7 @@ pub fn payload(kind: Kind, channel_id: &str, message_id: &str, badge: i64) -> Va
             "sound": "default",
             "mutable-content": 1,
             "thread-id": channel_id,
+            "category": kind,
             "badge": badge,
         },
         "flux": {"kind": kind, "channelId": channel_id, "messageId": message_id},

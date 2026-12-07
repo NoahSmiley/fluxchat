@@ -210,13 +210,13 @@ fn the_payload_carries_ids_and_never_text() {
     assert_eq!(
         push::payload(Kind::Message, "c1", "m1", 3),
         json!({"aps": {"alert": {"body": "New message"}, "sound": "default",
-                       "mutable-content": 1, "thread-id": "c1", "badge": 3},
+                       "mutable-content": 1, "thread-id": "c1", "category": "message", "badge": 3},
                "flux": {"kind": "message", "channelId": "c1", "messageId": "m1"}})
     );
     assert_eq!(
         push::payload(Kind::Dm, "d1", "m2", 0),
         json!({"aps": {"alert": {"body": "New message"}, "sound": "default",
-                       "mutable-content": 1, "thread-id": "d1", "badge": 0},
+                       "mutable-content": 1, "thread-id": "d1", "category": "dm", "badge": 0},
                "flux": {"kind": "dm", "channelId": "d1", "messageId": "m2"}})
     );
     // A badge update shows nothing; after a read it wakes the app with what was read.

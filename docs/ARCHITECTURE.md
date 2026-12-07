@@ -513,10 +513,11 @@ The iPhone app is told of messages while it is away through Apple's push service
   follows its channel's settings, and reaches those who follow the thread or are mentioned in it. For
   a DM, the other person, when away.
 - **What.** Ids only, never a message's text: `{"aps": {"alert": {"body": "New message"}, "sound":
-  "default", "mutable-content": 1, "thread-id": <channel or DM id>, "badge": <the badge>}, "flux":
-  {"kind": "message" | "dm", "channelId", "messageId"}}`. The app's notification extension fetches
-  the message (`GET /api/messages/{id}`) and, for a DM, decrypts it on the phone; the alert's own
-  words show only if it can't.
+  "default", "mutable-content": 1, "thread-id": <channel or DM id>, "category": "message" | "dm",
+  "badge": <the badge>}, "flux": {"kind": "message" | "dm", "channelId", "messageId"}}`. The app's
+  notification extension fetches the message (`GET /api/messages/{id}`) and, for a DM, decrypts it
+  on the phone; the alert's own words show only if it can't. The category gives the notification
+  its actions either way.
 - **The badge** (`read_states::badge`) counts as the desktop's badges do: mentions in every text channel
   and thread except where mentions are muted (a thread follows its channel's and that channel's
   category's), and every unread DM message. Each device keeps the badge it was last given
