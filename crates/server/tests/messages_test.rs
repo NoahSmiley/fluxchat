@@ -93,6 +93,41 @@ async fn messages_come_in_pages_to_members_only() {
         .assert_status(StatusCode::FORBIDDEN);
 }
 
+/// A page carries its messages' reactions, so they show together, and only theirs.
+#[tokio::test]
+async fn a_page_brings_its_messages_reactions() {
+    let (server, pool, user_id, token, _, channel_id) = setup().await;
+    let mut ids = Vec::new();
+    for i in 0..52 {
+        let at = format!("2026-01-01T00:00:{i:02}Z");
+        ids.push(message_at(&pool, &channel_id, &user_id, &format!("msg {i}"), &at).await);
+    }
+    for (n, id) in [(1, &ids[0]), (2, &ids[51])] {
+        sqlx::query("INSERT INTO reactions (id, message_id, user_id, emoji, created_at) VALUES (?, ?, ?, '👍', '')")
+            .bind(format!("r{n}"))
+            .bind(id)
+            .bind(&user_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    let path = format!("/api/channels/{channel_id}/messages");
+    let newest = get(&server, &token, &path).await;
+    let on = |body: &Value| -> Vec<String> {
+        body["reactions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["messageId"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(on(&newest), [ids[51].clone()]);
+
+    let older = format!("{path}?cursor={}", newest["cursor"].as_str().unwrap());
+    assert_eq!(on(&get(&server, &token, &older).await), [ids[0].clone()]);
+}
+
 #[tokio::test]
 async fn search_matches_words_with_apostrophes() {
     let (server, pool, user_id, token, server_id, channel_id) = setup().await;

@@ -136,12 +136,14 @@ export const MessageRow = memo(function MessageRow({
           )}
         </div>
       )}
-      {!!msg.attachments?.length && <MessageAttachments attachments={msg.attachments} />}
+      {/* Search results show photos as small thumbnails. */}
+      {!!msg.attachments?.length && <MessageAttachments attachments={msg.attachments} compact={searchResult} />}
       {(body.urls.length > 0 || !!msg.embeds?.length) && (
         <MessageEmbeds
           links={body.urls}
           embeds={msg.embeds}
           suppressed={msg.suppressEmbeds}
+          compact={searchResult}
           onRemove={own && !searchResult && onRemoveEmbeds ? (skip) => onRemoveEmbeds(id, skip) : undefined}
         />
       )}

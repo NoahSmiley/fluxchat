@@ -5,7 +5,7 @@ import { MESSAGE_SHORTCUTS, type MessageCapabilities } from "./messageActions.js
 
 /**
  * The floating toolbar on a hovered message: react, reply, edit (your own), and More, which opens
- * the same menu as a right-click.
+ * the rest of the right-click menu.
  */
 export function MessageToolbar({ caps, menuOpen, onReact, onReply, onEdit, onMore }: {
   caps: MessageCapabilities;
@@ -14,7 +14,8 @@ export function MessageToolbar({ caps, menuOpen, onReact, onReply, onEdit, onMor
   onReact?: (anchor: HTMLElement) => void;
   onReply: () => void;
   onEdit?: () => void;
-  onMore: (anchor: HTMLElement) => void;
+  /** More shows only with its handler: when its menu would have something the toolbar doesn't. */
+  onMore?: (anchor: HTMLElement) => void;
 }) {
   const anchor = (handler: (el: HTMLElement) => void) => (e: MouseEvent<HTMLButtonElement>) => handler(e.currentTarget);
   return (
@@ -28,14 +29,16 @@ export function MessageToolbar({ caps, menuOpen, onReact, onReply, onEdit, onMor
       {caps.canEdit && onEdit && (
         <IconButton label="Edit" shortcut={MESSAGE_SHORTCUTS.edit} icon={<Pencil />} size="sm" onClick={onEdit} />
       )}
-      <IconButton
-        label="More"
-        icon={<Ellipsis />}
-        size="sm"
-        aria-haspopup="menu"
-        aria-expanded={menuOpen}
-        onClick={anchor(onMore)}
-      />
+      {onMore && (
+        <IconButton
+          label="More"
+          icon={<Ellipsis />}
+          size="sm"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          onClick={anchor(onMore)}
+        />
+      )}
     </div>
   );
 }

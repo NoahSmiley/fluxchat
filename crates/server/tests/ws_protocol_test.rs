@@ -43,6 +43,8 @@ fn server_events() {
         content_type: s("image/png"),
         size: 3,
         created_at: s("t0"),
+        width: None,
+        height: None,
     };
     assert_eq!(
         encode(ServerEvent::Message {

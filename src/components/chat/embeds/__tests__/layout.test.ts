@@ -42,7 +42,11 @@ describe("layoutEmbed", () => {
     const large = card({ url: "https://x.example", kind: "article", title: "T", images: [media("a", 1200, 630)] });
     expect(large.images.map((m) => m.id)).toEqual(["a"]);
     expect(large.thumbnail).toBeUndefined();
-    expect(replacesLink(large)).toBe(false);
+  });
+
+  it("lets a card stand in for its link only when its title links to the page", () => {
+    expect(replacesLink(card({ url: "https://x.example", kind: "article", title: "T", images: [media("a", 1200, 630)] }))).toBe(true);
+    expect(replacesLink(card({ url: "https://x.example", kind: "link", description: "No title" }))).toBe(false);
   });
 
   it("keeps at most four images for the grid", () => {

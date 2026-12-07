@@ -33,8 +33,9 @@ function tagValue(key: FilterKey, filters: AppliedFilters): string | null {
  * follow the arrow keys while focus stays in the text.
  */
 export function SearchBar() {
-  const { members, channels, userStatuses, searchResults, searchFilters } = useChatStore(useShallow((s) => ({
-    members: s.members, channels: s.channels, userStatuses: s.userStatuses, searchResults: s.searchResults, searchFilters: s.searchFilters,
+  const { members, channels, userStatuses, searchResults, searchQuery, searchFilters } = useChatStore(useShallow((s) => ({
+    members: s.members, channels: s.channels, userStatuses: s.userStatuses, searchResults: s.searchResults,
+    searchQuery: s.searchQuery, searchFilters: s.searchFilters,
   })));
   // The store's actions never change, so they are read where they're used.
   const { searchMessages, searchUserActivity, clearSearch } = useChatStore.getState();
@@ -51,12 +52,13 @@ export function SearchBar() {
   const dropdownRef = useRef<SearchFilterDropdownHandle>(null);
   const textChannels = useMemo(() => channels.filter((c) => c.type === "text"), [channels]);
 
-  // The store's search was cleared elsewhere (switching channels): reset the field too.
+  // The store's search was cleared (switching channels, Back to channel): clear the field too. A
+  // search on its way (query and filters set, results not yet in) keeps what was typed.
   useEffect(() => {
-    if (searchResults !== null || Object.values(searchFilters).some(Boolean)) return;
+    if (searchResults !== null || searchQuery || Object.values(searchFilters).some(Boolean)) return;
     setFilters(NO_FILTERS);
     setInput("");
-  }, [searchResults, searchFilters]);
+  }, [searchResults, searchQuery, searchFilters]);
 
   const hasFilter = TAG_ORDER.some((key) => filters[key] !== null);
   const typingKeyword = KEYWORD_REGEX.test(input);
@@ -104,7 +106,6 @@ export function SearchBar() {
       if (member) {
         setIsOpen(false);
         searchUserActivity(member.userId, member.username);
-        setInput("");
         return;
       }
     }

@@ -19,7 +19,8 @@ vi.mock("../../lib/api/index.js", () => ({
 const { gatewayHandlers } = vi.hoisted(() => ({ gatewayHandlers: [] as ((event: WSServerEvent) => void)[] }));
 vi.mock("../../lib/ws.js", () => ({
   gateway: {
-    send: vi.fn(),
+    // Went out, unless a test says the gateway is down.
+    send: vi.fn(() => true),
     on: vi.fn((handler: (event: WSServerEvent) => void) => gatewayHandlers.push(handler)),
     onConnect: vi.fn(),
   },
@@ -96,19 +97,29 @@ beforeEach(() => {
 describe("actions", () => {
   it("sendMessage sends the text, or a space with attachments, and clears them", () => {
     useChatStore.setState({ activeChannelId: "ch1" });
-    useChatStore.getState().sendMessage("Hello world");
+    expect(useChatStore.getState().sendMessage("Hello world")).toBe(true);
     useChatStore.setState({
       pendingAttachments: [{ id: "a1", filename: "f.png", contentType: "image/png", size: 1 }],
       uploadProgress: { "f.png": 100 },
     });
 
-    useChatStore.getState().sendMessage("");
+    expect(useChatStore.getState().sendMessage("")).toBe(true);
 
     expect(mockedGateway.send.mock.calls.map(([event]) => event)).toEqual([
       { type: "send_message", channelId: "ch1", content: "Hello world" },
       { type: "send_message", channelId: "ch1", content: " ", attachmentIds: ["a1"] },
     ]);
     expect(useChatStore.getState()).toMatchObject({ pendingAttachments: [], uploadProgress: {} });
+  });
+
+  it("sendMessage says when the gateway is down and keeps the attachments for another try", () => {
+    const attachments = [{ id: "a1", filename: "f.png", contentType: "image/png", size: 1 }];
+    useChatStore.setState({ activeChannelId: "ch1", pendingAttachments: attachments, uploadProgress: { "f.png": 100 } });
+    mockedGateway.send.mockReturnValueOnce(false);
+
+    expect(useChatStore.getState().sendMessage("is anyone getting this?")).toBe(false);
+
+    expect(useChatStore.getState()).toMatchObject({ pendingAttachments: attachments, uploadProgress: { "f.png": 100 } });
   });
 
   it("sendMessage sends nothing without a channel or anything to send", () => {
@@ -210,7 +221,7 @@ describe("selectChannel", () => {
   it("keeps what the snapshot shows when the refetch brings it back unchanged", async () => {
     const shown = [message({ id: "m1" }), message({ id: "m2", content: "before" })];
     const shownReactions = { m1: [{ emoji: "👍", userIds: ["u2"] }] };
-    useChatStore.setState({ activeChannelId: "ch1", messages: shown, reactions: shownReactions });
+    useChatStore.setState({ activeChannelId: "ch1", messages: shown, reactions: shownReactions, messagesLoad: "done" });
     mockedApi.getMessages.mockReturnValueOnce(new Promise(() => {}));
     void useChatStore.getState().selectChannel("ch2");
 
@@ -228,6 +239,78 @@ describe("selectChannel", () => {
     expect(messages[1]).not.toBe(shown[1]);
     expect(messages[1].content).toBe("after");
     expect(reactions).toBe(shownReactions);
+  });
+});
+
+describe("a channel's first page", () => {
+  beforeEach(() => {
+    useChatStore.setState({ activeServerId: "s1", channels: [channel({ id: "ch1" }), channel({ id: "ch2" })] });
+    mockedApi.getReactions.mockResolvedValue([]);
+  });
+  const page = (...items: Message[]) => ({ items, hasMore: false, cursor: null });
+
+  it("is loading until it's in, then done", async () => {
+    let answer!: (p: ReturnType<typeof page>) => void;
+    mockedApi.getMessages.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+
+    const opening = useChatStore.getState().selectChannel("ch1");
+    expect(useChatStore.getState()).toMatchObject({ activeChannelId: "ch1", messagesLoad: "loading", messages: [] });
+    answer(page(message({ id: "m1" })));
+    await opening;
+
+    expect(useChatStore.getState()).toMatchObject({ messagesLoad: "done", hasMoreMessages: false });
+  });
+
+  it("is an error when it fails, which Retry asks again for", async () => {
+    mockedApi.getMessages.mockRejectedValueOnce(new Error("database is locked")).mockResolvedValueOnce(page(message({ id: "m1" })));
+
+    await useChatStore.getState().selectChannel("ch1");
+    expect(useChatStore.getState()).toMatchObject({ messagesLoad: "error", messages: [] });
+
+    await useChatStore.getState().retryMessages();
+    expect(mockedApi.getMessages).toHaveBeenLastCalledWith("ch1");
+    expect(useChatStore.getState().messagesLoad).toBe("done");
+    expect(useChatStore.getState().messages.map((m) => m.id)).toEqual(["m1"]);
+  });
+
+  it("leaves a channel's snapshot on screen when refreshing it fails", async () => {
+    mockedApi.getMessages.mockResolvedValueOnce(page(message({ id: "m1" }))).mockReturnValueOnce(new Promise(() => {}));
+    await useChatStore.getState().selectChannel("ch1");
+    void useChatStore.getState().selectChannel("ch2");
+
+    mockedApi.getMessages.mockRejectedValueOnce(new Error("offline"));
+    await useChatStore.getState().selectChannel("ch1");
+
+    expect(useChatStore.getState()).toMatchObject({ messagesLoad: "done" });
+    expect(useChatStore.getState().messages.map((m) => m.id)).toEqual(["m1"]);
+  });
+
+  it("keeps no snapshot of a channel whose page failed: coming back loads it again", async () => {
+    mockedApi.getMessages.mockRejectedValueOnce(new Error("database is locked")).mockReturnValueOnce(new Promise(() => {}));
+    await useChatStore.getState().selectChannel("ch1");
+    void useChatStore.getState().selectChannel("ch2");
+
+    mockedApi.getMessages.mockReturnValueOnce(new Promise(() => {}));
+    void useChatStore.getState().selectChannel("ch1");
+
+    expect(useChatStore.getState()).toMatchObject({ activeChannelId: "ch1", messagesLoad: "loading", messages: [] });
+    expect(mockedApi.getMessages).toHaveBeenCalledTimes(3);
+  });
+
+  it("opens again, loading, a channel left before its page came in", async () => {
+    mockedApi.getMessages.mockRejectedValueOnce(new Error("database is locked"));
+    await useChatStore.getState().selectChannel("ch2");
+    useChatStore.getState().leaveServerView();
+
+    mockedApi.getChannels.mockResolvedValue([channel({ id: "ch1" }), channel({ id: "ch2" })]);
+    mockedApi.getServerMembers.mockResolvedValue([]);
+    mockedApi.getCustomEmojis.mockResolvedValue([]);
+    mockedApi.getMessages.mockResolvedValueOnce(page(message({ id: "m2", channelId: "ch2" })));
+    await useChatStore.getState().selectServer("s1");
+    await vi.waitFor(() => expect(useChatStore.getState().messagesLoad).toBe("done"));
+
+    expect(useChatStore.getState().activeChannelId).toBe("ch2");
+    expect(useChatStore.getState().messages.map((m) => m.id)).toEqual(["m2"]);
   });
 });
 
@@ -261,6 +344,63 @@ describe("loadMoreMessages", () => {
     const { reactions } = useChatStore.getState();
     expect(reactions).toEqual({ m1: [{ emoji: "👍", userIds: ["u2", "u3"] }], m3: shown.m3 });
     expect(reactions.m3).toBe(shown.m3);
+  });
+
+  it("shows an older page together with its reactions, so its rows don't grow after", async () => {
+    useChatStore.setState({ activeChannelId: "ch1", hasMoreMessages: true, messageCursor: "c1", messages: [message({ id: "m2" })] });
+    mockedApi.getMessages.mockResolvedValue({ items: [message({ id: "m1" })], hasMore: false, cursor: null });
+    mockedApi.getReactions.mockResolvedValue([{ id: "r1", messageId: "m1", userId: "u2", emoji: "👍", createdAt: "" }]);
+    const shown: string[] = [];
+    const unsubscribe = useChatStore.subscribe((s) => {
+      if (s.messages.some((m) => m.id === "m1")) shown.push(s.reactions.m1 ? "with reactions" : "without");
+    });
+
+    await useChatStore.getState().loadMoreMessages();
+    unsubscribe();
+
+    expect(shown).toEqual(["with reactions"]);
+  });
+
+  it("takes an older page's reactions from the page, without asking again", async () => {
+    useChatStore.setState({ activeChannelId: "ch1", hasMoreMessages: true, messageCursor: "c1", messages: [message({ id: "m2" })] });
+    mockedApi.getMessages.mockResolvedValue({
+      items: [message({ id: "m1" })], hasMore: false, cursor: null,
+      reactions: [{ id: "r1", messageId: "m1", userId: "u2", emoji: "👍", createdAt: "" }],
+    });
+
+    await useChatStore.getState().loadMoreMessages();
+
+    expect(mockedApi.getReactions).not.toHaveBeenCalled();
+    expect(useChatStore.getState().reactions.m1).toEqual([{ emoji: "👍", userIds: ["u2"] }]);
+  });
+
+  it("shows a channel's first page with the reactions it brings, in one step", async () => {
+    useChatStore.setState({ activeServerId: "s1", channels: [channel({ id: "ch1" })] });
+    mockedApi.getMessages.mockResolvedValue({
+      items: [message({ id: "m1" })], hasMore: false, cursor: null,
+      reactions: [{ id: "r1", messageId: "m1", userId: "u2", emoji: "🎉", createdAt: "" }],
+    });
+    const shown: string[] = [];
+    const unsubscribe = useChatStore.subscribe((s) => {
+      if (s.messages.some((m) => m.id === "m1")) shown.push(s.reactions.m1 ? "with reactions" : "without");
+    });
+
+    await useChatStore.getState().selectChannel("ch1");
+    unsubscribe();
+
+    expect(mockedApi.getReactions).not.toHaveBeenCalled();
+    expect(shown[0]).toBe("with reactions");
+  });
+
+  it("shows an older page without reactions when they can't be had", async () => {
+    useChatStore.setState({ activeChannelId: "ch1", hasMoreMessages: true, messageCursor: "c1", messages: [message({ id: "m2" })] });
+    mockedApi.getMessages.mockResolvedValue({ items: [message({ id: "m1" })], hasMore: false, cursor: null });
+    mockedApi.getReactions.mockRejectedValue(new Error("offline"));
+
+    await useChatStore.getState().loadMoreMessages();
+
+    expect(useChatStore.getState().messages.map((m) => m.id)).toEqual(["m1", "m2"]);
+    expect(useChatStore.getState().loadingMessages).toBe(false);
   });
 
   it("drops the page if the channel changed meanwhile", async () => {
@@ -308,6 +448,8 @@ describe("search", () => {
 
     expect(mockedApi.searchServerMessages.mock.calls).toEqual([["s1", { senderId: "u2" }], ["s1", { q: "bob" }]]);
     expect(useChatStore.getState().searchResults?.map((m) => m.id)).toEqual(["c", "a", "b"]);
+    // The name was searched for as text too: results mark it.
+    expect(useChatStore.getState().searchQuery).toBe("bob");
   });
 });
 
@@ -317,7 +459,7 @@ describe("server view", () => {
     mockedApi.getServerMembers.mockReturnValue(new Promise(() => {}));
     mockedApi.getCustomEmojis.mockReturnValue(new Promise(() => {}));
     const channels = [channel({ id: "ch1" })];
-    useChatStore.setState({ activeServerId: "s1", activeChannelId: "ch1", channels, messages: [message({ id: "m1" })] });
+    useChatStore.setState({ activeServerId: "s1", activeChannelId: "ch1", channels, messages: [message({ id: "m1" })], messagesLoad: "done" });
 
     useChatStore.getState().leaveServerView();
     expect(useChatStore.getState()).toMatchObject({ activeServerId: null, activeChannelId: null, channels: [], messages: [] });

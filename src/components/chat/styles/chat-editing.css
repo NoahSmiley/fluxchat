@@ -33,11 +33,11 @@
   border-color: var(--accent-line);
 }
 
+/* One line of text with 12px above and below: 46px, and the shell 48 with its hairlines. */
 .composer-row {
   display: flex;
   align-items: flex-end;
   gap: var(--space-1);
-  min-height: 44px;
   padding: 0 var(--space-2);
 }
 .composer-row > .ui-icon-btn,
@@ -66,7 +66,7 @@
 .composer-field {
   max-height: min(50vh, 360px);
   overflow-y: auto;
-  padding: 11px 0;
+  padding: var(--space-3) 0;
   font-size: var(--font-lg);
   line-height: var(--leading-lg);
   color: var(--text-primary);
@@ -78,7 +78,7 @@
 
 .composer-placeholder {
   position: absolute;
-  top: 11px;
+  top: var(--space-3);
   left: 0;
   right: 0;
   overflow: hidden;

@@ -75,9 +75,11 @@ describe("MessageEmbeds", () => {
     expect(frame.getAttribute("sandbox")).toContain("allow-scripts");
   });
 
-  it("marks lone media so they can stand in for the link", () => {
+  it("marks lone media and titled cards so they can stand in for the link", () => {
     const image: Embed = { url: "https://x.example/a.png", kind: "image", images: [{ id: "a", url: "https://x.example/a.png", width: 10, height: 10 }] };
-    render(<MessageEmbeds links={[image.url]} embeds={[image]} />);
-    expect(container.querySelector(".embed-slot")?.hasAttribute("data-bare")).toBe(true);
+    const titled: Embed = { url: "https://github.com/livekit/rust-sdks", kind: "link", title: "livekit/rust-sdks" };
+    const untitled: Embed = { url: "https://x.example/post", kind: "link", description: "Only a description" };
+    render(<MessageEmbeds links={[image.url, titled.url, untitled.url]} embeds={[image, titled, untitled]} />);
+    expect([...container.querySelectorAll(".embed-slot")].map((slot) => slot.hasAttribute("data-stands-in"))).toEqual([true, true, false]);
   });
 });

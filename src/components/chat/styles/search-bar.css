@@ -111,10 +111,6 @@
 .search-popover-body .suggest {
   padding: 0;
 }
-.search-popover-body kbd {
-  font-family: var(--font-mono);
-  font-weight: var(--weight-regular);
-}
 .search-popover-empty {
   padding: var(--space-1) var(--space-2) var(--space-2);
   font-size: var(--font-sm);
