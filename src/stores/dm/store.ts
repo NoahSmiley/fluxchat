@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { DMChannel, DMMessage } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
-import { DMKeysLocked, KEY_UNAVAILABLE, SendHeld } from "@/lib/dm-keys/account.js";
+import { DMKeysLocked, KEY_UNAVAILABLE, KeyOutOfDate, SendHeld } from "@/lib/dm-keys/account.js";
 import { gateway } from "@/lib/ws.js";
 import { dbg } from "@/lib/debug.js";
 import { useChatStore } from "@/stores/chat/store.js";
@@ -154,7 +154,8 @@ export const useDMStore = create<DMState>((set, get) => ({
       ciphertext = await crypto.encryptDM(activeDMChannelId, dm.otherUser.id, content);
     } catch (e) {
       dbg("chat", "DM encryption failed:", e);
-      set({ dmError: e instanceof DMKeysLocked || e instanceof SendHeld ? e.message : "Failed to encrypt message. Try reinitializing encryption." });
+      const plain = e instanceof DMKeysLocked || e instanceof SendHeld || e instanceof KeyOutOfDate;
+      set({ dmError: plain ? e.message : "Failed to encrypt message. Try reinitializing encryption." });
       return;
     }
     set({ dmError: null });

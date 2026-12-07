@@ -125,6 +125,17 @@ export class SendHeld extends Error {
   }
 }
 
+/**
+ * The account's current key, as the server's latest version has it, isn't this computer's: the
+ * account moved on in a way this computer couldn't follow (starting over elsewhere). It sends
+ * nothing under the old key until the recovery key brings it up to date.
+ */
+export class KeyOutOfDate extends Error {
+  constructor() {
+    super("Your account has a newer encryption key than this computer. Enter your recovery key to send from it again.");
+  }
+}
+
 /** Newer backup versions this computer can't check: it won't write over them. */
 class BackupUntrusted extends Error {
   constructor() {
@@ -174,6 +185,12 @@ interface CaughtUp {
 
 type Verdict = { kind: "open"; ring: Ring; backupKey: Uint8Array<ArrayBuffer> } | { kind: "excluded" } | { kind: "untrusted" };
 
+/** A public key's id, as the server hands it out; null if it isn't one. */
+async function wireKeyId(wire: string): Promise<string | null> {
+  const jwk = parseWireKey(wire);
+  return jwk ? keyId(jwk).catch(() => null) : null;
+}
+
 const statusOf = (e: unknown) => (typeof e === "object" && e !== null ? (e as { status?: number }).status : undefined);
 const wantsApproval = (e: unknown) =>
   statusOf(e) === 403 && (e as { body?: { reauth?: unknown } }).body?.reauth === true;
@@ -192,6 +209,8 @@ export class DMKeyAccount {
   alert: "untrusted-backup" | null = null;
   private mine: Mine[] = [];
   private sendKey: Mine | null = null;
+  /** The id of the account's current key in the server's latest version, once set up. */
+  private serverCurrent: string | null = null;
   private readonly theirs = new Map<string, Promise<Theirs>>();
   /** Key shares already tried, per conversation, and the passes over them running or queued. */
   private readonly sharesDone = new Map<string, Set<string>>();
@@ -255,6 +274,7 @@ export class DMKeyAccount {
       return this.carryOn();
     }
     // A computer that holds the ring never takes "no backup" for an answer: the server lost it, or lies.
+    this.serverCurrent = latest ? await wireKeyId(latest.publicKey) : null;
     if (!latest) return local.ring ? this.carryOn() : this.startUnset();
     // This computer's 0.6 key goes into the account's ring: messages it sent or received were sealed with it.
     await this.claimInstallKey(false);
@@ -656,6 +676,7 @@ export class DMKeyAccount {
     if (!mine) throw new Error("No DM key yet");
     const info = await this.their(otherUserId);
     if (this.changeWaits(otherUserId, info)) throw new SendHeld();
+    if (this.serverCurrent && mine.id !== this.serverCurrent) throw new KeyOutOfDate();
     if (!info.current) throw new Error("The other person has no DM key yet");
     const conv = await this.conversation(dmChannelId, otherUserId);
     const sealed = await sealMessage(text, await conv.pairKey(mine, info.current));
@@ -809,6 +830,7 @@ export class DMKeyAccount {
       if (!landed) throw e;
     }
     await this.adoptVersion({ ...next, version });
+    this.serverCurrent = next.ring.current;
     await this.useRing(this.withPending(next.ring), "ready");
     return true;
   }
@@ -1121,6 +1143,7 @@ export class DMKeyAccount {
   async reshare(dmChannelId: string, otherUserId: string, keyId?: string): Promise<number> {
     const known = this.contacts()[otherUserId];
     if (this.changeWaits(otherUserId, null)) throw new SendHeld();
+    if (this.serverCurrent && this.sendKey && this.sendKey.id !== this.serverCurrent) throw new KeyOutOfDate();
     if (!this.sendKey || !known || (keyId !== undefined && known.keyId !== keyId)) throw new Error("Accept their new key first");
     const jwk = parseWireKey(known.publicKey);
     if (!jwk) throw new Error("No key to share with");
