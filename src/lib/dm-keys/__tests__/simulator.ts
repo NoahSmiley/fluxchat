@@ -572,8 +572,13 @@ class World {
   /** Every honest computer still reads what it read before. */
   async checkKept(): Promise<void> {
     for (const c of this.comps.filter((x) => !x.stolen && (x.in || x.user === "bob"))) {
-      // Signed out (another computer started over): the person signs in again, as the app asks.
-      if (c.online && (await c.c.api.listDevices().then(() => false, (e: { status?: number }) => e?.status === 401))) await c.c.signIn(c.user);
+      // Signed out (another computer started over, a restore from before its sign-in): the person
+      // signs in again, as the app asks. One asleep can't, and fetches nothing meanwhile: it is
+      // checked once it wakes (the quiet period wakes every computer, then checks).
+      if (await c.c.api.listDevices().then(() => false, (e: { status?: number }) => e?.status === 401)) {
+        if (!c.online) continue;
+        await c.c.signIn(c.user);
+      }
       for (const sent of this.sent.filter((s) => c.readable.has(s.message.id))) {
         const shown = await this.read(c, sent);
         if (shown !== sent.text) {

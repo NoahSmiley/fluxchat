@@ -194,6 +194,23 @@ describe("scenario simulator, reproductions", () => {
         { op: "bobAdds", a: 476, b: 119 }, { op: "bobSends", a: 643, b: 266 },
       ],
     ],
+    [
+      // Asleep, the Mac's session was one a restore didn't have: it fetched nothing, and was taken for
+      // a computer that lost its keys. It is checked once it wakes and signs in again.
+      "a computer asleep through a restore is checked once it wakes",
+      [
+        { op: "aliceSends", a: 13, b: 511 }, { op: "bobSends", a: 829, b: 54 }, { op: "newRecoveryKey", a: 802, b: 901 },
+        { op: "wake", a: 288, b: 478 }, { op: "hostileWrite", a: 838, b: 719 }, { op: "thiefLinks", a: 529, b: 194 },
+        { op: "remove", a: 664, b: 30 }, { op: "aliceSends", a: 834, b: 307 }, { op: "bobSetsUp", a: 373, b: 518 },
+        { op: "hostileWrite", a: 90, b: 917 }, { op: "restart", a: 900, b: 121 }, { op: "aliceSends", a: 491, b: 23 },
+        { op: "unlock", a: 704, b: 536 }, { op: "aliceSends", a: 630, b: 773 }, { op: "snapshot", a: 754, b: 653 },
+        { op: "bobSends", a: 927, b: 73 }, { op: "bobAdds", a: 122, b: 854 }, { op: "sleep", a: 101, b: 642 },
+        { op: "startOver", a: 413, b: 573 }, { op: "remove", a: 231, b: 470 }, { op: "putBack", a: 909, b: 404 },
+        { op: "bobSends", a: 218, b: 883 }, { op: "aliceSends", a: 918, b: 145 }, { op: "sleep", a: 929, b: 231 },
+        { op: "restart", a: 616, b: 281 }, { op: "loseNextAnswer", a: 412, b: 827 }, { op: "sleep", a: 16, b: 408 },
+        { op: "restore", a: 326, b: 990 },
+      ],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {
