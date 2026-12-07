@@ -231,6 +231,10 @@ pub enum ServerEvent {
         last_read_at: String,
         last_read_message_id: String,
     },
+    /// The user saved their notification settings on another device (crate::notification_settings).
+    NotificationSettings {
+        settings: crate::notification_settings::NotificationSettings,
+    },
     /// Other users see an `invisible` user as `offline`.
     Presence {
         user_id: String,

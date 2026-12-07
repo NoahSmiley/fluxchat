@@ -377,6 +377,15 @@ fn server_events() {
         json!({"type": "read_state", "channelId": "c1", "lastReadAt": "t1", "lastReadMessageId": "m1"})
     );
     assert_eq!(
+        encode(ServerEvent::NotificationSettings {
+            settings: Default::default()
+        }),
+        json!({"type": "notification_settings", "settings": {
+            "defaultChannelSetting": "only_mentions", "channelSettings": {}, "categorySettings": {},
+            "mutedChannels": {}, "mutedCategories": {}, "mutedMentionChannels": {},
+            "mutedMentionCategories": {}}})
+    );
+    assert_eq!(
         encode(ServerEvent::error("nope")),
         json!({"type": "error", "message": "nope"})
     );

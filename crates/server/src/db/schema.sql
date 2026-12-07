@@ -213,6 +213,14 @@ CREATE TABLE IF NOT EXISTS "read_baselines" (
     at TEXT NOT NULL
 );
 
+-- Each person's notification settings (src/notification_settings.rs): the desktop's notification
+-- store as JSON, the whole document at once.
+CREATE TABLE IF NOT EXISTS "notification_settings" (
+    user_id TEXT PRIMARY KEY REFERENCES "user"(id) ON DELETE CASCADE,
+    settings TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS "attachments" (
     id TEXT PRIMARY KEY,
     message_id TEXT REFERENCES "messages"(id) ON DELETE CASCADE,

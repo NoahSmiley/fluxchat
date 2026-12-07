@@ -340,7 +340,8 @@ The gateway is one WebSocket per client at `/gateway`. Messages are JSON objects
   status and activity updates, room knocks, soundboard plays, Spotify playback control, the calls' MLS
   messages (`e2ee_*`, see `docs/E2EE.md`), linking a computer to an account (`dm_link`), and `ping`.
 - **Server to client:** the resulting messages, edits, deletions, reactions and typing; the user's own
-  read points (`read_state`); presence; room
+  read points (`read_state`) and notification settings saved on another device
+  (`notification_settings`); presence; room
   occupancy (`voice_state`) and room events (created, deleted, locked, knock, invite, forced move);
   member, profile, channel and server updates; Spotify queue and playback sync; soundboard plays; the
   calls' MLS messages, relayed in order; DM key changes (`dm_key_changed`, `dm_key_backup_changed`,
@@ -406,6 +407,15 @@ at once store one message; the second waits for the first and gets it back.
   (`src/lib/mention.ts`: `@name`, `@everyone` or `@here`, any case, not glued to a word), counted over
   at most the newest 500; in a DM, every message of the other person's after it, since a DM can't be
   read for mentions.
+- **Notification settings** (`src/notification_settings.rs`) are kept on the server too, one document
+  per person: the desktop's notification store as it persists (`src/stores/notifications.ts`), with
+  the default level, each channel's and category's level (`all`, `only_mentions`, `none`, and
+  `default` for a channel), mutes (Unix ms until, or -1 for good) and mention mutes. `GET
+  /api/me/notification-settings` gives `{settings, stored}`, the defaults with `stored: false` for
+  someone who never saved. `PUT` takes the whole document, refuses unknown values, ids over 64
+  characters, maps over 500 entries and mutes that are neither a time nor -1 (400), and sends
+  `notification_settings {settings}` to the person's connections on their other sessions (their other
+  devices). The phone's pushes follow it.
 
 ## End-to-end encryption
 

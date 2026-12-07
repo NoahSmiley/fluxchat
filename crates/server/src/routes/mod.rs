@@ -4,6 +4,7 @@ pub mod emojis;
 pub mod files;
 pub mod keys;
 pub mod messages;
+pub mod notification_settings;
 pub mod read_states;
 pub mod servers;
 pub mod soundboard;
@@ -98,6 +99,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/channels/{channelId}/ack", post(read_states::ack))
         .route("/me/read-states", get(read_states::list))
+        .route(
+            "/me/notification-settings",
+            get(notification_settings::get).put(notification_settings::put),
+        )
         .route(
             "/servers/{serverId}/messages/search",
             get(messages::search_server_messages),
