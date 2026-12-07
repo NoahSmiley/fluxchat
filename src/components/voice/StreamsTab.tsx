@@ -4,6 +4,7 @@ import { useVoiceStore } from "@/stores/voice/index.js";
 import { useGoLiveStore } from "@/stores/voice/native-stream.js";
 import type { ScreenShareInfo } from "@/stores/voice/index.js";
 import { Badge, Button, IconButton, Popover } from "@/components/ui/index.js";
+import { glideFlow } from "@/lib/glideFlow.js";
 import { nativeStreamDetails, nativeStreamSummary, PHASE_LABEL, streamPhase } from "./nativeStreamText.js";
 import { StreamTile } from "./StreamTile.js";
 
@@ -89,6 +90,14 @@ function StreamNotice() {
   );
 }
 
+/**
+ * The thumbnails of the streams that aren't pinned come, go and trade places the way the sidebar's
+ * rooms move (src/lib/glideFlow.ts): pinning one fades it out of the row while the one it replaces
+ * fades in and the rest slide. The stream area carries it, since the row comes and goes with its
+ * first and last thumbnail.
+ */
+const glideThumbnails = (area: HTMLElement | null) => (area ? glideFlow(area) : undefined);
+
 export function StreamsTab({ pinned, others, audienceSize }: StreamsTabProps) {
   const { sharerCount, toggleScreenShare } = useVoiceStore(useShallow((s) => ({
     sharerCount: s.screenSharers.length,
@@ -113,7 +122,7 @@ export function StreamsTab({ pinned, others, audienceSize }: StreamsTabProps) {
 
   return (
     <div className="streams-tab-view">
-      <div className="streams-area">
+      <div className="streams-area" ref={glideThumbnails}>
         {pinned && <StreamTile key={pinned.identity} participantId={pinned.participantId} identity={pinned.identity} username={pinned.username} isPinned />}
         {others.length > 0 && (
           <div className="streams-secondary" aria-label="Other streams">

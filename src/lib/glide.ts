@@ -30,22 +30,25 @@
  *   rows leaving a card ride with it and are cut off at its edge rather than held still.
  */
 
+// The motion itself (durations, curves, the rise) is shared with flow mode (src/lib/glideFlow.ts),
+// which moves rows and grids elsewhere in the app the same way.
+
 /** How long a move takes. Lists that keep leaving items for a while keep them at least this long. */
 export const GLIDE_MS = 300;
 /** Smooth at both ends: a slide that starts gently and settles without a long tail. */
-const MOVE_EASING = "cubic-bezier(0.4, 0, 0.2, 1)";
-const FADE_IN: KeyframeAnimationOptions = { duration: 220, delay: 60, easing: "cubic-bezier(0.2, 0, 0, 1)", fill: "backwards" };
+export const MOVE_EASING = "cubic-bezier(0.4, 0, 0.2, 1)";
+export const FADE_IN: KeyframeAnimationOptions = { duration: 220, delay: 60, easing: "cubic-bezier(0.2, 0, 0, 1)", fill: "backwards" };
 /** A new element carried in by the stack's motion fades in at once: it arrives with that motion. */
 const FADE_IN_CARRIED: KeyframeAnimationOptions = { duration: 160, easing: "cubic-bezier(0.2, 0, 0, 1)", fill: "backwards" };
 /** Leaving fades fast at first: what arrives in its place shows through at once. */
-const FADE_OUT: KeyframeAnimationOptions = { duration: 140, easing: "cubic-bezier(0.2, 0, 0, 1)", fill: "forwards" };
+export const FADE_OUT: KeyframeAnimationOptions = { duration: 140, easing: "cubic-bezier(0.2, 0, 0, 1)", fill: "forwards" };
 /** How far a new element rises as it fades in, in px. */
-const RISE = 8;
+export const RISE = 8;
 
 const TRACKED = "[data-glide]";
 const SCOPE = "[data-glide-scope]";
-const MOVE_ID = "glide-move";
-const FADE_ID = "glide-fade";
+export const MOVE_ID = "glide-move";
+export const FADE_ID = "glide-fade";
 
 interface Box { top: number; left: number; width: number; height: number }
 /** A layout rect as a Box, `up` px lower than where it shows. */

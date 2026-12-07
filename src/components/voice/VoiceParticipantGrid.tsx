@@ -1,7 +1,8 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useScrollMore } from "@/hooks/useScrollMore.js";
+import { glideFlow } from "@/lib/glideFlow.js";
 import type { MemberWithUser } from "@/types/shared.js";
 import type { VoiceUser } from "@/stores/voice/types.js";
 import { ParticipantTile } from "./ParticipantTile.js";
@@ -22,7 +23,10 @@ interface VoiceParticipantGridProps {
 
 /**
  * Everyone in the call as equal tiles, sized to fill the view: one large tile alone, a dozen at
- * once in a large window. When they don't all fit, the grid scrolls and fades at its foot.
+ * once in a large window. When they don't all fit, the grid scrolls and fades at its foot. As
+ * people come and go the tiles move the way the sidebar's rooms do (src/lib/glideFlow.ts): a new
+ * tile fades in rising, a leaving one fades where it was, and the rest slide and resize to their
+ * new places, counted within the grid since the list of tiles re-centers.
  */
 export function VoiceParticipantGrid({ participants, members, screenSharerIds, onWatch }: VoiceParticipantGridProps) {
   const { localIdentity, participantVolumes, setParticipantVolume } = useVoiceStore(useShallow((s) => ({
@@ -34,6 +38,10 @@ export function VoiceParticipantGrid({ participants, members, screenSharerIds, o
   const { columns, tileWidth, tileHeight } = useTileLayout(gridRef, participants.length);
   const avatarSize = avatarSizeFor(tileWidth);
   useScrollMore(gridRef);
+  useEffect(() => {
+    const grid = gridRef.current;
+    return grid ? glideFlow(grid, { frame: "root" }) : undefined;
+  }, []);
 
   return (
     <div ref={gridRef} className="call-grid">
@@ -50,7 +58,7 @@ export function VoiceParticipantGrid({ participants, members, screenSharerIds, o
         {participants.map((user) => {
           const isLocal = user.userId === localIdentity;
           return (
-            <li key={user.userId} className="call-grid-cell">
+            <li key={user.userId} className="call-grid-cell" data-glide="scale">
               <ParticipantTile
                 userId={user.userId}
                 username={user.username}

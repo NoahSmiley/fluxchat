@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useRef, useState, type DragEvent, type ReactNode, type WheelEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type WheelEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { MessagesSquare, Settings } from "lucide-react";
 import type { MemberWithUser, PresenceStatus } from "@/types/shared.js";
@@ -9,10 +9,14 @@ import { useDMStore } from "@/stores/dm/index.js";
 import { useUIStore, type SidebarPosition } from "@/stores/ui.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useScrollMore } from "@/hooks/useScrollMore.js";
+import { glideFlow } from "@/lib/glideFlow.js";
 import { speakingLevelOf } from "@/components/voice/speakingLevel.js";
 import { FluxLogo } from "@/components/FluxLogo.js";
 import { STATUS_LABELS, UserCard } from "./MemberList.js";
 import { MEMBER_DRAG_TYPE, useVoiceRooms } from "./voicePresence.js";
+
+/** How long after the members load their presence is still arriving (the server sends it person by person). */
+const PRESENCE_SETTLE_MS = 1500;
 
 /** Floating things open away from the window edge the rail sits on. */
 const FACING: Record<SidebarPosition, Side> = { left: "right", right: "left", top: "bottom", bottom: "top" };
@@ -77,7 +81,7 @@ const RailMember = memo(function RailMember({ member, status, isSelf, isOnline, 
   };
 
   return (
-    <div className="rail-member-slot" role="listitem" data-self={isSelf || undefined}>
+    <div className="rail-member-slot" role="listitem" data-self={isSelf || undefined} data-glide="">
       <Tooltip
         side={side}
         describe={false}
@@ -139,6 +143,14 @@ export function ServerSidebar() {
   // The list scrolls with its scrollbar hidden: while more members lie past its end, that edge fades.
   const membersRef = useRef<HTMLDivElement>(null);
   useScrollMore(membersRef, horizontal ? "x" : "y");
+  // As presence changes people slide to their new places, the way the sidebar's rooms move
+  // (src/lib/glideFlow.ts). From once the members are in, and past the presence that arrives with
+  // them: a load, not a change.
+  const membersIn = members.length > 0;
+  useEffect(() => {
+    const list = membersRef.current;
+    return membersIn && list ? glideFlow(list, { settle: PRESENCE_SETTLE_MS }) : undefined;
+  }, [membersIn]);
 
   const [card, setCard] = useState<{ userId: string; anchor: HTMLElement } | null>(null);
   const [cardOpen, setCardOpen] = useState(false);
