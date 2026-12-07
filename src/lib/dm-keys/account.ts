@@ -433,7 +433,7 @@ export class DMKeyAccount {
     this.noteWalk(caught);
     const trusted = caught.trusted.version > start.version ? await this.adoptVersion(caught.trusted) : caught.trusted;
     if (caught.state !== "current") this.raise("untrusted-backup");
-    await this.noteLostRemoval(latest, trusted);
+    if (caught.state === "current") await this.noteLostRemoval(latest, trusted);
     await this.useRing(this.withPending(trusted.ring), "ready");
     // Bring in what only this computer has (its own keys, people's keys, itself), and write over
     // a version it can't trust, so the recovery key and the other computers keep working.
@@ -451,6 +451,11 @@ export class DMKeyAccount {
    * contents (a database restored, then written to again). Version numbers alone can't tell.
    */
   private async diverged(latest: KeyBackup, from: Trusted): Promise<boolean> {
+    // An account key this computer saw replaced (a removal, starting over) named again: the server
+    // went back to before that, whatever its numbers say (it may have been written past this
+    // computer's number since, the versions between pruned).
+    const serverKey = await wireKeyId(latest.publicKey);
+    if (serverKey && this.state.replacedKeys?.[serverKey]) return true;
     if (latest.version < from.version) return true;
     if (latest.version === from.version) return !(await this.sameVersion(latest)) && !(await this.openWith(latest, from.backupKey));
     // Newer, but the server's version under this computer's number isn't its own, nor sealed with
