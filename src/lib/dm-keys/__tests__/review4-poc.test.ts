@@ -9,9 +9,12 @@ import type { DMKeysApi } from "../account.js";
 import { Conversation, type MyKey, type TheirKey } from "../candidates.js";
 import {
   fromBase64, generateDeviceKey, generateSigningKey, importPrivate, importPublic, keyId, parseWireKey, randomBytes, sign, toBase64Url,
+  toWireKey,
 } from "../primitives.js";
 import { generateRecoveryKey } from "../recovery-key.js";
-import { deviceStatement, openForDevice, openRing, sealForDevice, sealRing, type Ring, type RingDevice, type StoredKey } from "../ring.js";
+import {
+  deviceStatement, newStoredKey, openForDevice, openRing, sealForDevice, sealRing, type Ring, type RingDevice, type StoredKey,
+} from "../ring.js";
 import { signVersion, writeFields } from "../versions.js";
 import { Computer } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
@@ -199,6 +202,45 @@ describe("review 4 PoCs", () => {
     const aliceSeesFromBob = sent ? await mac.read(server.sendDm("bob", DM, sent.ciphertext), "bob") : "[nothing sent]";
     expect({ mode: mac.account.mode, sentV1: !!sent && !messageHeader(sent.ciphertext), aliceSeesFromBob })
       .toEqual({ mode: mac.account.mode, sentV1: false, aliceSeesFromBob: expect.stringMatching(/^\[/) });
+  });
+
+  it("R4-6. a server that never tells Alice that Bob set up can swap Bob's key whenever it likes: no warning, and her next message is sealed to its key", async () => {
+    const server = new FakeServer();
+    server.dm(DM, "alice", "bob");
+    const honest = server.apiFor.bind(server);
+    let swapped: string | null = null;
+    server.apiFor = (userId: string) => {
+      const api = honest(userId);
+      return new Proxy(api, {
+        get: (target, name: keyof DMKeysApi) => {
+          if (userId !== "alice" || name !== "getPublicKeys") return target[name];
+          // To Alice only: Bob is never set up, and, once it chooses, his key is the server's.
+          return async (id: string) => {
+            const real = await target.getPublicKeys(id);
+            if (id !== "bob") return real;
+            return swapped ? { current: swapped, setUp: false, keys: [{ publicKey: swapped }, ...real.keys] } : { ...real, setUp: false };
+          };
+        },
+      });
+    };
+    const mac = new Computer(server, "Mac");
+    const pc = new Computer(server, "Bob's PC");
+    await pc.signIn("bob");
+    await pc.account.setUp(generateRecoveryKey());
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    await mac.send(DM, "bob", "hi");
+    await pc.send(DM, "alice", "hi back");
+    await server.settle();
+
+    // Bob is set up and talks to Alice. Weeks later the server hands Alice its own key as Bob's.
+    const evil = await newStoredKey();
+    swapped = toWireKey(evil.publicKey);
+    await mac.account.theirKeyChanged("bob");
+    const sent = await mac.send(DM, "bob", "the door code is 4471").catch(() => null);
+    const header = sent ? messageHeader(sent.ciphertext) : null;
+    const sealedToServer = header?.to === (await keyId(evil.publicKey)) || (!!sent && !header);
+    expect({ warned: mac.account.notices.has("bob"), sealedToServer }).toEqual({ warned: true, sealedToServer: false });
   });
 
   it("R4-5. one ordinary write that the honest server takes, from a laptop about to be removed, brings back a computer removed earlier: every write of the Mac's is refused after it, its removal of the laptop included", async () => {
