@@ -228,6 +228,11 @@ format in `src/lib/crypto.ts` and the store in `src/stores/crypto.ts`) and
   read who the account talks to and its sealed backup; and send whatever a session can, as before. The token
   of a removed computer stops working when it is removed, and starting over ends every session of the
   account but the one starting over.
+- A removed computer that also controls the server can keep the removal from a computer of the
+  account that was offline since before it, by hiding every version after it: that computer goes on
+  sealing what it sends with the old account key, which the removed computer holds, until it sees a
+  newer version. With an honest server, a computer that missed versions it can't check sends nothing
+  until the recovery key brings it up to date.
 - The webview runs under a Content Security Policy. Each computer's device keys are CryptoKeys that
   can't be exported; the ring and the backup key are readable by script running in the page.
 
@@ -711,7 +716,7 @@ dm_channel_id, sender_id, recipient_id, data, created_at)`, the newest 16 per DM
 | `POST /api/auth/sso/reauth {code}` | Athion's `{status}` until the person approves; then `{status: "complete", grant}` if the approving Athion account is the caller's, else 403. |
 | `POST /api/auth/test-reauth {action, deviceId?, keyId}` | `{status: "complete", grant}` for that change without Athion; test deployments only (404 otherwise). |
 | `PUT /api/users/me/dm-devices/{id}` | This computer started; the session becomes its. 409 if the session is another computer's, 410 if this one was removed. |
-| `GET /api/users/me/dm-devices`, `DELETE .../{id}` | When each computer last started; forgetting that. |
+| `GET /api/users/me/dm-devices` | When each computer last started. |
 | `POST /api/dms/{id}/key-shares {data}`, `GET` | The DM's two people only; `GET` gives the shares kept for the caller, oldest first. |
 
 | Event | To |

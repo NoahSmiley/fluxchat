@@ -32,8 +32,14 @@
   devtools`.
 - DM backups: a computer offline across more than eight backup versions can't check the ones it
   missed, so it keeps its keys and asks for the recovery key; a hash chain over versions would let it.
-  A removed computer that also controls the server could, with a version it hides, still feed a
-  lagging computer a version under the old backup key (that computer has nothing newer to give away).
+  Meanwhile it sends nothing: the server names a newer account key than its own. A removed computer
+  that also controls the server can do worse to a computer that was offline since before the removal:
+  hide every version after it and name the old account key as the current one. That computer can't
+  tell it missed anything, and goes on sealing what it sends with the old account key, which the
+  removed computer holds and so reads, until it sees a newer version; its contacts open those
+  messages as from an earlier key of the person's. A hash chain doesn't help there (nothing newer is
+  shown). Contacts refusing messages sealed with a key of the person's they know was replaced (they
+  were told of the new one) would.
 - DM key changes from a computer that never was one of the account's (starting over elsewhere) leave
   its old computers ready with the old key, saying they couldn't check it; they need the new recovery key.
 - DM contacts: a computer about to be removed can neither change the key accepted for someone on
