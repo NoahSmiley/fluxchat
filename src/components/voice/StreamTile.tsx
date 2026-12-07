@@ -70,7 +70,7 @@ function OwnStreamTile({ isPinned, participantId }: { isPinned: boolean; partici
 
   if (!isPinned) {
     return (
-      <button type="button" className="stream-tile stream-tile-thumb" onClick={() => pinScreenShare(participantId)} aria-label="Show your stream">
+      <button type="button" className="stream-tile stream-tile-thumb" data-glide="" onClick={() => pinScreenShare(participantId)} aria-label="Show your stream">
         <OwnStreamPreview className="stream-tile-video" size={384} />
         <span className="stream-chip stream-tile-label">You</span>
         <span className="stream-tile-pin" aria-hidden="true"><Pin /></span>
@@ -118,7 +118,7 @@ function VideoStreamTile({ participantId, identity, username, isPinned }: Stream
 
   if (!isPinned) {
     return (
-      <button type="button" className="stream-tile stream-tile-thumb" onClick={() => pinScreenShare(participantId)} aria-label={`Show ${username}'s screen`}>
+      <button type="button" className="stream-tile stream-tile-thumb" data-glide="" onClick={() => pinScreenShare(participantId)} aria-label={`Show ${username}'s screen`}>
         <video ref={videoRef} autoPlay playsInline muted className="stream-tile-video" />
         <span className="stream-chip stream-tile-label">{username}</span>
         <span className="stream-tile-pin" aria-hidden="true"><Pin /></span>

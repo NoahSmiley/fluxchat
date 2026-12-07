@@ -111,10 +111,11 @@ labels. No emoji in UI copy, no exclamation marks.
 - Rows and grids move the same way, through Glide's flow mode (`src/lib/glideFlow.ts`), on the same
   300ms curve and fades: call tiles as people join and leave (they slide and scale to their new
   size, keeping their shape), people on the rail as presence re-sorts them, reaction chips under a
-  message, and toasts as they arrive and close. New pieces fade in rising 8px; leaving ones fade out
-  where they were (140ms), under the ones sliding over their place. Only changes move: what loads
-  (the tiles of a call you open, the rail's members and their first presence, and a channel's
-  reactions) lands as it is. Transform and opacity only; nothing there animates layout.
+  message, toasts as they arrive and close, and stream thumbnails as you pin one. New pieces fade in
+  rising 8px; leaving ones fade out where they were (140ms), under the ones sliding over their
+  place, a video still playing. Only changes move: what loads (the tiles of a call you open, the
+  rail's members and their first presence, and a channel's reactions) lands as it is. Transform and
+  opacity only; nothing there animates layout.
 - Speaking is the only continuous motion: a ring that eases in while someone speaks and out when
   they stop, never a canned pulse. Also allowed: typing dots, a loading spinner.
 - `prefers-reduced-motion`: no transforms; fades of 90ms or less.

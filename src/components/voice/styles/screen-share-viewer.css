@@ -134,8 +134,11 @@ div.own-stream-empty {
   opacity: 1;
 }
 
-/* Thumbnails of the streams that aren't pinned: a click pins one. */
+/* Thumbnails of the streams that aren't pinned: a click pins one. They come, go and trade places
+   through Glide's flow mode (StreamsTab.tsx); one leaving fades here, under the ones sliding over. */
 .streams-secondary {
+  position: relative;
+  isolation: isolate;
   display: flex;
   gap: var(--space-2);
   flex-shrink: 0;
