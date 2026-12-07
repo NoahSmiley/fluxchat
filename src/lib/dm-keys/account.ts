@@ -361,8 +361,15 @@ export class DMKeyAccount {
 
   // ---- Trusting versions ----
 
+  /**
+   * One version by its number. A backup the server answers with under another number (an older
+   * one replayed, say) is no answer: it counts as missing.
+   */
   private fetchVersion(version: number): Promise<KeyBackup | null> {
-    return this.api.getKeyBackup(version).then(({ backup }) => backup, (e: unknown) => (statusOf(e) === 404 ? null : Promise.reject(e)));
+    return this.api.getKeyBackup(version).then(
+      ({ backup }) => (backup && backup.version === version ? backup : null),
+      (e: unknown) => (statusOf(e) === 404 ? null : Promise.reject(e)),
+    );
   }
 
   /** The version this computer trusts, from its record. */
