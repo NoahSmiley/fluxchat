@@ -673,7 +673,7 @@ The server holds that line: once an account has a backup, a version whose key di
 current one is refused with 403 `{"reauth": true}` unless it carries a grant that is unused, less than
 five minutes old, was issued to this user's same session, and names exactly that change: a removal
 of the one computer the version removes, or a start over (which signs out the other sessions), to the
-version's key. A grant is checked and used up in one step, by the change it allowed. Grants live in the server's memory, so a restart drops them. Setting up needs one too: it fixes
+version's key. A grant is checked and used up in one step, by the change it allowed. Grants live in the server's memory, so a restart drops them. Setting up needs one too: it sets for good
 the key the person's contacts warn about from then on, so a stolen session mustn't choose it. Its
 approval names the key setting up will use, chosen before it: this computer's 0.6 key when the
 account has used it (nothing changes for anyone), else a new one. If the grant ran out while the person saved the new recovery
