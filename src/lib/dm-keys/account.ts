@@ -1592,18 +1592,20 @@ export class DMKeyAccount {
       });
       // A version tampered with is written over all the same, so the server holds the account's
       // own ring again (a computer joining from it would take it as it is).
-      if (options.skipIfSame && caught.state === "current" && !caught.tampered && !stale && sameRing(next.ring, { ...caught.trusted.ring, contacts: quiet })) {
+      const sealedHere = !!latest.deviceKeys[this.state.deviceId];
+      if (options.skipIfSame && caught.state === "current" && !caught.tampered && !stale && sealedHere && sameRing(next.ring, { ...caught.trusted.ring, contacts: quiet })) {
         await this.useRing(this.withPending(base), "ready");
         return;
       }
       // A version seals the backup key only for computers the latest seals and the one writing it
       // (the server's rule): a computer this one knows that the server's copy doesn't seal (its
-      // joining lost by a restore, then written past) isn't sealed for nor listed, or the write
-      // would be refused, a removal too. It comes back by writing itself in, or by its recovery key.
-      const sealable = { ...next, ring: { ...next.ring, devices: next.ring.devices.filter((d) => !!latest.deviceKeys[d.id] || d.id === this.state.deviceId) } };
+      // joining lost by a restore) stays listed, so nobody takes it for dropped, but isn't sealed
+      // for, or the write would be refused, a removal too. Holding the backup key, it writes itself
+      // back in (startNow); with a new one, its recovery key brings it in.
+      const sealFor = (d: RingDevice) => !!latest.deviceKeys[d.id];
       // It shows the write key of the newest version it trusts: the latest's, if that is the one,
       // or of the same backup key (a version a holder of it wrote that this computer can't check).
-      if (await this.put(latest.version, sealable, { ...options, replacing: caught.trusted.backupKey })) return;
+      if (await this.put(latest.version, next, { ...options, replacing: caught.trusted.backupKey, sealFor })) return;
     }
     throw new Error("Your key backup kept changing. Try again.");
   }
@@ -1624,14 +1626,21 @@ export class DMKeyAccount {
   private async put(
     expected: number,
     next: Written,
-    options: { grant?: string; removeDevices?: string[]; signOutOthers?: boolean; replacing?: Uint8Array<ArrayBuffer> },
+    options: {
+      grant?: string; removeDevices?: string[]; signOutOthers?: boolean; replacing?: Uint8Array<ArrayBuffer>;
+      /** The listed computers the backup key is sealed for (all of them unless given). */
+      sealFor?: (d: RingDevice) => boolean;
+    },
   ): Promise<boolean> {
     const local = this.state;
     await this.claimed;
     const version = expected + 1;
     const current = await this.findKey(next.ring, next.ring.current);
     const deviceKeys: Record<string, string> = {};
-    for (const device of next.ring.devices) deviceKeys[device.id] = await sealForDevice(next.backupKey, device, this.userId, version);
+    for (const device of next.ring.devices) {
+      if (options.sealFor && device.id !== local.deviceId && !options.sealFor(device)) continue;
+      deviceKeys[device.id] = await sealForDevice(next.backupKey, device, this.userId, version);
+    }
     const content = {
       publicKey: toWireKey(current.publicKey),
       sealedKey: next.sealedKey,
@@ -1949,7 +1958,11 @@ export class DMKeyAccount {
     const sameKey = serverKey === from.ring.current;
     const removing = removal ? [removal.deviceId] : sameKey ? [] : this.lostRemovals(latest, from.ring).slice(0, 1);
     const base = await this.checkRing(from.ring);
-    const sealed = base.devices.filter((d) => !!latest.deviceKeys[d.id] || d.id === this.state.deviceId);
+    // Every computer it trusts stays listed (one the server's copy can't be sealed for, as one that
+    // joined after the backup the server was restored from, writes itself back in, holding the
+    // backup key); the backup key is sealed for the ones the server's copy seals, and itself.
+    const listed = [...base.devices];
+    const sealFor = (d: RingDevice) => !!latest.deviceKeys[d.id];
     // The server's copy may be sealed with a backup key this computer held before (a new
     // recovery key made since): it shows that one's write key, as the server wants.
     // Or with one made since, sealed for this computer by another (a new recovery key made on
@@ -1981,14 +1994,14 @@ export class DMKeyAccount {
       const wroteItselfIn = this.ownVersionFinder();
       const removed = this.removedHere();
       for (const d of theirs.devices) {
-        if (!latest.deviceKeys[d.id] || sealed.some((x) => x.id === d.id) || removed.has(d.id) || d.id === removal?.deviceId || !(await wroteItselfIn(d))) continue;
-        sealed.push(d);
+        if (!latest.deviceKeys[d.id] || listed.some((x) => x.id === d.id) || removed.has(d.id) || d.id === removal?.deviceId || !(await wroteItselfIn(d))) continue;
+        listed.push(d);
         this.takeIn(d);
       }
     }
     // What the server's copy holds that this computer can open comes along (keys, people's keys,
     // re-shared keys; not its computers or removals): putting this version back loses none of it.
-    const ring = await this.withThisDevice(await this.mergeLocal({ ...base, devices: sealed },
+    const ring = await this.withThisDevice(await this.mergeLocal({ ...base, devices: listed },
       [this.ring, this.local?.ring ?? null, theirs && { ...theirs, removedDevices: [] }]));
     // A removal: the computers that joined while that one was in are told from its entry.
     const entry = removal && [...(theirs?.devices ?? []), ...from.ring.devices, ...(this.local?.ring?.devices ?? [])].find((d) => d.id === removal.deviceId);
@@ -1996,7 +2009,7 @@ export class DMKeyAccount {
       ? { ring: await withoutDevice(ring, removal.account, removal.deviceId), backupKey: removal.backupKey, sealedKey: removal.sealedKey }
       : { ring, backupKey: from.backupKey, sealedKey: from.sealedKey };
     const written = await this.put(latest.version, next, {
-      grant, removeDevices: removing, signOutOthers: !sameKey && removing.length === 0, replacing: held ?? from.backupKey,
+      grant, removeDevices: removing, signOutOthers: !sameKey && removing.length === 0, replacing: held ?? from.backupKey, sealFor,
     });
     if (!written) throw new Error("Your key backup changed meanwhile. Try again.");
     this.serverBehind = false;

@@ -545,10 +545,11 @@ An approved key change needs only its approval: starting over is for someone who
 No version may seal the backup key for a computer the account removed. A version may seal it for a
 computer the latest version doesn't only if that computer is the one writing it: a computer joins by
 writing itself in, and one about to be removed can't put a computer of its own in a version (it can
-link one, which then writes itself in, as any computer joins: "Computers"). So a computer seals for,
-and lists, only the computers the latest seals and itself: one it knows that the server's copy
-doesn't seal (its joining lost by a restore, then written past) comes back by writing itself in, or
-by its recovery key, and a removal isn't refused for it. And a version leaves
+link one, which then writes itself in, as any computer joins: "Computers"). So a computer lists every
+computer it counts in, but seals the backup key only for the ones the latest seals and itself: one
+the server's copy doesn't seal (its joining lost by a restore) stays listed, so nobody takes it for
+left out, writes itself back in while it holds the backup key (it starts sending again only then),
+or comes back by its recovery key; and a removal isn't refused for it. And a version leaves
 out a computer the latest seals it for only as an approved removal or start over, so an ordinary
 write can't lock the others out. The server keeps the newest
 version each of the account's computers wrote, besides the newest eight, so a computer still in the
@@ -573,7 +574,8 @@ version back) is walked like any newer one. Off its line, the computer takes not
   computer"), and offers Put mine back. That writes the version it trusts as the next one on the
   server: its ring, keys and backup key, with the keys, people's keys and re-shared keys of the
   server's copy that it can open, sealed for the computers the server's copy seals that it has taken
-  in. Keeping the account key, it also takes in, and announces, computers that joined the server's
+  in, and listing the others it trusts (one that joined after the backup the server was restored
+  from), which write themselves back in. Keeping the account key, it also takes in, and announces, computers that joined the server's
   copy by writing themselves in, and it shows that copy's write key, as every ordinary write does:
   from a backup key it held before (the last eight are kept on the computer, never used to trust a
   version), or one the copy seals for it; with neither, it says to enter the recovery key instead.
