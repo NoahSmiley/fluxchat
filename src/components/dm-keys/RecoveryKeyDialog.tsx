@@ -45,7 +45,7 @@ function Approve({ dialog }: { dialog: RecoveryDialog }) {
   const what = purpose.kind === "remove"
     ? `Removing ${purpose.deviceName} gives your account a new encryption key`
     : purpose.kind === "setup"
-      ? "Setting up fixes your account's encryption key"
+      ? "Setting up gives your account its encryption key"
       : "Starting over gives your account a new encryption key";
   return (
     <div className="dm-keys-steps" aria-live="polite">
