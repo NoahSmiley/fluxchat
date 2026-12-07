@@ -130,7 +130,8 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   tints the row and shows a floating toolbar (react, reply, edit, more). Mentions of you get a blue
   bar and tint. Times read "3:41 PM", with "Yesterday" and dates in dividers.
 - **Composer**: one field with attach on the left and emoji plus send inside on the right; send is an
-  icon that enables with text. Enter sends.
+  icon that enables with text. Enter sends. The line above it says who is typing; while the gateway
+  is down it says "Reconnecting…" instead, and a message sent meanwhile stays in the field.
 - **Sidebar**: rooms live with the channels and show who is in them and who is speaking, not a card
   pinned to the bottom. When connected, the voice panel at the bottom shows the room, the
   connection's grade (the figures on hover), mute, deafen and disconnect. While your connected

@@ -225,16 +225,19 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   sendMessage: (content) => {
     const { activeChannelId, pendingAttachments } = get();
-    if (!activeChannelId || (!content.trim() && pendingAttachments.length === 0)) return;
+    if (!activeChannelId || (!content.trim() && pendingAttachments.length === 0)) return false;
 
-    gateway.send({
+    const sent = gateway.send({
       type: "send_message",
       channelId: activeChannelId,
       // The server rejects empty content, so attachment-only messages carry a single space.
       content: content || " ",
       ...(pendingAttachments.length > 0 && { attachmentIds: pendingAttachments.map((a) => a.id) }),
     });
+    // Not sent (the gateway is down): the draft and its attachments stay for another try.
+    if (!sent) return false;
     if (pendingAttachments.length > 0) set({ pendingAttachments: [], uploadProgress: {} });
+    return true;
   },
 
   // The editor only saves text that isn't blank.

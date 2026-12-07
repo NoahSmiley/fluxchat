@@ -56,7 +56,8 @@ export interface ChatState {
   /** Leaves the server view (used when switching to DMs); the view is restored by selectServer. */
   leaveServerView: () => void;
   loadMoreMessages: () => Promise<void>;
-  sendMessage: (content: string) => void;
+  /** Returns whether it went out: false while the gateway is down, so the composer keeps the draft. */
+  sendMessage: (content: string) => boolean;
   editMessage: (messageId: string, newContent: string) => void;
   deleteMessage: (messageId: string) => void;
   /** Removes a message's link embeds for everyone (its author only). */

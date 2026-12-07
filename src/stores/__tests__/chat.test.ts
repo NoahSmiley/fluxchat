@@ -19,7 +19,8 @@ vi.mock("../../lib/api/index.js", () => ({
 const { gatewayHandlers } = vi.hoisted(() => ({ gatewayHandlers: [] as ((event: WSServerEvent) => void)[] }));
 vi.mock("../../lib/ws.js", () => ({
   gateway: {
-    send: vi.fn(),
+    // Went out, unless a test says the gateway is down.
+    send: vi.fn(() => true),
     on: vi.fn((handler: (event: WSServerEvent) => void) => gatewayHandlers.push(handler)),
     onConnect: vi.fn(),
   },
@@ -96,19 +97,29 @@ beforeEach(() => {
 describe("actions", () => {
   it("sendMessage sends the text, or a space with attachments, and clears them", () => {
     useChatStore.setState({ activeChannelId: "ch1" });
-    useChatStore.getState().sendMessage("Hello world");
+    expect(useChatStore.getState().sendMessage("Hello world")).toBe(true);
     useChatStore.setState({
       pendingAttachments: [{ id: "a1", filename: "f.png", contentType: "image/png", size: 1 }],
       uploadProgress: { "f.png": 100 },
     });
 
-    useChatStore.getState().sendMessage("");
+    expect(useChatStore.getState().sendMessage("")).toBe(true);
 
     expect(mockedGateway.send.mock.calls.map(([event]) => event)).toEqual([
       { type: "send_message", channelId: "ch1", content: "Hello world" },
       { type: "send_message", channelId: "ch1", content: " ", attachmentIds: ["a1"] },
     ]);
     expect(useChatStore.getState()).toMatchObject({ pendingAttachments: [], uploadProgress: {} });
+  });
+
+  it("sendMessage says when the gateway is down and keeps the attachments for another try", () => {
+    const attachments = [{ id: "a1", filename: "f.png", contentType: "image/png", size: 1 }];
+    useChatStore.setState({ activeChannelId: "ch1", pendingAttachments: attachments, uploadProgress: { "f.png": 100 } });
+    mockedGateway.send.mockReturnValueOnce(false);
+
+    expect(useChatStore.getState().sendMessage("is anyone getting this?")).toBe(false);
+
+    expect(useChatStore.getState()).toMatchObject({ pendingAttachments: attachments, uploadProgress: { "f.png": 100 } });
   });
 
   it("sendMessage sends nothing without a channel or anything to send", () => {

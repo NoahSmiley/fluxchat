@@ -12,19 +12,36 @@ const QUIET_SENDS = new Set<string>(["ping", "typing_start", "typing_stop", "upd
 
 type EventHandler = (event: WSServerEvent) => void;
 
+/**
+ * Where the gateway is: `idle` before connect() and after disconnect(), `connecting` until the
+ * first socket opens, `open`, and `down` from a socket closing (or never opening) until the next
+ * one opens. Nothing sent while it isn't open goes out.
+ */
+export type GatewayStatus = "idle" | "connecting" | "open" | "down";
+
 class FluxWebSocket {
   private ws: WebSocket | null = null;
   private handlers = new Set<EventHandler>();
   private connectHandlers = new Set<() => void>();
+  private statusHandlers = new Set<() => void>();
+  private status: GatewayStatus = "idle";
   private reconnectDelay = RECONNECT_BASE_DELAY_MS;
   private reconnectTimer?: ReturnType<typeof setTimeout>;
   private heartbeatTimer?: ReturnType<typeof setInterval>;
   private shouldReconnect = true;
 
+  private setStatus(status: GatewayStatus) {
+    if (this.status === status) return;
+    this.status = status;
+    for (const handler of this.statusHandlers) handler();
+  }
+
   connect() {
     if (this.ws?.readyState === WebSocket.OPEN || this.ws?.readyState === WebSocket.CONNECTING) return;
 
     this.shouldReconnect = true;
+    // A retry after a drop stays down until it opens.
+    if (this.status === "idle") this.setStatus("connecting");
     let url = getGatewayUrl();
     const token = getStoredToken();
     if (token) {
@@ -41,6 +58,7 @@ class FluxWebSocket {
       dbg("ws", "connected");
       this.reconnectDelay = RECONNECT_BASE_DELAY_MS;
       this.heartbeatTimer = setInterval(() => this.send({ type: "ping" }), HEARTBEAT_INTERVAL_MS);
+      this.setStatus("open");
       for (const handler of this.connectHandlers) handler();
     };
 
@@ -62,6 +80,7 @@ class FluxWebSocket {
       dbg("ws", `closed code=${e.code} reason=${e.reason} clean=${e.wasClean}`);
       clearInterval(this.heartbeatTimer);
       if (!this.shouldReconnect) return;
+      this.setStatus("down");
       dbg("ws", `reconnecting in ${this.reconnectDelay}ms`);
       this.reconnectTimer = setTimeout(() => this.connect(), this.reconnectDelay);
       this.reconnectDelay = Math.min(this.reconnectDelay * 2, RECONNECT_MAX_DELAY_MS);
@@ -83,15 +102,18 @@ class FluxWebSocket {
       if (this.ws.readyState === WebSocket.OPEN) this.ws.close();
       this.ws = null;
     }
+    this.setStatus("idle");
   }
 
-  send(event: WSClientEvent) {
+  /** Sends the event if the socket is open. Returns whether it went out. */
+  send(event: WSClientEvent): boolean {
     if (this.ws?.readyState !== WebSocket.OPEN) {
       dbg("ws", `send DROPPED (not open) ${event.type}`, { readyState: this.ws?.readyState });
-      return;
+      return false;
     }
     if (!QUIET_SENDS.has(event.type)) dbg("ws", `send ${event.type}`, event);
     this.ws.send(JSON.stringify(event));
+    return true;
   }
 
   on(handler: EventHandler) {
@@ -103,6 +125,17 @@ class FluxWebSocket {
     this.connectHandlers.add(handler);
     return () => this.connectHandlers.delete(handler);
   }
+
+  // Bound, so React's useSyncExternalStore can take them as they are.
+  getStatus = (): GatewayStatus => this.status;
+
+  /** Called whenever the status changes; returns the unsubscribe. */
+  onStatus = (handler: () => void) => {
+    this.statusHandlers.add(handler);
+    return () => {
+      this.statusHandlers.delete(handler);
+    };
+  };
 }
 
 export const gateway = new FluxWebSocket();
