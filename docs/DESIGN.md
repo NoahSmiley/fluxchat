@@ -132,7 +132,10 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   follow-ups compact with the time in the gutter on hover. Day dividers. No card per message; hover
   tints the row and shows a floating toolbar (react, reply, edit, and More with the rest of the
   right-click menu, when there is any). A message that is only a link shows its embed in the
-  link's place when the embed can stand in for it (media, or a card with a title). Mentions of you get a blue
+  link's place when the embed can stand in for it (media, or a card with a title). Photos sent
+  together share one gallery, as link embeds' do: one at its own shape up to 420 x 320 (its box
+  kept from the size the server records, before it loads), two side by side, three as one and two,
+  four as a square, in a 400 x 300 box; more start another gallery. Mentions of you get a blue
   bar and tint; your own messages never do, @here and @everyone included. Times read "3:41 PM",
   with "Yesterday" and dates in dividers.
 - **Composer**: one field with attach on the left and emoji plus send inside on the right; send is an
