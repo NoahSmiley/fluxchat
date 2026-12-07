@@ -384,8 +384,13 @@ at once store one message; the second waits for the first and gets it back.
 ## Messages, files and search
 
 - **Text channels** are stored in plaintext. That is deliberate: it enables server-side full-text search
-  with SQLite FTS5 (`messages_fts`), with filters for sender, channel, content type, mentions and dates.
-  History pages are 50 messages, by cursor. A client catching up after a gap asks for what came
+  with SQLite FTS5 (`messages_fts`), with filters for sender, channel, content type, mentions and dates
+  (`src/routes/messages/search.rs`). Words match what messages say; the index also holds each message's
+  id, which deleting a message finds its row by, and search never matches those. A search for words
+  alone looks first at the newest 400 index rows that match: those hold the newest 50 results whenever
+  at least 50 of them are of messages never edited (an edit indexes its message anew), and otherwise
+  every match is read. A mentions filter is narrowed by the index to the messages with the name's words,
+  then `@name` is matched in their text. History pages are 50 messages, by cursor. A client catching up after a gap asks for what came
   after a time instead (`?after=<createdAt>`): up to 100 newer messages, oldest first, in the same
   page shape (polls as the reader may see them, the threads messages started), `cursor` then being
   the newest one's `createdAt` for the next `after` (`after` goes alone: with `cursor` or `back_to`

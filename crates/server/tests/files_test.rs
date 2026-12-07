@@ -212,6 +212,52 @@ async fn an_image_upload_records_the_size_it_is_shown_at() {
     }
 }
 
+/// `jpeg` with `segments` (marker byte and body) put just before its image data, after its
+/// frame header, as some cameras and editors write metadata.
+fn before_scan(jpeg: Vec<u8>, segments: &[(u8, Vec<u8>)]) -> Vec<u8> {
+    // Walk the segments from SOI to the start of scan (FF DA).
+    let mut at = 2;
+    while jpeg[at + 1] != 0xDA {
+        at += 2 + usize::from(u16::from_be_bytes([jpeg[at + 2], jpeg[at + 3]]));
+    }
+    let mut out = jpeg[..at].to_vec();
+    for (marker, body) in segments {
+        out.extend_from_slice(&[0xFF, *marker]);
+        out.extend_from_slice(&u16::try_from(body.len() + 2).unwrap().to_be_bytes());
+        out.extend_from_slice(body);
+    }
+    out.extend_from_slice(&jpeg[at..]);
+    out
+}
+
+/// A photo whose markers run on well past the part read for its size is read whole: its EXIF
+/// orientation, 180 KB in, still turns it.
+#[tokio::test]
+async fn a_photo_with_long_metadata_is_still_shown_upright() {
+    let (server, pool) = common::setup().await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
+    let exif = on_its_side(image_bytes(30, 20, image::ImageFormat::Jpeg));
+    // The APP1 segment on_its_side added, moved behind 180 KB of padding.
+    let app1_len = usize::from(u16::from_be_bytes([exif[4], exif[5]]));
+    let app1 = exif[6..4 + app1_len].to_vec();
+    let plain = [&exif[..2], &exif[4 + app1_len..]].concat();
+    let padding = vec![0x55; 60_000];
+    let photo = before_scan(
+        plain,
+        &[
+            (0xEF, padding.clone()),
+            (0xEF, padding.clone()),
+            (0xEF, padding),
+            (0xE1, app1),
+        ],
+    );
+    assert!(photo.len() > 180_000);
+    let body: Value = upload(&server, &token, "long.jpg", "image/jpeg", photo)
+        .await
+        .json();
+    assert_eq!((&body["width"], &body["height"]), (&json!(20), &json!(30)));
+}
+
 #[tokio::test]
 async fn images_uploaded_before_sizes_were_recorded_get_theirs() {
     let pool = common::setup_test_db().await;
@@ -243,6 +289,39 @@ async fn images_uploaded_before_sizes_were_recorded_get_theirs() {
     assert_eq!(size(id).await, (Some(64), Some(48)));
     // Its file is gone: no size, and it's tried again at the next start.
     assert_eq!(size(missing).await, (None, None));
+}
+
+/// The fill measures images a few hundred at a time: every one is recorded, however many.
+#[tokio::test]
+async fn the_fill_records_every_image_however_many() {
+    let pool = common::setup_test_db().await;
+    let (user_id, _) = common::create_test_user(&pool, "alice").await;
+    std::fs::create_dir_all(common::UPLOAD_DIR).unwrap();
+    let png = image_bytes(7, 5, image::ImageFormat::Png);
+    let mut paths = Vec::new();
+    for n in 0..450 {
+        let id =
+            common::create_test_attachment(&pool, &user_id, &format!("{n}.png"), "image/png").await;
+        let path = format!("{}/{id}.png", common::UPLOAD_DIR);
+        std::fs::write(&path, &png).unwrap();
+        paths.push(path);
+    }
+
+    let filled = flux_server::routes::files::fill_in_image_sizes(&pool, common::UPLOAD_DIR)
+        .await
+        .unwrap();
+    for path in paths {
+        std::fs::remove_file(path).unwrap();
+    }
+
+    assert_eq!(filled, 450);
+    let wrong: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM attachments WHERE width IS NOT 7 OR height IS NOT 5",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(wrong, 0);
 }
 
 #[tokio::test]
