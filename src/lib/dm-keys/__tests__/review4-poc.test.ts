@@ -12,7 +12,7 @@ import {
 } from "../primitives.js";
 import { generateRecoveryKey } from "../recovery-key.js";
 import { deviceStatement, openForDevice, openRing, sealForDevice, sealRing, type Ring, type RingDevice, type StoredKey } from "../ring.js";
-import { writeFields } from "../versions.js";
+import { signVersion, writeFields } from "../versions.js";
 import { Computer } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
 
@@ -194,5 +194,59 @@ describe("review 4 PoCs", () => {
     const aliceSeesFromBob = sent ? await mac.read(server.sendDm("bob", DM, sent.ciphertext), "bob") : "[nothing sent]";
     expect({ mode: mac.account.mode, sentV1: !!sent && !messageHeader(sent.ciphertext), aliceSeesFromBob })
       .toEqual({ mode: mac.account.mode, sentV1: false, aliceSeesFromBob: expect.stringMatching(/^\[/) });
+  });
+
+  it("R4-5. one ordinary write that the honest server takes, from a laptop about to be removed, brings back a computer removed earlier: every write of the Mac's is refused after it, its removal of the laptop included", async () => {
+    const server = new FakeServer();
+    server.dm(DM, "alice", "bob");
+    const mac = new Computer(server, "Mac");
+    const old = new Computer(server, "Old laptop");
+    const laptop = new Computer(server, "Stolen laptop");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    for (const c of [old, laptop]) {
+      await c.signIn("alice");
+      await c.account.unlock(recovery);
+    }
+    await server.settle();
+    // Months ago Alice removed her old laptop, as designed.
+    const oldEntry = mac.account.ring!.devices.find((d) => d.name === "Old laptop")!;
+    await mac.account.removeDevice(oldEntry.id, generateRecoveryKey(), server.approve("alice"));
+    await server.settle();
+    await laptop.signIn("alice");
+    expect(laptop.account.ring!.removedDevices).toEqual([oldEntry.id]);
+
+    // The second laptop is stolen. The thief writes one ordinary version through the laptop's own
+    // session, by every rule the server holds it to: the same account key and backup key, sealed
+    // for the same computers, signed by the laptop, showing the write key. Its ring lists the old
+    // laptop again (not sealed for it: the server would refuse that) and no removals.
+    const backupKey = fromBase64(laptop.account.local!.backupKey!);
+    const latest = (await laptop.api.getKeyBackup()).backup!;
+    const version = latest.version + 1;
+    const ring: Ring = { ...laptop.account.ring!, devices: [...laptop.account.ring!.devices, oldEntry], removedDevices: [] };
+    const deviceKeys: Record<string, string> = {};
+    for (const d of laptop.account.ring!.devices) deviceKeys[d.id] = await sealForDevice(backupKey, d, "alice", version);
+    const content = { publicKey: latest.publicKey, sealedKey: latest.sealedKey, deviceKeys, data: await sealRing(ring, backupKey, version) };
+    const writer = laptop.account.local!.deviceId;
+    await laptop.api.putKeyBackup({
+      expectedVersion: latest.version, ...content, pastPublicKeys: [], writer,
+      signature: await signVersion({ userId: "alice", version, writer, ...content }, laptop.account.local!.signingKey.privateKey),
+      ...(await writeFields(backupKey, backupKey, "alice")),
+    });
+    await server.settle();
+
+    // Nothing tells Alice (no alert; the old laptop is just listed again). A new recovery key, and
+    // then removing the stolen laptop:
+    const alert = mac.account.alert;
+    const newRecoveryKey = await mac.account.replaceRecoveryKey(generateRecoveryKey()).then(() => "made", (e: Error) => e.message);
+    const removal = await mac.account.removeDevice(writer, generateRecoveryKey(), server.approve("alice")).then(() => "removed", (e: Error) => e.message);
+    await server.settle();
+    const backups = server.user("alice").backups;
+    const newest = backups[backups.length - 1];
+    const laptopStillOpens = await openRing(newest.data, fromBase64(laptop.account.local!.backupKey!), "alice", newest.version,
+      await keyId(parseWireKey(newest.publicKey)!)).then(() => true, () => false);
+    expect({ alert, newRecoveryKey, removal, laptopStillOpens })
+      .toEqual({ alert, newRecoveryKey: "made", removal: "removed", laptopStillOpens: false });
   });
 });
