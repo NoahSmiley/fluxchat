@@ -19,18 +19,32 @@
 - The Content Security Policy allows `'unsafe-inline'` styles (React's `style` attributes); moving
   them to classes would let it drop that.
 - On Windows, WebView2 runs Tauri's bridge, with its invoke key, in every frame, not only the
-  window's (wry can't keep it to the main frame there). A frame from another site, a player in chat
-  or Spotify's own player frame, could then call the app's own commands through
-  `http://ipc.localhost`: Flux has no permission manifest for them, so no capability limits them
-  (the plugins' commands are refused to other origins). The Spotify SDK's frame can't, as it may
-  connect nowhere. Found in the sources, not tried on Windows; permissions for the app's commands,
-  granted to the app's own origin, would close it.
+  window's (wry can't keep it to the main frame there). The app's own commands now need a
+  permission, which only the main window's own pages get, and a guard refuses any other origin,
+  the Spotify frame's included (Tauri counts registered schemes as its own). The plugins'
+  permissions in `capabilities/main.json` have no such guard: on Windows, the Spotify SDK's frame is
+  kept from them only by its policy (it may connect nowhere) and by WebView2 not delivering a
+  frame's messages to the app. Moving the SDK into a window of its own with no capability would
+  close it.
+- `start_oauth_listener` hands the Spotify code to whatever server address the page passes; only the
+  main window's own pages can call it, but it could check the address against the window's
+  `connect-src`, as the voice engine does for LiveKit.
+- Release builds have no web inspector; a diagnostic build is `npm run tauri build -- --features
+  devtools`.
 - DM backups: a computer offline across more than eight backup versions can't check the ones it
   missed, so it keeps its keys and asks for the recovery key; a hash chain over versions would let it.
   A removed computer that also controls the server could, with a version it hides, still feed a
   lagging computer a version under the old backup key (that computer has nothing newer to give away).
 - DM key changes from a computer that never was one of the account's (starting over elsewhere) leave
   its old computers ready with the old key, saying they couldn't check it; they need the new recovery key.
+- DM contacts: a computer about to be removed can't change the key accepted for someone on the
+  others (it waits for the person there), but it can add keys to the ones kept for them (`seen`,
+  `opened`): after its removal, a message the server forges with such a key would read as theirs
+  (nothing anyone sends goes to it).
+- DMs to and from people who aren't set up stay v1: the server could pass one off as the other
+  person's or show it twice. Every DM still carries the time the server says it was sent.
+- Athion limits initiate to 30 a minute per address, and every Flux sign-in and key change approval
+  comes from Flux's server.
 - A 0.6 install made after its account set up sends DMs nobody can read (the server no longer records
   its key, which a stolen session could use to forge messages); the apps say they came from an old
   version. Everyone is to update.
