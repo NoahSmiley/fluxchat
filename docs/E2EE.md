@@ -495,34 +495,46 @@ session can't spend what the person's computers need, nor hold off the removal t
 
 ## A server gone back
 
-If the server's latest version is off a computer's line of versions (older by number than the one it
-trusts, its database restored from a backup taken before a change, say; or the same number with
-other contents, written after such a restore: numbers alone can't tell), the computer takes nothing
-from it. If the server's account key is one the computer holds, the server has gone back: the
-computer goes on sending with its own account key (the server naming another current key isn't a
-sign that the account moved on, then), writes nothing ("Your Flux server has an older copy of your
-keys than this computer"), and says so with Put mine back. That writes the version it trusts as the
-next one on the server: its ring, keys and backup key, with the keys, people's keys and re-shared
-keys of the server's copy that it can open, sealed for the computers the server's version seals that
-it has taken in. It shows the write key of the server's version, as every write does: a computer
-keeps the backup keys it held before its current one (the last eight, on that computer only, never
-used to trust a version), so a restore from before a new recovery key doesn't stop it. A server
-with no backup at all (restored from before the account set up) is behind too, for a computer that
-trusts a version: Put mine back writes that version as the first again, which takes a setup approval
-for the same key. And a computer whose server's line seals again a computer it removed (the removal
-lost by a restore, then the server written to, so that no line of its was left behind) says so
-("A computer you removed is back in your key backup", with Remove it again) and writes nothing
-else until the person removes it again, which is an approved removal like any other. If the server's account key is one the computer never held, the account moved on
-in a way it can't check (another computer, one that saw a removal this one missed, put its newer
-version back): it keeps its keys, sends nothing ("Your account has a newer encryption key"), writes
-nothing, never offers Put mine back (which would put back a key a removed computer holds), and says
-its backup changed in a way it couldn't check: its recovery key brings it in. Taking a version, a
-computer always keeps every key of the ring it had, so no put-back version costs another computer a
-key. If the server's account key is another, that is a key change and needs a fresh approval:
-the removal of a computer whose removal the server lost, signed out again, or else a start over.
-Computers that joined after the server's copy aren't sealed by it and join again. A person whose
-contact's server went back isn't asked to take an older key of theirs back: an older key named
-again isn't a change, and what they send is sealed to the key they accepted.
+A computer keeps the hash of the version it trusts (`versionData`). The server's latest is off its
+line of versions when it is older by number, or when the server's version under its number (the
+latest, or an earlier one) isn't its own and isn't sealed with its backup key: the database was
+restored from a backup taken before, and maybe written to since. Numbers alone can't tell. A version
+under its number that is another computer's but sealed with its backup key (another computer put its
+version back) is walked like any newer one. Off its line, the computer takes nothing from the server:
+
+- If the server's account key is one the computer holds, the server has gone back. The computer goes
+  on sending with its own account key (the server naming another current key isn't a sign that the
+  account moved on, then), writes nothing ("Your Flux server has an older copy of your keys than this
+  computer"), and offers Put mine back. That writes the version it trusts as the next one on the
+  server: its ring, keys and backup key, with the keys, people's keys and re-shared keys of the
+  server's copy that it can open, sealed for the computers the server's copy seals that it has taken
+  in. Keeping the account key, it also takes in, and announces, computers that joined the server's
+  copy by writing themselves in, and it shows that copy's write key, as every ordinary write does:
+  from a backup key it held before (the last eight are kept on the computer, never used to trust a
+  version), or one the copy seals for it; with neither, it says to enter the recovery key instead.
+  If the server's account key is another (the restore lost a removal or a start over), putting it
+  back is a key change and needs a fresh approval: the removal again of a computer whose removal the
+  server lost (signed out again), else a start over. That needs no write key, and leaves out whoever
+  joined the restored copy (the removed computer may be among them, under a new id): the person adds
+  their own computers again. A server with no backup at all (restored from before the account set
+  up) is behind too: Put mine back writes the version as the first again, with a setup approval for
+  the same key.
+- If the server's account key is one the computer never held, the account moved on in a way it can't
+  check (another computer, one that saw a removal this one missed, put its newer version back): it
+  keeps its keys, sends nothing ("Your account has a newer encryption key"), writes nothing, never
+  offers Put mine back (which would put back a key a removed computer holds), and says its backup
+  changed in a way it couldn't check: its recovery key brings it in. Unlocking never takes a computer
+  back to an account key it saw replaced: that is a server gone back, which Put mine back mends.
+
+On its line, a computer whose server's latest version seals again a computer it removed (the removal
+lost by a restore, then the server written to past it) says so ("A computer you removed is back in
+your key backup", with Remove it again) and writes nothing else until the person removes it again, an
+approved removal like any other.
+
+Taking a version, a computer always keeps every key of the ring it had, so no put-back version costs
+another computer a key. A person whose contact's server went back isn't asked to take an older key of
+theirs back: an older key named again isn't a change, and what they send is sealed to the key they
+accepted.
 
 ## Recovery key
 
