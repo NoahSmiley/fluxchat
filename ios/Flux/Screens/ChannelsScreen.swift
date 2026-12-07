@@ -102,6 +102,14 @@ struct ChannelsScreen: View {
         }
     }
 
+    /// "Flux 0.1 (12)", from the bundle.
+    private static var version: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "Flux \(short) (\(build))"
+    }
+
     /// What a channel notifies about, as the desktop names the choices.
     private static let levels: [(value: String, label: String)] = [
         ("all", "All messages"), ("only_mentions", "Only @mentions"), ("none", "Nothing"),
@@ -158,6 +166,9 @@ struct ChannelsScreen: View {
                 Task { await auth.signOut() }
             } label: {
                 Label { Text("Sign out") } icon: { Image(Icon.signOut.rawValue).renderingMode(.template) }
+            }
+            Section {
+                Text(Self.version)
             }
         } label: {
             Avatar(name: chat.name(of: session.me.id), url: chat.image(of: session.me.id), size: 28,
