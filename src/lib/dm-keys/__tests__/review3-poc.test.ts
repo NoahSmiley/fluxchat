@@ -193,6 +193,10 @@ describe("review 3 PoCs", () => {
     await server.settle();
     await pc.account.acknowledge("alice");
     const secret = await pc.send(DM, "alice", "sent after the laptop was removed");
+    // A v2 message opens only as the message it is, read by Alice: the same opening reads it with
+    // the Mac's own keys, so a null below means the thief's keys don't open it.
+    const reading = { messageId: secret.id, senderId: secret.senderId, me: "alice" };
+    const ownRead = await new Conversation(DM, await myKeys(mac.account.ring!.keys), await theirKeys(server, "bob")).open(secret.ciphertext, reading);
 
     // The thief opens the removal's backup key with the planted computer's device key.
     const backups = server.user("alice").backups;
@@ -201,10 +205,10 @@ describe("review 3 PoCs", () => {
     if (newest.deviceKeys[plantedId]) {
       const stolen = await openForDevice(newest.deviceKeys[plantedId], plantedKey.privateKey, "alice", plantedId, newest.version);
       const loot = await openRing(newest.data, stolen, "alice", newest.version, await keyId(parseWireKey(newest.publicKey)!));
-      stolenRead = await new Conversation(DM, await myKeys(loot.keys), await theirKeys(server, "bob")).open(secret.ciphertext);
+      stolenRead = await new Conversation(DM, await myKeys(loot.keys), await theirKeys(server, "bob")).open(secret.ciphertext, reading);
     }
-    expect({ computersAfterRemoval: (await mac.account.devices()).map((d) => d.name).sort(), stolenRead })
-      .toEqual({ computersAfterRemoval: ["Mac"], stolenRead: null });
+    expect({ ownRead, computersAfterRemoval: (await mac.account.devices()).map((d) => d.name).sort(), stolenRead })
+      .toEqual({ ownRead: "sent after the laptop was removed", computersAfterRemoval: ["Mac"], stolenRead: null });
   });
 
   it("R3-2b. the same write plants an 'accepted' key for a contact, dated now (R2-5b's fix covers only future dates): after the removal, a server that hands it out reads what is sent, unwarned", async () => {

@@ -90,6 +90,10 @@ describe("review PoCs", () => {
     const keyAfterRemoval = server.user("alice").current!;
     const secret = await pc.send(DM, "alice", "sent after the laptop was removed");
     expect(await laptop.read(secret, "bob")).toBe(DECRYPTION_FAILED); // what the branch's own test checks
+    // A v2 message opens only as the message it is, read by Alice: the same opening reads it with
+    // the Mac's own keys, so a null below means the thief's keys don't open it.
+    const reading = { messageId: secret.id, senderId: secret.senderId, me: "alice" };
+    const ownRead = await new Conversation(DM, await myKeys(mac.account.ring!.keys), await theirKeys(thief, "bob")).open(secret.ciphertext, reading);
 
     // The thief writes the next version: an EMPTY ring naming the account's current key (public),
     // sealed with a backup key it picked, and that backup key sealed to the remaining computers'
@@ -120,11 +124,11 @@ describe("review PoCs", () => {
       // The secure outcome: the thief's backup key opens nothing Alice's computers wrote.
     }
     const stolenRead = loot
-      ? await new Conversation(DM, await myKeys(loot.keys), await theirKeys(thief, "bob")).open(secret.ciphertext)
+      ? await new Conversation(DM, await myKeys(loot.keys), await theirKeys(thief, "bob")).open(secret.ciphertext, reading)
       : null;
     // Nobody saw anything: no lock, no key change, no notice for Bob.
     const silent = { mac: mac.account.mode, win: win.account.mode, bobNotices: pc.account.notices.size, current: server.user("alice").current === keyAfterRemoval };
-    expect({ stolenRead, silent }).toEqual({ stolenRead: null, silent: { mac: "ready", win: "ready", bobNotices: 0, current: true } });
+    expect({ ownRead, stolenRead, silent }).toEqual({ ownRead: "sent after the laptop was removed", stolenRead: null, silent: { mac: "ready", win: "ready", bobNotices: 0, current: true } });
   });
 
   it("2. the server swaps a set-up contact's key without a warning by saying setUp: false", async () => {

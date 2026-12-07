@@ -293,6 +293,10 @@ describe("review 2 PoCs", () => {
     await server.settle();
     await pc.account.acknowledge("alice");
     const secret = await pc.send(DM, "alice", "sent after the laptop was removed");
+    // A v2 message opens only as the message it is, read by Alice: the same opening reads it with
+    // the Mac's own keys, so a null below means the thief's keys don't open it.
+    const reading = { messageId: secret.id, senderId: secret.senderId, me: "alice" };
+    const ownRead = await new Conversation(DM, await myKeys(mac.account.ring!.keys), await theirKeys(server, "bob")).open(secret.ciphertext, reading);
 
     // The thief opens the new backup key with the key it planted under Windows' id.
     const newest = server.user("alice").backups[server.user("alice").backups.length - 1];
@@ -300,12 +304,12 @@ describe("review 2 PoCs", () => {
     try {
       const stolen = await openForDevice(newest.deviceKeys[winId], planted.privateKey, "alice", winId, newest.version);
       const loot = await openRing(newest.data, stolen, "alice", newest.version, await keyId(parseWireKey(newest.publicKey)!));
-      stolenRead = await new Conversation(DM, await myKeys(loot.keys), await theirKeys(server, "bob")).open(secret.ciphertext);
+      stolenRead = await new Conversation(DM, await myKeys(loot.keys), await theirKeys(server, "bob")).open(secret.ciphertext, reading);
     } catch {
       // The secure outcome: the removal's backup key reaches only the remaining computers.
     }
-    expect({ stolenRead, windowsHasNewKey: win.account.local!.backupKey !== laptop.account.local!.backupKey })
-      .toEqual({ stolenRead: null, windowsHasNewKey: true });
+    expect({ ownRead, stolenRead, windowsHasNewKey: win.account.local!.backupKey !== laptop.account.local!.backupKey })
+      .toEqual({ ownRead: "sent after the laptop was removed", stolenRead: null, windowsHasNewKey: true });
   });
 
   it("R2-5b. the same kind of write plants a future-dated 'accepted' key for a contact: a server that hands it out then reads what is sent", async () => {
