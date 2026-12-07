@@ -56,12 +56,13 @@ import Testing
     @Test func newerMessagePartsAreReadLeniently() throws {
         let forwarded = #"""
         {"id":"m","channelId":"c","senderId":"s","content":"","createdAt":"2026-12-07T10:00:00Z",
-         "forward":{"messageId":"o","channelId":"c2","authorId":"a","authorName":"maya","content":"the plan","createdAt":"2026-12-06T10:00:00Z",
-                    "attachments":[{"id":"f","filename":"plan.pdf","contentType":"application/pdf","size":10}],"place":"#ops"},
+         "forward":{"messageId":"o","channelId":"c2","authorId":"a","content":"the plan","createdAt":"2026-12-06T10:00:00Z",
+                    "attachments":[{"id":"f","filename":"plan.pdf","contentType":"application/pdf","size":10}],
+                    "told":{"authorName":"maya","place":"#ops"}},
          "poll":{"question":"Lunch?","answers":["Tacos","Ramen"],"multi":false,"endsAt":"2026-12-08T10:00:00Z","ended":false,"voterCount":0}}
         """#
         let message = try JSONDecoder().decode(Message.self, from: Data(forwarded.utf8))
-        #expect(message.forward?.authorName == "maya")
+        #expect(message.forward?.told == Forward.Told(authorName: "maya", place: "#ops"))
         #expect(message.forward?.attachments.first?.attachment.filename == "plan.pdf")
         #expect(message.poll?.answers == ["Tacos", "Ramen"])
         let odd = #"{"id":"m","channelId":"c","senderId":"s","content":"hi","createdAt":"2026-12-07T10:00:00Z","poll":{"question":7}}"#

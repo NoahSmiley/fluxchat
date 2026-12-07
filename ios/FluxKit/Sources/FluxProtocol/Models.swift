@@ -224,18 +224,24 @@ public struct Forward: Codable, Sendable, Equatable {
         }
     }
 
+    /// What the forwarder says of the original, when the reader can't see where it was: who
+    /// wrote it, and where ("#general"; none for a direct message).
+    public struct Told: Codable, Sendable, Equatable {
+        public let authorName: String
+        public let place: String?
+    }
+
     public let messageId: String
     public let channelId: String
     public let authorId: String
-    public let authorName: String
     public let content: String
     public let createdAt: String
+    public let editedAt: String?
     public let attachments: [File]
-    /// Where it came from, when the reader can't see that channel: "#general" or a DM's name.
-    public let place: String?
+    public let told: Told?
 
     private enum CodingKeys: String, CodingKey {
-        case messageId, channelId, authorId, authorName, content, createdAt, attachments, place
+        case messageId, channelId, authorId, content, createdAt, editedAt, attachments, told
     }
 
     public init(from decoder: Decoder) throws {
@@ -243,11 +249,11 @@ public struct Forward: Codable, Sendable, Equatable {
         messageId = try c.decode(String.self, forKey: .messageId)
         channelId = try c.decode(String.self, forKey: .channelId)
         authorId = try c.decode(String.self, forKey: .authorId)
-        authorName = try c.decodeIfPresent(String.self, forKey: .authorName) ?? ""
         content = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
         createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
+        editedAt = try c.decodeIfPresent(String.self, forKey: .editedAt)
         attachments = try c.decodeIfPresent([File].self, forKey: .attachments) ?? []
-        place = try c.decodeIfPresent(String.self, forKey: .place)
+        told = try? c.decodeIfPresent(Told.self, forKey: .told)
     }
 }
 

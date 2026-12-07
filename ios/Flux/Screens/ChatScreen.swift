@@ -206,6 +206,17 @@ struct ChatScreen: View {
     }
 
     /// The community's emoji pictures, for showing them in the line.
+    /// "maya in #general · Dec 7, 12:00 PM": who wrote a forwarded message, where and when; for one
+    /// the reader can't see, the forwarder's word for it, "according to" them.
+    private func forwardSource(_ forward: Forward, forwarder: String) -> String {
+        let author = forward.told?.authorName ?? chat.name(of: forward.authorId)
+        let place = forward.told.map { $0.place ?? "a direct message" } ?? chat.channel(forward.channelId).map { "#\($0.name)" }
+        let when = Timestamp.parse(forward.createdAt).map { $0.formatted(date: .abbreviated, time: .shortened) }
+        var source = author + (place.map { " in \($0)" } ?? "") + (when.map { " \u{00B7} \($0)" } ?? "")
+        if forward.told != nil, forwarder != author { source += " \u{00B7} according to \(forwarder)" }
+        return source
+    }
+
     /// A file from a message, fetched once and shown in Quick Look.
     private func open(_ file: AttachmentFile) {
         guard opening == nil else { return }
@@ -271,7 +282,8 @@ struct ChatScreen: View {
                     },
                     forwardFiles: (message.forward?.attachments ?? []).map {
                         AttachmentFile(attachment: $0.attachment, url: session.api.fileURL($0.attachment))
-                    }
+                    },
+                    forwardSource: message.forward.map { forwardSource($0, forwarder: chat.name(of: message.senderId)) } ?? ""
                 ))))
                 afterDivider = false
             }

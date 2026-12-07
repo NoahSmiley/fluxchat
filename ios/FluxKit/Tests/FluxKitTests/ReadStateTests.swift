@@ -55,14 +55,16 @@ import Testing
         service.setPages("general", [MessagesPage(items: [message("m1", at: 1), message("m2", at: 2)], cursor: nil, hasMore: false)])
         let store = await loaded(service, gateway)
         await store.open("general")
+        // The server takes the newest message's time, and a page's cursor is the next.
+        let at = { (second: Int) in message("x", at: second).createdAt }
         service.after = [
-            "m2": MessagesPage(items: [message("m3", at: 3), message("m4", at: 4)], cursor: nil, hasMore: true),
-            "m4": MessagesPage(items: [message("m5", at: 5)], cursor: nil, hasMore: false),
+            at(2): MessagesPage(items: [message("m3", at: 3), message("m4", at: 4)], cursor: at(4), hasMore: true),
+            at(4): MessagesPage(items: [message("m5", at: 5)], cursor: at(5), hasMore: false),
         ]
         store.gatewayConnected()
         #expect(await eventually(2) { store.histories["general"]?.messages.last?.id == "m5" })
         #expect(store.histories["general"]?.messages.map(\.id) == ["m1", "m2", "m3", "m4", "m5"])
-        #expect(service.askedAfter == ["m2", "m4"])
+        #expect(service.askedAfter == [at(2), at(4)])
         #expect(gateway.sent.contains(.ack(channelId: "general", messageId: "m5")))
     }
 
@@ -126,7 +128,7 @@ extension LiveServerTests {
         #expect(maya.store.send("one more \(suffix)", to: general.id))
         var after: [String] = []
         for _ in 0..<50 where after.isEmpty {
-            after = try await tim.api.messages(channelId: general.id, after: last.id).items.map(\.content)
+            after = try await tim.api.messages(channelId: general.id, after: last.createdAt).items.map(\.content)
             if after.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
         }
         #expect(after == ["one more \(suffix)"])

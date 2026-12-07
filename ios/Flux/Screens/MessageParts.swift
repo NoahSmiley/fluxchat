@@ -31,12 +31,14 @@ struct StickerView: View {
     }
 }
 
-/// A message passed on from elsewhere, as it was: who wrote it, its text and files, and where
-/// it came from when that isn't a channel the reader can see.
+/// A message passed on from elsewhere, as it was, in the desktop's frame (ForwardFrame.tsx): its
+/// text and files, then who wrote it, where and when ("maya in #general · ...", and "according
+/// to" the forwarder when the reader can't see the original).
 struct ForwardView: View {
     let forward: Forward
     let blocks: [Markdown.Block]
     let files: [AttachmentFile]
+    let source: String
     let context: BodyContext
     let media: RowMedia
     let actions: MessageListActions
@@ -56,23 +58,18 @@ struct ForwardView: View {
                     .fill(Theme.textPrimary.opacity(0.2))
                     .frame(width: 2)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(forward.authorName)
-                        .type(.sm, .semibold)
-                        .foregroundStyle(Theme.textSecondary)
                     if !blocks.isEmpty {
-                        MessageBlocks(blocks: blocks, context: context)
+                        MessageBlocks(blocks: blocks, context: context, edited: forward.editedAt != nil)
                     }
                     if !files.isEmpty {
                         MessageAttachments(files: files, media: RowMedia(api: media.api, previews: media.previews, width: media.width - 14),
                                            actions: actions)
                             .padding(.top, 4)
                     }
-                    if let place = forward.place {
-                        Text("From \(place)")
-                            .type(.xs)
-                            .foregroundStyle(Theme.textMuted)
-                            .padding(.top, 2)
-                    }
+                    Text(source)
+                        .type(.xs)
+                        .foregroundStyle(Theme.textMuted)
+                        .padding(.top, 2)
                 }
                 .padding(.leading, 12)
             }

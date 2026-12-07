@@ -165,7 +165,7 @@ import Testing
         store.close("builds")
         await store.open("general")
         store.gatewayConnected()
-        #expect(await eventually { service.askedAfter == ["a"] })
+        #expect(await eventually { service.askedAfter == [message("a", at: 1).createdAt] })
         await store.open("builds")
         #expect(service.requests.filter { $0.channel == "builds" }.count == 2)
     }

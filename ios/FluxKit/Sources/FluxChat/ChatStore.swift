@@ -14,7 +14,7 @@ public protocol ChatService: Sendable {
     func readStates() async throws -> [ReadState]
     func notificationSettings() async throws -> StoredNotificationSettings
     func saveNotificationSettings(_ settings: NotificationSettings) async throws
-    func messages(channelId: String, after messageId: String) async throws -> MessagesPage
+    func messages(channelId: String, after createdAt: String) async throws -> MessagesPage
 }
 
 /// What a test's fake service needn't say: nothing to read, and saving works.
@@ -25,7 +25,7 @@ extension ChatService {
         StoredNotificationSettings(settings: .defaults, stored: false)
     }
     public func saveNotificationSettings(_ settings: NotificationSettings) async throws {}
-    public func messages(channelId: String, after messageId: String) async throws -> MessagesPage {
+    public func messages(channelId: String, after createdAt: String) async throws -> MessagesPage {
         MessagesPage(items: [], cursor: nil, hasMore: false)
     }
 }
@@ -204,19 +204,20 @@ public final class ChatStore {
         markRead(channelId)
     }
 
-    /// After the socket was down: what came since the newest message here, a page at a time. A
-    /// channel too far behind starts again from its newest page.
+    /// After the socket was down: what came since the newest message here, a page at a time (the
+    /// server takes its `createdAt`, and each page's cursor is the next). A channel too far behind
+    /// starts again from its newest page.
     func catchUp(_ channelId: String) async {
-        guard var after = histories[channelId]?.messages.last?.id else { return await loadNewest(channelId) }
+        guard var after = histories[channelId]?.messages.last?.createdAt else { return await loadNewest(channelId) }
         for _ in 0..<5 {
             guard let page = try? await service.messages(channelId: channelId, after: after) else { return await loadNewest(channelId) }
             page.items.forEach(insert)
             histories[channelId]?.reactions.merge(Reactions.grouped(page.reactions)) { _, fresh in fresh }
-            guard page.hasMore, let newest = page.items.last else {
+            guard page.hasMore, let next = page.cursor ?? page.items.last?.createdAt else {
                 if openChannelId == channelId { markRead(channelId) }
                 return
             }
-            after = newest.id
+            after = next
         }
         await loadNewest(channelId)
     }

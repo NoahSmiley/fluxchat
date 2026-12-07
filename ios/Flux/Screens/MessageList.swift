@@ -58,8 +58,9 @@ struct MessageRowModel: Equatable {
     let embeds: [EmbedLayout]?
     let media: RowMedia
     let sticker: StickerArt?
-    /// A forwarded message's files.
+    /// A forwarded message's files, and who wrote it, where and when.
     let forwardFiles: [AttachmentFile]
+    let forwardSource: String
 
     /// An embed stands in for the link the text is made of, as on the desktop: the text hides.
     @MainActor
@@ -315,7 +316,11 @@ struct MessageRowView: View {
                                 .foregroundStyle(Theme.textMuted)
                         }
                     }
-                    if model.parsed.sticker != nil {
+                    if let forward = model.message.forward {
+                        // A forward shows its snapshot in place of the message's own parts.
+                        ForwardView(forward: forward, blocks: model.parsed.forwardBlocks, files: model.forwardFiles,
+                                    source: model.forwardSource, context: context, media: model.media, actions: actions)
+                    } else if model.parsed.sticker != nil {
                         StickerView(art: model.sticker)
                     } else if !model.parsed.blocks.isEmpty, !model.embedStandsIn {
                         MessageBlocks(
@@ -325,18 +330,14 @@ struct MessageRowView: View {
                             emojiOnly: model.parsed.emojiOnly
                         )
                     }
-                    if let forward = model.message.forward {
-                        ForwardView(forward: forward, blocks: model.parsed.forwardBlocks, files: model.forwardFiles,
-                                    context: context, media: model.media, actions: actions)
-                    }
-                    if let poll = model.message.poll {
+                    if model.message.forward == nil, let poll = model.message.poll {
                         PollView(poll: poll, me: model.me) { actions.vote($0, model.message) }
                     }
-                    if !model.files.isEmpty {
+                    if model.message.forward == nil, !model.files.isEmpty {
                         MessageAttachments(files: model.files, media: model.media, actions: actions)
                             .padding(.top, 4)
                     }
-                    if model.showsEmbeds {
+                    if model.message.forward == nil, model.showsEmbeds {
                         MessageEmbeds(embeds: model.embeds, links: model.parsed.links, media: model.media, actions: actions)
                     }
                     if !model.reactions.isEmpty {

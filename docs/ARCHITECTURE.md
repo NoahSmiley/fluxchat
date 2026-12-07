@@ -860,6 +860,13 @@ forwarded messages and polls; voice, DMs and push come later.
   width shown, cards, GIFs muted on a loop, and YouTube, Vimeo, Spotify and SoundCloud players framed
   from the server's origin as the desktop frames them. Links from before embeds are asked for one by
   one (`/api/link-preview`).
+- **Opening offline.** Going to the background saves the community, its channels, members, emoji,
+  read state and each open channel's newest 50 messages to the caches folder; the next launch shows
+  them at once and the server's answers replace them. The file is the account's own and is deleted
+  on sign-out.
+- **The contract.** The server records what it sends (`Fixtures/contract/`, written by its
+  `contract_fixtures_test`), and `ContractTests` reads every file as the phone reads it, so a change
+  the phone can't read fails in `swift test`.
 - **The message list** is a collection view drawn upside down, with rows in SwiftUI
   (`UIHostingConfiguration`). It opens at the newest message, and older pages load above it without
   moving what is on screen.

@@ -42,17 +42,17 @@ final class FakeService: ChatService, @unchecked Sendable {
 
     var requests: [(channel: String, cursor: String?)] { lock.withLock { _requests } }
 
-    /// What `readStates` answers, and the pages `messages(after:)` answers, by the message asked after.
+    /// What `readStates` answers, and the pages `messages(after:)` answers, by the time asked after.
     var states: [ReadState] = []
     var after: [String: MessagesPage] = [:]
     private(set) var askedAfter: [String] = []
 
     func readStates() async throws -> [ReadState] { lock.withLock { states } }
 
-    func messages(channelId: String, after messageId: String) async throws -> MessagesPage {
+    func messages(channelId: String, after createdAt: String) async throws -> MessagesPage {
         lock.withLock {
-            askedAfter.append(messageId)
-            return after[messageId] ?? MessagesPage(items: [], cursor: nil, hasMore: false)
+            askedAfter.append(createdAt)
+            return after[createdAt] ?? MessagesPage(items: [], cursor: nil, hasMore: false)
         }
     }
 

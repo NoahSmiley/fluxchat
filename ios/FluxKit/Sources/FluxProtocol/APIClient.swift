@@ -162,9 +162,10 @@ public final class APIClient: Sendable {
         let _: NoContent = try await request("PUT", "/api/me/notification-settings", body: settings)
     }
 
-    /// Messages after `messageId`, oldest first: what was missed while the socket was down.
-    public func messages(channelId: String, after messageId: String) async throws -> MessagesPage {
-        try await request("GET", "/api/channels/\(channelId.pathSafe)/messages", query: [URLQueryItem(name: "after", value: messageId)])
+    /// Messages newer than `createdAt` (a message's own), oldest first, up to 100: what was missed
+    /// while the socket was down. The page's `cursor` is the next `after`.
+    public func messages(channelId: String, after createdAt: String) async throws -> MessagesPage {
+        try await request("GET", "/api/channels/\(channelId.pathSafe)/messages", query: [URLQueryItem(name: "after", value: createdAt)])
     }
 
     /// The community's stickers.
@@ -226,7 +227,11 @@ public final class APIClient: Sendable {
     ) async throws -> Response {
         var parts = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
         parts.percentEncodedPath = parts.percentEncodedPath.trimmingSuffix("/") + path
-        if !query.isEmpty { parts.queryItems = query }
+        if !query.isEmpty {
+            parts.queryItems = query
+            // A query's "+" reads as a space to the server ("+00:00" in a time, "c++" in a search).
+            parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
         guard let url = parts.url else { throw APIError(unreadable: "Bad address: \(path)") }
 
         var request = URLRequest(url: url, timeoutInterval: 30)
