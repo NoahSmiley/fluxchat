@@ -478,6 +478,33 @@ impl PutBackupRequest {
     }
 }
 
+/// The computer `session` is (it said so, touch_device), if the latest version seals the backup
+/// key for it: one of the account's computers now. None for any other session, and before the
+/// account set up.
+pub(crate) async fn sealed_device(
+    db: &sqlx::SqlitePool,
+    user_id: &str,
+    session: &str,
+) -> sqlx::Result<Option<String>> {
+    let latest: Option<String> = sqlx::query_scalar(
+        "SELECT device_keys FROM dm_key_backups WHERE user_id = ? ORDER BY version DESC LIMIT 1",
+    )
+    .bind(user_id)
+    .fetch_optional(db)
+    .await?;
+    let Some(latest) = latest else {
+        return Ok(None);
+    };
+    let device: Option<String> =
+        sqlx::query_scalar(r#"SELECT dm_device_id FROM "session" WHERE token = ?"#)
+            .bind(session)
+            .fetch_optional(db)
+            .await?
+            .flatten();
+    let sealed: Map<String, Value> = serde_json::from_str(&latest).unwrap_or_default();
+    Ok(device.filter(|d| sealed.contains_key(d)))
+}
+
 /// PUT /api/users/me/dm-key-backup: stores the next version of the caller's key backup, if
 /// `expectedVersion` is still the latest; otherwise 409 with the latest version, and the app
 /// merges and tries again. The backup's key becomes the account's current key. People with DMs

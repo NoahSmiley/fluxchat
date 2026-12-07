@@ -345,6 +345,50 @@ async fn sign_ins_are_limited_per_address_and_approvals_per_user() {
     approve(bob.clone()).await.assert_status_ok();
 }
 
+/// Approvals are counted per computer of the account, and per other session and all of those
+/// together; the user's ceiling holds back everything but each computer's first starts in a minute.
+#[tokio::test]
+async fn approvals_count_per_computer_and_other_sessions_together() {
+    let athion = Athion::default();
+    let config = Config {
+        approval_starts_per_minute: 2,
+        approval_starts_by_others_per_minute: 3,
+        approval_starts_per_user_per_minute: 3,
+        approval_starts_reserved_per_minute: 1,
+        ..common::test_config()
+    };
+    let (server, pool) = setup(&athion, config).await;
+    // Set up with the backup key sealed for the Mac: its session is one of the account's computers.
+    let (_, mac) = common::create_test_user(&pool, "alice").await;
+    let mut first = backup(0, "a1");
+    first["deviceKeys"] = json!({ "test-computer": "c2VhbGVk" });
+    let grant = common::grant_for(&server, &mac, &first).await;
+    assert_eq!(put(&server, &mac, &first, Some(&grant)).await.0, StatusCode::OK);
+    let alice: String = sqlx::query_scalar(r#"SELECT id FROM "user" WHERE username = 'alice'"#)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let (s1, s2) = (
+        flux_server::auth::create_session(&pool, &alice).await.unwrap(),
+        flux_server::auth::create_session(&pool, &alice).await.unwrap(),
+    );
+    let start = |token: &String| {
+        server
+            .post("/api/auth/sso/reauth/start")
+            .authorization_bearer(token.clone())
+            .json(&common::binding_for(&start_over(1, "a2")))
+    };
+    // Each other session has its own budget, and all of them one together.
+    start(&s1).await.assert_status_ok();
+    start(&s1).await.assert_status_ok();
+    start(&s1).await.assert_status(StatusCode::TOO_MANY_REQUESTS);
+    start(&s2).await.assert_status_ok();
+    start(&s2).await.assert_status(StatusCode::TOO_MANY_REQUESTS);
+    // The user's ceiling is full; the Mac's first start goes all the same, its second doesn't.
+    start(&mac).await.assert_status_ok();
+    start(&mac).await.assert_status(StatusCode::TOO_MANY_REQUESTS);
+}
+
 /// A code that confirms a key change never signs anyone in: not one this server started (its
 /// address is in the page the person opened), and not one Athion says is a re-auth code.
 #[tokio::test]

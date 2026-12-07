@@ -149,6 +149,8 @@ pub fn test_config() -> Config {
         dm_backup_refusals_per_minute: 1_000,
         sign_in_starts_per_minute: 1_000,
         approval_starts_per_minute: 1_000,
+        approval_starts_by_others_per_minute: 1_000,
+        approval_starts_per_user_per_minute: 1_000,
         ..Config::default()
     }
 }

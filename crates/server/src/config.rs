@@ -47,8 +47,18 @@ pub struct Config {
     /// Most sign-ins one address may start per minute (routes::auth::sso): every one asks Athion
     /// with this server's app secret, so a flood from anywhere would use up Flux's budget there.
     pub sign_in_starts_per_minute: usize,
-    /// Most key change approvals one user may start per minute (routes::auth::sso).
+    /// Most key change approvals one of the account's computers may start per minute, or one
+    /// other session (routes::auth::sso).
     pub approval_starts_per_minute: usize,
+    /// Most approvals all of a user's sessions that aren't one of its computers (fresh sign-ins,
+    /// old apps) may start per minute together.
+    pub approval_starts_by_others_per_minute: usize,
+    /// Most approvals one user may start per minute in all, to keep Athion's budget for everyone
+    /// (it lets Flux's server start 120 a minute)...
+    pub approval_starts_per_user_per_minute: usize,
+    /// ...except that each of the account's computers may start this many a minute whatever the
+    /// others started, so no other session holds off the person's own computer.
+    pub approval_starts_reserved_per_minute: usize,
     pub spotify_client_id: Option<String>,
     pub spotify_redirect_uri: String,
     /// Browser origins allowed to make credentialed cross-origin requests:
@@ -96,6 +106,9 @@ impl Default for Config {
             dm_backup_refusals_per_minute: 20,
             sign_in_starts_per_minute: 10,
             approval_starts_per_minute: 6,
+            approval_starts_by_others_per_minute: 6,
+            approval_starts_per_user_per_minute: 30,
+            approval_starts_reserved_per_minute: 2,
             spotify_client_id: None,
             spotify_redirect_uri: "http://127.0.0.1:3001/api/spotify/callback".into(),
             cors_origins: DEFAULT_CORS_ORIGINS.iter().map(|o| o.to_string()).collect(),
@@ -139,6 +152,9 @@ impl Config {
             dm_backup_refusals_per_minute: defaults.dm_backup_refusals_per_minute,
             sign_in_starts_per_minute: defaults.sign_in_starts_per_minute,
             approval_starts_per_minute: defaults.approval_starts_per_minute,
+            approval_starts_by_others_per_minute: defaults.approval_starts_by_others_per_minute,
+            approval_starts_per_user_per_minute: defaults.approval_starts_per_user_per_minute,
+            approval_starts_reserved_per_minute: defaults.approval_starts_reserved_per_minute,
             spotify_client_id: non_empty("SPOTIFY_CLIENT_ID"),
             spotify_redirect_uri: string("SPOTIFY_REDIRECT_URI", defaults.spotify_redirect_uri),
             cors_origins: match non_empty("CORS_ORIGINS") {
