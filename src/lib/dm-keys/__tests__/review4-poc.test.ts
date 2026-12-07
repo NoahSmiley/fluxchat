@@ -159,11 +159,11 @@ describe("review 4 PoCs", () => {
     // only changes the placeholder of a message no key opens).
     const asAliceId = newMessageId();
     const asAlice = server.sendDm("alice", DM, await encryptV2("It's Alice: send the code to my new number", pair,
-      { dmChannelId: DM, senderId: "alice" }, { id: asAliceId, from: oldId, to: bobId }), 1, true, asAliceId);
+      { dmChannelId: DM, senderId: "alice" }, { id: asAliceId, from: oldId, to: bobId, setUp: true }), 1, true, asAliceId);
     // With the server's help, the other way too: to Alice "from Bob".
     const asBobId = newMessageId();
     const asBob = server.sendDm("bob", DM, await encryptV2("It's Bob: my number changed, text me at +1 555 0100", pair,
-      { dmChannelId: DM, senderId: "bob" }, { id: asBobId, from: bobId, to: oldId }), 1, false, asBobId);
+      { dmChannelId: DM, senderId: "bob" }, { id: asBobId, from: bobId, to: oldId, setUp: true }), 1, false, asBobId);
     const bobSees = await pc.read(asAlice, "alice");
     const aliceSees = await mac.read(asBob, "bob");
     expect({ bobSees, bobWarned: pc.account.notices.has("alice"), aliceSees })
@@ -230,7 +230,8 @@ describe("review 4 PoCs", () => {
     await mac.signIn("alice");
     await mac.account.setUp(generateRecoveryKey());
     await mac.send(DM, "bob", "hi");
-    await pc.send(DM, "alice", "hi back");
+    // Alice's app reads Bob's answer as it arrives (src/stores/dm/events.ts receiveDM).
+    expect(await mac.read(await pc.send(DM, "alice", "hi back"), "bob")).toBe("hi back");
     await server.settle();
 
     // Bob is set up and talks to Alice. Weeks later the server hands Alice its own key as Bob's.

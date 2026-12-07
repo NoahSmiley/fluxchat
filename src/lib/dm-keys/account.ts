@@ -858,6 +858,8 @@ export class DMKeyAccount {
     if (opened === undefined) return KEY_UNAVAILABLE;
     if (opened !== null) {
       await this.keepOpened(dmChannelId, otherUserId).catch(() => {});
+      // They say, where the server can't change it, that they set up: from now on, for good.
+      if (header?.setUp && message.senderId === otherUserId) await this.setUpSeen(otherUserId).catch(() => {});
       return opened;
     }
     // Perhaps sent with a key of theirs this computer hasn't fetched (a 0.6 computer of theirs just started).
@@ -887,9 +889,8 @@ export class DMKeyAccount {
     const conv = await this.conversation(dmChannelId, otherUserId);
     const key = await conv.pairKey(mine, info.current);
     const v2 = this.mode !== "legacy" && (info.setUp || !!this.contacts()[otherUserId]?.setUp);
-    const sealed = v2
-      ? await encryptV2(text, key, { dmChannelId, senderId: this.userId }, { id: newMessageId(), from: mine.id, to: info.current.id })
-      : await sealMessage(text, key);
+    const header = { id: newMessageId(), from: mine.id, to: info.current.id, setUp: this.mode === "ready" };
+    const sealed = v2 ? await encryptV2(text, key, { dmChannelId, senderId: this.userId }, header) : await sealMessage(text, key);
     await this.keep(otherUserId, info.current.wire);
     return sealed;
   }
@@ -910,6 +911,17 @@ export class DMKeyAccount {
       if (publicKey) out.push({ id, publicKey });
     }
     return out;
+  }
+
+  /**
+   * A message of theirs that a key kept for them opened says they set up: they are taken as set up
+   * here, whatever the server says from now on, so a change of their key warns.
+   */
+  private async setUpSeen(userId: string): Promise<void> {
+    const known = this.contacts()[userId];
+    if (!known || known.setUp) return;
+    await this.remember(userId, { ...known, setUp: true, seenAt: after(known) });
+    this.changed();
   }
 
   /** Keeps the key of theirs that opened the conversation's last message with them. */

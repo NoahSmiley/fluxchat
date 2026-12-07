@@ -64,7 +64,7 @@ describe("DM key formats", () => {
   it("reads a v2 message only as sent by its sender, in its conversation, under its keys and id", async () => {
     // The two people's conversation key (src/lib/__tests__/crypto.test.ts).
     const key = await importAesKey(fromBase64("XtfT0P95tBxDI2krttUwXPOeVfn2qi+bL0dBwdaXPbE="), true);
-    const header = { id: "0f8e2a4c-1b3d-4e5f-8a9b-0c1d2e3f4a5b", from: KAT.aliceKeyId, to: KAT.bobKeyId };
+    const header = { id: "0f8e2a4c-1b3d-4e5f-8a9b-0c1d2e3f4a5b", from: KAT.aliceKeyId, to: KAT.bobKeyId, setUp: true };
     expect(messageHeader(KAT.messageV2)).toEqual(header);
     const context = { dmChannelId: "dm-known-answer", senderId: "user-alice" };
     expect(await decryptV2(KAT.messageV2, key, context)).toBe("sent under its own id");
@@ -74,11 +74,18 @@ describe("DM key formats", () => {
     await expect(decryptV2(elsewhere, key, context)).rejects.toThrow();
     const swapped = KAT.messageV2.replace(`${KAT.aliceKeyId}:${KAT.bobKeyId}`, `${KAT.bobKeyId}:${KAT.aliceKeyId}`);
     await expect(decryptV2(swapped, key, context)).rejects.toThrow();
+    // Whether the sender set up is bound too: a server can't say they didn't.
+    const notSetUp = KAT.messageV2.replace(`${KAT.bobKeyId}:1:`, `${KAT.bobKeyId}:0:`);
+    expect(messageHeader(notSetUp)?.setUp).toBe(false);
+    await expect(decryptV2(notSetUp, key, context)).rejects.toThrow();
     // What this code seals, it reads; a v1 message or anything else has no header.
     const sealed = await encryptV2("again", key, context, header);
     expect(messageHeader(sealed)).toEqual(header);
     expect(await decryptV2(sealed, key, context)).toBe("again");
-    for (const other of ["LZh153BonyFVaQHWNgFO2GT3ypu", "v2:not-an-id:a:b:AAAA", `v2:${header.id}:${KAT.aliceKeyId}:${KAT.bobKeyId}`]) {
+    for (const other of [
+      "LZh153BonyFVaQHWNgFO2GT3ypu", "v2:not-an-id:a:b:1:AAAA", `v2:${header.id}:${KAT.aliceKeyId}:${KAT.bobKeyId}:1`,
+      `v2:${header.id}:${KAT.aliceKeyId}:${KAT.bobKeyId}:yes:AAAA`,
+    ]) {
       expect(messageHeader(other)).toBeNull();
     }
   });

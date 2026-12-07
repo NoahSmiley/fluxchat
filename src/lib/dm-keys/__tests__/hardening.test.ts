@@ -417,7 +417,7 @@ describe("DM keys, hardened", () => {
     await carol.start();
     const toBob = await mac.send(DM, "bob", "to Bob");
     expect(messageHeader(toBob.ciphertext)).toEqual({
-      id: toBob.id, from: await keyId_(server.user("alice").current!), to: await keyId_(server.user("bob").current!),
+      id: toBob.id, from: await keyId_(server.user("alice").current!), to: await keyId_(server.user("bob").current!), setUp: true,
     });
     expect(await pc.read(toBob, "alice")).toBe("to Bob");
     expect(await laptop.read(toBob, "bob")).toBe("to Bob");
@@ -430,6 +430,37 @@ describe("DM keys, hardened", () => {
     // Delivered under another id it is a copy; said to be from Bob, it doesn't open.
     expect(await pc.read({ ...toBob, id: "m-elsewhere" }, "alice")).toBe(COPIED);
     expect(await pc.read({ ...toBob, senderId: "bob" }, "alice")).toMatch(/^\[encrypted message/);
+  });
+
+  it("takes someone as set up once a message of theirs says so, whatever the server says after", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const pc = new Computer(server, "Bob's PC");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    await pc.signIn("bob");
+    // Bob hasn't set up: his message says so, and nothing is pinned.
+    const before = await pc.send(DM, "alice", "not set up yet");
+    expect(messageHeader(before.ciphertext)?.setUp).toBe(false);
+    expect(await mac.read(before, "bob")).toBe("not set up yet");
+    // Once he has, his message says that, and Alice's Mac keeps it: a server that later says he
+    // isn't set up and hands out another key gets a warning, not a silent swap.
+    await pc.account.setUp(generateRecoveryKey());
+    await server.settle();
+    expect(await mac.read(await pc.send(DM, "alice", "set up now"), "bob")).toBe("set up now");
+    const honest = server.apiFor.bind(server);
+    const swapped = toWireKey((await newStoredKey()).publicKey);
+    server.apiFor = (userId: string) => {
+      const api = honest(userId);
+      return new Proxy(api, {
+        get: (target, name: keyof typeof api) => (userId === "alice" && name === "getPublicKeys"
+          ? async (id: string) => (id === "bob" ? { current: swapped, setUp: false, keys: [{ publicKey: swapped }] } : target.getPublicKeys(id))
+          : target[name]),
+      });
+    };
+    await mac.signIn("alice");
+    await expect(mac.send(DM, "bob", "to whom?")).rejects.toBeInstanceOf(SendHeld);
+    expect(mac.account.notices.get("bob")?.kind).toBe("changed");
   });
 
   it("judges each version's writer by the keys it first saw for it, whatever a version before said", async () => {
@@ -514,7 +545,7 @@ describe("DM keys, hardened", () => {
       const alice = server.user("alice").current!;
       const pair = await deriveDMKey(await importPrivate(key.privateKey), await importPublic(parseWireKey(alice)!), DM);
       const id = newMessageId();
-      const header = { id, from: await keyId(key.publicKey), to: await keyId_(alice) };
+      const header = { id, from: await keyId(key.publicKey), to: await keyId_(alice), setUp: true };
       return server.sendDm("bob", DM, await encryptV2(text, pair, { dmChannelId: DM, senderId: "bob" }, header), 1, false, id);
     };
     const forged = [await forge(seenKey, "from the thief, as Bob"), await forge(openedKey, "the thief again")];

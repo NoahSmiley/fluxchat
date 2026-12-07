@@ -213,7 +213,11 @@ format in `src/lib/crypto.ts` and the store in `src/stores/crypto.ts`) and
 - The server can't read messages or add a reader to existing keys. It could hand out a key of its own
   as someone's new key: a person is warned when a set-up contact's key changes, nothing is sent to that
   contact until the person accepts the new key, and comparing the safety code shows the swap. A
-  contact's first key, and the keys in their history then, are taken on trust.
+  contact's first key, and the keys in their history then, are taken on trust. So is whether they set
+  up, until a message of theirs says so ("Messages"): until then the server can say they haven't, and
+  a key change of someone not set up isn't news (their 0.6 apps change keys), so the server can swap
+  their key without a warning, from the start for two people who meet before either sets up. Only
+  comparing the safety code catches that. Once a message of theirs says they set up, that is kept.
 - With a stolen Flux session token alone (or as the server), someone can't: change a set-up account's
   key (that needs a fresh Athion approval, "A fresh sign-in"); hand its computers a backup key of their
   choosing (a new backup key is only taken from a version a computer of the account signed, "Trusting a
@@ -264,9 +268,12 @@ Conversation key = HKDF-SHA-256(ECDH(my private, their public), 32 bytes; salt t
 UTF-8; info `flux-dm`) as AES-256-GCM, unchanged from 0.6. Messages are sent with `mlsEpoch: 1` (a
 leftover name; nothing else uses it), in one of two formats (`src/lib/crypto.ts`):
 
-- **v2**, to someone set up: `v2:` id `:` sender's key id `:` recipient's key id `:` base64(12-byte
-  IV || ciphertext || tag), with associated data `flux-dm-message-v2` 0 DM channel id 0 sender's user
-  id 0 sender's key id 0 recipient's key id 0 id 0. The id is a random UUID the sending app chooses,
+- **v2**, to someone set up: `v2:` id `:` sender's key id `:` recipient's key id `:` set up `:`
+  base64(12-byte IV || ciphertext || tag), with associated data `flux-dm-message-v2` 0 DM channel id
+  0 sender's user id 0 sender's key id 0 recipient's key id 0 id 0 set up 0, where set up is `1` if
+  the sender's account is set up (has a key backup) and `0` if not. A message of theirs that a key
+  kept for them opens and that says `1` makes them set up on that computer for good, whatever the
+  server says from then on. The id is a random UUID the sending app chooses,
   and `send_dm {..., id}` has the server store the message under it, once (a malformed id, or one
   already used, stores nothing). A computer opens it only as the message the server delivers: from
   that sender, in that conversation, under that id. So the server can't show one person's message as
