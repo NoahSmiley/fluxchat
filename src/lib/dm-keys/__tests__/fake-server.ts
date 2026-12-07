@@ -81,6 +81,7 @@ export class FakeServer {
   conflicts = 0;
   /** Fresh Athion approvals not yet used: grant to the user it was given to, and the change it allows if named. */
   private readonly grants = new Map<string, { userId: string; change?: KeyChange }>();
+  private grantsMade = 0;
   /** Signed-in sessions, one for each apiFor() (a computer signing in): session to user. */
   private readonly sessions = new Map<string, string>();
   /** Which computer each session said it is. */
@@ -102,7 +103,9 @@ export class FakeServer {
    * aren't about it).
    */
   approve(userId: string, change?: KeyChange): string {
-    const grant = `grant-${this.grants.size + 1}-${userId}`;
+    // Numbered by a counter: by the map's size, a grant made after one was used could take the
+    // name of one still waiting, and with it replace the change that one allows.
+    const grant = `grant-${++this.grantsMade}-${userId}`;
     this.grants.set(grant, { userId, change });
     return grant;
   }

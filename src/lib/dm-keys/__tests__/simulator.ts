@@ -8,7 +8,7 @@
 import type { DMMessage } from "@/types/shared.js";
 import type { PublicKeyHistory } from "@/lib/api/dmKeys.js";
 import { decrypt, decryptV2, deriveDMKey, messageHeader, newMessageId, encryptV2 } from "@/lib/crypto.js";
-import type { DMKeysApi } from "../account.js";
+import type { DMKeyAccount, DMKeysApi } from "../account.js";
 import { generateDeviceKey, generateSigningKey, importPrivate, importPublic, keyId, parseWireKey, randomBytes, sign, toBase64Url, toWireKey } from "../primitives.js";
 import { generateRecoveryKey } from "../recovery-key.js";
 import { deviceStatement, newStoredKey, type Ring, type RingDevice, type StoredKey } from "../ring.js";
@@ -233,6 +233,30 @@ class World {
     });
   }
 
+  // ---- Approvals ----
+
+  /**
+   * The approval for removing computer `id` from `by`: in extended runs, for exactly the change the
+   * app's dialog names (src/stores/crypto.ts approve: the computer, and the new key it made), as
+   * the real server binds a grant; else one for any change, as the runs before review 6 had it.
+   */
+  private async removalGrant(by: Comp, id: string): Promise<string> {
+    if (!this.options.extended) return this.server.approve(by.user);
+    return this.server.approve(by.user, { action: "remove", deviceId: id, keyId: await by.c.account.prepareKeyChange() });
+  }
+
+  /** The approval for starting over on `c` (as removalGrant). */
+  private async startOverGrant(c: Comp): Promise<string> {
+    if (!this.options.extended) return this.server.approve(c.user);
+    return this.server.approve(c.user, { action: "start-over", keyId: await c.c.account.prepareKeyChange() });
+  }
+
+  /** The approval Put mine back asks for (restoreChange's), if any (as removalGrant). */
+  private putBackGrant(c: Comp, change: Awaited<ReturnType<DMKeyAccount["restoreChange"]>>): string | undefined {
+    if (!change) return undefined;
+    return this.options.extended ? this.server.approve(c.user, change) : this.server.approve(c.user);
+  }
+
   // ---- Who can do what ----
 
   private named(user: "alice" | "bob") {
@@ -417,7 +441,7 @@ class World {
     const id = target.c.account.local?.deviceId;
     if (!id) return;
     const recovery = generateRecoveryKey();
-    const removed = await by.c.account.removeDevice(id, recovery, this.server.approve("alice")).then(() => true, () => false);
+    const removed = await by.c.account.removeDevice(id, recovery, await this.removalGrant(by, id)).then(() => true, () => false);
     if (!removed) return;
     this.aliceKeys.push(recovery);
     target.in = false;
@@ -487,7 +511,7 @@ class World {
     const c = this.pick(this.comps.filter((x) => x.online && (x.in || x.stolen) && x.c.account.alert === "server-behind"), a);
     if (!c) return;
     const change = await c.c.account.restoreChange().catch(() => null);
-    await c.c.account.restoreServer(change ? this.server.approve(c.user) : undefined).catch(() => {});
+    await c.c.account.restoreServer(this.putBackGrant(c, change)).catch(() => {});
   }
 
   async unlock(a: number, b: number): Promise<void> {
@@ -656,7 +680,7 @@ class World {
     const c = this.pick(this.comps.filter((x) => x.user === "alice" && x.online && !x.stolen && x.c.account.mode === "locked"), a);
     if (!c) return;
     const recovery = generateRecoveryKey();
-    if (!(await c.c.account.startOver(recovery, this.server.approve("alice")).then(() => true, () => false))) return;
+    if (!(await c.c.account.startOver(recovery, await this.startOverGrant(c)).then(() => true, () => false))) return;
     this.aliceKeys.push(recovery);
     c.in = true;
     c.removedId = undefined;
@@ -702,7 +726,7 @@ class World {
     const id = target.c.account.local?.deviceId;
     if (!id) return;
     const recovery = generateRecoveryKey();
-    if (!(await by.c.account.removeDevice(id, recovery, this.server.approve("bob")).then(() => true, () => false))) return;
+    if (!(await by.c.account.removeDevice(id, recovery, await this.removalGrant(by, id)).then(() => true, () => false))) return;
     this.bobKey = recovery;
     target.in = false;
     target.removedId = id;
@@ -837,7 +861,7 @@ class World {
         if (c.c.account.alert === "server-behind") {
           const change = await c.c.account.restoreChange().catch(() => null);
           this.note(`${c.name} puts back (${JSON.stringify(change)})`);
-          const put = await c.c.account.restoreServer(change ? this.server.approve(c.user) : undefined).then(() => true, (e: Error) => {
+          const put = await c.c.account.restoreServer(this.putBackGrant(c, change)).then(() => true, (e: Error) => {
             this.note(`${c.name} put back: ${e.message}`);
             return false;
           });
@@ -851,7 +875,7 @@ class World {
         const lost = c.c.account.alert === "removal-lost" ? c.c.account.lostRemoval : null;
         if (!lost) continue;
         const recovery = generateRecoveryKey();
-        const removed = await c.c.account.removeDevice(lost.id, recovery, this.server.approve("alice")).then(() => true, (e: Error) => {
+        const removed = await c.c.account.removeDevice(lost.id, recovery, await this.removalGrant(c, lost.id)).then(() => true, (e: Error) => {
           this.note(`${c.name} removes ${lost.name} again: ${e.message}`);
           return false;
         });
@@ -904,7 +928,7 @@ class World {
       for (const d of announced) {
         if (ours.has(d.id) || !c.c.account.ring?.devices.some((x) => x.id === d.id)) continue;
         const recovery = generateRecoveryKey();
-        const removed = await c.c.account.removeDevice(d.id, recovery, this.server.approve("alice")).then(() => true, (e: Error) => {
+        const removed = await c.c.account.removeDevice(d.id, recovery, await this.removalGrant(c, d.id)).then(() => true, (e: Error) => {
           this.note(`${c.name} removes announced ${d.name}: ${e.message}`);
           return false;
         });
@@ -930,7 +954,7 @@ class World {
         continue;
       }
       const recovery = generateRecoveryKey();
-      const removed = await by.c.account.removeDevice(id, recovery, this.server.approve("alice")).then(() => "removed", (e: Error) => e.message);
+      const removed = await by.c.account.removeDevice(id, recovery, await this.removalGrant(by, id)).then(() => "removed", (e: Error) => e.message);
       if (removed !== "removed") throw new Violation("no-path", `${by.name} can't remove ${thief.name}: ${removed}`);
       this.aliceKeys.push(recovery);
       thief.in = false;
