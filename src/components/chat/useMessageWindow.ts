@@ -280,13 +280,18 @@ export function useMessageWindow({ scrollRef, contentRef, items, sigOf, sigDeps,
     if (el && pinned.current) el.scrollTop = el.scrollHeight;
   }, [scrollRef]);
 
-  /** Moved up since we last looked (the reader, or a scrollIntoView): unpin. Back at the bottom: pin. */
+  /**
+   * Moved up since we last looked (the reader, or a scrollIntoView): unpin. Back at the bottom, or
+   * at least where the last look found the bottom while content grew under it (a message arriving
+   * between a jump to the bottom and that scroll's event): pin.
+   */
   const notice = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const atOldBottom = snapshot.current.height - el.scrollTop - el.clientHeight <= PIN_SLOP;
     if (el.scrollTop < lastTop.current - 1) pinned.current = distance <= PIN_SLOP;
-    else if (distance <= PIN_SLOP) pinned.current = true;
+    else if (distance <= PIN_SLOP || atOldBottom) pinned.current = true;
   }, [scrollRef]);
 
   /** Rows that must not leave the DOM now: the focused one, ones playing media, a selection's ends. */
