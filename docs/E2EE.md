@@ -708,7 +708,10 @@ AES-256-GCM(that conversation key, `{keys: [base64 of each raw 32-byte key]}`)),
 /dms/{id}/key-shares`. The other person's computer hears `dm_key_share` (or looks when the conversation
 opens), opens the newest 16 shares from that person with keys seen for them, takes only a list of up to
 256 AES-256 keys from each (anything else is dropped whole), keeps at most 512 per conversation, and
-puts them in its ring.
+puts them in its ring. A re-shared key doesn't say which of this account's keys it pairs with, so a
+message it alone opens isn't checked against when this account's keys were replaced ("Sending"): a
+removed computer that kept such a key could, with the server's help, show the account a message as
+the other person's dated after the removal.
 
 ## Moving from 0.6
 
