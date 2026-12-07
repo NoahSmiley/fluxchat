@@ -391,6 +391,8 @@ describe("search", () => {
 
     expect(mockedApi.searchServerMessages.mock.calls).toEqual([["s1", { senderId: "u2" }], ["s1", { q: "bob" }]]);
     expect(useChatStore.getState().searchResults?.map((m) => m.id)).toEqual(["c", "a", "b"]);
+    // The name was searched for as text too: results mark it.
+    expect(useChatStore.getState().searchQuery).toBe("bob");
   });
 });
 

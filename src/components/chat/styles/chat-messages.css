@@ -467,3 +467,39 @@
 .msg-scroll[data-search] .msg-avatar {
   top: var(--space-3);
 }
+
+/* The words that matched: the selection tint, the text's own color. */
+.msg-hit {
+  border-radius: var(--radius-xs);
+  background: var(--selection);
+  color: inherit;
+}
+
+/* A result's photos: 64px thumbnails in a row. */
+.msg-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.msg-thumb {
+  width: 64px;
+  height: 64px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  outline: 1px solid var(--border);
+  outline-offset: -1px;
+  cursor: zoom-in;
+}
+.msg-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.msg-thumb:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}

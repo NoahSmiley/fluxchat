@@ -8,10 +8,21 @@ import { layoutEmbed, replacesLink, type EmbedLayout } from "./layout.js";
 import { useLinkEmbed } from "./useLinkEmbed.js";
 import "./embeds.css";
 
-function EmbedView({ layout }: { layout: EmbedLayout }) {
+/** A linked image in search results: a thumbnail, as photos are there. */
+const SEARCH_THUMB = { width: 64, height: 64 } as const;
+
+function EmbedView({ layout, compact }: { layout: EmbedLayout; compact: boolean }) {
   switch (layout.kind) {
     case "image":
-      return <SizedImage className="embed-bare" media={layout.media} size={layout.size} alt="Image" onOpen={() => viewImage(layout.media, "Image")} />;
+      return (
+        <SizedImage
+          className="embed-bare"
+          media={layout.media}
+          size={compact ? SEARCH_THUMB : layout.size}
+          alt="Image"
+          onOpen={() => viewImage(layout.media, "Image")}
+        />
+      );
     case "gifv":
       return <EmbedVideo className="embed-bare" media={layout.media} size={layout.size} gif label={layout.embed.title ?? "GIF"} />;
     case "video":
@@ -22,10 +33,10 @@ function EmbedView({ layout }: { layout: EmbedLayout }) {
 }
 
 /** One embed, with the author's remove control. */
-function Slot({ layout, onRemove }: { layout: EmbedLayout; onRemove?: (skipConfirm: boolean) => void }) {
+function Slot({ layout, compact, onRemove }: { layout: EmbedLayout; compact: boolean; onRemove?: (skipConfirm: boolean) => void }) {
   return (
     <div className="embed-slot" data-stands-in={replacesLink(layout) || undefined}>
-      <EmbedView layout={layout} />
+      <EmbedView layout={layout} compact={compact} />
       {onRemove && (
         <IconButton
           className="embed-remove"
@@ -41,10 +52,10 @@ function Slot({ layout, onRemove }: { layout: EmbedLayout; onRemove?: (skipConfi
 }
 
 /** A link the server hasn't unfurled for this message: asks for it. */
-function FetchedEmbed({ url, onRemove }: { url: string; onRemove?: (skipConfirm: boolean) => void }) {
+function FetchedEmbed({ url, compact, onRemove }: { url: string; compact: boolean; onRemove?: (skipConfirm: boolean) => void }) {
   const embed = useLinkEmbed(url);
   const layout = useMemo(() => (embed ? layoutEmbed(embed) : null), [embed]);
-  return layout ? <Slot layout={layout} onRemove={onRemove} /> : null;
+  return layout ? <Slot layout={layout} compact={compact} onRemove={onRemove} /> : null;
 }
 
 export interface MessageEmbedsProps {
@@ -53,19 +64,21 @@ export interface MessageEmbedsProps {
   /** The server's embeds for the message, once unfurled. Until then each link is asked for. */
   embeds?: Embed[];
   suppressed?: boolean;
+  /** Search results: a linked image is a thumbnail. */
+  compact?: boolean;
   /** The author's remove control; Shift skips the confirmation. */
   onRemove?: (skipConfirm: boolean) => void;
 }
 
 /** A message's embeds, in link order: cards, images, GIFs, videos and players. */
-export const MessageEmbeds = memo(function MessageEmbeds({ links, embeds, suppressed, onRemove }: MessageEmbedsProps) {
+export const MessageEmbeds = memo(function MessageEmbeds({ links, embeds, suppressed, compact = false, onRemove }: MessageEmbedsProps) {
   const layouts = useMemo(() => (embeds ?? []).map(layoutEmbed).filter((l): l is EmbedLayout => l !== null), [embeds]);
   if (suppressed || (embeds ? layouts : links).length === 0) return null;
   return (
     <div className="msg-embeds">
       {embeds
-        ? layouts.map((layout, i) => <Slot key={`${layout.embed.url}-${i}`} layout={layout} onRemove={onRemove} />)
-        : links.map((url) => <FetchedEmbed key={url} url={url} onRemove={onRemove} />)}
+        ? layouts.map((layout, i) => <Slot key={`${layout.embed.url}-${i}`} layout={layout} compact={compact} onRemove={onRemove} />)
+        : links.map((url) => <FetchedEmbed key={url} url={url} compact={compact} onRemove={onRemove} />)}
     </div>
   );
 });

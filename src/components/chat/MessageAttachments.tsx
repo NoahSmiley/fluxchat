@@ -79,9 +79,16 @@ function Photo({ att, className, style }: { att: Attachment; className: string; 
 /**
  * A message's photos, laid out like link embeds' galleries: one at its own shape (up to 420 x 320,
  * its box kept from its known size before it loads), two side by side, three as one and two,
- * four as a square, in a 400 x 300 box.
+ * four as a square, in a 400 x 300 box. `compact` (search results): 64px thumbnails in a row.
  */
-function Photos({ images }: { images: Attachment[] }) {
+function Photos({ images, compact }: { images: Attachment[]; compact: boolean }) {
+  if (compact) {
+    return (
+      <div className="msg-thumbs">
+        {images.map((att) => <Photo key={att.id} att={att} className="msg-thumb" />)}
+      </div>
+    );
+  }
   const groups: Attachment[][] = [];
   for (let i = 0; i < images.length; i += GALLERY_MAX) groups.push(images.slice(i, i + GALLERY_MAX));
   return groups.map((group) => {
@@ -108,13 +115,13 @@ function Photos({ images }: { images: Attachment[] }) {
 
 /**
  * Photos first, as a gallery; then video inline, and audio and other files as cards with name,
- * size and download.
+ * size and download. `compact`: search results, whose photos are thumbnails.
  */
-export function MessageAttachments({ attachments }: { attachments: Attachment[] }) {
+export function MessageAttachments({ attachments, compact = false }: { attachments: Attachment[]; compact?: boolean }) {
   const images = attachments.filter(isImage);
   return (
     <div className="msg-attachments">
-      {images.length > 0 && <Photos images={images} />}
+      {images.length > 0 && <Photos images={images} compact={compact} />}
       {attachments.filter((att) => !isImage(att)).map((att) => {
         const url = getFileUrl(att.id, att.filename);
 

@@ -1,23 +1,9 @@
 import { lazy, Suspense, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useChatStore } from "@/stores/chat/index.js";
-import type { SearchFilters } from "@/stores/chat/types.js";
 import { Button } from "@/components/ui/index.js";
 
 const SearchBar = lazy(() => import("./SearchBar.js").then((m) => ({ default: m.SearchBar })));
-
-function describeSearch(query: string, filters: SearchFilters): string[] {
-  const parts: string[] = [];
-  if (query) parts.push(`"${query}"`);
-  if (filters.fromUsername) parts.push(`from ${filters.fromUsername}`);
-  if (filters.inChannelName) parts.push(`in ${filters.inChannelName}`);
-  if (filters.has) parts.push(`with a ${filters.has}`);
-  if (filters.mentionsUsername) parts.push(`mentioning @${filters.mentionsUsername}`);
-  if (filters.before) parts.push(`before ${filters.before}`);
-  if (filters.on) parts.push(`on ${filters.on}`);
-  if (filters.after) parts.push(`after ${filters.after}`);
-  return parts;
-}
 
 /** The 48px bar over a conversation: what it is, and actions on the right. */
 export function ConversationHeader({ icon, title, topic, actions }: {
@@ -37,12 +23,17 @@ export function ConversationHeader({ icon, title, topic, actions }: {
   );
 }
 
-/** "12 results for "launch" from noah", with a way back to the channel. */
-export function SearchResultsBar({ count, description, onClear }: { count: number; description: string[]; onClear: () => void }) {
+/**
+ * "12 results" (or "No results"), with a way back to the channel. The channel's search keeps what
+ * was searched for in its field; `description` says it here where a field doesn't.
+ */
+export function SearchResultsBar({ count, description = [], onClear }: { count: number; description?: string[]; onClear: () => void }) {
   return (
     <div className="search-results-banner" role="status">
       <span className="search-results-text">
-        <span className="search-results-count tabular-nums">{count}</span> {count === 1 ? "result" : "results"}
+        {count === 0
+          ? "No results"
+          : <><span className="search-results-count tabular-nums">{count}</span> {count === 1 ? "result" : "results"}</>}
         {description.length > 0 && <span className="search-results-query"> for {description.join(", ")}</span>}
       </span>
       <Button size="sm" variant="ghost" onClick={onClear}>Back to channel</Button>
@@ -51,11 +42,9 @@ export function SearchResultsBar({ count, description, onClear }: { count: numbe
 }
 
 export function ChatHeader() {
-  const { channelName, resultCount, searchQuery, searchFilters } = useChatStore(useShallow((s) => ({
+  const { channelName, resultCount } = useChatStore(useShallow((s) => ({
     channelName: s.channels.find((c) => c.id === s.activeChannelId)?.name,
     resultCount: s.searchResults?.length ?? null,
-    searchQuery: s.searchQuery,
-    searchFilters: s.searchFilters,
   })));
 
   return (
@@ -64,9 +53,7 @@ export function ChatHeader() {
         title={channelName}
         actions={<Suspense fallback={<div className="search-bar" />}><SearchBar /></Suspense>}
       />
-      {resultCount !== null && (
-        <SearchResultsBar count={resultCount} description={describeSearch(searchQuery, searchFilters)} onClear={useChatStore.getState().clearSearch} />
-      )}
+      {resultCount !== null && <SearchResultsBar count={resultCount} onClear={useChatStore.getState().clearSearch} />}
     </>
   );
 }

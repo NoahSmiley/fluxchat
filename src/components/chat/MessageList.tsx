@@ -14,6 +14,7 @@ import { ChannelStart, Divider, JumpToPresent } from "./ListMarkers.js";
 import { messageMenuEntries, shortcutFor, type MessageCapabilities } from "./messageActions.js";
 import { buildListItems, firstUnreadAfter } from "./messageGroups.js";
 import { renderMessageCached, snippetOf, type RenderedMessage } from "./renderMessage.js";
+import { highlightHtml, searchTerms } from "./searchHighlight.js";
 import { useMessageWindow } from "./useMessageWindow.js";
 import { lastSeen, useChatUi } from "./chatUiStore.js";
 import { useEmojiTooltip } from "./useEmojiTooltip.js";
@@ -52,11 +53,11 @@ function rowElement(scroller: HTMLElement | null, id: string): HTMLElement | nul
 }
 
 export function MessageList() {
-  const { messages, searchResults, members, channels, reactions, customEmojis, activeChannelId, hasMoreMessages, loadingMessages, messagesLoad } =
+  const { messages, searchResults, searchQuery, members, channels, reactions, customEmojis, activeChannelId, hasMoreMessages, loadingMessages, messagesLoad } =
     useChatStore(useShallow((s) => ({
-      messages: s.messages, searchResults: s.searchResults, members: s.members, channels: s.channels, reactions: s.reactions,
-      customEmojis: s.customEmojis, activeChannelId: s.activeChannelId, hasMoreMessages: s.hasMoreMessages, loadingMessages: s.loadingMessages,
-      messagesLoad: s.messagesLoad,
+      messages: s.messages, searchResults: s.searchResults, searchQuery: s.searchQuery, members: s.members, channels: s.channels,
+      reactions: s.reactions, customEmojis: s.customEmojis, activeChannelId: s.activeChannelId, hasMoreMessages: s.hasMoreMessages,
+      loadingMessages: s.loadingMessages, messagesLoad: s.messagesLoad,
     })));
   // The stores' actions never change, so they are read where they're used.
   const { loadMoreMessages, addReaction, removeReaction, editMessage, deleteMessage, suppressEmbeds, uploadFile, selectChannel, retryMessages } = useChatStore.getState();
@@ -78,9 +79,14 @@ export function MessageList() {
   // Rendering (twemoji, regexes) is the expensive part; keep it out of hover and keystroke renders,
   // and render each message once: a new message or an older page renders only those.
   const renderCtx = useMemo(() => ({ customEmojis, apiBase: API_BASE, memberNames, selfUsername }), [customEmojis, memberNames, selfUsername]);
+  // Search results mark the words that matched.
+  const terms = useMemo(() => (searching ? searchTerms(searchQuery) : []), [searching, searchQuery]);
   const rendered = useMemo(
-    () => new Map(list.map((msg): [string, RenderedMessage] => [msg.id, renderMessageCached(msg, msg.content, renderCtx)])),
-    [list, renderCtx],
+    () => new Map(list.map((msg): [string, RenderedMessage] => {
+      const body = renderMessageCached(msg, msg.content, renderCtx);
+      return [msg.id, terms.length > 0 ? { ...body, html: highlightHtml(body.html, terms) } : body];
+    })),
+    [list, renderCtx, terms],
   );
 
   const nameOf = useCallback((userId: string) => (
@@ -426,7 +432,6 @@ export function MessageList() {
             </div>
           )}
           {loadingMessages && <div className="msg-loading"><Spinner size={16} label="Loading older messages" /></div>}
-          {searching && list.length === 0 && <p className="msg-empty">No messages match.</p>}
           {anchor.entries.map((entry) => {
             // Rows out of the window: a spacer exactly as tall as they are.
             if ("space" in entry) return <div key={entry.key} style={{ height: entry.space }} aria-hidden="true" />;

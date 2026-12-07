@@ -338,7 +338,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const { activeServerId } = get();
     if (!activeServerId) return;
 
-    set({ searchQuery: "", searchFilters: { fromUserId: userId, fromUsername: username } });
+    // The name is searched for as text too (the mentions), so results mark it.
+    set({ searchQuery: username, searchFilters: { fromUserId: userId, fromUsername: username } });
     try {
       // Full-text search indexes "@name" as "name", so the text query also finds mentions.
       const [sent, mentioning] = await Promise.all([

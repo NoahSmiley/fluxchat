@@ -138,6 +138,9 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   four as a square, in a 400 x 300 box; more start another gallery. Mentions of you get a blue
   bar and tint; your own messages never do, @here and @everyone included. Times read "3:41 PM",
   with "Yesterday" and dates in dividers.
+- **Search** keeps what you searched for in its field (filters as tags), so the bar over the results
+  says only how many there are ("No results" once, when there are none). Results mark the words
+  that matched in `--selection` and show photos as 64px thumbnails.
 - **Composer**: one field with attach on the left and emoji plus send inside on the right; send is an
   icon that enables with text. Enter sends. The line above it says who is typing; while the gateway
   is down it says "Reconnecting…" instead, and a message sent meanwhile stays in the field.

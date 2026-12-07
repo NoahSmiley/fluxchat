@@ -7,7 +7,7 @@ export interface ReactionGroup {
 
 export type ReactionsByMessage = Record<string, ReactionGroup[]>;
 
-export interface SearchFilters {
+interface SearchFilters {
   fromUserId?: string;
   fromUsername?: string;
   inChannelId?: string;
