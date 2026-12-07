@@ -147,6 +147,8 @@ pub fn test_config() -> Config {
         dm_shares_per_minute: 1_000,
         dm_backup_writes_per_minute: 1_000,
         dm_backup_refusals_per_minute: 1_000,
+        sign_in_starts_per_minute: 1_000,
+        approval_starts_per_minute: 1_000,
         ..Config::default()
     }
 }

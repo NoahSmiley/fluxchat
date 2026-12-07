@@ -44,6 +44,11 @@ pub struct Config {
     /// Most refused key backup writes one session may make per minute (routes::keys); then it is
     /// held off until the minute is over, unless it carries a live approval.
     pub dm_backup_refusals_per_minute: usize,
+    /// Most sign-ins one address may start per minute (routes::auth::sso): every one asks Athion
+    /// with this server's app secret, so a flood from anywhere would use up Flux's budget there.
+    pub sign_in_starts_per_minute: usize,
+    /// Most key change approvals one user may start per minute (routes::auth::sso).
+    pub approval_starts_per_minute: usize,
     pub spotify_client_id: Option<String>,
     pub spotify_redirect_uri: String,
     /// Browser origins allowed to make credentialed cross-origin requests:
@@ -89,6 +94,8 @@ impl Default for Config {
             dm_shares_per_minute: 6,
             dm_backup_writes_per_minute: 30,
             dm_backup_refusals_per_minute: 20,
+            sign_in_starts_per_minute: 10,
+            approval_starts_per_minute: 6,
             spotify_client_id: None,
             spotify_redirect_uri: "http://127.0.0.1:3001/api/spotify/callback".into(),
             cors_origins: DEFAULT_CORS_ORIGINS.iter().map(|o| o.to_string()).collect(),
@@ -130,6 +137,8 @@ impl Config {
             dm_shares_per_minute: defaults.dm_shares_per_minute,
             dm_backup_writes_per_minute: defaults.dm_backup_writes_per_minute,
             dm_backup_refusals_per_minute: defaults.dm_backup_refusals_per_minute,
+            sign_in_starts_per_minute: defaults.sign_in_starts_per_minute,
+            approval_starts_per_minute: defaults.approval_starts_per_minute,
             spotify_client_id: non_empty("SPOTIFY_CLIENT_ID"),
             spotify_redirect_uri: string("SPOTIFY_REDIRECT_URI", defaults.spotify_redirect_uri),
             cors_origins: match non_empty("CORS_ORIGINS") {

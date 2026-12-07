@@ -2,11 +2,13 @@
 //! the login URL from `initiate`, then polls until the user has signed in.
 
 use axum::{
-    extract::State,
+    extract::{ConnectInfo, State},
     http::{header::SET_COOKIE, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    Json,
+    Extension, Json,
 };
+use std::net::SocketAddr;
+use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::Arc;
@@ -84,12 +86,27 @@ fn invalid_response() -> AppError {
     )
 }
 
+const MINUTE: Duration = Duration::from_secs(60);
+
+fn too_many(message: &str) -> AppError {
+    AppError::new(StatusCode::TOO_MANY_REQUESTS, message)
+}
+
 /// POST /api/auth/sso/initiate
 ///
 /// Asks Athion with this server's app secret when it has one: every sign-in comes from this one
 /// server, and Athion counts requests with an app's secret against that app (300 a minute), not
-/// against the address they come from (30).
-pub async fn sso_initiate(State(state): State<Arc<AppState>>) -> AppResult<Json<InitiateResponse>> {
+/// against the address they come from (30). So each address may start only so many a minute
+/// here (`sign_in_starts_per_minute`, 429 past it): nobody can use up Flux's budget at Athion.
+pub async fn sso_initiate(
+    State(state): State<Arc<AppState>>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+) -> AppResult<Json<InitiateResponse>> {
+    let address = crate::limits::client_address(&headers, peer.map(|Extension(ConnectInfo(addr))| addr));
+    if !state.limits.allow(&format!("sign-in-start:{address}"), state.config.sign_in_starts_per_minute, MINUTE) {
+        return Err(too_many("Too many sign-ins from here. Try again in a minute."));
+    }
     let athion = &state.config.athion_url;
     let mut request = state.http.post(format!("{athion}/api/auth/ide/initiate"));
     if let Some(secret) = state.config.athion_app_secret.as_deref() {
@@ -237,6 +254,10 @@ pub async fn sso_reauth_start(
 ) -> AppResult<Json<InitiateResponse>> {
     if !binding.is_valid() {
         return Err(AppError::bad_request("Invalid key change"));
+    }
+    // A person confirms a key change now and then; a session asking all the time is held off.
+    if !state.limits.allow(&format!("approval-start:{}", user.id), state.config.approval_starts_per_minute, MINUTE) {
+        return Err(too_many("Too many approvals started. Try again in a minute."));
     }
     let Some(secret) = state.config.athion_app_secret.as_deref() else {
         return Err(AppError::new(

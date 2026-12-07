@@ -318,6 +318,33 @@ async fn sign_ins_are_asked_for_with_the_app_secret() {
     assert_eq!(athion.sign_ins.lock().unwrap().clone(), [true, false]);
 }
 
+/// Starting sign-ins is limited per address and starting approvals per user, so a flood of
+/// anonymous sign-ins can't use up what Athion lets Flux's server start, nor hold off a removal.
+#[tokio::test]
+async fn sign_ins_are_limited_per_address_and_approvals_per_user() {
+    let athion = Athion::default();
+    let config = Config { sign_in_starts_per_minute: 3, approval_starts_per_minute: 2, ..common::test_config() };
+    let (server, pool) = setup(&athion, config).await;
+    let start = |from: &'static str| server.post("/api/auth/sso/initiate").add_header("x-forwarded-for", from);
+    for _ in 0..3 {
+        start("198.51.100.1").await.assert_status_ok();
+    }
+    start("198.51.100.1").await.assert_status(StatusCode::TOO_MANY_REQUESTS);
+    start("198.51.100.2").await.assert_status_ok();
+
+    let alice = set_up(&server, &pool).await;
+    let (_, bob) = common::create_test_user(&pool, "bob").await;
+    let approve = |token: String| {
+        let body = common::binding_for(&start_over(1, "a2"));
+        server.post("/api/auth/sso/reauth/start").authorization_bearer(token).json(&body)
+    };
+    for _ in 0..2 {
+        approve(alice.clone()).await.assert_status_ok();
+    }
+    approve(alice.clone()).await.assert_status(StatusCode::TOO_MANY_REQUESTS);
+    approve(bob.clone()).await.assert_status_ok();
+}
+
 /// A code that confirms a key change never signs anyone in: not one this server started (its
 /// address is in the page the person opened), and not one Athion says is a re-auth code.
 #[tokio::test]
