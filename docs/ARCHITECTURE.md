@@ -94,7 +94,7 @@ from Rust only, so no capability grants the webview a dialog):
 
 | Command | Purpose |
 | --- | --- |
-| `check_for_update`, `download_and_install_update` | Update against the endpoint the client passes, which is how the stable/beta toggle works; progress arrives as `update-progress` events |
+| `check_for_update`, `download_and_install_update` | Update against the endpoint the client passes, which is how the stable/beta toggle works: the stable channel's (the one in `tauri.conf.json`) or the beta channel's (the rolling `latest-beta` release), and no other; progress arrives as `update-progress` events |
 | `open_popout_window` | Opens or focuses the `popout-<kind>` window |
 | `get_system_idle_ms` | Time since the last input anywhere on the system (`GetLastInputInfo` on Windows, CoreGraphics on macOS); drives automatic idle status |
 | `detect_activity` | Matches running processes against known games and Spotify; the client polls it every 15 seconds while in a voice room and publishes the result as the user's activity |
