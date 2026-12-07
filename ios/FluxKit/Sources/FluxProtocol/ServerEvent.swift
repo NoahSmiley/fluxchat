@@ -32,12 +32,15 @@ public enum ServerEvent: Decodable, Sendable, Equatable {
     /// The votes, to those who have voted after every vote, and to everyone once it ends.
     case pollResults(messageId: String, channelId: String, voterCount: Int, results: [Poll.Tally], ended: Bool)
     case stickersChanged(serverId: String)
+    /// This person's read point moved: by them here, or on another device.
+    case readState(channelId: String, lastReadAt: String?, lastReadMessageId: String?)
+    case notificationSettings(NotificationSettings)
     case other(type: String)
 
     private enum Key: String, CodingKey {
         case type, message, attachments, messageId, channelId, serverId, userId, content, editedAt
         case embeds, suppressEmbeds, active, emoji, status, username, image, participants, name
-        case role, channel, pinnedAt, voterCount, results, ended
+        case role, channel, pinnedAt, voterCount, results, ended, lastReadAt, lastReadMessageId, settings
     }
 
     public init(from decoder: Decoder) throws {
@@ -157,6 +160,14 @@ public enum ServerEvent: Decodable, Sendable, Equatable {
                 results: try c.decode([Poll.Tally].self, forKey: .results),
                 ended: try c.decode(Bool.self, forKey: .ended)
             )
+        case "read_state":
+            self = .readState(
+                channelId: try c.decode(String.self, forKey: .channelId),
+                lastReadAt: try c.decodeIfPresent(String.self, forKey: .lastReadAt),
+                lastReadMessageId: try c.decodeIfPresent(String.self, forKey: .lastReadMessageId)
+            )
+        case "notification_settings":
+            self = .notificationSettings(try c.decode(NotificationSettings.self, forKey: .settings))
         case "stickers_changed":
             self = .stickersChanged(serverId: try c.decode(String.self, forKey: .serverId))
         default:

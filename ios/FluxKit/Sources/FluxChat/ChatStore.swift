@@ -11,10 +11,23 @@ public protocol ChatService: Sendable {
     func emojiFavorites() async throws -> EmojiFavorites
     func messages(channelId: String, before cursor: String?) async throws -> MessagesPage
     func stickers(serverId: String) async throws -> [Sticker]
+    func readStates() async throws -> [ReadState]
+    func notificationSettings() async throws -> StoredNotificationSettings
+    func saveNotificationSettings(_ settings: NotificationSettings) async throws
+    func messages(channelId: String, after messageId: String) async throws -> MessagesPage
 }
 
+/// What a test's fake service needn't say: nothing to read, and saving works.
 extension ChatService {
     public func stickers(serverId: String) async throws -> [Sticker] { [] }
+    public func readStates() async throws -> [ReadState] { [] }
+    public func notificationSettings() async throws -> StoredNotificationSettings {
+        StoredNotificationSettings(settings: .defaults, stored: false)
+    }
+    public func saveNotificationSettings(_ settings: NotificationSettings) async throws {}
+    public func messages(channelId: String, after messageId: String) async throws -> MessagesPage {
+        MessagesPage(items: [], cursor: nil, hasMore: false)
+    }
 }
 
 extension APIClient: ChatService {}
@@ -63,6 +76,11 @@ public final class ChatStore {
     public private(set) var customEmojis: [CustomEmoji] = []
     /// The community's stickers, which `<sticker:ID>` messages show.
     public private(set) var stickers: [String: Sticker] = [:]
+    /// Where this person has read to, by channel: the server's, kept current by the gateway.
+    public private(set) var readStates: [String: ReadState] = [:]
+    public private(set) var notificationSettings = NotificationSettings.defaults
+    /// The newest message acknowledged in each channel, so each is sent once.
+    @ObservationIgnored private var acked: [String: String] = [:]
     /// The standard emoji this person favorited, most recent first.
     public private(set) var favoriteEmoji: [String] = []
     public private(set) var state: LoadState = .loading
@@ -136,6 +154,7 @@ public final class ChatStore {
         subscribeToText()
         // The rest only adds to what shows; the channels work without it.
         if let emojis = try? await service.customEmojis(serverId: community.id) { customEmojis = emojis }
+        await loadReadState()
         await loadStickers()
         if let favorites = try? await service.emojiFavorites() { favoriteEmoji = favorites.standard }
     }
@@ -153,7 +172,7 @@ public final class ChatStore {
         let open = openChannelId
         Task { [weak self] in
             await self?.load()
-            if let open { await self?.loadNewest(open) }
+            if let open { await self?.catchUp(open) }
         }
     }
 
@@ -182,6 +201,67 @@ public final class ChatStore {
         if history == nil || history?.stale == true || history?.firstPage != .loaded {
             await loadNewest(channelId)
         }
+        markRead(channelId)
+    }
+
+    /// After the socket was down: what came since the newest message here, a page at a time. A
+    /// channel too far behind starts again from its newest page.
+    func catchUp(_ channelId: String) async {
+        guard var after = histories[channelId]?.messages.last?.id else { return await loadNewest(channelId) }
+        for _ in 0..<5 {
+            guard let page = try? await service.messages(channelId: channelId, after: after) else { return await loadNewest(channelId) }
+            page.items.forEach(insert)
+            histories[channelId]?.reactions.merge(Reactions.grouped(page.reactions)) { _, fresh in fresh }
+            guard page.hasMore, let newest = page.items.last else {
+                if openChannelId == channelId { markRead(channelId) }
+                return
+            }
+            after = newest.id
+        }
+        await loadNewest(channelId)
+    }
+
+    public func readState(_ channelId: String) -> ReadState {
+        readStates[channelId] ?? ReadState(channelId: channelId)
+    }
+
+    public func isMuted(_ channel: Channel) -> Bool {
+        notificationSettings.isMuted(channel: channel.id, category: channel.parentId)
+    }
+
+    /// Read to the newest message: here at once, and on the server (so on this person's other
+    /// devices) by an ack.
+    public func markRead(_ channelId: String) {
+        let newest = histories[channelId]?.messages.last
+        var state = readState(channelId)
+        state.unread = false
+        state.mentions = 0
+        if let newest {
+            state.lastReadAt = newest.createdAt
+            state.lastReadMessageId = newest.id
+        }
+        readStates[channelId] = state
+        guard let newest, acked[channelId] != newest.id, let gateway, gateway.isConnected else { return }
+        if gateway.send(.ack(channelId: channelId, messageId: newest.id)) { acked[channelId] = newest.id }
+    }
+
+    /// Saves the notification settings for every device; put back as they were if that fails.
+    public func setNotificationSettings(_ settings: NotificationSettings) async {
+        let before = notificationSettings
+        notificationSettings = settings
+        do {
+            try await service.saveNotificationSettings(settings)
+        } catch {
+            notificationSettings = before
+            notice = "Couldn't save your notification settings."
+        }
+    }
+
+    private func loadReadState() async {
+        if let states = try? await service.readStates() {
+            readStates = Dictionary(states.map { ($0.channelId, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+        if let stored = try? await service.notificationSettings() { notificationSettings = stored.settings }
     }
 
     public func close(_ channelId: String) {
@@ -279,7 +359,9 @@ public final class ChatStore {
         // desktop sends it.
         if content.isEmpty { content = " " }
         notice = nil
-        return gateway.send(.sendMessage(channelId: channelId, content: content, attachmentIds: attachmentIds))
+        // A send repeated after a reconnect carries the same nonce, and isn't stored twice.
+        return gateway.send(.sendMessage(channelId: channelId, content: content, attachmentIds: attachmentIds,
+                                         nonce: UUID().uuidString.lowercased()))
     }
 
     /// A reply: a quote of the original's first line, then the text, as the desktop sends them.
@@ -369,6 +451,22 @@ public final class ChatStore {
             insert(message)
             // A message ends its sender's typing there.
             typing[message.channelId]?.removeAll { $0 == message.senderId }
+            if message.senderId != me.id {
+                if message.channelId == openChannelId {
+                    markRead(message.channelId)
+                } else {
+                    var state = readState(message.channelId)
+                    state.unread = true
+                    if Replies.mentionsMe(message.content, username: me.username, memberNames: memberNames) { state.mentions += 1 }
+                    readStates[message.channelId] = state
+                }
+            }
+        case let .readState(channelId, lastReadAt, lastReadMessageId):
+            // Read here or on another device; a newer message marks it unread again.
+            readStates[channelId] = ReadState(channelId: channelId, lastReadAt: lastReadAt, lastReadMessageId: lastReadMessageId)
+            if let lastReadMessageId { acked[channelId] = lastReadMessageId }
+        case .notificationSettings(let settings):
+            notificationSettings = settings
         case let .messageEdit(messageId, content, editedAt):
             updateMessage(messageId) {
                 $0.content = content

@@ -123,7 +123,7 @@ import Testing
         gateway.isConnected = true
         #expect(!store.send("  \n ", to: "general"))
         #expect(store.send("  hello\n", to: "general"))
-        #expect(gateway.sent.last == .sendMessage(channelId: "general", content: "hello"))
+        #expect(gateway.sent.last?.withoutNonce == .sendMessage(channelId: "general", content: "hello"))
     }
 
     @Test func editsDeletionsAndChannelChangesApply() async {
@@ -154,6 +154,8 @@ import Testing
         #expect(store.notice == nil)
     }
 
+    /// After a reconnect the open channel catches up from its newest message; one opened before
+    /// it loads again when it is next opened.
     @Test func aChannelOpenedBeforeAReconnectLoadsAgain() async {
         let service = FakeService()
         service.setPages("general", [MessagesPage(items: [message("a", at: 1)], cursor: nil, hasMore: false)])
@@ -163,7 +165,7 @@ import Testing
         store.close("builds")
         await store.open("general")
         store.gatewayConnected()
-        #expect(await eventually { service.requests.filter { $0.channel == "general" }.count == 2 })
+        #expect(await eventually { service.askedAfter == ["a"] })
         await store.open("builds")
         #expect(service.requests.filter { $0.channel == "builds" }.count == 2)
     }
@@ -173,7 +175,7 @@ import Testing
         let store = await store(gateway: gateway)
         let mayas = message("m1", at: 1, from: "maya", "@everyone the build is green")
         #expect(store.reply("  nice ", to: mayas, ping: true))
-        #expect(gateway.sent.last == .sendMessage(channelId: "general", content: "> @maya: @\u{2060}everyone the build is green\nnice"))
+        #expect(gateway.sent.last?.withoutNonce == .sendMessage(channelId: "general", content: "> @maya: @\u{2060}everyone the build is green\nnice"))
         #expect(!store.reply("   ", to: mayas, ping: true))
 
         #expect(!store.edit(mayas, to: "mine now"))
@@ -244,5 +246,15 @@ import Testing
         store.handle(.profileUpdate(userId: "maya", username: "maya-2", image: .some("https://x/a.png")))
         #expect(store.name(of: "maya") == "maya-2")
         #expect(store.image(of: "maya") == "https://x/a.png")
+    }
+}
+
+extension ClientEvent {
+    /// A send without its nonce (a fresh one each time), to compare.
+    var withoutNonce: ClientEvent {
+        if case let .sendMessage(channelId, content, attachmentIds, _) = self {
+            return .sendMessage(channelId: channelId, content: content, attachmentIds: attachmentIds)
+        }
+        return self
     }
 }

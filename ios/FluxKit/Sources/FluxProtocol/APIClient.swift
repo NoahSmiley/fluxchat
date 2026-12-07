@@ -148,6 +148,25 @@ public final class APIClient: Sendable {
         try await request("GET", "/api/link-preview", query: [URLQueryItem(name: "url", value: url)])
     }
 
+    /// Where this person has read to in each channel, with unread and mention counts.
+    public func readStates() async throws -> [ReadState] {
+        try await request("GET", "/api/me/read-states")
+    }
+
+    public func notificationSettings() async throws -> StoredNotificationSettings {
+        try await request("GET", "/api/me/notification-settings")
+    }
+
+    /// Saves the whole document; the server tells this person's other devices.
+    public func saveNotificationSettings(_ settings: NotificationSettings) async throws {
+        let _: NoContent = try await request("PUT", "/api/me/notification-settings", body: settings)
+    }
+
+    /// Messages after `messageId`, oldest first: what was missed while the socket was down.
+    public func messages(channelId: String, after messageId: String) async throws -> MessagesPage {
+        try await request("GET", "/api/channels/\(channelId.pathSafe)/messages", query: [URLQueryItem(name: "after", value: messageId)])
+    }
+
     /// The community's stickers.
     public func stickers(serverId: String) async throws -> [Sticker] {
         try await request("GET", "/api/servers/\(serverId.pathSafe)/stickers")
@@ -224,12 +243,18 @@ public final class APIClient: Sendable {
         guard (200..<300).contains(status) else {
             throw APIError(status: status, message: try? JSONDecoder().decode(Problem.self, from: data).error)
         }
+        if let none = NoContent() as? Response { return none }
         do {
             return try JSONDecoder().decode(Response.self, from: data)
         } catch {
             throw APIError(unreadable: "Couldn't read the answer to \(method) \(path): \(error)")
         }
     }
+}
+
+/// An answer with nothing to read (204).
+public struct NoContent: Decodable, Sendable {
+    public init() {}
 }
 
 /// The server's error answers: `{"error": "..."}`.

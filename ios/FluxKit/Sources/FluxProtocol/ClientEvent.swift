@@ -3,7 +3,10 @@ import Foundation
 /// What the app sends over the gateway (crates/server/src/ws/events.rs, `ClientEvent`): a snake_case
 /// `type` with camelCase fields beside it.
 public enum ClientEvent: Encodable, Sendable, Equatable {
-    case sendMessage(channelId: String, content: String, attachmentIds: [String] = [])
+    /// `nonce`: the same one on a repeat, which the server then answers without storing it twice.
+    case sendMessage(channelId: String, content: String, attachmentIds: [String] = [], nonce: String? = nil)
+    /// Read to here: the server keeps it for every device.
+    case ack(channelId: String, messageId: String)
     case editMessage(messageId: String, content: String)
     case deleteMessage(messageId: String)
     case addReaction(messageId: String, emoji: String)
@@ -19,7 +22,7 @@ public enum ClientEvent: Encodable, Sendable, Equatable {
     case ping
 
     private enum Key: String, CodingKey {
-        case type, channelId, messageId, content, attachmentIds, emoji, status, answers
+        case type, channelId, messageId, content, attachmentIds, emoji, status, answers, nonce
     }
 
     public var type: String {
@@ -34,6 +37,7 @@ public enum ClientEvent: Encodable, Sendable, Equatable {
         case .typingStart: "typing_start"
         case .typingStop: "typing_stop"
         case .updateStatus: "update_status"
+        case .ack: "ack"
         case .pollVote: "poll_vote"
         case .ping: "ping"
         }
@@ -43,10 +47,14 @@ public enum ClientEvent: Encodable, Sendable, Equatable {
         var c = encoder.container(keyedBy: Key.self)
         try c.encode(type, forKey: .type)
         switch self {
-        case let .sendMessage(channelId, content, attachmentIds):
+        case let .sendMessage(channelId, content, attachmentIds, nonce):
             try c.encode(channelId, forKey: .channelId)
             try c.encode(content, forKey: .content)
             if !attachmentIds.isEmpty { try c.encode(attachmentIds, forKey: .attachmentIds) }
+            try c.encodeIfPresent(nonce, forKey: .nonce)
+        case let .ack(channelId, messageId):
+            try c.encode(channelId, forKey: .channelId)
+            try c.encode(messageId, forKey: .messageId)
         case let .editMessage(messageId, content):
             try c.encode(messageId, forKey: .messageId)
             try c.encode(content, forKey: .content)

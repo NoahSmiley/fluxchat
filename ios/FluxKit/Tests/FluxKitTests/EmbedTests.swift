@@ -88,7 +88,7 @@ import Testing
         let gateway = FakeGateway()
         let store = ChatStore(me: User(id: "me", username: "noah"), service: FakeService(), gateway: gateway)
         #expect(store.send("", to: "general", attachmentIds: ["f1"]))
-        #expect(gateway.sent.last == .sendMessage(channelId: "general", content: " ", attachmentIds: ["f1"]))
+        #expect(gateway.sent.last?.withoutNonce == .sendMessage(channelId: "general", content: " ", attachmentIds: ["f1"]))
         #expect(!store.send("", to: "general"))
     }
 }

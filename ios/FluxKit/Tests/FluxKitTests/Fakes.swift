@@ -42,6 +42,20 @@ final class FakeService: ChatService, @unchecked Sendable {
 
     var requests: [(channel: String, cursor: String?)] { lock.withLock { _requests } }
 
+    /// What `readStates` answers, and the pages `messages(after:)` answers, by the message asked after.
+    var states: [ReadState] = []
+    var after: [String: MessagesPage] = [:]
+    private(set) var askedAfter: [String] = []
+
+    func readStates() async throws -> [ReadState] { lock.withLock { states } }
+
+    func messages(channelId: String, after messageId: String) async throws -> MessagesPage {
+        lock.withLock {
+            askedAfter.append(messageId)
+            return after[messageId] ?? MessagesPage(items: [], cursor: nil, hasMore: false)
+        }
+    }
+
     /// The pages `messages` answers for a channel, one per call, the last repeating.
     func setPages(_ channel: String, _ pages: [MessagesPage]) {
         lock.withLock { _pages[channel] = pages }

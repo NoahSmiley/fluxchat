@@ -86,15 +86,52 @@ struct ChannelsScreen: View {
                         if row.channel.type == .category {
                             CategoryRow(row: row)
                         } else {
-                            Button { path.append(.channel(row.channel.id)) } label: { ChannelRowLabel(row: row) }
-                                .buttonStyle(RowButtonStyle())
-                                .accessibilityIdentifier("channel-\(row.channel.name)")
+                            let state = chat.readState(row.channel.id)
+                            let muted = chat.isMuted(row.channel)
+                            Button { path.append(.channel(row.channel.id)) } label: {
+                                ChannelRowLabel(row: row, unread: state.unread && !muted, mentions: state.mentions, muted: muted)
+                            }
+                            .buttonStyle(RowButtonStyle())
+                            .contextMenu { channelMenu(row.channel) }
+                            .accessibilityIdentifier("channel-\(row.channel.name)")
                         }
                     }
                 }
                 .padding(.vertical, 8)
             }
         }
+    }
+
+    /// What a channel notifies about, as the desktop names the choices.
+    private static let levels: [(value: String, label: String)] = [
+        ("all", "All messages"), ("only_mentions", "Only @mentions"), ("none", "Nothing"),
+    ]
+
+    /// A channel's long press: read it, mute it, or choose what it notifies about. Saved on the
+    /// server, so every device follows.
+    @ViewBuilder
+    private func channelMenu(_ channel: Channel) -> some View {
+        if chat.readState(channel.id).unread || chat.readState(channel.id).mentions > 0 {
+            Button("Mark as read") { chat.markRead(channel.id) }
+        }
+        let settings = chat.notificationSettings
+        Button(chat.isMuted(channel) ? "Unmute channel" : "Mute channel") {
+            var next = settings
+            if chat.isMuted(channel) { next.mutedChannels[channel.id] = nil } else { next.mutedChannels[channel.id] = -1 }
+            Task { await chat.setNotificationSettings(next) }
+        }
+        Picker("Notifications", selection: Binding(
+            get: { settings.channelSettings[channel.id] ?? "default" },
+            set: { value in
+                var next = settings
+                next.channelSettings[channel.id] = value == "default" ? nil : value
+                Task { await chat.setNotificationSettings(next) }
+            }
+        )) {
+            Text("Use default").tag("default")
+            ForEach(Self.levels, id: \.value) { Text($0.label).tag($0.value) }
+        }
+        .pickerStyle(.menu)
     }
 
     private var account: some View {
@@ -105,6 +142,17 @@ struct ChannelsScreen: View {
                         Text(status.label).tag(status.value)
                     }
                 }
+                Picker("Notifications", selection: Binding(
+                    get: { chat.notificationSettings.defaultChannelSetting },
+                    set: { value in
+                        var next = chat.notificationSettings
+                        next.defaultChannelSetting = value
+                        Task { await chat.setNotificationSettings(next) }
+                    }
+                )) {
+                    ForEach(Self.levels, id: \.value) { Text($0.label).tag($0.value) }
+                }
+                .pickerStyle(.menu)
             }
             Button {
                 Task { await auth.signOut() }
@@ -119,18 +167,46 @@ struct ChannelsScreen: View {
     }
 }
 
+/// A channel: brighter with a dot at the edge while it has something new, a count of the
+/// mentions waiting, quieter when muted.
 private struct ChannelRowLabel: View {
     let row: ChannelRow
+    var unread = false
+    var mentions = 0
+    var muted = false
 
     var body: some View {
-        Text(row.channel.name)
-            .type(.lg)
-            .foregroundStyle(Theme.textSecondary)
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .padding(.leading, 16 + CGFloat(row.depth) * 16)
-            .padding(.trailing, 16)
-            .contentShape(Rectangle())
+        HStack(spacing: 8) {
+            Text(row.channel.name)
+                .type(.lg, unread ? .semibold : .regular)
+                .foregroundStyle(unread ? Theme.textPrimary : muted ? Theme.textMuted.opacity(0.7) : Theme.textSecondary)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            if mentions > 0 {
+                Text(mentions > 99 ? "99+" : "\(mentions)")
+                    .type(.xs, .semibold)
+                    .monospacedDigit()
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 6)
+                    .frame(minWidth: 20, minHeight: 20)
+                    .background(Capsule().fill(Theme.danger))
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .padding(.leading, 16 + CGFloat(row.depth) * 16)
+        .padding(.trailing, 16)
+        .overlay(alignment: .leading) {
+            if unread {
+                UnevenRoundedRectangle(bottomTrailingRadius: 4, topTrailingRadius: 4)
+                    .fill(Theme.textPrimary)
+                    .frame(width: 4, height: 8)
+            }
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(row.channel.name)
+        .accessibilityValue([unread ? "unread" : nil, mentions > 0 ? "\(mentions) \(mentions == 1 ? "mention" : "mentions")" : nil,
+                             muted ? "muted" : nil].compactMap { $0 }.joined(separator: ", "))
     }
 }
 
