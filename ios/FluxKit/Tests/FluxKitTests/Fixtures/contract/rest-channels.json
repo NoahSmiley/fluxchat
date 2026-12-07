@@ -1,0 +1,54 @@
+[
+  {
+    "bitrate": null,
+    "createdAt": "2026-12-07T12:00:01.000000+00:00",
+    "creatorId": null,
+    "id": "00000000-0000-4000-8000-000000000004",
+    "isLocked": 0,
+    "isRoom": 0,
+    "name": "general",
+    "parentId": null,
+    "position": 0,
+    "serverId": "00000000-0000-4000-8000-000000000003",
+    "type": "text"
+  },
+  {
+    "bitrate": null,
+    "createdAt": "2026-12-07T12:00:04.000000+00:00",
+    "creatorId": null,
+    "id": "00000000-0000-4000-8000-000000000005",
+    "isLocked": 0,
+    "isRoom": 0,
+    "name": "builds",
+    "parentId": "00000000-0000-4000-8000-000000000006",
+    "position": 0,
+    "serverId": "00000000-0000-4000-8000-000000000003",
+    "type": "text"
+  },
+  {
+    "bitrate": null,
+    "createdAt": "2026-12-07T12:00:03.000000+00:00",
+    "creatorId": null,
+    "id": "00000000-0000-4000-8000-000000000006",
+    "isLocked": 0,
+    "isRoom": 0,
+    "name": "projects",
+    "parentId": null,
+    "position": 1,
+    "serverId": "00000000-0000-4000-8000-000000000003",
+    "type": "category"
+  },
+  {
+    "bitrate": null,
+    "createdAt": "2026-12-07T12:00:05.000000+00:00",
+    "creatorId": "00000000-0000-4000-8000-000000000002",
+    "id": "00000000-0000-4000-8000-000000000007",
+    "isLocked": 0,
+    "isRoom": 1,
+    "name": "Room 1",
+    "parentId": null,
+    "position": 2,
+    "serverId": "00000000-0000-4000-8000-000000000003",
+    "type": "voice"
+  }
+]

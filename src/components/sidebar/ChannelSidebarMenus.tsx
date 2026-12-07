@@ -3,7 +3,7 @@ import type { Channel } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
 import { useAuthStore } from "@/stores/auth.js";
-import { useChatStore } from "@/stores/chat/index.js";
+import { markChannelsRead, useChatStore } from "@/stores/chat/index.js";
 import { useNotifStore, type ChannelNotifSetting, type CategoryNotifSetting } from "@/stores/notifications.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { ContextMenu, MenuList, Popover, type MenuEntry } from "@/components/ui/index.js";
@@ -80,7 +80,7 @@ function useChannelMenuItems(channel: Channel, isOwnerOrAdmin: boolean, collapse
     }));
   const lead: MenuEntry[] = category
     ? [{ label: collapsed.has(id) ? "Expand" : "Collapse", onClick: then(() => onToggleCollapse(id)) }, { type: "separator" }]
-    : isUnread ? [{ label: "Mark as read", onClick: then(() => useChatStore.getState().markChannelRead(id)) }, { type: "separator" }] : [];
+    : isUnread ? [{ label: "Mark as read", onClick: then(() => void markChannelsRead([id])) }, { type: "separator" }] : [];
   return [
     ...lead,
     { label: "Notification settings", submenu: notify },
@@ -174,8 +174,8 @@ function SidebarMenu({ overlay, serverId, isOwnerOrAdmin, open }: {
     label: "Mark all as read",
     disabled: !hasUnread,
     onClick: () => {
-      const { markChannelRead, unreadChannels, mentionCounts } = useChatStore.getState();
-      for (const id of new Set([...unreadChannels, ...Object.keys(mentionCounts)])) markChannelRead(id);
+      const { unreadChannels, mentionCounts } = useChatStore.getState();
+      void markChannelsRead([...new Set([...unreadChannels, ...Object.keys(mentionCounts)])]);
       close();
     },
   });

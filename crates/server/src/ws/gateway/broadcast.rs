@@ -87,6 +87,17 @@ impl GatewayState {
         }
     }
 
+    /// Sends to every connection of the user that isn't signed in with `session`: their other
+    /// devices, when that session made the change.
+    pub async fn send_to_user_elsewhere(&self, user_id: &str, session: &str, event: &ServerEvent) {
+        let Some(text) = encode(event) else { return };
+        for client in self.clients.read().await.values() {
+            if client.user_id == user_id && client.session.as_deref() != Some(session) {
+                client.outbox.send(text.clone());
+            }
+        }
+    }
+
     /// Sends to the connection `client_id` if it is one of the user's.
     pub async fn send_to_own_connection(
         &self,

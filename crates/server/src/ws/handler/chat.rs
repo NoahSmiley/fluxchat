@@ -3,19 +3,18 @@ use std::sync::Arc;
 
 use super::Connection;
 use crate::audit;
-use crate::embeds::urls::message_links;
 use crate::membership;
-use crate::models::{Attachment, Message};
 use crate::routes::stickers;
+use crate::sending::{self, unfurl_in_background, Outgoing, Sent};
 use crate::validation::validate_message_content;
 use crate::ws::events::ServerEvent;
 use crate::AppState;
 
 pub(super) async fn send_error(state: &AppState, conn: &Connection, message: impl Into<String>) {
-    let event = ServerEvent::Error {
-        message: message.into(),
-    };
-    state.gateway.send_to(conn.id, &event).await;
+    state
+        .gateway
+        .send_to(conn.id, &ServerEvent::error(message))
+        .await;
 }
 
 /// The sender and channel of a message, if it exists.
@@ -93,178 +92,29 @@ pub(super) async fn join_channel(
     Ok(())
 }
 
+/// Sends a channel message, text or a poll (crate::sending). The channel's subscribers get it,
+/// this connection among them if subscribed; a repeated nonce brings that message back to this
+/// connection alone, and a refusal comes back as an `error` with the nonce.
 pub(super) async fn send_message(
     state: &Arc<AppState>,
     conn: &Connection,
-    channel_id: String,
-    content: String,
-    attachment_ids: Vec<String>,
-) -> sqlx::Result<()> {
-    if let Err(e) = validate_message_content(&content) {
-        send_error(state, conn, e).await;
-        return Ok(());
-    }
-    match membership::can_access_channel(&state.db, &conn.user.id, &channel_id).await? {
-        Some(true) => {}
-        Some(false) => {
-            send_error(state, conn, "Not a member of this server").await;
-            return Ok(());
-        }
-        None => {
-            send_error(state, conn, "Channel not found").await;
-            return Ok(());
-        }
-    }
-    if !sticker_usable(state, conn, &content, &channel_id).await? {
-        return Ok(());
-    }
-
-    let message = Message {
-        id: uuid::Uuid::new_v4().to_string(),
-        channel_id,
-        sender_id: conn.user.id.clone(),
-        content,
-        created_at: chrono::Utc::now().to_rfc3339(),
-        edited_at: None,
-        embeds: None,
-        suppress_embeds: false,
-        pinned_at: None,
-        pinned_by: None,
-        forward: None,
-        poll: None,
-    };
-    let (attachments, thread) = match store_message(&state.db, &message, &attachment_ids).await {
-        Ok(stored) => stored,
-        Err(e) => {
-            tracing::error!("Saving message in {}: {e}", message.channel_id);
-            send_error(state, conn, "Failed to save message").await;
-            return Ok(());
-        }
-    };
-
-    let (id, channel_id, content) = (
-        message.id.clone(),
-        message.channel_id.clone(),
-        message.content.clone(),
-    );
-    if let Some(activity) = &thread {
-        crate::threads::announce_message(state, activity).await;
-    }
-    state
-        .gateway
-        .broadcast_channel(
-            &channel_id,
-            &ServerEvent::Message {
-                message: Box::new(message),
-                attachments,
-            },
-            None,
-        )
-        .await;
-    unfurl_in_background(state, id, channel_id, content);
-    Ok(())
-}
-
-/// Unfurls a message's links after it has gone out, then stores its embeds and
-/// sends them to the channel. Nothing is sent if the message was edited or its
-/// embeds removed in the meantime.
-fn unfurl_in_background(
-    state: &Arc<AppState>,
-    message_id: String,
-    channel_id: String,
-    content: String,
+    outgoing: Outgoing,
+    nonce: Option<String>,
 ) {
-    let links = message_links(&content);
-    if links.is_empty() {
-        return;
-    }
-    let state = Arc::clone(state);
-    tokio::spawn(async move {
-        let suppressed: Option<bool> =
-            sqlx::query_scalar("SELECT suppress_embeds FROM messages WHERE id = ?")
-                .bind(&message_id)
-                .fetch_optional(&state.db)
-                .await
-                .ok()
-                .flatten();
-        if suppressed != Some(false) {
-            return;
-        }
-        let embeds = state.embeds.unfurl_all(&links).await;
-        let Ok(json) = serde_json::to_string(&embeds) else {
-            return;
-        };
-        let stored = sqlx::query(
-            "UPDATE messages SET embeds = ? WHERE id = ? AND content = ? AND suppress_embeds = 0",
-        )
-        .bind(json)
-        .bind(&message_id)
-        .bind(&content)
-        .execute(&state.db)
-        .await;
-        match stored {
-            Ok(done) if done.rows_affected() == 1 => {}
-            Ok(_) => return,
-            Err(e) => {
-                tracing::warn!("Storing embeds for {message_id}: {e}");
-                return;
-            }
-        }
-        let event = ServerEvent::MessageEmbeds {
-            message_id,
-            channel_id: channel_id.clone(),
-            embeds,
-            suppress_embeds: false,
-        };
-        state
-            .gateway
-            .broadcast_channel(&channel_id, &event, None)
-            .await;
-    });
-}
-
-/// Saves the message, indexes it for search and claims the sender's pending
-/// uploads as its attachments, which are returned, with what it did to its thread if it is in one.
-async fn store_message(
-    db: &SqlitePool,
-    message: &Message,
-    attachment_ids: &[String],
-) -> sqlx::Result<(Vec<Attachment>, Option<crate::threads::Activity>)> {
-    let mut tx = db.begin().await?;
-    sqlx::query("INSERT INTO messages (id, channel_id, sender_id, content, created_at) VALUES (?, ?, ?, ?, ?)")
-        .bind(&message.id)
-        .bind(&message.channel_id)
-        .bind(&message.sender_id)
-        .bind(&message.content)
-        .bind(&message.created_at)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("INSERT INTO messages_fts (message_id, plaintext) VALUES (?, ?)")
-        .bind(&message.id)
-        .bind(&message.content)
-        .execute(&mut *tx)
-        .await?;
-
-    let mut attachments = Vec::new();
-    if !attachment_ids.is_empty() {
-        for attachment_id in attachment_ids {
-            sqlx::query(
-                "UPDATE attachments SET message_id = ? WHERE id = ? AND uploader_id = ? AND message_id IS NULL",
-            )
-            .bind(&message.id)
-            .bind(attachment_id)
-            .bind(&message.sender_id)
-            .execute(&mut *tx)
-            .await?;
-        }
-        attachments = sqlx::query_as("SELECT * FROM attachments WHERE message_id = ?")
-            .bind(&message.id)
-            .fetch_all(&mut *tx)
-            .await?;
-    }
-    let thread = crate::threads::record_message(&mut tx, message).await?;
-    tx.commit().await?;
-    Ok((attachments, thread))
+    let sent = sending::send(state, &conn.user.id, outgoing, nonce.clone()).await;
+    let answer = match sent {
+        Ok(Sent::New(_)) => return,
+        Ok(Sent::Again(sent)) => ServerEvent::Message {
+            message: Box::new(sent.message),
+            attachments: sent.attachments,
+            nonce,
+        },
+        Err(refused) => ServerEvent::Error {
+            message: refused.message,
+            nonce,
+        },
+    };
+    state.gateway.send_to(conn.id, &answer).await;
 }
 
 pub(super) async fn edit_message(

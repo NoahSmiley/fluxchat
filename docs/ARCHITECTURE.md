@@ -59,7 +59,9 @@ Sign-in is single sign-on through Athion (`ATHION_URL`); Flux has no passwords.
    community ("flux", with a `general` channel) and owns it; everyone after joins it as a member.
 3. The server returns a Flux session token valid for 30 days. The client keeps it in `localStorage`
    (`flux-session-token`) and sends it as a bearer token on REST calls and as `?token=` when it opens
-   the gateway.
+   the gateway. A session in use slides: a request or gateway sign-in with less than 29 days left
+   extends it to 30 days from then (`auth::authenticate`, so at most one write a day per session).
+   One unused for 30 days ends, and stays refused.
 
 Flux does not restrict who may join: anyone Athion lets through gets an account in the community.
 
@@ -110,6 +112,20 @@ on test deployments, as test-signup does. docs/E2EE.md, "A fresh sign-in", has t
   (`formatting/spoilers.ts`), so rows the list mounts again keep it.
 - Popout windows load the bundle with `?popout=<kind>` (`screenshare`, from a stream tile) and stay in
   sync with the main window over Tauri events and a `BroadcastChannel` (`src/lib/broadcast.ts`).
+- Unread badges follow the server's read state (`src/stores/chat/readState.ts`). On each connect the
+  sidebar's channels take theirs from `GET /api/me/read-states`, filtered by this computer's mutes as
+  live messages are (a muted channel shows no dot; its mentions count unless mentions are muted too);
+  the open channel is left out. Reading the open channel acks its newest message about a second later,
+  only while the window has focus and only when that moves the read point; Mark as read acks each
+  channel's newest message too. A `read_state` from another device clears a channel's badges when it
+  covers everything seen there, and otherwise asks for the counts again. Live messages count as before.
+  The DM list shows no unread, so DMs' read states go unused here.
+- Notification settings are kept on the server as well (`src/stores/notificationSync.ts`, started with
+  the gateway after sign-in). On each connect the server's copy replaces this computer's; a change is
+  saved a moment after it is made (once for a run of changes); a save on another device arrives as
+  `notification_settings` and is taken at once. The store's own persisted copy stays, for when the
+  server can't be reached. The first time, a server that has none takes this computer's settings, if
+  it has any of its own; a server from before keeps nothing, and the settings stay this computer's.
 
 ## Desktop shell (`src-tauri/`)
 
@@ -349,12 +365,14 @@ The gateway is one WebSocket per client at `/gateway`. Messages are JSON objects
 `type`; the client-side union is in `src/types/shared.ts`, the server side in `ws/events/`.
 
 - **Client to server:** sending, editing and deleting channel messages (a poll is sent as a message),
-  typing, reactions, channel subscriptions (`join_channel`/`leave_channel`), DMs, voice room
-  join/leave, status and activity updates, room knocks, soundboard plays, Spotify playback control,
-  the calls' MLS messages (`e2ee_*`, see `docs/E2EE.md`), linking a computer to an account
+  typing, reactions, channel subscriptions (`join_channel`/`leave_channel`), read points (`ack`), DMs,
+  voice room join/leave, status and activity updates, room knocks, soundboard plays, Spotify playback
+  control, the calls' MLS messages (`e2ee_*`, see `docs/E2EE.md`), linking a computer to an account
   (`dm_link`), pinning (`pin_message`/`unpin_message`), forwarding (`forward_message`), poll votes
   and ending a poll (`poll_vote`, `poll_end`), and `ping`.
-- **Server to client:** the resulting messages, edits, deletions, reactions and typing; presence; room
+- **Server to client:** the resulting messages, edits, deletions, reactions and typing; the user's own
+  read points (`read_state`) and notification settings saved on another device
+  (`notification_settings`); presence; room
   occupancy (`voice_state`) and room events (created, deleted, locked, knock, invite, forced move);
   member, profile, channel and server updates; threads started, changed and deleted (`thread_*`, see
   "Threads"); sticker set changes (`stickers_changed`); Spotify queue and playback sync; soundboard
@@ -367,15 +385,35 @@ The gateway is one WebSocket per client at `/gateway`. Messages are JSON objects
   error within five seconds shows as a notice over the messages (`src/stores/chat/notice.ts`).
 - **State.** `GatewayState` holds the connected clients, which channels each one subscribes to, who is
   in which voice room, and room cleanup timers. All of it is in memory and resets with the process.
+- **Keepalive.** The server sends every connection a WebSocket ping every 30 seconds and closes one it
+  has heard nothing from (no frame of any kind, a pong included) for 75 seconds, as a disconnect: a
+  phone that slept or changed networks without closing would otherwise look connected, and keep its
+  own notifications from being sent. A connection that falls 8 MB behind on its events is closed too
+  (`ws/gateway/outbox.rs`).
 
 Channel messages are written through the gateway: the server validates and stores them, then broadcasts
-them to the channel's subscribers. Loading history, search and everything else go through REST.
+them to the channel's subscribers. A client without a socket (the iPhone's reply from a notification)
+sends with `POST /api/channels/{id}/messages` instead, which answers 201 with the message as history
+gives it and broadcasts it the same way (`src/sending.rs`). Loading history, search and everything else
+go through REST.
+
+A send may carry a `nonce` (1 to 64 of `[A-Za-z0-9_-]`; anything else is ignored), which makes it safe
+to repeat. Its `message` event carries the nonce to every subscriber. For two minutes the server
+remembers which message each user's nonce stored: the same nonce again, over the gateway or REST,
+stores nothing and answers with that message, its `message` event to the sending connection only (or
+200 over REST). A refused send answers `error {message, nonce}` to the sender. Two sends of one nonce
+at once store one message; the second waits for the first and gets it back.
 
 ## Messages, files and search
 
 - **Text channels** are stored in plaintext. That is deliberate: it enables server-side full-text search
   with SQLite FTS5 (`messages_fts`), with filters for sender, channel, content type, mentions and dates.
-  History pages are 50 messages, by cursor.
+  History pages are 50 messages, by cursor. A client catching up after a gap asks for what came
+  after a time instead (`?after=<createdAt>`): up to 100 newer messages, oldest first, in the same
+  page shape (polls as the reader may see them, the threads messages started), `cursor` then being
+  the newest one's `createdAt` for the next `after` (`after` goes alone: with `cursor` or `back_to`
+  it is a 400). `GET /api/messages/{id}` gives one message as history does, with its reactions, its
+  channel's name and its sender, to members of its channel only (404 to anyone else).
 - **Jumping to a message** (from a pin or a search result) is `jumpToMessage` in the chat store
   (`src/stores/chat/jump.ts`): it opens the channel, loads the history back to the message, and the
   list brings it into view and flashes it. The history comes in one request,
@@ -432,6 +470,59 @@ them to the channel's subscribers. Loading history, search and everything else g
 - **Direct messages** reach the server only as ciphertext (next section). DM search therefore runs on the
   client: it fetches the newest 500 messages of the conversation, without the search words, decrypts them
   and filters locally.
+- **Read state** (`src/read_states.rs`) is kept by the server, so reading on one device clears unread on
+  the others and a phone's badge can be counted. Each person has a read point per text channel and DM
+  (`read_states`): a message and its time. The gateway's `ack {channelId, messageId}`, or `POST
+  /api/channels/{id}/ack {messageId}` for a client without a socket, moves it to that message, never
+  back, and `read_state {channelId, lastReadAt, lastReadMessageId}` then goes to every connection of
+  theirs. A person's baseline (`read_baselines`) is set the first time their read state is asked for or
+  written; a channel without a read point reads as read up to it, so nothing old turned unread when
+  this began, and a channel made later counts from its first message. `GET /api/me/read-states` lists
+  every text channel and DM they can read with `unread` (a message from someone else after the read
+  point) and `mentions`: in a text channel, how many of those mention them by the desktop's rule
+  (`src/lib/mention.ts`: `@name`, `@everyone` or `@here`, any case, not glued to a word), counted over
+  at most the newest 500; in a DM, every message of the other person's after it, since a DM can't be
+  read for mentions.
+- **Notification settings** (`src/notification_settings.rs`) are kept on the server too, one document
+  per person: the desktop's notification store as it persists (`src/stores/notifications.ts`), with
+  the default level, each channel's and category's level (`all`, `only_mentions`, `none`, and
+  `default` for a channel), mutes (Unix ms until, or -1 for good) and mention mutes. `GET
+  /api/me/notification-settings` gives `{settings, stored}`, the defaults with `stored: false` for
+  someone who never saved. `PUT` takes the whole document, refuses unknown values, ids over 64
+  characters, maps over 500 entries and mutes that are neither a time nor -1 (400), and sends
+  `notification_settings {settings}` to the person's connections on their other sessions (their other
+  devices). The phone's pushes follow it.
+
+## Push notifications (`crates/server/src/push/`)
+
+The iPhone app is told of messages while it is away through Apple's push service (APNs).
+
+- **Devices.** The app registers its device token with `PUT /api/push/devices/{token} {environment}`
+  (64 to 200 hex digits; `sandbox` or `production`, the APNs environment it was built for), and
+  `DELETE` removes one of the caller's. A device belongs to the session that registered it
+  (`push_devices`, deleted with its session), so signing out stops that phone's notifications, as does
+  its session ending: ended sessions are deleted every six hours, and a device on one gets nothing
+  meanwhile. A token seen before under another session moves to the new one.
+- **Who.** For a channel message, each member but the sender who has a device, has no gateway connection
+  open, isn't on Do Not Disturb (the stored status) and whose notification settings call for it: the
+  channel's level (its own, else its category's, else the default, as the desktop resolves it) is `all`,
+  or `only_mentions` and the message mentions them by the read state's rule; never while the channel or
+  its category is muted, and a mention doesn't count where mentions are muted. For a DM, the other
+  person, unless they are connected or on Do Not Disturb.
+- **What.** Ids only, never a message's text: `{"aps": {"alert": {"title": "Flux", "body": "New
+  message"}, "sound": "default", "mutable-content": 1, "thread-id": <channel or DM id>, "badge": <the
+  person's mentions over all their read states>}, "flux": {"kind": "message" | "dm", "channelId",
+  "messageId"}}`. The app's notification extension fetches the message (`GET /api/messages/{id}`) and,
+  for a DM, decrypts it on the phone.
+- **How.** HTTP/2 to `api.push.apple.com` or `api.sandbox.push.apple.com` by the device's environment,
+  `POST /3/device/{token}` with `apns-push-type: alert`, `apns-priority: 10` and `apns-topic` (the
+  app's bundle id), authorised by a provider token: an ES256 JWT (`kid`, `iss` the team, `iat`) signed
+  with the .p8 key, used for 50 minutes. Apple answering 410, or 400 `BadDeviceToken` or
+  `DeviceTokenNotForTopic`, deletes the device; other failures are logged and dropped, with no retries.
+- **Settings.** `APNS_KEY_PATH`, `APNS_KEY_ID` and `APNS_TEAM_ID` turn it on, `APNS_TOPIC` names the app
+  (`me.athion.flux` by default), and `APNS_ORIGIN` replaces Apple's hosts for tests (which run a stand-in
+  that speaks HTTP/2 without TLS, `tests/common/apns.rs`). Without the key settings push is off, and the
+  server says so once at startup.
 
 ## Polls
 
@@ -622,6 +713,14 @@ The client then announces the join on the gateway. The gateway's occupancy list 
 sidebar shows, and the join and leave events trigger the users' intro and exit sounds. Deafen state
 travels as LiveKit participant metadata in the voice room.
 
+A gateway connection that drops while in a room (rather than leaving, being moved, or its room being
+deleted) keeps its seat for 15 seconds, with no change anyone sees, so a phone switching networks
+doesn't leave and rejoin. The same person joining that room again from a new connection within them
+takes the seat back in its place in line, unannounced; with `resume: true` on the join it keeps the
+call's encryption leaf too, so nothing re-keys. With no rejoin, they leave as they did at once before.
+A connection whose session was signed out leaves at once. `docs/E2EE.md` ("How a change happens") has
+the rules.
+
 **Media.** Voice is mono Opus in VoIP mode at the channel's bitrate, with DTX when voice gating is on
 or the user asks for it, and in-band FEC, which libwebrtc turns on once the SFU reports loss, plus
 NACK retransmission. There is no RED: the LiveKit Rust SDK orders codecs only for video, so the desktop
@@ -720,6 +819,12 @@ forwarded messages and polls; voice, DMs and push come later.
   reactions. It merges REST pages and gateway events by message id, as the desktop's store does. The
   decoding tests read fixtures recorded from a real server (`ios/scripts/record-fixtures.mjs`). With
   `FLUX_TEST_SERVER` set, live tests run two people through a development server.
+- **The contract.** `Fixtures/contract` holds one example of every gateway event and REST answer the
+  app reads, and the push payload, written by the server's own test
+  (`crates/server/tests/contract_fixtures_test.rs`) from a server driven as the apps drive it, with
+  ids, tokens and times replaced by fixed ones. With `UPDATE_FIXTURES=1` it writes them; otherwise
+  it fails when the server sends anything else, so a change of shape on the server can't reach the
+  phone unnoticed.
 - **Sign-in** is the desktop's Athion flow (`/api/auth/sso/initiate`, then `/poll` every two seconds).
   - Athion's page opens in `ASWebAuthenticationSession`, which shares Safari's cookies. Athion's page
     ends on "You can close this tab", so the app closes the sheet itself when the poll returns the
@@ -776,6 +881,10 @@ forwarded messages and polls; voice, DMs and push come later.
   `docker-compose.yml` runs it next to LiveKit with settings from `.env`. The image's dependency layer
   stays cached until a manifest changes; both containers keep at most five 10 MB log files and have
   health checks. The README lists the ports and required variables.
+- **TURN.** LiveKit runs without TURN: media needs UDP 50000-50060 or TCP 7881 to reach it. If phones
+  on networks that block both can't join calls, enable LiveKit's built-in TURN over TLS (`turn:` in
+  `livekit-server/livekit.yaml`: `enabled: true`, a `domain` with a certificate, `tls_port: 5349` or
+  443 behind Caddy's TLS passthrough) and open that port; clients then fall back to it on their own.
 - **Desktop app.** Pushing a `v*` tag runs `.github/workflows/release.yml`. It builds the Windows NSIS
   installer and the macOS DMG, signs the updater artifacts with the minisign key whose public half is in
   `tauri.conf.json`, and publishes a GitHub release with `latest.json`. Beta and RC tags become

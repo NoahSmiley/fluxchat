@@ -1,8 +1,8 @@
 import type {
   Attachment, Channel, CreateChannelRequest, CustomEmoji, DMChannel, DMMessage, Embed, EmojiFavorites, Gif, GifPage, GifStatus,
-  ListeningSession, MemberRole, MemberWithUser, Message, MessagesPage, PaginatedResponse, Poll, ProfileUpdate, QueueItem, Reaction,
-  ReorderItem, Server, ServerWithRole, SessionUser, SoundboardSound, SpotifyAccount, SpotifyTrack, Sticker, Thread,
-  UpdateChannelRequest, UpdateServerRequest, UserProfile, YouTubeTrack
+  ListeningSession, MemberRole, MemberWithUser, Message, MessagesPage, NotificationSettings, PaginatedResponse, Poll,
+  ProfileUpdate, QueueItem, Reaction, ReadState, ReorderItem, Server, ServerWithRole, SessionUser, SoundboardSound,
+  SpotifyAccount, SpotifyTrack, Sticker, Thread, UpdateChannelRequest, UpdateServerRequest, UserProfile, YouTubeTrack
 } from "@/types/shared.js";
 import type { AuditLogPage } from "@/types/shared.js";
 import { API_BASE } from "@/lib/serverUrl.js";
@@ -142,6 +142,17 @@ export function searchServerMessages(serverId: string, options: ServerSearchOpti
 }
 
 export const getReactions = (messageIds: string[]) => get<Reaction[]>(`/messages/reactions?ids=${messageIds.join(",")}`);
+
+/** Where you have read every text channel and DM to, with what is unread since. */
+export const getReadStates = () => get<ReadState[]>("/me/read-states");
+
+/** The gateway's `ack`, for when it is down. */
+export const ackChannel = (channelId: string, messageId: string) => post(`/channels/${channelId}/ack`, { messageId });
+
+export const getNotificationSettings = () =>
+  get<{ settings: NotificationSettings; stored: boolean }>("/me/notification-settings");
+
+export const putNotificationSettings = (settings: NotificationSettings) => put("/me/notification-settings", settings);
 
 export const getDMChannels = () => get<DMChannel[]>("/dms");
 

@@ -21,9 +21,7 @@ async fn events_for_one_user_or_connection_reach_only_them() {
     let gw = GatewayState::default();
     let (alice_id, mut alice) = connect(&gw, "u1", "alice").await;
     let (_, mut bob) = connect(&gw, "u2", "bob").await;
-    let event = ServerEvent::Error {
-        message: "hello".into(),
-    };
+    let event = ServerEvent::error("hello");
     gw.send_to_user("u2", &event).await;
     assert!(alice.try_recv().is_err());
     assert!(bob.try_recv().is_ok());

@@ -1,0 +1,12 @@
+{
+  "settings": {
+    "categorySettings": {},
+    "channelSettings": {},
+    "defaultChannelSetting": "only_mentions",
+    "mutedCategories": {},
+    "mutedChannels": {},
+    "mutedMentionCategories": {},
+    "mutedMentionChannels": {}
+  },
+  "stored": false
+}

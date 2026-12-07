@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::{voice, Connection};
 use crate::ws::events::{ActivityInfo, ServerEvent};
 use crate::ws::gateway::Outbox;
@@ -118,14 +120,23 @@ pub(super) async fn connect(state: &AppState, conn: &Connection, outbox: Outbox)
     }
 }
 
-/// Removes the connection, taking it out of voice. The user's activity is
-/// cleared and they go offline only if this was their last connection.
-pub(super) async fn disconnect(state: &AppState, conn: &Connection) {
+/// Removes the connection. A connection in a call that dropped keeps its seat for the grace
+/// period (voice::hold_after_drop); one whose session was signed out (`revoked`) leaves at once.
+/// The user's activity is cleared and they go offline only if this was their last connection.
+pub(super) async fn disconnect(state: &Arc<AppState>, conn: &Connection, revoked: bool) {
     let gateway = &state.gateway;
+    let held = if revoked {
+        None
+    } else {
+        gateway.hold_voice(conn.id).await
+    };
     let left = gateway.voice_leave(conn.id).await;
     let client = gateway.unregister(conn.id).await;
     if let Some(left) = left {
         voice::announce_leave(state, &conn.user, left).await;
+    }
+    if let Some(channel_id) = held {
+        voice::hold_after_drop(state, conn, channel_id);
     }
 
     let user_id = &conn.user.id;
