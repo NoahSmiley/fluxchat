@@ -9,6 +9,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+use crate::audit;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::membership;
@@ -249,12 +250,25 @@ pub async fn update_thread(
     if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
         return Err(name_error());
     }
-    // The audit log records an admin renaming someone else's thread here.
     sqlx::query("UPDATE channels SET name = ? WHERE id = ?")
         .bind(&name)
         .bind(&thread_id)
         .execute(&state.db)
         .await?;
+    // Its creator renames it freely; an admin renaming someone else's thread is recorded.
+    if found.thread.creator_id != user.id {
+        let mut changes = audit::Changes::new();
+        audit::change(
+            &mut changes,
+            "name",
+            found.thread.name.as_str(),
+            name.as_str(),
+        );
+        if !changes.is_empty() {
+            let action = audit::Action::ChannelUpdate;
+            audit::record_thread(&state.db, &user.id, action, &found.thread, changes).await;
+        }
+    }
     let thread = threads::load(&state.db, &thread_id)
         .await?
         .ok_or_else(|| AppError::not_found("Thread not found"))?;
@@ -280,9 +294,14 @@ pub async fn delete_thread(
     if !membership::is_admin(&role) {
         return Err(AppError::forbidden("Insufficient permissions"));
     }
-    // The audit log records an admin deleting someone else's thread here.
     crate::db::delete_channel(&state.db, &thread_id).await?;
     let thread = found.thread;
+    // An admin deleting a thread someone else started is recorded.
+    if thread.creator_id != user.id {
+        let action = audit::Action::ChannelDelete;
+        let details = audit::Changes::new();
+        audit::record_thread(&state.db, &user.id, action, &thread, details).await;
+    }
     let event = ServerEvent::ThreadDeleted {
         thread_id,
         parent_channel_id: thread.parent_channel_id,

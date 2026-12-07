@@ -544,15 +544,19 @@ routes in `src/routes/threads.rs`). Channels only: DMs are end-to-end encrypted 
 - **The audit log** (`crate::audit`, table `audit_log`) records what admins do: role changes,
   removals, moving someone into another room; creating, editing (name, bitrate, lock) and deleting
   channels and categories, and reordering them (one entry per reorder); deleting someone else's
-  message (its author and channel, never its text); custom emoji added and deleted; soundboard
-  sounds added, edited and deleted; renaming the server. Pins and stickers have their actions
-  (`message_pin`, `message_unpin`, `sticker_create`, `sticker_update`, `sticker_delete`). Each entry
-  holds who acted, the action, the target's kind, id and name at the time (so it still reads after
-  a rename or a deletion) and details as JSON (old and new values, a deleted category's channels).
-  A route calls `audit::record` once its change has succeeded; recording never fails the action,
-  it only logs. What anyone may do, or what happens on its own, isn't recorded: a room's runner
-  opening, renaming, locking or closing it, or empty rooms cleaned up. An admin changing or deleting
-  a room someone else runs is.
+  message, pinning and unpinning messages, and ending someone else's poll early (`poll_end`), each
+  by the message's author and channel or thread, never its text (a poll's question is its text);
+  custom emoji added and deleted; stickers added, renamed and deleted; soundboard sounds added,
+  edited and deleted; renaming the server. Each entry holds who acted, the action, the target's
+  kind, id and name at the time (so it still reads after a rename or a deletion) and details as
+  JSON (old and new values, a deleted category's channels, a thread's channel). A route calls
+  `audit::record` once its change has succeeded; recording never fails the action, it only logs.
+  What anyone may do, or what happens on its own, isn't recorded: a room's runner opening,
+  renaming, locking or closing it, empty rooms cleaned up, threads started, renamed by whoever
+  started them or archived when quiet, a poll's author ending it. An admin changing or deleting a
+  room someone else runs is, and an admin renaming or deleting a thread someone else started: a
+  thread is a channel, so those are `channel_update` and `channel_delete` with the target kind
+  `thread`.
 - **Reading it.** `GET /api/servers/{serverId}/audit-log`, for admins (403 for anyone else): newest
   first, 50 at a time, `cursor` the last entry's id; `action` takes one action or several
   (comma-separated) and `actor` a user id. Each entry comes with the actor's name and avatar

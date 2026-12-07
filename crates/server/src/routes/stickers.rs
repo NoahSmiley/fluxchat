@@ -14,6 +14,7 @@ use sqlx::SqlitePool;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use crate::audit::{self, Action, Target};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::membership;
@@ -279,7 +280,16 @@ pub async fn create_sticker(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    // Audit log: this is where `sticker_create` is recorded.
+    let target = Target::new("sticker", &id, &name);
+    audit::record(
+        &state.db,
+        &server_id,
+        &user.id,
+        Action::StickerCreate,
+        target,
+        None,
+    )
+    .await;
 
     announce(&state, &server_id).await?;
     Ok((StatusCode::CREATED, Json(sticker_by_id(&state, &id).await?)))
@@ -295,6 +305,17 @@ pub async fn rename_sticker(
     membership::require_admin(&state.db, &user.id, &server_id).await?;
     let name = clean_name(&body.name)?;
     check_name_free(&state.db, &server_id, &name, Some(&sticker_id)).await?;
+    // Its name before, for the record only: the rename goes ahead without it.
+    let old_name: Option<String> =
+        sqlx::query_scalar("SELECT name FROM stickers WHERE id = ? AND server_id = ?")
+            .bind(&sticker_id)
+            .bind(&server_id)
+            .fetch_optional(&state.db)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!("Reading sticker {sticker_id} before its rename: {e}");
+                None
+            });
     let renamed = sqlx::query("UPDATE stickers SET name = ? WHERE id = ? AND server_id = ?")
         .bind(&name)
         .bind(&sticker_id)
@@ -314,7 +335,16 @@ pub async fn rename_sticker(
         }
         Err(e) => return Err(e.into()),
     }
-    // Audit log: this is where `sticker_update` is recorded.
+    if let Some(old_name) = old_name {
+        let mut changes = audit::Changes::new();
+        audit::change(&mut changes, "name", old_name.as_str(), name.as_str());
+        if !changes.is_empty() {
+            let target = Target::new("sticker", &sticker_id, &old_name);
+            let details = Some(changes.into());
+            let action = Action::StickerUpdate;
+            audit::record(&state.db, &server_id, &user.id, action, target, details).await;
+        }
+    }
 
     announce(&state, &server_id).await?;
     Ok(Json(sticker_by_id(&state, &sticker_id).await?))
@@ -328,15 +358,25 @@ pub async fn delete_sticker(
     Path((server_id, sticker_id)): Path<(String, String)>,
 ) -> AppResult<StatusCode> {
     membership::require_admin(&state.db, &user.id, &server_id).await?;
-    let deleted = sqlx::query("DELETE FROM stickers WHERE id = ? AND server_id = ?")
-        .bind(&sticker_id)
-        .bind(&server_id)
-        .execute(&state.db)
-        .await?;
-    if deleted.rows_affected() == 0 {
+    let deleted: Option<String> =
+        sqlx::query_scalar("DELETE FROM stickers WHERE id = ? AND server_id = ? RETURNING name")
+            .bind(&sticker_id)
+            .bind(&server_id)
+            .fetch_optional(&state.db)
+            .await?;
+    let Some(name) = deleted else {
         return Err(AppError::not_found("Sticker not found"));
-    }
-    // Audit log: this is where `sticker_delete` is recorded.
+    };
+    let target = Target::new("sticker", &sticker_id, &name);
+    audit::record(
+        &state.db,
+        &server_id,
+        &user.id,
+        Action::StickerDelete,
+        target,
+        None,
+    )
+    .await;
 
     announce(&state, &server_id).await?;
     Ok(StatusCode::NO_CONTENT)

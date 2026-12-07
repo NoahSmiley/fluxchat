@@ -30,7 +30,7 @@ export interface UpdateServerRequest {
 export type AuditAction =
   | "member_role_update" | "member_remove" | "member_move"
   | "channel_create" | "channel_update" | "channel_delete" | "channel_reorder"
-  | "message_delete" | "message_pin" | "message_unpin"
+  | "message_delete" | "message_pin" | "message_unpin" | "poll_end"
   | "emoji_create" | "emoji_delete"
   | "sticker_create" | "sticker_update" | "sticker_delete"
   | "sound_create" | "sound_update" | "sound_delete"
@@ -45,7 +45,7 @@ export interface AuditActor {
 export interface AuditEntry {
   id: number;
   action: AuditAction;
-  /** member, channel, voice_channel, category, room, channels, message, emoji, sticker, sound, server. */
+  /** member, channel, voice_channel, category, room, thread, channels, message, emoji, sticker, sound, server. */
   targetType: string;
   targetId: string | null;
   /** The target's name when it was done (a message's: its author's). */

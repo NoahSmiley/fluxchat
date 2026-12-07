@@ -503,7 +503,14 @@ pub async fn end_early(
     }
     // Already over, early or on time: its timer tells everyone, if it hasn't.
     if !poll.ended(Utc::now()) {
-        end(state, message_id, &timestamp(Utc::now())).await?;
+        let ended = end(state, message_id, &timestamp(Utc::now())).await?;
+        // An admin ending someone else's poll is recorded; its author ending it is not.
+        if ended && poll.sender_id != user_id {
+            let action = crate::audit::Action::PollEnd;
+            let (author, channel) = (&poll.sender_id, &poll.channel_id);
+            crate::audit::record_message(&state.db, user_id, action, message_id, author, channel)
+                .await;
+        }
     }
     Ok(Ok(()))
 }

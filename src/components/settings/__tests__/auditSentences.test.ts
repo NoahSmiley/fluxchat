@@ -41,6 +41,13 @@ group("audit log sentences", () => {
     [entry("message_delete", ["message", "tim"], { channel: "general" }), "noah deleted a message by tim in general"],
     [entry("message_pin", ["message", "tim"], { channel: "general" }), "noah pinned a message by tim in general"],
     [entry("message_unpin", ["message", "tim"], { channel: "general" }), "noah unpinned a message by tim in general"],
+    [entry("message_delete", ["message", "tim"], { channel: "pizza plans", inThread: true }), "noah deleted a message by tim in the thread pizza plans"],
+    [entry("poll_end", ["message", "tim"], { channel: "general" }), "noah ended a poll by tim in general"],
+    [
+      entry("channel_update", ["thread", "pizza plans"], { name: { from: "pizza plans", to: "pizza friday" }, channel: "general" }),
+      "noah renamed the thread pizza plans to pizza friday",
+    ],
+    [entry("channel_delete", ["thread", "pizza friday"], { channel: "general" }), "noah deleted the thread pizza friday in general"],
     [entry("emoji_create", ["emoji", "party"]), "noah added the emoji :party:"],
     [entry("emoji_delete", ["emoji", "party"]), "noah deleted the emoji :party:"],
     [entry("sticker_create", ["sticker", "wave"]), "noah added the sticker wave"],

@@ -12,6 +12,7 @@ export const ACTION_FILTERS: { value: string; label: string; actions: readonly A
   { value: "channels", label: "Channels", actions: ["channel_create", "channel_update", "channel_delete", "channel_reorder"] },
   { value: "messages", label: "Deleted messages", actions: ["message_delete"] },
   { value: "pins", label: "Pins", actions: ["message_pin", "message_unpin"] },
+  { value: "polls", label: "Ended polls", actions: ["poll_end"] },
   { value: "emoji", label: "Emoji", actions: ["emoji_create", "emoji_delete"] },
   { value: "stickers", label: "Stickers", actions: ["sticker_create", "sticker_update", "sticker_delete"] },
   { value: "soundboard", label: "Soundboard", actions: ["sound_create", "sound_update", "sound_delete"] },
@@ -23,6 +24,7 @@ const KINDS: Record<string, string> = {
   voice_channel: "the voice channel",
   category: "the category",
   room: "the room",
+  thread: "the thread",
   emoji: "the emoji",
   sticker: "the sticker",
   sound: "the sound",
@@ -98,10 +100,11 @@ function joined(clauses: Clause[]): Part[] {
   });
 }
 
-/** "in general", for an action on a message. */
+/** "in general", or "in the thread pizza plans": where a message or a thread was. */
 function inChannel(entry: AuditEntry): Part[] {
   const channel = text(entry.details.channel);
-  return channel ? [" in ", { name: channel }] : [];
+  if (!channel) return [];
+  return [entry.details.inThread ? " in the thread " : " in ", { name: channel }];
 }
 
 /**
@@ -135,7 +138,8 @@ export function describe(entry: AuditEntry): Part[] {
     case "channel_delete": {
       const taken = Array.isArray(details.channels) ? details.channels.length : 0;
       const along = taken === 0 ? [] : [taken === 1 ? " and the channel in it" : ` and the ${taken} channels in it`];
-      return [actor, " deleted ", ...target(entry), ...along];
+      // A thread says which channel it was in.
+      return [actor, " deleted ", ...target(entry), ...along, ...inChannel(entry)];
     }
     case "channel_reorder":
       return [actor, " reordered the channels"];
@@ -145,6 +149,8 @@ export function describe(entry: AuditEntry): Part[] {
       return [actor, " pinned a message by ", someone, ...inChannel(entry)];
     case "message_unpin":
       return [actor, " unpinned a message by ", someone, ...inChannel(entry)];
+    case "poll_end":
+      return [actor, " ended a poll by ", someone, ...inChannel(entry)];
     case "emoji_create":
     case "sticker_create":
     case "sound_create":

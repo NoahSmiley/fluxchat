@@ -4,6 +4,7 @@
 
 use super::chat::send_error;
 use super::Connection;
+use crate::audit;
 use crate::membership;
 use crate::models::MAX_PINS;
 use crate::ws::events::ServerEvent;
@@ -17,14 +18,14 @@ pub(super) async fn set_pinned(
     message_id: String,
     pin: bool,
 ) -> sqlx::Result<()> {
-    let target: Option<(String, String)> = sqlx::query_as(
-        "SELECT m.channel_id, c.server_id FROM messages m JOIN channels c ON c.id = m.channel_id
+    let target: Option<(String, String, String)> = sqlx::query_as(
+        "SELECT m.channel_id, c.server_id, m.sender_id FROM messages m JOIN channels c ON c.id = m.channel_id
          WHERE m.id = ?",
     )
     .bind(&message_id)
     .fetch_optional(&state.db)
     .await?;
-    let Some((channel_id, server_id)) = target else {
+    let Some((channel_id, server_id, author_id)) = target else {
         send_error(state, conn, "Message not found").await;
         return Ok(());
     };
@@ -81,6 +82,21 @@ pub(super) async fn set_pinned(
         }
         return Ok(());
     }
+    let action = if pin {
+        audit::Action::MessagePin
+    } else {
+        audit::Action::MessageUnpin
+    };
+    let actor = &conn.user.id;
+    audit::record_message(
+        &state.db,
+        actor,
+        action,
+        &message_id,
+        &author_id,
+        &channel_id,
+    )
+    .await;
 
     let event = ServerEvent::MessagePin {
         message_id,

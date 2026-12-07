@@ -149,6 +149,60 @@ impl Server {
         .await
         .unwrap();
     }
+
+    /// A message by `sender` in a channel (or thread), straight into the table.
+    async fn message(&self, id: &str, channel_id: &str, sender: &User) {
+        sqlx::query(
+            "INSERT INTO messages (id, channel_id, sender_id, content, created_at) VALUES (?, ?, ?, 'words', ?)",
+        )
+        .bind(id)
+        .bind(channel_id)
+        .bind(&sender.0)
+        .bind(chrono::Utc::now().to_rfc3339())
+        .execute(&self.pool)
+        .await
+        .unwrap();
+    }
+
+    /// Sends gateway events as `user` and waits for the server to have handled them.
+    async fn over_gateway(&self, user: &User, events: &[Value]) -> Vec<Value> {
+        let mut ws = ws_connect(&self.base, &user.1).await;
+        drain_messages(&mut ws).await;
+        for event in events {
+            send_json(&mut ws, event).await;
+        }
+        drain_messages(&mut ws).await
+    }
+
+    /// A PNG uploaded through the upload route, as the app does: its attachment id.
+    async fn upload_png(&self, user: &User) -> String {
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([40, 200, 220, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let boundary = "flux-audit-test";
+        let mut body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"wave.png\"\r\nContent-Type: image/png\r\n\r\n"
+        )
+        .into_bytes();
+        body.extend(png);
+        body.extend(format!("\r\n--{boundary}--\r\n").into_bytes());
+        let uploaded: Value = reqwest::Client::new()
+            .post(format!("{}/api/upload", self.base))
+            .bearer_auth(&user.1)
+            .header(
+                "content-type",
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(body)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        uploaded["id"].as_str().unwrap().to_string()
+    }
 }
 
 #[tokio::test]
@@ -734,4 +788,199 @@ async fn the_sweep_removes_entries_older_than_90_days() {
     let left: Vec<String> = s.entries().await.into_iter().map(|e| e.action).collect();
     assert_eq!(left, ["channel_create", "channel_delete"]);
     assert_eq!(audit::RETENTION_DAYS, 90);
+}
+
+/// An admin pinning and unpinning someone's message; pinning it again changes nothing, so
+/// nothing more is recorded.
+#[tokio::test]
+async fn pins_are_recorded() {
+    let s = server().await;
+    s.message("m1", &s.general, &s.member).await;
+    let pin = json!({"type": "pin_message", "messageId": "m1"});
+    let unpin = json!({"type": "unpin_message", "messageId": "m1"});
+    s.over_gateway(&s.admin, &[pin.clone(), pin, unpin]).await;
+
+    let details = json!({ "authorId": s.member.0, "channelId": s.general, "channel": "general" });
+    assert_eq!(
+        s.entries().await,
+        [
+            entry(
+                &s.admin,
+                "message_pin",
+                ("message", "m1", "member"),
+                details.clone()
+            ),
+            entry(
+                &s.admin,
+                "message_unpin",
+                ("message", "m1", "member"),
+                details
+            ),
+        ]
+    );
+}
+
+/// Adding, renaming and deleting a sticker; a rename to the same name records nothing.
+#[tokio::test]
+async fn sticker_changes_are_recorded() {
+    let s = server().await;
+    let image = s.upload_png(&s.owner).await;
+    let new_sticker = json!({ "name": "wave", "attachmentId": image });
+    let (status, sticker) = s
+        .send(&s.owner, Method::POST, &s.at("/stickers"), new_sticker)
+        .await;
+    assert_eq!(status, 201, "{sticker}");
+    let sticker = sticker["id"].as_str().unwrap().to_string();
+    let path = s.at(&format!("/stickers/{sticker}"));
+    for name in ["hello", "hello"] {
+        let (status, _) = s
+            .send(&s.admin, Method::PATCH, &path, json!({ "name": name }))
+            .await;
+        assert_eq!(status, 200);
+    }
+    let (status, _) = s.send(&s.owner, Method::DELETE, &path, json!(null)).await;
+    assert_eq!(status, 204);
+
+    assert_eq!(
+        s.entries().await,
+        [
+            entry(
+                &s.owner,
+                "sticker_create",
+                ("sticker", &sticker, "wave"),
+                json!(null)
+            ),
+            entry(
+                &s.admin,
+                "sticker_update",
+                ("sticker", &sticker, "wave"),
+                json!({ "name": { "from": "wave", "to": "hello" } })
+            ),
+            entry(
+                &s.owner,
+                "sticker_delete",
+                ("sticker", &sticker, "hello"),
+                json!(null)
+            ),
+        ]
+    );
+}
+
+/// Anyone may start a thread and rename their own: an admin renaming or deleting someone else's
+/// is recorded (a thread is a channel: `channel_update` and `channel_delete`, target `thread`), as
+/// is an admin deleting a message in it. An admin's changes to their own thread are not.
+#[tokio::test]
+async fn only_admins_changing_someone_elses_thread_are_recorded() {
+    let s = server().await;
+    s.message("m1", &s.general, &s.member).await;
+    s.message("m2", &s.general, &s.admin).await;
+    let start = |message: &str, name: &str| json!({ "messageId": message, "name": name });
+    let threads = format!("/channels/{}/threads", s.general);
+    let (status, thread) = s
+        .send(
+            &s.member,
+            Method::POST,
+            &threads,
+            start("m1", "pizza plans"),
+        )
+        .await;
+    assert_eq!(status, 201, "{thread}");
+    let thread = thread["id"].as_str().unwrap().to_string();
+    let path = format!("/threads/{thread}");
+    let (status, _) = s
+        .send(
+            &s.member,
+            Method::PATCH,
+            &path,
+            json!({ "name": "pizza friday" }),
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(s.entries().await, []);
+
+    s.message("t1", &thread, &s.member).await;
+    let delete = json!({"type": "delete_message", "messageId": "t1"});
+    s.over_gateway(&s.admin, &[delete]).await;
+    let (status, _) = s
+        .send(
+            &s.admin,
+            Method::PATCH,
+            &path,
+            json!({ "name": "pizza saturday" }),
+        )
+        .await;
+    assert_eq!(status, 200);
+    let (status, _) = s.send(&s.admin, Method::DELETE, &path, json!(null)).await;
+    assert_eq!(status, 204);
+
+    // The admin's own thread.
+    let (_, own) = s
+        .send(&s.admin, Method::POST, &threads, start("m2", "mine"))
+        .await;
+    let own_path = format!("/threads/{}", own["id"].as_str().unwrap());
+    let rename = json!({ "name": "still mine" });
+    for (method, body) in [(Method::PATCH, rename), (Method::DELETE, json!(null))] {
+        let (status, _) = s.send(&s.admin, method, &own_path, body).await;
+        assert!(status == 200 || status == 204, "{status}");
+    }
+
+    assert_eq!(
+        s.entries().await,
+        [
+            entry(
+                &s.admin,
+                "message_delete",
+                ("message", "t1", "member"),
+                json!({ "authorId": s.member.0, "channelId": thread, "channel": "pizza friday", "inThread": true })
+            ),
+            entry(
+                &s.admin,
+                "channel_update",
+                ("thread", &thread, "pizza friday"),
+                json!({ "name": { "from": "pizza friday", "to": "pizza saturday" }, "channel": "general" })
+            ),
+            entry(
+                &s.admin,
+                "channel_delete",
+                ("thread", &thread, "pizza saturday"),
+                json!({ "channel": "general" })
+            ),
+        ]
+    );
+}
+
+/// An admin ending someone else's poll early is recorded, never its question; its author ending
+/// their own is not, and ending one that has ended changes nothing.
+#[tokio::test]
+async fn an_admin_ending_someone_elses_poll_is_recorded() {
+    let s = server().await;
+    let mut member = ws_connect(&s.base, &s.member.1).await;
+    let join = json!({"type": "join_channel", "channelId": s.general});
+    send_json(&mut member, &join).await;
+    let poll = json!({ "question": "Movie night?", "answers": ["Yes", "No"], "multi": false, "durationHours": 4 });
+    let post = json!({"type": "send_message", "channelId": s.general, "content": "Movie night?", "poll": poll});
+    let mut polls = Vec::new();
+    for _ in 0..2 {
+        send_json(&mut member, &post).await;
+        let heard = drain_messages(&mut member).await;
+        let sent = heard.iter().find(|e| e["type"] == "message").unwrap();
+        polls.push(sent["message"]["id"].as_str().unwrap().to_string());
+    }
+    let end = |id: &str| json!({"type": "poll_end", "messageId": id});
+    send_json(&mut member, &end(&polls[1])).await;
+    drain_messages(&mut member).await;
+    s.over_gateway(&s.admin, &[end(&polls[0]), end(&polls[0])])
+        .await;
+
+    let entries = s.entries().await;
+    assert_eq!(
+        entries,
+        [entry(
+            &s.admin,
+            "poll_end",
+            ("message", &polls[0], "member"),
+            json!({ "authorId": s.member.0, "channelId": s.general, "channel": "general" })
+        )]
+    );
+    assert!(!format!("{entries:?}").contains("Movie night"));
 }

@@ -7,7 +7,9 @@
 //! Not recorded: what anyone may do, and what happens on its own. Any member may open a room and
 //! runs the one they open, so a room's runner creating, renaming, locking or closing it is not
 //! recorded, nor are empty rooms cleaned up; an admin changing or deleting a room someone else
-//! runs is.
+//! runs is. Threads go the same way: anyone may start one and rename their own, and quiet ones
+//! archive themselves; an admin renaming or deleting someone else's is recorded. So is an admin
+//! ending someone else's poll, not an author ending their own.
 
 use std::time::Duration;
 
@@ -16,6 +18,7 @@ use serde_json::{json, Value};
 use sqlx::SqlitePool;
 
 use crate::models::Channel;
+use crate::threads::Thread;
 
 /// How long entries are kept. The audit log page says so.
 pub const RETENTION_DAYS: i64 = 90;
@@ -37,26 +40,30 @@ pub enum Action {
     MemberRemove,
     /// An admin moved someone into another room. `details`: `fromId`, `from`, `toId`, `to`.
     MemberMove,
-    /// A channel, voice channel or category (never a room). `details`: `parent`, the category it
-    /// was made in, if any.
+    /// A channel, voice channel or category (never a room or a thread). `details`: `parent`, the
+    /// category it was made in, if any.
     ChannelCreate,
     /// `details`: what changed, each as `{ "from", "to" }`: `name`, `bitrate` (bits per second),
-    /// `locked`.
+    /// `locked`. A thread's (target `thread`, see [`record_thread`]) also has `channel`, the
+    /// channel it is in.
     ChannelUpdate,
-    /// `details`: `channels`, the names of the channels a deleted category took with it.
+    /// `details`: `channels`, the names of the channels a deleted category took with it, or a
+    /// thread's `channel`.
     ChannelDelete,
     /// One entry per reorder. Target `channels`; `details`: `moved`, how many changed place.
     ChannelReorder,
     /// Someone else's message. Target `message`, named after its author; `details`: `authorId`,
-    /// `channelId`, `channel`. Never what it said.
+    /// `channelId`, `channel`, and `inThread` when that is a thread. Never what it said.
     MessageDelete,
-    /// Recorded by the pins feature (see [`record_message`]), like [`Action::MessageDelete`].
+    /// Pinning and unpinning a message, recorded like [`Action::MessageDelete`].
     MessagePin,
     MessageUnpin,
+    /// Ending someone else's poll before its time, recorded like [`Action::MessageDelete`]: the
+    /// question is the message's text, so it isn't kept either.
+    PollEnd,
     EmojiCreate,
     EmojiDelete,
-    /// Recorded by the stickers feature: target `sticker`; an update's `details` hold what changed,
-    /// each as `{ "from", "to" }` (`name`, say).
+    /// Target `sticker`; an update's `details` hold what changed, `name` as `{ "from", "to" }`.
     StickerCreate,
     StickerUpdate,
     StickerDelete,
@@ -70,7 +77,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 19] = [
+    pub const ALL: [Action; 20] = [
         Action::MemberRoleUpdate,
         Action::MemberRemove,
         Action::MemberMove,
@@ -81,6 +88,7 @@ impl Action {
         Action::MessageDelete,
         Action::MessagePin,
         Action::MessageUnpin,
+        Action::PollEnd,
         Action::EmojiCreate,
         Action::EmojiDelete,
         Action::StickerCreate,
@@ -104,6 +112,7 @@ impl Action {
             Action::MessageDelete => "message_delete",
             Action::MessagePin => "message_pin",
             Action::MessageUnpin => "message_unpin",
+            Action::PollEnd => "poll_end",
             Action::EmojiCreate => "emoji_create",
             Action::EmojiDelete => "emoji_delete",
             Action::StickerCreate => "sticker_create",
@@ -124,8 +133,8 @@ impl Action {
 }
 
 /// What an action was done to: its kind (`member`, `channel`, `voice_channel`, `category`,
-/// `room`, `channels`, `message`, `emoji`, `sticker`, `sound`, `server`), its id and its name at
-/// the time.
+/// `room`, `thread`, `channels`, `message`, `emoji`, `sticker`, `sound`, `server`), its id and its
+/// name at the time.
 #[derive(Debug, Clone, Copy)]
 pub struct Target<'a> {
     pub kind: &'a str,
@@ -210,9 +219,12 @@ pub async fn record(
     }
 }
 
-/// Records an action on someone's message (deleted by an admin, pinned, unpinned): its author by
-/// name and its channel, never what it said. The pins feature calls it with
-/// [`Action::MessagePin`] and [`Action::MessageUnpin`].
+/// Where a message is, for its record: its server, its channel's name, whether that is a thread,
+/// and its author's name.
+type MessagePlace = (String, String, bool, Option<String>);
+
+/// Records an action on someone's message (deleted by an admin, pinned, unpinned, its poll ended):
+/// its author by name and its channel or thread, never what it said.
 pub async fn record_message(
     db: &SqlitePool,
     actor_id: &str,
@@ -221,15 +233,15 @@ pub async fn record_message(
     author_id: &str,
     channel_id: &str,
 ) {
-    let found: sqlx::Result<Option<(String, String, Option<String>)>> = sqlx::query_as(
-        r#"SELECT c.server_id, c.name, (SELECT username FROM "user" WHERE id = ?)
+    let found: sqlx::Result<Option<MessagePlace>> = sqlx::query_as(
+        r#"SELECT c.server_id, c.name, c.type = 'thread', (SELECT username FROM "user" WHERE id = ?)
            FROM channels c WHERE c.id = ?"#,
     )
     .bind(author_id)
     .bind(channel_id)
     .fetch_optional(db)
     .await;
-    let (server_id, channel, author) = match found {
+    let (server_id, channel, in_thread, author) = match found {
         Ok(Some(found)) => found,
         Ok(None) => {
             tracing::warn!(
@@ -248,8 +260,37 @@ pub async fn record_message(
         id: Some(message_id),
         name: author.as_deref(),
     };
-    let details = json!({ "authorId": author_id, "channelId": channel_id, "channel": channel });
+    let mut details = json!({ "authorId": author_id, "channelId": channel_id, "channel": channel });
+    if in_thread {
+        details["inThread"] = true.into();
+    }
     record(db, &server_id, actor_id, action, target, Some(details)).await;
+}
+
+/// Records an admin renaming or deleting a thread someone else started (anyone may start one,
+/// and change their own), as it was before: target `thread`, with the channel it is in as
+/// `channel` in `details`.
+pub async fn record_thread(
+    db: &SqlitePool,
+    actor_id: &str,
+    action: Action,
+    thread: &Thread,
+    mut details: Changes,
+) {
+    let channel: Option<String> = sqlx::query_scalar("SELECT name FROM channels WHERE id = ?")
+        .bind(&thread.parent_channel_id)
+        .fetch_optional(db)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!("Naming the channel of thread {}: {e}", thread.id);
+            None
+        });
+    if let Some(channel) = channel {
+        details.insert("channel".into(), channel.into());
+    }
+    let target = Target::new("thread", &thread.id, &thread.name);
+    let details = Some(details.into());
+    record(db, &thread.server_id, actor_id, action, target, details).await;
 }
 
 /// Deletes the entries older than [`RETENTION_DAYS`] and returns how many went.
