@@ -5,7 +5,7 @@ import { Avatar, Tooltip } from "@/components/ui/index.js";
 import { MessageAttachments } from "./MessageAttachments.js";
 import { MessageEditor } from "./MessageEditor.js";
 import { MessageEmbeds } from "./embeds/MessageEmbeds.js";
-import { Reactions } from "./Reactions.js";
+import { glideReactions, Reactions } from "./Reactions.js";
 import type { RenderedMessage } from "./renderMessage.js";
 import { formatClock, formatFullDate, formatShortDateTime } from "./time.js";
 
@@ -81,6 +81,7 @@ export const MessageRow = memo(function MessageRow({
   const searchResult = channelLabel != null;
   return (
     <div
+      ref={glideReactions}
       className="msg"
       role="listitem"
       tabIndex={focusTarget ? 0 : -1}

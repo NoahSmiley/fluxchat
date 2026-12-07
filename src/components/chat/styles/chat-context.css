@@ -175,8 +175,12 @@ img.custom-emoji {
   --ib-bg-hover: var(--bg-hover);
 }
 
-/* ── Reactions ── */
+/* ── Reactions ──
+   Chips come and go through Glide's flow mode (Reactions.tsx); one taken away fades here, under
+   the ones sliding over its place. */
 .msg-reactions {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
