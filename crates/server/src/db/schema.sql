@@ -356,4 +356,14 @@ CREATE TABLE IF NOT EXISTS "stickers" (
     created_at TEXT NOT NULL,
     UNIQUE(server_id, name COLLATE NOCASE)
 );
-CREATE INDEX IF NOT EXISTS idx_stickers_server_time ON stickers(server_id, created_at)
+CREATE INDEX IF NOT EXISTS idx_stickers_server_time ON stickers(server_id, created_at);
+
+-- GIF favorites (crate::gifs): each person's, as the provider's id only (KLIPY's slug), looked up
+-- again to show them, newest first.
+CREATE TABLE IF NOT EXISTS "gif_favorites" (
+    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL,
+    gif_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, provider, gif_id)
+)

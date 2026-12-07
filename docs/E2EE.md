@@ -356,6 +356,12 @@ the server's set is asked for at once, and only then is it shown; after that the
 browser's cache. From then on a change to the set is loaded as it happens, so a sticker added later
 isn't first asked for when a DM shows it.
 
+A GIF is sent as its provider's link. Sent in a DM, the provider isn't told (the share call is for
+channels), and the app that sent it shows the animation its picker already loaded, from the
+browser's cache. Anyone else sees a tile with a title read from the link, and nothing about the GIF
+is asked for until they choose Show; then the server is asked for that one link, as a player loads
+only on Play.
+
 ## Forwarding
 
 A forward into a DM is sealed by the forwarder's app like any DM (`sendDM` with the conversation to

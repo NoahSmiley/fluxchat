@@ -72,6 +72,43 @@ export interface Sticker {
   createdAt: string;
 }
 
+/** One of a GIF's files, by the server's media proxy (`/api/embed-media/{id}`): never the provider's address. */
+export interface GifMedia {
+  id: string;
+  width: number;
+  height: number;
+  contentType: string;
+}
+
+/** A GIF from the server's provider (crates/server/src/gifs). */
+export interface Gif {
+  /** The provider's id for it. */
+  id: string;
+  title: string;
+  /** Its page on the provider's site: what a message that sends it says. */
+  url: string;
+  /** The picker's animation. */
+  preview: GifMedia;
+  /** The message's: an MP4 played as a looping, muted video. */
+  full: GifMedia;
+}
+
+/** Whether GIFs are on; for admins, whether the server needs a key. */
+export interface GifStatus {
+  enabled: boolean;
+  /** The provider's name ("KLIPY"), which the search field names. */
+  provider?: string;
+  /** Where its share links start, to tell a GIF's link in a DM. */
+  shareUrl?: string;
+  keyMissing?: boolean;
+}
+
+export interface GifPage {
+  gifs: Gif[];
+  /** The page to ask for next, if there is one. */
+  next: number | null;
+}
+
 export interface EmojiFavorites {
   /** Native Unicode emoji. */
   standard: string[];

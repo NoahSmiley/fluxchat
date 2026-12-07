@@ -1,5 +1,6 @@
 mod preview;
 
+pub(crate) use preview::harden;
 pub use preview::{embed_media, link_preview};
 
 use axum::{

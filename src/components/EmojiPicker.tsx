@@ -9,6 +9,7 @@ import { EmojiGlyph, EmojiSection, cellId } from "./EmojiGrid.js";
 import { buildSections, loadRecents, recordRecent, searchSections, GRID_COLUMNS, type PickerCell } from "./emojiPickerData.js";
 import { PickerTabs, type PickerExtras, type PickerTab } from "./picker/PickerTabs.js";
 import { StickerTab } from "./chat/stickers/StickerTab.js";
+import { GifTab } from "./chat/gifs/GifTab.js";
 
 /** Rows of emoji rendered as the picker opens: over twice what it shows; the rest as they scroll near. */
 const EAGER_ROWS = 24;
@@ -26,7 +27,7 @@ interface EmojiPickerProps {
   placement: "right" | "auto";
   /** The element it opens from. Without one, the element the picker is rendered inside. */
   anchor?: HTMLElement | null;
-  /** The composer's picker: tabs for the server's stickers beside emoji. */
+  /** The composer's picker: tabs for the server's stickers and GIFs beside emoji. */
   extras?: PickerExtras;
 }
 
@@ -207,11 +208,12 @@ export default function EmojiPicker({ onSelect, onClose, placement, anchor, extr
         flush
         // With tabs, each tab's search field takes focus as it opens.
         autoFocus={extras ? "none" : "first"}
-        aria-label={extras ? "Emoji and stickers" : "Emoji picker"}
+        aria-label={extras ? "Emoji, stickers and GIFs" : "Emoji picker"}
       >
         <div className="ep" data-tabs={extras ? "" : undefined}>
-          {extras && <PickerTabs value={tab} onChange={setTab} />}
-          {extras && tab === "stickers" ? <StickerTab onPick={extras.onSticker} /> : (<>
+          {extras && <PickerTabs value={tab} onChange={setTab} gifs={!!extras.onGif} />}
+          {extras && tab === "stickers" ? <StickerTab onPick={extras.onSticker} />
+            : extras?.onGif && tab === "gifs" ? <GifTab onPick={extras.onGif} /> : (<>
           {/* Focus stays here while the arrow keys move through the grid (aria-activedescendant names the highlighted emoji). */}
           <div className="ep-search">
             <Input

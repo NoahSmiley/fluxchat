@@ -22,6 +22,7 @@ use std::sync::Arc;
 use tower_http::compression::predicate::{Predicate, SizeAbove};
 use tower_http::compression::{CompressionLayer, CompressionLevel};
 
+use crate::gifs::routes as gifs;
 use crate::ws;
 use crate::AppState;
 
@@ -200,7 +201,17 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/servers/{serverId}/stickers/{stickerId}",
             patch(stickers::rename_sticker).delete(stickers::delete_sticker),
-        );
+        )
+        // GIFs: through the server's provider (crate::gifs).
+        .route("/gifs", get(gifs::status))
+        .route("/gifs/trending", get(gifs::trending))
+        .route("/gifs/search", get(gifs::search))
+        .route("/gifs/share", post(gifs::share))
+        .route(
+            "/me/gif-favorites",
+            get(gifs::list_favorites).post(gifs::add_favorite),
+        )
+        .route("/me/gif-favorites/{id}", delete(gifs::remove_favorite));
 
     Router::new()
         .nest("/api/auth", auth_routes)

@@ -18,7 +18,7 @@ signs the tokens that admit them to a room.
 
 - **Stack.** Axum 0.8 on Tokio, SQLx over a bundled SQLite build (bundled so FTS5 is always present).
   Shared state is one `AppState`: the connection pool, the config read from the environment at startup,
-  the gateway, pending Spotify PKCE verifiers and a YouTube stream URL cache.
+  the gateway, the GIF provider, pending Spotify PKCE verifiers and a YouTube stream URL cache.
 - **Storage.** A single SQLite file in WAL mode. `src/db/schema.sql` creates every table and index with
   `IF NOT EXISTS` on each start, and `src/db/mod.rs` follows with the changes made since (`ALTER TABLE`,
   new indexes, dropped tables), each safe to repeat, then with one-time repairs of existing data, which
@@ -424,7 +424,9 @@ them to the channel's subscribers. Loading history, search and everything else g
   has transparency or few colours. An image no wider than asked for never gets lossier (a PNG may
   only be recompressed). Animated images, formats the server can't decode, images over 50
   megapixels and anything re-encoding wouldn't make smaller are served as fetched. Files nobody has
-  rewritten in 30 days are deleted and fetched again when asked for. Videos stream through.
+  rewritten in 30 days are deleted and fetched again when asked for. Videos stream through, and so
+  do GIFs' media, which are never kept (GIFs, below). A GIF provider's links are read through its
+  API, and its site is never fetched as a page.
 - **Direct messages** reach the server only as ciphertext (next section). DM search therefore runs on the
   client: it fetches the newest 500 messages of the conversation, without the search words, decrypts them
   and filters locally.
@@ -568,6 +570,46 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
   sticker. Every change sends `stickers_changed` to the server's members, whose apps load the set
   again, so open pickers and messages follow at once. A DM never asks the server for one sticker's
   image (docs/E2EE.md, "Links and search").
+
+## GIFs (`crates/server/src/gifs`)
+
+The picker's GIFs come through the server, which holds the provider's key: KLIPY (`GIF_PROVIDER=klipy`
+with `GIF_API_KEY`), or a fake provider for tests and development (`GIF_PROVIDER=fake`: a fixed
+catalog over eight loops built into the server, no network). Without a provider, or KLIPY without a
+key, GIFs are off: `GET /api/gifs` says so (and to admins, that a key is missing), and the other
+routes answer 404.
+
+- **The provider** (`gifs::Provider`, an enum over `Klipy` and `Fake`): trending and search, a page at
+  a time in the provider's order; look-up by id (KLIPY's slug); the share trigger; a GIF's share
+  link (`https://klipy.com/gifs/{slug}`) and the id in one.
+- **Routes** (signed-in members): `GET /api/gifs` (on, the provider's name, where its share links
+  start), `GET /api/gifs/trending?page=`, `GET /api/gifs/search?q=&page=` (trimmed, at most 100
+  characters), `GET` and `POST /api/me/gif-favorites` and `DELETE /api/me/gif-favorites/{id}`
+  (`gif_favorites` keeps the provider's id only, at most 100 a person, looked up again to show
+  them), and `POST /api/gifs/share` (`id`, `q`).
+- **KLIPY** (`gifs/klipy.rs`, its native API v1): `gifs/trending`, `gifs/search`,
+  `gifs/items?slugs=` and `POST gifs/share/{slug}`, with the content filter (`GIF_CONTENT_FILTER`,
+  `low` by default: G to PG-13), the locale when set (`GIF_LOCALE`) and a `customer_id`: HMAC-SHA-256
+  of the user's id with the server's secret, never the id. The key is in every call's path, so no
+  log line or error carries an address. Answers aren't cached. Results keep KLIPY's order; what Flux
+  can't show is left out (an ad, which the key's settings keep off, or a GIF without media on KLIPY's
+  hosts).
+- **The media path.** A GIF reaches the app only as Flux media ids: its picker animation (KLIPY's
+  small WebP) and its message's video (the medium MP4), registered in `embed_media` (kind `stream`)
+  from the provider's answer without being fetched. `/api/embed-media/{id}` fetches one for the
+  request from the address exactly as given (public addresses only, every redirect kept on KLIPY's
+  media hosts, `static`, `static1` and `static2.klipy.com` over https), passes ranges along, refuses
+  anything that says or turns out to be over 15 MB, and keeps no copy (`Cache-Control: private`: only
+  the viewer's own cache may).
+- **Not an open proxy.** The app sends a search text, a page or an id (letters, digits, - and _),
+  never an address. Only media registered from a provider's answer are served, and only from its
+  media hosts. Each person's look-ups (search, trending, favorites, share) count against 30 a
+  minute, and identical ones under way share one call.
+- **Sending.** A GIF is sent as its share link. In a channel the app first calls the share route:
+  the server tells the provider and caches the GIF's embed (a `gifv`: its MP4, looping and muted,
+  the provider named) under the link in `link_previews`, so the message's embed follows at once.
+  Unfurling a share link looks the GIF up through the provider. A DM never calls the share route,
+  nor asks about the link until its reader chooses Show (docs/E2EE.md, "Links and search").
 
 ## Deployment and releases
 

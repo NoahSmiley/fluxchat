@@ -60,6 +60,9 @@ pub struct Config {
     pub link_preview_allow: Vec<std::net::SocketAddr>,
     /// The services link previews call for YouTube, X, GitHub and the rest.
     pub link_preview_endpoints: crate::embeds::Endpoints,
+    /// GIFs: the provider and its key (`GIF_PROVIDER`, `GIF_API_KEY`, `GIF_CONTENT_FILTER`,
+    /// `GIF_LOCALE`; crate::gifs).
+    pub gifs: crate::gifs::GifConfig,
 }
 
 /// The desktop app's webview origins (macOS/Linux, then Windows) and the dev server.
@@ -101,6 +104,7 @@ impl Default for Config {
             cors_origins: DEFAULT_CORS_ORIGINS.iter().map(|o| o.to_string()).collect(),
             link_preview_allow: Vec::new(),
             link_preview_endpoints: crate::embeds::Endpoints::default(),
+            gifs: crate::gifs::GifConfig::default(),
         }
     }
 }
@@ -157,6 +161,7 @@ impl Config {
             },
             link_preview_allow: Vec::new(),
             link_preview_endpoints: defaults.link_preview_endpoints,
+            gifs: crate::gifs::GifConfig::from_env(),
         })
     }
 }

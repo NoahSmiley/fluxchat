@@ -1,5 +1,5 @@
 import type {
-  Attachment, Channel, CreateChannelRequest, CustomEmoji, DMChannel, DMMessage, Embed, EmojiFavorites,
+  Attachment, Channel, CreateChannelRequest, CustomEmoji, DMChannel, DMMessage, Embed, EmojiFavorites, Gif, GifPage, GifStatus,
   ListeningSession, MemberRole, MemberWithUser, Message, MessagesPage, PaginatedResponse, Poll, ProfileUpdate, QueueItem, Reaction,
   ReorderItem, Server, ServerWithRole, SessionUser, SoundboardSound, SpotifyAccount, SpotifyTrack, Sticker,
   UpdateChannelRequest, UpdateServerRequest, UserProfile, YouTubeTrack
@@ -289,3 +289,20 @@ export const renameSticker = (serverId: string, stickerId: string, name: string)
   patch<Sticker>(`/servers/${serverId}/stickers/${stickerId}`, { name });
 
 export const deleteSticker = (serverId: string, stickerId: string) => del(`/servers/${serverId}/stickers/${stickerId}`);
+
+// GIFs: through the server's provider, which holds the key.
+
+export const getGifStatus = () => get<GifStatus>("/gifs");
+
+export const getTrendingGifs = (page = 1) => get<GifPage>(`/gifs/trending?page=${page}`);
+
+export const searchGifs = (q: string, page = 1) => get<GifPage>(`/gifs/search?q=${encodeURIComponent(q)}&page=${page}`);
+
+export const getGifFavorites = () => get<{ ids: string[]; gifs: Gif[] }>("/me/gif-favorites");
+
+export const addGifFavorite = (id: string) => post("/me/gif-favorites", { id });
+
+export const removeGifFavorite = (id: string) => del(`/me/gif-favorites/${encodeURIComponent(id)}`);
+
+/** As a GIF is sent in a channel (never a DM): the provider hears of it, and its embed is ready. */
+export const shareGif = (id: string, q: string) => post<{ url: string }>("/gifs/share", { id, q });

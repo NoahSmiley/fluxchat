@@ -147,9 +147,12 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   kept from the size the server records, before it loads), two side by side, three as one and two,
   four as a square, in a 400 x 300 box; more start another gallery. A sticker stands alone: its
   image 160px on its long side, at its own shape, no card, its name on hover (64px in search
-  results); one no longer in the server's set says "Sticker", muted. Mentions of you get a blue
-  bar and tint; your own messages never do, @here and @everyone included. Times read "3:41 PM",
-  with "Yesterday" and dates in dividers.
+  results); one no longer in the server's set says "Sticker", muted. A GIF is its link, which its
+  embed replaces: a looping, muted video with a small GIF mark, the provider not named. In a DM
+  someone else's GIF is a quiet tile instead (a hairline card: the GIF mark, its title read from
+  the link, and Show), which loads nothing until Show; the GIF you sent shows the animation your
+  picker loaded. Mentions of you get a blue bar and tint; your own messages never do, @here and
+  @everyone included. Times read "3:41 PM", with "Yesterday" and dates in dividers.
 - **Message formatting** reads Discord's marks, since that is what people type, and draws them in
   the app's type (`src/components/chat/formatting/formatting.css`). Code, fenced or inline, is never
   formatted. A backslash keeps a mark as typed (`\*`).
@@ -233,9 +236,12 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   you aren't looking says "Forwarded to plans." in a notice.
 - **Notices** over the bottom of the messages ("That message was deleted.", a refused pin) are one
   line on a raised pill for four seconds, above "Jump to present" when that shows.
-- **Composer**: one field with attach on the left and emoji plus send inside on the right; send is an
-  icon that enables with text. Enter sends. The line above it says who is typing; while the gateway
-  is down it says "Reconnecting…" instead, and a message sent meanwhile stays in the field. No
+- **Composer**: one field with attach on the left and GIF, emoji and send inside on the right; send
+  is an icon that enables with text. Enter sends. The GIF button (a "GIF" mark drawn on lucide's
+  grid) opens the picker on GIFs, the emoji button on Emoji; members see the GIF button only while
+  GIFs are on, admins also while the server needs a key. The line above it says who is typing;
+  while the gateway is down it says "Reconnecting…" instead, and a message sent meanwhile stays in
+  the field. No
   formatting toolbar: Mod+B, Mod+I and Mod+U put the selection between `**`, `*` or `__` and keep
   it selected (again takes them out), or put the pair at the caret, which ends up between them. The
   field shows the marks as typed; the webview's own rich-text bold and italics never apply. In a
@@ -248,12 +254,19 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   as rows between hairlines, and Cancel (ghost) and Post (primary). Post enables once the poll is
   one the server takes; empty answer fields are left out. An answer given twice (any case) marks
   its field in `--danger` and says "Each answer can be given only once."
-- **The composer's picker** has tabs along its top, a small segmented control: Emoji and Stickers
-  (the reaction picker stays emoji only). Each tab's search field takes focus as it opens. Stickers
+- **The composer's picker** has tabs along its top, a small segmented control: Emoji, Stickers and
+  GIFs (the reaction picker stays emoji only). Each tab's search field takes focus as it opens. Stickers
   shows the server's set as a grid of 80px tiles, the ones you sent lately first (kept on this
   computer), with the hovered one's name in the footer; picking one sends it at once, on its own,
   with the reply quote when replying, and the draft stays in the field. An empty set says "No
   stickers yet." (admins are told where to add them), a search with no match "No stickers match".
+  GIFs: "Search KLIPY" (the provider's name, which KLIPY requires), and below it your favorites then
+  trending, or a search's results (searched as you stop typing), as two columns of 156px, each
+  GIF at its own shape and in the shorter column, its size known before it loads, more as you
+  scroll. A star on a GIF's corner, on hover, keeps it as a favorite (the accent while kept).
+  Picking one sends it at once, as a sticker goes. A search with no match says "No GIFs match"; a
+  failure says so in one line with Retry. While GIFs are off, admins' tab says, in two lines, that
+  the server needs a KLIPY key and where it goes.
 - **Sidebar**: rooms live with the channels and show who is in them and who is speaking, not a card
   pinned to the bottom. When connected, the voice panel at the bottom shows the room, the
   connection's grade (the figures on hover), mute, deafen and disconnect. While your connected

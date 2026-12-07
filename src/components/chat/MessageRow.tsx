@@ -192,6 +192,7 @@ export const MessageRow = memo(function MessageRow({
           serverPreviews={serverPreviews}
           suppressed={msg.suppressEmbeds}
           compact={searchResult}
+          dm={dm}
           onRemove={own && !searchResult && onRemoveEmbeds ? (skip) => onRemoveEmbeds(id, skip) : undefined}
         />
       )}

@@ -87,6 +87,13 @@
   the open included (in the list, their notifications and the reply quotes they write; newer apps
   hide a spoiler in such a quote when they show it).
 - A deleted sticker's upload stays on disk and at its address, as a deleted custom emoji's does.
+- GIFs through KLIPY wait for KLIPY's written approval: its terms forbid a server calling its API and
+  streaming its media, as Flux does, unless it approves (docs.klipy.com/integration-requirements).
+  The KLIPY client has only met a local server shaped like KLIPY's documented API, never KLIPY.
+  Then: a production key with ads left off, and `GIF_PROVIDER=klipy` and `GIF_API_KEY` on the server
+  (README, "GIFs").
+- A GIF sent in a DM shows its animation to its sender only in the app that sent it, until it
+  restarts (it is kept in memory); elsewhere the sender sees the tile, as the other person does.
 
 ## Features
 

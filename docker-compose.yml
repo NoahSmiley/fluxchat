@@ -24,6 +24,11 @@ services:
       LIVEKIT_URL: ${LIVEKIT_URL:?required}
       SPOTIFY_CLIENT_ID: ${SPOTIFY_CLIENT_ID:-}
       SPOTIFY_REDIRECT_URI: ${SPOTIFY_REDIRECT_URI:-http://127.0.0.1:3001/api/spotify/callback}
+      # GIFs through KLIPY: off until GIF_PROVIDER=klipy and GIF_API_KEY are set (README, "GIFs").
+      GIF_PROVIDER: ${GIF_PROVIDER:-}
+      GIF_API_KEY: ${GIF_API_KEY:-}
+      GIF_CONTENT_FILTER: ${GIF_CONTENT_FILTER:-low}
+      GIF_LOCALE: ${GIF_LOCALE:-}
     depends_on:
       - livekit
     # Docker keeps container logs without limit by default; keep five files of 10 MB.
