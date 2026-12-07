@@ -93,6 +93,56 @@ async fn an_upload_is_served_back_by_its_id() {
     assert_eq!(res.json::<Value>()["error"], "File not found");
 }
 
+/// Video players on Apple platforms (AVFoundation, under the iPhone app and WebKit on a Mac) fetch
+/// a file in byte ranges, and play nothing from a server that won't answer them.
+#[tokio::test]
+async fn a_file_is_served_in_the_byte_ranges_asked_for() {
+    let (server, pool) = common::setup().await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
+    let bytes: Vec<u8> = (0u8..100).collect();
+    let id = upload(&server, &token, "clip.mp4", "video/mp4", bytes.clone())
+        .await
+        .json::<Value>()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let url = format!("/api/files/{id}/clip.mp4");
+
+    // Whole: its length, and word that ranges are taken.
+    let res = server.get(&url).await;
+    res.assert_status_ok();
+    assert_eq!(res.as_bytes().as_ref(), &bytes[..]);
+    assert_eq!(res.header("content-length"), "100");
+    assert_eq!(res.header("accept-ranges"), "bytes");
+
+    // The first two bytes: what AVFoundation asks before anything else.
+    let res = server.get(&url).add_header("range", "bytes=0-1").await;
+    res.assert_status(StatusCode::PARTIAL_CONTENT);
+    assert_eq!(res.as_bytes().as_ref(), &bytes[0..2]);
+    assert_eq!(res.header("content-range"), "bytes 0-1/100");
+    assert_eq!(res.header("content-length"), "2");
+    assert_eq!(res.header("content-type"), "video/mp4");
+
+    // From the middle to the end, and the last few.
+    let res = server.get(&url).add_header("range", "bytes=40-").await;
+    res.assert_status(StatusCode::PARTIAL_CONTENT);
+    assert_eq!(res.as_bytes().as_ref(), &bytes[40..]);
+    assert_eq!(res.header("content-range"), "bytes 40-99/100");
+    let res = server.get(&url).add_header("range", "bytes=-5").await;
+    assert_eq!(res.as_bytes().as_ref(), &bytes[95..]);
+    assert_eq!(res.header("content-range"), "bytes 95-99/100");
+
+    // Past the end: nothing, and how long the file is.
+    let res = server.get(&url).add_header("range", "bytes=100-").await;
+    res.assert_status(StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(res.header("content-range"), "bytes */100");
+
+    // Several at once: the whole file, which a server may always send instead.
+    let res = server.get(&url).add_header("range", "bytes=0-1,5-6").await;
+    res.assert_status_ok();
+    assert_eq!(res.as_bytes().as_ref(), &bytes[..]);
+}
+
 /// A `width` x `height` image in `format`.
 fn image_bytes(width: u32, height: u32, format: image::ImageFormat) -> Vec<u8> {
     let mut out = std::io::Cursor::new(Vec::new());
