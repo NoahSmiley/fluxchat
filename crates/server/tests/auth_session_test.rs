@@ -93,3 +93,89 @@ async fn get_session_is_null_without_a_valid_session() {
         .unwrap();
     assert!(session(Some(token)).await.is_null());
 }
+
+/// A session's expiry and when it was last written.
+async fn session_times(pool: &sqlx::SqlitePool, token: &str) -> (String, String) {
+    sqlx::query_as(r#"SELECT expiresAt, updatedAt FROM "session" WHERE token = ?"#)
+        .bind(token)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// Sets when the session ends, and marks it as last written long ago.
+async fn expire_at(pool: &sqlx::SqlitePool, token: &str, at: chrono::DateTime<chrono::Utc>) {
+    sqlx::query(r#"UPDATE "session" SET expiresAt = ?, updatedAt = 'long ago' WHERE token = ?"#)
+        .bind(at.to_rfc3339())
+        .bind(token)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// Whether `expires_at` is 30 days from now, to the minute.
+fn thirty_days_out(expires_at: &str) -> bool {
+    let expires_at = chrono::DateTime::parse_from_rfc3339(expires_at).unwrap();
+    let wanted = chrono::Utc::now() + chrono::Duration::days(30);
+    (wanted - expires_at.to_utc()).num_seconds().abs() < 60
+}
+
+/// A session in use slides: with less than 29 days left, a request extends it to 30 days from
+/// now, over REST and when the gateway signs in.
+#[tokio::test]
+async fn a_session_in_use_is_extended_once_it_is_due() {
+    let (server, pool) = setup().await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
+    expire_at(&pool, &token, chrono::Utc::now() + chrono::Duration::days(28)).await;
+
+    server
+        .get("/api/servers")
+        .authorization_bearer(&token)
+        .await
+        .assert_status_ok();
+    let (expires_at, updated_at) = session_times(&pool, &token).await;
+    assert!(thirty_days_out(&expires_at), "{expires_at}");
+    assert_ne!(updated_at, "long ago");
+
+    let (base, pool) = common::ws_helpers::start_server().await;
+    let (_, token) = common::create_test_user(&pool, "bob").await;
+    expire_at(&pool, &token, chrono::Utc::now() + chrono::Duration::hours(1)).await;
+    let _gateway = common::ws_helpers::ws_connect(&base, &token).await;
+    let (expires_at, _) = session_times(&pool, &token).await;
+    assert!(thirty_days_out(&expires_at), "{expires_at}");
+}
+
+/// A session with more than 29 days left isn't written: at most one write a day per session.
+#[tokio::test]
+async fn a_fresh_session_is_not_rewritten() {
+    let (server, pool) = setup().await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
+    let fresh = chrono::Utc::now() + chrono::Duration::days(29) + chrono::Duration::hours(1);
+    expire_at(&pool, &token, fresh).await;
+    let before = session_times(&pool, &token).await;
+
+    for _ in 0..3 {
+        server
+            .get("/api/servers")
+            .authorization_bearer(&token)
+            .await
+            .assert_status_ok();
+    }
+    assert_eq!(session_times(&pool, &token).await, before);
+}
+
+/// An expired session stays refused, and isn't brought back.
+#[tokio::test]
+async fn an_expired_session_stays_refused() {
+    let (server, pool) = setup().await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
+    expire_at(&pool, &token, chrono::Utc::now() - chrono::Duration::minutes(1)).await;
+    let before = session_times(&pool, &token).await;
+
+    server
+        .get("/api/servers")
+        .authorization_bearer(&token)
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    assert_eq!(session_times(&pool, &token).await, before);
+}

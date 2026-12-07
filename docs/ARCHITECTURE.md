@@ -56,7 +56,9 @@ Sign-in is single sign-on through Athion (`ATHION_URL`); Flux has no passwords.
    community ("flux", with a `general` channel) and owns it; everyone after joins it as a member.
 3. The server returns a Flux session token valid for 30 days. The client keeps it in `localStorage`
    (`flux-session-token`) and sends it as a bearer token on REST calls and as `?token=` when it opens
-   the gateway.
+   the gateway. A session in use slides: a request or gateway sign-in with less than 29 days left
+   extends it to 30 days from then (`auth::authenticate`, so at most one write a day per session).
+   One unused for 30 days ends, and stays refused.
 
 Flux does not restrict who may join: anyone Athion lets through gets an account in the community.
 
