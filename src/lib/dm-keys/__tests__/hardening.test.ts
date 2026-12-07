@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import { ApiError } from "@/lib/api/base.js";
 import { loadAccount, saveAccount } from "../local.js";
-import { AFTER_REPLACED, ApprovalNeeded, COPIED, SendHeld, ServerBehind } from "../account.js";
+import { AFTER_REPLACED, ApprovalNeeded, CantPutBack, COPIED, SendHeld, ServerBehind } from "../account.js";
 import { deriveDMKey, encryptV2, messageHeader, newMessageId } from "@/lib/crypto.js";
 import {
   aad, exportPair, fromBase64, generateDeviceKey, generateEcdhPair, generateSigningKey, importAesKey, importPrivate, importPublic, keyId,
@@ -546,6 +546,50 @@ describe("DM keys, hardened", () => {
     await server.settle();
     await pc.signIn("alice");
     expect({ pc: pc.account.mode, removed: pc.account.local!.removedDevices }).toEqual({ pc: "ready", removed: [laptopId] });
+  });
+
+  it("doesn't take a server whose copy names a key it never held for one gone back: it sends nothing, writes nothing and offers its recovery key, not Put mine back", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const pc = new Computer(server, "PC");
+    const laptop = new Computer(server, "Laptop");
+    const bobPc = new Computer(server, "Bob's PC");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    for (const c of [pc, laptop]) {
+      await c.signIn("alice");
+      await c.account.unlock(recovery);
+    }
+    await bobPc.signIn("bob");
+    await bobPc.account.setUp(generateRecoveryKey());
+    await mac.send(DM, "bob", "hi");
+    await server.settle();
+    const alice = server.user("alice");
+    const snapshot = { backups: [...alice.backups], current: alice.current, history: new Map(alice.history), verifiers: new Map(alice.verifiers) };
+    // The PC writes once more (it meets Carol), then sleeps; the Mac removes the laptop.
+    server.dm("dm-a-carol", "alice", "carol");
+    await new Computer(server, "Carol's PC").signIn("carol");
+    await pc.account.safetyCodeFor("carol");
+    await server.settle();
+    pc.goOffline();
+    const newRecovery = generateRecoveryKey();
+    await mac.account.removeDevice(laptop.account.local!.deviceId, newRecovery, server.approve("alice"));
+    await server.settle();
+    // The server goes back; the Mac puts its version back (under a lower number than the PC's).
+    Object.assign(alice, snapshot);
+    alice.removedDevices.clear();
+    await mac.signIn("alice");
+    await mac.account.restoreServer(server.approve("alice"));
+    await server.settle();
+    await pc.signIn("alice");
+    expect({ alert: pc.account.alert, offer: await pc.account.restoreChange() }).toEqual({ alert: "untrusted-backup", offer: null });
+    await expect(pc.send(DM, "bob", "from the PC")).rejects.toThrow(/newer encryption key/);
+    await expect(pc.account.replaceRecoveryKey(generateRecoveryKey())).rejects.toThrow(/can't check/);
+    await expect(pc.account.restoreServer(server.approve("alice"))).rejects.toBeInstanceOf(CantPutBack);
+    // Its recovery key (the removal's) brings it in.
+    expect(await pc.account.unlock(newRecovery)).toEqual({ ok: true });
+    expect(pc.account.ring!.current).toBe(mac.account.ring!.current);
   });
 
   it("takes someone as set up once a message of theirs says so, whatever the server says after", async () => {
