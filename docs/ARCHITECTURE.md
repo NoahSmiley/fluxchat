@@ -1012,10 +1012,12 @@ notifications with the app badge; voice and DMs come later.
   installer and the macOS DMG, signs the updater artifacts with the minisign key whose public half is in
   `tauri.conf.json`, and publishes a GitHub release with `latest.json`. Beta and RC tags become
   prereleases and refresh the rolling `latest-beta` release, which clients on the beta channel follow.
-  Release builds bake in the server address from `.env.production`.
+  Release builds bake in the server address from `.env.production`. Every push to `next` runs
+  `.github/workflows/build.yml`, which builds both installers the same way but unsigned and keeps them
+  on the run for two weeks, to try on real machines before tagging.
 - **The installers' look** (docs/DESIGN.md, "Installers"). The DMG's window is `bundle.macOS.dmg` in
   `tauri.conf.json` with its background in `src-tauri/dmg/background.tiff`. Tauri lays that window out
-  with Finder and skips the step whenever `CI` is set, so the release workflow sets
+  with Finder and skips the step whenever `CI` is set, so both workflows set
   `TAURI_BUNDLER_DMG_IGNORE_CI=true`. The Windows installer is built from `src-tauri/windows/installer.nsi`
   (`bundle.windows.nsis.template`): Tauri's own template from the pinned CLI with only its page layer
   changed, each change marked "Flux:", and the pages in `src-tauri/windows/flux-ui.nsh` (the installer

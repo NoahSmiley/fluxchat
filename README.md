@@ -107,7 +107,8 @@ Icons are generated from `src-tauri/icons/flux-icon.svg` with `npx tauri icon sr
 
 The installers' look (the DMG's window and background, the Windows installer's pages) is in
 `src-tauri/dmg` and `src-tauri/windows`, drawn by `scripts/installer-art`; docs/ARCHITECTURE.md, "The
-installers' look", says how it is built and kept in step with the Tauri CLI.
+installers' look", says how it is built and kept in step with the Tauri CLI. Each push to `next` builds
+both installers, unsigned, as artifacts of the Build workflow's run.
 
 ## Deploying the server
 
