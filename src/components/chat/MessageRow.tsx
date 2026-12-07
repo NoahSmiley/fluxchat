@@ -1,10 +1,11 @@
 import { memo, useCallback, useMemo, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import type { Attachment, CustomEmoji, Embed, ForwardedMessage } from "@/types/shared.js";
+import type { Attachment, CustomEmoji, Embed, ForwardedMessage, Poll } from "@/types/shared.js";
 import type { ReactionGroup } from "@/stores/chat/types.js";
 import { Avatar, Tooltip } from "@/components/ui/index.js";
 import { MessageAttachments } from "./MessageAttachments.js";
 import { MessageEditor } from "./MessageEditor.js";
 import { MessageEmbeds } from "./embeds/MessageEmbeds.js";
+import { PollCard, PollMark } from "./polls/PollCard.js";
 import { glideReactions, Reactions } from "./Reactions.js";
 import { visibleEmbeds, type RenderedMessage } from "./renderMessage.js";
 import { restoreSpoilers } from "./formatting/spoilers.js";
@@ -27,6 +28,8 @@ export interface MessageRowProps {
     pinnedAt?: string; pinnedBy?: string;
     /** A forward: it shows this snapshot of the original instead of its own text, files and embeds. */
     forward?: ForwardedMessage;
+    /** A poll: the message's text is its question. */
+    poll?: Poll;
   };
   /**
    * A channel message: links the server hasn't unfurled yet are asked for there. Never for a DM,
@@ -160,8 +163,12 @@ export const MessageRow = memo(function MessageRow({
           forwarder={authorName}
           trailing={msg.pinnedAt && msg.pinnedBy && <PinMark by={nameOf?.(msg.pinnedBy) ?? "an admin"} />}
         />
+      ) : msg.poll && !searchResult ? (
+        // Polls: the card shows the question.
+        <PollCard messageId={id} poll={msg.poll} questionHtml={body.html} own={own} selfId={selfId} nameOf={nameOf} />
       ) : (
         <div className="msg-body" data-emoji-only={body.emojiOnly || undefined} data-link-only={body.linkOnly || undefined}>
+          {msg.poll && <PollMark />}
           <span ref={showText} dangerouslySetInnerHTML={html} />
           {msg.editedAt && (
             <Tooltip content={`Edited ${formatFullDate(msg.editedAt)}`}>
@@ -173,7 +180,7 @@ export const MessageRow = memo(function MessageRow({
       )}
       {/* Search results show photos as small thumbnails. */}
       {!msg.forward && !!msg.attachments?.length && <MessageAttachments attachments={msg.attachments} compact={searchResult} />}
-      {!msg.forward && (body.urls.length > 0 || !!msg.embeds?.length) && (
+      {!msg.forward && !msg.poll && (body.urls.length > 0 || !!msg.embeds?.length) && (
         <MessageEmbeds
           links={body.urls}
           embeds={visibleEmbeds(msg.embeds, body)}

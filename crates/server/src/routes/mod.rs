@@ -188,7 +188,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             post(emojis::add_custom_favorite).delete(emojis::remove_custom_favorite),
         )
         // Pins
-        .route("/channels/{channelId}/pins", get(messages::list_pins));
+        .route("/channels/{channelId}/pins", get(messages::list_pins))
+        // Polls.
+        .route("/messages/{messageId}/poll", get(crate::polls::get_poll));
 
     Router::new()
         .nest("/api/auth", auth_routes)

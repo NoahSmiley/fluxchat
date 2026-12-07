@@ -178,10 +178,25 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
     address a plain link to where it really goes. Direction controls are dropped from link text.
   - Reply quotes, the reply bar, previews and notifications are plain text: the marks gone, a
     masked link as its text, each spoiler as "Spoiler".
+- **Polls** (channels only) are a hairline card under the author's line, like an embed's and with
+  no color on its edge, up to 440px wide: the question (15px semibold, rendered like message text),
+  "Select one answer" or "Select one or more answers" in muted text, then the answers as 40px rows
+  with a radio or checkbox look (a picked row takes the accent line and a filled accent mark), and
+  the line under it: "12 votes · 3 hours left" in muted text, with End poll (ghost, for the
+  author and admins, after a confirmation) and Vote (primary, once an answer is picked). Before
+  you vote you see how many have voted, never the counts. After you vote, or at the end, each row
+  shows its share as a bar behind it, from the left (yours in `--accent-soft` with an accent
+  check after the answer, the others in `--bg-modifier-active`), its count (muted) and percentage
+  (tabular numbers, of the people who voted, so multiple choice can pass 100% in total), and on
+  hover who chose it ("You, tim and maya"); Vote becomes Remove vote. Ended, the line reads
+  "Ended · 12 votes" and nothing is left to press. Counts move live; a bar slides to its new
+  length. The card closes at its end on its own, keeping its height until the results come, so
+  the list never jumps. Notifications say "Poll: " and the question.
 - **Search** keeps what you searched for in its field (filters as tags), so the bar over the results
   says only how many there are ("No results" once, when there are none). Results mark the words
   that matched in `--selection` and show photos as 64px thumbnails. "Jump to message" on a result
-  leaves the search for the message in its channel, however far back it is.
+  leaves the search for the message in its channel, however far back it is. A poll shows as its
+  question after a small poll mark (16px, muted), without its card.
 - **Jumping to a message** (a search result, a pin) opens its channel, loads the history back to it
   (one request, the spinner at the top meanwhile) and brings it into view with the flash a reply
   quote's jump gives. The list stays whole down to the newest message, so "Jump to present" is the
@@ -221,7 +236,16 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   is down it says "Reconnecting…" instead, and a message sent meanwhile stays in the field. No
   formatting toolbar: Mod+B, Mod+I and Mod+U put the selection between `**`, `*` or `__` and keep
   it selected (again takes them out), or put the pair at the caret, which ends up between them. The
-  field shows the marks as typed; the webview's own rich-text bold and italics never apply.
+  field shows the marks as typed; the webview's own rich-text bold and italics never apply. In a
+  channel, attach is a "+" that opens a menu, Upload a file and Create poll, rather than a second
+  button in the row: it keeps the field's left edge as it was, and the menu has room for what else
+  comes there. Dropping and pasting files still attach at once.
+- **Create poll** is a small dialog: Question, Answers (two fields to start; Add answer, a ghost
+  button, adds up to ten, and each from the third has a remove button, the fields keeping one
+  width), then Allow multiple answers (a toggle) and Duration (1 hour to 1 week, 24 hours chosen)
+  as rows between hairlines, and Cancel (ghost) and Post (primary). Post enables once the poll is
+  one the server takes; empty answer fields are left out. An answer given twice (any case) marks
+  its field in `--danger` and says "Each answer can be given only once."
 - **Sidebar**: rooms live with the channels and show who is in them and who is speaking, not a card
   pinned to the bottom. When connected, the voice panel at the bottom shows the room, the
   connection's grade (the figures on hover), mute, deafen and disconnect. While your connected

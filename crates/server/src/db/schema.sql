@@ -317,4 +317,25 @@ CREATE TABLE IF NOT EXISTS "session_queue" (
     position INTEGER NOT NULL,
     created_at TEXT NOT NULL,
     source TEXT NOT NULL DEFAULT 'spotify'
+);
+
+-- Polls (crate::polls), in channels only: the message's content is the question. answers is a
+-- JSON array of the answer texts, multi allows more than one answer each. ends_at is when it
+-- closes on its own, ended_at when it closed (on time, or ended early by its author or an admin).
+CREATE TABLE IF NOT EXISTS "polls" (
+    message_id TEXT PRIMARY KEY REFERENCES "messages"(id) ON DELETE CASCADE,
+    question TEXT NOT NULL,
+    answers TEXT NOT NULL,
+    multi INTEGER NOT NULL DEFAULT 0,
+    ends_at TEXT NOT NULL,
+    ended_at TEXT
+);
+
+-- One row per answer a voter chose (one for a single-choice poll), by index into the answers.
+CREATE TABLE IF NOT EXISTS "poll_votes" (
+    message_id TEXT NOT NULL REFERENCES "polls"(message_id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    answer INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (message_id, user_id, answer)
 )

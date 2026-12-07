@@ -40,8 +40,9 @@ pub struct TestSignupRequest {
 
 /// Test deployments use auth secrets like "e2e-test-secret". Only a prefix
 /// counts: a random production secret can contain "e2e" (a hex one does about
-/// 1.5% of the time), and this endpoint signs anyone in as any email.
-fn is_test_deployment(auth_secret: &str) -> bool {
+/// 1.5% of the time), and this endpoint signs anyone in as any email. Polls take
+/// a duration in seconds there too (crate::polls).
+pub(crate) fn is_test_deployment(auth_secret: &str) -> bool {
     auth_secret.starts_with("e2e-") || auth_secret.starts_with("test-")
 }
 

@@ -10,6 +10,7 @@ import { IconButton } from "@/components/ui/index.js";
 import { Composer, type Mentionable } from "./Composer.js";
 import { fileIcon, formatFileSize } from "./MessageAttachments.js";
 import { useChatUi } from "./chatUiStore.js";
+import { openCreatePoll } from "./polls/CreatePollDialog.js";
 
 /** typing_start goes out at most this often while you type; the server times it out on its own. */
 const TYPING_RESEND_MS = 2_500;
@@ -144,12 +145,14 @@ export function MessageInput() {
       onSend={sendMessage}
       hasAttachments={pendingAttachments.length > 0}
       onAttach={(files) => files.forEach((file) => uploadFile(file))}
+      onCreatePoll={activeChannelId ? () => openCreatePoll(activeChannelId) : undefined}
       mentionables={mentionables}
       memberNames={memberNames}
       onTyping={typing}
       onStopTyping={stopTyping}
       onEditLast={() => {
-        const last = [...useChatStore.getState().messages].reverse().find((m) => m.senderId === selfId);
+        // A poll's text is its question, which can't be edited.
+        const last = [...useChatStore.getState().messages].reverse().find((m) => m.senderId === selfId && !m.poll);
         if (!last) return false;
         useChatUi.getState().startEditing(last.id);
         return true;

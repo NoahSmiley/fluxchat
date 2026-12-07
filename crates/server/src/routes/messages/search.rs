@@ -130,7 +130,8 @@ pub async fn search_server_messages(
     };
     sql.push(order).push_bind(MAX_RESULTS);
 
-    let messages = sql.build_query_as::<Message>().fetch_all(&state.db).await?;
+    let mut messages = sql.build_query_as::<Message>().fetch_all(&state.db).await?;
+    crate::polls::attach(&state.db, &user.id, &mut messages).await?;
     Ok(Json(SearchResults {
         items: with_attachments(&state.db, messages).await?,
     }))

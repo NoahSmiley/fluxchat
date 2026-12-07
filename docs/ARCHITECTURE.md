@@ -33,8 +33,9 @@ signs the tokens that admit them to a room.
   session token as `Authorization: Bearer`, or as the `better-auth.session_token` cookie (the name dates
   from the Better Auth days). CORS mirrors the request origin, with credentials. JSON answers go out
   brotli-compressed to clients that ask for it, as the desktop webviews do over TLS (`src/routes/mod.rs`).
-- **Startup.** Rooms are deleted on boot, because their cleanup timers only live in memory, and the
-  server logs whether `yt-dlp` is available.
+- **Startup.** Rooms are deleted on boot, because their cleanup timers only live in memory, open
+  polls get their end timers again ("Polls", below), and the server logs whether `yt-dlp` is
+  available.
 
 ## Authentication
 
@@ -345,17 +346,19 @@ SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─
 The gateway is one WebSocket per client at `/gateway`. Messages are JSON objects tagged by a snake_case
 `type`; the client-side union is in `src/types/shared.ts`, the server side in `ws/events/`.
 
-- **Client to server:** sending, editing and deleting channel messages, typing, reactions, channel
-  subscriptions (`join_channel`/`leave_channel`), DMs, voice room join/leave, status and activity
-  updates, room knocks, soundboard plays, Spotify playback control, the calls' MLS messages (`e2ee_*`,
-  see `docs/E2EE.md`), linking a computer to an account (`dm_link`), pinning
-  (`pin_message`/`unpin_message`), forwarding (`forward_message`), and `ping`.
+- **Client to server:** sending, editing and deleting channel messages (a poll is sent as a message),
+  typing, reactions, channel subscriptions (`join_channel`/`leave_channel`), DMs, voice room
+  join/leave, status and activity updates, room knocks, soundboard plays, Spotify playback control,
+  the calls' MLS messages (`e2ee_*`, see `docs/E2EE.md`), linking a computer to an account
+  (`dm_link`), pinning (`pin_message`/`unpin_message`), forwarding (`forward_message`), poll votes
+  and ending a poll (`poll_vote`, `poll_end`), and `ping`.
 - **Server to client:** the resulting messages, edits, deletions, reactions and typing; presence; room
   occupancy (`voice_state`) and room events (created, deleted, locked, knock, invite, forced move);
   member, profile, channel and server updates; Spotify queue and playback sync; soundboard plays; the
   calls' MLS messages, relayed in order; DM key changes (`dm_key_changed`, `dm_key_backup_changed`,
   `dm_key_share`) and linking messages (`dm_link`), relayed between one user's own connections only;
-  pins (`message_pin`).
+  pins (`message_pin`); polls' voter counts and results (`poll_update`, `poll_results`, to whom in
+  "Polls").
 - **Refusals** come back as an `error` event with a plain sentence and nothing else. The client logs
   them, except after a request the user should hear the answer to (pinning, forwarding): the next
   error within five seconds shows as a notice over the messages (`src/stores/chat/notice.ts`).
@@ -424,6 +427,47 @@ them to the channel's subscribers. Loading history, search and everything else g
 - **Direct messages** reach the server only as ciphertext (next section). DM search therefore runs on the
   client: it fetches the newest 500 messages of the conversation, without the search words, decrypts them
   and filters locally.
+
+## Polls
+
+A poll is a channel message (`crates/server/src/polls.rs`, the gateway side in
+`ws/handler/polls.rs`). DMs have none: the server can't read a DM, so it couldn't count one.
+
+- **Data.** The message's `content` is the question, so search, notifications and older apps read
+  it. `polls` holds the poll by its message (`message_id`, deleted with it): the question again,
+  the answers as a JSON array, `multi`, `ends_at`, and `ended_at` once it has closed. `poll_votes`
+  has a row per answer a voter chose (`message_id`, `user_id`, the answer's index, `created_at`),
+  one row for single choice.
+- **Posting.** `send_message` carries an optional `poll` (`question`, `answers`, `multi`,
+  `durationHours`). The server checks it as the Create poll dialog does: a question of up to 300
+  characters; 2 to 10 answers, trimmed, each 1 to 55 characters, none given twice (any case); a
+  duration of 1, 4, 8, 24 (the default), 72 or 168 hours; no files. The message, its search entry
+  and its poll are stored in one transaction and go out as the usual `message` event, the poll in
+  it with no results. Its links aren't unfurled, and its text can't be edited (it is the
+  question). Test deployments (as test-signup) also take `durationSeconds`, so tests can see a poll
+  end.
+- **Voting.** Anyone who can read the channel votes, with `poll_vote` (`messageId`, `answers` as
+  indexes; a new vote replaces the earlier one, none takes it back), until the poll ends: the check
+  that it is open and the write are one transaction, so no vote lands after the end, and a poll
+  whose time is up counts as ended before its timer has recorded it.
+- **Who sees what.** Each answer's count and who chose it go only to people who have voted, and
+  to everyone once the poll has ended; how many have voted goes to everyone. The server keeps to
+  this everywhere it hands out a poll:
+  - History pages and search attach each message's poll as its reader may see it (`question`,
+    `answers`, `multi`, `endsAt`, `ended`, `voterCount`, and `results` per answer, `count` and
+    `voterIds`, only for a voter or at the end), all of a page's polls from one query
+    (`polls::attach`). `GET /api/messages/{id}/poll` answers the same. A list that doesn't attach
+    polls shows a poll as its question, never its results.
+  - After a vote the voters' connections get `poll_results` (each answer's votes and the voter
+    count), only voters still in the server; then everyone subscribed to the channel gets
+    `poll_update` (`voterCount` alone). Someone who took their vote back gets `poll_update` with
+    `voted: false` on all their connections, which takes the results off their screens.
+  - At the end, early or on time, everyone subscribed gets `poll_results` with `ended: true`.
+- **Ending.** The author, or an admin, ends a poll early with `poll_end`. Each open poll has a
+  timer of its own that ends it at `ends_at` (a task asleep until then, not a polling loop); the
+  timers live in memory, so the server sets them again at startup, and one whose time passed while
+  it was down ends at once. The apps close a poll at its end themselves too, and ask
+  `GET /api/messages/{id}/poll` if the results haven't come over the gateway.
 
 ## End-to-end encryption
 

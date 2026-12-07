@@ -21,7 +21,7 @@ pub async fn list_pins(
     Path(channel_id): Path<String>,
 ) -> AppResult<Json<Vec<MessageWithAttachments>>> {
     membership::require_channel_access(&state.db, &user.id, &channel_id).await?;
-    let pinned: Vec<Message> = sqlx::query_as(
+    let mut pinned: Vec<Message> = sqlx::query_as(
         "SELECT * FROM messages WHERE channel_id = ? AND pinned_at IS NOT NULL
          ORDER BY pinned_at DESC LIMIT ?",
     )
@@ -29,5 +29,7 @@ pub async fn list_pins(
     .bind(MAX_PINS)
     .fetch_all(&state.db)
     .await?;
+    // A pinned poll shows as the reader may see it (crate::polls::attach).
+    crate::polls::attach(&state.db, &user.id, &mut pinned).await?;
     Ok(Json(with_attachments(&state.db, pinned).await?))
 }

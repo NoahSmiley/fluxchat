@@ -2,7 +2,6 @@ import type { ActivityInfo, Channel, Message, WSServerEventOf } from "@/types/sh
 import { gateway } from "@/lib/ws.js";
 import { dbg } from "@/lib/debug.js";
 import { isUserMentioned } from "@/lib/mention.js";
-import { plainTextOf } from "@/lib/markdown.js";
 import { playMessageSound, showDesktopNotification, shouldNotifyChannel } from "@/lib/notifications.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useCryptoStore } from "@/stores/crypto.js";
@@ -12,6 +11,7 @@ import { useNotifStore } from "@/stores/notifications.js";
 import { handleSoundboardPlay, handleVoiceJoinLeave } from "@/stores/voice/gateway-sounds.js";
 import { channelSnapshots, updateSnapshotMessages, useChatStore } from "./store.js";
 import { handleMessagePin } from "./pins.js";
+import { handlePollResults, handlePollUpdate, notificationText } from "./polls.js";
 
 const { getState: get, setState: set } = useChatStore;
 
@@ -46,7 +46,7 @@ function handleMessage({ message, attachments }: WSServerEventOf<"message">) {
   if (isFromSelf || (msg.channelId === state.activeChannelId && document.hasFocus())) return;
   if (shouldNotifyChannel(msg.channelId, msg.content, channel?.parentId, self?.username)) {
     playMessageSound();
-    showDesktopNotification(state.members.find((m) => m.userId === msg.senderId)?.username ?? "Someone", plainTextOf(msg.content));
+    showDesktopNotification(state.members.find((m) => m.userId === msg.senderId)?.username ?? "Someone", notificationText(msg));
   }
 }
 
@@ -305,6 +305,10 @@ gateway.on((event) => {
     case "voice_join_leave": return handleVoiceJoinLeave(event);
     // Pins
     case "message_pin": return handleMessagePin(event);
+
+    // Polls.
+    case "poll_update": return handlePollUpdate(event);
+    case "poll_results": return handlePollResults(event);
 
     case "error": return dbg("chat", `Server error: ${event.message}`);
   }

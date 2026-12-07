@@ -1,11 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { AtSign, ClipboardPaste, Paperclip, SendHorizontal, Smile, X } from "lucide-react";
+import { AtSign, ChartBarBig, ClipboardPaste, Paperclip, Plus, SendHorizontal, Smile, X } from "lucide-react";
 import type { PresenceStatus } from "@/types/shared.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useUIStore } from "@/stores/ui.js";
 import { gateway } from "@/lib/ws.js";
-import { Avatar, ContextMenu, IconButton, Popover, isMac, type AvatarStatus } from "@/components/ui/index.js";
+import { Avatar, ContextMenu, DropdownMenu, IconButton, Popover, isMac, type AvatarStatus } from "@/components/ui/index.js";
 import {
   getCharOffset, getDivPlainText, getTextBeforeCursor, insertLineBreak, setCursorAtOffset, setEditableText, twemojifyKeepingCaret,
 } from "@/lib/contentEditable.js";
@@ -43,6 +43,8 @@ export interface ComposerProps {
   hasAttachments?: boolean;
   /** Enables the attach button and pasting files. */
   onAttach?: (files: File[]) => void;
+  /** Polls (channels only): the attach button becomes a "+" menu with Upload a file and Create poll. */
+  onCreatePoll?: () => void;
   /** People to @mention. Omit to turn mentions off. */
   mentionables?: Mentionable[];
   /** The conversation's people, so a quote of a reply quotes only the reply (renderMessage's parseReply). */
@@ -72,7 +74,7 @@ const SPECIAL: { special: "everyone" | "here"; description: string }[] = [
  * the field, driven by the arrow keys while focus stays in the text.
  */
 export function Composer({
-  draftKey, placeholder, onSend, hasAttachments = false, onAttach, mentionables, memberNames, onTyping, onStopTyping, onEditLast, top, status,
+  draftKey, placeholder, onSend, hasAttachments = false, onAttach, onCreatePoll, mentionables, memberNames, onTyping, onStopTyping, onEditLast, top, status,
 }: ComposerProps) {
   const customEmojis = useChatStore((s) => s.customEmojis);
   const { spellcheck, showSendButton } = useUIStore(useShallow((s) => ({ spellcheck: s.spellcheck, showSendButton: s.showSendButton })));
@@ -355,7 +357,18 @@ export function Composer({
         <div className="composer-row">
           {onAttach && (
             <>
-              <IconButton label="Attach files" icon={<Paperclip />} size="sm" className="composer-attach" onClick={() => fileRef.current?.click()} />
+              {onCreatePoll ? (
+                <DropdownMenu
+                  aria-label="Upload a file or create a poll"
+                  trigger={<IconButton label="Upload a file or create a poll" icon={<Plus />} size="sm" className="composer-attach" />}
+                  items={[
+                    { label: "Upload a file", icon: <Paperclip />, onClick: () => fileRef.current?.click() },
+                    { label: "Create poll", icon: <ChartBarBig />, onClick: onCreatePoll },
+                  ]}
+                />
+              ) : (
+                <IconButton label="Attach files" icon={<Paperclip />} size="sm" className="composer-attach" onClick={() => fileRef.current?.click()} />
+              )}
               <input
                 ref={fileRef}
                 type="file"

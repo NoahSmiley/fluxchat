@@ -1,6 +1,7 @@
 import { ChatHeader } from "./ChatHeader.js";
 import { MessageList } from "./MessageList.js";
 import { MessageInput } from "./MessageInput.js";
+import { CreatePollHost } from "./polls/CreatePollDialog.js";
 
 export function ChatView() {
   return (
@@ -8,6 +9,7 @@ export function ChatView() {
       <ChatHeader />
       <MessageList />
       <MessageInput />
+      <CreatePollHost />
     </div>
   );
 }

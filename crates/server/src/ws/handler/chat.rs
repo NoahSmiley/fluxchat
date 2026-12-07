@@ -98,6 +98,7 @@ pub(super) async fn send_message(
         pinned_at: None,
         pinned_by: None,
         forward: None,
+        poll: None,
     };
     let attachments = match store_message(&state.db, &message, &attachment_ids).await {
         Ok(attachments) => attachments,
@@ -118,7 +119,7 @@ pub(super) async fn send_message(
         .broadcast_channel(
             &channel_id,
             &ServerEvent::Message {
-                message,
+                message: Box::new(message),
                 attachments,
             },
             None,
@@ -249,6 +250,11 @@ pub(super) async fn edit_message(
     // A forward shows the original as it was.
     if super::forward::is_forward(&state.db, &message_id).await? {
         send_error(state, conn, "A forwarded message can't be edited").await;
+        return Ok(());
+    }
+    // Polls: the text is the question, which votes were cast on.
+    if crate::polls::is_poll(&state.db, &message_id).await? {
+        send_error(state, conn, "A poll can't be edited").await;
         return Ok(());
     }
 

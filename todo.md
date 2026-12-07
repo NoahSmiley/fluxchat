@@ -108,6 +108,7 @@
 - DM calls, possibly group DMs as temporary end-to-end encrypted rooms.
 - Large files: expiring shares or owner approval above a size limit.
 - Uploaded audio files as a source in listening sessions, next to Spotify and YouTube.
-- Community events (polls, movie nights, drinking games) and small in-channel polls.
+- Community events (movie nights, drinking games). Polls exist in channels (docs/ARCHITECTURE.md,
+  "Polls"); DMs have none, since the server can't count what it can't read.
 - Recheck notification settings for channels nested in categories, which were reported as not
   inheriting correctly.

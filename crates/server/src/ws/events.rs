@@ -76,6 +76,9 @@ pub enum ClientEvent {
         content: String,
         #[serde(default)]
         attachment_ids: Vec<String>,
+        /// A poll (crate::polls): the message's content is then its question.
+        #[serde(default)]
+        poll: Option<crate::polls::NewPoll>,
     },
     EditMessage {
         message_id: String,
@@ -188,6 +191,18 @@ pub enum ClientEvent {
         #[serde(default)]
         snapshot: Option<ForwardSnapshot>,
     },
+    // Polls (crate::polls).
+    /// `answers` are indexes into the poll's answers and replace the voter's earlier ones; none
+    /// takes the vote back.
+    PollVote {
+        message_id: String,
+        #[serde(default)]
+        answers: Vec<usize>,
+    },
+    /// The poll's author or an admin ends it before its time.
+    PollEnd {
+        message_id: String,
+    },
     Ping,
 }
 
@@ -200,7 +215,9 @@ pub enum ClientEvent {
 )]
 pub enum ServerEvent {
     Message {
-        message: Message,
+        /// Boxed: a message (with its pin, forward and poll) is several times larger than any
+        /// other event, which every event would otherwise be sized for.
+        message: Box<Message>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<Attachment>,
     },
@@ -418,6 +435,25 @@ pub enum ServerEvent {
         channel_id: String,
         pinned_at: Option<String>,
         pinned_by: Option<String>,
+    },
+    // Polls (crate::polls).
+    /// How many people have voted in a poll, to everyone in its channel. With `voted: false`,
+    /// only to the connections of someone who took their vote back: its results go from there.
+    PollUpdate {
+        message_id: String,
+        channel_id: String,
+        voter_count: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        voted: Option<bool>,
+    },
+    /// Each answer's votes, in the answers' order: to the poll's voters after every vote, and to
+    /// everyone in its channel when it ends.
+    PollResults {
+        message_id: String,
+        channel_id: String,
+        voter_count: usize,
+        results: Vec<crate::polls::Tally>,
+        ended: bool,
     },
     Error {
         message: String,

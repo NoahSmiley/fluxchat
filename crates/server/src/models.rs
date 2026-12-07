@@ -117,6 +117,11 @@ pub struct Message {
     #[sqlx(json(nullable))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub forward: Option<Forward>,
+    /// The poll the message is, as the person it goes to may see it (crate::polls::attach).
+    /// Left out until attached, so a list that never attaches polls shows none, never results.
+    #[sqlx(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub poll: Option<crate::polls::PollView>,
 }
 
 /// The most messages a channel can have pinned.

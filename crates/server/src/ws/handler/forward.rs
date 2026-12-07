@@ -91,6 +91,7 @@ pub(super) async fn forward_message(
         pinned_at: None,
         pinned_by: None,
         forward: Some(forward),
+        poll: None,
     };
     if let Err(e) = store(db, &message, &files).await {
         tracing::error!("Forwarding {message_id} to {channel_id}: {e}");
@@ -102,7 +103,7 @@ pub(super) async fn forward_message(
     }
 
     let event = ServerEvent::Message {
-        message,
+        message: Box::new(message),
         attachments: files,
     };
     state

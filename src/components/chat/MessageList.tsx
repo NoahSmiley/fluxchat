@@ -235,8 +235,8 @@ export function MessageList() {
     return {
       canReact: !searching,
       canReply: !searching,
-      // A forward shows the original as it was.
-      canEdit: own && !searching && !msg.forward,
+      // A forward shows the original as it was; a poll's text is its question.
+      canEdit: own && !searching && !msg.forward && !msg.poll,
       canDelete: own,
       hasText: msg.content.trim().length > 0,
       canPin,

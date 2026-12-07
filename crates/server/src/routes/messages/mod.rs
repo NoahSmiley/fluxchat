@@ -99,7 +99,7 @@ pub async fn list_messages(
 ) -> AppResult<Json<MessagesPage>> {
     membership::require_channel_access(&state.db, &user.id, &channel_id).await?;
     let cursor = query.cursor.as_deref();
-    let page = match query.back_to.as_deref() {
+    let mut page = match query.back_to.as_deref() {
         Some(back_to) => jump::load_back_to(&state.db, &channel_id, cursor, back_to).await?,
         None => {
             PaginatedResponse::load(
@@ -111,6 +111,7 @@ pub async fn list_messages(
             .await?
         }
     };
+    crate::polls::attach(&state.db, &user.id, &mut page.items).await?;
     let ids: Vec<&str> = page.items.iter().map(|m| m.id.as_str()).collect();
     let reactions = reactions_for(&state.db, &ids).await?;
     Ok(Json(MessagesPage {

@@ -1,6 +1,6 @@
 import type {
   Attachment, Channel, CreateChannelRequest, CustomEmoji, DMChannel, DMMessage, Embed, EmojiFavorites,
-  ListeningSession, MemberRole, MemberWithUser, Message, MessagesPage, PaginatedResponse, ProfileUpdate, QueueItem, Reaction,
+  ListeningSession, MemberRole, MemberWithUser, Message, MessagesPage, PaginatedResponse, Poll, ProfileUpdate, QueueItem, Reaction,
   ReorderItem, Server, ServerWithRole, SessionUser, SoundboardSound, SpotifyAccount, SpotifyTrack,
   UpdateChannelRequest, UpdateServerRequest, UserProfile, YouTubeTrack
 } from "@/types/shared.js";
@@ -273,3 +273,7 @@ export function getMessagesBackTo(channelId: string, cursor: string | null, back
   if (cursor) params.set("cursor", cursor);
   return get<MessagesPage>(`/channels/${channelId}/messages?${params}`);
 }
+// Polls.
+
+/** A poll as you may see it now: asked for when its time is up and the results haven't come. */
+export const getPoll = (messageId: string) => get<Poll>(`/messages/${messageId}/poll`);

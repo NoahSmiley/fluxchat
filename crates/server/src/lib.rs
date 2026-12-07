@@ -8,6 +8,7 @@ pub mod error;
 pub mod limits;
 pub mod membership;
 pub mod models;
+pub mod polls;
 pub mod profile_images;
 pub mod reauth;
 pub mod rooms;

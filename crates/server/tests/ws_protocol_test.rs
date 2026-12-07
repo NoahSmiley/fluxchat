@@ -37,6 +37,7 @@ fn server_events() {
         pinned_at: None,
         pinned_by: None,
         forward: None,
+        poll: None,
     };
     let attachment = Attachment {
         id: s("a1"),
@@ -51,7 +52,7 @@ fn server_events() {
     };
     assert_eq!(
         encode(ServerEvent::Message {
-            message: message.clone(),
+            message: Box::new(message.clone()),
             attachments: vec![attachment]
         }),
         json!({"type": "message", "message": {"id": "m1", "channelId": "c1", "senderId": "u1", "content": "hi", "createdAt": "t0", "editedAt": null},
@@ -59,7 +60,7 @@ fn server_events() {
     );
     assert_eq!(
         encode(ServerEvent::Message {
-            message,
+            message: Box::new(message),
             attachments: vec![]
         }),
         json!({"type": "message", "message": {"id": "m1", "channelId": "c1", "senderId": "u1", "content": "hi", "createdAt": "t0", "editedAt": null}})
@@ -436,7 +437,7 @@ fn decode(value: Value) -> ClientEvent {
 fn client_events() {
     assert!(matches!(
         decode(json!({"type": "send_message", "channelId": "c1", "content": "x"})),
-        ClientEvent::SendMessage { channel_id, content, attachment_ids } if channel_id == "c1" && content == "x" && attachment_ids.is_empty()
+        ClientEvent::SendMessage { channel_id, content, attachment_ids, poll: None } if channel_id == "c1" && content == "x" && attachment_ids.is_empty()
     ));
     assert!(matches!(
         decode(json!({"type": "send_message", "channelId": "c1", "content": "x", "attachmentIds": ["a", "b"]})),

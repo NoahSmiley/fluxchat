@@ -165,6 +165,37 @@ export interface Embed {
   timestamp?: string;
 }
 
+/** One answer's votes. */
+interface PollTally {
+  count: number;
+  /** Who chose it, in the order they voted. */
+  voterIds: string[];
+}
+
+/**
+ * A poll as you may see it (the server's `polls`): each answer's votes only once you have voted, or
+ * once it has ended; how many have voted always.
+ */
+export interface Poll {
+  question: string;
+  answers: string[];
+  multi: boolean;
+  endsAt: string;
+  ended: boolean;
+  voterCount: number;
+  /** In the answers' order. */
+  results?: PollTally[];
+}
+
+/** A poll as its author posts it, with `send_message` (channels only). */
+export interface NewPoll {
+  question: string;
+  answers: string[];
+  multi: boolean;
+  /** 1, 4, 8, 24, 72 or 168. */
+  durationHours: number;
+}
+
 export interface Message {
   id: string;
   channelId: string;
@@ -182,6 +213,8 @@ export interface Message {
   pinnedBy?: string;
   /** A forward's copy of the original, which it shows; `content` then holds that text with the mentions defused. */
   forward?: ForwardedMessage;
+  /** The message is a poll, and `content` its question. */
+  poll?: Poll;
 }
 
 /**
@@ -351,7 +384,8 @@ export type E2EEServerEvent =
 
 export type WSClientEvent =
   | E2EEClientEvent
-  | { type: "send_message"; channelId: string; content: string; attachmentIds?: string[] }
+  /** With a poll, `content` is its question. */
+  | { type: "send_message"; channelId: string; content: string; attachmentIds?: string[]; poll?: NewPoll }
   | { type: "typing_start"; channelId: string }
   | { type: "typing_stop"; channelId: string }
   | { type: "join_channel"; channelId: string }
@@ -383,7 +417,10 @@ export type WSClientEvent =
   | {
     type: "forward_message"; messageId: string; channelId: string;
     snapshot?: { authorName: string; place?: string; content: string; createdAt: string };
-  };
+  }
+  // Polls: `answers` index the poll's answers and replace your earlier vote; none takes it back.
+  | { type: "poll_vote"; messageId: string; answers: number[] }
+  | { type: "poll_end"; messageId: string };
 
 export type WSServerEvent =
   | E2EEServerEvent
@@ -426,6 +463,11 @@ export type WSServerEvent =
   | { type: "dm_link"; from: number; payload: unknown }
   | { type: "error"; message: string }
   /** Pins: a message was pinned, or unpinned (both null). */
-  | { type: "message_pin"; messageId: string; channelId: string; pinnedAt: string | null; pinnedBy: string | null };
+  | { type: "message_pin"; messageId: string; channelId: string; pinnedAt: string | null; pinnedBy: string | null }
+  // Polls. How many have voted, to everyone in the channel; `voted: false` comes only to your own
+  // connections after you took your vote back.
+  | { type: "poll_update"; messageId: string; channelId: string; voterCount: number; voted?: false }
+  /** Each answer's votes: to voters after every vote, and to everyone when the poll ends. */
+  | { type: "poll_results"; messageId: string; channelId: string; voterCount: number; results: PollTally[]; ended: boolean };
 
 export type WSServerEventOf<T extends WSServerEvent["type"]> = Extract<WSServerEvent, { type: T }>;
