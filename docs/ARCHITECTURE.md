@@ -319,7 +319,7 @@ them to the channel's subscribers. Loading history, search and everything else g
   straight into `<img src>`). The server moves the data URLs an older database holds into files at
   startup.
 - **Link embeds** (`crates/server/src/embeds/`) are fetched by the server, from public addresses only, and cached in
-  `link_previews`. Their images go through the server's media proxy, `GET /api/embed-media/{id}?w=`:
+  `link_previews`, for channel messages; a DM's links never reach the server (docs/E2EE.md, "Links and search"). Their images go through the server's media proxy, `GET /api/embed-media/{id}?w=`:
   each is fetched once and kept under `UPLOAD_DIR/embed-media`, and served at the width it is shown,
   which the client asks for in device pixels (rounded up to 64, 160, 320, 480, 640, 840, 1280, 1920 or
   2560; 840 without `w`). Each width is made on first request and kept beside the original: scaled

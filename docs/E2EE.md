@@ -294,6 +294,12 @@ conversation fetches its newest 500 messages (`GET /api/dms/{id}/messages/search
 decrypted text on this computer: the search words aren't sent. Older apps still add them to the address
 as `q`, which the server ignores (a proxy in front of it may still log the address until they update).
 
+Links in a DM aren't sent to the server for a preview. A YouTube, Vimeo, SoundCloud or Spotify link
+gets that site's player, built on this computer from the link alone, at the embed address the server
+uses for channels (`src/components/chat/embeds/players.ts`). Nothing loads from the site until Play is
+pressed; then the site sees the link, as it would if the person opened it. Other links get no preview.
+Channel messages, which the server reads anyway, keep its previews.
+
 ## Modes
 
 Worked out on every gateway connection, per account and computer:
