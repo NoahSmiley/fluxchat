@@ -36,10 +36,12 @@ pub fn valid_nonce(nonce: &str) -> bool {
 pub fn lenient_nonce<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<String>, D::Error> {
-    Ok(match Option::<serde_json::Value>::deserialize(deserializer)? {
-        Some(serde_json::Value::String(nonce)) if valid_nonce(&nonce) => Some(nonce),
-        _ => None,
-    })
+    Ok(
+        match Option::<serde_json::Value>::deserialize(deserializer)? {
+            Some(serde_json::Value::String(nonce)) if valid_nonce(&nonce) => Some(nonce),
+            _ => None,
+        },
+    )
 }
 
 /// A send that was refused, as REST answers it (and the gateway's `error` says it).
@@ -80,7 +82,9 @@ pub struct Nonces(Mutex<HashMap<(String, String), (Instant, Stored)>>);
 
 impl Nonces {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(String, String), (Instant, Stored)>> {
-        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// The nonce's message, known or on its way, or a fresh claim on it. Forgets nonces older
@@ -360,6 +364,9 @@ mod tests {
         assert!(!Arc::ptr_eq(&first, &nonces.claim("u1", "n1", ttl)));
         // Past the two minutes, a nonce is new again.
         let again = nonces.claim("u1", "n3", ttl);
-        assert!(!Arc::ptr_eq(&again, &nonces.claim("u1", "n3", Duration::ZERO)));
+        assert!(!Arc::ptr_eq(
+            &again,
+            &nonces.claim("u1", "n3", Duration::ZERO)
+        ));
     }
 }

@@ -3,6 +3,8 @@ use sqlx::{sqlite::SqliteRow, FromRow, SqlitePool};
 
 /// Messages in a page.
 const PAGE_SIZE: usize = 50;
+/// Messages in a page of what came after a time (catching up).
+const CATCH_UP_SIZE: usize = 100;
 
 /// A page of a time-ordered list, oldest item first. `cursor` is the oldest
 /// item's timestamp; pass it back to fetch the page before this one.
@@ -50,6 +52,33 @@ impl<T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin> PaginatedResponse<T> {
         rows.reverse();
         Ok(Self {
             cursor: rows.first().map(|row| created_at(row).to_string()),
+            items: rows,
+            has_more,
+        })
+    }
+
+    /// The up to 100 of `table`'s rows whose `column` is `id` that are newer than `after`, oldest
+    /// first. `cursor` is then the newest one's timestamp, to pass as the next `after`, and
+    /// `has_more` says newer ones remain.
+    pub async fn load_after(
+        db: &SqlitePool,
+        (table, column, id): (&str, &str, &str),
+        after: &str,
+        created_at: impl Fn(&T) -> &str,
+    ) -> sqlx::Result<Self> {
+        let sql = format!(
+            "SELECT * FROM {table} WHERE {column} = ? AND created_at > ? ORDER BY created_at ASC LIMIT {}",
+            CATCH_UP_SIZE + 1
+        );
+        let mut rows: Vec<T> = sqlx::query_as(&sql)
+            .bind(id)
+            .bind(after)
+            .fetch_all(db)
+            .await?;
+        let has_more = rows.len() > CATCH_UP_SIZE;
+        rows.truncate(CATCH_UP_SIZE);
+        Ok(Self {
+            cursor: rows.last().map(|row| created_at(row).to_string()),
             items: rows,
             has_more,
         })

@@ -364,7 +364,11 @@ at once store one message; the second waits for the first and gets it back.
 
 - **Text channels** are stored in plaintext. That is deliberate: it enables server-side full-text search
   with SQLite FTS5 (`messages_fts`), with filters for sender, channel, content type, mentions and dates.
-  History pages are 50 messages, by cursor.
+  History pages are 50 messages, by cursor. A client catching up after a gap asks for what came
+  after a time instead (`?after=<createdAt>`): up to 100 newer messages, oldest first, in the same
+  page shape, `cursor` then being the newest one's `createdAt` for the next `after` (`after` and
+  `cursor` together are a 400). `GET /api/messages/{id}` gives one message as history does, with its
+  reactions, its channel's name and its sender, to members of its channel only (404 to anyone else).
 - **Attachments** are uploaded as multipart to `POST /api/upload`, written under `UPLOAD_DIR`, and served
   from `GET /api/files/{id}/{filename}`. Serving needs no session: the random attachment ID acts as the
   capability.

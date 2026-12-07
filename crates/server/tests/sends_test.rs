@@ -110,7 +110,9 @@ async fn a_send_with_a_nonce_is_stored_once_and_acknowledged_again() {
     let mut bob = s.subscribed(&s.bob.1).await;
 
     send_json(&mut alice, &send(&s.channel, "hello", Some(json!("n-1")))).await;
-    let echo = next(&mut alice, "message").await.expect("the sender's echo");
+    let echo = next(&mut alice, "message")
+        .await
+        .expect("the sender's echo");
     assert_eq!(echo["nonce"], "n-1");
     assert_eq!(echo["message"]["content"], "hello");
     let seen = next(&mut bob, "message").await.expect("bob's copy");
@@ -119,7 +121,9 @@ async fn a_send_with_a_nonce_is_stored_once_and_acknowledged_again() {
 
     // The same nonce again, as after a dropped connection: nothing stored, the sender told again.
     send_json(&mut alice, &send(&s.channel, "hello", Some(json!("n-1")))).await;
-    let again = next(&mut alice, "message").await.expect("acknowledged again");
+    let again = next(&mut alice, "message")
+        .await
+        .expect("acknowledged again");
     assert_eq!(again, echo);
     assert!(next(&mut bob, "message").await.is_none());
     assert_eq!(s.stored().await, 1);
@@ -186,12 +190,20 @@ async fn a_refused_send_answers_with_its_nonce() {
     drain_messages(&mut carol).await;
 
     let too_long = "x".repeat(9000);
-    send_json(&mut alice, &send(&s.channel, &too_long, Some(json!("n-long")))).await;
+    send_json(
+        &mut alice,
+        &send(&s.channel, &too_long, Some(json!("n-long"))),
+    )
+    .await;
     assert_eq!(
         next(&mut alice, "error").await,
         Some(json!({"type": "error", "message": "Message too long", "nonce": "n-long"}))
     );
-    send_json(&mut alice, &send("no-such-channel", "hi", Some(json!("n-gone")))).await;
+    send_json(
+        &mut alice,
+        &send("no-such-channel", "hi", Some(json!("n-gone"))),
+    )
+    .await;
     assert_eq!(
         next(&mut alice, "error").await,
         Some(json!({"type": "error", "message": "Channel not found", "nonce": "n-gone"}))
@@ -210,7 +222,11 @@ async fn a_refused_send_answers_with_its_nonce() {
     assert_eq!(s.stored().await, 0);
 
     // A refusal claims nothing: the nonce works for a send that is let through.
-    send_json(&mut alice, &send(&s.channel, "fixed", Some(json!("n-long")))).await;
+    send_json(
+        &mut alice,
+        &send(&s.channel, "fixed", Some(json!("n-long"))),
+    )
+    .await;
     let sent = next(&mut alice, "message").await.unwrap();
     assert_eq!(sent["nonce"], "n-long");
     assert_eq!(s.stored().await, 1);
@@ -222,26 +238,48 @@ async fn a_rest_send_is_a_history_item_sent_to_the_channel() {
     let mut bob = s.subscribed(&s.bob.1).await;
 
     let (status, item) = s
-        .post(&s.alice.1, &s.channel, json!({"content": "from a notification", "nonce": "r-1"}))
+        .post(
+            &s.alice.1,
+            &s.channel,
+            json!({"content": "from a notification", "nonce": "r-1"}),
+        )
         .await;
     assert_eq!(status, 201);
-    let keys: Vec<&str> = item.as_object().unwrap().keys().map(|k| k.as_str()).collect();
+    let keys: Vec<&str> = item
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(|k| k.as_str())
+        .collect();
     assert_eq!(
         keys,
-        ["channelId", "content", "createdAt", "editedAt", "id", "senderId"]
+        [
+            "channelId",
+            "content",
+            "createdAt",
+            "editedAt",
+            "id",
+            "senderId"
+        ]
     );
     assert_eq!(item["channelId"], s.channel);
     assert_eq!(item["senderId"], s.alice.0);
     assert_eq!(item["content"], "from a notification");
     assert!(item["editedAt"].is_null());
 
-    let seen = next(&mut bob, "message").await.expect("sent to the channel");
+    let seen = next(&mut bob, "message")
+        .await
+        .expect("sent to the channel");
     assert_eq!(seen["nonce"], "r-1");
     assert_eq!(seen["message"], item);
 
     // A repeat: 200 with the original, nothing stored or sent.
     let (status, again) = s
-        .post(&s.alice.1, &s.channel, json!({"content": "from a notification", "nonce": "r-1"}))
+        .post(
+            &s.alice.1,
+            &s.channel,
+            json!({"content": "from a notification", "nonce": "r-1"}),
+        )
         .await;
     assert_eq!((status, &again), (200, &item));
     assert!(next(&mut bob, "message").await.is_none());
@@ -250,7 +288,11 @@ async fn a_rest_send_is_a_history_item_sent_to_the_channel() {
     // With an upload, which it claims as on the gateway.
     let upload = common::create_test_attachment(&s.pool, &s.alice.0, "pic.png", "image/png").await;
     let (status, item) = s
-        .post(&s.alice.1, &s.channel, json!({"content": " ", "attachmentIds": [upload]}))
+        .post(
+            &s.alice.1,
+            &s.channel,
+            json!({"content": " ", "attachmentIds": [upload]}),
+        )
         .await;
     assert_eq!(status, 201);
     assert_eq!(item["attachments"][0]["id"], upload);
@@ -262,9 +304,24 @@ async fn a_rest_send_is_refused_as_the_gateway_refuses() {
     let s = Setup::default().await;
     let refusals = [
         (&s.alice.1, s.channel.as_str(), json!({"content": ""}), 400),
-        (&s.alice.1, s.channel.as_str(), json!({"content": "x".repeat(9000)}), 400),
-        (&s.alice.1, s.channel.as_str(), json!({"text": "no content"}), 400),
-        (&s.carol.1, s.channel.as_str(), json!({"content": "hi"}), 403),
+        (
+            &s.alice.1,
+            s.channel.as_str(),
+            json!({"content": "x".repeat(9000)}),
+            400,
+        ),
+        (
+            &s.alice.1,
+            s.channel.as_str(),
+            json!({"text": "no content"}),
+            400,
+        ),
+        (
+            &s.carol.1,
+            s.channel.as_str(),
+            json!({"content": "hi"}),
+            403,
+        ),
         (&s.alice.1, "no-such-channel", json!({"content": "hi"}), 404),
     ];
     for (token, channel, body, wanted) in refusals {
@@ -272,7 +329,9 @@ async fn a_rest_send_is_refused_as_the_gateway_refuses() {
         assert_eq!(status, wanted, "{body}: {answer}");
         assert!(answer["error"].is_string(), "{answer}");
     }
-    let (status, _) = s.post("not-a-session", &s.channel, json!({"content": "hi"})).await;
+    let (status, _) = s
+        .post("not-a-session", &s.channel, json!({"content": "hi"}))
+        .await;
     assert_eq!(status, 401);
     assert_eq!(s.stored().await, 0);
 }
@@ -285,7 +344,11 @@ async fn a_nonce_names_one_message_over_the_gateway_and_rest() {
     send_json(&mut alice, &send(&s.channel, "typed", Some(json!("both")))).await;
     let sent = next(&mut alice, "message").await.unwrap();
     let (status, item) = s
-        .post(&s.alice.1, &s.channel, json!({"content": "typed", "nonce": "both"}))
+        .post(
+            &s.alice.1,
+            &s.channel,
+            json!({"content": "typed", "nonce": "both"}),
+        )
         .await;
     assert_eq!((status, &item), (200, &sent["message"]));
 

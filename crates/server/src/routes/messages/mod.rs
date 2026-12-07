@@ -15,8 +15,10 @@ use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::membership;
 use crate::models::{
-    with_attachments, Message, MessageWithAttachments, PageQuery, PaginatedResponse, Reaction,
+    message_with_attachments, with_attachments, Message, MessageWithAttachments,
+    PaginatedResponse, Reaction,
 };
+use crate::profile_images;
 use crate::sending::{self, Sent};
 use crate::AppState;
 
@@ -90,21 +92,37 @@ async fn reactions_for(db: &SqlitePool, ids: &[&str]) -> sqlx::Result<Vec<Reacti
     sql.build_query_as().fetch_all(db).await
 }
 
-/// GET /api/channels/{channelId}/messages
+/// Which page of a channel's history: the newest, the one before `cursor`, or (catching up) the
+/// one after `after`.
+#[derive(Deserialize)]
+pub struct ChannelPageQuery {
+    cursor: Option<String>,
+    after: Option<String>,
+}
+
+/// GET /api/channels/{channelId}/messages[?cursor=|?after=]
+///
+/// Pages of 50, newest first by `cursor`; or with `after` (a `createdAt`), the up to 100 messages
+/// newer than it, oldest first, `cursor` then being the newest one's `createdAt` to pass as the
+/// next `after`. Not both (400).
 pub async fn list_messages(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(channel_id): Path<String>,
-    Query(query): Query<PageQuery>,
+    Query(query): Query<ChannelPageQuery>,
 ) -> AppResult<Json<MessagesPage>> {
+    fn created_at(message: &Message) -> &str {
+        &message.created_at
+    }
     membership::require_channel_access(&state.db, &user.id, &channel_id).await?;
-    let page = PaginatedResponse::load(
-        &state.db,
-        ("messages", "channel_id", &channel_id),
-        query.cursor.as_deref(),
-        |m: &Message| &m.created_at,
-    )
-    .await?;
+    let table = ("messages", "channel_id", channel_id.as_str());
+    let page = match (query.cursor.as_deref(), query.after.as_deref()) {
+        (Some(_), Some(_)) => return Err(AppError::bad_request("Pass cursor or after, not both")),
+        (cursor, None) => PaginatedResponse::load(&state.db, table, cursor, created_at).await?,
+        (None, Some(after)) => {
+            PaginatedResponse::load_after(&state.db, table, after, created_at).await?
+        }
+    };
     let ids: Vec<&str> = page.items.iter().map(|m| m.id.as_str()).collect();
     let reactions = reactions_for(&state.db, &ids).await?;
     Ok(Json(MessagesPage {
@@ -114,6 +132,67 @@ pub async fn list_messages(
             has_more: page.has_more,
         },
         reactions,
+    }))
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct ChannelName {
+    id: String,
+    name: String,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct Sender {
+    id: String,
+    username: String,
+    image: Option<String>,
+}
+
+/// One message with what showing it alone takes (a notification on the phone).
+#[derive(Serialize)]
+pub struct MessageView {
+    message: MessageWithAttachments,
+    reactions: Vec<Reaction>,
+    channel: ChannelName,
+    sender: Sender,
+}
+
+/// GET /api/messages/{messageId}
+///
+/// The message as history gives it, its reactions, its channel's name and its sender. 404 for a
+/// message outside the caller's channels, as for one that doesn't exist.
+pub async fn get_message(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    Path(message_id): Path<String>,
+) -> AppResult<Json<MessageView>> {
+    let not_found = || AppError::not_found("Message not found");
+    let message = message_with_attachments(&state.db, &message_id)
+        .await?
+        .ok_or_else(not_found)?;
+    let channel_id = &message.message.channel_id;
+    if membership::can_access_channel(&state.db, &user.id, channel_id).await? != Some(true) {
+        return Err(not_found());
+    }
+    let channel: ChannelName = sqlx::query_as("SELECT id, name FROM channels WHERE id = ?")
+        .bind(channel_id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(not_found)?;
+    let sender: Sender = sqlx::query_as(r#"SELECT id, username, image FROM "user" WHERE id = ?"#)
+        .bind(&message.message.sender_id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(not_found)?;
+    let reactions = reactions_for(&state.db, &[message_id.as_str()]).await?;
+    Ok(Json(MessageView {
+        message,
+        reactions,
+        channel,
+        sender: Sender {
+            image: profile_images::public(&state.config.public_url, sender.image),
+            ..sender
+        },
     }))
 }
 

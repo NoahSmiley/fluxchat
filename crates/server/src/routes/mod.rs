@@ -100,6 +100,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(messages::search_server_messages),
         )
         .route("/messages/reactions", get(messages::get_reactions))
+        .route("/messages/{messageId}", get(messages::get_message))
         .route("/dms", get(dms::list_dms).post(dms::create_dm))
         .route("/dms/{dmChannelId}/messages", get(dms::list_dm_messages))
         .route(
