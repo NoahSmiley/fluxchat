@@ -4,9 +4,13 @@ import { describe, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import { ApiError } from "@/lib/api/base.js";
 import { loadAccount, saveAccount } from "../local.js";
-import { exportPair, generateEcdhPair, keyId, parseWireKey, randomBytes, toBase64 } from "../primitives.js";
+import { ApprovalNeeded } from "../account.js";
+import { exportPair, generateEcdhPair, keyId, parseWireKey, randomBytes, toBase64, toWireKey } from "../primitives.js";
 import { generateRecoveryKey, openBackupKey } from "../recovery-key.js";
-import { openRing } from "../ring.js";
+import { newStoredKey, openRing } from "../ring.js";
+
+/** The id of a key as the server hands it out. */
+const keyId_ = (wire: string) => keyId(parseWireKey(wire)!);
 import { verifyVersion } from "../versions.js";
 import { Computer } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
@@ -185,6 +189,47 @@ describe("DM keys, hardened", () => {
     expect({ mac: mac.account.joined.map((d) => d.name), win: win.account.joined.map((d) => d.name) }).toEqual({ mac: ["Windows"], win: [] });
     mac.account.dismissJoined();
     expect(mac.account.joined).toEqual([]);
+  });
+
+  it("sets up only with an approval for the key it sets up with", async () => {
+    const server = setting();
+    server.requireSetupApproval = true;
+    const mac = new Computer(server, "Mac");
+    await mac.signIn("alice");
+    await expect(mac.account.setUp(generateRecoveryKey())).rejects.toBeInstanceOf(ApprovalNeeded);
+    const keyId = await mac.account.prepareSetup();
+    await expect(mac.account.setUp(generateRecoveryKey(), server.approve("alice", { action: "setup", keyId: "k".repeat(43) })))
+      .rejects.toBeInstanceOf(ApprovalNeeded);
+    await mac.account.setUp(generateRecoveryKey(), server.approve("alice", { action: "setup", keyId }));
+    expect(mac.account.mode).toBe("ready");
+    expect(await keyId_(server.user("alice").current!)).toBe(keyId);
+  });
+
+  it("warns when someone who wasn't set up sets up under a key never seen for them", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    const pc = new Computer(server, "Bob's PC");
+    await pc.signIn("bob");
+    await mac.send(DM, "bob", "hi");
+    // Bob sets up keeping the key Alice knew: nothing to say.
+    await pc.account.setUp(generateRecoveryKey());
+    await server.settle();
+    expect(mac.account.notices.size).toBe(0);
+    // Carol, not set up, is set up under a key Alice never saw for her.
+    server.dm("dm-ac", "alice", "carol");
+    const carol = new Computer(server, "Carol's PC");
+    await carol.signIn("carol");
+    await mac.send("dm-ac", "carol", "hi carol");
+    const wire = toWireKey((await newStoredKey()).publicKey);
+    server.user("carol").history.set(wire, { firstSeen: "", lastSeen: "" });
+    server.user("carol").current = wire;
+    server.user("carol").backups.push({
+      version: 1, publicKey: wire, sealedKey: "c2VhbGVk", deviceKeys: {}, data: "ZGF0YQ==", createdAt: "", writer: null, signature: null,
+    });
+    await mac.account.theirKeyChanged("carol");
+    expect(mac.account.notices.get("carol")).toMatchObject({ kind: "changed" });
   });
 
   it("tries each key share once, in one pass at a time per conversation", async () => {

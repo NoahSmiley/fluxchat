@@ -100,15 +100,16 @@ describe("a fresh Athion approval before a key change", () => {
     expect(useCryptoStore.getState().recovery).toBeNull();
   });
 
-  it("starting over asks too; setting up and replacing the recovery key don't", async () => {
+  it("starting over and setting up ask too; replacing the recovery key doesn't", async () => {
     act(() => useCryptoStore.getState().openRecovery({ kind: "start-over" }));
     render(<RecoveryKeyDialog />);
     expect(heading()).toBe("Confirm it's you");
     expect(text()).toContain("Starting over gives your account a new encryption key");
-    for (const kind of ["setup", "replace"] as const) {
-      act(() => useCryptoStore.getState().openRecovery({ kind }));
-      expect(shownKey()).not.toBeNull();
-    }
+    act(() => useCryptoStore.getState().openRecovery({ kind: "setup" }));
+    expect(heading()).toBe("Confirm it's you");
+    expect(text()).toContain("Setting up fixes your account's encryption key");
+    act(() => useCryptoStore.getState().openRecovery({ kind: "replace" }));
+    expect(shownKey()).not.toBeNull();
   });
 
   it("another Athion account approving is refused with the server's reason, and can be tried again", async () => {

@@ -148,8 +148,11 @@ const APPROVAL_POLL_MS = 2_000;
 const APPROVAL_TIMEOUT_MS = 10 * 60_000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Starting over and removing a computer change the account's key: they need a fresh approval. */
-const changesKey = (purpose: RecoveryPurpose) => purpose.kind === "start-over" || purpose.kind === "remove";
+/**
+ * Setting up, starting over and removing a computer set or change the account's key: they need a
+ * fresh approval.
+ */
+const changesKey = (purpose: RecoveryPurpose) => purpose.kind !== "replace";
 
 /**
  * The approval through Athion, as signing in: its page opens in the browser, the person approves
@@ -310,7 +313,9 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
         const purpose = dialog.purpose;
         const change: api.KeyChange = purpose.kind === "remove"
           ? { action: "remove", deviceId: purpose.deviceId, keyId: await a.prepareKeyChange() }
-          : { action: "start-over", keyId: await a.prepareKeyChange() };
+          : purpose.kind === "setup"
+            ? { action: "setup", keyId: await a.prepareSetup() }
+            : { action: "start-over", keyId: await a.prepareKeyChange() };
         const grant = locally ? await localGrant(change) : await athionGrant(still, change);
         if (!grant || !still()) return;
         setApproval({ step: "approved", grant });

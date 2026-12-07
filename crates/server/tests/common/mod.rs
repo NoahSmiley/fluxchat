@@ -34,12 +34,27 @@ pub fn key_id(wire: &str) -> String {
 /// (of the one computer it names) or the start over it is, to its key.
 pub fn binding_for(body: &serde_json::Value) -> serde_json::Value {
     let key_id = key_id(body["publicKey"].as_str().unwrap_or_default());
+    if body["expectedVersion"] == serde_json::json!(0) {
+        return serde_json::json!({ "action": "setup", "keyId": key_id });
+    }
     match body["removeDevices"].as_array() {
         Some(removed) if removed.len() == 1 && body["signOutOthers"] != serde_json::json!(true) => {
             serde_json::json!({ "action": "remove", "deviceId": removed[0], "keyId": key_id })
         }
         _ => serde_json::json!({ "action": "start-over", "keyId": key_id }),
     }
+}
+
+/// A grant from a test deployment for the key backup write `body` (setting up, starting over or a
+/// removal), as the app gets one from a fresh Athion approval.
+pub async fn grant_for(server: &TestServer, token: &str, body: &serde_json::Value) -> String {
+    let answer: serde_json::Value = server
+        .post("/api/auth/test-reauth")
+        .authorization_bearer(token)
+        .json(&binding_for(body))
+        .await
+        .json();
+    answer["grant"].as_str().unwrap_or_default().to_string()
 }
 
 pub fn public_key(n: u64) -> String {

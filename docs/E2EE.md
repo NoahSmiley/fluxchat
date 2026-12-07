@@ -467,9 +467,10 @@ The server holds that line: once an account has a backup, a version whose key di
 current one is refused with 403 `{"reauth": true}` unless it carries a grant that is unused, less than
 five minutes old, was issued to this user's same session, and names exactly that change: a removal
 of the one computer the version removes, or a start over (which signs out the other sessions), to the
-version's key. A grant is checked and used up in one step, by the change it allowed. Grants live in the server's memory, so a restart drops them. The first backup needs none:
-until then the key is 0.6's, which any of the person's installs can replace, and setting up may keep
-another of their computers' 0.6 keys. If the grant ran out while the person saved the new recovery
+version's key. A grant is checked and used up in one step, by the change it allowed. Grants live in the server's memory, so a restart drops them. Setting up needs one too: it fixes
+the key the person's contacts warn about from then on, so a stolen session mustn't choose it. Its
+approval names the key setting up will use, chosen before it: this computer's 0.6 key when the
+account has used it (nothing changes for anyone), else a new one. If the grant ran out while the person saved the new recovery
 key, the dialog asks for the approval again and then finishes by itself.
 
 Dev builds also offer Approve locally (dev), as the login page offers Sign in locally: it calls
@@ -483,7 +484,8 @@ version holds it, so a write already under way can't drop it, and it is checked 
 the ring and the computer's own record. A first sighting is kept quietly, with their history then.
 While someone isn't set up (in 0.6, computers and reinstalls take turns at the key), each key they show
 is kept. Once they are set up, that is for good, and their key changes only when they start over or
-remove a computer: any other key, or a "not set up" with another key, waits for the person here. The
+remove a computer. Setting up under a key never seen for them (not one of their 0.6 computers' keys)
+warns like a change: any other key, or a "not set up" with another key, waits for the person here. The
 conversation then says "Alice's encryption key changed" in place of the composer, with Accept new key
 and Compare codes, and nothing is sent to her until one of them accepts the key the notice shows. The
 account itself refuses meanwhile, not only the app: it seals nothing for her, to the new key or to the
@@ -559,7 +561,7 @@ dm_channel_id, sender_id, recipient_id, data, created_at)`, the newest 16 per DM
 | `GET /api/users/{id}/public-keys` | `{current, setUp, keys: [{publicKey}]}`, most recently seen first. |
 | `GET /api/users/me/dm-key-backup[?version=n]` | `{backup}`: `{version, publicKey, sealedKey, deviceKeys, data, createdAt, writer, signature}`, or null before the first; 404 for a version that doesn't exist (or was pruned). The caller's own only. |
 | `GET /api/users/me/dm-key-backups` | `{versions: [{version, sealedKey, createdAt}]}`, newest first. |
-| `PUT /api/users/me/dm-key-backup {expectedVersion, publicKey, sealedKey, deviceKeys, data, pastPublicKeys, writer?, signature?, removeDevices?, signOutOthers?}` | `{version}`, or 409 `{error, version}` with the latest. Keys up to 1 KB and points on P-256, data up to 1 MB, up to 64 computers and 256 past keys; device ids base64url, up to 64 characters; signatures up to 256 characters. Once set up, a new `publicKey` needs a grant in `x-flux-reauth`, else 403 `{error, reauth: true}`; `removeDevices` and `signOutOthers` only with one (else 400). `signOutOthers` signs out every session of the user but the caller's. |
+| `PUT /api/users/me/dm-key-backup {expectedVersion, publicKey, sealedKey, deviceKeys, data, pastPublicKeys, writer?, signature?, removeDevices?, signOutOthers?}` | `{version}`, or 409 `{error, version}` with the latest. Keys up to 1 KB and points on P-256, data up to 1 MB, up to 64 computers and 256 past keys; device ids base64url, up to 64 characters; signatures up to 256 characters. The first version, and once set up a new `publicKey`, need a grant in `x-flux-reauth` for that change, else 403 `{error, reauth: true}`; `removeDevices` and `signOutOthers` only with one (else 400). `signOutOthers` signs out every session of the user but the caller's. |
 | `POST /api/auth/sso/reauth/start {action, deviceId?, keyId}` | `{code, expiresAt, loginUrl}` for an Athion approval of that change (`start-over`, or `remove` naming the computer; the new key's id); 502 if Athion can't ask for the password. |
 | `POST /api/auth/sso/reauth {code}` | Athion's `{status}` until the person approves; then `{status: "complete", grant}` if the approving Athion account is the caller's, else 403. |
 | `POST /api/auth/test-reauth {action, deviceId?, keyId}` | `{status: "complete", grant}` for that change without Athion; test deployments only (404 otherwise). |

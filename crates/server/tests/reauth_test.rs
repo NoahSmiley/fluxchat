@@ -149,11 +149,35 @@ async fn reauth(server: &TestServer, token: &str, body: &Value) -> (StatusCode, 
     (res.status_code(), res.json())
 }
 
+/// Sets the account up with `key`, with the approval setting up needs (here a test deployment's).
+async fn set_up_with(server: &TestServer, token: &str, key: &str) {
+    let grant = common::grant_for(server, token, &backup(0, key)).await;
+    assert_eq!(put(server, token, &backup(0, key), Some(&grant)).await.0, StatusCode::OK);
+}
+
 /// A user whose account is set up with key `a1` (version 1).
 async fn set_up(server: &TestServer, pool: &sqlx::SqlitePool) -> String {
     let (_, token) = common::create_test_user(pool, "alice").await;
-    assert_eq!(put(server, &token, &backup(0, "a1"), None).await.0, StatusCode::OK);
+    set_up_with(server, &token, "a1").await;
     token
+}
+
+/// Setting up fixes the key contacts warn about from then on, so it needs the approval too; a
+/// stolen session can't set an account up with a key of its own.
+#[tokio::test]
+async fn setting_up_needs_the_approval_too() {
+    let athion = Athion::default();
+    athion.approve("alice@test.com", true);
+    let (server, pool) = setup(&athion, common::test_config()).await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
+    let (status, body) = put(&server, &token, &backup(0, "a1"), None).await;
+    assert_eq!((status, body["reauth"].clone()), (StatusCode::FORBIDDEN, json!(true)));
+    // An approval to set up with another key isn't one for this key.
+    let other = reauth(&server, &token, &backup(0, "a2")).await.1["grant"].as_str().unwrap().to_string();
+    assert_eq!(put(&server, &token, &backup(0, "a1"), Some(&other)).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(athion.actions.lock().unwrap().clone(), ["set up your encryption key"]);
+    let grant = reauth(&server, &token, &backup(0, "a1")).await.1["grant"].as_str().unwrap().to_string();
+    assert_eq!(put(&server, &token, &backup(0, "a1"), Some(&grant)).await.0, StatusCode::OK);
 }
 
 #[tokio::test]
@@ -289,7 +313,7 @@ async fn a_grant_is_for_the_session_that_asked_and_expires() {
     let other_session = flux_server::auth::create_session(&pool, &user_id).await.unwrap();
     let (_, bob) = common::create_test_user(&pool, "bob").await;
     for t in [&token, &bob] {
-        assert_eq!(put(&server, t, &backup(0, "old"), None).await.0, StatusCode::OK);
+        set_up_with(&server, t, "old").await;
     }
     athion.approve("alice@test.com", true);
     let grant = reauth(&server, &token, &start_over(1, "new")).await.1["grant"].as_str().unwrap().to_string();

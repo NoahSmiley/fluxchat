@@ -53,6 +53,7 @@ async fn key_history_has_no_cap() {
     let status = server
         .put("/api/users/me/dm-key-backup")
         .authorization_bearer(&mallory)
+        .add_header("x-flux-reauth", common::grant_for(&server, &mallory, &backup).await)
         .json(&backup)
         .await
         .status_code();
@@ -104,13 +105,15 @@ async fn backup_versions_have_no_cap() {
     let (_, mallory) = common::create_test_user(&pool, "mallory").await;
     let data = "A".repeat(1 << 20);
     for v in 0..40 {
+        let body = json!({
+            "expectedVersion": v, "publicKey": common::public_key(0), "sealedKey": "c2VhbGVk",
+            "deviceKeys": {}, "data": data, "pastPublicKeys": [],
+        });
         let status = server
             .put("/api/users/me/dm-key-backup")
             .authorization_bearer(&mallory)
-            .json(&json!({
-                "expectedVersion": v, "publicKey": common::public_key(0), "sealedKey": "c2VhbGVk",
-                "deviceKeys": {}, "data": data, "pastPublicKeys": [],
-            }))
+            .add_header("x-flux-reauth", common::grant_for(&server, &mallory, &body).await)
+            .json(&body)
             .await
             .status_code();
         assert_eq!(status, StatusCode::OK);

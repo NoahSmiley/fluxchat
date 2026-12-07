@@ -924,15 +924,28 @@ export class DMKeyAccount {
   // ---- Setting up, unlocking, starting over ----
 
   /** Sets the account up from this computer once the person has saved `digits` (backup version 1). */
-  setUp(digits: string): Promise<void> {
-    return this.serial(async () => {
+  /**
+   * The account key setting up will use, chosen now (and kept for setUp): the key this computer
+   * already uses if the account has used it, so nothing changes for anyone; else a new one. Its
+   * id, for the approval, which allows no other key.
+   */
+  async prepareSetup(): Promise<string> {
+    if (!this.pendingKey) {
       const install = this.state.installKey;
       if (this.mode !== "unset" || !install) throw new Error("This account is already set up");
       const installId = await storedKeyId(install);
-      // Keep the key this computer already uses if the account has used it: then nothing changes for anyone.
       const history = await this.api.getPublicKeys(this.userId);
       const used = await Promise.all(history.keys.map((k) => parseWireKey(k.publicKey)).map((jwk) => (jwk ? keyId(jwk).catch(() => null) : null)));
-      const account = used.includes(installId) ? install : await newStoredKey();
+      this.pendingKey = used.includes(installId) ? install : await newStoredKey();
+    }
+    return storedKeyId(this.pendingKey);
+  }
+
+  setUp(digits: string, grant?: string): Promise<void> {
+    return this.serial(async () => {
+      if (this.mode !== "unset" || !this.state.installKey) throw new Error("This account is already set up");
+      await this.prepareSetup();
+      const account = this.pendingKey!;
       const backupKey = randomBytes(32);
       const sealedKey = await sealBackupKey(backupKey, digits, this.userId);
       try {
@@ -940,7 +953,8 @@ export class DMKeyAccount {
           if (latest) throw new AlreadySetUp();
           const ring = await this.mergeLocal(emptyRing(this.userId, account, await storedKeyId(account)), []);
           return { ring: await this.withThisDevice(ring), backupKey, sealedKey };
-        });
+        }, { grant });
+        this.pendingKey = null;
       } catch (e) {
         if (e instanceof AlreadySetUp) await this.startNow();
         throw e;

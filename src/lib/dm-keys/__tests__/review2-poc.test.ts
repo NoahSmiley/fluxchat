@@ -217,13 +217,25 @@ describe("review 2 PoCs", () => {
     await server.settle();
     expect(mac.account.mode).toBe("unset");
 
-    // Alice's stolen session writes the first version: no approval is needed for the first.
+    // Alice's stolen session writes the first version: setting up needs a fresh approval now, which
+    // a stolen session can't get, so the server refuses it.
+    server.requireSetupApproval = true;
     const thiefKey = await newStoredKey();
     const thief = server.apiFor("alice");
-    await thief.putKeyBackup({
+    const refused = await thief.putKeyBackup({
       expectedVersion: 0, publicKey: toWireKey(thiefKey.publicKey), sealedKey: toBase64(randomBytes(60)), deviceKeys: {},
       data: toBase64(randomBytes(100)), pastPublicKeys: [],
+    }).then(() => null, (e: { status?: number }) => e.status);
+    expect(refused).toBe(403);
+    // A server in the thief's hands does it anyway: it says Alice is set up with the thief's key.
+    const thiefWire = toWireKey(thiefKey.publicKey);
+    server.user("alice").history.set(thiefWire, { firstSeen: "", lastSeen: "" });
+    server.user("alice").current = thiefWire;
+    server.user("alice").backups.push({
+      version: 1, publicKey: thiefWire, sealedKey: toBase64(randomBytes(60)), deviceKeys: {}, data: toBase64(randomBytes(100)),
+      createdAt: new Date().toISOString(), writer: null, signature: null,
     });
+    await pc.account.theirKeyChanged("alice");
     await server.settle();
     const secret = await pc.send(DM, "alice", "the door code is 4512").catch(() => null);
     const thiefRead = secret ? await readOrNull(secret.ciphertext, await conversationKey(thiefKey, server.user("bob").current!)) : null;

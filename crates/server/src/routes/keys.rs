@@ -510,8 +510,11 @@ pub async fn put_backup(
             .bind(&user.id)
             .fetch_one(&mut *tx)
             .await?;
-    let changes_key = latest > 0
-        && current
+    // Setting up fixes the key contacts will warn about, so it needs the approval too: else a
+    // stolen session could set an account up with a key of its own.
+    let setting_up = latest == 0;
+    let changes_key = setting_up
+        || current
             .as_deref()
             .is_some_and(|key| key != body.public_key);
     let grant = headers
@@ -522,8 +525,15 @@ pub async fn put_backup(
     // Used up here, under the grant's lock, so one approval can't allow two changes; and only
     // for the change it was asked for: this removal or this start over, to this key.
     let wanted = Binding {
-        action: if body.sign_out_others { Action::StartOver } else { Action::Remove },
-        device_id: (!body.sign_out_others && body.remove_devices.len() == 1).then(|| body.remove_devices[0].clone()),
+        action: if setting_up {
+            Action::Setup
+        } else if body.sign_out_others {
+            Action::StartOver
+        } else {
+            Action::Remove
+        },
+        device_id: (!setting_up && !body.sign_out_others && body.remove_devices.len() == 1)
+            .then(|| body.remove_devices[0].clone()),
         key_id: key_id(&body.public_key),
     };
     let approved = changes_key && wanted.is_valid() && state.reauth.take(grant, &user.id, session, &wanted);

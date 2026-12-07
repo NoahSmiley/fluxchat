@@ -90,7 +90,7 @@ export const localReauthenticate = (change: KeyChange) => post<ApprovalStatus>("
 
 /** A key change, named before its approval: starting over or removing which computer, and the new key's id. */
 export interface KeyChange {
-  action: "start-over" | "remove";
+  action: "setup" | "start-over" | "remove";
   deviceId?: string;
   keyId: string;
 }

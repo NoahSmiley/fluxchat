@@ -17,6 +17,7 @@ pub const HEADER: &str = "x-flux-reauth";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Action {
+    Setup,
     StartOver,
     Remove,
 }
@@ -25,6 +26,7 @@ impl Action {
     /// How Athion's page names it: "Flux wants to confirm it's you to {phrase}."
     pub fn phrase(self) -> &'static str {
         match self {
+            Action::Setup => "set up your encryption key",
             Action::StartOver => "start over with a new encryption key",
             Action::Remove => "remove a computer",
         }
@@ -52,7 +54,7 @@ impl Binding {
             && self.key_id.len() == 43
             && match (self.action, self.device_id.as_deref()) {
                 (Action::Remove, Some(device)) => id(device, 64),
-                (Action::StartOver, None) => true,
+                (Action::Setup | Action::StartOver, None) => true,
                 _ => false,
             }
     }

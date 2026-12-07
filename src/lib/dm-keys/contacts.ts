@@ -49,6 +49,17 @@ export function observe(known: ContactKey | undefined, s: Sighting): Observation
       },
     };
   }
+  // Setting up under a key never seen for them: not one of their 0.6 computers' keys, so worth a
+  // warning like any change of a set-up key.
+  if (s.setUp && !seen.includes(s.currentId) && s.currentId !== known.keyId) {
+    return {
+      kind: "changed",
+      contact: {
+        keyId: s.currentId, publicKey: s.currentWire, setUp: true, seenAt: s.at, seen: unique([...seen, known.keyId]),
+        ...(known.opened && { opened: known.opened }),
+      },
+    };
+  }
   const merged = unique([...seen, ...s.historyIds, s.currentId]);
   if (known.keyId === s.currentId && known.setUp === s.setUp && merged.length === seen.length) return { kind: "same" };
   return {

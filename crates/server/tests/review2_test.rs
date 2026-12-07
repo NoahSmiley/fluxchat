@@ -136,9 +136,21 @@ async fn any_unbound_session_can_claim_an_existing_computer() {
     };
     assert_eq!(touch(mac.clone()).await, 204);
     let backup = version(0, 1, "c2VhbGVk", "ring");
+    // Setting up needs a fresh approval now (R2-4): the app's setup carries one.
+    let grant: Value = client
+        .post(format!("{base}/api/auth/test-reauth"))
+        .bearer_auth(&mac)
+        .json(&common::binding_for(&backup))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
     let status = client
         .put(format!("{base}/api/users/me/dm-key-backup"))
         .bearer_auth(&mac)
+        .header("x-flux-reauth", grant["grant"].as_str().unwrap())
         .json(&backup)
         .send()
         .await

@@ -42,12 +42,16 @@ function intro(purpose: RecoveryPurpose): string {
  */
 function Approve({ dialog }: { dialog: RecoveryDialog }) {
   const approval = dialog.approval;
-  const what = dialog.purpose.kind === "remove" ? `Removing ${dialog.purpose.deviceName}` : "Starting over";
+  const purpose = dialog.purpose;
+  const what = purpose.kind === "remove"
+    ? `Removing ${purpose.deviceName} gives your account a new encryption key`
+    : purpose.kind === "setup"
+      ? "Setting up fixes your account's encryption key"
+      : "Starting over gives your account a new encryption key";
   return (
     <div className="dm-keys-steps" aria-live="polite">
       <p className="dialog-text">
-        {what} gives your account a new encryption key, so Athion asks for your password to confirm it's you. Continue in
-        your browser, then come back here.
+        {what}, so Athion asks for your password to confirm it's you. Continue in your browser, then come back here.
       </p>
       {approval?.step === "waiting" && (
         <p className="dm-keys-waiting">

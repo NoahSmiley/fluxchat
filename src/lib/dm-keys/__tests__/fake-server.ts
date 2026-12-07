@@ -81,6 +81,12 @@ export class FakeServer {
   /** Calls in progress through apiFor(), which settle() waits for. */
   private readonly inFlight = new Set<Promise<unknown>>();
 
+  /**
+   * Setting up needs an approval too, as on the real server (keys.rs). Off unless a test turns it
+   * on: most tests set accounts up without one, and the Rust tests hold the server to the rule.
+   */
+  requireSetupApproval = false;
+
   constructor(public legacy = false) {}
 
   /**
@@ -273,11 +279,13 @@ export class FakeServer {
           throw new ApiError(409, { error: "The key backup changed meanwhile", version: latest });
         }
         // Once set up, a new key needs a fresh approval, used up by the change.
-        const changesKey = latest > 0 && user.current !== null && user.current !== write.publicKey;
+        const changesKey = (latest === 0 && this.requireSetupApproval) || (latest > 0 && user.current !== null && user.current !== write.publicKey);
         const given = grant ? this.grants.get(grant) : undefined;
-        const wanted: KeyChange = write.signOutOthers || write.removeDevices?.length !== 1
-          ? { action: "start-over", keyId: newKeyId }
-          : { action: "remove", deviceId: write.removeDevices[0], keyId: newKeyId };
+        const wanted: KeyChange = latest === 0
+          ? { action: "setup", keyId: newKeyId }
+          : write.signOutOthers || write.removeDevices?.length !== 1
+            ? { action: "start-over", keyId: newKeyId }
+            : { action: "remove", deviceId: write.removeDevices[0], keyId: newKeyId };
         const allowed = !given?.change || JSON.stringify(given.change) === JSON.stringify(wanted);
         const approved = changesKey && given?.userId === userId && allowed;
         if (changesKey && !approved) {
