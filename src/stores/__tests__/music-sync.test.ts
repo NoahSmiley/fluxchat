@@ -49,14 +49,20 @@ describe("following it", () => {
     expect(median([1, 3])).toBe(2);
   });
 
-  it("drops to Opus after two stalls in a minute or a buffer that won't fill", () => {
-    const now = 100_000;
-    expect(cantKeepUp([now - 5_000, now - 1_000], now, 5_000, 10_000)).toBe(true);
-    expect(cantKeepUp([now - 90_000, now - 1_000], now, 5_000, 10_000)).toBe(false);
-    expect(cantKeepUp([], now, 12_000, 2_000)).toBe(true);
-    // A start fills its buffer first.
-    expect(cantKeepUp([], now, 8_000, 2_000)).toBe(false);
-    expect(cantKeepUp([], now, 30_000, 9_000)).toBe(false);
+  it("drops to Opus when the element stands still while its data keeps coming", () => {
+    const checks = (n: number, starved: number, gone = 0) => [
+      ...Array.from({ length: starved }, () => ({ moved: false, fed: true })),
+      ...Array.from({ length: gone }, () => ({ moved: false, fed: false })),
+      ...Array.from({ length: n - starved - gone }, () => ({ moved: true, fed: true })),
+    ];
+    // Five checks a second: a fifth of twenty seconds standing still, fed, is a slow connection.
+    expect(cantKeepUp(checks(100, 20), 5)).toBe(true);
+    // A seek's moment of buffering is not.
+    expect(cantKeepUp(checks(100, 3), 5)).toBe(false);
+    // Nor a server that went away: nothing came.
+    expect(cantKeepUp(checks(100, 2, 40), 5)).toBe(false);
+    // And nothing is judged before ten seconds.
+    expect(cantKeepUp(checks(40, 30), 5)).toBe(false);
   });
 });
 

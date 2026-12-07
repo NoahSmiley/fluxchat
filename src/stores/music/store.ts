@@ -63,6 +63,8 @@ function storedVolume(): number {
 
 let player: RoomPlayer | null = null;
 let stopFollowingDeafen: (() => void) | null = null;
+/** The clock is measured again every minute while in a room: clocks wander apart over hours. */
+let clockTimer: ReturnType<typeof setInterval> | null = null;
 let libraryTimer: ReturnType<typeof setTimeout> | null = null;
 let youtubeTimer: ReturnType<typeof setTimeout> | null = null;
 /** Answers to an older query are dropped. */
@@ -186,11 +188,14 @@ export const useMusicStore = create<MusicState>()((set, get) => {
       void measureClock(true).then(() => api.getRoomMusic(channelId)).then((room) => {
         if (get().channelId === channelId && !get().room) apply(room);
       }).catch((e) => dbg("music", "Loading the room's music failed", e));
+      clockTimer = setInterval(() => void measureClock(), 60_000);
     },
 
     detach: () => {
       player?.dispose();
       player = null;
+      if (clockTimer) clearInterval(clockTimer);
+      clockTimer = null;
       stopFollowingDeafen?.();
       stopFollowingDeafen = null;
       clearSearchTimers();
@@ -211,6 +216,9 @@ export const useMusicStore = create<MusicState>()((set, get) => {
         set({ library: [], youtube: [], youtubeSearching: false, youtubeError: null, fromLink: false });
         return;
       }
+      // YouTube's answer to the last query is gone at once, so nobody picks a video it no longer
+      // fits; the library's (a tenth of a second away) stays until the new one comes.
+      set({ youtube: [], youtubeSearching: true, youtubeError: null, fromLink: false });
       libraryTimer = setTimeout(() => void searchLibrary(trimmed, seq), LIBRARY_DELAY_MS);
       youtubeTimer = setTimeout(() => void searchYouTube(trimmed, seq), YOUTUBE_DELAY_MS);
     },

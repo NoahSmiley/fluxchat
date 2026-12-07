@@ -49,11 +49,21 @@ export function median(values: number[]): number {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
+/** One check of a playing element: whether it moved, and whether its data was still coming. */
+export interface Check {
+  moved: boolean;
+  fed: boolean;
+}
+
 /**
- * Whether a lossless stream can't keep up on this connection: two stalls within a minute, or
- * under three seconds buffered once ten seconds have played.
+ * Whether this connection is slower than the music: over at least ten seconds of checks, more than
+ * 15% of the time the element stood still while its data kept coming. Standing still with nothing
+ * coming is the server or the connection gone, not slow: the player asks for that stream again. A
+ * start's or a seek's own moment of buffering is a check or two, and the end of a file loaded to its
+ * end plays on.
  */
-export function cantKeepUp(stallTimes: number[], now: number, playedMs: number, bufferedAheadMs: number): boolean {
-  const recent = stallTimes.filter((t) => now - t < 60_000).length;
-  return recent >= 2 || (playedMs > 10_000 && bufferedAheadMs < 3_000);
+export function cantKeepUp(checks: Check[], perSecond: number): boolean {
+  if (checks.length < 10 * perSecond) return false;
+  const starved = checks.filter((c) => !c.moved && c.fed).length;
+  return starved / checks.length > 0.15;
 }

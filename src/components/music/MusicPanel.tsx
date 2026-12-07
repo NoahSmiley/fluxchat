@@ -19,7 +19,7 @@ export function MusicPanel() {
               <span className="music-art music-art-empty" aria-hidden="true"><Music /></span>
               <div className="music-track-info">
                 <span className="music-track-name">Nothing playing</span>
-                <span className="music-track-artist">Search for a track to play it for everyone here.</span>
+                <span className="music-track-artist">Search to play something for the room.</span>
               </div>
             </div>
           )}

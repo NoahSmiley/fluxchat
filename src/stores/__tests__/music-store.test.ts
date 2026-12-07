@@ -76,8 +76,10 @@ describe("the music store", () => {
     expect(useMusicStore.getState().library.map((t) => t.id)).toEqual(["lib-harder", "lib-other"]);
     expect(useMusicStore.getState().youtube.map((v) => v.id)).toEqual(["v1"]);
 
-    // A new query: an answer to the old one is dropped.
+    // A new query: YouTube's old answer goes at once, and an answer to the old query is dropped.
     useMusicStore.getState().setQuery("everlong");
+    expect(useMusicStore.getState().youtube).toEqual([]);
+    expect(useMusicStore.getState().youtubeSearching).toBe(true);
     await vi.advanceTimersByTimeAsync(800);
     const stale = answerYouTube;
     useMusicStore.getState().setQuery("everlong live");

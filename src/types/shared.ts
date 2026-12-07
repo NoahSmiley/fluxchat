@@ -324,11 +324,10 @@ export interface YouTubeVideo {
   thumbnail: string;
 }
 
-/** A stream the server granted: the original file, or Opus from `startMs` (`reason: budget`). */
+/** A stream the server granted: the original file, or its Opus copy (`reason: budget` when the room's upload is full). */
 export interface StreamGrant {
   url: string;
   quality: "original" | "opus";
-  startMs: number;
   bitrate: number;
   reason?: "budget";
 }
