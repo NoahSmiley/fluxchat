@@ -1,0 +1,114 @@
+// Fourth adversarial review of the DM keys (2026-12-07, 1193b5f). Each test states what the design
+// promises (docs/E2EE.md) and FAILS while the attack works; the failure message shows what leaked
+// or what was lost. Nothing here changes the implementation.
+import { describe, expect, it } from "vitest";
+import type { DMMessage } from "@/types/shared.js";
+import { Conversation, type MyKey, type TheirKey } from "../candidates.js";
+import {
+  fromBase64, generateDeviceKey, generateSigningKey, importPrivate, importPublic, keyId, parseWireKey, randomBytes, sign, toBase64Url,
+} from "../primitives.js";
+import { generateRecoveryKey } from "../recovery-key.js";
+import { deviceStatement, openForDevice, openRing, sealForDevice, sealRing, type Ring, type RingDevice, type StoredKey } from "../ring.js";
+import { writeFields } from "../versions.js";
+import { Computer } from "./computers.js";
+import { FakeServer } from "./fake-server.js";
+
+const DM = "dm-ab";
+
+async function myKeys(keys: StoredKey[]): Promise<MyKey[]> {
+  return Promise.all(keys.map(async (k) => ({ id: await keyId(k.publicKey), privateKey: await importPrivate(k.privateKey) })));
+}
+
+async function theirKeys(server: FakeServer, userId: string): Promise<TheirKey[]> {
+  const out: TheirKey[] = [];
+  for (const wire of server.user(userId).history.keys()) {
+    const jwk = parseWireKey(wire);
+    if (jwk) out.push({ id: await keyId(jwk), publicKey: await importPublic(jwk) });
+  }
+  return out;
+}
+
+/**
+ * A version a computer of the account (a stolen laptop, before it is removed) writes with the
+ * backup key it holds, which a compromised server stores as it is: `ring` in place of the latest
+ * version's, with the same account key and sealed key, sealed for every computer the ring lists.
+ */
+async function writeAsMember(server: FakeServer, laptop: Computer, ring: Ring): Promise<void> {
+  const backupKey = fromBase64(laptop.account.local!.backupKey!);
+  const latest = (await laptop.api.getKeyBackup()).backup!;
+  const version = latest.version + 1;
+  const deviceKeys: Record<string, string> = {};
+  for (const d of ring.devices) deviceKeys[d.id] = await sealForDevice(backupKey, d, "alice", version);
+  server.inject("alice", {
+    publicKey: latest.publicKey, sealedKey: latest.sealedKey, deviceKeys, data: await sealRing(ring, backupKey, version), writer: null, signature: null,
+  }, (await writeFields(backupKey, null, "alice")).writeVerifier);
+  await server.settle();
+}
+
+/** A computer only the thief holds the keys of, its entry signed by itself, named like Alice's Mac. */
+async function plantedComputer() {
+  const deviceKey = await generateDeviceKey();
+  const signing = await generateSigningKey();
+  const keys = { id: toBase64Url(randomBytes(12)), publicKey: deviceKey.publicKey, signingKey: signing.publicKey };
+  const device: RingDevice = {
+    ...keys, name: "Mac", platform: "macOS", fingerprint: null, addedAt: new Date().toISOString(),
+    proof: await sign(signing.privateKey, deviceStatement("alice", keys)),
+  };
+  return { device, deviceKey };
+}
+
+/** What the planted computer reads of Bob's `message` with the newest version's backup key, if it is sealed for it. */
+async function readAsPlanted(server: FakeServer, planted: Awaited<ReturnType<typeof plantedComputer>>, message: DMMessage): Promise<string | null> {
+  const backups = server.user("alice").backups;
+  const newest = backups[backups.length - 1];
+  const sealed = newest.deviceKeys[planted.device.id];
+  if (!sealed) return null;
+  const backupKey = await openForDevice(sealed, planted.deviceKey.privateKey, "alice", planted.device.id, newest.version);
+  const loot = await openRing(newest.data, backupKey, "alice", newest.version, await keyId(parseWireKey(newest.publicKey)!));
+  return new Conversation(DM, await myKeys(loot.keys), await theirKeys(server, "bob"))
+    .open(message.ciphertext, { messageId: message.id, senderId: message.senderId, me: "alice" });
+}
+
+describe("review 4 PoCs", () => {
+  it("R4-1. the tamper alert's own 'Enter recovery key' takes in, unannounced, the computer the alert was about; the removal then seals it the new backup key", async () => {
+    const server = new FakeServer();
+    server.dm(DM, "alice", "bob");
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Stolen laptop");
+    const pc = new Computer(server, "Bob's PC");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await pc.signIn("bob");
+    await pc.account.setUp(generateRecoveryKey());
+    await mac.send(DM, "bob", "hi");
+    await server.settle();
+    mac.account.dismissJoined();
+
+    // As R3-2a: the laptop, with the server's help, writes a version that adds a computer of the
+    // thief's. The Mac refuses it and raises the alert; so far, as designed.
+    const planted = await plantedComputer();
+    const base = laptop.account.ring!;
+    await writeAsMember(server, laptop, { ...base, devices: [...base.devices, planted.device] });
+    expect(mac.account.alert).toBe("tampered");
+    expect((await mac.account.devices()).map((d) => d.name).sort()).toEqual(["Mac", "Stolen laptop"]);
+
+    // The alert (DMKeysGate's BackupAlert) offers "Enter recovery key", and Alice does: unlock()
+    // on a computer that is already set up walks as a first look and takes in every computer the
+    // newest version seals the backup key for. Nothing says a computer was added.
+    expect(await mac.account.unlock(recovery)).toEqual({ ok: true });
+    await server.settle();
+    const afterUnlock = { computers: (await mac.account.devices()).map((d) => d.name).sort(), announced: mac.account.joined.map((d) => d.name) };
+
+    // Then she removes the stolen laptop, with a fresh approval and a new recovery key.
+    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await server.settle();
+    await pc.account.acknowledge("alice");
+    const secret = await pc.send(DM, "alice", "sent after the laptop was removed");
+    const stolenRead = await readAsPlanted(server, planted, secret);
+    expect({ afterUnlock, computersAfterRemoval: (await mac.account.devices()).map((d) => d.name), stolenRead })
+      .toEqual({ afterUnlock: { computers: ["Mac", "Stolen laptop"], announced: [] }, computersAfterRemoval: ["Mac"], stolenRead: null });
+  });
+});
