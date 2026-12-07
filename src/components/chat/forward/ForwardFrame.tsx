@@ -12,9 +12,11 @@ import "./forward.css";
 /**
  * A forwarded message in a list: a quiet frame, a hairline down its side, with "Forwarded", the
  * original's text, files and embeds as they were, and a line saying who wrote it, where and when,
- * which jumps to the original.
+ * which jumps to the original. A forward of a direct message is the forwarder's word for it (the
+ * server can't read a DM, so nothing checked it): its line says so ("according to tim") and goes
+ * nowhere.
  */
-export function ForwardFrame({ forward, body, compact, serverPreviews, nameOf, trailing }: {
+export function ForwardFrame({ forward, body, compact, serverPreviews, nameOf, forwarder, trailing }: {
   forward: ForwardedMessage;
   /** The snapshot's text, rendered (forwardBody). */
   body: RenderedMessage;
@@ -22,12 +24,16 @@ export function ForwardFrame({ forward, body, compact, serverPreviews, nameOf, t
   compact: boolean;
   serverPreviews?: boolean;
   nameOf?: (userId: string) => string;
+  /** Who forwarded it, by name: whose word a told forward is. */
+  forwarder?: string;
   /** The forward's own marks (pinned), after the text. */
   trailing?: ReactNode;
 }) {
   const channelName = useChatStore((s) => s.channels.find((c) => c.id === forward.channelId)?.name);
-  const author = nameOf?.(forward.authorId) ?? "Someone";
-  const source = `${author}${channelName ? ` in ${channelName}` : ""} · ${formatShortDateTime(forward.createdAt)}`;
+  const { told } = forward;
+  const author = told ? told.authorName : (nameOf?.(forward.authorId) ?? "Someone");
+  const where = told ? (told.place ?? "a direct message") : channelName;
+  const source = `${author}${where ? ` in ${where}` : ""} · ${formatShortDateTime(forward.createdAt)}`;
   return (
     <div className="msg-forward">
       <div className="msg-forward-label">
@@ -50,16 +56,22 @@ export function ForwardFrame({ forward, body, compact, serverPreviews, nameOf, t
       {(body.urls.length > 0 || !!forward.embeds?.length) && (
         <MessageEmbeds links={body.urls} embeds={forward.embeds} serverPreviews={serverPreviews} compact={compact} />
       )}
-      <button
-        type="button"
-        className="msg-forward-source"
-        aria-label={`Jump to the original: ${source}`}
-        onClick={() => void useChatStore.getState().jumpToMessage({
-          channelId: forward.channelId, messageId: forward.messageId, createdAt: forward.createdAt,
-        })}
-      >
-        {source}
-      </button>
+      {told ? (
+        <span className="msg-forward-source" data-told="">
+          {source}{forwarder && forwarder !== author && ` · according to ${forwarder}`}
+        </span>
+      ) : (
+        <button
+          type="button"
+          className="msg-forward-source"
+          aria-label={`Jump to the original: ${source}`}
+          onClick={() => void useChatStore.getState().jumpToMessage({
+            channelId: forward.channelId, messageId: forward.messageId, createdAt: forward.createdAt,
+          })}
+        >
+          {source}
+        </button>
+      )}
     </div>
   );
 }

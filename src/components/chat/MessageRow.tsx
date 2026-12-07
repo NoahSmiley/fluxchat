@@ -157,6 +157,7 @@ export const MessageRow = memo(function MessageRow({
           compact={searchResult}
           serverPreviews={serverPreviews}
           nameOf={nameOf}
+          forwarder={authorName}
           trailing={msg.pinnedAt && msg.pinnedBy && <PinMark by={nameOf?.(msg.pinnedBy) ?? "an admin"} />}
         />
       ) : (

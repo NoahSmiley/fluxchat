@@ -28,7 +28,8 @@ export interface DMState {
   loadDMChannels: () => Promise<void>;
   selectDM: (dmChannelId: string) => Promise<void>;
   openDM: (userId: string) => Promise<void>;
-  sendDM: (content: string) => Promise<void>;
+  /** Seals and sends `content` to the open conversation, or to `to` (a forward into another DM). */
+  sendDM: (content: string, to?: string) => Promise<void>;
   clearDmError: () => void;
   retryEncryptionSetup: () => Promise<void>;
   loadMoreDMMessages: () => Promise<void>;
@@ -149,8 +150,9 @@ export const useDMStore = create<DMState>((set, get) => ({
     }
   },
 
-  sendDM: async (content) => {
-    const { activeDMChannelId, dmChannels } = get();
+  sendDM: async (content, to) => {
+    const { activeDMChannelId: open, dmChannels } = get();
+    const activeDMChannelId = to ?? open;
     if (!activeDMChannelId || !content.trim()) return;
 
     const dm = dmChannels.find((d) => d.id === activeDMChannelId);

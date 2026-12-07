@@ -1,13 +1,15 @@
-//! Forwarding a channel message into a text channel of the same server (the same channel too), as
-//! Discord does: the forward is a new message by the forwarder that holds a snapshot of the
-//! original (its text, files and embeds as they were) and where it came from. Its own `content` is
-//! that text with every mention defused, so search finds it, older clients show it, and nobody is
-//! pinged again; clients show the snapshot. Its files are its own: new attachment rows whose files
-//! are hard links to the original's, so the forward keeps them when the original is deleted.
+//! Forwarding, as Discord does it: the forward is a new message by the forwarder that holds a
+//! snapshot of the original (its text, files and embeds as they were) and where it came from. Its
+//! own `content` is that text with every mention defused, so search finds it, older clients show
+//! it, and nobody is pinged again; clients show the snapshot.
 //!
-//! Direct messages are left out until the DM key branch lands: a forward into a DM would have to
-//! be sealed by the sender's app (the server can't write into a DM), and one out of a DM would hand
-//! the server the decrypted text.
+//! - A channel message goes into a text channel of the same server (the same channel too), with
+//!   the server's own snapshot. Its files are the forward's own: new attachment rows whose files
+//!   are hard links to the original's, so the forward keeps them when the original is deleted.
+//! - A direct message goes into any text channel the forwarder reads, with the snapshot the
+//!   forwarder's app gives, since the server can't read a DM. It checks only that the message is in
+//!   one of the forwarder's DMs, and keeps the snapshot as told (docs/E2EE.md, "Forwarding").
+//! - Forwards into a DM never come here: the sender's app seals them like any DM.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -17,11 +19,14 @@ use sqlx::SqlitePool;
 use super::chat::send_error;
 use super::Connection;
 use crate::membership;
-use crate::models::{Attachment, Forward, ForwardedFile, Message};
+use crate::models::{Attachment, Forward, ForwardedFile, Message, Told};
 use crate::routes::files::stored_path;
-use crate::validation::is_username_char;
-use crate::ws::events::ServerEvent;
+use crate::validation::{is_username_char, validate_message_content};
+use crate::ws::events::{ForwardSnapshot, ServerEvent};
 use crate::AppState;
+
+/// A forward's snapshot and files, or why it can't be made.
+type Made = Result<(Forward, Vec<Attachment>), &'static str>;
 
 /// Whether the message is a forward, which can't be edited.
 pub(super) async fn is_forward(db: &SqlitePool, message_id: &str) -> sqlx::Result<bool> {
@@ -46,63 +51,34 @@ fn defuse_mentions(text: &str) -> String {
     out
 }
 
-/// Forwards `message_id` into `channel_id` and sends the forward there as a new message.
+/// Forwards `message_id` into `channel_id` and sends the forward there as a new message. A direct
+/// message comes with the `snapshot` of it the forwarder's app gives.
 pub(super) async fn forward_message(
     state: &Arc<AppState>,
     conn: &Connection,
     message_id: String,
     channel_id: String,
+    snapshot: Option<ForwardSnapshot>,
 ) -> sqlx::Result<()> {
     let db = &state.db;
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
     let source: Option<Message> = sqlx::query_as("SELECT * FROM messages WHERE id = ?")
         .bind(&message_id)
         .fetch_optional(db)
         .await?;
-    let Some(source) = source else {
-        let in_dm: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM dm_messages WHERE id = ?)")
-                .bind(&message_id)
-                .fetch_one(db)
-                .await?;
-        let refusal = if in_dm {
-            "Messages in direct messages can't be forwarded"
-        } else {
-            "Message not found"
-        };
-        send_error(state, conn, refusal).await;
-        return Ok(());
+    let made = match source {
+        Some(source) => from_channel(state, &conn.user.id, source, &channel_id, &id, &now).await?,
+        None => from_dm(db, &conn.user.id, &message_id, &channel_id, snapshot).await?,
     };
-    if let Some(refusal) = refusal(db, &conn.user.id, &source.channel_id, &channel_id).await? {
-        send_error(state, conn, refusal).await;
-        return Ok(());
-    }
-
-    let id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().to_rfc3339();
-    let originals: Vec<Attachment> = sqlx::query_as("SELECT * FROM attachments WHERE message_id = ?")
-        .bind(&source.id)
-        .fetch_all(db)
-        .await?;
+    let (forward, files) = match made {
+        Ok(made) => made,
+        Err(refusal) => {
+            send_error(state, conn, refusal).await;
+            return Ok(());
+        }
+    };
     let upload_dir = &state.config.upload_dir;
-    let files = copy_files(upload_dir, &id, &now, &originals).await;
-    let attachments = files.iter().map(ForwardedFile::from).collect();
-    let forward = match source.forward {
-        // A forward of a forward: the first original, with this forward's own copies of its files.
-        Some(first) => Forward {
-            attachments,
-            ..first
-        },
-        None => Forward {
-            message_id: source.id,
-            channel_id: source.channel_id,
-            author_id: source.sender_id,
-            content: source.content,
-            created_at: source.created_at,
-            edited_at: source.edited_at,
-            attachments,
-            embeds: source.embeds,
-        },
-    };
     let message = Message {
         id,
         channel_id: channel_id.clone(),
@@ -136,17 +112,116 @@ pub(super) async fn forward_message(
     Ok(())
 }
 
-/// Why the user can't forward from `source` into `destination`, if they can't: both must be
-/// channels they can read, the destination a text channel of the same server.
-async fn refusal(
+/// A channel message the user reads: the server's own snapshot, with copies of its files made for
+/// the forward `id`.
+async fn from_channel(
+    state: &AppState,
+    user_id: &str,
+    source: Message,
+    destination: &str,
+    id: &str,
+    now: &str,
+) -> sqlx::Result<Made> {
+    let db = &state.db;
+    if membership::can_access_channel(db, user_id, &source.channel_id).await? != Some(true) {
+        return Ok(Err("Not a member of this server"));
+    }
+    if let Some(refusal) = destination_refusal(db, user_id, destination, Some(&source.channel_id)).await? {
+        return Ok(Err(refusal));
+    }
+    let originals: Vec<Attachment> = sqlx::query_as("SELECT * FROM attachments WHERE message_id = ?")
+        .bind(&source.id)
+        .fetch_all(db)
+        .await?;
+    let files = copy_files(&state.config.upload_dir, id, now, &originals).await;
+    let attachments = files.iter().map(ForwardedFile::from).collect();
+    let forward = match source.forward {
+        // A forward of a forward: the first original, with this forward's own copies of its files.
+        Some(first) => Forward {
+            attachments,
+            ..first
+        },
+        None => Forward {
+            message_id: source.id,
+            channel_id: source.channel_id,
+            author_id: source.sender_id,
+            content: source.content,
+            created_at: source.created_at,
+            edited_at: source.edited_at,
+            attachments,
+            embeds: source.embeds,
+            told: None,
+        },
+    };
+    Ok(Ok((forward, files)))
+}
+
+/// A direct message in one of the user's DMs: what the forwarder's app says it was, kept as told.
+/// The server knows only who sent it, which it keeps as `author_id`.
+async fn from_dm(
     db: &SqlitePool,
     user_id: &str,
-    source: &str,
+    message_id: &str,
     destination: &str,
-) -> sqlx::Result<Option<&'static str>> {
-    if membership::can_access_channel(db, user_id, source).await? != Some(true) {
-        return Ok(Some("Not a member of this server"));
+    snapshot: Option<ForwardSnapshot>,
+) -> sqlx::Result<Made> {
+    let dm: Option<(String, String)> = sqlx::query_as(
+        "SELECT m.dm_channel_id, m.sender_id FROM dm_messages m JOIN dm_channels d ON d.id = m.dm_channel_id
+         WHERE m.id = ? AND ? IN (d.user1_id, d.user2_id)",
+    )
+    .bind(message_id)
+    .bind(user_id)
+    .fetch_optional(db)
+    .await?;
+    let Some((dm_channel_id, sender_id)) = dm else {
+        return Ok(Err("Message not found"));
+    };
+    // Only the app can read it: without its account of the message there is nothing to forward.
+    let Some(snapshot) = snapshot else {
+        return Ok(Err("Messages in direct messages can't be forwarded"));
+    };
+    if let Some(refusal) = destination_refusal(db, user_id, destination, None).await? {
+        return Ok(Err(refusal));
     }
+    if !fits(&snapshot) {
+        return Ok(Err("That message can't be forwarded"));
+    }
+    let forward = Forward {
+        message_id: message_id.to_string(),
+        channel_id: dm_channel_id,
+        author_id: sender_id,
+        content: snapshot.content,
+        created_at: snapshot.created_at,
+        edited_at: None,
+        attachments: Vec::new(),
+        embeds: None,
+        told: Some(Told {
+            author_name: snapshot.author_name,
+            place: snapshot.place,
+        }),
+    };
+    Ok(Ok((forward, Vec::new())))
+}
+
+/// An app's account of a direct message holds what a message may: text within the limit, a name,
+/// a channel's name and a time.
+fn fits(snapshot: &ForwardSnapshot) -> bool {
+    let name = |text: &str, most: usize| !text.trim().is_empty() && text.chars().count() <= most;
+    validate_message_content(&snapshot.content).is_ok()
+        && name(&snapshot.author_name, 64)
+        && snapshot.place.as_deref().is_none_or(|place| name(place, 100))
+        && snapshot.created_at.len() <= 64
+        && chrono::DateTime::parse_from_rfc3339(&snapshot.created_at).is_ok()
+}
+
+/// Why the user can't forward into `destination`, if they can't: it must be a text channel they
+/// read, in the same server as the `source` channel when there is one.
+async fn destination_refusal(
+    db: &SqlitePool,
+    user_id: &str,
+    destination: &str,
+    source: Option<&str>,
+) -> sqlx::Result<Option<&'static str>> {
     let place: Option<(String, String)> =
         sqlx::query_as("SELECT server_id, type FROM channels WHERE id = ?")
             .bind(destination)
@@ -158,13 +233,15 @@ async fn refusal(
     if membership::can_access_channel(db, user_id, destination).await? != Some(true) {
         return Ok(Some("Not a member of this server"));
     }
-    let source_server: Option<String> =
-        sqlx::query_scalar("SELECT server_id FROM channels WHERE id = ?")
-            .bind(source)
-            .fetch_optional(db)
-            .await?;
-    if source_server.as_deref() != Some(server_id.as_str()) {
-        return Ok(Some("You can only forward to a channel in the same server"));
+    if let Some(source) = source {
+        let source_server: Option<String> =
+            sqlx::query_scalar("SELECT server_id FROM channels WHERE id = ?")
+                .bind(source)
+                .fetch_optional(db)
+                .await?;
+        if source_server.as_deref() != Some(server_id.as_str()) {
+            return Ok(Some("You can only forward to a channel in the same server"));
+        }
     }
     if kind != "text" {
         return Ok(Some("You can only forward to a text channel"));

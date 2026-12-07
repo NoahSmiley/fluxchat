@@ -97,11 +97,7 @@
 - Pins in DMs (text channels have them). Both people would pin; the server would keep which message
   and when, never what it says, and the list would be decrypted in the app (`src/stores/dm`).
 - Replies exist, as a quote of the message; they could also link to the original and jump to it
-  (`jumpToMessage` in `src/stores/chat/jump.ts` does the jumping).
-- Forwarding into and out of DMs (channels have it). A forward into a DM must be sealed by the
-  sender's app, since the server can't write into a DM; one out of a DM would hand the server the
-  decrypted text. Both go through the DM store's own send path.
-- Links to channels and messages: copy one from the context menu, and pasted links render as tags
+  (`jumpToMessage` in `src/stores/chat/jump.ts` does the jumping).- Links to channels and messages: copy one from the context menu, and pasted links render as tags
   that jump to the target.
 - Nicknames per community, which members can set for each other.
 - Richer profiles: join date, connected accounts, bio.

@@ -43,6 +43,13 @@
 .msg-forward-source:hover {
   color: var(--text-primary);
 }
+/* A told forward's line goes nowhere. */
+.msg-forward-source[data-told] {
+  cursor: default;
+}
+.msg-forward-source[data-told]:hover {
+  color: var(--text-muted);
+}
 .msg-forward-source:focus-visible {
   border-radius: var(--radius-xs);
   outline: 2px solid var(--accent-line);
@@ -203,9 +210,36 @@
   color: var(--text-secondary);
 }
 
-.fwd-offline {
+/* Couldn't send (offline, a DM's keys): one line at the footer's start. */
+.fwd-problem {
   margin-right: auto;
   font-size: var(--font-sm);
   line-height: var(--leading-sm);
   color: var(--danger);
+}
+
+/* "Channels", "Direct messages": the 11px section labels. */
+.fwd-section {
+  flex-shrink: 0;
+  padding: var(--space-2) var(--space-2) var(--space-1);
+  color: var(--text-muted);
+}
+.fwd-section:first-child {
+  padding-top: 0;
+}
+
+/* Out of a DM into a channel: what that means, said once, in place of the list. */
+.fwd-confirm {
+  margin: 0;
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  color: var(--text-primary);
+}
+
+/* A DM destination for a message with files. */
+.fwd-note {
+  margin: 0;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
 }

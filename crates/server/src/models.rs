@@ -141,6 +141,21 @@ pub struct Forward {
     /// Its link embeds; absent if none had been unfurled yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub embeds: Option<Vec<serde_json::Value>>,
+    /// A message from a direct message, which the server can't read: the forwarder's app told it
+    /// what it said, who wrote it and where (`message_id` and `channel_id` are the DM's). Apps show
+    /// it as the forwarder's word.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told: Option<Told>,
+}
+
+/// Who wrote a forwarded direct message and where, as the forwarder's app gave it: names, not ids.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Told {
+    pub author_name: String,
+    /// The channel it was first written in, when it was a forward of a channel message itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
 }
 
 /// A file in a forward: one of the forward's own attachments, as clients show it.

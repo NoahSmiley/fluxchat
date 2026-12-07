@@ -274,7 +274,8 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
         ClientEvent::ForwardMessage {
             message_id,
             channel_id,
-        } => forward::forward_message(state, conn, message_id, channel_id).await,
+            snapshot,
+        } => forward::forward_message(state, conn, message_id, channel_id, snapshot).await,
         ClientEvent::Ping => Ok(()),
     };
     if let Err(e) = result {

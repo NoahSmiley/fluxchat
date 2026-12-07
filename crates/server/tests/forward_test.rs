@@ -343,3 +343,91 @@ async fn a_forward_of_a_forward_keeps_the_original() {
         "A forwarded message can't be edited"
     );
 }
+
+/// A direct message goes into a channel with the account of it the forwarder's app gives (the
+/// server can't read it), kept as told: only someone in that DM may, the destination is checked as
+/// ever, and the text only as a message's would be. A forward of it stays told.
+#[tokio::test]
+async fn a_dm_message_goes_into_a_channel_as_the_forwarders_word() {
+    let w = world().await;
+    let dm_id = uuid::Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO dm_channels (id, user1_id, user2_id, created_at) VALUES (?, ?, ?, '')")
+        .bind(&dm_id)
+        .bind(&w.alice.0)
+        .bind(&w.bob.0)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO dm_messages (id, dm_channel_id, sender_id, ciphertext, mls_epoch, created_at) VALUES ('dm1', ?, ?, 'sealed', 1, '')",
+    )
+    .bind(&dm_id)
+    .bind(&w.alice.0)
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    let snapshot = json!({
+        "authorName": "alice", "content": "@bob meet at 8, **don't** be late",
+        "createdAt": "2026-12-06T09:12:00.000Z",
+    });
+    let forward_dm = |snapshot: Value, channel: &str| {
+        json!({"type": "forward_message", "messageId": "dm1", "channelId": channel, "snapshot": snapshot})
+    };
+    let mut bob = w.join(&w.bob.1, &[&w.other]).await;
+    let mut dave = w.join(&w.dave.1, &[&w.other]).await;
+
+    send_json(&mut bob, &forward_dm(snapshot.clone(), &w.other)).await;
+    let heard = drain_messages(&mut dave).await;
+    let message = &of_type(&heard, "message")[0]["message"];
+    assert_eq!(message["senderId"], w.bob.0.as_str());
+    assert_eq!(message["content"], "@\u{2060}bob meet at 8, **don't** be late");
+    let told = &message["forward"];
+    assert_eq!(told["told"], json!({"authorName": "alice"}));
+    assert_eq!(told["content"], "@bob meet at 8, **don't** be late");
+    assert_eq!(told["createdAt"], "2026-12-06T09:12:00.000Z");
+    // What the server does know: which message, in which DM, sent by whom.
+    assert_eq!((&told["messageId"], &told["channelId"], &told["authorId"]), (&json!("dm1"), &json!(dm_id), &json!(w.alice.0)));
+    assert!(told.get("attachments").is_none() && told.get("embeds").is_none());
+    drain_messages(&mut bob).await;
+
+    let refusal = |events: Vec<Value>| {
+        assert!(of_type(&events, "message").is_empty(), "{events:?}");
+        of_type(&events, "error")[0]["message"].as_str().unwrap().to_string()
+    };
+    // dave isn't in that DM: to him it doesn't exist.
+    send_json(&mut dave, &forward_dm(snapshot.clone(), &w.other)).await;
+    assert_eq!(refusal(drain_messages(&mut dave).await), "Message not found");
+    // Without the app's account of it there's nothing to forward.
+    send_json(&mut bob, &json!({"type": "forward_message", "messageId": "dm1", "channelId": w.other})).await;
+    assert_eq!(refusal(drain_messages(&mut bob).await), "Messages in direct messages can't be forwarded");
+    // The destination is checked as for any forward, and the account must fit in a message.
+    send_json(&mut bob, &forward_dm(snapshot.clone(), &w.elsewhere)).await;
+    assert_eq!(refusal(drain_messages(&mut bob).await), "Not a member of this server");
+    for bad in [
+        json!({"authorName": "alice", "content": "", "createdAt": "2026-12-06T09:12:00Z"}),
+        json!({"authorName": " ", "content": "hi", "createdAt": "2026-12-06T09:12:00Z"}),
+        json!({"authorName": "alice", "content": "hi", "createdAt": "yesterday"}),
+        json!({"authorName": "alice", "content": "x".repeat(9000), "createdAt": "2026-12-06T09:12:00Z"}),
+    ] {
+        send_json(&mut bob, &forward_dm(bad, &w.other)).await;
+        assert_eq!(refusal(drain_messages(&mut bob).await), "That message can't be forwarded");
+    }
+
+    // Forwarded on from the channel, it stays the forwarder's word, with its first teller's account.
+    let first_id = message["id"].as_str().unwrap();
+    send_json(
+        &mut dave,
+        &json!({"type": "forward_message", "messageId": first_id, "channelId": w.chat}),
+    )
+    .await;
+    assert!(of_type(&drain_messages(&mut dave).await, "error").is_empty());
+    let again: Value = sqlx::query_scalar("SELECT forward FROM messages WHERE channel_id = ? AND sender_id = ?")
+        .bind(&w.chat)
+        .bind(&w.dave.0)
+        .fetch_one(&w.pool)
+        .await
+        .map(|json: String| serde_json::from_str(&json).unwrap())
+        .unwrap();
+    assert_eq!(again["told"], json!({"authorName": "alice"}));
+    assert_eq!(again["messageId"], "dm1");
+}

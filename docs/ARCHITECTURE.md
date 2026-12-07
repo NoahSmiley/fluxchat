@@ -393,7 +393,11 @@ them to the channel's subscribers. Loading history, search and everything else g
   is pinged again. Apps show the snapshot. Its files are its own: new attachment rows whose files are
   hard links to the original's under `UPLOAD_DIR` (copies where the file system can't link), so it
   keeps them when the original is deleted. It goes to the destination's subscribers as an ordinary
-  `message` event, and can't be edited.
+  `message` event, and can't be edited. Direct messages forward too (`docs/E2EE.md`, "Forwarding"): into
+  a DM, the forwarder's app seals the forward like any DM, as text in a form any app reads, which this
+  app shows as the frame (files stay behind); out of a DM into a channel, after a confirmation, with the
+  snapshot the forwarder's app gives, which the server stores as told (`told`: it checks only that the
+  message is in one of the forwarder's DMs) and apps show as the forwarder's word.
 - **Attachments** are uploaded as multipart to `POST /api/upload`, written under `UPLOAD_DIR`, and served
   from `GET /api/files/{id}/{filename}`. Serving needs no session: the random attachment ID acts as the
   capability.

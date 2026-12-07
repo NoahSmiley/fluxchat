@@ -50,6 +50,19 @@ pub struct E2eeAdd {
     pub key_package: String,
 }
 
+/// A direct message as the forwarder's app shows it (ws::handler::forward): its text, who wrote it,
+/// where and when. Nothing here is checked; the forward says it is the forwarder's word.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForwardSnapshot {
+    pub author_name: String,
+    /// The channel it was first written in, if it is a forward of a channel message.
+    #[serde(default)]
+    pub place: Option<String>,
+    pub content: String,
+    pub created_at: String,
+}
+
 /// Events sent by clients over the gateway.
 #[derive(Debug, Deserialize)]
 #[serde(
@@ -167,10 +180,13 @@ pub enum ClientEvent {
     UnpinMessage {
         message_id: String,
     },
-    // Forwarding: a channel message into `channel_id`, a text channel of the same server.
+    // Forwarding: a channel message into `channel_id`, a text channel of the same server; or a
+    // direct message, with the `snapshot` of it the forwarder's app gives (the server can't read it).
     ForwardMessage {
         message_id: String,
         channel_id: String,
+        #[serde(default)]
+        snapshot: Option<ForwardSnapshot>,
     },
     Ping,
 }

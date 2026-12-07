@@ -198,6 +198,11 @@ export interface ForwardedMessage {
   /** The forward's own copies of the files, which outlive the original. */
   attachments?: Attachment[];
   embeds?: Embed[];
+  /**
+   * Its original was a direct message, which the server can't read: this is what the forwarder's
+   * app said it was, by name (`messageId` and `channelId` are then the DM's). Shown as their word.
+   */
+  told?: { authorName: string; place?: string };
 }
 
 export interface Reaction {
@@ -373,8 +378,12 @@ export type WSClientEvent =
   // Pins (admins)
   | { type: "pin_message"; messageId: string }
   | { type: "unpin_message"; messageId: string }
-  // Forwarding: a channel message into a text channel of the same server.
-  | { type: "forward_message"; messageId: string; channelId: string };
+  // Forwarding: a channel message into a text channel of the same server, or a direct message with
+  // what this app read of it (the server can't).
+  | {
+    type: "forward_message"; messageId: string; channelId: string;
+    snapshot?: { authorName: string; place?: string; content: string; createdAt: string };
+  };
 
 export type WSServerEvent =
   | E2EEServerEvent

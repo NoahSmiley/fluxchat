@@ -195,17 +195,25 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   and unpin from the message menu (right-click and More, not the toolbar). A pinned message carries
   a 12px muted pin after its text (after "(edited)"), "Pinned by noah" on hover; no system message
   announces it. A channel holds 50 pins; the 51st is refused in a notice line.
-- **Forwarding**: Forward is in the message menu (right-click and More). Its dialog, "Forward
-  message" (520px): a search field over the server's text channels in the sidebar's order, each with
-  its category in muted text; one is chosen (a ring at the row's end that fills with the accent, and
-  the row takes the accent tint); Enter in the search takes the first match. Under them, what goes,
-  framed as it will show (author, date, three lines, thumbnails), and a field for a message sent
-  right after it. Cancel, and Forward (primary) once a channel is chosen. A forward shows in the list
-  as a quiet frame: a 2px hairline down its left, "Forwarded" with its icon (12px, muted), the
-  original's text through the normal renderer (mention pills, but it mentions no one), its files and
-  embeds, and a muted line, "noah in plans · Dec 5, 2026, 9:30 AM", that jumps to the original (the
-  text takes the body color on hover). It can't be edited. Forwarding to another channel says
-  "Forwarded to plans." in a notice.
+- **Forwarding**: Forward is in the message menu (right-click and More), in channels and DMs. Its
+  dialog, "Forward message" (520px): a search field over the destinations, under two 11px labels:
+  Channels (the server's text channels in the sidebar's order, each with its category in muted
+  text) and Direct messages (people, with their avatars). One is chosen: a ring at the row's end
+  fills with the accent and the row takes the accent tint; Enter in the search takes the first
+  match. Under them, what goes, framed as it will show (author, date, three lines, thumbnails), and
+  a field for a message sent right after it. Cancel, and Forward (primary) once one is chosen. A DM
+  takes only text: with a person chosen, a message with files says "Direct messages carry only text,
+  so its files aren't forwarded."; one with no text lists no people ("Direct messages carry only
+  text."). Out of a DM into a channel, Forward first puts one plain paragraph in the list's place,
+  "This message is end-to-end encrypted. If you forward it to clips, the server and everyone in clips
+  can read it.", over the preview, with Back and Forward. A forward shows in a list as a quiet
+  frame: a 2px hairline down its left, "Forwarded" with its icon (12px, muted), the original's text
+  through the normal renderer (mention pills, but it mentions no one), its files and embeds, and a
+  muted line, "noah in plans · Dec 5, 2026, 9:30 AM", that jumps to the original (the text takes the
+  body color on hover). A forward of a DM is the forwarder's word: its line names the place by what
+  they said ("in a direct message", or the channel's name) and ends "according to tim" when tim
+  forwarded someone else's message; it goes nowhere. A forward can't be edited. Forwarding somewhere
+  you aren't looking says "Forwarded to plans." in a notice.
 - **Notices** over the bottom of the messages ("That message was deleted.", a refused pin) are one
   line on a raised pill for four seconds, above "Jump to present" when that shows.
 - **Composer**: one field with attach on the left and emoji plus send inside on the right; send is an
