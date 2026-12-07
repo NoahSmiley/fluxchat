@@ -80,7 +80,7 @@ export interface MessageRowProps {
   onRemoveEmbeds?: (id: string, skipConfirm: boolean) => void;
   onSaveEdit?: (id: string, text: string) => void;
   onCancelEdit?: () => void;
-  /** Opens the thread the message started, from the line under it (a channel's list only). */
+  /** Opens the thread the message started, from the card under it (a channel's list only). */
   onOpenThread?: (threadId: string) => void;
   /** It is collecting replies in the channel (threads/nudge.ts): it offers Continue in a thread. */
   nudge?: boolean;

@@ -197,7 +197,7 @@ function remember(thread: Thread) {
   }));
 }
 
-/** The message's line under it in the channel's lists: the thread it started, or none. */
+/** The message's card under it in the channel's lists: the thread it started, or none. */
 function setStarterLine(messageId: string | null, thread: Thread | undefined) {
   if (!messageId) return;
   const update = (messages: Message[]) => {
@@ -506,7 +506,7 @@ export function handleThreadCreated({ thread }: WSServerEventOf<"thread_created"
   gateway.send({ type: "join_channel", channelId: thread.id });
 }
 
-/** Its name, count, starter or archived state changed: the sidebar, the panel and the line under its starter follow. */
+/** Its name, count, starter or archived state changed: the sidebar, the panel and the card under its starter follow. */
 export function handleThreadUpdate({ thread }: WSServerEventOf<"thread_update">) {
   if (thread.serverId !== useChatStore.getState().activeServerId) return;
   const before = useThreadStore.getState().threads[thread.id];

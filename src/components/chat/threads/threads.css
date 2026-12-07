@@ -1,5 +1,5 @@
-/* ── Threads: the panel beside the channel, the line under a message that started one, the sidebar's
-   rows and the header's list (docs/DESIGN.md, "Threads") ── */
+/* ── Threads: the panel beside the channel, the card under a message that started one, the nudge,
+   the sidebar's rows and the header's list (docs/DESIGN.md, "Threads") ── */
 
 /* The channel and its open thread side by side. Narrower than SIDE_BY_SIDE_MIN_PX (ThreadPanel.tsx)
    the thread lies over the channel, which stays laid out under it, inert, and comes back as it was. */

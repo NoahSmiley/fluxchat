@@ -205,7 +205,7 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   leaves the search for the message in its channel, however far back it is. A poll shows as its
   question after a small poll mark (16px, muted), without its card.
 - **Threads** (channels only) have a mark of their own wherever one shows (the message toolbar and
-  menus, the line under the message one started from, the header's button, the sidebar): lucide's
+  menus, the card under the message one started from, the header's button, the sidebar): lucide's
   Workflow, a message with a line running into a second one, as a thread hangs from its message.
   The speech bubbles stay with direct messages (two), text channels (one with lines) and Message
   (one, empty).
@@ -252,7 +252,7 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
     deleted after a day; the message it started from stays, without a card. An archived thread's
     card stays under its starter with "Archived" and still opens it. Settings, Overview has it under
     a Threads label: "Clean up old threads automatically", a switch on by default that admins turn
-    off (members see it, disabled), with what it does in one line under it; turning it off or on
+    off (members see it, disabled), with what it does said under it; turning it off or on
     shows in the audit log ("noah turned off automatic thread cleanup").
   - **In the sidebar** a text channel's active threads sit under it, oldest first, in its slot (they
     fold and move with it): 24px rows, the mark at 14px a step in from the channel's name, then 12px
