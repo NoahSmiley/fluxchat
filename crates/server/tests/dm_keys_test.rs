@@ -67,14 +67,14 @@ fn history(keys: &Value) -> Vec<String> {
 }
 
 fn backup(expected: i64, key: &str) -> Value {
-    json!({
+    common::as_computer(json!({
         "expectedVersion": expected,
         "publicKey": k(key),
         "sealedKey": "c2VhbGVk",
         "deviceKeys": { "device-1": "d3JhcHBlZA==" },
         "data": format!("ring-for-{key}"),
         "pastPublicKeys": [],
-    })
+    }))
 }
 
 /// A grant for the DM key change `body` is; test deployments hand one out without Athion. Key
@@ -91,6 +91,7 @@ async fn grant(server: &TestServer, token: &str, body: &Value) -> String {
 }
 
 async fn put_backup(server: &TestServer, token: &str, body: &Value) -> (StatusCode, Value) {
+    common::bind(server, token, body).await;
     let grant = grant(server, token, body).await;
     let res = server
         .put("/api/users/me/dm-key-backup")
@@ -364,6 +365,13 @@ fn of_type<'a>(events: &'a [Value], kind: &str) -> Vec<&'a Value> {
 
 async fn rest_put_backup(base: &str, token: &str, body: &Value) -> reqwest::StatusCode {
     let client = reqwest::Client::new();
+    if let Some(writer) = body["writer"].as_str() {
+        let _ = client
+            .put(format!("{base}/api/users/me/dm-devices/{writer}"))
+            .bearer_auth(token)
+            .send()
+            .await;
+    }
     let grant: Value = client
         .post(format!("{base}/api/auth/test-reauth"))
         .bearer_auth(token)
@@ -858,14 +866,18 @@ async fn removing_a_computer_signs_it_out() {
     assert_eq!(touch(mac.clone(), "laptop").await, 409);
     let mut laptop_ws = ws_connect(&base, &laptop).await;
     drain_messages(&mut laptop_ws).await;
-    assert_eq!(rest_put_backup(&base, &mac, &backup(0, "k1")).await, 200);
+    let mut first = backup(0, "k1");
+    first["writer"] = json!("mac");
+    assert_eq!(rest_put_backup(&base, &mac, &first).await, 200);
     // Only a version with a new key, approved, removes a computer.
     let mut keep = backup(1, "k1");
+    keep["writer"] = json!("mac");
     keep["removeDevices"] = json!(["laptop"]);
     assert_eq!(rest_put_backup(&base, &mac, &keep).await, 400);
     assert_eq!(devices(laptop.clone()).await, 200);
 
     let mut removal = backup(1, "k2");
+    removal["writer"] = json!("mac");
     removal["removeDevices"] = json!(["laptop"]);
     assert_eq!(rest_put_backup(&base, &mac, &removal).await, 200);
     assert_eq!(devices(laptop.clone()).await, 401);
@@ -936,6 +948,55 @@ async fn starting_over_signs_out_every_other_session() {
         .await
         .unwrap();
     assert_eq!(left, 1);
+}
+
+/// Each of the account's computers keeps its newest version, however many another writes after
+/// it (a stolen computer still in the account, writing in a flood).
+#[tokio::test]
+async fn each_computers_newest_version_is_kept() {
+    let (server, pool) = common::setup().await;
+    let (alice_id, mac) = common::create_test_user(&pool, "alice").await;
+    let laptop = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
+    let mut first = backup(0, "k1");
+    first["writer"] = json!("mac");
+    assert_eq!(put_backup(&server, &mac, &first).await.0, StatusCode::OK);
+    for v in 1..12 {
+        let mut flood = backup(v, "k1");
+        flood["writer"] = json!("laptop");
+        assert_eq!(put_backup(&server, &laptop, &flood).await.0, StatusCode::OK);
+    }
+    let versions: Vec<i64> = sqlx::query_scalar("SELECT version FROM dm_key_backups ORDER BY version")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(versions, [1, 5, 6, 7, 8, 9, 10, 11, 12]);
+}
+
+/// A computer removed from the account never gets the backup key again: no version may seal it
+/// one. And one person writes only so many versions a minute.
+#[tokio::test]
+async fn a_removed_computer_stays_out_and_writes_are_limited() {
+    let pool = common::setup_test_db().await;
+    let config = Config {
+        dm_backup_writes_per_minute: 3,
+        ..common::test_config()
+    };
+    let server = common::serve(pool.clone(), config);
+    let (_, mac) = common::create_test_user(&pool, "alice").await;
+    let mut first = backup(0, "k1");
+    first["writer"] = json!("mac");
+    assert_eq!(put_backup(&server, &mac, &first).await.0, StatusCode::OK);
+    let mut removal = backup(1, "k2");
+    removal["writer"] = json!("mac");
+    removal["removeDevices"] = json!(["laptop"]);
+    assert_eq!(put_backup(&server, &mac, &removal).await.0, StatusCode::OK);
+    let mut back = backup(2, "k2");
+    back["writer"] = json!("mac");
+    back["deviceKeys"] = json!({ "mac": "d3JhcHBlZA==", "laptop": "d3JhcHBlZA==" });
+    assert_eq!(put_backup(&server, &mac, &back).await.0, StatusCode::BAD_REQUEST);
+    let mut next = backup(2, "k2");
+    next["writer"] = json!("mac");
+    assert_eq!(put_backup(&server, &mac, &next).await.0, StatusCode::TOO_MANY_REQUESTS);
 }
 
 /// The newest eight versions are kept, and the newest version of an older sealed key (an older

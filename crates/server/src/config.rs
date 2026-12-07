@@ -34,6 +34,8 @@ pub struct Config {
     pub key_announce_every: std::time::Duration,
     /// Most DM key shares one person may send in one conversation per minute (routes::keys).
     pub dm_shares_per_minute: usize,
+    /// Most DM key backup versions one person may write per minute (routes::keys).
+    pub dm_backup_writes_per_minute: usize,
     pub spotify_client_id: Option<String>,
     pub spotify_redirect_uri: String,
     /// Browser origins allowed to make credentialed cross-origin requests:
@@ -76,6 +78,7 @@ impl Default for Config {
             reauth_window: std::time::Duration::from_secs(5 * 60),
             key_announce_every: std::time::Duration::from_secs(2),
             dm_shares_per_minute: 6,
+            dm_backup_writes_per_minute: 30,
             spotify_client_id: None,
             spotify_redirect_uri: "http://127.0.0.1:3001/api/spotify/callback".into(),
             cors_origins: DEFAULT_CORS_ORIGINS.iter().map(|o| o.to_string()).collect(),
@@ -114,6 +117,7 @@ impl Config {
             reauth_window: defaults.reauth_window,
             key_announce_every: defaults.key_announce_every,
             dm_shares_per_minute: defaults.dm_shares_per_minute,
+            dm_backup_writes_per_minute: defaults.dm_backup_writes_per_minute,
             spotify_client_id: non_empty("SPOTIFY_CLIENT_ID"),
             spotify_redirect_uri: string("SPOTIFY_REDIRECT_URI", defaults.spotify_redirect_uri),
             cors_origins: match non_empty("CORS_ORIGINS") {

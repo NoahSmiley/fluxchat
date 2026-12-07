@@ -5,13 +5,13 @@ import { IDBFactory } from "fake-indexeddb";
 import { ApiError } from "@/lib/api/base.js";
 import { loadAccount, saveAccount } from "../local.js";
 import { ApprovalNeeded } from "../account.js";
-import { exportPair, generateEcdhPair, keyId, parseWireKey, randomBytes, toBase64, toWireKey } from "../primitives.js";
+import { exportPair, fromBase64, generateEcdhPair, keyId, parseWireKey, randomBytes, toBase64, toWireKey } from "../primitives.js";
 import { generateRecoveryKey, openBackupKey } from "../recovery-key.js";
 import { newStoredKey, openRing } from "../ring.js";
 
 /** The id of a key as the server hands it out. */
 const keyId_ = (wire: string) => keyId(parseWireKey(wire)!);
-import { verifyVersion } from "../versions.js";
+import { verifyVersion, writeFields } from "../versions.js";
 import { Computer } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
 
@@ -77,12 +77,12 @@ describe("DM keys, hardened", () => {
     const recovery = generateRecoveryKey();
     await mac.signIn("alice");
     await mac.account.setUp(recovery);
-    const thief = server.apiFor("alice");
-    const latest = (await thief.getKeyBackup()).backup!;
-    await thief.putKeyBackup({
-      expectedVersion: latest.version, publicKey: latest.publicKey, sealedKey: toBase64(randomBytes(60)), deviceKeys: {},
-      data: toBase64(randomBytes(100)), pastPublicKeys: [],
-    });
+    // Junk from something holding the backup key (a stolen computer): a session alone can't write.
+    const latest = server.user("alice").backups[server.user("alice").backups.length - 1];
+    const { writeVerifier } = await writeFields(fromBase64(mac.account.local!.backupKey!), null, "alice");
+    server.inject("alice", {
+      publicKey: latest.publicKey, sealedKey: toBase64(randomBytes(60)), deviceKeys: {}, data: toBase64(randomBytes(100)), writer: null, signature: null,
+    }, writeVerifier);
     await server.settle();
     expect(mac.account.mode).toBe("ready");
     expect(mac.account.alert).toBe("untrusted-backup");
@@ -108,13 +108,14 @@ describe("DM keys, hardened", () => {
     // While Windows is away, Mac replaces the recovery key (a new backup key, signed by Mac)
     // and nine more versions follow: the server keeps the newest eight.
     await mac.account.replaceRecoveryKey(generateRecoveryKey());
-    const thief = server.apiFor("alice");
+    // Written by something holding the backup key (a session alone can't write).
+    const { writeVerifier } = await writeFields(fromBase64(mac.account.local!.backupKey!), null, "alice");
     for (let i = 0; i < 9; i++) {
-      const latest = (await thief.getKeyBackup()).backup!;
-      await thief.putKeyBackup({
-        expectedVersion: latest.version, publicKey: latest.publicKey, sealedKey: latest.sealedKey, deviceKeys: latest.deviceKeys,
-        data: toBase64(randomBytes(100)), pastPublicKeys: [],
-      });
+      const latest = server.user("alice").backups[server.user("alice").backups.length - 1];
+      server.inject("alice", {
+        publicKey: latest.publicKey, sealedKey: latest.sealedKey, deviceKeys: latest.deviceKeys, data: toBase64(randomBytes(100)),
+        writer: null, signature: null,
+      }, writeVerifier);
     }
     const before = server.user("alice").backups.length;
     await win.signIn("alice");

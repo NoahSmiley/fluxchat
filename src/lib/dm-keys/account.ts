@@ -36,7 +36,7 @@ import {
   type StoredKey,
 } from "./ring.js";
 import { MAX_SHARES, sharedKeys } from "./shares.js";
-import { signVersion, verifyVersion } from "./versions.js";
+import { signVersion, verifyVersion, writeFields } from "./versions.js";
 
 export type DMKeyMode = "starting" | "legacy" | "unset" | "ready" | "locked";
 
@@ -215,6 +215,8 @@ export class DMKeyAccount {
   private sendKey: Mine | null = null;
   /** The id of the account's current key in the server's latest version, once set up. */
   private serverCurrent: string | null = null;
+  /** This computer's claim on its session, made on each start; writes wait for it (the server wants it). */
+  private claimed: Promise<void> = Promise.resolve();
   /** The new account key the next start over or removal uses, made before its approval names it. */
   private pendingKey: StoredKey | null = null;
   private readonly theirs = new Map<string, Promise<Theirs>>();
@@ -271,6 +273,8 @@ export class DMKeyAccount {
       local.contacts = mergeContacts(local.contacts, previous.contacts);
       local.conversationKeys = mergeConversationKeys(local.conversationKeys, previous.conversationKeys);
     }
+    // Says which computer this session is first: only then does the server take its writes.
+    this.touch();
     let latest: KeyBackup | null;
     try {
       latest = (await this.api.getKeyBackup()).backup;
@@ -387,10 +391,13 @@ export class DMKeyAccount {
   private touch(): void {
     const local = this.local;
     if (!local) return;
-    this.claimSession().then((claim) => this.api.touchDevice(local.deviceId, claim)).catch(async (e: unknown) => {
+    const claim = () => this.claimSession().then((c) => this.api.touchDevice(local.deviceId, c));
+    this.claimed = claim().catch(async (e: unknown) => {
       if (statusOf(e) !== 410) return;
+      // Removed: this computer comes back as a new one, and says so.
       Object.assign(local, await newDevice());
       await this.save();
+      await claim().catch(() => {});
     });
   }
 
@@ -854,7 +861,9 @@ export class DMKeyAccount {
         await this.useRing(this.withPending(caught.trusted.ring), "ready");
         return;
       }
-      if (await this.put(latest.version, next, options)) return;
+      // It shows the write key of the newest version it trusts: the latest's, if that is the one,
+      // or of the same backup key (a version a holder of it wrote that this computer can't check).
+      if (await this.put(latest.version, next, { ...options, replacing: caught.trusted.backupKey })) return;
     }
     throw new Error("Your key backup kept changing. Try again.");
   }
@@ -875,9 +884,10 @@ export class DMKeyAccount {
   private async put(
     expected: number,
     next: Written,
-    options: { grant?: string; removeDevices?: string[]; signOutOthers?: boolean },
+    options: { grant?: string; removeDevices?: string[]; signOutOthers?: boolean; replacing?: Uint8Array<ArrayBuffer> },
   ): Promise<boolean> {
     const local = this.state;
+    await this.claimed;
     const version = expected + 1;
     const current = await this.findKey(next.ring, next.ring.current);
     const deviceKeys: Record<string, string> = {};
@@ -897,6 +907,7 @@ export class DMKeyAccount {
       signature,
       ...(options.removeDevices?.length && { removeDevices: options.removeDevices }),
       ...(options.signOutOthers && { signOutOthers: true }),
+      ...(await writeFields(next.backupKey, options.replacing ?? null, this.userId)),
     };
     try {
       await this.api.putKeyBackup(write, options.grant);

@@ -5,7 +5,7 @@ import { ApiError } from "@/lib/api/base.js";
 import type { DeviceSeen, KeyBackup, KeyBackupWrite, KeyChange, KeyShare, PublicKeyHistory } from "@/lib/api/dmKeys.js";
 import type { DMMessage } from "@/types/shared.js";
 import type { DMKeysApi } from "../account.js";
-import { importPublic, keyId, parseWireKey, toBase64, utf8, verify } from "../primitives.js";
+import { fromBase64, importPublic, keyId, parseWireKey, toBase64, utf8, verify } from "../primitives.js";
 
 type Event =
   | { type: "dm_key_changed"; userId: string }
@@ -20,12 +20,19 @@ interface User {
   removedDevices: Set<string>;
   /** Each computer's signing key, from the first session that claimed its id with it. */
   signingKeys: Map<string, string>;
+  /** Each version's writeVerifier, by version. */
+  verifiers: Map<number, string>;
 }
 
 /** A public key's id, as the apps make it (primitives.ts keyId). */
 async function wireKeyId(wire: string): Promise<string> {
   const jwk = parseWireKey(wire);
   return jwk ? keyId(jwk) : "";
+}
+
+/** SHA-256 (base64) of a base64 value's bytes. */
+async function sha256Base64(value: string): Promise<string> {
+  return toBase64(new Uint8Array(await crypto.subtle.digest("SHA-256", fromBase64(value))));
 }
 
 /** SHA-256 of a session token, base64. */
@@ -103,7 +110,7 @@ export class FakeServer {
   user(id: string): User {
     let u = this.users.get(id);
     if (!u) {
-      u = { current: null, history: new Map(), backups: [], devices: new Map(), removedDevices: new Set(), signingKeys: new Map() };
+      u = { current: null, history: new Map(), backups: [], devices: new Map(), removedDevices: new Set(), signingKeys: new Map(), verifiers: new Map() };
       this.users.set(id, u);
     }
     return u;
@@ -210,6 +217,21 @@ export class FakeServer {
     return message;
   }
 
+  /**
+   * A version put straight on the server, as a compromised server could (or a computer it lets
+   * write): `verifier` is the hash of the write key its next writer must show, when it has one.
+   */
+  inject(userId: string, v: Omit<KeyBackup, "version" | "createdAt">, verifier?: string): KeyBackup {
+    const user = this.user(userId);
+    const version = (user.backups[user.backups.length - 1]?.version ?? 0) + 1;
+    const backup: KeyBackup = { ...v, version, createdAt: tick() };
+    user.backups.push(backup);
+    if (verifier) user.verifiers.set(version, verifier);
+    this.pruneVersions(userId);
+    this.emit(userId, { type: "dm_key_backup_changed", version });
+    return backup;
+  }
+
   /** A session signed out by the server answers 401 to everything. */
   signedIn(session: string): boolean {
     return this.sessions.has(session);
@@ -272,6 +294,7 @@ export class FakeServer {
         // Worked out before the version check: from it to storing the version nothing waits, as
         // the real server does both in one transaction.
         const newKeyId = await wireKeyId(write.publicKey);
+        const shown = write.writeProof ? await sha256Base64(write.writeProof) : null;
         const user = this.user(userId);
         const latest = user.backups[user.backups.length - 1]?.version ?? 0;
         if (write.expectedVersion !== latest) {
@@ -288,6 +311,17 @@ export class FakeServer {
             : { action: "remove", deviceId: write.removeDevices[0], keyId: newKeyId };
         const allowed = !given?.change || JSON.stringify(given.change) === JSON.stringify(wanted);
         const approved = changesKey && given?.userId === userId && allowed;
+        // Once set up, only a computer of the account writes, as itself, holding the latest
+        // version's backup key (keys.rs put_backup).
+        if (latest > 0 && this.sessionDevice.get(session) !== write.writer) {
+          throw new ApiError(403, { error: "Only one of your computers can change your key backup" });
+        }
+        if (Object.keys(write.deviceKeys).some((id) => user.removedDevices.has(id))) {
+          throw new ApiError(400, { error: "A removed computer can't come back into your key backup" });
+        }
+        if (latest > 0 && !approved && (!shown || shown !== user.verifiers.get(latest))) {
+          throw new ApiError(403, { error: "Only a computer that holds your backup key can change it" });
+        }
         if (changesKey && !approved) {
           throw new ApiError(403, { error: "Changing your encryption key needs you to approve it in Athion first", reauth: true });
         }
@@ -297,6 +331,7 @@ export class FakeServer {
         const version = latest + 1;
         const { publicKey, sealedKey, deviceKeys, data, writer, signature } = write;
         user.backups.push({ version, publicKey, sealedKey, deviceKeys, data, createdAt: tick(), writer: writer ?? null, signature: signature ?? null });
+        user.verifiers.set(version, write.writeVerifier);
         // Keys others read with: the first backup's and approved changes' only.
         for (const key of [...write.pastPublicKeys, publicKey]) if (latest === 0 || approved || user.history.has(key)) this.record(userId, key);
         for (const id of write.removeDevices ?? []) {

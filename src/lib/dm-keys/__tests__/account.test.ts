@@ -133,6 +133,8 @@ describe("DM keys on one computer", () => {
     expect(await old.read(after, "bob")).toBe(DECRYPTION_FAILED);
     for (const c of [mac, win]) expect(await c.read(after, "bob")).toBe("after the removal");
     await expect(old.send(DM, "bob", "still here?")).rejects.toThrow();
+    // Its session was signed out with it (the server does; see dm_keys_test.rs): it signs in again.
+    await old.signIn("alice");
     // The old recovery key no longer opens the backup.
     expect(await old.account.unlock(recovery)).toMatchObject({ ok: false, reason: "older" });
     // The new one brings the laptop back as a new computer.

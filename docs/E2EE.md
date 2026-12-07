@@ -217,9 +217,9 @@ format in `src/lib/crypto.ts` and the store in `src/stores/crypto.ts`) and
   key (that needs a fresh Athion approval, "A fresh sign-in"); hand its computers a backup key of their
   choosing (a new backup key is only taken from a version a computer of the account signed, "Trusting a
   version"); put a key into its history that would open messages as the person's; or get a computer
-  linked without the person typing its code on one of theirs. They can: read who the account talks to
-  and its sealed backup; write versions the account's computers don't trust (each keeps its keys, says
-  so, and writes the account's own over them); and send whatever a session can, as before. The token
+  linked without the person typing its code on one of theirs; nor write a version of the backup at all
+  (only one of the account's computers, holding the backup key, can: "Writing a version"). They can:
+  read who the account talks to and its sealed backup; and send whatever a session can, as before. The token
   of a removed computer stops working when it is removed, and starting over ends every session of the
   account but the one starting over.
 - The webview runs under a Content Security Policy. Each computer's device keys are CryptoKeys that
@@ -358,7 +358,23 @@ own version over it, so the recovery key and the other computers keep working. I
 versions between are gone (the server keeps eight): a change it missed can't be told from a forgery, so
 it keeps its keys and says so. A version older than the newest trusted here is never taken: an old one
 could undo a removal. A computer joining, by recovery key or linking, starts from the version its key
-opens and walks the same way.
+opens and walks the same way. Each version's number must be the one asked for: one the server answers
+under another number counts as missing.
+
+## Writing a version
+
+Once an account is set up, the server takes a version only from one of its computers, as itself: the
+session says which computer it is (`PUT /users/me/dm-devices/{id}`, signed with the computer's signing
+key, "Computers"), a computer says so on every start before it writes, and the version names it as its
+writer. And only from a holder of the backup key: each version names the SHA-256 of a write key its
+backup key makes (`writeVerifier`; HKDF-SHA-256 over the backup key, salt `flux-dm-write-v1`, info the
+user id), and the next write must show that key (`writeProof`). The server keeps only the hash. A
+session token alone, or a computer of the account's own that doesn't hold the backup key, can't write.
+An approved key change needs only its approval: starting over is for someone who lost the backup key.
+No version may seal the backup key for a computer the account removed. The server keeps the newest
+version each of the account's computers wrote, besides the newest eight, so a computer still in the
+account writing in a flood can't push out all the others wrote; and it takes at most 30 versions a
+minute from one person.
 
 ## Recovery key
 
@@ -561,7 +577,7 @@ dm_channel_id, sender_id, recipient_id, data, created_at)`, the newest 16 per DM
 | `GET /api/users/{id}/public-keys` | `{current, setUp, keys: [{publicKey}]}`, most recently seen first. |
 | `GET /api/users/me/dm-key-backup[?version=n]` | `{backup}`: `{version, publicKey, sealedKey, deviceKeys, data, createdAt, writer, signature}`, or null before the first; 404 for a version that doesn't exist (or was pruned). The caller's own only. |
 | `GET /api/users/me/dm-key-backups` | `{versions: [{version, sealedKey, createdAt}]}`, newest first. |
-| `PUT /api/users/me/dm-key-backup {expectedVersion, publicKey, sealedKey, deviceKeys, data, pastPublicKeys, writer?, signature?, removeDevices?, signOutOthers?}` | `{version}`, or 409 `{error, version}` with the latest. Keys up to 1 KB and points on P-256, data up to 1 MB, up to 64 computers and 256 past keys; device ids base64url, up to 64 characters; signatures up to 256 characters. The first version, and once set up a new `publicKey`, need a grant in `x-flux-reauth` for that change, else 403 `{error, reauth: true}`; `removeDevices` and `signOutOthers` only with one (else 400). `signOutOthers` signs out every session of the user but the caller's. |
+| `PUT /api/users/me/dm-key-backup {expectedVersion, publicKey, sealedKey, deviceKeys, data, pastPublicKeys, writer, signature, writeVerifier, writeProof?, removeDevices?, signOutOthers?}` | Once set up, only from the session of the computer named `writer` and with the write key of the latest version's backup key (`writeProof`), unless an approved key change (403 otherwise); no seal for a removed computer (400); 30 a minute (429). `{version}`, or 409 `{error, version}` with the latest. Keys up to 1 KB and points on P-256, data up to 1 MB, up to 64 computers and 256 past keys; device ids base64url, up to 64 characters; signatures up to 256 characters. The first version, and once set up a new `publicKey`, need a grant in `x-flux-reauth` for that change, else 403 `{error, reauth: true}`; `removeDevices` and `signOutOthers` only with one (else 400). `signOutOthers` signs out every session of the user but the caller's. |
 | `POST /api/auth/sso/reauth/start {action, deviceId?, keyId}` | `{code, expiresAt, loginUrl}` for an Athion approval of that change (`start-over`, or `remove` naming the computer; the new key's id); 502 if Athion can't ask for the password. |
 | `POST /api/auth/sso/reauth {code}` | Athion's `{status}` until the person approves; then `{status: "complete", grant}` if the approving Athion account is the caller's, else 403. |
 | `POST /api/auth/test-reauth {action, deviceId?, keyId}` | `{status: "complete", grant}` for that change without Athion; test deployments only (404 otherwise). |

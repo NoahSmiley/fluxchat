@@ -41,6 +41,10 @@ export interface KeyBackupWrite {
   removeDevices?: string[];
   /** Starting over: the server signs out every other session of the account (needs a grant). */
   signOutOthers?: boolean;
+  /** SHA-256 of the write key this version's backup key makes (dm-keys/versions.ts writeFields). */
+  writeVerifier: string;
+  /** The write key of the backup key of the version this one replaces: proof the writer holds it. */
+  writeProof?: string;
 }
 
 export interface DeviceSeen {

@@ -12,6 +12,7 @@ import {
 } from "../primitives.js";
 import { generateRecoveryKey, openBackupKey } from "../recovery-key.js";
 import { newStoredKey, openForDevice, openRing, sealForDevice, sealRing, type Ring, type StoredKey } from "../ring.js";
+import { writeFields } from "../versions.js";
 import { App06, Computer, link } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
 
@@ -84,13 +85,16 @@ describe("review 2 PoCs", () => {
     mac.goOffline();
     win.goOffline();
     const thief = server.apiFor("alice");
+    const refused: (number | undefined)[] = [];
     for (let i = 0; i < 9; i++) {
       const latest = (await thief.getKeyBackup()).backup!;
-      await thief.putKeyBackup({
+      refused.push(await thief.putKeyBackup({
         expectedVersion: latest.version, publicKey: latest.publicKey, sealedKey: latest.sealedKey, deviceKeys: {},
-        data: toBase64(randomBytes(100)), pastPublicKeys: [],
-      });
+        data: toBase64(randomBytes(100)), pastPublicKeys: [], writeVerifier: toBase64(randomBytes(32)),
+      }).then(() => undefined, (e: { status?: number }) => e.status));
     }
+    // Only one of the account's computers, holding the backup key, writes now: all nine are refused.
+    expect(refused).toEqual(Array(9).fill(403));
     // In the morning both computers start, see a gap, keep their keys and write nothing (by design).
     await mac.signIn("alice");
     await win.signIn("alice");
@@ -224,7 +228,7 @@ describe("review 2 PoCs", () => {
     const thief = server.apiFor("alice");
     const refused = await thief.putKeyBackup({
       expectedVersion: 0, publicKey: toWireKey(thiefKey.publicKey), sealedKey: toBase64(randomBytes(60)), deviceKeys: {},
-      data: toBase64(randomBytes(100)), pastPublicKeys: [],
+      data: toBase64(randomBytes(100)), pastPublicKeys: [], writeVerifier: toBase64(randomBytes(32)),
     }).then(() => null, (e: { status?: number }) => e.status);
     expect(refused).toBe(403);
     // A server in the thief's hands does it anyway: it says Alice is set up with the thief's key.
@@ -276,10 +280,11 @@ describe("review 2 PoCs", () => {
     };
     const deviceKeys: Record<string, string> = {};
     for (const d of ring.devices) deviceKeys[d.id] = await sealForDevice(backupKey, d, "alice", version);
-    await laptop.api.putKeyBackup({
-      expectedVersion: latest.version, publicKey: latest.publicKey, sealedKey: latest.sealedKey, deviceKeys,
-      data: await sealRing(ring, backupKey, version), pastPublicKeys: [],
-    });
+    // The server takes it from the laptop (its own session, holding the backup key); put there
+    // directly rather than rebuilt with the laptop's signature and write key.
+    server.inject("alice", {
+      publicKey: latest.publicKey, sealedKey: latest.sealedKey, deviceKeys, data: await sealRing(ring, backupKey, version), writer: null, signature: null,
+    }, (await writeFields(backupKey, null, "alice")).writeVerifier);
     await server.settle();
     // Settings > Privacy shows the same three computers, same names: nothing to see.
     expect((await mac.account.devices()).map((d) => d.name).sort()).toEqual(["Mac", "Stolen laptop", "Windows"]);
@@ -331,10 +336,11 @@ describe("review 2 PoCs", () => {
     };
     const deviceKeys: Record<string, string> = {};
     for (const d of ring.devices) deviceKeys[d.id] = await sealForDevice(backupKey, d, "alice", version);
-    await laptop.api.putKeyBackup({
-      expectedVersion: latest.version, publicKey: latest.publicKey, sealedKey: latest.sealedKey, deviceKeys,
-      data: await sealRing(ring, backupKey, version), pastPublicKeys: [],
-    });
+    // The server takes it from the laptop (its own session, holding the backup key); put there
+    // directly rather than rebuilt with the laptop's signature and write key.
+    server.inject("alice", {
+      publicKey: latest.publicKey, sealedKey: latest.sealedKey, deviceKeys, data: await sealRing(ring, backupKey, version), writer: null, signature: null,
+    }, (await writeFields(backupKey, null, "alice")).writeVerifier);
     await server.settle();
     // Later (even after the laptop is removed), the server hands out the planted key as Bob's.
     overrides.set("alice", {

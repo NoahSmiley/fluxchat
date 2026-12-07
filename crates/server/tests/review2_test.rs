@@ -7,6 +7,8 @@ mod common;
 use axum::http::StatusCode;
 use axum_test::TestServer;
 use common::ws_helpers::{drain_messages, send_json, start_server, ws_connect};
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use serde_json::{json, Value};
 
 async fn put_backup(server: &TestServer, token: &str, body: &Value) -> (StatusCode, Value) {
@@ -19,15 +21,18 @@ async fn put_backup(server: &TestServer, token: &str, body: &Value) -> (StatusCo
     (status, response.json::<Value>())
 }
 
+/// A version as the Mac writes one: from its own session, showing the write key made from the
+/// backup key it holds (common::as_computer).
 fn version(expected: i64, key: u64, sealed: &str, data: &str) -> Value {
-    json!({
+    common::as_computer(json!({
         "expectedVersion": expected,
         "publicKey": common::public_key(key),
         "sealedKey": sealed,
         "deviceKeys": { "mac": "c2VhbGVkLWZvci1tYWM=" },
         "data": data,
         "pastPublicKeys": [],
-    })
+        "writer": "mac",
+    }))
 }
 
 /// R2-1, server side. The account's computers wrote versions 1 and 2 (the recovery key opens
@@ -40,30 +45,49 @@ async fn nine_junk_versions_leave_no_version_the_recovery_key_opens() {
     let (server, pool) = common::setup().await;
     let (alice_id, alice) = common::create_test_user(&pool, "alice").await;
     let sealed = "cmVhbC1zZWFsZWQta2V5"; // the real backup key, sealed by the recovery key
-    for v in 0..2 {
-        let (status, _) = put_backup(&server, &alice, &version(v, 1, sealed, "the-real-ring")).await;
-        assert_eq!(status, StatusCode::OK);
-    }
+    // The Mac sets up (with the approval setting up needs, R2-4) and writes again, as itself.
+    let first = version(0, 1, sealed, "the-real-ring");
+    common::bind(&server, &alice, &first).await;
+    let grant = common::grant_for(&server, &alice, &first).await;
+    let response = server
+        .put("/api/users/me/dm-key-backup")
+        .authorization_bearer(&alice)
+        .add_header("x-flux-reauth", grant)
+        .json(&first)
+        .await;
+    assert_eq!(response.status_code(), StatusCode::OK);
+    let (status, _) = put_backup(&server, &alice, &version(1, 1, sealed, "the-real-ring")).await;
+    assert_eq!(status, StatusCode::OK);
     // Any other session of Alice's: a 0.6 install's, or a token taken from one of her computers.
+    // It doesn't hold the backup key, so it can't show the write key; nor can it be the Mac.
     let thief = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
+    let mut refused = Vec::new();
     for v in 2..11 {
-        let (status, _) = put_backup(&server, &thief, &version(v, 1, sealed, "junk")).await;
-        assert_eq!(status, StatusCode::OK, "no approval is asked for a version that keeps the key");
+        // On the latest version each time, as nothing it writes lands.
+        let mut junk = version(2, 1, sealed, "junk");
+        junk["writeProof"] = json!(STANDARD.encode([100 + v as u8; 32]));
+        refused.push(put_backup(&server, &thief, &junk).await.0);
+        // As a computer of its own it is no better off.
+        junk["writer"] = json!("thief-computer");
+        common::bind(&server, &thief, &junk).await;
+        refused.push(put_backup(&server, &thief, &junk).await.0);
     }
+    assert!(refused.iter().all(|s| *s == StatusCode::FORBIDDEN), "{refused:?}");
     let real: Vec<i64> = sqlx::query_scalar(
         "SELECT version FROM dm_key_backups WHERE data = 'the-real-ring' ORDER BY version",
     )
     .fetch_all(&pool)
     .await
     .unwrap();
-    let missing_after_2 = server
-        .get("/api/users/me/dm-key-backup?version=3")
+    let latest: Value = server
+        .get("/api/users/me/dm-key-backup")
         .authorization_bearer(&alice)
         .await
-        .status_code();
+        .json();
+    // Both real versions are there, and none came after them: no gap for any computer.
     assert!(
-        !real.is_empty() && missing_after_2 == StatusCode::OK,
-        "real versions left: {real:?}; version 3 answers {missing_after_2}: the recovery key opens nothing and every computer sees a gap",
+        real == [1, 2] && latest["backup"]["version"] == 2,
+        "real versions left: {real:?}; latest: {}", latest["backup"]["version"],
     );
 }
 

@@ -155,6 +155,9 @@ CREATE TABLE IF NOT EXISTS "dm_key_backups" (
     created_at TEXT NOT NULL,
     writer TEXT,
     signature TEXT,
+    -- SHA-256 (base64) of a key made from this version's backup key: the next write shows that key
+    -- (routes::keys put_backup), so only a holder of the backup key writes.
+    write_verifier TEXT,
     PRIMARY KEY (user_id, version)
 );
 

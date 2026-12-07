@@ -103,9 +103,9 @@ describe("review PoCs", () => {
     };
     const deviceKeys: Record<string, string> = {};
     for (const d of ring.devices) deviceKeys[d.id] = await sealForDevice(chosen, d, "alice", version);
-    await thief.putKeyBackup({
-      expectedVersion: latest.version, publicKey: keyAfterRemoval, sealedKey: latest.sealedKey, deviceKeys,
-      data: await sealRing(ring, chosen, version), pastPublicKeys: [],
+    // A session can't write a version now (review 2, R2-1): the server puts it there itself.
+    server.inject("alice", {
+      publicKey: keyAfterRemoval, sealedKey: latest.sealedKey, deviceKeys, data: await sealRing(ring, chosen, version), writer: null, signature: null,
     });
     await server.settle();
 
@@ -295,10 +295,13 @@ describe("review PoCs", () => {
 
     const thief = server.apiFor("alice");
     const latest = (await thief.getKeyBackup()).backup!;
-    await thief.putKeyBackup({
+    // A stolen session can't write a version now (review 2, R2-1: only a computer of the account
+    // holding the backup key can): the junk is refused.
+    const refused = await thief.putKeyBackup({
       expectedVersion: latest.version, publicKey: latest.publicKey, sealedKey: toBase64(randomBytes(60)), deviceKeys: {},
-      data: toBase64(randomBytes(100)), pastPublicKeys: [],
-    });
+      data: toBase64(randomBytes(100)), pastPublicKeys: [], writeVerifier: toBase64(randomBytes(32)),
+    }).then(() => null, (e: { status?: number }) => e.status);
+    expect(refused).toBe(403);
     await server.settle();
     const fresh = new Computer(server, "New computer");
     await fresh.signIn("alice");

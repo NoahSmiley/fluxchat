@@ -107,10 +107,10 @@ fn k(name: &str) -> String {
 }
 
 fn backup(expected: i64, key: &str) -> Value {
-    json!({
+    common::as_computer(json!({
         "expectedVersion": expected, "publicKey": k(key), "sealedKey": "c2VhbGVk",
         "deviceKeys": {}, "data": format!("ring-for-{key}"), "pastPublicKeys": [],
-    })
+    }))
 }
 
 /// A version that starts over with a new key.
@@ -121,6 +121,7 @@ fn start_over(expected: i64, key: &str) -> Value {
 }
 
 async fn put(server: &TestServer, token: &str, body: &Value, grant: Option<&str>) -> (StatusCode, Value) {
+    common::bind(server, token, body).await;
     let mut req = server.put("/api/users/me/dm-key-backup").authorization_bearer(token);
     if let Some(grant) = grant {
         req = req.add_header("x-flux-reauth", grant.to_string());

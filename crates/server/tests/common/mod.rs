@@ -57,6 +57,42 @@ pub async fn grant_for(server: &TestServer, token: &str, body: &serde_json::Valu
     answer["grant"].as_str().unwrap_or_default().to_string()
 }
 
+/// A write key as a computer makes one from its backup key (here a fixed one): every version a
+/// test writes shows it and names its hash, as the versions of one backup key do (routes::keys).
+pub fn write_key() -> String {
+    use base64::engine::general_purpose::STANDARD;
+    use base64::Engine;
+    STANDARD.encode([7u8; 32])
+}
+
+/// What a computer's key backup version carries besides its content: who wrote it (if `body`
+/// doesn't say), the write key it shows and the hash of the next one.
+pub fn as_computer(mut body: serde_json::Value) -> serde_json::Value {
+    use base64::engine::general_purpose::STANDARD;
+    use base64::Engine;
+    use sha2::{Digest, Sha256};
+    if body.get("writer").is_none() {
+        body["writer"] = serde_json::json!("test-computer");
+    }
+    let key = STANDARD.decode(write_key()).unwrap();
+    body["writeVerifier"] = serde_json::json!(STANDARD.encode(Sha256::digest(&key)));
+    body["writeProof"] = serde_json::json!(write_key());
+    body
+}
+
+/// Says the session `token` is the computer that writes `body`, as the app does when it starts.
+pub async fn bind(server: &TestServer, token: &str, body: &serde_json::Value) {
+    let writer = body["writer"].as_str().filter(|w| {
+        !w.is_empty() && w.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    });
+    if let Some(writer) = writer {
+        server
+            .put(&format!("/api/users/me/dm-devices/{writer}"))
+            .authorization_bearer(token)
+            .await;
+    }
+}
+
 pub fn public_key(n: u64) -> String {
     use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
     use base64::Engine;
@@ -105,6 +141,7 @@ pub fn test_config() -> Config {
         // Tests that post many key shares are about what is kept, not how fast; the limit's own
         // test sets it (dm_keys_test.rs).
         dm_shares_per_minute: 1_000,
+        dm_backup_writes_per_minute: 1_000,
         ..Config::default()
     }
 }

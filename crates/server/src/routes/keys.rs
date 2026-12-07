@@ -431,6 +431,15 @@ pub struct PutBackupRequest {
     /// Starting over: every other session of the user is signed out.
     #[serde(default)]
     sign_out_others: bool,
+    /// SHA-256 (base64) of the key made from this version's backup key, which the next write shows.
+    write_verifier: String,
+    /// The key made from the latest version's backup key (base64), showing the writer holds it.
+    write_proof: Option<String>,
+}
+
+/// A 32-byte value in base64, as write keys and their hashes are.
+fn valid_32_bytes(value: &str) -> bool {
+    value.len() == 44 && STANDARD.decode(value).is_ok_and(|b| b.len() == 32)
 }
 
 impl PutBackupRequest {
@@ -458,7 +467,9 @@ impl PutBackupRequest {
                 .as_deref()
                 .is_none_or(|s| !s.is_empty() && s.len() <= MAX_SIGNATURE_LEN)
             && self.remove_devices.len() <= MAX_DEVICES
-            && self.remove_devices.iter().all(|id| valid_device_id(id));
+            && self.remove_devices.iter().all(|id| valid_device_id(id))
+            && valid_32_bytes(&self.write_verifier)
+            && self.write_proof.as_deref().is_none_or(valid_32_bytes);
         if valid {
             Ok(())
         } else {
@@ -492,6 +503,14 @@ pub async fn put_backup(
     Json(body): Json<PutBackupRequest>,
 ) -> AppResult<Response> {
     body.check()?;
+    // Real use writes a few versions a minute at most.
+    let key = format!("backup:{}", user.id);
+    if !state.limits.allow(&key, state.config.dm_backup_writes_per_minute, Duration::from_secs(60)) {
+        return Err(AppError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Your key backup changed too often. Try again in a minute.",
+        ));
+    }
     let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
     let latest: i64 =
         sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) FROM dm_key_backups WHERE user_id = ?")
@@ -522,6 +541,27 @@ pub async fn put_backup(
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
     let session = auth::session_token(&headers).unwrap_or_default();
+    // Once set up, only one of the account's computers writes, as itself: its session is that
+    // computer (touch_device, proven with its signing key) and the version says so.
+    if latest > 0 {
+        let bound: Option<String> = sqlx::query_scalar(r#"SELECT dm_device_id FROM "session" WHERE token = ?"#)
+            .bind(session)
+            .fetch_optional(&mut *tx)
+            .await?
+            .flatten();
+        if bound.is_none() || bound != body.writer {
+            return Err(AppError::forbidden("Only one of your computers can change your key backup"));
+        }
+    }
+    // A computer removed from the account never gets the backup key again.
+    let removed: Vec<String> =
+        sqlx::query_scalar("SELECT device_id FROM dm_removed_devices WHERE user_id = ?")
+            .bind(&user.id)
+            .fetch_all(&mut *tx)
+            .await?;
+    if body.device_keys.keys().any(|id| removed.contains(id)) {
+        return Err(AppError::bad_request("A removed computer can't come back into your key backup"));
+    }
     // Used up here, under the grant's lock, so one approval can't allow two changes; and only
     // for the change it was asked for: this removal or this start over, to this key.
     let wanted = Binding {
@@ -557,11 +597,34 @@ pub async fn put_backup(
             "Signing out your other sessions comes with starting over",
         ));
     }
+    // And it holds the latest version's backup key: it shows the key whose hash that version
+    // named. A session alone can't. An approved key change needs only its approval: starting over
+    // is for someone who lost the backup key.
+    if latest > 0 && !approved {
+        let verifier: Option<String> = sqlx::query_scalar(
+            "SELECT write_verifier FROM dm_key_backups WHERE user_id = ? AND version = ?",
+        )
+        .bind(&user.id)
+        .bind(latest)
+        .fetch_optional(&mut *tx)
+        .await?
+        .flatten();
+        let shown = body
+            .write_proof
+            .as_deref()
+            .and_then(|p| STANDARD.decode(p).ok())
+            .map(|p| STANDARD.encode(Sha256::digest(&p)));
+        if verifier.is_none() || shown != verifier {
+            return Err(AppError::forbidden(
+                "Only a computer that holds your backup key can change it",
+            ));
+        }
+    }
     let version = latest + 1;
     sqlx::query(
         "INSERT INTO dm_key_backups
-           (user_id, version, public_key, sealed_key, device_keys, data, created_at, writer, signature)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+           (user_id, version, public_key, sealed_key, device_keys, data, created_at, writer, signature, write_verifier)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&user.id)
     .bind(version)
@@ -572,6 +635,7 @@ pub async fn put_backup(
     .bind(now())
     .bind(&body.writer)
     .bind(&body.signature)
+    .bind(&body.write_verifier)
     .execute(&mut *tx)
     .await?;
     let previous = replace_current_key(&mut tx, &user.id, &body.public_key).await?;
@@ -656,6 +720,8 @@ async fn prune_versions(
     user_id: &str,
     newest: i64,
 ) -> sqlx::Result<()> {
+    // Also kept: each of the account's computers' newest version, so versions written in a flood
+    // (by a computer still in the account, say) can't push out every one the others wrote.
     sqlx::query(
         "DELETE FROM dm_key_backups WHERE user_id = ?1 AND version <= ?2 - ?3
            AND version NOT IN (
@@ -663,7 +729,11 @@ async fn prune_versions(
              WHERE user_id = ?1 AND version <= ?2 - ?3
                AND sealed_key NOT IN (
                  SELECT sealed_key FROM dm_key_backups WHERE user_id = ?1 AND version > ?2 - ?3)
-             GROUP BY sealed_key ORDER BY MAX(version) DESC LIMIT ?4)",
+             GROUP BY sealed_key ORDER BY MAX(version) DESC LIMIT ?4)
+           AND version NOT IN (
+             SELECT MAX(version) FROM dm_key_backups
+             WHERE user_id = ?1 AND writer IN (SELECT id FROM dm_devices WHERE user_id = ?1)
+             GROUP BY writer)",
     )
     .bind(user_id)
     .bind(newest)

@@ -48,6 +48,8 @@ const UPGRADES: &[&str] = &[
     r#"ALTER TABLE "dm_key_backups" ADD COLUMN writer TEXT"#,
     r#"ALTER TABLE "dm_key_backups" ADD COLUMN signature TEXT"#,
     r#"ALTER TABLE "session" ADD COLUMN dm_device_id TEXT"#,
+    // What the next key backup write must show it holds.
+    r#"ALTER TABLE "dm_key_backups" ADD COLUMN write_verifier TEXT"#,
     // Each computer's signing key, which a session must prove it holds to say it is that computer.
     r#"ALTER TABLE "dm_devices" ADD COLUMN signing_key TEXT"#,
     // DMs that an old app sent after its account set up its DM keys.

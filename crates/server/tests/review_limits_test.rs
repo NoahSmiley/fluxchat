@@ -46,10 +46,10 @@ async fn key_history_has_no_cap() {
         assert_eq!(status, StatusCode::NO_CONTENT);
     }
     // Set up, then keep uploading through the 0.6 route: 409, but recorded.
-    let backup = json!({
+    let backup = common::as_computer(json!({
         "expectedVersion": 0, "publicKey": common::public_key(0), "sealedKey": "c2VhbGVk",
         "deviceKeys": {}, "data": "ring", "pastPublicKeys": [],
-    });
+    }));
     let status = server
         .put("/api/users/me/dm-key-backup")
         .authorization_bearer(&mallory)
@@ -105,10 +105,11 @@ async fn backup_versions_have_no_cap() {
     let (_, mallory) = common::create_test_user(&pool, "mallory").await;
     let data = "A".repeat(1 << 20);
     for v in 0..40 {
-        let body = json!({
+        let body = common::as_computer(json!({
             "expectedVersion": v, "publicKey": common::public_key(0), "sealedKey": "c2VhbGVk",
             "deviceKeys": {}, "data": data, "pastPublicKeys": [],
-        });
+        }));
+        common::bind(&server, &mallory, &body).await;
         let status = server
             .put("/api/users/me/dm-key-backup")
             .authorization_bearer(&mallory)
