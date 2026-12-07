@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import { ApiError } from "@/lib/api/base.js";
 import { loadAccount, saveAccount } from "../local.js";
-import { ApprovalNeeded, COPIED, SendHeld } from "../account.js";
+import { AFTER_REPLACED, ApprovalNeeded, COPIED, SendHeld } from "../account.js";
 import { deriveDMKey, encryptV2, messageHeader, newMessageId } from "@/lib/crypto.js";
 import {
   aad, exportPair, fromBase64, generateDeviceKey, generateEcdhPair, generateSigningKey, importAesKey, importPrivate, importPublic, keyId,
@@ -430,6 +430,44 @@ describe("DM keys, hardened", () => {
     // Delivered under another id it is a copy; said to be from Bob, it doesn't open.
     expect(await pc.read({ ...toBob, id: "m-elsewhere" }, "alice")).toBe(COPIED);
     expect(await pc.read({ ...toBob, senderId: "bob" }, "alice")).toMatch(/^\[encrypted message/);
+  });
+
+  it("doesn't show a message sealed with a key of hers dated after a removal replaced it, on any computer that saw the removal; earlier ones still read", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const win = new Computer(server, "Windows");
+    const laptop = new Computer(server, "Laptop");
+    const pc = new Computer(server, "Bob's PC");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    for (const c of [win, laptop]) {
+      await c.signIn("alice");
+      await c.account.unlock(recovery);
+    }
+    await pc.signIn("bob");
+    await pc.account.setUp(generateRecoveryKey());
+    const before = await pc.send(DM, "alice", "before the removal");
+    await server.settle();
+    // What a removed laptop keeps: the account key of the time.
+    const ring = laptop.account.ring!;
+    let old: StoredKey | undefined;
+    for (const k of ring.keys) if ((await keyId(k.publicKey)) === ring.current) old = k;
+    if (!old) throw new Error("the laptop holds the account key");
+    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await server.settle();
+    // A message to the old key, dated after the removal: made with the laptop's copy of it.
+    const bob = server.user("bob").current!;
+    const pair = await deriveDMKey(await importPrivate(old.privateKey), await importPublic(parseWireKey(bob)!), DM);
+    const id = newMessageId();
+    const forged = server.sendDm("bob", DM, await encryptV2("from the laptop, as Bob", pair, { dmChannelId: DM, senderId: "bob" },
+      { id, from: await keyId_(bob), to: ring.current, setUp: true }), 1, false, id);
+    // The Mac, which removed it, and Windows, which saw the removal, don't show it; both read Bob's
+    // earlier message as before.
+    for (const c of [mac, win]) {
+      expect(await c.read(forged, "bob")).toBe(AFTER_REPLACED);
+      expect(await c.read(before, "bob")).toBe("before the removal");
+    }
   });
 
   it("takes someone as set up once a message of theirs says so, whatever the server says after", async () => {

@@ -77,13 +77,22 @@ export class Conversation {
    * without one, or under another id than the one it names, opens nothing).
    */
   async open(sealed: string, reading?: Reading): Promise<string | null> {
+    return (await this.openWith(sealed, reading))?.text ?? null;
+  }
+
+  /** As open(), with the id of my key that opened it (null for a re-shared conversation key). */
+  async openWith(sealed: string, reading?: Reading): Promise<{ text: string; mine: string | null } | null> {
     const header = messageHeader(sealed);
-    if (header) return reading && header.id === reading.messageId ? this.openV2(sealed, header, reading) : null;
+    if (header) {
+      if (!reading || header.id !== reading.messageId) return null;
+      const text = await this.openV2(sealed, header, reading);
+      return text === null ? null : { text, mine: this.lastWorking?.startsWith("direct|") ? null : (this.lastWorking?.split("|")[0] ?? null) };
+    }
     for (const candidate of this.candidates()) {
       try {
         const text = await decrypt(sealed, await candidate.key());
         this.lastWorking = candidate.id;
-        return text;
+        return { text, mine: candidate.id.startsWith("direct|") ? null : candidate.id.split("|")[0] };
       } catch {
         // Not this key.
       }

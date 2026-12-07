@@ -41,19 +41,32 @@ pub(super) async fn relay_link(
     }
 }
 
-/// Whether the connection is an old app's (0.6) on an account that set up its DM keys: the apps
-/// say which computer each session is on every start (`PUT /users/me/dm-devices/{id}`), and 0.6
-/// never does. What it sends is sealed with a key the server no longer records for the account,
-/// so nobody can open it (docs/E2EE.md, "With 0.6 apps still in use").
-async fn from_old_app(state: &AppState, conn: &Connection) -> sqlx::Result<bool> {
-    sqlx::query_scalar(
-        r#"SELECT EXISTS (SELECT 1 FROM dm_key_backups WHERE user_id = ?1)
-              AND EXISTS (SELECT 1 FROM "session" WHERE token = ?2 AND dm_device_id IS NULL)"#,
+/// For an account that set up its DM keys, whether the connection's session is one of its
+/// computers that the latest key backup version seals the backup key for: the apps say which
+/// computer each session is on every start (`PUT /users/me/dm-devices/{id}`), a computer is in
+/// the account once it wrote itself in, and a removed one is never sealed again. None while the
+/// account has no backup. Only such a session sends DMs for a set-up account: not an old app
+/// (0.6), whose messages nobody can open, nor a fresh sign-in on a removed computer, which still
+/// holds the account's old key (docs/E2EE.md, "Sending").
+async fn sealed_computer(state: &AppState, conn: &Connection) -> sqlx::Result<Option<bool>> {
+    let latest: Option<String> = sqlx::query_scalar(
+        "SELECT device_keys FROM dm_key_backups WHERE user_id = ? ORDER BY version DESC LIMIT 1",
     )
     .bind(&conn.user.id)
-    .bind(&conn.session)
-    .fetch_one(&state.db)
-    .await
+    .fetch_optional(&state.db)
+    .await?;
+    let Some(latest) = latest else {
+        return Ok(None);
+    };
+    let device: Option<String> =
+        sqlx::query_scalar(r#"SELECT dm_device_id FROM "session" WHERE token = ?"#)
+            .bind(&conn.session)
+            .fetch_optional(&state.db)
+            .await?
+            .flatten();
+    let sealed: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(&latest).unwrap_or_default();
+    Ok(Some(device.is_some_and(|d| sealed.contains_key(&d))))
 }
 
 /// Subscribes to a conversation's messages, if the user is one of its two people.
@@ -78,10 +91,11 @@ fn valid_message_id(id: &str) -> bool {
 
 /// Stores an encrypted DM and delivers it to the connections that have the
 /// conversation open. If none of the recipient's connections do, it is sent to
-/// all of them instead. DMs are never refused for their keys; one from an old app
-/// of a set-up account is marked (`from_old_app`). It is stored under the id the app
-/// chose (its encryption names it, so the apps can tell a copy under another id), or a
-/// new one for an app from before; a malformed id, or one already used, stores nothing.
+/// all of them instead. Once the sender's account set up its DM keys, only a session
+/// that is one of its computers sealed in the latest version sends (`sealed_computer`);
+/// anything else is dropped. It is stored under the id the app chose (its encryption
+/// names it, so the apps can tell a copy under another id), or a new one for an app
+/// from before; a malformed id, or one already used, stores nothing.
 pub(super) async fn send_dm(
     state: &AppState,
     conn: &Connection,
@@ -91,6 +105,10 @@ pub(super) async fn send_dm(
     id: Option<String>,
 ) -> sqlx::Result<()> {
     if id.as_deref().is_some_and(|id| !valid_message_id(id)) {
+        return Ok(());
+    }
+    if sealed_computer(state, conn).await? == Some(false) {
+        tracing::debug!("send_dm refused: the session isn't one of the account's sealed computers");
         return Ok(());
     }
     let Some((user1, user2)) = dm_participants(&state.db, &dm_channel_id).await? else {
@@ -112,7 +130,7 @@ pub(super) async fn send_dm(
         ciphertext,
         mls_epoch,
         created_at: chrono::Utc::now().to_rfc3339(),
-        from_old_app: from_old_app(state, conn).await?,
+        from_old_app: false,
     };
     let stored = sqlx::query(
         "INSERT OR IGNORE INTO dm_messages (id, dm_channel_id, sender_id, ciphertext, mls_epoch, created_at, from_old_app)

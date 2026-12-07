@@ -74,7 +74,7 @@ export const listKeyBackups = () =>
 
 /** `grant` is a fresh Athion approval (reauthenticate), which a version changing the key needs. */
 export const putKeyBackup = (write: KeyBackupWrite, grant?: string) =>
-  put<{ version: number }>("/users/me/dm-key-backup", write, grant ? { "x-flux-reauth": grant } : undefined);
+  put<{ version: number; createdAt?: string }>("/users/me/dm-key-backup", write, grant ? { "x-flux-reauth": grant } : undefined);
 
 /** Athion's status for an approval code from ssoInitiate until the person approves Flux; then a grant. */
 export interface ApprovalStatus {

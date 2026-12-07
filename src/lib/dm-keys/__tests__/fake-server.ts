@@ -345,7 +345,8 @@ export class FakeServer {
         if (approved) this.grants.delete(grant!);
         const version = latest + 1;
         const { publicKey, sealedKey, deviceKeys, data, writer, signature } = write;
-        user.backups.push({ version, publicKey, sealedKey, deviceKeys, data, createdAt: tick(), writer: writer ?? null, signature: signature ?? null });
+        const createdAt = tick();
+        user.backups.push({ version, publicKey, sealedKey, deviceKeys, data, createdAt, writer: writer ?? null, signature: signature ?? null });
         user.verifiers.set(version, write.writeVerifier);
         // Keys others read with: the first backup's and approved changes' only.
         for (const key of [...write.pastPublicKeys, publicKey]) if (latest === 0 || approved || user.history.has(key)) this.record(userId, key);
@@ -362,7 +363,7 @@ export class FakeServer {
         this.setCurrent(userId, publicKey, latest === 0);
         this.trimHistory(userId);
         this.emit(userId, { type: "dm_key_backup_changed", version });
-        return { version };
+        return { version, createdAt };
       },
       sessionHash: () => sessionHashOf(session),
       touchDevice: async (id, claim) => {

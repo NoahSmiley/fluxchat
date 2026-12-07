@@ -472,16 +472,17 @@ async fn key_changes_reach_the_people_who_need_them() {
     );
 }
 
-/// DMs don't depend on keys: whatever a 0.6 app sends after its account is set up is stored
-/// and delivered as before, marked as an old app's so the apps can say why they can't read it.
-/// A computer of the account (its session says which it is) isn't marked, nor is anything sent
-/// before the account set up.
+/// Once an account has set up its DM keys, only a session that is one of its computers, sealed in
+/// the latest version, sends DMs: not a 0.6 app's (nobody can open what it seals), and not a
+/// fresh sign-in on a computer that was removed (it holds the account's old key, which the
+/// people it talks to would read as the account's). Before setup, anything goes, as in 0.6.
 #[tokio::test]
-async fn dms_from_0_6_apps_are_still_accepted_and_marked() {
+async fn once_set_up_only_a_sealed_computer_sends_dms() {
     let (base, pool) = start_server().await;
     let (alice_id, alice) = common::create_test_user(&pool, "alice").await;
     let (bob_id, bob) = common::create_test_user(&pool, "bob").await;
-    let computer = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
+    let mac = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
+    let laptop = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
     let dm = dm_between(&pool, &alice_id, &bob_id).await;
     let mut bob_ws = ws_connect(&base, &bob).await;
     send_json(&mut bob_ws, &json!({ "type": "join_dm", "dmChannelId": dm })).await;
@@ -490,50 +491,39 @@ async fn dms_from_0_6_apps_are_still_accepted_and_marked() {
     let send = |text: &'static str| json!({ "type": "send_dm", "dmChannelId": dm, "ciphertext": text, "mlsEpoch": 1 });
 
     send_json(&mut alice_06, &send("before-setup")).await;
-    let touched = reqwest::Client::new()
-        .put(format!("{base}/api/users/me/dm-devices/mac"))
-        .bearer_auth(&computer)
-        .send()
-        .await
-        .unwrap()
-        .status();
-    assert_eq!(touched, 204);
-    assert_eq!(rest_put_backup(&base, &computer, &backup(0, "k1")).await, 200);
-    let mut mac = ws_connect(&base, &computer).await;
+    for (token, device) in [(&mac, "mac"), (&laptop, "laptop")] {
+        let touched = reqwest::Client::new()
+            .put(format!("{base}/api/users/me/dm-devices/{device}"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(touched, 204);
+    }
+    // The account sets up from the Mac; the laptop's session says it is a computer, but no
+    // version seals the backup key for it (as a removed computer signed in again).
+    let mut first = backup(0, "k1");
+    first["writer"] = json!("mac");
+    first["deviceKeys"] = json!({ "mac": "d3JhcHBlZA==" });
+    assert_eq!(rest_put_backup(&base, &mac, &first).await, 200);
+    let mut mac_ws = ws_connect(&base, &mac).await;
+    let mut laptop_ws = ws_connect(&base, &laptop).await;
     send_json(&mut alice_06, &send("sealed-by-0.6")).await;
-    send_json(&mut mac, &send("from-a-computer")).await;
+    send_json(&mut laptop_ws, &send("from-a-computer-not-sealed")).await;
+    send_json(&mut mac_ws, &send("from-a-computer")).await;
 
     let events = drain_messages(&mut bob_ws).await;
-    let delivered: Vec<(Value, Value)> = of_type(&events, "dm_message")
+    let delivered: Vec<Value> = of_type(&events, "dm_message")
         .iter()
-        .map(|e| (e["message"]["ciphertext"].clone(), e["message"]["fromOldApp"].clone()))
+        .map(|e| e["message"]["ciphertext"].clone())
         .collect();
-    assert_eq!(
-        delivered,
-        [
-            (json!("before-setup"), Value::Null),
-            (json!("sealed-by-0.6"), json!(true)),
-            (json!("from-a-computer"), Value::Null),
-        ]
-    );
-    // The history says so too.
-    let history: Value = reqwest::Client::new()
-        .get(format!("{base}/api/dms/{dm}/messages"))
-        .bearer_auth(&bob)
-        .send()
-        .await
-        .unwrap()
-        .json()
+    assert_eq!(delivered, [json!("before-setup"), json!("from-a-computer")]);
+    let stored: Vec<String> = sqlx::query_scalar("SELECT ciphertext FROM dm_messages ORDER BY created_at")
+        .fetch_all(&pool)
         .await
         .unwrap();
-    let marked: Vec<&Value> = history["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|m| m["fromOldApp"] == true)
-        .map(|m| &m["ciphertext"])
-        .collect();
-    assert_eq!(marked, [&json!("sealed-by-0.6")]);
+    assert_eq!(stored, ["before-setup", "from-a-computer"]);
 }
 
 /// The id the server gave `ws`'s connection, learned from a link message it relays.

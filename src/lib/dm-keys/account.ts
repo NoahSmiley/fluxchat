@@ -51,7 +51,7 @@ export interface DMKeysApi {
   getKeyBackup(version?: number): Promise<{ backup: KeyBackup | null }>;
   listKeyBackups(): Promise<{ versions: { version: number; sealedKey: string; createdAt: string }[] }>;
   /** `grant`: a fresh Athion approval, which a version that changes the account's key needs. */
-  putKeyBackup(write: KeyBackupWrite, grant?: string): Promise<{ version: number }>;
+  putKeyBackup(write: KeyBackupWrite, grant?: string): Promise<{ version: number; createdAt?: string }>;
   touchDevice(deviceId: string, claim?: DeviceClaim): Promise<void>;
   listDevices(): Promise<DeviceSeen[]>;
   /** SHA-256 of this session's token, base64. */
@@ -90,6 +90,8 @@ export const DECRYPTION_FAILED = "[encrypted message - decryption failed]";
 export const FROM_OLD_APP = "[sent from an old version of Flux, so it can't be read]";
 /** In place of a message the server delivers under another id than the one its encryption names. */
 export const COPIED = "[a copy of another message, so it isn't shown]";
+/** In place of a message sealed with a key of this account's dated after that key was replaced. */
+export const AFTER_REPLACED = "[sealed with a key that was replaced before it was sent, so it isn't shown]";
 const RESHARE = "flux-dm-reshare-v1";
 const WRITE_ATTEMPTS = 5;
 /** How soon a message no key opens may fetch the sender's keys again. */
@@ -212,6 +214,8 @@ interface Walk {
   firstLook: boolean;
   /** Every computer removed from the account, as this computer has seen them: it only grows. */
   removed: Set<string>;
+  /** The account's keys replaced on this walk, with the time of the version that replaced each. */
+  replaced: Record<string, string>;
   /**
    * A version gave a computer taken in other keys, listed a computer that never wrote itself in,
    * or, written by a computer of the account, left this one out without changing the account key.
@@ -612,6 +616,13 @@ export class DMKeyAccount {
     };
   }
 
+  /** Records when the account's keys were replaced (the earliest time seen for each). */
+  private keysReplaced(replaced: Record<string, string>): void {
+    const local = this.state;
+    const kept = (local.replacedKeys ??= {});
+    for (const [id, at] of Object.entries(replaced)) if (!kept[id] || at < kept[id]) kept[id] = at;
+  }
+
   /** The computers this computer has seen removed from the account: its own record, and its ring's. */
   private removedHere(): Set<string> {
     const local = this.state;
@@ -627,6 +638,7 @@ export class DMKeyAccount {
     const before = local.knownDevices ?? {};
     local.knownDevices = walk.known;
     local.removedDevices = [...new Set([...(local.removedDevices ?? []), ...walk.removed])];
+    this.keysReplaced(walk.replaced);
     const joined = walk.firstLook ? [] : walk.joined.filter((d) => !before[d.id] && d.id !== local.deviceId);
     if (joined.length) this.joined = [...this.joined, ...joined.map(({ id, name, platform }) => ({ id, name, platform }))];
     if (walk.tampered) this.alert = "tampered";
@@ -644,7 +656,7 @@ export class DMKeyAccount {
   private async catchUp(latest: KeyBackup, from: Trusted, member: boolean, opened?: KeyBackup): Promise<CaughtUp> {
     const local = this.state;
     const firstLook = !!opened && Object.keys(local.knownDevices ?? {}).every((id) => id === local.deviceId);
-    const walk: Walk = { known: this.knownHere(), joined: [], tampered: false, firstLook, removed: this.removedHere() };
+    const walk: Walk = { known: this.knownHere(), joined: [], tampered: false, firstLook, removed: this.removedHere(), replaced: {} };
     let trusted = from;
     let unverified: string[] = [];
     if (opened) {
@@ -663,6 +675,7 @@ export class DMKeyAccount {
       const verdict = await this.judge(backup, trusted, member);
       if (verdict.kind === "excluded") return { latest, trusted, state: "excluded", replacedAt: backup.createdAt, ...walk };
       if (verdict.kind === "open") {
+        if (verdict.ring.current !== trusted.ring.current) walk.replaced[trusted.ring.current] ??= backup.createdAt;
         const screened = await this.screen(verdict.ring, backup, walk, false);
         trusted = { ring: screened.ring, backupKey: verdict.backupKey, sealedKey: backup.sealedKey, version: v };
         unverified = screened.unverified;
@@ -856,10 +869,14 @@ export class DMKeyAccount {
     if (header && header.id !== message.id) return COPIED;
     if (this.mine.length === 0) return KEY_UNAVAILABLE;
     const reading = { messageId: message.id, senderId: message.senderId, me: this.userId };
+    let mine: string | null = null;
     const read = async () => {
       const conv = await this.conversation(dmChannelId, otherUserId);
-      const text = await conv.open(message.ciphertext, reading);
-      if (text !== null) return text;
+      const found = await conv.openWith(message.ciphertext, reading);
+      if (found) {
+        mine = found.mine;
+        return found.text;
+      }
       const forged = await conv.openUntrusted(message.ciphertext, reading);
       if (forged) await this.flagUnknownKey(otherUserId, forged.keyId);
       return null;
@@ -867,6 +884,13 @@ export class DMKeyAccount {
     const opened = await read().catch(() => undefined);
     if (opened === undefined) return KEY_UNAVAILABLE;
     if (opened !== null) {
+      // Sent from a sign-in that wasn't one of its account's computers (as the server marks it):
+      // whatever key opens it, it isn't shown as theirs.
+      if (message.fromOldApp) return FROM_OLD_APP;
+      // Sealed with a key of this account's after another replaced it (a removal, starting over):
+      // only a computer removed with that key, or the server, makes those.
+      const replaced = mine ? this.local?.replacedKeys?.[mine] : undefined;
+      if (replaced && message.createdAt > replaced) return AFTER_REPLACED;
       await this.keepOpened(dmChannelId, otherUserId).catch(() => {});
       // They say, where the server can't change it, that they set up: from now on, for good.
       if (header?.setUp && message.senderId === otherUserId) await this.setUpSeen(otherUserId).catch(() => {});
@@ -1196,15 +1220,20 @@ export class DMKeyAccount {
       ...(options.signOutOthers && { signOutOthers: true }),
       ...(await writeFields(next.backupKey, options.replacing ?? null, this.userId)),
     };
+    let createdAt: string | undefined;
     try {
-      await this.api.putKeyBackup(write, options.grant);
+      createdAt = (await this.api.putKeyBackup(write, options.grant)).createdAt;
     } catch (e) {
       if (statusOf(e) === 409) return false;
       if (wantsApproval(e)) throw new ApprovalNeeded();
       // The answer may be what got lost: the version may be there all the same.
-      const landed = await this.api.getKeyBackup().then(({ backup }) => backup?.version === version && backup.data === write.data, () => false);
+      const landed = await this.api.getKeyBackup().then(({ backup }) => (backup?.version === version && backup.data === write.data ? backup : null), () => null);
       if (!landed) throw e;
+      createdAt = landed.createdAt;
     }
+    // A new account key (a removal, starting over) replaces the one this computer had.
+    const before = local.ring?.current;
+    if (before && before !== next.ring.current) this.keysReplaced({ [before]: createdAt ?? nowIso() });
     await this.adoptVersion({ ...next, version });
     this.serverCurrent = next.ring.current;
     await this.useRing(this.withPending(next.ring), "ready");

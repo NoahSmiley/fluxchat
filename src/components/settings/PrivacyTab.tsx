@@ -75,6 +75,10 @@ function Computers() {
           It keeps the messages it already has, but can't read anything new. Your account gets a new encryption key and a
           new recovery key, which you'll save next. The people you talk to are told your key changed.
         </p>
+        <p className="dialog-text">
+          Removing it signs it out of Flux. If its browser is still signed in to Athion, whoever has it can sign in to Flux
+          again (though not read or send your messages): sign out of Athion there if you can, or change your Athion password.
+        </p>
       </Dialog>
     </SettingsSection>
   );

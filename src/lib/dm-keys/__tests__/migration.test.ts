@@ -126,7 +126,9 @@ describe("from 0.6 to key backups", () => {
     await server.settle();
     const aliceCurrent = server.user("alice").current;
 
-    // Windows still on 0.6.1: its start can't replace her key any more, and what it sends stays readable.
+    // Windows still on 0.6.1: its start can't replace her key any more. What it sends after she set up
+    // comes from a sign-in that isn't one of her account's computers: the server refuses it now, and
+    // one it marked as such (as this one) isn't shown as hers, whatever key opens it.
     const win06 = new App06(server, win.idb, "alice");
     await win06.start();
     expect(server.user("alice").current).toBe(aliceCurrent);
@@ -141,9 +143,11 @@ describe("from 0.6 to key backups", () => {
     // 0.6.1 Windows can't read messages sealed with her account key until it updates (as documented).
     expect(await win06.read(fromBob06, "bob")).toBe(FAILED_06);
 
-    // Bob updates: with key history he reads everything, Windows' 0.6 message included.
+    // Bob updates: with key history he reads everything from before, and the Mac's.
     await pc.signIn("bob");
-    await readsAll(pc, "alice", [...messages, fromWin06, fromMac], [...texts, "still on 0.6", "from the updated Mac"]);
+    await readsAll(pc, "alice", [...messages, fromMac], [...texts, "from the updated Mac"]);
+    expect(fromWin06.fromOldApp).toBe(true);
+    expect(await pc.read(fromWin06, "alice")).toBe(FROM_OLD_APP);
     // Windows updates: locked, then unlocked, it reads everything too.
     await win.signIn("alice");
     expect(win.account.mode).toBe("locked");

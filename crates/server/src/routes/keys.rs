@@ -689,6 +689,7 @@ async fn write_backup(
         return Err(too_often());
     }
     let version = latest + 1;
+    let created_at = now();
     sqlx::query(
         "INSERT INTO dm_key_backups
            (user_id, version, public_key, sealed_key, device_keys, data, created_at, writer, signature, write_verifier)
@@ -700,7 +701,7 @@ async fn write_backup(
     .bind(&body.sealed_key)
     .bind(Value::Object(body.device_keys).to_string())
     .bind(&body.data)
-    .bind(now())
+    .bind(&created_at)
     .bind(&body.writer)
     .bind(&body.signature)
     .bind(&body.write_verifier)
@@ -730,7 +731,7 @@ async fn write_backup(
         .gateway
         .send_to_user(&user.id, &ServerEvent::DmKeyBackupChanged { version })
         .await;
-    Ok(Json(json!({ "version": version })).into_response())
+    Ok(Json(json!({ "version": version, "createdAt": created_at })).into_response())
 }
 
 /// Records removed computers, signs their sessions out and forgets when they last started.

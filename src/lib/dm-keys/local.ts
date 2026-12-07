@@ -61,6 +61,12 @@ export interface LocalAccount {
    * this computer only, not in the ring.
    */
   removedDevices?: string[];
+  /**
+   * This account's keys that stopped being its current key (a removal, starting over), by id, with
+   * the server's time of the version that replaced each: a message sealed with one and dated after
+   * that isn't shown (account.ts decrypt). Kept on this computer only.
+   */
+  replacedKeys?: Record<string, string>;
 }
 
 /** A computer's keys as first seen here. */
