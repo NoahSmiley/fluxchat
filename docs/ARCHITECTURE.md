@@ -329,7 +329,8 @@ them to the channel's subscribers. Loading history, search and everything else g
   megapixels and anything re-encoding wouldn't make smaller are served as fetched. Files nobody has
   rewritten in 30 days are deleted and fetched again when asked for. Videos stream through.
 - **Direct messages** reach the server only as ciphertext (next section). DM search therefore runs on the
-  client: it fetches the newest 500 messages of the conversation, decrypts them and filters locally.
+  client: it fetches the newest 500 messages of the conversation, without the search words, decrypts them
+  and filters locally.
 
 ## End-to-end encryption
 

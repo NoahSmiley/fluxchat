@@ -149,8 +149,12 @@ export const createDM = (userId: string) => post<DMChannel>("/dms", { userId });
 export const getDMMessages = (dmChannelId: string, cursor?: string) =>
   get<PaginatedResponse<DMMessage>>(`/dms/${dmChannelId}/messages${cursorQuery(cursor)}`);
 
-export const searchDMMessages = (dmChannelId: string, query: string) =>
-  get<{ items: DMMessage[] }>(`/dms/${dmChannelId}/messages/search?q=${encodeURIComponent(query)}`);
+/**
+ * The newest messages of a DM, to decrypt and search here: the server can't read them, so what is
+ * searched for isn't sent (docs/E2EE.md, "Links and search").
+ */
+export const searchDMMessages = (dmChannelId: string) =>
+  get<{ items: DMMessage[] }>(`/dms/${dmChannelId}/messages/search`);
 
 /** Uploads via XHR (fetch has no upload progress); `onProgress` receives 0-100. */
 export function uploadFile(file: File, onProgress?: (pct: number) => void): Promise<Attachment> {

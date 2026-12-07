@@ -287,6 +287,13 @@ change waits for the person here, the app sends them nothing: the notice takes t
 until the new key is accepted, with or without comparing codes. Asked anyway, the account seals to the
 key accepted before, never to one only the server vouches for. A locked computer doesn't send.
 
+## Links and search
+
+The server can't read a DM, so the app doesn't tell it what one says in other ways either. Searching a
+conversation fetches its newest 500 messages (`GET /api/dms/{id}/messages/search`) and matches the
+decrypted text on this computer: the search words aren't sent. Older apps still add them to the address
+as `q`, which the server ignores (a proxy in front of it may still log the address until they update).
+
 ## Modes
 
 Worked out on every gateway connection, per account and computer:
