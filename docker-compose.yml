@@ -16,6 +16,8 @@ services:
       PUBLIC_URL: ${PUBLIC_URL:-https://flux.athion.me}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?required}
       ATHION_URL: ${ATHION_URL:-https://www.athion.me}
+      # Athion's IDE_APP_SECRET_FLUX: without it no DM key change can be approved.
+      ATHION_APP_SECRET: ${ATHION_APP_SECRET:-}
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:?required}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?required}
       # Handed to clients, so it must be the address they can reach, e.g. ws://192.168.0.93:7880.

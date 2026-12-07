@@ -12,11 +12,32 @@ use flux_voice::{
     StreamCaps, StreamClient, StreamCodec, StreamInfo, StreamRequest, StreamTarget, VoiceClient,
     VoiceEvent, VoiceSettings,
 };
+use crate::reach;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::utils::config::Csp;
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 /// The event every native voice notification arrives on, tagged by `type`.
 pub const EVENT: &str = "voice-event";
+
+/// Whether `url` is a LiveKit server `csp` lets the window reach: one of the `ws:`/`wss:` sources
+/// of its `connect-src`, the same scheme, host and port (and under its path, if it names one), with
+/// no user name or password (crate::reach).
+fn livekit_allowed(url: &str, csp: &Csp) -> bool {
+    reach::allowed(url, csp, &["ws", "wss"])
+}
+
+/// Calls and streams go only to the app's own LiveKit: a server the window's policy names for
+/// connections (the Flux server's name over `wss:` in release builds, where Caddy passes `/rtc` to
+/// LiveKit; the local one in development). A frame or page that reached the IPC can't send the
+/// microphone or the screen anywhere else.
+fn check_livekit<R: Runtime>(app: &AppHandle<R>, url: &str) -> Result<(), String> {
+    if reach::window_policy(app).is_some_and(|csp| livekit_allowed(url, &csp)) {
+        return Ok(());
+    }
+    log::warn!("voice: refused a LiveKit server the app doesn't use: {url}");
+    Err(format!("{url} isn't this app's LiveKit server"))
+}
 
 pub struct Voice(VoiceClient);
 
@@ -125,8 +146,14 @@ pub async fn voice_configure(
     Ok(settings)
 }
 
+/// Joins the call at `request.url`, which must be the app's own LiveKit (`check_livekit`).
 #[tauri::command]
-pub async fn voice_join(voice: State<'_, Voice>, request: JoinRequest) -> Result<JoinInfo, String> {
+pub async fn voice_join(
+    app: AppHandle,
+    voice: State<'_, Voice>,
+    request: JoinRequest,
+) -> Result<JoinInfo, String> {
+    check_livekit(&app, &request.url)?;
     voice.0.join(request).await.map_err(|e| e.to_string())
 }
 
@@ -212,10 +239,19 @@ pub struct StreamThumbnail {
     data_url: String,
 }
 
+/// The largest side a thumbnail is made at: the client asks for 1280 at most (its own stream,
+/// pinned), the Go Live picker for 480. macOS clamps to it too; Windows made whatever it was asked.
+const MAX_THUMBNAIL_SIZE: u32 = 1920;
+
+/// The side a thumbnail is made at when `asked` is asked for: 16 to MAX_THUMBNAIL_SIZE pixels.
+fn thumbnail_size(asked: u32) -> u32 {
+    asked.clamp(16, MAX_THUMBNAIL_SIZE)
+}
+
 /// Pictures of the targets `ids` (from `stream_list_targets`), each fitted inside `max_size`
-/// pixels square. macOS 14 and later (ScreenCaptureKit's screenshots) and Windows (GDI and
-/// WIC); before that, and for targets that can't be captured, none: the picker shows the
-/// target's icon and name instead.
+/// pixels square (at most MAX_THUMBNAIL_SIZE). macOS 14 and later (ScreenCaptureKit's
+/// screenshots) and Windows (GDI and WIC); before that, and for targets that can't be captured,
+/// none: the picker shows the target's icon and name instead.
 /// Fails only when screen capture isn't allowed at all.
 #[tauri::command]
 pub async fn stream_thumbnails(
@@ -223,6 +259,7 @@ pub async fn stream_thumbnails(
     max_size: u32,
 ) -> Result<Vec<StreamThumbnail>, String> {
     use base64::Engine;
+    let max_size = thumbnail_size(max_size);
     let shots = tauri::async_runtime::spawn_blocking(move || {
         #[cfg(target_os = "macos")]
         use flux_stream::mac::thumbnails::thumbnails;
@@ -293,12 +330,14 @@ pub async fn stream_caps(stream: State<'_, Stream>) -> Result<Vec<StreamCaps>, S
 /// Starts the native stream with the `streamToken` from `POST /api/voice/token` (`stream:
 /// true`): `{ url, token, targetId, preset, mode, codec, audio }`. Its frame key and send index
 /// should be set first (`stream_set_key`, `stream_set_send_key_index`); until they are, nothing
-/// it sends can be decrypted.
+/// it sends can be decrypted. `url` must be the app's own LiveKit (`check_livekit`).
 #[tauri::command]
 pub async fn stream_start(
+    app: AppHandle,
     stream: State<'_, Stream>,
     request: StreamRequest,
 ) -> Result<StreamInfo, String> {
+    check_livekit(&app, &request.url)?;
     stream.0.start(request).await.map_err(|e| e.to_string())
 }
 
@@ -341,4 +380,68 @@ pub async fn stream_set_codec(
     codec: StreamCodec,
 ) -> Result<StreamCodec, String> {
     stream.0.set_codec(codec).await.map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::reach::tests::policy;
+
+    #[test]
+    fn release_builds_reach_only_the_servers_livekit() {
+        let csp = policy("csp");
+        for url in [
+            "wss://flux.athion.me",
+            "wss://flux.athion.me/",
+            "wss://flux.athion.me:443",
+            "wss://flux.athion.me/rtc",
+        ] {
+            assert!(livekit_allowed(url, &csp), "{url}");
+        }
+        for url in [
+            "ws://flux.athion.me",
+            "https://flux.athion.me",
+            "wss://flux.athion.me:8443",
+            "wss://flux.athion.me.evil.example",
+            "wss://evil.example",
+            "wss://evil.example/flux.athion.me",
+            "wss://user:pass@flux.athion.me",
+            "wss://api.spotify.com",
+            "ws://localhost:7880",
+            "ipc://localhost",
+            "not a url",
+            "",
+        ] {
+            assert!(!livekit_allowed(url, &csp), "{url}");
+        }
+    }
+
+    #[test]
+    fn development_builds_reach_only_the_local_livekit() {
+        let csp = policy("devCsp");
+        assert!(livekit_allowed("ws://localhost:7880", &csp));
+        assert!(livekit_allowed("ws://127.0.0.1:7880", &csp));
+        assert!(!livekit_allowed("ws://localhost:7881", &csp));
+        assert!(!livekit_allowed("wss://flux.athion.me", &csp));
+        assert!(!livekit_allowed("ws://evil.example:7880", &csp));
+    }
+
+    #[test]
+    fn a_policy_without_connections_allows_none() {
+        let csp = Csp::Policy("default-src 'self'; connect-src 'none'".into());
+        assert!(!livekit_allowed("wss://flux.athion.me", &csp));
+    }
+
+    #[test]
+    fn thumbnails_are_made_at_most_1920_pixels_square() {
+        // What the client asks for (the picker, its own stream's previews) is made as asked.
+        for asked in [384, 480, 640, 1280] {
+            assert_eq!(thumbnail_size(asked), asked);
+        }
+        assert_eq!(thumbnail_size(1920), 1920);
+        assert_eq!(thumbnail_size(1921), 1920);
+        assert_eq!(thumbnail_size(u32::MAX), 1920);
+        assert_eq!(thumbnail_size(0), 16);
+    }
 }

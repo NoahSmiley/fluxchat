@@ -125,11 +125,6 @@ pub async fn create_dm(
 /// hands over the most recent messages to search through.
 const SEARCH_WINDOW: i64 = 500;
 
-#[derive(Deserialize)]
-pub struct DmSearchQuery {
-    q: Option<String>,
-}
-
 #[derive(Serialize)]
 pub struct DmSearchResults {
     items: Vec<DmMessage>,
@@ -164,18 +159,16 @@ pub async fn list_dm_messages(
     Ok(Json(page.await?))
 }
 
-/// GET /api/dms/{dmChannelId}/messages/search?q=...
+/// GET /api/dms/{dmChannelId}/messages/search
 ///
-/// Returns the latest messages, oldest first, for the client to decrypt and search.
+/// Returns the latest messages, oldest first, for the client to decrypt and search. The app
+/// doesn't send what it searches for (docs/E2EE.md, "Links and search"); the `q` an older app
+/// still adds is ignored.
 pub async fn search_dm_messages(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(dm_channel_id): Path<String>,
-    Query(query): Query<DmSearchQuery>,
 ) -> AppResult<Json<DmSearchResults>> {
-    if query.q.as_deref().is_none_or(|q| q.trim().is_empty()) {
-        return Err(AppError::bad_request("Missing query"));
-    }
     require_participant(&state.db, &dm_channel_id, &user.id).await?;
 
     let mut items: Vec<DmMessage> = sqlx::query_as(

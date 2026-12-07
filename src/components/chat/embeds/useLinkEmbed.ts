@@ -3,9 +3,10 @@ import type { Embed } from "@/types/shared.js";
 import { getLinkPreview } from "@/lib/api/index.js";
 
 /**
- * Embeds fetched per link, for messages the server hasn't unfurled (DMs, which it can't read;
- * channel messages from before embeds, or whose embeds are still on the way). Kept for the
- * session; requests for the same link share one fetch.
+ * Embeds fetched per link, for channel messages the server hasn't unfurled (from before embeds, or
+ * whose embeds are still on the way). Never for DMs: the server can't read them, so it isn't told
+ * their links either (MessageEmbeds). Kept for the session; requests for the same link share one
+ * fetch.
  */
 const cache = new Map<string, Embed | null>();
 const pending = new Map<string, Promise<Embed | null>>();

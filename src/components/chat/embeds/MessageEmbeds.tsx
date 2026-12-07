@@ -5,6 +5,7 @@ import { IconButton } from "@/components/ui/index.js";
 import { EmbedCard, viewImage } from "./EmbedCard.js";
 import { EmbedVideo, SizedImage } from "./EmbedMedia.js";
 import { layoutEmbed, replacesLink, type EmbedLayout } from "./layout.js";
+import { playerEmbed } from "./players.js";
 import { useLinkEmbed } from "./useLinkEmbed.js";
 import "./embeds.css";
 
@@ -58,11 +59,28 @@ function FetchedEmbed({ url, compact, onRemove }: { url: string; compact: boolea
   return layout ? <Slot layout={layout} compact={compact} onRemove={onRemove} /> : null;
 }
 
+const laidOut = (layout: EmbedLayout | null): layout is EmbedLayout => layout !== null;
+
+/** The players built here for a message's links (players.ts); other links get none. */
+function playerLayouts(links: string[]): EmbedLayout[] {
+  return links.map((url) => {
+    const embed = playerEmbed(url);
+    return embed ? layoutEmbed(embed) : null;
+  }).filter(laidOut);
+}
+
 export interface MessageEmbedsProps {
   /** The message's links that get embeds (lib/links.ts). */
   links: string[];
-  /** The server's embeds for the message, once unfurled. Until then each link is asked for. */
+  /** The server's embeds for the message, once unfurled. */
   embeds?: Embed[];
+  /**
+   * Ask the server about each link it hasn't unfurled yet: for channel messages, which it reads
+   * anyway. Without it (DMs, which it can't read) no link reaches the server: YouTube, Vimeo,
+   * SoundCloud and Spotify links get their players, built here, and other links nothing
+   * (docs/E2EE.md, "Links and search").
+   */
+  serverPreviews?: boolean;
   suppressed?: boolean;
   /** Search results: a linked image is a thumbnail. */
   compact?: boolean;
@@ -71,12 +89,18 @@ export interface MessageEmbedsProps {
 }
 
 /** A message's embeds, in link order: cards, images, GIFs, videos and players. */
-export const MessageEmbeds = memo(function MessageEmbeds({ links, embeds, suppressed, compact = false, onRemove }: MessageEmbedsProps) {
-  const layouts = useMemo(() => (embeds ?? []).map(layoutEmbed).filter((l): l is EmbedLayout => l !== null), [embeds]);
-  if (suppressed || (embeds ? layouts : links).length === 0) return null;
+export const MessageEmbeds = memo(function MessageEmbeds({
+  links, embeds, serverPreviews = false, suppressed, compact = false, onRemove,
+}: MessageEmbedsProps) {
+  // Laid out here: the server's embeds, or players built from the links. Null: each link is asked for.
+  const layouts = useMemo(() => {
+    if (embeds) return embeds.map(layoutEmbed).filter(laidOut);
+    return serverPreviews ? null : playerLayouts(links);
+  }, [embeds, links, serverPreviews]);
+  if (suppressed || (layouts ?? links).length === 0) return null;
   return (
     <div className="msg-embeds">
-      {embeds
+      {layouts
         ? layouts.map((layout, i) => <Slot key={`${layout.embed.url}-${i}`} layout={layout} compact={compact} onRemove={onRemove} />)
         : links.map((url) => <FetchedEmbed key={url} url={url} compact={compact} onRemove={onRemove} />)}
     </div>

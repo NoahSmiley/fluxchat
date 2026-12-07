@@ -1,7 +1,10 @@
 import type { StoreApi } from "zustand";
 import type { SpotifyAccount, ListeningSession, QueueItem, SpotifyTrack, WSServerEvent } from "@/types/shared.js";
 
-/** Spotify Web Playback SDK (https://sdk.scdn.co/spotify-player.js), as far as we use it. */
+/**
+ * The Spotify Web Playback SDK's player as the window sees it, as far as Flux uses it. The SDK runs
+ * in a frame of its own (frame.ts); this state is what crosses from it, checked field by field.
+ */
 export interface SpotifyPlayerState {
   paused: boolean;
   position: number;
@@ -17,7 +20,7 @@ export interface SpotifyPlayerState {
   };
 }
 
-interface SpotifyPlayerEvents {
+export interface SpotifyPlayerEvents {
   ready: { device_id: string };
   not_ready: { device_id: string };
   player_state_changed: SpotifyPlayerState | null;
@@ -42,14 +45,6 @@ export interface SpotifyPlayer {
 
 declare global {
   interface Window {
-    Spotify?: {
-      Player: new (options: {
-        name: string;
-        getOAuthToken: (callback: (token: string) => void) => void;
-        volume?: number;
-      }) => SpotifyPlayer;
-    };
-    onSpotifyWebPlaybackSDKReady?: () => void;
     /** Survive Vite HMR re-evaluating the store, so dev reloads keep one player device. */
     __fluxSpotifyPlayer?: SpotifyPlayer | null;
     __fluxSpotifyDeviceId?: string | null;

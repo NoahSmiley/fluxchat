@@ -9,6 +9,108 @@ use std::sync::Arc;
 
 pub const UPLOAD_DIR: &str = "/tmp/flux-test-uploads";
 
+/// What Athion knows test deployments by (Config::athion_app_secret).
+pub const ATHION_APP_SECRET: &str = "test-athion-app-secret-0123456789abcdef";
+
+/// A DM public key as the apps send it, base64 of a P-256 JWK: a different point for each `n`.
+/// A public key's id as the apps make it (routes::keys key_id): base64url of SHA-256 over the
+/// point's coordinates. Empty if `wire` isn't a key.
+pub fn key_id(wire: &str) -> String {
+    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+    use base64::Engine;
+    use sha2::{Digest, Sha256};
+    let jwk: serde_json::Value = STANDARD
+        .decode(wire)
+        .ok()
+        .and_then(|json| serde_json::from_slice(&json).ok())
+        .unwrap_or_default();
+    let coordinate = |name: &str| jwk[name].as_str().and_then(|c| URL_SAFE_NO_PAD.decode(c).ok()).unwrap_or_default();
+    let mut point = coordinate("x");
+    point.extend(coordinate("y"));
+    if point.len() != 64 {
+        return String::new();
+    }
+    URL_SAFE_NO_PAD.encode(Sha256::digest(&point))
+}
+
+/// What the approval for a key backup write must allow (crate::reauth::Binding): the removal
+/// (of the one computer it names) or the start over it is, to its key.
+pub fn binding_for(body: &serde_json::Value) -> serde_json::Value {
+    let key_id = key_id(body["publicKey"].as_str().unwrap_or_default());
+    if body["expectedVersion"] == serde_json::json!(0) {
+        return serde_json::json!({ "action": "setup", "keyId": key_id });
+    }
+    match body["removeDevices"].as_array() {
+        Some(removed) if removed.len() == 1 && body["signOutOthers"] != serde_json::json!(true) => {
+            serde_json::json!({ "action": "remove", "deviceId": removed[0], "keyId": key_id })
+        }
+        _ => serde_json::json!({ "action": "start-over", "keyId": key_id }),
+    }
+}
+
+/// A grant from a test deployment for the key backup write `body` (setting up, starting over or a
+/// removal), as the app gets one from a fresh Athion approval.
+pub async fn grant_for(server: &TestServer, token: &str, body: &serde_json::Value) -> String {
+    let answer: serde_json::Value = server
+        .post("/api/auth/test-reauth")
+        .authorization_bearer(token)
+        .json(&binding_for(body))
+        .await
+        .json();
+    answer["grant"].as_str().unwrap_or_default().to_string()
+}
+
+/// A write key as a computer makes one from its backup key (here a fixed one): every version a
+/// test writes shows it and names its hash, as the versions of one backup key do (routes::keys).
+pub fn write_key() -> String {
+    use base64::engine::general_purpose::STANDARD;
+    use base64::Engine;
+    STANDARD.encode([7u8; 32])
+}
+
+/// What a computer's key backup version carries besides its content: who wrote it (if `body`
+/// doesn't say), the write key it shows and the hash of the next one.
+pub fn as_computer(mut body: serde_json::Value) -> serde_json::Value {
+    use base64::engine::general_purpose::STANDARD;
+    use base64::Engine;
+    use sha2::{Digest, Sha256};
+    if body.get("writer").is_none() {
+        body["writer"] = serde_json::json!("test-computer");
+    }
+    let key = STANDARD.decode(write_key()).unwrap();
+    body["writeVerifier"] = serde_json::json!(STANDARD.encode(Sha256::digest(&key)));
+    body["writeProof"] = serde_json::json!(write_key());
+    body
+}
+
+/// Says the session `token` is the computer that writes `body`, as the app does when it starts.
+pub async fn bind(server: &TestServer, token: &str, body: &serde_json::Value) {
+    let writer = body["writer"].as_str().filter(|w| {
+        !w.is_empty() && w.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    });
+    if let Some(writer) = writer {
+        server
+            .put(&format!("/api/users/me/dm-devices/{writer}"))
+            .authorization_bearer(token)
+            .await;
+    }
+}
+
+pub fn public_key(n: u64) -> String {
+    use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+    use base64::Engine;
+    use p256::elliptic_curve::sec1::ToEncodedPoint;
+    let point = (p256::ProjectivePoint::GENERATOR * p256::Scalar::from(n + 1)).to_affine();
+    let encoded = point.to_encoded_point(false);
+    let jwk = serde_json::json!({
+        "kty": "EC",
+        "crv": "P-256",
+        "x": URL_SAFE_NO_PAD.encode(encoded.x().expect("x")),
+        "y": URL_SAFE_NO_PAD.encode(encoded.y().expect("y")),
+    });
+    STANDARD.encode(jwk.to_string())
+}
+
 /// The app with a fresh database, driven in-process.
 pub async fn setup() -> (TestServer, SqlitePool) {
     let pool = setup_test_db().await;
@@ -39,6 +141,14 @@ pub fn test_config() -> Config {
         max_upload_bytes: 10 * 1024 * 1024,
         room_cleanup_delay_secs: 2,
         athion_url: "http://localhost:0".into(),
+        athion_app_secret: Some(ATHION_APP_SECRET.into()),
+        // Tests that post many key shares are about what is kept, not how fast; the limit's own
+        // test sets it (dm_keys_test.rs).
+        dm_shares_per_minute: 1_000,
+        dm_backup_writes_per_minute: 1_000,
+        dm_backup_refusals_per_minute: 1_000,
+        sign_in_starts_per_minute: 1_000,
+        approval_starts_per_minute: 1_000,
         ..Config::default()
     }
 }

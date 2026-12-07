@@ -8,6 +8,7 @@ import { API_BASE } from "@/lib/serverUrl.js";
 import { authHeaders, cursorQuery, del, get, getStoredToken, patch, post, put, setStoredToken } from "./base.js";
 
 export { getStoredToken } from "./base.js";
+export * from "./dmKeys.js";
 export * from "./voice.js";
 
 interface SsoInitiateResponse {
@@ -61,10 +62,6 @@ export async function getSession(): Promise<SessionUser | null> {
 }
 
 export const updateUserProfile = (update: ProfileUpdate) => patch<UserProfile>("/users/me", update);
-
-export const setPublicKey = (publicKey: string) => put("/users/me/public-key", { publicKey });
-
-export const getPublicKey = (userId: string) => get<{ publicKey: string | null }>(`/users/${userId}/public-key`);
 
 export const getServers = () => get<ServerWithRole[]>("/servers");
 
@@ -152,8 +149,12 @@ export const createDM = (userId: string) => post<DMChannel>("/dms", { userId });
 export const getDMMessages = (dmChannelId: string, cursor?: string) =>
   get<PaginatedResponse<DMMessage>>(`/dms/${dmChannelId}/messages${cursorQuery(cursor)}`);
 
-export const searchDMMessages = (dmChannelId: string, query: string) =>
-  get<{ items: DMMessage[] }>(`/dms/${dmChannelId}/messages/search?q=${encodeURIComponent(query)}`);
+/**
+ * The newest messages of a DM, to decrypt and search here: the server can't read them, so what is
+ * searched for isn't sent (docs/E2EE.md, "Links and search").
+ */
+export const searchDMMessages = (dmChannelId: string) =>
+  get<{ items: DMMessage[] }>(`/dms/${dmChannelId}/messages/search`);
 
 /** Uploads via XHR (fetch has no upload progress); `onProgress` receives 0-100. */
 export function uploadFile(file: File, onProgress?: (pct: number) => void): Promise<Attachment> {

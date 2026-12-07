@@ -6,6 +6,7 @@ vi.mock("@/lib/api/index.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/index.js")>()),
   getMessages: vi.fn(),
   getReactions: vi.fn(async () => []),
+  getLinkPreview: vi.fn(async () => null),
 }));
 vi.mock("@/lib/ws.js", () => ({
   gateway: { send: vi.fn(() => true), on: vi.fn(() => () => {}), onConnect: vi.fn(() => () => {}), getStatus: () => "open", onStatus: () => () => {} },
@@ -84,5 +85,17 @@ describe("MessageList: mentions", () => {
 
     const marked = [...container.querySelectorAll<HTMLElement>("[data-message-id][data-mention]")].map((row) => row.dataset.messageId);
     expect(marked).toEqual(["m1", "m3"]);
+  });
+});
+
+describe("MessageList: links", () => {
+  it("asks the server about a channel message's link it hasn't unfurled yet", async () => {
+    vi.mocked(api.getLinkPreview).mockResolvedValueOnce({ url: "https://news.example/story", kind: "article", title: "A story" });
+    useChatStore.setState({ activeChannelId: "ch1", messagesLoad: "done", messages: [message("m1", "u2", "read https://news.example/story")] });
+    render(<MessageList />);
+    await act(async () => {});
+
+    expect(vi.mocked(api.getLinkPreview).mock.calls).toEqual([["https://news.example/story"]]);
+    expect(container.querySelector(".embed-title")?.textContent).toBe("A story");
   });
 });

@@ -1,8 +1,8 @@
 import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
+import { createFramePlayer, loadSpotifyFrame } from "./frame.js";
 import type { SpotifyPlayer, SpotifyPlayerEvent, SpotifyStore } from "./types.js";
 
-const SDK_SCRIPT_ID = "spotify-sdk-script";
 const RECONNECT_DELAY_MS = 1000;
 const DEVICE_POLLS = 10;
 const DEVICE_POLL_MS = 500;
@@ -20,27 +20,18 @@ function persist(player: SpotifyPlayer | null, deviceId: string | null) {
   window.__fluxSpotifyDeviceId = deviceId;
 }
 
-/** Loads the Web Playback SDK once and connects a player as soon as it is ready. */
+/**
+ * Loads the Web Playback SDK once, in a frame of its own (frame.ts), and connects a player as soon
+ * as it is ready.
+ */
 export function initializeSDK(store: SpotifyStore) {
   const { player, deviceId } = store.getState();
   if (player && deviceId) return;
-  if (window.Spotify) {
-    connectPlayer(store);
-    return;
-  }
-  window.onSpotifyWebPlaybackSDKReady = () => connectPlayer(store);
-  if (document.getElementById(SDK_SCRIPT_ID)) return;
-  const script = document.createElement("script");
-  script.id = SDK_SCRIPT_ID;
-  script.src = "https://sdk.scdn.co/spotify-player.js";
-  script.async = true;
-  script.crossOrigin = "anonymous"; // required under COEP credentialless
-  script.onerror = (e) => dbg("spotify", "SDK script failed to load", e);
-  document.body.appendChild(script);
+  loadSpotifyFrame(() => connectPlayer(store));
 }
 
 function connectPlayer(store: SpotifyStore) {
-  if (!window.Spotify || store.getState().player) return;
+  if (store.getState().player) return;
 
   const persisted = window.__fluxSpotifyPlayer;
   const persistedDeviceId = window.__fluxSpotifyDeviceId;
@@ -53,21 +44,10 @@ function connectPlayer(store: SpotifyStore) {
   persisted?.disconnect();
   persist(null, null);
 
-  let player: SpotifyPlayer;
-  try {
-    player = new window.Spotify.Player({
-      name: "Flux",
-      getOAuthToken: (callback) => {
-        api.getSpotifyToken()
-          .then(({ accessToken }) => callback(accessToken))
-          .catch((e) => dbg("spotify", "Fetching a Spotify token failed", e));
-      },
-      volume: store.getState().volume,
-    });
-  } catch (e) {
-    dbg("spotify", "Creating the Spotify player failed", e);
-    return;
-  }
+  const player = createFramePlayer({
+    volume: store.getState().volume,
+    getToken: () => api.getSpotifyToken().then(({ accessToken }) => accessToken),
+  });
   bindPlayer(player, store);
   player.connect()
     .then((connected) => { if (!connected) dbg("spotify", "Player did not connect: check Premium and the token"); })
@@ -129,7 +109,7 @@ export async function playOnDevice(deviceId: string, uris: string[], positionMs?
   for (let attempt = 1; attempt <= PLAY_ATTEMPTS; attempt++) {
     try {
       const { accessToken } = await api.getSpotifyToken();
-      const res = await fetch(`https://api.spotify.com/v1/me/player/play?device_id=${deviceId}`, {
+      const res = await fetch(`https://api.spotify.com/v1/me/player/play?device_id=${encodeURIComponent(deviceId)}`, {
         method: "PUT",
         headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
         body,

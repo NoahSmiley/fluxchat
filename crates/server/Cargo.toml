@@ -26,6 +26,8 @@ reqwest = { version = "0.12", features = ["rustls-tls", "json", "stream"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+# Checks DM public keys are points on P-256 (routes/keys.rs).
+p256 = { version = "0.13.2", default-features = false, features = ["arithmetic", "ecdsa", "sha256"] }
 sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite"] }
 # Bundled so the server always has FTS5, which message search depends on.
 libsqlite3-sys = { version = "0.30", features = ["bundled"] }

@@ -1,0 +1,149 @@
+/* ── DM keys (docs/E2EE.md, "Direct messages"): recovery key, unlocking, linking, key changes ── */
+
+/* A code shown in a dialog: on the dialog's input tone, so it reads as something to copy or compare. */
+.dm-keys-code {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-5) var(--space-4);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.dm-keys-code .call-security-code {
+  align-items: center;
+  font-size: var(--font-lg);
+  line-height: var(--leading-lg);
+}
+
+.dm-keys-code-actions {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-2);
+}
+
+.dm-keys-note {
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+}
+
+.dm-keys-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* "Type groups 3 and 7": two short fields side by side. */
+.dm-keys-confirm {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 120px));
+  gap: var(--space-3);
+}
+.dm-keys-confirm .ui-input-field,
+.dm-keys-unlock-field .ui-input-field {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+.dm-keys-waiting {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+}
+
+/* ── In a conversation: the strip above the composer, and the panel in its place ── */
+.dm-keys-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 var(--space-4) var(--space-2);
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.dm-keys-notice > svg {
+  width: var(--icon-dense);
+  height: var(--icon-dense);
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+.dm-keys-notice-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.dm-keys-unlock {
+  flex-shrink: 0;
+  padding: var(--space-6) var(--space-4) var(--space-4);
+  background: var(--bg-primary);
+}
+
+.dm-keys-unlock-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--space-3);
+  row-gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.dm-keys-unlock-card > svg {
+  width: var(--icon-toolbar);
+  height: var(--icon-toolbar);
+  margin-top: 1px;
+  color: var(--text-secondary);
+}
+
+.dm-keys-unlock-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.dm-keys-unlock-title {
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.dm-keys-unlock-text {
+  margin-top: var(--space-0-5);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+}
+
+.dm-keys-unlock-form {
+  display: flex;
+  gap: var(--space-2);
+}
+.dm-keys-unlock-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.dm-keys-unlock-more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-left: calc(var(--space-2) * -1);
+}
+
+/* ── Settings: the account's computers ── */
+.dm-keys-fingerprint {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}

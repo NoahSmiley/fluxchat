@@ -2,7 +2,9 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "ignore": [
     "scripts/launcher.mjs",
+    "scripts/review4-athion-budget.mts",
     "scripts/twemoji.mjs",
-    "src/lib/e2ee/pkg/**"
+    "src/lib/e2ee/pkg/**",
+    "src-tauri/spotify/player.d.ts"
   ]
 }

@@ -15,9 +15,15 @@ export const NO_REACTIONS: ReactionGroup[] = [];
 export interface MessageRowProps {
   /**
    * A channel message, or a DM: those have no attachments, reactions or editing, and the server
-   * can't unfurl them (they are end-to-end encrypted), so each of their links is asked for.
+   * can't unfurl them (they are end-to-end encrypted), so a DM's row gets its id and time only
+   * (DMChatView).
    */
   message: { id: string; content?: string; createdAt: string; editedAt?: string; attachments?: Attachment[]; embeds?: Embed[]; suppressEmbeds?: boolean };
+  /**
+   * A channel message: links the server hasn't unfurled yet are asked for there. Never for a DM,
+   * whose links the server isn't told (MessageEmbeds).
+   */
+  serverPreviews?: boolean;
   body: RenderedMessage;
   /** First of its group: avatar, name and time. Otherwise compact, with the time in the gutter on hover. */
   head: boolean;
@@ -73,9 +79,9 @@ function Time({ createdAt, full, className }: { createdAt: string; full: boolean
  * list (the lists pass stable callbacks for that).
  */
 export const MessageRow = memo(function MessageRow({
-  message: msg, body, head, authorName, authorImage, replyAuthorImage, mentionsMe, own, channelLabel, active, flash, fresh, focusTarget,
-  editing, reactions, customEmojis = [], selfId, nameOf, toolbar, onHover, onContextMenu, onKeyDown, onFocusChange, onReplyClick,
-  onToggleReaction, onAddReaction, onRemoveEmbeds, onSaveEdit, onCancelEdit,
+  message: msg, serverPreviews, body, head, authorName, authorImage, replyAuthorImage, mentionsMe, own, channelLabel, active, flash, fresh,
+  focusTarget, editing, reactions, customEmojis = [], selfId, nameOf, toolbar, onHover, onContextMenu, onKeyDown, onFocusChange,
+  onReplyClick, onToggleReaction, onAddReaction, onRemoveEmbeds, onSaveEdit, onCancelEdit,
 }: MessageRowProps) {
   const id = msg.id;
   const searchResult = channelLabel != null;
@@ -143,6 +149,7 @@ export const MessageRow = memo(function MessageRow({
         <MessageEmbeds
           links={body.urls}
           embeds={msg.embeds}
+          serverPreviews={serverPreviews}
           suppressed={msg.suppressEmbeds}
           compact={searchResult}
           onRemove={own && !searchResult && onRemoveEmbeds ? (skip) => onRemoveEmbeds(id, skip) : undefined}

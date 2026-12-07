@@ -38,6 +38,8 @@ pub struct ConnectedClient {
     pub voice_channel_id: Option<String>,
     pub activity: Option<ActivityInfo>,
     pub status: String,
+    /// The session token it signed in with: removing a computer closes its connections.
+    pub session: Option<String>,
 }
 
 struct Participant {
@@ -136,8 +138,25 @@ impl GatewayState {
             voice_channel_id: None,
             activity: None,
             status,
+            session: None,
         };
         self.clients.write().await.insert(client_id, client);
+    }
+
+    /// Records which session a connection signed in with.
+    pub async fn set_session(&self, client_id: ClientId, session: String) {
+        if let Some(client) = self.clients.write().await.get_mut(&client_id) {
+            client.session = Some(session);
+        }
+    }
+
+    /// Closes every connection signed in with one of `sessions` (they were revoked).
+    pub async fn close_sessions(&self, sessions: &[String]) {
+        for client in self.clients.read().await.values() {
+            if client.session.as_ref().is_some_and(|s| sessions.contains(s)) {
+                client.outbox.close();
+            }
+        }
     }
 
     /// Removes a client with its subscriptions and voice channel membership.
