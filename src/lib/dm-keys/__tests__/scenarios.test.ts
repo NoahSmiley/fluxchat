@@ -120,6 +120,40 @@ describe("scenario simulator, reproductions", () => {
         { op: "remove", a: 18, b: 953 },
       ],
     ],
+    [
+      // From 60-step runs: another computer puts its version back after a restore, then removes the
+      // Mac, under numbers below a third computer's, which ignored that news and sealed with the key
+      // the Mac holds.
+      "a computer whose server is off its line hears every change of the backup",
+      [
+        { op: "addByLink", a: 705, b: 118 }, { op: "addByKey", a: 147, b: 214 }, { op: "snapshot", a: 36, b: 920 },
+        { op: "addByLink", a: 350, b: 686 }, { op: "newRecoveryKey", a: 0, b: 577 }, { op: "restore", a: 178, b: 844 },
+        { op: "putBack", a: 323, b: 0 }, { op: "remove", a: 8, b: 600 }, { op: "aliceSends", a: 33, b: 872 },
+      ],
+    ],
+    [
+      // The laptop's removal lost by a restore, the server written to past its number: the laptop
+      // was stuck; and once put back, a computer lost a key of Bob's it had read with.
+      "a server naming a replaced key has gone back, and keys of theirs that opened messages are kept",
+      [
+        { op: "restart", a: 550, b: 286 }, { op: "snapshot", a: 871, b: 705 }, { op: "remove", a: 485, b: 166 },
+        { op: "restore", a: 66, b: 598 }, { op: "addByKey", a: 222, b: 407 }, { op: "lie", a: 815, b: 235 },
+        { op: "sleep", a: 563, b: 736 }, { op: "addByLink", a: 897, b: 939 }, { op: "newRecoveryKey", a: 195, b: 601 },
+        { op: "sleep", a: 549, b: 683 }, { op: "unlock", a: 933, b: 908 }, { op: "addByLink", a: 350, b: 310 },
+        { op: "aliceSends", a: 606, b: 174 }, { op: "bobSetsUp", a: 142, b: 727 }, { op: "wake", a: 225, b: 485 },
+        { op: "forge", a: 697, b: 315 },
+      ],
+    ],
+    [
+      "a computer brought in again after restores keeps reading what it sent",
+      [
+        { op: "snapshot", a: 427, b: 489 }, { op: "addByKey", a: 490, b: 707 }, { op: "sleep", a: 651, b: 273 },
+        { op: "sleep", a: 168, b: 99 }, { op: "snapshot", a: 446, b: 489 }, { op: "addByLink", a: 352, b: 905 },
+        { op: "sleep", a: 976, b: 971 }, { op: "snapshot", a: 461, b: 331 }, { op: "restore", a: 951, b: 127 },
+        { op: "addByKey", a: 21, b: 664 }, { op: "lie", a: 231, b: 46 }, { op: "wake", a: 775, b: 654 },
+        { op: "aliceSends", a: 163, b: 939 }, { op: "bobSetsUp", a: 60, b: 235 }, { op: "bobSends", a: 563, b: 649 },
+      ],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {
