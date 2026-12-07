@@ -31,7 +31,7 @@ const spotifyFrame = [`${FRAME_SCHEME}:`, `http://${FRAME_SCHEME}.localhost`];
 const shell = readFileSync(`${root}/src-tauri/src/spotify.rs`, "utf8");
 const frameScheme = /pub const SCHEME: &str = "([^"]+)";/.exec(shell)![1];
 const framePolicy = Object.fromEntries(
-  /const POLICY: &str = "([^"]+)";/.exec(shell)![1].replace(/\\\n\s*/g, "").split(";")
+  /const POLICY: &str = "([^"]+)";/.exec(shell)![1].replace(/\\\r?\n\s*/g, "").split(";")
     .map((directive) => directive.trim().split(/\s+/))
     .map(([name, ...values]) => [name, values]),
 ) as Record<string, string[]>;
