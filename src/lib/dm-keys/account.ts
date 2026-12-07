@@ -31,7 +31,7 @@ import {
 } from "./primitives.js";
 import { openBackupKey, parseRecoveryKey, sealBackupKey } from "./recovery-key.js";
 import {
-  addKeys, after, emptyRing, isConversationKey, MAX_CONVERSATION_KEYS, mergeContacts, mergeConversationKeys, mergeRings, newStoredKey, nowIso,
+  addKeys, after, emptyRing, isConversationKey, MAX_CONVERSATION_KEYS, MAX_OPENED, mergeContacts, mergeConversationKeys, mergeRings, newStoredKey, nowIso,
   openForDevice, openRing, sealForDevice, sealRing, soundRing, storedKeyId, type ContactKey, type Ring, type RingDevice, type StoredKey,
 } from "./ring.js";
 import { MAX_SHARES, sharedKeys } from "./shares.js";
@@ -582,8 +582,18 @@ export class DMKeyAccount {
       }
     }
     // Only keys kept for them: the server's word that a key is their current one isn't enough.
-    const trusted = trustedIds(this.contacts()[otherUserId]);
-    const theirs = trusted ? info.keys.filter((k) => trusted.has(k.id)) : info.keys;
+    // Keys that opened their messages before come too, whatever the server lists now.
+    const known = this.contacts()[otherUserId];
+    const trusted = trustedIds(known);
+    const theirs = trusted ? info.keys.filter((k) => trusted.has(k.id)) : [...info.keys];
+    for (const wire of known?.opened ?? []) {
+      const jwk = parseWireKey(wire);
+      if (!jwk) continue;
+      const id = await keyId(jwk).catch(() => null);
+      if (!id || theirs.some((k) => k.id === id)) continue;
+      const publicKey = await importPublic(jwk).catch(() => null);
+      if (publicKey) theirs.push({ id, wire, publicKey });
+    }
     const untrusted = trusted ? info.keys.filter((k) => !theirs.includes(k)) : [];
     return new Conversation(dmChannelId, this.mine, theirs, direct, untrusted);
   }
@@ -615,7 +625,10 @@ export class DMKeyAccount {
     };
     const opened = await read().catch(() => undefined);
     if (opened === undefined) return KEY_UNAVAILABLE;
-    if (opened !== null) return opened;
+    if (opened !== null) {
+      await this.keepOpened(dmChannelId, otherUserId).catch(() => {});
+      return opened;
+    }
     // Perhaps sent with a key of theirs this computer hasn't fetched (a 0.6 computer of theirs just started).
     const info = await this.their(otherUserId).catch(() => null);
     if (info && Date.now() - info.fetchedAt > REFETCH_AFTER_MS) {
@@ -638,7 +651,29 @@ export class DMKeyAccount {
     if (this.changeWaits(otherUserId, info)) throw new SendHeld();
     if (!info.current) throw new Error("The other person has no DM key yet");
     const conv = await this.conversation(dmChannelId, otherUserId);
-    return sealMessage(text, await conv.pairKey(mine, info.current));
+    const sealed = await sealMessage(text, await conv.pairKey(mine, info.current));
+    await this.keep(otherUserId, info.current.wire);
+    return sealed;
+  }
+
+  /** Keeps the key of theirs that opened the conversation's last message with them. */
+  private async keepOpened(dmChannelId: string, otherUserId: string): Promise<void> {
+    const id = (await this.conversation(dmChannelId, otherUserId)).openedWith();
+    if (!id) return;
+    const known = this.contacts()[otherUserId];
+    const info = await this.theirs.get(otherUserId)?.catch(() => null);
+    const wire = info?.keys.find((k) => k.id === id)?.wire ?? (id === known?.keyId ? known.publicKey : null);
+    if (wire) await this.keep(otherUserId, wire);
+  }
+
+  /**
+   * Adds one of their keys to the ones kept for them (`opened`), if it isn't there yet: on this
+   * computer now, in the backup with its next write.
+   */
+  private async keep(userId: string, wire: string): Promise<void> {
+    const known = this.contacts()[userId];
+    if (!known || known.opened?.includes(wire)) return;
+    await this.remember(userId, { ...known, opened: [...(known.opened ?? []), wire].slice(-MAX_OPENED), seenAt: after(known) }, false);
   }
 
   /** A set-up person's current key isn't the one accepted here: their change waits for the person. */
@@ -990,13 +1025,13 @@ export class DMKeyAccount {
    * Keeps a key for someone. It is kept on this computer until a version holds it, so a write
    * already under way can't drop it, then synced.
    */
-  private async remember(userId: string, contact: ContactKey): Promise<void> {
+  private async remember(userId: string, contact: ContactKey, sync = true): Promise<void> {
     const local = this.local;
     if (!local) return;
     local.contacts = { ...local.contacts, [userId]: contact };
     if (this.ring) this.ring = { ...this.ring, contacts: { ...this.ring.contacts, [userId]: contact } };
     await this.save();
-    if (this.mode === "ready") void this.sync().catch(() => {});
+    if (sync && this.mode === "ready") void this.sync().catch(() => {});
   }
 
   /** A message from them opened only with a key never seen for them. */

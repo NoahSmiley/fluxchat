@@ -56,6 +56,12 @@ export class Conversation {
     return all;
   }
 
+  /** The id of their key that opened the last message, if a key of theirs did. */
+  openedWith(): string | null {
+    const [mine, theirs] = this.lastWorking?.split("|") ?? [];
+    return mine && mine !== "direct" ? (theirs ?? null) : null;
+  }
+
   /** The text, or null when no key opens it. */
   async open(sealed: string): Promise<string | null> {
     for (const candidate of this.candidates()) {

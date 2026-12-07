@@ -43,12 +43,18 @@ export function observe(known: ContactKey | undefined, s: Sighting): Observation
     // Accepted, the new key joins the ones kept, the old one with them (it opens earlier messages).
     return {
       kind: "changed",
-      contact: { keyId: s.currentId, publicKey: s.currentWire, setUp: true, seenAt: s.at, seen: unique([...seen, known.keyId]) },
+      contact: {
+        keyId: s.currentId, publicKey: s.currentWire, setUp: true, seenAt: s.at, seen: unique([...seen, known.keyId]),
+        ...(known.opened && { opened: known.opened }),
+      },
     };
   }
   const merged = unique([...seen, ...s.historyIds, s.currentId]);
   if (known.keyId === s.currentId && known.setUp === s.setUp && merged.length === seen.length) return { kind: "same" };
-  return { kind: "pin", contact: { keyId: s.currentId, publicKey: s.currentWire, setUp: s.setUp, seenAt: s.at, seen: merged } };
+  return {
+    kind: "pin",
+    contact: { keyId: s.currentId, publicKey: s.currentWire, setUp: s.setUp, seenAt: s.at, seen: merged, ...(known.opened && { opened: known.opened }) },
+  };
 }
 
 /** Ids of the keys of theirs that may open messages here. */

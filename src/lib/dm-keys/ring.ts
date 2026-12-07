@@ -39,7 +39,16 @@ export interface ContactKey {
   seen?: string[];
   /** The person here compared safety codes for this key, and they matched. */
   verified?: boolean;
+  /**
+   * Their keys (as the server hands them out) that opened a message here or that this account
+   * sealed to, newest last, at most MAX_OPENED: kept so their messages stay readable whatever the
+   * server lists (a flood of uploads pushes older keys out of what it returns).
+   */
+  opened?: string[];
 }
+
+/** Keys kept in a contact's `opened`. */
+export const MAX_OPENED = 16;
 
 export interface Ring {
   v: 1;
@@ -187,7 +196,8 @@ function wellFormed(ring: unknown): ring is Ring {
   const devices = Array.isArray(ring.devices) && ring.devices.every((d) => isObject(d) && typeof d.id === "string" && typeof d.name === "string"
     && typeof d.platform === "string" && isJwk(d.publicKey) && (d.signingKey === undefined || isJwk(d.signingKey)));
   const contacts = isObject(ring.contacts) && Object.values(ring.contacts).every((c) => isObject(c) && typeof c.keyId === "string"
-    && typeof c.publicKey === "string" && typeof c.setUp === "boolean" && typeof c.seenAt === "string" && (c.seen === undefined || strings(c.seen)));
+    && typeof c.publicKey === "string" && typeof c.setUp === "boolean" && typeof c.seenAt === "string" && (c.seen === undefined || strings(c.seen))
+    && (c.opened === undefined || (strings(c.opened) && (c.opened as string[]).length <= MAX_OPENED)));
   const conversationKeys = isObject(ring.conversationKeys) && Object.values(ring.conversationKeys).every(strings);
   return keys && devices && contacts && conversationKeys;
 }
