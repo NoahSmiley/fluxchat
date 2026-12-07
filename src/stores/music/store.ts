@@ -7,6 +7,8 @@ import { measureClock } from "./clock.js";
 import { RoomPlayer, type PlaybackStatus } from "./player.js";
 
 const VOLUME_KEY = "flux-music-volume";
+/** Whether this computer's listener chose lossless (Settings, and the switch in the player). */
+const LOSSLESS_KEY = "flux-music-lossless";
 /** Library results come as you type; YouTube's (seconds, and a process on the server) once you stop. */
 const LIBRARY_DELAY_MS = 120;
 const YOUTUBE_DELAY_MS = 700;
@@ -17,6 +19,8 @@ export interface MusicState {
   room: RoomMusic | null;
   playback: PlaybackStatus;
   volume: number;
+  /** CD-quality FLAC rather than Opus 256, while the room's upload allows it. */
+  lossless: boolean;
 
   query: string;
   library: LibraryTrack[];
@@ -44,13 +48,22 @@ export interface MusicState {
   skip: () => Promise<void>;
   seek: (positionMs: number) => Promise<void>;
   setVolume: (volume: number) => void;
+  setLossless: (lossless: boolean) => void;
   retryLossless: () => void;
   requestAlbum: (entryId: string) => Promise<void>;
   /** What the player plays now, for measurements. */
   probe: () => ReturnType<RoomPlayer["probe"]>;
 }
 
-const IDLE: PlaybackStatus = { quality: null, reason: null, bitrate: null, buffering: false };
+const IDLE: PlaybackStatus = { codec: null, lossless: false, bitrate: null, reason: null, buffering: false };
+
+function storedLossless(): boolean {
+  try {
+    return localStorage.getItem(LOSSLESS_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
 
 function storedVolume(): number {
   try {
@@ -159,6 +172,7 @@ export const useMusicStore = create<MusicState>()((set, get) => {
     room: null,
     playback: IDLE,
     volume: storedVolume(),
+    lossless: storedLossless(),
     query: "",
     library: [],
     libraryStatus: "ok",
@@ -179,6 +193,7 @@ export const useMusicStore = create<MusicState>()((set, get) => {
       set({ channelId, room: null, playback: IDLE, error: null });
       player = new RoomPlayer(channelId, (playback) => set({ playback }));
       player.setVolume(get().volume);
+      player.setLossless(get().lossless);
       void import("@/stores/voice/store.js").then(({ useVoiceStore }) => {
         if (get().channelId !== channelId) return;
         player?.setDeafened(useVoiceStore.getState().isDeafened);
@@ -262,6 +277,16 @@ export const useMusicStore = create<MusicState>()((set, get) => {
       player?.setVolume(volume);
       try {
         localStorage.setItem(VOLUME_KEY, String(volume));
+      } catch {
+        // Kept for this session only.
+      }
+    },
+
+    setLossless: (lossless) => {
+      set({ lossless });
+      player?.setLossless(lossless);
+      try {
+        localStorage.setItem(LOSSLESS_KEY, String(lossless));
       } catch {
         // Kept for this session only.
       }

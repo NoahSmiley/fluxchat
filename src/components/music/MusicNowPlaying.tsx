@@ -4,32 +4,34 @@ import { Pause, Play, SkipForward, Volume2, VolumeX } from "lucide-react";
 import { useMusicStore } from "@/stores/music/index.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useAuthStore } from "@/stores/auth.js";
-import { Button, IconButton, Slider, Spinner } from "@/components/ui/index.js";
+import { Button, IconButton, Slider, Spinner, Toggle } from "@/components/ui/index.js";
 import type { MusicCurrent } from "@/types/shared.js";
 import { YouTubeIcon } from "./SourceIcons.js";
-import { artAt, fileQuality, formatTime, opusReason } from "./format.js";
+import { artAt, fileQuality, formatTime, opusReason, streamLabel } from "./format.js";
 import { useRoomPosition } from "./useNowPlaying.js";
 
-/** What you hear: the file, Opus with the reason, or YouTube. */
+/**
+ * What you hear, quietly: "Opus 256", "Lossless", a lossy original's "MP3 320", or YouTube. When you
+ * chose lossless and hear Opus, a few words say why. The original file's own figures are its title.
+ */
 function QualityLine({ current }: { current: MusicCurrent }) {
   const { playback, retryLossless } = useMusicStore(useShallow((s) => ({ playback: s.playback, retryLossless: s.retryLossless })));
   const { entry } = current;
   if (entry.source === "youtube") {
     return <span className="music-track-source"><YouTubeIcon size={12} />YouTube</span>;
   }
-  const opus = opusReason(playback);
-  if (opus) {
-    return (
-      <span className="music-track-source">
-        {opus}
-        {playback.reason === "connection" && (
-          <button type="button" className="music-track-action" onClick={retryLossless}>Try lossless</button>
-        )}
-      </span>
-    );
-  }
+  const label = streamLabel(playback);
+  if (!label) return null;
+  const why = opusReason(playback);
   const file = fileQuality(entry.quality);
-  return file ? <span className="music-track-source">{file}</span> : null;
+  return (
+    <span className="music-track-source" title={file ? `The file: ${file}` : undefined}>
+      {why ? `${label} · ${why}` : label}
+      {playback.reason === "connection" && (
+        <button type="button" className="music-track-action" onClick={retryLossless}>Try lossless</button>
+      )}
+    </span>
+  );
 }
 
 /** An admin's way to have a YouTube song's album brought into the library. */
@@ -64,9 +66,9 @@ function useIsAdmin(): boolean {
 export function MusicNowPlaying({ current }: { current: MusicCurrent }) {
   const position = useRoomPosition(current);
   const [scrub, setScrub] = useState<number | null>(null);
-  const { volume, setVolume, seek, play, pause, skip, notice, requests } = useMusicStore(useShallow((s) => ({
-    volume: s.volume, setVolume: s.setVolume, seek: s.seek, play: s.play, pause: s.pause, skip: s.skip,
-    notice: s.room?.notice, requests: s.room?.requests ?? false,
+  const { volume, setVolume, lossless, setLossless, seek, play, pause, skip, notice, requests } = useMusicStore(useShallow((s) => ({
+    volume: s.volume, setVolume: s.setVolume, lossless: s.lossless, setLossless: s.setLossless, seek: s.seek,
+    play: s.play, pause: s.pause, skip: s.skip, notice: s.room?.notice, requests: s.room?.requests ?? false,
   })));
   const admin = useIsAdmin();
   const { entry, loading } = current;
@@ -105,7 +107,9 @@ export function MusicNowPlaying({ current }: { current: MusicCurrent }) {
         />
         <div className="music-progress-times">
           {loading ? (
-            <span className="music-progress-time music-loading"><Spinner size={12} />Getting it from YouTube</span>
+            <span className="music-progress-time music-loading">
+              <Spinner size={12} />{entry.source === "youtube" ? "Getting it from YouTube" : "Getting it ready"}
+            </span>
           ) : (
             <span className="music-progress-time">{formatTime(shown)}</span>
           )}
@@ -125,6 +129,10 @@ export function MusicNowPlaying({ current }: { current: MusicCurrent }) {
           />
           <IconButton size="lg" label="Skip" icon={<SkipForward />} onClick={() => void skip()} />
         </div>
+        <label className="music-lossless">
+          Lossless
+          <Toggle checked={lossless} onChange={setLossless} aria-label="Lossless" />
+        </label>
         <div className="music-volume">
           <IconButton
             size="sm"

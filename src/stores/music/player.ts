@@ -6,12 +6,25 @@ import { cantKeepUp, correction, median, roomPosition, type Check } from "./sync
 
 /** What this listener is hearing, for the Now playing panel. */
 export interface PlaybackStatus {
-  /** The stream: the original file or Opus, and why Opus when it wasn't asked for. */
-  quality: "original" | "opus" | null;
-  reason: "connection" | "budget" | null;
+  /** The stream: `opus`, `flac`, or a lossy original's codec. */
+  codec: string | null;
+  lossless: boolean;
   bitrate: number | null;
+  /** Why it is Opus though this listener chose lossless. */
+  reason: "connection" | "budget" | "share" | null;
   /** Waiting for audio that should be playing. */
   buffering: boolean;
+}
+
+/**
+ * The linear gain for a track: its own normalization gain, or its album's when it plays among its
+ * album's tracks (the one before or after it). Never above 1: a quiet track plays as it is rather
+ * than being pushed into clipping, and nothing ever limits or compresses.
+ */
+export function gainFactor(entry: MusicEntry, before: MusicEntry | null, after: MusicEntry | null): number {
+  const inAlbum = !!entry.albumId && (before?.albumId === entry.albumId || after?.albumId === entry.albumId);
+  const db = (inAlbum ? entry.albumGain ?? entry.gain : entry.gain) ?? 0;
+  return 10 ** (Math.min(0, db) / 20);
 }
 
 const TICK_MS = 200;
@@ -136,8 +149,14 @@ export class RoomPlayer {
   private readonly timer: ReturnType<typeof setInterval>;
   private volume = 0.5;
   private deafened = false;
-  /** This listener dropped to Opus on this connection. */
-  private prefersOpus = false;
+  /** This listener chose lossless (the Lossless switch). */
+  private wantsLossless = false;
+  /** Their connection couldn't carry lossless: Opus until they try again. */
+  private fellBack = false;
+  /** Whether a screen share was live, as last told: lossless listeners ask again when it changes. */
+  private share = false;
+  /** The track before the current one, for album order. */
+  private before: MusicEntry | null = null;
   /**
    * Rate changes cost this computer's player (see RATE_COST_MS): it corrects by jumping only. It is
    * the engine's nature, so it is learned once, for every room, and remembered.
@@ -158,6 +177,8 @@ export class RoomPlayer {
   setState(music: RoomMusic) {
     this.music = music;
     const current = music.current;
+    const shareChanged = !!music.share !== this.share;
+    this.share = !!music.share;
     if (!current) {
       this.drop("current");
       this.drop("next");
@@ -165,6 +186,7 @@ export class RoomPlayer {
       return;
     }
     if (this.current?.entry.id !== current.entry.id) {
+      if (this.current) this.before = this.current.entry;
       if (this.next?.entry.id === current.entry.id) {
         this.current?.dispose();
         this.current = this.next;
@@ -181,7 +203,21 @@ export class RoomPlayer {
       this.drop("next");
       this.next = this.load(upcoming);
     }
+    this.applyVolume();
+    // A share that started or ended changes what a lossless listener is given.
+    if (shareChanged && this.wantsLossless && !this.fellBack) {
+      this.reload();
+      return;
+    }
     this.tick();
+  }
+
+  /** The Lossless switch: CD-quality FLAC when the room's upload allows it, else Opus 256. */
+  setLossless(lossless: boolean) {
+    if (lossless === this.wantsLossless) return;
+    this.wantsLossless = lossless;
+    this.fellBack = false;
+    this.reload();
   }
 
   setVolume(volume: number) {
@@ -194,10 +230,10 @@ export class RoomPlayer {
     this.applyVolume();
   }
 
-  /** Tries the original file again after a drop to Opus. */
+  /** Tries lossless again after this connection couldn't carry it. */
   retryLossless() {
-    if (!this.prefersOpus) return;
-    this.prefersOpus = false;
+    if (!this.fellBack) return;
+    this.fellBack = false;
     this.reload();
   }
 
@@ -207,8 +243,15 @@ export class RoomPlayer {
     this.drop("next");
   }
 
+  /** The listener's volume, times each track's gain. */
   private applyVolume() {
-    for (const slot of [this.current, this.next]) if (slot) slot.audio.volume = this.deafened ? 0 : this.volume;
+    const queue = this.music?.queue ?? [];
+    for (const slot of [this.current, this.next]) {
+      if (!slot) continue;
+      const before = slot === this.current ? this.before : this.current?.entry ?? null;
+      const after = slot === this.current ? queue[0] ?? null : queue[1] ?? null;
+      slot.audio.volume = this.deafened ? 0 : this.volume * gainFactor(slot.entry, before, after);
+    }
   }
 
   private drop(which: "current" | "next") {
@@ -219,7 +262,7 @@ export class RoomPlayer {
   /** A slot for `entry`, asking the server for its stream. */
   private load(entry: MusicEntry): Slot {
     const slot = new Slot(entry);
-    slot.audio.volume = this.deafened ? 0 : this.volume;
+    slot.audio.volume = 0;
     slot.audio.addEventListener("playing", () => {
       slot.retries = 0;
     });
@@ -229,12 +272,13 @@ export class RoomPlayer {
   }
 
   private async grant(slot: Slot) {
-    const opus = this.prefersOpus && slot.entry.source === "library";
+    const quality = this.wantsLossless && !this.fellBack ? "lossless" : "opus";
     try {
-      const grant = await api.getStreamGrant(this.channelId, slot.entry.id, opus ? "opus" : "original", canPlayOpus(slot.audio));
+      const grant = await api.getStreamGrant(this.channelId, slot.entry.id, quality, canPlayOpus(slot.audio));
       if (slot.disposed) return;
       slot.grant = grant;
       slot.audio.src = grant.url;
+      this.applyVolume();
       this.status();
       this.tick();
     } catch (e) {
@@ -342,7 +386,8 @@ export class RoomPlayer {
     if (slot.lastPosition !== null) {
       const due = ((now - slot.lastCheckAt) / 1000) * slot.audio.playbackRate;
       const moved = position - slot.lastPosition > due / 2;
-      slot.checks = [...slot.checks.slice(1 - CHECKS_KEPT), { moved, fed }];
+      // A seek finding its place says nothing about the connection: it isn't counted.
+      if (!slot.audio.seeking) slot.checks = [...slot.checks.slice(1 - CHECKS_KEPT), { moved, fed }];
       slot.stillSince = moved ? null : slot.stillSince ?? slot.lastCheckAt;
     }
     slot.lastPosition = position;
@@ -424,12 +469,12 @@ export class RoomPlayer {
     if (slot.audio.playbackRate !== fix.rate) slot.audio.playbackRate = fix.rate;
   }
 
-  /** A lossless library stream that can't keep up on this connection drops to Opus, for this listener only. */
+  /** A lossless stream that can't keep up on this connection drops to Opus, for this listener only. */
   private checkKeepUp(slot: Slot, positionMs: number) {
-    if (slot.grant?.quality !== "original" || slot.entry.source !== "library" || !canPlayOpus(slot.audio)) return;
+    if (slot.grant?.quality !== "lossless" || !slot.grant.lossless || !canPlayOpus(slot.audio)) return;
     if (!cantKeepUp(slot.checks, 1000 / TICK_MS)) return;
     dbg("music", `Lossless can't keep up at ${Math.round(positionMs)} ms: Opus from here`);
-    this.prefersOpus = true;
+    this.fellBack = true;
     // Seeks were slow on the file this connection couldn't carry; the Opus copy is learned afresh.
     this.seekLeadMs = SEEK_LEAD_MS;
     this.reload();
@@ -438,9 +483,10 @@ export class RoomPlayer {
   private status() {
     const grant = this.current?.grant ?? null;
     const status: PlaybackStatus = {
-      quality: grant?.quality ?? null,
-      reason: grant?.quality === "opus" ? (grant.reason === "budget" ? "budget" : "connection") : null,
+      codec: grant?.codec ?? null,
+      lossless: grant?.lossless ?? false,
       bitrate: grant?.bitrate ?? null,
+      reason: grant?.quality === "opus" && this.wantsLossless ? (grant.reason ?? (this.fellBack ? "connection" : null)) : null,
       buffering: !!this.current && !this.current.audio.paused && this.current.audio.readyState < 3,
     };
     const key = JSON.stringify(status);

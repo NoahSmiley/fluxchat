@@ -25,9 +25,24 @@ export function fileQuality(quality: AudioQuality | undefined): string | null {
   return quality.bitrate ? `${codec} · ${Math.round(quality.bitrate / 1000)} kbps` : codec;
 }
 
-/** Why this listener hears Opus, when they do. */
+/** What plays, quietly: "Lossless", "Opus 256", or a lossy original's "MP3 320". */
+export function streamLabel(playback: PlaybackStatus): string | null {
+  if (!playback.codec) return null;
+  if (playback.lossless) return "Lossless";
+  const kbps = playback.bitrate ? ` ${Math.round(playback.bitrate / 1000)}` : "";
+  return playback.codec === "opus" ? `Opus${kbps}` : `${playback.codec.toUpperCase()}${kbps}`;
+}
+
+/** Why a listener who chose lossless hears Opus, in a few words. */
 export function opusReason(playback: PlaybackStatus): string | null {
-  if (playback.quality !== "opus") return null;
-  const rate = `Opus · ${Math.round((playback.bitrate ?? 160_000) / 1000)} kbps`;
-  return playback.reason === "budget" ? `${rate}: the room is at its upload limit` : `${rate} on your connection`;
+  switch (playback.reason) {
+    case "budget":
+      return "upload full";
+    case "share":
+      return "screen share on";
+    case "connection":
+      return "your connection";
+    default:
+      return null;
+  }
 }

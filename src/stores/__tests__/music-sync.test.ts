@@ -6,7 +6,7 @@ vi.mock("@/lib/api/index.js", () => ({ getMusicClock: vi.fn() }));
 import * as api from "@/lib/api/index.js";
 import { cantKeepUp, correction, median, roomPosition } from "@/stores/music/sync.js";
 import { measureClock, offsetFromSample, serverNow } from "@/stores/music/clock.js";
-import { fileQuality, formatTime, opusReason } from "@/components/music/format.js";
+import { fileQuality, formatTime, opusReason, streamLabel } from "@/components/music/format.js";
 
 const current = (changes: Partial<MusicCurrent> = {}): MusicCurrent => ({
   entry: { id: "e", source: "library", sourceId: "t", title: "T", artist: "A", durationMs: 200_000, addedBy: "u", addedByName: "u" },
@@ -92,13 +92,21 @@ describe("the server's clock", () => {
 });
 
 describe("what a listener is told about the audio", () => {
-  it("names the file, and Opus with its reason", () => {
+  it("says what plays in a word or two, and why Opus when lossless was chosen", () => {
+    const playing = (codec: string, lossless: boolean, bitrate: number, reason: "connection" | "budget" | "share" | null = null) =>
+      ({ codec, lossless, bitrate, reason, buffering: false });
+    expect(streamLabel(playing("opus", false, 256_000))).toBe("Opus 256");
+    expect(streamLabel(playing("flac", true, 900_000))).toBe("Lossless");
+    expect(streamLabel(playing("mp3", false, 320_000))).toBe("MP3 320");
+    expect(streamLabel({ codec: null, lossless: false, bitrate: null, reason: null, buffering: false })).toBeNull();
+    expect(opusReason(playing("opus", false, 256_000, "budget"))).toBe("upload full");
+    expect(opusReason(playing("opus", false, 256_000, "share"))).toBe("screen share on");
+    expect(opusReason(playing("opus", false, 256_000, "connection"))).toBe("your connection");
+    expect(opusReason(playing("opus", false, 256_000))).toBeNull();
+    // The file's own figures, for the line's title.
     expect(fileQuality({ codec: "flac", lossless: true, bitDepth: 24, sampleRate: 96_000 })).toBe("FLAC · 24-bit · 96 kHz");
-    expect(fileQuality({ codec: "flac", lossless: true, bitDepth: 16, sampleRate: 44_100 })).toBe("FLAC · 16-bit · 44.1 kHz");
     expect(fileQuality({ codec: "mp3", lossless: false, bitrate: 320_000 })).toBe("MP3 · 320 kbps");
     expect(fileQuality(undefined)).toBeNull();
-    expect(opusReason({ quality: "opus", reason: "connection", bitrate: 160_000, buffering: false })).toBe("Opus · 160 kbps on your connection");
-    expect(opusReason({ quality: "original", reason: null, bitrate: 1, buffering: false })).toBeNull();
     expect(formatTime(224_900)).toBe("3:44");
   });
 });

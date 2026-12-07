@@ -28,8 +28,8 @@ export const controlRoomMusic = (
   control: { action: "play" | "pause" | "seek" | "skip"; positionMs?: number; entryId?: string },
 ) => post<RoomMusic>(`${room(channelId)}/control`, control);
 
-/** `canOpus`: whether this player plays Ogg Opus; one that can't always gets the original. */
-export const getStreamGrant = (channelId: string, entryId: string, quality: "original" | "opus", canOpus: boolean) =>
+/** `canOpus`: whether this player plays Ogg Opus; one that can't always gets the lossless feed. */
+export const getStreamGrant = (channelId: string, entryId: string, quality: "opus" | "lossless", canOpus: boolean) =>
   post<StreamGrant>(`${room(channelId)}/stream`, { entryId, quality, canOpus });
 
 export const requestAlbum = (channelId: string, entryId: string) =>

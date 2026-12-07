@@ -27,7 +27,7 @@ const video: MusicEntry = {
 function room(changes: Partial<RoomMusic> = {}): RoomMusic {
   return {
     current: { entry: flac, startedAt: Date.now() - 30_000, pausedAt: null, loading: false },
-    queue: [video], serverTime: Date.now(), requests: true, library: true, ...changes,
+    queue: [video], serverTime: Date.now(), requests: true, library: true, share: false, ...changes,
   };
 }
 
@@ -60,12 +60,13 @@ describe("MusicPanel", () => {
     expect(text()).not.toMatch(/Spotify|session/i);
   });
 
-  it("shows the track everyone hears, what the file is, and who queued what", async () => {
-    useMusicStore.setState({ room: room() });
+  it("shows the track everyone hears, what plays, and who queued what", async () => {
+    useMusicStore.setState({ room: room(), playback: { codec: "opus", lossless: false, bitrate: 256_000, reason: null, buffering: false } });
     await render();
     expect(text()).toContain("Harder, Better, Faster, Stronger");
     expect(text()).toContain("Daft Punk · Discovery");
-    expect(text()).toContain("FLAC · 16-bit · 44.1 kHz");
+    expect(text()).toContain("Opus 256");
+    expect(container.querySelector(".music-track-source")!.getAttribute("title")).toBe("The file: FLAC · 16-bit · 44.1 kHz");
     expect(text()).toContain("0:30");
     expect(text()).toContain("Around the World");
     expect(text()).toContain("added by tim");
@@ -87,18 +88,34 @@ describe("MusicPanel", () => {
     expect(remove).toHaveBeenCalledWith("e2");
   });
 
-  it("says when this listener hears Opus, and why, with a way back on their connection", async () => {
+  it("says what plays, why Opus when lossless was chosen, and switches lossless", async () => {
     const retryLossless = vi.fn();
-    useMusicStore.setState({ room: room(), retryLossless, playback: { quality: "opus", reason: "connection", bitrate: 160_000, buffering: false } });
+    const setLossless = vi.fn();
+    const opus = { codec: "opus", lossless: false, bitrate: 256_000, buffering: false };
+    useMusicStore.setState({ room: room(), retryLossless, setLossless, lossless: false, playback: { ...opus, reason: null } });
     await render();
-    expect(text()).toContain("Opus · 160 kbps on your connection");
+    expect(text()).toContain("Opus 256");
+    expect(text()).not.toContain("·  ");
+    const toggle = container.querySelector('[role="switch"][aria-label="Lossless"]') as HTMLButtonElement;
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    await act(async () => toggle.click());
+    expect(setLossless).toHaveBeenCalledWith(true);
+
+    useMusicStore.setState({ lossless: true, playback: { ...opus, reason: "connection" } });
+    await render();
+    expect(text()).toContain("Opus 256 · your connection");
     await act(async () => button("Try lossless")!.click());
     expect(retryLossless).toHaveBeenCalled();
 
-    useMusicStore.setState({ playback: { quality: "opus", reason: "budget", bitrate: 160_000, buffering: false } });
+    useMusicStore.setState({ playback: { ...opus, reason: "share" } });
     await render();
-    expect(text()).toContain("Opus · 160 kbps: the room is at its upload limit");
+    expect(text()).toContain("Opus 256 · screen share on");
     expect(button("Try lossless")).toBeUndefined();
+
+    useMusicStore.setState({ playback: { codec: "flac", lossless: true, bitrate: 900_000, reason: null, buffering: false } });
+    await render();
+    expect(text()).toContain("Lossless");
+    expect(container.querySelector(".music-track-source")!.getAttribute("title")).toBe("The file: FLAC · 16-bit · 44.1 kHz");
   });
 
   it("waits for a YouTube track's audio and lets admins ask for its album", async () => {

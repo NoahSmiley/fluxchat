@@ -446,6 +446,7 @@ export interface AudioQuality {
   lossless: boolean;
   bitDepth?: number;
   sampleRate?: number;
+  channels?: number;
   /** Bits per second. */
   bitrate?: number;
 }
@@ -465,6 +466,10 @@ export interface MusicEntry {
   addedByName: string;
   /** The cover: a library image on the Flux server, or the video's thumbnail. */
   art?: string;
+  /** The gain that brings the track to -18 LUFS, in dB; and its album's, for album order. */
+  gain?: number;
+  albumGain?: number;
+  albumId?: string;
 }
 
 /** The track playing: position 0 plays at server time `startedAt`; `pausedAt` while paused. */
@@ -472,7 +477,7 @@ export interface MusicCurrent {
   entry: MusicEntry;
   startedAt: number | null;
   pausedAt: number | null;
-  /** Waiting for its audio (a YouTube fetch). */
+  /** Waiting for its audio: a YouTube fetch, or the library track's Opus copy. */
   loading: boolean;
 }
 
@@ -486,6 +491,8 @@ export interface RoomMusic {
   requests: boolean;
   /** The server has a library at all. */
   library: boolean;
+  /** A screen share is live: lossless listeners get Opus meanwhile. */
+  share: boolean;
 }
 
 export interface LibraryTrack {
@@ -506,12 +513,17 @@ export interface YouTubeVideo {
   thumbnail: string;
 }
 
-/** A stream the server granted: the original file, or its Opus copy (`reason: budget` when the room's upload is full). */
+/** A stream the server granted (crates/server/src/routes/music.rs, `Delivered`). */
 export interface StreamGrant {
   url: string;
-  quality: "original" | "opus";
+  /** What the server gives: Opus 256 (everyone's) or lossless (chosen, while the upload allows). */
+  quality: "opus" | "lossless";
+  /** What the stream is: `opus`, `flac`, or a lossy original's codec (`mp3`, `aac`). */
+  codec: string;
+  lossless: boolean;
   bitrate: number;
-  reason?: "budget";
+  /** Why it is Opus when lossless was asked for. */
+  reason?: "budget" | "share";
 }
 
 // End-to-end encrypted calls (docs/E2EE.md). Binary values are standard base64; `epoch` is

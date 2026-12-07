@@ -27,7 +27,7 @@ const playing: RoomMusic = {
     entry: { id: "e1", source: "library", sourceId: "t1", title: "Song", artist: "Band", durationMs: 1000, addedBy: "u", addedByName: "u", art: "http://x/art" },
     startedAt: Date.now() + 1000, pausedAt: null, loading: false,
   },
-  queue: [], serverTime: Date.now(), requests: false, library: true,
+  queue: [], serverTime: Date.now(), requests: false, library: true, share: false,
 };
 const emit = (event: WSServerEvent) => handlers.forEach((fn) => fn(event));
 
