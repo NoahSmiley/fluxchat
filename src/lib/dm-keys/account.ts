@@ -26,7 +26,8 @@ import { safetyCode } from "./codes.js";
 import { observe as observeContact, trustedIds } from "./contacts.js";
 import { isConfirmedLink, LinkNotConfirmed, type ConfirmedLink } from "./link.js";
 import {
-  claimLegacyIdentity, loadAccount, newDevice, readLegacyIdentity, saveAccount, writeLegacyIdentity, type KnownDevice, type LocalAccount,
+  claimLegacyIdentity, loadAccount, newDevice, readLegacyIdentity, saveAccount, writeLegacyIdentity, type JoinedDevice, type JoinedWhile,
+  type KnownDevice, type LocalAccount,
 } from "./local.js";
 import {
   aad, fromBase64, importAesKey, importPrivate, importPublic, keyId, open, parseWireKey, randomBytes, rawPublic, seal, sign, toBase64,
@@ -286,8 +287,10 @@ export class DMKeyAccount {
    * (newer) key all the same, writes nothing, and offers to put its version back (restoreServer).
    */
   serverBehind = false;
-  /** Computers that joined the account since this one last looked: announced until dismissed. */
-  joined: { id: string; name: string; platform: string }[] = [];
+  /** Computers that joined the account since this one last looked: announced until dismissed (kept across restarts). */
+  joined: JoinedDevice[] = [];
+  /** After a removal from here: the computers that joined while the removed one was in, until dismissed. */
+  joinedWhile: JoinedWhile | null = null;
   private mine: Mine[] = [];
   private sendKey: Mine | null = null;
   /** The id of the account's current key in the server's latest version, once set up. */
@@ -353,6 +356,10 @@ export class DMKeyAccount {
       local.contacts = mergeContacts(local.contacts, previous.contacts);
       local.conversationKeys = mergeConversationKeys(local.conversationKeys, previous.conversationKeys);
     }
+    // What the person hasn't dismissed yet stays, across restarts.
+    this.joined = local.announced ?? this.joined;
+    this.joinedWhile = local.joinedWhile ?? this.joinedWhile;
+    if (local.alert && this.alert !== "server-behind") this.alert = local.alert;
     // Says which computer this session is first: only then does the server take its writes.
     this.touch();
     let latest: KeyBackup | null;
@@ -388,7 +395,7 @@ export class DMKeyAccount {
     this.serverBehind = diverged && (await this.holdsKey(from.ring, this.serverCurrent));
     if (diverged) {
       if (this.serverBehind) this.alert = "server-behind";
-      else if (this.alert !== "tampered") this.alert = "untrusted-backup";
+      else this.raise("untrusted-backup");
       this.changed();
       return this.useRing(this.withPending(from.ring), "ready");
     }
@@ -397,7 +404,7 @@ export class DMKeyAccount {
     if (caught.state === "excluded") return this.lock();
     this.noteWalk(caught);
     const trusted = caught.trusted.version > from.version ? await this.adoptVersion(caught.trusted) : caught.trusted;
-    if (caught.state !== "current" && this.alert !== "tampered") this.alert = "untrusted-backup";
+    if (caught.state !== "current") this.raise("untrusted-backup");
     await this.useRing(this.withPending(trusted.ring), "ready");
     // Bring in what only this computer has (its own keys, people's keys, itself), and write over
     // a version it can't trust, so the recovery key and the other computers keep working.
@@ -418,6 +425,17 @@ export class DMKeyAccount {
     if (latest.version !== from.version) return latest.version < from.version;
     return latest.sealedKey !== from.sealedKey || (await wireKeyId(latest.publicKey)) !== from.ring.current
       || !(await this.openWith(latest, from.backupKey));
+  }
+
+  /** Raises the backup alert (a tampering one stays over a lesser one), kept until dismissed. */
+  private raise(alert: "untrusted-backup" | "tampered"): void {
+    if (alert === "untrusted-backup" && this.alert === "tampered") return;
+    this.alert = alert;
+    if (this.local) {
+      this.local.alert = alert;
+      void this.save().catch(() => {});
+    }
+    this.changed();
   }
 
   /** Whether `ring` holds the key with id `id`. */
@@ -677,7 +695,7 @@ export class DMKeyAccount {
         unverified.push(d.id);
         continue;
       }
-      walk.known[d.id] = { publicKey: d.publicKey, signingKey: d.signingKey, proof: d.proof };
+      walk.known[d.id] = { publicKey: d.publicKey, signingKey: d.signingKey, proof: d.proof, takenAt: nowIso() };
       walk.joined.push(d);
       devices.push(d);
     }
@@ -733,9 +751,13 @@ export class DMKeyAccount {
     local.removedDevices = [...new Set([...(local.removedDevices ?? []), ...walk.removed])];
     this.keysReplaced(walk.replaced);
     const joined = walk.firstLook ? [] : walk.joined.filter((d) => !before[d.id] && d.id !== local.deviceId);
-    if (joined.length) this.joined = [...this.joined, ...joined.map(({ id, name, platform }) => ({ id, name, platform }))];
-    if (walk.tampered) this.alert = "tampered";
-    if (joined.length || walk.tampered) this.changed();
+    if (joined.length) {
+      this.joined = [...this.joined, ...joined.map(({ id, name, platform }) => ({ id, name, platform }))];
+      local.announced = this.joined;
+      void this.save().catch(() => {});
+    }
+    if (walk.tampered) this.raise("tampered");
+    if (joined.length) this.changed();
   }
 
   /**
@@ -1184,7 +1206,7 @@ export class DMKeyAccount {
         tampered = true;
         continue;
       }
-      known[d.id] = { publicKey: d.publicKey, signingKey: d.signingKey, proof: d.proof };
+      known[d.id] = { publicKey: d.publicKey, signingKey: d.signingKey, proof: d.proof, takenAt: nowIso() };
       devices.push(d);
     }
     if (first) local.knownDevices = known;
@@ -1204,10 +1226,7 @@ export class DMKeyAccount {
       if (!local.contactKeys?.[id]) this.countHere(id, await this.idsOf(mine ?? taken));
       contacts[id] = await this.countedOnly(id, taken);
     }
-    if (tampered) {
-      this.alert = "tampered";
-      this.changed();
-    }
+    if (tampered) this.raise("tampered");
     return { ...ring, devices, removedDevices: [...removed], contacts };
   }
 
@@ -1261,6 +1280,20 @@ export class DMKeyAccount {
   /** The person saw which computers joined. */
   dismissJoined(): void {
     this.joined = [];
+    if (this.local) {
+      this.local.announced = [];
+      void this.save().catch(() => {});
+    }
+    this.changed();
+  }
+
+  /** The person saw which computers joined while the one they removed was in. */
+  dismissJoinedWhile(): void {
+    this.joinedWhile = null;
+    if (this.local) {
+      this.local.joinedWhile = null;
+      void this.save().catch(() => {});
+    }
     this.changed();
   }
 
@@ -1290,10 +1323,7 @@ export class DMKeyAccount {
       this.noteWalk(caught);
       if (caught.state === "gap") throw new BackupUntrusted();
       // Writing over a version it can't check (whichever write found it): the person is told.
-      if (caught.state === "untrusted" && this.alert !== "tampered") {
-        this.alert = "untrusted-backup";
-        this.changed();
-      }
+      if (caught.state === "untrusted") this.raise("untrusted-backup");
       const adopted = caught.trusted.version > from.version ? await this.adoptVersion(caught.trusted) : caught.trusted;
       const base = await this.checkRing(adopted.ring);
       const next = await build({ ...caught.trusted, ring: base });
@@ -1659,7 +1689,9 @@ export class DMKeyAccount {
       const accountId = await storedKeyId(account);
       const backupKey = randomBytes(32);
       const sealedKey = await sealBackupKey(backupKey, digits, this.userId);
+      let removed: RingDevice | undefined;
       await this.write(async (base) => {
+        removed = base.ring.devices.find((d) => d.id === deviceId);
         const ring = await addKeys(await this.mergeLocal(base.ring), [account]);
         return {
           ring: {
@@ -1673,7 +1705,25 @@ export class DMKeyAccount {
         };
       }, { grant, removeDevices: [deviceId] });
       this.pendingKey = null;
+      if (removed) this.noteJoinedWhile(removed);
     });
+  }
+
+  /**
+   * After `removed` is removed: the computers still in the account that joined while it was in
+   * (one a stolen computer linked, say), for the person to remove too. Joined after it, as this
+   * computer took them in, or, taken in at once (on its first look), as their entries say.
+   */
+  private noteJoinedWhile(removed: RingDevice): void {
+    const local = this.state;
+    const known = local.knownDevices ?? {};
+    const at = (d: RingDevice) => known[d.id]?.takenAt ?? "";
+    const after = (d: RingDevice) => at(d) > at(removed) || (at(d) === at(removed) && d.addedAt > removed.addedAt);
+    const devices = (this.ring?.devices ?? []).filter((d) => d.id !== local.deviceId && after(d)).map(({ id, name, platform }) => ({ id, name, platform }));
+    this.joinedWhile = devices.length ? { removed: removed.name, devices } : null;
+    local.joinedWhile = this.joinedWhile;
+    void this.save().catch(() => {});
+    this.changed();
   }
 
   /** Adds the keys of the backup an older recovery key opens (after starting over). */
@@ -1715,6 +1765,10 @@ export class DMKeyAccount {
   /** The person saw the alert. */
   dismissAlert(): void {
     this.alert = null;
+    if (this.local) {
+      this.local.alert = null;
+      void this.save().catch(() => {});
+    }
     this.changed();
   }
 

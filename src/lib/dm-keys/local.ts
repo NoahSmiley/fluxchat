@@ -74,6 +74,12 @@ export interface LocalAccount {
    * computer only.
    */
   previousBackupKeys?: string[];
+  /** Computers announced as joined (account.ts joined), until the person dismisses them. */
+  announced?: JoinedDevice[];
+  /** The backup alert (account.ts alert), until the person dismisses it. */
+  alert?: "untrusted-backup" | "tampered" | null;
+  /** After a removal, the computers that joined while the removed one was in, until dismissed. */
+  joinedWhile?: JoinedWhile | null;
 }
 
 /** A computer's keys as first seen here. */
@@ -81,6 +87,21 @@ export interface KnownDevice {
   publicKey: JsonWebKey;
   signingKey?: JsonWebKey;
   proof?: string;
+  /** When this computer took it in (absent for computers taken in before this was kept). */
+  takenAt?: string;
+}
+
+/** A computer as announced to the person. */
+export interface JoinedDevice {
+  id: string;
+  name: string;
+  platform: string;
+}
+
+/** The computers that joined while `removed` (its name) was in the account. */
+export interface JoinedWhile {
+  removed: string;
+  devices: JoinedDevice[];
 }
 
 function settle<T>(req: IDBRequest<T>): Promise<T> {

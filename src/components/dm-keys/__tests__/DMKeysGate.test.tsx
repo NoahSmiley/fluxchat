@@ -137,6 +137,20 @@ describe("a conversation's keys around its composer", () => {
     expect(dismissJoined).toHaveBeenCalled();
   });
 
+  it("names the computers that joined while a removed one was in, until the person has seen them", async () => {
+    const dismissJoinedWhile = vi.fn(() => useCryptoStore.setState({ joinedWhile: null }));
+    useCryptoStore.setState({
+      mode: "ready", notices: {}, alert: null, joined: [], dismissJoinedWhile,
+      joinedWhile: { removed: "Stolen laptop", devices: [{ id: "d9", name: "Mac", platform: "macOS" }] },
+    });
+    render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
+    const notice = document.querySelector(".dm-keys-notice")!;
+    expect(notice.textContent).toContain("While Stolen laptop was in your account, this computer joined: Mac.");
+    await act(async () => notice.querySelector("button")!.click());
+    expect(dismissJoinedWhile).toHaveBeenCalled();
+    expect(document.querySelector(".dm-keys-notice")).toBeNull();
+  });
+
   it("says when the server has gone behind this computer, and offers to put its keys back", async () => {
     const openRestore = vi.fn();
     useCryptoStore.setState({ mode: "ready", notices: {}, alert: "server-behind", joined: [], openRestore });

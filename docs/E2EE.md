@@ -436,7 +436,8 @@ whatever a later version says: so a computer still in the account (a stolen one,
 removed) can't swap another's keys, or its own, so that versions it signs pass as another's or a
 removal seals the new backup key to it. Each version's writer is judged by those keys. A computer it
 hasn't taken in comes in only from a version that computer wrote and signed itself, its entry signed
-by itself: a computer joins by writing itself in, and no computer can add another. On a computer's
+by itself: a computer joins by writing itself in, and no computer can add another (though a stolen
+one can link a computer of the thief's, which then writes itself in: "Computers"). On a computer's
 first look at the account (a computer that has taken in no computer but itself, unlocking or
 linking), it takes the computers the version it opened seals the backup key for. A computer already
 in the account that unlocks again (as after starting over elsewhere) takes in only computers that
@@ -473,7 +474,8 @@ session token alone, or a computer of the account's own that doesn't hold the ba
 An approved key change needs only its approval: starting over is for someone who lost the backup key.
 No version may seal the backup key for a computer the account removed. A version may seal it for a
 computer the latest version doesn't only if that computer is the one writing it: a computer joins by
-writing itself in, and one about to be removed can't add a computer of its own. And a version leaves
+writing itself in, and one about to be removed can't put a computer of its own in a version (it can
+link one, which then writes itself in, as any computer joins: "Computers"). And a version leaves
 out a computer the latest seals it for only as an approved removal or start over, so an ordinary
 write can't lock the others out. The server keeps the newest
 version each of the account's computers wrote, besides the newest eight, so a computer still in the
@@ -595,6 +597,16 @@ in `removeDevices`: the server signs its sessions out, closes their connections 
 then on (410). The remaining computers take the new backup key with their device keys, without being
 asked. The removed one keeps what it could read and opens nothing written after. The people the account
 talks to are told its key changed, and send it nothing until they accept the new one.
+
+A stolen computer, before it is removed, can link a computer of the thief's (it shows the codes on
+both ends itself), which joins by writing itself in like any other. The account's other computers
+announce every computer that joins ("A computer was added to your account"), and keep saying so,
+across restarts, until the person dismisses it; the tampering and couldn't-check alerts stay the same
+way. Removing a computer then names, on the computer that removed it, the computers still in the
+account that joined while it was in (as that computer took them in; for computers it took in at
+once, on its first look, by when each entry says it was added), until the person dismisses it: "While
+Stolen laptop was in your account, this computer joined: ... remove it too in Settings, Privacy." A
+linked computer isn't removed with the one it was linked from: the person removes it too.
 
 ## Starting over
 

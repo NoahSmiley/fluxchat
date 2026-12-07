@@ -131,6 +131,25 @@ const ALERTS = {
 };
 
 /**
+ * After a removal: the computers that joined while the removed one was in (a stolen computer can
+ * link one of the thief's), for the person to remove too.
+ */
+function JoinedWhileNotice({ removed, devices }: { removed: string; devices: { id: string; name: string }[] }) {
+  const names = devices.map((d) => d.name).join(", ");
+  const one = devices.length === 1;
+  return (
+    <div className="dm-keys-notice" role="status">
+      <ShieldAlert aria-hidden="true" />
+      <span className="dm-keys-notice-text">
+        While {removed} was in your account, {one ? "this computer" : "these computers"} joined: {names}. If you don't
+        know {one ? "it" : "them"}, remove {one ? "it" : "them"} too in Settings, Privacy.
+      </span>
+      <Button size="sm" variant="ghost" onClick={() => useCryptoStore.getState().dismissJoinedWhile()}>Got it</Button>
+    </div>
+  );
+}
+
+/**
  * A newer version of the key backup this computer couldn't trust, or one that tried to add a
  * computer, change one's keys or leave this one out: it kept its keys. Or a server that has gone
  * behind this computer's version: it offers to put it back.
@@ -171,6 +190,7 @@ export function DMKeysGate({ dm, children }: { dm: DMChannel | undefined; childr
   const notice = useCryptoStore((s) => (dm ? s.notices[dm.otherUser.id] : undefined));
   const alert = useCryptoStore((s) => s.alert);
   const joined = useCryptoStore((s) => s.joined);
+  const joinedWhile = useCryptoStore((s) => s.joinedWhile);
   const changed = notice?.kind === "changed";
   const mode = useCryptoStore((s) => s.mode);
   // Opened from the notice, it goes on to offer a re-share once the codes match. It lives here,
@@ -188,6 +208,7 @@ export function DMKeysGate({ dm, children }: { dm: DMChannel | undefined; childr
     <>
       {alert && !locked && <BackupAlert kind={alert} />}
       {joined.length > 0 && !locked && <JoinedNotice joined={joined} />}
+      {joinedWhile && !locked && <JoinedWhileNotice removed={joinedWhile.removed} devices={joinedWhile.devices} />}
       {notice?.kind === "unknown-key" && !locked && <UnknownKeyNotice other={dm.otherUser} notice={notice} />}
       {locked ? <UnlockPanel /> : changed ? <KeyChangeNotice other={dm.otherUser} notice={notice} onCompare={() => setComparing(true)} /> : children}
       <SafetyCodeDialog open={comparing} afterChange={changed} onClose={() => setComparing(false)} dmChannelId={dm.id} other={dm.otherUser} />

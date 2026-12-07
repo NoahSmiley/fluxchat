@@ -20,7 +20,7 @@ import {
 /** The id of a key as the server hands it out. */
 const keyId_ = (wire: string) => keyId(parseWireKey(wire)!);
 import { signVersion, verifyVersion, writeFields } from "../versions.js";
-import { App06, Computer, confirmedLink } from "./computers.js";
+import { App06, Computer, confirmedLink, link } from "./computers.js";
 import { ordinaryWrite } from "./hostile.js";
 import { FakeServer } from "./fake-server.js";
 
@@ -616,6 +616,37 @@ describe("DM keys, hardened", () => {
     const asBob = server.sendDm("bob", DM, await encrypt("it's Bob, v1", pair));
     const asAlice = server.sendDm("alice", DM, await encrypt("it's Alice, v1", pair));
     expect({ asBob: await mac.read(asBob, "bob"), asAlice: await mac.read(asAlice, "bob") }).toEqual({ asBob: AFTER_REPLACED, asAlice: AFTER_REPLACED });
+  });
+
+  it("keeps what it announced until the person dismisses it, and after a removal names the computers that joined while the removed one was in", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Stolen laptop");
+    const thief = new Computer(server, "Thief's machine");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await mac.signIn("alice");
+    mac.account.dismissJoined();
+    await thief.signIn("alice");
+    await link(thief, laptop);
+    await server.settle();
+    // A restart keeps the notice, until the person dismisses it.
+    await mac.signIn("alice");
+    expect(mac.account.joined.map((d) => d.name)).toEqual(["Thief's machine"]);
+    mac.account.dismissJoined();
+    await mac.signIn("alice");
+    expect(mac.account.joined).toEqual([]);
+    // Removing the laptop names the computer that joined while it was in, across a restart too.
+    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await server.settle();
+    await mac.signIn("alice");
+    expect(mac.account.joinedWhile).toEqual({ removed: "Stolen laptop", devices: [expect.objectContaining({ name: "Thief's machine" })] });
+    mac.account.dismissJoinedWhile();
+    await mac.signIn("alice");
+    expect(mac.account.joinedWhile).toBeNull();
   });
 
   it("takes someone as set up once a message of theirs says so, whatever the server says after", async () => {

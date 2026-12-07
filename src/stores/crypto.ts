@@ -101,6 +101,9 @@ interface CryptoState {
   /** Computers that joined the account since this one last looked. */
   joined: { id: string; name: string; platform: string }[];
   dismissJoined: () => void;
+  /** After a removal from here: the computers that joined while the removed one was in. */
+  joinedWhile: DMKeyAccount["joinedWhile"];
+  dismissJoinedWhile: () => void;
   recovery: RecoveryDialog | null;
   link: LinkState | null;
 
@@ -226,6 +229,7 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
     if (!account) return;
     set((s) => ({
       mode: account!.mode, notices: Object.fromEntries(account!.notices), alert: account!.alert, joined: [...account!.joined],
+      joinedWhile: account!.joinedWhile,
       keysVersion: s.keysVersion + 1,
     }));
     if (askWhenStarted && account.mode !== "starting") {
@@ -262,6 +266,7 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
     notices: {},
     alert: null,
     joined: [],
+    joinedWhile: null,
     recovery: null,
     link: null,
     restore: null,
@@ -281,7 +286,7 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
       account = null;
       askWhenStarted = false;
       endLink();
-      set({ mode: "starting", notices: {}, alert: null, joined: [], recovery: null, keysVersion: get().keysVersion + 1 });
+      set({ mode: "starting", notices: {}, alert: null, joined: [], joinedWhile: null, recovery: null, keysVersion: get().keysVersion + 1 });
     },
 
     retry: async () => {
@@ -470,6 +475,11 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
     dismissJoined: () => {
       current()?.dismissJoined();
       set({ joined: [] });
+    },
+
+    dismissJoinedWhile: () => {
+      current()?.dismissJoinedWhile();
+      set({ joinedWhile: null });
     },
 
     safetyCodeFor: async (otherUserId) => current()?.safetyCodeFor(otherUserId) ?? null,
