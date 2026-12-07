@@ -568,7 +568,7 @@ export function MessageList() {
         description="The previews of this message's links will be removed for everyone. Hold Shift when you click the remove button to skip this."
         footer={(
           <>
-            <Button variant="secondary" onClick={() => setRemovingEmbeds(null)}>Cancel</Button>
+            <Button variant="ghost" onClick={() => setRemovingEmbeds(null)}>Cancel</Button>
             <Button
               variant="danger"
               onClick={() => {
@@ -592,7 +592,7 @@ export function MessageList() {
         description="It will be removed for everyone. This can't be undone."
         footer={(
           <>
-            <Button variant="secondary" onClick={() => setDeleting(null)}>Cancel</Button>
+            <Button variant="ghost" onClick={() => setDeleting(null)}>Cancel</Button>
             <Button
               variant="danger"
               onClick={() => {
