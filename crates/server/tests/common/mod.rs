@@ -157,19 +157,6 @@ pub async fn create_test_attachment(
     id
 }
 
-/// Link a Spotify account for a user.
-pub async fn link_spotify_account(pool: &SqlitePool, user_id: &str, display_name: &str) {
-    let now = chrono::Utc::now().to_rfc3339();
-    let expires = (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
-    let account_id = uuid::Uuid::new_v4().to_string();
-    sqlx::query(
-        r#"INSERT INTO "account" (id, userId, accountId, providerId, accessToken, refreshToken, accessTokenExpiresAt, scope, createdAt, updatedAt)
-           VALUES (?, ?, ?, 'spotify', 'test-access-token', 'test-refresh-token', ?, 'streaming', ?, ?)"#
-    )
-    .bind(&account_id).bind(user_id).bind(display_name).bind(&expires).bind(&now).bind(&now)
-    .execute(pool).await.unwrap();
-}
-
 /// A server owned by `owner_id` with one voice channel; returns `(server_id, voice_channel_id)`.
 pub async fn create_server_with_voice_channel(
     pool: &SqlitePool,

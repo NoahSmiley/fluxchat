@@ -7,16 +7,16 @@ pub mod embeds;
 pub mod error;
 pub mod membership;
 pub mod models;
+pub mod music;
 pub mod profile_images;
 pub mod rooms;
 pub mod routes;
 pub mod validation;
 pub mod ws;
 
-use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
-use tokio::sync::{RwLock, Semaphore};
+use std::time::Duration;
+use tokio::sync::Semaphore;
 
 /// How many message searches may run at once. A search for a single letter or a
 /// very common word reads most of the full-text index (over a second at 500,000
@@ -31,15 +31,12 @@ pub struct AppState {
     pub db: sqlx::SqlitePool,
     pub config: Config,
     pub gateway: Arc<GatewayState>,
-    /// Outbound HTTP: Athion SSO, Spotify and YouTube audio.
+    /// Outbound HTTP: Athion SSO, Jellyfin, athion-books and MusicBrainz.
     pub http: reqwest::Client,
     /// Link embeds and their media proxy.
     pub embeds: Arc<embeds::Unfurler>,
-    /// Spotify OAuth flows awaiting their callback: OAuth `state` nonce to
-    /// `(user_id, code_verifier)`.
-    pub spotify_auth_pending: RwLock<HashMap<String, (String, String)>>,
-    /// Resolved YouTube audio stream URLs by video id, with when they were resolved.
-    pub youtube_url_cache: RwLock<HashMap<String, (String, Instant)>>,
+    /// Room music: queues, timelines, the library, YouTube and the audio streams.
+    pub music: music::Music,
     /// Message searches in progress, at most [`SEARCHES_AT_ONCE`]; the rest wait their turn.
     pub search_slots: Semaphore,
 }
@@ -56,13 +53,12 @@ impl AppState {
             config.link_preview_endpoints.clone(),
         ));
         Ok(Self {
+            music: music::Music::new(http.clone(), db.clone(), &config),
             db,
             gateway: Arc::new(GatewayState::new(config.e2ee)),
             config,
             embeds,
             http,
-            spotify_auth_pending: RwLock::default(),
-            youtube_url_cache: RwLock::default(),
             search_slots: Semaphore::new(SEARCHES_AT_ONCE),
         })
     }

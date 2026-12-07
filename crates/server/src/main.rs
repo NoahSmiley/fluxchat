@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 use tower_http::set_header::SetResponseHeaderLayer;
 
-use flux_server::{config::Config, db, profile_images, routes, AppState};
+use flux_server::{config::Config, db, music, profile_images, routes, AppState};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -50,11 +50,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("Removed {stale_rooms} stale room(s)");
     }
 
-    routes::youtube::log_yt_dlp_version().await;
-
     let addr = format!("{}:{}", config.host, config.port);
     let cors = flux_server::cors::layer(&config.cors_origins);
     let state = Arc::new(AppState::new(db, config)?);
+
+    // Room music: the queues and timelines that outlived the restart, then its background work.
+    state.music.youtube.log_version().await;
+    let rooms = state.music.rooms.load().await?;
+    if rooms > 0 {
+        tracing::info!("Music in {rooms} room(s)");
+    }
+    if state.music.library.is_none() {
+        tracing::info!("No JELLYFIN_URL and JELLYFIN_TOKEN: rooms play YouTube only");
+    }
+    music::start(state.clone());
 
     // Embed images nobody has asked for in a month leave the disk; they are
     // fetched again if they are.

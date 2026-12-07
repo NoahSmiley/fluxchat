@@ -11,7 +11,6 @@ const UPGRADES: &[&str] = &[
     r#"ALTER TABLE "user" ADD COLUMN public_key TEXT"#,
     r#"ALTER TABLE "user" ADD COLUMN banner_css TEXT"#,
     r#"CREATE UNIQUE INDEX IF NOT EXISTS idx_account_user_provider ON "account"(userId, providerId)"#,
-    r#"ALTER TABLE "session_queue" ADD COLUMN source TEXT NOT NULL DEFAULT 'spotify'"#,
     r#"ALTER TABLE "memberships" ADD COLUMN role_updated_at TEXT"#,
     r#"ALTER TABLE "channels" ADD COLUMN parent_id TEXT REFERENCES "channels"(id) ON DELETE CASCADE"#,
     r#"ALTER TABLE "channels" ADD COLUMN position INTEGER NOT NULL DEFAULT 0"#,
@@ -47,6 +46,12 @@ const UPGRADES: &[&str] = &[
     // Image attachments' sizes (routes::files): earlier uploads get theirs at startup.
     r#"ALTER TABLE "attachments" ADD COLUMN width INTEGER"#,
     r#"ALTER TABLE "attachments" ADD COLUMN height INTEGER"#,
+    // Spotify's listening sessions and the linked accounts' tokens, replaced by room music
+    // (crate::music). The queue goes before the sessions it references; the account table
+    // stays for Athion's links. Repeating the delete finds nothing.
+    r#"DROP TABLE IF EXISTS "session_queue""#,
+    r#"DROP TABLE IF EXISTS "listening_sessions""#,
+    r#"DELETE FROM "account" WHERE providerId = 'spotify'"#,
 ];
 
 /// One-time repairs of existing data, applied in order after UPGRADES. Unlike those they are not

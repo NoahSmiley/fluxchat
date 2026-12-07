@@ -26,8 +26,19 @@ pub struct Config {
     /// for not reading them (ws::gateway::outbox). Fixed; tests lower it.
     pub gateway_outbox_limit: usize,
     pub athion_url: String,
-    pub spotify_client_id: Option<String>,
-    pub spotify_redirect_uri: String,
+    /// The owner's music library: Jellyfin's address as the server reaches it, and the access
+    /// token of the user Flux reads it as (a non-admin user whose access is the Music library).
+    /// Without both, rooms play YouTube only.
+    pub jellyfin_url: Option<String>,
+    pub jellyfin_token: Option<String>,
+    /// athion-books, where admins' requests for missing albums go (crate::music::requests).
+    pub athion_books_url: Option<String>,
+    /// MusicBrainz, which names a song's album for those requests. Tests point it elsewhere.
+    pub musicbrainz_url: String,
+    /// The room music's share of the home upload, in kbps: lossless while it fits, Opus past it.
+    pub music_upload_kbps: u32,
+    /// The yt-dlp to run (`YT_DLP`); by default the one beside the binary or on PATH.
+    pub yt_dlp: Option<String>,
     /// Browser origins allowed to make credentialed cross-origin requests:
     /// the desktop app's webviews by default. Native clients send no Origin
     /// header and the Vite dev server proxies the API, so neither needs one.
@@ -65,8 +76,12 @@ impl Default for Config {
             e2ee: Default::default(),
             gateway_outbox_limit: crate::ws::gateway::DEFAULT_OUTBOX_LIMIT,
             athion_url: "https://www.athion.me".into(),
-            spotify_client_id: None,
-            spotify_redirect_uri: "http://127.0.0.1:3001/api/spotify/callback".into(),
+            jellyfin_url: None,
+            jellyfin_token: None,
+            athion_books_url: None,
+            musicbrainz_url: "https://musicbrainz.org".into(),
+            music_upload_kbps: 12_000,
+            yt_dlp: None,
             cors_origins: DEFAULT_CORS_ORIGINS.iter().map(|o| o.to_string()).collect(),
             link_preview_allow: Vec::new(),
             link_preview_endpoints: crate::embeds::Endpoints::default(),
@@ -100,8 +115,12 @@ impl Config {
             e2ee: defaults.e2ee,
             gateway_outbox_limit: defaults.gateway_outbox_limit,
             athion_url: string("ATHION_URL", defaults.athion_url),
-            spotify_client_id: non_empty("SPOTIFY_CLIENT_ID"),
-            spotify_redirect_uri: string("SPOTIFY_REDIRECT_URI", defaults.spotify_redirect_uri),
+            jellyfin_url: non_empty("JELLYFIN_URL"),
+            jellyfin_token: non_empty("JELLYFIN_TOKEN"),
+            athion_books_url: non_empty("ATHION_BOOKS_URL"),
+            musicbrainz_url: string("MUSICBRAINZ_URL", defaults.musicbrainz_url),
+            music_upload_kbps: parsed("MUSIC_UPLOAD_KBPS", defaults.music_upload_kbps),
+            yt_dlp: non_empty("YT_DLP"),
             cors_origins: match non_empty("CORS_ORIGINS") {
                 // Extra origins (e.g. a hosted web client) on top of the defaults.
                 Some(extra) => defaults

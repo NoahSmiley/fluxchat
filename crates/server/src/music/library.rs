@@ -1,0 +1,476 @@
+//! The owner's music library, read from Jellyfin as one user of its own (`JELLYFIN_TOKEN`, a
+//! non-admin user whose access is the Music library). Flux keeps an index of every track in
+//! memory, rebuilt every [`REFRESH`], so search and matching never wait for Jellyfin; audio and
+//! covers are fetched from Jellyfin when a listener asks for them. Clients never see Jellyfin,
+//! its address or the token.
+
+use std::collections::HashMap;
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
+
+use reqwest::header::{HeaderMap, HeaderValue, RANGE};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::matching;
+
+/// How often the index is read again: new albums show up within this long.
+pub const REFRESH: Duration = Duration::from_secs(10 * 60);
+/// Tracks read per request, as Volumes reads them.
+const PAGE: usize = 1000;
+const TIMEOUT: Duration = Duration::from_secs(60);
+
+/// What the audio of a track is.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Quality {
+    /// `flac`, `alac`, `mp3`, `aac`, `opus` and so on, as Jellyfin's probe names it.
+    pub codec: Option<String>,
+    pub lossless: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bit_depth: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sample_rate: Option<u32>,
+    /// Bits per second, when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bitrate: Option<u32>,
+}
+
+/// One track of the library.
+#[derive(Clone, Debug)]
+pub struct Track {
+    pub id: String,
+    pub title: String,
+    /// Everyone credited: the track's artists, then the album artist.
+    pub artists: Vec<String>,
+    pub album: Option<String>,
+    pub duration_ms: Option<u64>,
+    pub quality: Quality,
+    /// The item whose primary image is the cover: the track's own, else its album's.
+    pub image: Option<String>,
+    title_key: String,
+    search_title: String,
+    search_artists: String,
+    search_album: String,
+}
+
+impl Track {
+    /// The artist line: the track's own credit, else the album artist.
+    pub fn artist(&self) -> String {
+        self.artists.first().cloned().unwrap_or_default()
+    }
+}
+
+/// Every track, with what finds them fast.
+#[derive(Default)]
+pub struct Index {
+    pub tracks: Vec<Track>,
+    by_id: HashMap<String, usize>,
+    by_title: HashMap<String, Vec<usize>>,
+}
+
+impl Index {
+    pub fn new(tracks: Vec<Track>) -> Self {
+        let mut index = Index {
+            tracks,
+            ..Default::default()
+        };
+        for (i, track) in index.tracks.iter().enumerate() {
+            index.by_id.insert(track.id.clone(), i);
+            index
+                .by_title
+                .entry(track.title_key.clone())
+                .or_default()
+                .push(i);
+        }
+        index
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Track> {
+        self.by_id.get(id).map(|&i| &self.tracks[i])
+    }
+
+    /// The tracks that answer a free-text search, best first: every word of the query starts a
+    /// word of the title, an artist or the album.
+    pub fn search(&self, query: &str, limit: usize) -> Vec<&Track> {
+        let key = matching::normalize(query);
+        let words: Vec<&str> = key.split(' ').filter(|w| !w.is_empty()).collect();
+        let mut hits: Vec<(u32, &Track)> = self
+            .tracks
+            .iter()
+            .filter_map(|t| {
+                matching::search_score(
+                    &words,
+                    &key,
+                    &t.search_title,
+                    &t.search_artists,
+                    &t.search_album,
+                )
+                .map(|score| (score, t))
+            })
+            .collect();
+        hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.title.cmp(&b.1.title)));
+        hits.into_iter().take(limit).map(|(_, t)| t).collect()
+    }
+
+    /// The library's copy of a song described elsewhere: the same title once cleaned, an artist in
+    /// common, lengths within three seconds. Of several, the closest in length.
+    pub fn find(&self, artist: &str, title: &str, duration_ms: Option<u64>) -> Option<&Track> {
+        let candidates = self.by_title.get(&matching::title_key(title))?;
+        candidates
+            .iter()
+            .map(|&i| &self.tracks[i])
+            .filter(|t| t.artists.iter().any(|a| matching::artists_match(a, artist)))
+            .filter(|t| matching::lengths_match(t.duration_ms, duration_ms))
+            .min_by_key(|t| match (t.duration_ms, duration_ms) {
+                (Some(a), Some(b)) => a.abs_diff(b),
+                _ => u64::MAX,
+            })
+    }
+}
+
+/// A track's audio as Jellyfin reads its file (`MediaSources[0]`): what the stream will be.
+#[derive(Clone, Debug, Default)]
+pub struct Detail {
+    pub quality: Quality,
+    /// Bytes in the file.
+    pub size: Option<u64>,
+}
+
+fn codec_is_lossless(codec: &str) -> bool {
+    let codec = codec.to_ascii_lowercase();
+    matches!(
+        codec.as_str(),
+        "flac" | "alac" | "wav" | "aiff" | "ape" | "wavpack" | "tta" | "truehd" | "mlp"
+    ) || codec.starts_with("pcm_")
+}
+
+fn as_u32(v: &Value) -> Option<u32> {
+    v.as_u64().and_then(|n| u32::try_from(n).ok())
+}
+
+/// The audio stream's facts in a Jellyfin item or media source.
+fn quality_of(container: Option<&str>, streams: Option<&Value>, bitrate: Option<u32>) -> Quality {
+    let audio = streams
+        .and_then(Value::as_array)
+        .and_then(|s| s.iter().find(|m| m["Type"] == "Audio"));
+    let codec = audio
+        .and_then(|a| a["Codec"].as_str())
+        .or(container)
+        .map(str::to_ascii_lowercase);
+    Quality {
+        lossless: codec.as_deref().is_some_and(codec_is_lossless),
+        codec,
+        bit_depth: audio.and_then(|a| as_u32(&a["BitDepth"])),
+        sample_rate: audio.and_then(|a| as_u32(&a["SampleRate"])),
+        bitrate: audio.and_then(|a| as_u32(&a["BitRate"])).or(bitrate),
+    }
+}
+
+/// A track from one item of `/Users/{id}/Items`. Items without an id or a name are skipped.
+pub fn track_from_item(item: &Value) -> Option<Track> {
+    let id = item["Id"].as_str()?.to_string();
+    let title = item["Name"].as_str().filter(|n| !n.is_empty())?.to_string();
+    let mut artists: Vec<String> = item["Artists"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+        .unwrap_or_default();
+    if let Some(album_artist) = item["AlbumArtist"].as_str().filter(|a| !a.is_empty()) {
+        if !artists.iter().any(|a| a == album_artist) {
+            artists.push(album_artist.to_string());
+        }
+    }
+    let album = item["Album"].as_str().filter(|a| !a.is_empty()).map(String::from);
+    let image = if item["ImageTags"]["Primary"].is_string() {
+        Some(id.clone())
+    } else if item["AlbumPrimaryImageTag"].is_string() {
+        item["AlbumId"].as_str().map(String::from)
+    } else {
+        None
+    };
+    let quality = quality_of(item["Container"].as_str(), Some(&item["MediaStreams"]), None);
+    Some(Track {
+        title_key: matching::title_key(&title),
+        search_title: matching::normalize(&title),
+        search_artists: matching::normalize(&artists.join(" ")),
+        search_album: matching::normalize(album.as_deref().unwrap_or("")),
+        duration_ms: item["RunTimeTicks"].as_u64().map(|ticks| ticks / 10_000),
+        id,
+        title,
+        artists,
+        album,
+        quality,
+        image,
+    })
+}
+
+/// Why the library can't answer right now.
+#[derive(Debug)]
+pub enum LibraryError {
+    /// Jellyfin turned the token down: a setup problem, not an outage.
+    Refused,
+    Unreachable(String),
+}
+
+impl std::fmt::Display for LibraryError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Refused => write!(f, "Jellyfin refused JELLYFIN_TOKEN"),
+            Self::Unreachable(why) => write!(f, "Jellyfin did not answer: {why}"),
+        }
+    }
+}
+
+impl From<reqwest::Error> for LibraryError {
+    fn from(e: reqwest::Error) -> Self {
+        if e.status() == Some(reqwest::StatusCode::UNAUTHORIZED) {
+            Self::Refused
+        } else {
+            Self::Unreachable(e.to_string())
+        }
+    }
+}
+
+pub struct Library {
+    http: reqwest::Client,
+    base: String,
+    token: String,
+    user_id: tokio::sync::OnceCell<String>,
+    /// The last index read in full; search keeps using it while Jellyfin is away.
+    index: RwLock<Option<(Arc<Index>, Instant)>>,
+    /// One rebuild at a time.
+    building: tokio::sync::Mutex<()>,
+}
+
+impl Library {
+    pub fn new(http: reqwest::Client, base: &str, token: &str) -> Self {
+        Self {
+            http,
+            base: base.trim_end_matches('/').to_string(),
+            token: token.to_string(),
+            user_id: tokio::sync::OnceCell::new(),
+            index: RwLock::new(None),
+            building: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    fn headers(&self) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        if let Ok(token) = HeaderValue::from_str(&self.token) {
+            headers.insert("X-Emby-Token", token);
+        }
+        headers
+    }
+
+    async fn get_json(&self, path: &str) -> Result<Value, LibraryError> {
+        Ok(self
+            .http
+            .get(format!("{}{path}", self.base))
+            .headers(self.headers())
+            .timeout(TIMEOUT)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?)
+    }
+
+    /// The Jellyfin user the token belongs to.
+    async fn user(&self) -> Result<&str, LibraryError> {
+        self.user_id
+            .get_or_try_init(|| async {
+                let me = self.get_json("/Users/Me").await?;
+                me["Id"]
+                    .as_str()
+                    .map(String::from)
+                    .ok_or_else(|| LibraryError::Unreachable("Users/Me has no Id".into()))
+            })
+            .await
+            .map(String::as_str)
+    }
+
+    /// The index as last read, if it ever was.
+    pub fn index(&self) -> Option<Arc<Index>> {
+        self.index.read().unwrap().as_ref().map(|(i, _)| i.clone())
+    }
+
+    /// Reads every track again, unless another read is under way or the index is younger than
+    /// `fresh_for`. A failure keeps the last index.
+    pub async fn refresh(&self, fresh_for: Duration) -> Result<(), LibraryError> {
+        let _turn = self.building.lock().await;
+        if let Some((_, at)) = self.index.read().unwrap().as_ref() {
+            if at.elapsed() < fresh_for {
+                return Ok(());
+            }
+        }
+        let user = self.user().await?.to_string();
+        let mut tracks = Vec::new();
+        let mut start = 0;
+        loop {
+            let page = self
+                .get_json(&format!(
+                    "/Users/{user}/Items?IncludeItemTypes=Audio&Recursive=true&Fields=MediaStreams\
+                     &EnableImageTypes=Primary&ImageTypeLimit=1&SortBy=SortName&SortOrder=Ascending\
+                     &StartIndex={start}&Limit={PAGE}"
+                ))
+                .await?;
+            let items = page["Items"].as_array().cloned().unwrap_or_default();
+            tracks.extend(items.iter().filter_map(track_from_item));
+            let total = page["TotalRecordCount"].as_u64().unwrap_or(0) as usize;
+            start += PAGE;
+            if items.is_empty() || start >= total {
+                break;
+            }
+        }
+        let count = tracks.len();
+        *self.index.write().unwrap() = Some((Arc::new(Index::new(tracks)), Instant::now()));
+        tracing::info!("Music library: {count} tracks");
+        Ok(())
+    }
+
+    /// The file behind a track: its codec, depth, rate, bitrate and size.
+    pub async fn detail(&self, item_id: &str) -> Result<Detail, LibraryError> {
+        let user = self.user().await?.to_string();
+        let item = self
+            .get_json(&format!("/Users/{user}/Items/{item_id}?Fields=MediaSources"))
+            .await?;
+        let source = &item["MediaSources"][0];
+        let size = source["Size"].as_u64();
+        let duration_ms = item["RunTimeTicks"].as_u64().map(|t| t / 10_000);
+        let bitrate = as_u32(&source["Bitrate"]).or_else(|| {
+            let (size, ms) = (size?, duration_ms.filter(|&ms| ms > 0)?);
+            u32::try_from(size * 8 * 1000 / ms).ok()
+        });
+        let mut quality = quality_of(
+            source["Container"].as_str().or(item["Container"].as_str()),
+            Some(&source["MediaStreams"]),
+            bitrate,
+        );
+        // The file's overall rate is what the stream costs; the audio stream's own figure can be
+        // missing (FLAC) or nominal.
+        quality.bitrate = bitrate.or(quality.bitrate);
+        Ok(Detail { quality, size })
+    }
+
+    /// The original file, bit for bit, with the listener's Range passed on.
+    pub async fn original(
+        &self,
+        item_id: &str,
+        range: Option<&HeaderValue>,
+    ) -> reqwest::Result<reqwest::Response> {
+        let mut request = self
+            .http
+            .get(format!("{}/Audio/{item_id}/stream?static=true", self.base))
+            .headers(self.headers());
+        if let Some(range) = range {
+            request = request.header(RANGE, range);
+        }
+        request.send().await?.error_for_status()
+    }
+
+    /// The track as Opus in WebM, transcoded by Jellyfin for one listener from `start_ms`.
+    pub async fn opus(
+        &self,
+        item_id: &str,
+        start_ms: u64,
+        bitrate: u32,
+        session: &str,
+    ) -> reqwest::Result<reqwest::Response> {
+        let url = format!(
+            "{}/Audio/{item_id}/stream.webm?static=false&audioCodec=opus&audioBitRate={bitrate}\
+             &audioSampleRate=48000&maxAudioChannels=2&startTimeTicks={}&deviceId=flux-server\
+             &playSessionId={session}",
+            self.base,
+            start_ms * 10_000
+        );
+        self.http
+            .get(url)
+            .headers(self.headers())
+            .send()
+            .await?
+            .error_for_status()
+    }
+
+    /// An item's primary image, at most `width` pixels wide.
+    pub async fn image(&self, item_id: &str, width: u32) -> reqwest::Result<reqwest::Response> {
+        self.http
+            .get(format!(
+                "{}/Items/{item_id}/Images/Primary?maxWidth={width}&quality=85",
+                self.base
+            ))
+            .headers(self.headers())
+            .timeout(TIMEOUT)
+            .send()
+            .await?
+            .error_for_status()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn item(id: &str, name: &str, artist: &str, album: &str, seconds: u64) -> Value {
+        json!({
+            "Id": id, "Name": name, "Artists": [artist], "AlbumArtist": artist, "Album": album,
+            "AlbumId": format!("album-{id}"), "AlbumPrimaryImageTag": "t", "RunTimeTicks": seconds * 10_000_000,
+            "Container": "flac",
+            "MediaStreams": [{ "Type": "Audio", "Codec": "flac", "BitDepth": 24, "SampleRate": 96000 }],
+        })
+    }
+
+    fn index() -> Index {
+        Index::new(
+            [
+                item("t1", "Harder, Better, Faster, Stronger", "Daft Punk", "Discovery", 224),
+                item("t2", "One More Time", "Daft Punk", "Discovery", 320),
+                item("t3", "Everlong", "Foo Fighters", "The Colour and the Shape", 250),
+                item("t4", "Discovery Channel", "Someone Else", "Shows", 200),
+            ]
+            .iter()
+            .filter_map(track_from_item)
+            .collect(),
+        )
+    }
+
+    #[test]
+    fn items_become_tracks_with_their_quality_and_cover() {
+        let t = track_from_item(&item("t1", "Song", "Artist", "Album", 100)).unwrap();
+        assert_eq!(t.duration_ms, Some(100_000));
+        assert_eq!(t.image.as_deref(), Some("album-t1"), "the album's cover when the track has none");
+        assert_eq!(
+            t.quality,
+            Quality { codec: Some("flac".into()), lossless: true, bit_depth: Some(24), sample_rate: Some(96000), bitrate: None }
+        );
+        let mp3 = track_from_item(&json!({ "Id": "x", "Name": "N", "Container": "mp3", "ImageTags": { "Primary": "p" } })).unwrap();
+        assert!(!mp3.quality.lossless);
+        assert_eq!(mp3.image.as_deref(), Some("x"));
+        assert!(track_from_item(&json!({ "Id": "x", "Name": "" })).is_none());
+    }
+
+    #[test]
+    fn search_finds_words_across_artist_and_title() {
+        let index = index();
+        let ids = |q: &str| index.search(q, 10).iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids("daft punk harder"), ["t1"]);
+        assert_eq!(ids("everlong"), ["t3"]);
+        assert_eq!(ids("discovery")[0], "t4", "a title hit ranks above album hits");
+        assert_eq!(ids("discovery").len(), 3);
+        assert!(ids("nothing like this").is_empty());
+        assert!(ids("").is_empty());
+    }
+
+    #[test]
+    fn find_matches_title_artist_and_length() {
+        let index = index();
+        let found = |artist: &str, title: &str, ms: Option<u64>| index.find(artist, title, ms).map(|t| t.id.clone());
+        assert_eq!(found("Daft Punk", "Harder, Better, Faster, Stronger (Official Video)", Some(225_500)).as_deref(), Some("t1"));
+        let channel = matching::clean_channel("DaftPunkVEVO");
+        assert_eq!(found(&channel, "Harder Better Faster Stronger", Some(224_000)).as_deref(), Some("t1"), "a channel's run-together name");
+        assert_eq!(found("Justice", "Harder Better Faster Stronger", Some(224_000)), None, "another artist's cover");
+        assert_eq!(found("Daft Punk", "Harder Better Faster Stronger", Some(330_000)), None, "another cut");
+        assert_eq!(found("Muse", "Everlong", Some(250_000)), None, "another artist");
+        assert_eq!(found("Foo Fighters", "Everlong", None).as_deref(), Some("t3"), "length unknown");
+    }
+}

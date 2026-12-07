@@ -217,29 +217,10 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
     tokenize='porter unicode61'
 );
 
--- Spotify / YouTube group listening.
-CREATE TABLE IF NOT EXISTS "listening_sessions" (
-    id TEXT PRIMARY KEY,
-    voice_channel_id TEXT NOT NULL,
-    host_user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
-    current_track_uri TEXT,
-    current_track_position_ms INTEGER DEFAULT 0,
-    is_playing INTEGER DEFAULT 0,
-    created_at TEXT NOT NULL,
+-- Each voice room's music: its queue and timeline as JSON (crate::music::room). Goes with
+-- the channel.
+CREATE TABLE IF NOT EXISTS "music_rooms" (
+    channel_id TEXT PRIMARY KEY REFERENCES "channels"(id) ON DELETE CASCADE,
+    state TEXT NOT NULL,
     updated_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS "session_queue" (
-    id TEXT PRIMARY KEY,
-    session_id TEXT NOT NULL REFERENCES "listening_sessions"(id) ON DELETE CASCADE,
-    track_uri TEXT NOT NULL,
-    track_name TEXT NOT NULL,
-    track_artist TEXT NOT NULL,
-    track_album TEXT,
-    track_image_url TEXT,
-    track_duration_ms INTEGER NOT NULL,
-    added_by_user_id TEXT NOT NULL,
-    position INTEGER NOT NULL,
-    created_at TEXT NOT NULL,
-    source TEXT NOT NULL DEFAULT 'spotify'
 )

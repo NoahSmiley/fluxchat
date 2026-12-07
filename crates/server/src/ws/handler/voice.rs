@@ -101,6 +101,14 @@ async fn join(state: &AppState, conn: &Connection, channel_id: &str) -> sqlx::Re
         sound_url: intro_sound_url,
     };
     state.gateway.broadcast_all(&joined).await;
+
+    // The room's music, so whoever joins starts it where everyone else is.
+    let music = state.music.rooms.get(channel_id).await;
+    let music = ServerEvent::MusicState {
+        channel_id: channel_id.to_string(),
+        state: Box::new(state.music.view(&music)),
+    };
+    state.gateway.send_to(conn.id, &music).await;
     Ok(())
 }
 
@@ -122,23 +130,9 @@ async fn sound_urls(state: &AppState, user_id: &str) -> (Option<String>, Option<
     }
 }
 
-/// Pauses the channel's listening session once nobody is left to hear it.
-async fn pause_listening(state: &AppState, channel_id: &str) {
-    let paused = sqlx::query(
-        r#"UPDATE "listening_sessions" SET is_playing = 0, updated_at = datetime('now')
-           WHERE voice_channel_id = ? AND is_playing = 1"#,
-    )
-    .bind(channel_id)
-    .execute(&state.db)
-    .await;
-    if let Err(e) = paused {
-        tracing::error!("Pausing listening session in {channel_id}: {e}");
-    }
-}
-
 /// Tells everyone a user left a voice channel. A room they ran passes on; an
-/// empty channel pauses its listening session and, if it is a room, is
-/// scheduled for deletion.
+/// empty channel pauses its music and, if it is a room, is scheduled for
+/// deletion.
 pub(super) async fn announce_leave(state: &AppState, user: &AuthUser, left: LeftVoice) {
     let participants = state
         .gateway
@@ -149,7 +143,7 @@ pub(super) async fn announce_leave(state: &AppState, user: &AuthUser, left: Left
             tracing::error!("Handing over room {}: {e}", left.channel_id);
         }
     } else {
-        pause_listening(state, &left.channel_id).await;
+        crate::music::pause_empty(state, &left.channel_id).await;
         let is_room: sqlx::Result<Option<bool>> =
             sqlx::query_scalar("SELECT is_room = 1 FROM channels WHERE id = ?")
                 .bind(&left.channel_id)
