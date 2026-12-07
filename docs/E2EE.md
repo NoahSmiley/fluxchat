@@ -298,7 +298,8 @@ Links in a DM aren't sent to the server for a preview. A YouTube, Vimeo, SoundCl
 gets that site's player, built on this computer from the link alone, at the embed address the server
 uses for channels (`src/components/chat/embeds/players.ts`). Nothing loads from the site until Play is
 pressed; then the site sees the link, as it would if the person opened it. Other links get no preview.
-Channel messages, which the server reads anyway, keep its previews.
+Channel messages, which the server reads anyway, keep its previews. Nor does a DM show embeds, files or
+an edit time that arrive with it: the server can't read the message, so it would have made them up.
 
 ## Modes
 

@@ -15,7 +15,8 @@ export const NO_REACTIONS: ReactionGroup[] = [];
 export interface MessageRowProps {
   /**
    * A channel message, or a DM: those have no attachments, reactions or editing, and the server
-   * can't unfurl them (they are end-to-end encrypted).
+   * can't unfurl them (they are end-to-end encrypted), so a DM's row gets its id and time only
+   * (DMChatView).
    */
   message: { id: string; content?: string; createdAt: string; editedAt?: string; attachments?: Attachment[]; embeds?: Embed[]; suppressEmbeds?: boolean };
   /**
