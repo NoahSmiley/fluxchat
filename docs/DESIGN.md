@@ -421,6 +421,15 @@ only and portrait. It differs only where touch needs it:
   column. A photo opens full screen (pinch, double-tap, swipe down to close, share); a video opens in
   the system player; a file in Quick Look. YouTube and Vimeo play in the message after a tap.
 - Emoji in messages and reactions are the system's for now; Twemoji comes with the emoji picker.
+- A notification is a message from someone, as the system draws messages: their picture, or their
+  initials as the app's avatar draws them (Inter semibold on the avatar face); their name; under it
+  the channel's name, or "Mentioned you – general" when it mentions you (the system's words); then
+  what they wrote, as the desktop's notifications put it. If the message can't be had in time it
+  says "New message in general". A DM says who wrote and "New direct message" until the phone has DM
+  keys. A long press offers Reply and Mark as read (a DM only Mark as read); a tap opens the channel.
+- The app badge counts what the desktop's badges count: mentions where mentions aren't muted, and
+  unread DM messages. Reading on any device lowers it, and takes the notifications it covers off the
+  lock screen.
 
 ## Removed
 

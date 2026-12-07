@@ -98,6 +98,9 @@ public final class ChatStore {
     public private(set) var typing: [String: [String]] = [:]
     /// This person's own status (online, idle, dnd or invisible), as their own connections see it.
     public private(set) var myStatus = "online"
+    /// A channel was read up to a time (here, or on another device): the phone takes back the
+    /// notifications that covers.
+    @ObservationIgnored public var onRead: ((_ channelId: String, _ upTo: String?) -> Void)?
 
     @ObservationIgnored private let service: any ChatService
     @ObservationIgnored private weak var gateway: (any EventSending)?
@@ -114,6 +117,9 @@ public final class ChatStore {
 
     /// Text channels and their categories, in the sidebar's order.
     public var channelRows: [ChannelRow] { ChannelTree.rows(channels) }
+
+    /// The channel on screen, if any.
+    public var openChannel: String? { openChannelId }
 
     public func channel(_ id: String) -> Channel? { channels.first { $0.id == id } }
 
@@ -242,6 +248,7 @@ public final class ChatStore {
             state.lastReadMessageId = newest.id
         }
         readStates[channelId] = state
+        onRead?(channelId, newest?.createdAt)
         guard let newest, acked[channelId] != newest.id, let gateway, gateway.isConnected else { return }
         if gateway.send(.ack(channelId: channelId, messageId: newest.id)) { acked[channelId] = newest.id }
     }
@@ -466,6 +473,7 @@ public final class ChatStore {
             // Read here or on another device; a newer message marks it unread again.
             readStates[channelId] = ReadState(channelId: channelId, lastReadAt: lastReadAt, lastReadMessageId: lastReadMessageId)
             if let lastReadMessageId { acked[channelId] = lastReadMessageId }
+            onRead?(channelId, lastReadAt)
         case .notificationSettings(let settings):
             notificationSettings = settings
         case let .messageEdit(messageId, content, editedAt):

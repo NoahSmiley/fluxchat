@@ -3,8 +3,9 @@
 //! The app registers its device token per session (`push_devices`, routes::push). After a channel
 //! message or DM goes out, the people the rules pick (rules.rs) who have a device are sent a
 //! notification carrying ids only, never the message's text: the app's notification extension
-//! fetches the message (and decrypts a DM) on the phone. Each goes over HTTP/2 with a provider
-//! token (jwt.rs). Without the key settings push is off.
+//! fetches the message (and decrypts a DM) on the phone. When someone reads (on any device) or
+//! changes what their badge counts, each phone of theirs showing another count is sent the new
+//! one. Each goes over HTTP/2 with a provider token (jwt.rs). Without the key settings push is off.
 
 pub mod jwt;
 pub mod rules;
@@ -32,7 +33,9 @@ pub enum Kind {
 }
 
 /// A notification's payload: ids and the badge, no text. `thread-id` groups a channel's (or
-/// DM's) notifications; `mutable-content` lets the extension fill in the message.
+/// DM's) notifications; `mutable-content` lets the extension fill in the message. The alert is
+/// what shows if it can't (the system heads it with the app's name already), and `category` gives
+/// it its actions either way (Reply and Mark as read; a DM's only Mark as read).
 pub fn payload(kind: Kind, channel_id: &str, message_id: &str, badge: i64) -> Value {
     let kind = match kind {
         Kind::Message => "message",
@@ -40,14 +43,35 @@ pub fn payload(kind: Kind, channel_id: &str, message_id: &str, badge: i64) -> Va
     };
     json!({
         "aps": {
-            "alert": {"title": "Flux", "body": "New message"},
+            "alert": {"body": "New message"},
             "sound": "default",
             "mutable-content": 1,
             "thread-id": channel_id,
+            "category": kind,
             "badge": badge,
         },
         "flux": {"kind": kind, "channelId": channel_id, "messageId": message_id},
     })
+}
+
+/// Where someone read to: a channel or DM, up to a message's time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Read {
+    pub channel_id: String,
+    pub last_read_at: String,
+}
+
+/// A badge update: the person's new count, and no alert, so nothing shows. After a read it names
+/// what was read, and `content-available` wakes the app to take back the notifications that read
+/// covers (the system sets the badge either way).
+pub fn badge_payload(badge: i64, read: Option<&Read>) -> Value {
+    match read {
+        Some(read) => json!({
+            "aps": {"badge": badge, "content-available": 1},
+            "flux": {"kind": "read", "channelId": read.channel_id, "lastReadAt": read.last_read_at},
+        }),
+        None => json!({"aps": {"badge": badge}, "flux": {"kind": "badge"}}),
+    }
 }
 
 /// Where a device's pushes go: Apple's production or sandbox host, by the environment the app
@@ -137,6 +161,21 @@ impl Push {
             }
         });
     }
+
+    /// After the person read somewhere (`read`) or changed what their badge counts: each of their
+    /// phones last given another count gets the new one, in the background.
+    pub fn badge_changed(state: &Arc<AppState>, user_id: &str, read: Option<Read>) {
+        if !state.push.is_on() {
+            return;
+        }
+        let state = Arc::clone(state);
+        let user_id = user_id.to_string();
+        tokio::spawn(async move {
+            if let Err(e) = update_badges(&state, &user_id, read.as_ref()).await {
+                tracing::warn!("Pushing the badge of {user_id}: {e}");
+            }
+        });
+    }
 }
 
 impl Apns {
@@ -212,17 +251,88 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-/// A person's devices on live sessions, with the environment each was built for.
-async fn devices(db: &SqlitePool, user_id: &str) -> sqlx::Result<Vec<(String, String)>> {
-    sqlx::query_as(
-        r#"SELECT p.token, p.environment FROM push_devices p
+/// One of a person's phones.
+struct Device {
+    token: String,
+    /// The APNs environment the app was built for.
+    environment: String,
+    /// The badge it was last given, if known.
+    badge: Option<i64>,
+}
+
+/// A person's devices on live sessions.
+async fn devices(db: &SqlitePool, user_id: &str) -> sqlx::Result<Vec<Device>> {
+    let rows: Vec<(String, String, Option<i64>)> = sqlx::query_as(
+        r#"SELECT p.token, p.environment, p.badge FROM push_devices p
            JOIN "session" s ON s.id = p.session_id
            WHERE p.user_id = ? AND s.expiresAt > ?"#,
     )
     .bind(user_id)
     .bind(chrono::Utc::now().to_rfc3339())
     .fetch_all(db)
-    .await
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(token, environment, badge)| Device {
+            token,
+            environment,
+            badge,
+        })
+        .collect())
+}
+
+/// Sends `payload` (carrying `badge`) to the device: notes the badge it now shows, or forgets the
+/// device if Apple says it is gone.
+async fn send_to(
+    state: &AppState,
+    apns: &Apns,
+    user_id: &str,
+    device: &Device,
+    payload: &Value,
+    badge: i64,
+) -> sqlx::Result<()> {
+    match apns.send(&device.token, &device.environment, payload).await {
+        Outcome::Sent => {
+            sqlx::query("UPDATE push_devices SET badge = ? WHERE token = ?")
+                .bind(badge)
+                .bind(&device.token)
+                .execute(&state.db)
+                .await?;
+        }
+        Outcome::Gone => {
+            sqlx::query("DELETE FROM push_devices WHERE token = ?")
+                .bind(&device.token)
+                .execute(&state.db)
+                .await?;
+            tracing::info!("Forgot a push device of {user_id}: APNs says it is gone");
+        }
+        Outcome::Failed => {}
+    }
+    Ok(())
+}
+
+/// The person's badge now, to each of their phones last given another.
+async fn update_badges(state: &AppState, user_id: &str, read: Option<&Read>) -> sqlx::Result<()> {
+    let Some(apns) = &state.push.apns else {
+        return Ok(());
+    };
+    let devices = devices(&state.db, user_id).await?;
+    if devices.is_empty() {
+        return Ok(());
+    }
+    let username: Option<String> = sqlx::query_scalar(r#"SELECT username FROM "user" WHERE id = ?"#)
+        .bind(user_id)
+        .fetch_optional(&state.db)
+        .await?;
+    let Some(username) = username else {
+        return Ok(());
+    };
+    let badge = crate::read_states::badge(&state.db, user_id, &username).await?;
+    let payload = badge_payload(badge, read);
+    for device in devices.iter().filter(|d| d.badge != Some(badge)) {
+        send_to(state, apns, user_id, device, &payload, badge).await?;
+    }
+    Ok(())
 }
 
 /// Someone with a device on a live session, as the rules see them. A DM needs no settings: every
@@ -319,8 +429,8 @@ async fn notify_dm(
     Ok(())
 }
 
-/// Sends the notification to each of the person's devices, with their badge (their mentions over
-/// every channel and DM), and forgets the devices Apple says are gone.
+/// Sends the notification to each of the person's devices, with their badge
+/// (crate::read_states::badge), and forgets the devices Apple says are gone.
 async fn deliver(
     state: &AppState,
     user_id: &str,
@@ -337,14 +447,8 @@ async fn deliver(
     }
     let badge = crate::read_states::badge(&state.db, user_id, username).await?;
     let payload = payload(kind, channel_id, message_id, badge);
-    for (device, environment) in devices {
-        if let Outcome::Gone = apns.send(&device, &environment, &payload).await {
-            sqlx::query("DELETE FROM push_devices WHERE token = ?")
-                .bind(&device)
-                .execute(&state.db)
-                .await?;
-            tracing::info!("Forgot a push device of {user_id}: APNs says it is gone");
-        }
+    for device in &devices {
+        send_to(state, apns, user_id, device, &payload, badge).await?;
     }
     Ok(())
 }

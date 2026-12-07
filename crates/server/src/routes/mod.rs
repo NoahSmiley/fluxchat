@@ -103,6 +103,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/channels/{channelId}/ack", post(read_states::ack))
         .route("/me/read-states", get(read_states::list))
+        .route("/me/badge", get(read_states::badge))
         .route(
             "/me/notification-settings",
             get(notification_settings::get).put(notification_settings::put),

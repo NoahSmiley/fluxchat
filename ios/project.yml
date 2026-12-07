@@ -13,23 +13,31 @@ settings:
   base:
     DEVELOPMENT_TEAM: "8656625Z2P"
     CODE_SIGN_STYLE: Automatic
+    # TestFlight build N uploads as 0.1.0 (N): raise the build number for every upload
+    # (ios/scripts/testflight.sh --build N does it for one run).
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "6.0"
     TARGETED_DEVICE_FAMILY: "1"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     DEAD_CODE_STRIPPING: YES
+    # "-wildcard" signs with only what the team's wildcard profile can carry (no push, no App
+    # Group), for a phone before me.athion.flux and its extension are registered (install.sh).
+    FLUX_ENTITLEMENTS: ""
 targets:
   Flux:
     type: application
     platform: iOS
     sources:
       - path: Flux
+      # Compiled into the notification extension too: the shared sign-in and names.
+      - path: Shared
     dependencies:
       - package: FluxKit
         product: FluxProtocol
       - package: FluxKit
         product: FluxChat
+      - target: FluxNotifications
     info:
       path: Flux/Resources/Info.plist
       properties:
@@ -52,10 +60,20 @@ targets:
         # so does "Save Image" in the share sheet.
         NSCameraUsageDescription: Flux uses the camera when you take a photo to send.
         NSPhotoLibraryAddUsageDescription: Flux saves the pictures you choose to your photo library.
+        # A read on another device wakes the app to take back the notifications it covers.
+        UIBackgroundModes:
+          - remote-notification
+        # Notifications as messages from people, with their pictures (the extension donates them).
+        NSUserActivityTypes:
+          - INSendMessageIntent
         # Debug builds reach the dev stack on this Mac; nothing else goes without TLS.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         FluxServerURL: "$(FLUX_SERVER_URL)"
+        FluxKeychainGroup: "$(AppIdentifierPrefix)me.athion.flux"
+        # Export compliance: the owner's answer (docs/ARCHITECTURE.md, "TestFlight") goes here once
+        # given, so uploads stop asking. For build 1, which uses only Apple's HTTPS, it would be:
+        # ITSAppUsesNonExemptEncryption: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: me.athion.flux
@@ -63,6 +81,7 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_ENTITLEMENTS: "Flux/Flux$(FLUX_ENTITLEMENTS).entitlements"
       configs:
         Debug:
           FLUX_SERVER_URL: "http://127.0.0.1:5250"
@@ -70,7 +89,64 @@ targets:
           FLUX_SERVER_URL: "https://flux.athion.me"
     scheme:
       testTargets:
+        - FluxNotificationsTests
         - FluxUITests
+  # Fills in each push, which carries only ids: the message, who sent it and where.
+  FluxNotifications:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: FluxNotifications
+      - path: Shared
+    dependencies:
+      - package: FluxKit
+        product: FluxProtocol
+      - package: FluxKit
+        product: FluxChat
+    info:
+      path: FluxNotifications/Info.plist
+      properties:
+        CFBundleDisplayName: Flux
+        # An extension's versions must be its app's.
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).NotificationService"
+          NSExtensionAttributes:
+            IntentsSupported:
+              - INSendMessageIntent
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        FluxKeychainGroup: "$(AppIdentifierPrefix)me.athion.flux"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: me.athion.flux.notifications
+        PRODUCT_NAME: FluxNotifications
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: "FluxNotifications/FluxNotifications$(FLUX_ENTITLEMENTS).entitlements"
+        SKIP_INSTALL: YES
+  # The extension's code run inside the app (its Keychain and App Group), against the dev stack:
+  # a simulator never hands `simctl push`es to an extension.
+  FluxNotificationsTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: FluxNotificationsTests
+      - path: FluxNotifications/NotificationService.swift
+      - path: Shared
+    dependencies:
+      - target: Flux
+      - package: FluxKit
+        product: FluxProtocol
+      - package: FluxKit
+        product: FluxChat
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: me.athion.flux.notificationtests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Flux.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Flux"
+        BUNDLE_LOADER: "$(TEST_HOST)"
   FluxUITests:
     type: bundle.ui-testing
     platform: iOS

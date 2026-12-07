@@ -8,6 +8,7 @@
 
 use serde::Serialize;
 use sqlx::SqlitePool;
+use std::collections::HashSet;
 
 /// Messages after the read point that mentions are counted over, newest first.
 const MENTION_WINDOW: i64 = 500;
@@ -260,9 +261,10 @@ pub async fn list(db: &SqlitePool, user_id: &str, username: &str) -> sqlx::Resul
     Ok(states)
 }
 
-/// [`ack`], then `read_state` to every connection of the user if the read point moved.
+/// [`ack`], then `read_state` to every connection of the user if the read point moved, and the
+/// badge to their phones if that changed it (crate::push).
 pub async fn ack_and_announce(
-    state: &crate::AppState,
+    state: &std::sync::Arc<crate::AppState>,
     user_id: &str,
     channel_id: &str,
     message_id: &str,
@@ -275,15 +277,41 @@ pub async fn ack_and_announce(
             last_read_message_id: message_id.to_string(),
         };
         state.gateway.send_to_user(user_id, &event).await;
+        let read = crate::push::Read {
+            channel_id: channel_id.to_string(),
+            last_read_at: last_read_at.clone(),
+        };
+        crate::push::Push::badge_changed(state, user_id, Some(read));
     }
     Ok(acked)
 }
 
-/// The user's badge: their mentions across every channel and DM.
+/// The user's badge, as the desktop's badges count: their mentions in every text channel and
+/// thread, except where mentions are muted (a thread follows its channel's and that channel's
+/// category's mutes), and every unread message of their DMs.
 pub async fn badge(db: &SqlitePool, user_id: &str, username: &str) -> sqlx::Result<i64> {
+    let (settings, _) = crate::notification_settings::load(db, user_id).await?;
+    // Each text channel and thread the user can read, with the channel and category whose mention
+    // mutes it follows. DMs aren't among them.
+    let places: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT c.id, own.id, own.parent_id
+         FROM channels c
+         JOIN memberships m ON m.server_id = c.server_id AND m.user_id = ?
+         LEFT JOIN threads t ON t.channel_id = c.id
+         JOIN channels own ON own.id = COALESCE(t.parent_channel_id, c.id)",
+    )
+    .bind(user_id)
+    .fetch_all(db)
+    .await?;
+    let muted: HashSet<String> = places
+        .into_iter()
+        .filter(|(_, channel, category)| settings.mentions_muted(channel, category.as_deref()))
+        .map(|(id, _, _)| id)
+        .collect();
     Ok(list(db, user_id, username)
         .await?
         .iter()
+        .filter(|state| !muted.contains(&state.channel_id))
         .map(|state| state.mentions)
         .sum())
 }

@@ -1,5 +1,6 @@
 //! Push to the iPhone app (crate::push): devices registered per session, the provider token, the
-//! payload (ids only), who is pushed, and pushes through a stand-in for Apple's service.
+//! payload (ids only), who is pushed, the badge and how reading anywhere reaches it, and pushes
+//! through a stand-in for Apple's service.
 
 mod common;
 
@@ -10,7 +11,7 @@ use flux_server::push::jwt::ProviderToken;
 use flux_server::push::rules::{
     wants_channel_message, wants_dm, wants_thread_message, Candidate, ChannelMessage,
 };
-use flux_server::push::{self as push, Kind};
+use flux_server::push::{self as push, Kind, Read};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use std::time::{Duration, Instant};
@@ -208,15 +209,29 @@ async fn the_provider_token_is_an_es256_jwt_of_the_teams_key_used_for_50_minutes
 fn the_payload_carries_ids_and_never_text() {
     assert_eq!(
         push::payload(Kind::Message, "c1", "m1", 3),
-        json!({"aps": {"alert": {"title": "Flux", "body": "New message"}, "sound": "default",
-                       "mutable-content": 1, "thread-id": "c1", "badge": 3},
+        json!({"aps": {"alert": {"body": "New message"}, "sound": "default",
+                       "mutable-content": 1, "thread-id": "c1", "category": "message", "badge": 3},
                "flux": {"kind": "message", "channelId": "c1", "messageId": "m1"}})
     );
     assert_eq!(
         push::payload(Kind::Dm, "d1", "m2", 0),
-        json!({"aps": {"alert": {"title": "Flux", "body": "New message"}, "sound": "default",
-                       "mutable-content": 1, "thread-id": "d1", "badge": 0},
+        json!({"aps": {"alert": {"body": "New message"}, "sound": "default",
+                       "mutable-content": 1, "thread-id": "d1", "category": "dm", "badge": 0},
                "flux": {"kind": "dm", "channelId": "d1", "messageId": "m2"}})
+    );
+    // A badge update shows nothing; after a read it wakes the app with what was read.
+    let read = Read {
+        channel_id: "c1".into(),
+        last_read_at: "2026-12-07T12:00:00+00:00".into(),
+    };
+    assert_eq!(
+        push::badge_payload(2, Some(&read)),
+        json!({"aps": {"badge": 2, "content-available": 1},
+               "flux": {"kind": "read", "channelId": "c1", "lastReadAt": "2026-12-07T12:00:00+00:00"}})
+    );
+    assert_eq!(
+        push::badge_payload(0, None),
+        json!({"aps": {"badge": 0}, "flux": {"kind": "badge"}})
     );
 }
 
@@ -430,6 +445,36 @@ fn who_is_pushed_for_a_channel_message() {
             true,
         ),
         (
+            "connected but idle: a desktop left open",
+            Candidate {
+                status: "idle".into(),
+                connected: true,
+                ..away(json!({}))
+            },
+            at("@bob", None),
+            true,
+        ),
+        (
+            "connected but idle, not mentioned",
+            Candidate {
+                status: "idle".into(),
+                connected: true,
+                ..away(json!({}))
+            },
+            at("hello", None),
+            false,
+        ),
+        (
+            "connected and invisible",
+            Candidate {
+                status: "invisible".into(),
+                connected: true,
+                ..away(json!({}))
+            },
+            at("@bob", None),
+            false,
+        ),
+        (
             "invisible",
             Candidate {
                 status: "invisible".into(),
@@ -461,6 +506,9 @@ fn a_dm_pushes_to_the_other_person_unless_on_do_not_disturb() {
     assert!(wants_dm(&candidate("idle", false)));
     assert!(!wants_dm(&candidate("dnd", false)));
     assert!(!wants_dm(&candidate("online", true)));
+    // A desktop left open and idle doesn't hold the phone's back.
+    assert!(wants_dm(&candidate("idle", true)));
+    assert!(!wants_dm(&candidate("dnd", true)));
 }
 
 /// A thread's message, by its channel's settings, as the desktop's `shouldNotifyThread`: every
@@ -578,6 +626,17 @@ fn who_is_pushed_for_a_message_in_a_thread() {
             at("@bob"),
             false,
         ),
+        (
+            "connected but idle",
+            Candidate {
+                status: "idle".into(),
+                connected: true,
+                ..away(json!({}))
+            },
+            true,
+            at("hello"),
+            true,
+        ),
     ];
     for (case, candidate, following, message, wanted) in cases {
         assert_eq!(
@@ -646,9 +705,28 @@ impl Room {
             bob,
             _dave_connected: dave_ws,
         };
-        // The phone reads its read state as it starts, so its badge counts from then.
+        // The phone reads its read state as it starts, so its badge counts from then, and asks
+        // for its badge as it leaves the screen.
         room.get(&room.bob.1, "/api/me/read-states").await;
+        assert_eq!(room.get(&room.bob.1, "/api/me/badge").await, json!({"badge": 0}));
         room
+    }
+
+    /// `token`'s person reads the channel up to the message, over REST; when it was sent.
+    async fn read(&self, token: &str, channel: &str, message: &str) -> String {
+        let acked = reqwest::Client::new()
+            .post(format!("{}/api/channels/{channel}/ack", self.base))
+            .bearer_auth(token)
+            .json(&json!({"messageId": message}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(acked.status(), 204);
+        sqlx::query_scalar("SELECT created_at FROM messages WHERE id = ?")
+            .bind(message)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
     }
 
     async fn get(&self, token: &str, path: &str) -> Value {
@@ -730,19 +808,213 @@ async fn a_mention_is_pushed_to_the_person_away_with_ids_only() {
     assert_eq!(pushes[1].body["aps"]["badge"], 2);
     room.mock.settled_at(2).await;
 
-    // Reading the channel on any device clears the badge.
+    // Reading the channel on any device clears the badge, and the phone is told.
     let read = room.say("@bob one more").await;
     room.mock.wait_for(3).await;
-    let acked = reqwest::Client::new()
-        .post(format!("{}/api/channels/{}/ack", room.base, room.channel))
-        .bearer_auth(&room.bob.1)
-        .json(&json!({"messageId": read}))
-        .send()
+    let last_read_at = room.read(&room.bob.1, &room.channel, &read).await;
+    let cleared = Read {
+        channel_id: room.channel.clone(),
+        last_read_at,
+    };
+    assert_eq!(
+        room.mock.wait_for(4).await[3].body,
+        push::badge_payload(0, Some(&cleared))
+    );
+    room.say("@bob after reading").await;
+    assert_eq!(room.mock.wait_for(5).await[4].body["aps"]["badge"], 1);
+}
+
+#[tokio::test]
+async fn reading_anywhere_takes_the_badge_to_every_phone_once() {
+    let room = Room::new().await;
+    // bob's second phone, signed in on its own.
+    let second = flux_server::auth::create_session(&room.pool, &room.bob.0)
         .await
         .unwrap();
-    assert_eq!(acked.status(), 204);
-    room.say("@bob after reading").await;
-    assert_eq!(room.mock.wait_for(4).await[3].body["aps"]["badge"], 1);
+    let other_phone = "af".repeat(32);
+    let sandbox = json!({"environment": "sandbox"});
+    assert_eq!(
+        put_device(&room.base, &second, &other_phone, sandbox).await,
+        204
+    );
+
+    room.say("@bob first").await;
+    room.mock.wait_for(2).await;
+    let latest = room.say("@bob second").await;
+    let pushes = room.mock.wait_for(4).await;
+    let badges = |device: &str| -> Vec<Value> {
+        pushes
+            .iter()
+            .filter(|p| p.device == device)
+            .map(|p| p.body["aps"]["badge"].clone())
+            .collect()
+    };
+    assert_eq!(badges(&apns::ok_device()), [json!(1), json!(2)]);
+    assert_eq!(badges(&other_phone), [json!(1), json!(2)]);
+
+    // Read on the desktop, over the gateway: both phones get the cleared badge, as an update
+    // with nothing to show, which wakes the app to take back what it covered.
+    let mut desktop = ws_connect(&room.base, &room.bob.1).await;
+    drain_messages(&mut desktop).await;
+    send_json(
+        &mut desktop,
+        &json!({"type": "ack", "channelId": room.channel, "messageId": latest}),
+    )
+    .await;
+    let pushes = room.mock.wait_for(6).await;
+    let last_read_at: String = sqlx::query_scalar("SELECT created_at FROM messages WHERE id = ?")
+        .bind(&latest)
+        .fetch_one(&room.pool)
+        .await
+        .unwrap();
+    let read = Read {
+        channel_id: room.channel.clone(),
+        last_read_at,
+    };
+    let mut cleared: Vec<&str> = pushes[4..].iter().map(|p| p.device.as_str()).collect();
+    cleared.sort();
+    assert_eq!(cleared, [apns::ok_device().as_str(), other_phone.as_str()]);
+    for push in &pushes[4..] {
+        assert_eq!(push.body, push::badge_payload(0, Some(&read)));
+        assert_eq!(push.body["aps"].get("alert"), None);
+        assert_eq!(push.headers["apns-push-type"], "alert");
+    }
+
+    // Reading what doesn't change the count sends nothing: the same message again, then a
+    // message that mentions nobody.
+    room.read(&room.bob.1, &room.channel, &latest).await;
+    let plain = room.say("hello").await;
+    room.read(&second, &room.channel, &plain).await;
+    room.mock.settled_at(6).await;
+    assert_eq!(room.get(&second, "/api/me/badge").await, json!({"badge": 0}));
+}
+
+#[tokio::test]
+async fn a_phone_that_asked_for_its_badge_is_pushed_only_a_change() {
+    let room = Room::new().await;
+    // A muted channel's mentions aren't pushed, but they count.
+    let muted = json!({"mutedChannels": {room.channel.clone(): -1}});
+    room.bob_settings(muted.clone()).await;
+    room.mock.settled_at(0).await;
+    let first = room.say("@bob one").await;
+    room.say("@bob two").await;
+    room.mock.settled_at(0).await;
+    // The phone leaves the screen and shows what it is told: 2.
+    assert_eq!(room.get(&room.bob.1, "/api/me/badge").await, json!({"badge": 2}));
+    // A settings change that leaves the count at 2 sends nothing.
+    let mut louder = muted;
+    louder["defaultChannelSetting"] = json!("all");
+    room.bob_settings(louder).await;
+    room.mock.settled_at(0).await;
+    // Reading one of them is a change.
+    room.read(&room.bob.1, &room.channel, &first).await;
+    assert_eq!(room.mock.wait_for(1).await[0].body["aps"]["badge"], 1);
+}
+
+#[tokio::test]
+async fn the_badge_counts_as_the_desktops_badges_do() {
+    let room = Room::new().await;
+    let server_id: String = sqlx::query_scalar("SELECT server_id FROM channels WHERE id = ?")
+        .bind(&room.channel)
+        .fetch_one(&room.pool)
+        .await
+        .unwrap();
+    let category = common::create_text_channel(&room.pool, &server_id, "projects").await;
+    sqlx::query("UPDATE channels SET type = 'category' WHERE id = ?")
+        .bind(&category)
+        .execute(&room.pool)
+        .await
+        .unwrap();
+    let builds = common::create_text_channel(&room.pool, &server_id, "builds").await;
+    sqlx::query("UPDATE channels SET parent_id = ? WHERE id = ?")
+        .bind(&category)
+        .bind(&builds)
+        .execute(&room.pool)
+        .await
+        .unwrap();
+    let starter = room.say("thread here").await;
+    let thread: Value = reqwest::Client::new()
+        .post(format!(
+            "{}/api/channels/{}/threads",
+            room.base, room.channel
+        ))
+        .bearer_auth(&room.alice.1)
+        .json(&json!({"messageId": starter}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let thread = thread["id"].as_str().unwrap().to_string();
+    room.say("@bob in chat").await;
+    room.say_in(&builds, "@everyone in builds").await;
+    room.say_in(&thread, "@bob in the thread").await;
+    let badge = || room.get(&room.bob.1, "/api/me/badge");
+    assert_eq!(badge().await, json!({"badge": 3}));
+
+    // A muted channel still counts its mentions; one whose mentions are muted doesn't, nor its
+    // threads.
+    let chat = room.channel.clone();
+    room.bob_settings(json!({"mutedChannels": {chat.clone(): -1}}))
+        .await;
+    assert_eq!(badge().await, json!({"badge": 3}));
+    room.bob_settings(json!({"mutedChannels": {chat.clone(): -1}, "mutedMentionChannels": {chat.clone(): true}}))
+        .await;
+    assert_eq!(badge().await, json!({"badge": 1}));
+    // A category's mention mute covers its channels.
+    room.bob_settings(json!({"mutedMentionCategories": {category.clone(): true}}))
+        .await;
+    assert_eq!(badge().await, json!({"badge": 2}));
+
+    // Every unread DM message counts.
+    let dm = reqwest::Client::new()
+        .post(format!("{}/api/dms", room.base))
+        .bearer_auth(&room.alice.1)
+        .json(&json!({"userId": room.bob.0}))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut alice = ws_connect(&room.base, &room.alice.1).await;
+    drain_messages(&mut alice).await;
+    for _ in 0..2 {
+        send_json(
+            &mut alice,
+            &json!({"type": "send_dm", "dmChannelId": dm, "ciphertext": "c2VhbGVk", "mlsEpoch": 1,
+                    "id": uuid::Uuid::new_v4().to_string()}),
+        )
+        .await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(badge().await, json!({"badge": 4}));
+}
+
+#[tokio::test]
+async fn a_desktop_left_idle_lets_the_phone_be_pushed() {
+    let room = Room::new().await;
+    // bob's desktop is open: nothing reaches his phone while he is at it.
+    let mut desktop = ws_connect(&room.base, &room.bob.1).await;
+    drain_messages(&mut desktop).await;
+    room.say("@bob at your desk?").await;
+    room.mock.settled_at(0).await;
+    // Ten minutes without input set him idle: the phone hears it.
+    send_json(&mut desktop, &json!({"type": "update_status", "status": "idle"})).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let mentioned = room.say("@bob still there?").await;
+    let pushes = room.mock.wait_for(1).await;
+    assert_eq!(pushes[0].device, apns::ok_device());
+    assert_eq!(pushes[0].body["flux"]["messageId"], json!(mentioned));
+    // Back at the desk.
+    send_json(&mut desktop, &json!({"type": "update_status", "status": "online"})).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    room.say("@bob welcome back").await;
+    room.mock.settled_at(1).await;
 }
 
 impl Room {
@@ -841,19 +1113,27 @@ async fn the_persons_settings_decide() {
     room.say("plain").await;
     room.mock.wait_for(1).await;
 
+    // Each change is let settle first: a change sends the badge if it changed it, counted when
+    // it is sent.
     room.bob_settings(json!({"mutedChannels": {room.channel.clone(): -1}}))
         .await;
+    room.mock.settled_at(1).await;
     room.say("@bob muted").await;
     room.mock.settled_at(1).await;
 
     room.bob_settings(json!({"mutedMentionChannels": {room.channel.clone(): true}}))
         .await;
+    room.mock.settled_at(1).await;
     room.say("@bob mentions muted").await;
     room.mock.settled_at(1).await;
 
+    // Unmuting brings the two mentions back into the badge: the phone is told, with nothing to
+    // show.
     room.bob_settings(json!({})).await;
+    let pushes = room.mock.wait_for(2).await;
+    assert_eq!(pushes[1].body, push::badge_payload(2, None));
     room.say("@bob back").await;
-    room.mock.wait_for(2).await;
+    assert_eq!(room.mock.wait_for(3).await[2].body["aps"]["badge"], 3);
 }
 
 #[tokio::test]

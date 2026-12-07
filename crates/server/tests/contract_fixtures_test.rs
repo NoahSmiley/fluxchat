@@ -935,6 +935,21 @@ async fn the_server_sends_what_the_iphone_apps_fixtures_say() {
     a.send(json!({"type": "send_message", "channelId": thread["id"], "content": "In the thread"}))
         .await;
     f.save("gateway-thread_update", a.any("thread_update").await);
+
+    // The badge: tim reads general on his desktop's session, so his phone is told its new count;
+    // then the phone asks for its count, as it does when it leaves the screen.
+    let ack = json!({"messageId": poll["message"]["id"]});
+    let (status, _) = api
+        .call(
+            Method::POST,
+            &format!("/api/channels/{general}/ack"),
+            Some(&tim_token),
+            Some(ack),
+        )
+        .await;
+    assert_eq!(status, 204);
+    f.save("push-read", mock.wait_for(3).await[2].body.clone());
+    f.save("rest-badge", api.get("/api/me/badge", &phone_token).await);
     std::fs::remove_file(key_path).unwrap();
 
     let origins = vec![(athion, "https://athion.example".to_string())];

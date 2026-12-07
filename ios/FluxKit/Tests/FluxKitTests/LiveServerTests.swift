@@ -63,6 +63,39 @@ struct LiveServerTests {
         #expect(page.items.contains { $0.id == sent.id && $0.content == text })
     }
 
+    /// What notifications use: a phone registers and asks for its badge; a Reply sends over REST,
+    /// once however often it is tried; the extension reads one message with where it was; Mark as
+    /// read moves the read point. The device token starts "dead", which the dev stack's fake Apple
+    /// service answers as Apple answers for a removed app: the server forgets it.
+    @Test func whatNotificationsAskOfTheServer() async throws {
+        let suffix = String(UUID().uuidString.prefix(6)).lowercased()
+        let maya = try await signIn("maya\(suffix)")
+        let tim = try await signIn("tim\(suffix)")
+        defer {
+            maya.gateway.stop()
+            tim.gateway.stop()
+        }
+        let general = try #require(maya.store.channels.first { $0.name == "general" })
+        let device = "dead" + String(repeating: "0f", count: 30)
+        try await tim.api.registerForPush(deviceToken: device, environment: "sandbox")
+        #expect(try await tim.api.badge() == 0)
+
+        let nonce = UUID().uuidString.lowercased()
+        let first = try await maya.api.send("@tim\(suffix) are you in?", to: general.id, nonce: nonce)
+        let again = try await maya.api.send("@tim\(suffix) are you in?", to: general.id, nonce: nonce)
+        #expect(first.id == again.id)
+
+        let view = try await tim.api.message(id: first.id)
+        #expect(view.channel.name == "general")
+        #expect(view.sender.username == "maya\(suffix)")
+        #expect(view.message.content == "@tim\(suffix) are you in?")
+        #expect(try await tim.api.badge() == 1)
+
+        try await tim.api.ack(channelId: general.id, messageId: first.id)
+        #expect(try await tim.api.badge() == 0)
+        try await tim.api.unregisterForPush(deviceToken: device)
+    }
+
     @Test func theServerAnswersWebSocketPings() async throws {
         let person = try await signIn("pinger\(String(UUID().uuidString.prefix(6)).lowercased())", pingEvery: .milliseconds(300))
         defer { person.gateway.stop() }

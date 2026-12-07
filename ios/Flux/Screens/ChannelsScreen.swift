@@ -48,6 +48,12 @@ struct ChannelsScreen: View {
                     case .search: SearchScreen { path.append(.channel($0)) }
                     }
                 }
+                // A tapped notification opens its channel, over whatever was open.
+                .onChange(of: PushCenter.shared.requested, initial: true) { _, requested in
+                    guard let requested else { return }
+                    PushCenter.shared.requested = nil
+                    path = [.channel(requested)]
+                }
                 #if DEBUG
                 // For looking at screens: `-FluxOpen general` opens that channel once it's listed.
                 .onChange(of: chat.channels.count) {

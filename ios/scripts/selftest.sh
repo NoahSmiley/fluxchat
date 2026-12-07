@@ -1,7 +1,9 @@
 #!/bin/sh
 # Everything the iPhone app is checked with before it goes on a phone: FluxKit's tests on this Mac
-# (the live ones against a fresh private server), then the app's end-to-end UI tests in a
-# simulator against that server. Prints failures=0 when all of it passes.
+# (the live ones against a fresh private server), then, in a simulator against that server, the
+# notification extension's tests (inside the app) and the app's end-to-end UI tests, pushes
+# included: the server pushes through the stack's fake Apple service, which hands them to the
+# simulator. Prints failures=0 when all of it passes.
 #
 #   FLUX_SERVER_BIN=/path/to/flux-server ios/scripts/selftest.sh
 #
@@ -18,11 +20,6 @@ failures=0
 
 (cd "$ios" && xcodegen generate --quiet) || { echo "xcodegen failed"; echo "failures=1"; exit 1; }
 
-stack="$build/stack"
-"$here/devstack.sh" stop "$stack" 2>/dev/null
-rm -rf "$stack"
-FLUX_SERVER_BIN=$FLUX_SERVER_BIN "$here/devstack.sh" start "$stack" || { echo "failures=1"; exit 1; }
-
 made=""
 simulator=${FLUX_SIMULATOR:-}
 if [ -z "$simulator" ]; then
@@ -30,6 +27,7 @@ if [ -z "$simulator" ]; then
   made=$simulator
 fi
 
+stack="$build/stack"
 cleanup() {
   "$here/devstack.sh" stop "$stack"
   if [ -n "$made" ]; then
@@ -39,8 +37,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# The stack's fake Apple push service hands every push to this simulator.
+"$here/devstack.sh" stop "$stack" 2>/dev/null
+rm -rf "$stack"
+FLUX_SERVER_BIN=$FLUX_SERVER_BIN FLUX_SIMULATOR=$simulator "$here/devstack.sh" start "$stack" || { echo "failures=1"; exit 1; }
+
 # The simulator plays through the Mac's speakers, so it runs without keyboard clicks or the lock
-# sound, and the app with -FluxSilent (the UI tests pass it): nothing it plays makes a sound.
+# sound, the app with -FluxSilent (the UI tests pass it): nothing it plays makes a sound, and the
+# fake push service leaves every push's sound out.
 xcrun simctl boot "$simulator" 2>/dev/null || true
 xcrun simctl spawn "$simulator" defaults write com.apple.preferences.sounds keyboard -bool NO
 xcrun simctl spawn "$simulator" defaults write com.apple.preferences.sounds lock-sound -bool NO
@@ -55,7 +59,7 @@ else
   [ "$failures" -eq 0 ] && failures=1
 fi
 
-echo "== The app, in a simulator"
+echo "== The extension and the app, in a simulator"
 rm -rf "$build/ui.xcresult"
 TEST_RUNNER_FLUX_TEST_SERVER=http://127.0.0.1:5250 xcodebuild -project "$ios/Flux.xcodeproj" -scheme Flux \
   -destination "id=$simulator" -derivedDataPath "$build/DerivedData" -resultBundlePath "$build/ui.xcresult" \

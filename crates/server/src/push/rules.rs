@@ -1,5 +1,6 @@
-//! Who is pushed for a message: someone away (no gateway connection open), not on Do Not Disturb,
-//! whose notification settings call for it, as the desktop decides for its own notifications.
+//! Who is pushed for a message: someone away (no gateway connection open, or idle), not on Do Not
+//! Disturb, whose notification settings call for it, as the desktop decides for its own
+//! notifications.
 
 use crate::notification_settings::{Level, NotificationSettings};
 
@@ -9,7 +10,7 @@ pub struct Candidate {
     pub username: String,
     /// Their stored status (`online`, `idle`, `dnd` or `invisible`).
     pub status: String,
-    /// Whether any gateway connection of theirs is open: then they hear it there.
+    /// Whether any gateway connection of theirs is open: then they hear it there, unless idle.
     pub connected: bool,
     pub settings: NotificationSettings,
 }
@@ -23,8 +24,11 @@ pub struct ChannelMessage<'a> {
     pub content: &'a str,
 }
 
+/// Away from every app that would tell them: none connected, or idle (the desktop sets that after
+/// ten minutes without input, and a desktop left open shouldn't hold the phone's notifications
+/// back); never on Do Not Disturb.
 fn away(candidate: &Candidate) -> bool {
-    !candidate.connected && candidate.status != "dnd"
+    candidate.status != "dnd" && (!candidate.connected || candidate.status == "idle")
 }
 
 /// Whether a channel message pushes to the candidate (a member other than its sender) at `now_ms`:
