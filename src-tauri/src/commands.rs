@@ -5,7 +5,8 @@
 // permissions"). acl_tests.rs keeps this list, the handler, the capabilities and the client in step.
 // No `//!` comments here: build.rs includes the file in the middle of its own.
 
-/// Every command, Windows-only ones included: their permissions exist on every platform.
+/// Every command, Windows-only and macOS-only ones included: their permissions exist on every
+/// platform.
 pub const COMMANDS: &[&str] = &[
     "detect_activity",
     "device_name",
@@ -39,4 +40,6 @@ pub const COMMANDS: &[&str] = &[
     "stream_thumbnails",
     "start_global_key_listen",
     "stop_global_key_listen",
+    "global_key_access",
+    "open_global_key_settings",
 ];

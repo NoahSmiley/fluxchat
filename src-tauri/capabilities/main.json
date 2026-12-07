@@ -58,6 +58,8 @@
     "allow-stream-stop",
     "allow-stream-thumbnails",
     "allow-start-global-key-listen",
-    "allow-stop-global-key-listen"
+    "allow-stop-global-key-listen",
+    "allow-global-key-access",
+    "allow-open-global-key-settings"
   ]
 }

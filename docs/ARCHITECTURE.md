@@ -113,7 +113,8 @@ from Rust only, so no capability grants the webview a dialog):
 | `device_name` | The computer's network name, for the account's list of computers (`docs/E2EE.md`, "Computers") |
 | `choose_recovery_key_file` | Asks where to save the DM recovery key in the system's save dialog (Documents, `Flux recovery key.txt`) and writes nothing: returns a one-use token for the place and its path (null if cancelled). The webview never names a path |
 | `write_recovery_key_file` | Once the key change is done: writes the key's text (only a recovery key file) to the place chosen for the token, owner-only on macOS and Linux, and returns the path |
-| `start_global_key_listen`, `stop_global_key_listen` | Windows only: low-level keyboard/mouse hook for push-to-talk and push-to-mute while Flux is unfocused; each press mutes or unmutes the native voice engine directly, then is reported over the channel the main window's page hands the command (`onKey`, `src-tauri/src/hold_channel.rs`), never as an app event: any page or frame allowed to emit events could fake one and open the microphone |
+| `start_global_key_listen`, `stop_global_key_listen` | Push-to-talk and push-to-mute while Flux is unfocused: a low-level keyboard/mouse hook on Windows, a listen-only Quartz event tap on macOS (it is handed a copy of each event and can't swallow or hold one up). Each press mutes or unmutes the native voice engine directly, then is reported over the channel the main window's page hands the command (`onKey`, `src-tauri/src/hold_channel.rs`), never as an app event: any page or frame allowed to emit events could fake one and open the microphone. On macOS a hold the tap may not have seen end is checked against the hardware four times a second while it lasts, when another app comes to the front, after waking and when the tap comes back, and let go when the Mac sleeps or the session is switched away from |
+| `global_key_access`, `open_global_key_settings` | macOS only: whether Flux may hear keys while another app is in front (Input Monitoring, or Accessibility, which covers it), asking the person only when push-to-talk is turned on (macOS shows its alert once ever); and System Settings at Privacy & Security, Input Monitoring. Without it the tap isn't made, the window's own key events serve, and Settings says so (Voice & Audio, Keybinds) |
 | `voice_*` | The native voice engine (next section): `voice_join`, `voice_leave`, `voice_set_muted`, `voice_set_deafened`, `voice_set_participant_volume`, `voice_set_bitrate`, `voice_set_e2ee_key`, `voice_set_send_key_index`, `voice_configure` (devices, noise suppression, echo cancellation, gain control, gating, volumes), `voice_devices`, `voice_mic_test`; everything it reports arrives as `voice-event` events. `voice_join` connects only to the app's own LiveKit: a `ws:`/`wss:` server the window's `connect-src` names (the server's name over `wss:` in release builds, the local LiveKit in development) |
 | `stream_*` | The native stream (`docs/STREAMING.md`): `stream_caps`, `stream_list_targets`, `stream_thumbnails` (at most 1920 pixels square), `stream_open_permission_settings`, `stream_start` (to the app's own LiveKit only, as `voice_join`), `stream_stop`, `stream_set_key`, `stream_set_send_key_index`, `stream_set_codec` |
 
@@ -444,8 +445,8 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
 
 - The native engine above (AEC3, the noise model, AGC2, a limiter, and Silero VAD with a pre-roll
   gate for voice gating), with libwebrtc's processing switched off so nothing runs twice.
-- Push-to-talk and push-to-mute work from the app window everywhere, and globally on Windows through
-  the shell's input hook.
+- Push-to-talk and push-to-mute work from the app window everywhere, and globally through the
+  shell's input hook (Windows) or event tap (macOS, with Input Monitoring).
 
 ## Listening sessions, soundboard and emoji
 

@@ -2132,10 +2132,13 @@ name = "flux-tauri"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "block2",
  "flux-audio",
  "flux-stream",
  "flux-voice",
  "log",
+ "objc2-app-kit",
+ "objc2-foundation",
  "serde",
  "serde_json",
  "sha2 0.10.9",

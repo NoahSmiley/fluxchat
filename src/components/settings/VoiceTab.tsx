@@ -4,6 +4,7 @@ import { useVoiceStore } from "@/stores/voice/index.js";
 import { useNativeVoiceStore, type NativeDevice } from "@/stores/voice/native.js";
 import { useKeybindsStore } from "@/stores/keybinds.js";
 import { Select, Slider, type SelectOption } from "@/components/ui/index.js";
+import { GlobalKeyAccessRow } from "./GlobalKeyAccessRow.js";
 import { IntroExitSounds } from "./IntroExitSounds.js";
 import { MicTest, NoiseSuppressionRow, ms, useNativeDevices } from "./NativeVoiceSettings.js";
 import { SettingsError, SettingsRow, SettingsSection, ToggleRow } from "./SettingsSection.js";
@@ -198,6 +199,7 @@ export function VoiceTab() {
           onChange={(v) => updateAudioSetting("voiceGating", v)}
         />
         {audioSettings.voiceGating && <SensitivityRow />}
+        <GlobalKeyAccessRow />
       </SettingsSection>
 
       <IntroExitSounds />

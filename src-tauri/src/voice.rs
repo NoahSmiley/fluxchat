@@ -91,9 +91,10 @@ pub fn init(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Push-to-talk and push-to-mute from the global input hook, applied without a round trip
-/// through the webview. While deafened, holding the key changes nothing (as in the client).
-#[cfg_attr(not(windows), allow(dead_code))]
+/// Push-to-talk and push-to-mute from the global input hook (Windows) or event tap (macOS),
+/// applied without a round trip through the webview. While deafened, holding the key changes
+/// nothing (as in the client).
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 pub fn hold(app: &AppHandle, push_to_talk: bool, down: bool) {
     let Some(voice) = app.try_state::<Voice>() else {
         return;
