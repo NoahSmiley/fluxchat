@@ -11,6 +11,7 @@ vi.mock("../../lib/api/index.js", () => ({
   searchServerMessages: vi.fn(),
   updateServer: vi.fn(),
   leaveServer: vi.fn(),
+  getDMChannels: vi.fn(async () => []),
   uploadFile: vi.fn(),
   getStoredToken: vi.fn(() => null),
   getSession: vi.fn(() => Promise.resolve(null)),
@@ -711,6 +712,27 @@ describe("presence and member events", () => {
 
     dispatch({ type: "member_left", serverId: "s1", userId: "u2" });
     expect(useChatStore.getState().members).toEqual([]);
+  });
+
+  it("drops a server you were removed from, ends its call and opens your direct messages", async () => {
+    const room = channel({ id: "room1", type: "voice", isRoom: true });
+    useChatStore.setState({
+      servers: [{ id: "s1", name: "S", ownerId: "u9", createdAt: "", role: "member" }],
+      activeServerId: "s1", activeChannelId: "ch1", channels: [channel({ id: "ch1" }), room],
+      members: [{ userId: "u1", serverId: "s1", role: "member", joinedAt: "", username: "alice", image: null, bannerCss: null }],
+      messages: [message({ id: "m1" })],
+    });
+    channelSnapshots.set("ch1", { messages: [message({ id: "m1" })], reactions: {}, hasMoreMessages: false, messageCursor: null });
+    useDMStore.setState({ showingDMs: false });
+    voice.connectedChannelId = "room1";
+
+    dispatch({ type: "member_left", serverId: "s1", userId: "u1" });
+    await vi.dynamicImportSettled();
+
+    expect(useChatStore.getState()).toMatchObject({ servers: [], activeServerId: null, activeChannelId: null, channels: [], messages: [], members: [] });
+    expect(channelSnapshots.has("ch1")).toBe(false);
+    expect(voice.leaveVoiceChannel).toHaveBeenCalledOnce();
+    expect(useDMStore.getState().showingDMs).toBe(true);
   });
 });
 

@@ -6,6 +6,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+use crate::audit::{self, Action, Target};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::membership;
@@ -138,6 +139,16 @@ pub async fn create_emoji(
         };
         return Err(AppError::new(StatusCode::INTERNAL_SERVER_ERROR, message));
     }
+    let target = Target::new("emoji", &id, name);
+    audit::record(
+        &state.db,
+        &server_id,
+        &user.id,
+        Action::EmojiCreate,
+        target,
+        None,
+    )
+    .await;
 
     let emoji = sqlx::query_as::<_, CustomEmoji>(&format!("{SELECT_EMOJI} WHERE ce.id = ?"))
         .bind(&id)
@@ -157,11 +168,25 @@ pub async fn delete_emoji(
     Path((server_id, emoji_id)): Path<(String, String)>,
 ) -> AppResult<StatusCode> {
     membership::require_admin(&state.db, &user.id, &server_id).await?;
-    sqlx::query("DELETE FROM custom_emojis WHERE id = ? AND server_id = ?")
-        .bind(&emoji_id)
-        .bind(&server_id)
-        .execute(&state.db)
-        .await?;
+    let deleted: Option<String> = sqlx::query_scalar(
+        "DELETE FROM custom_emojis WHERE id = ? AND server_id = ? RETURNING name",
+    )
+    .bind(&emoji_id)
+    .bind(&server_id)
+    .fetch_optional(&state.db)
+    .await?;
+    if let Some(name) = deleted {
+        let target = Target::new("emoji", &emoji_id, &name);
+        audit::record(
+            &state.db,
+            &server_id,
+            &user.id,
+            Action::EmojiDelete,
+            target,
+            None,
+        )
+        .await;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

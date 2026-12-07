@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { Lock, Search, TriangleAlert, X } from "lucide-react";
-import type { DMMessage } from "@/types/shared.js";
+import type { DMMessage, ForwardedMessage } from "@/types/shared.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useDMStore } from "@/stores/dm/index.js";
 import { useAuthStore } from "@/stores/auth.js";
@@ -21,6 +21,15 @@ import { useMessageWindow } from "./useMessageWindow.js";
 import { useChatUi } from "./chatUiStore.js";
 import { DMKeysGate } from "@/components/dm-keys/DMKeysGate.js";
 import { DMVerify } from "@/components/dm-keys/DMVerify.js";
+import { linkAt } from "./formatting/confirmLink.js";
+import { AFTER_REPLACED, COPIED, DECRYPTION_FAILED, FROM_OLD_APP, KEY_UNAVAILABLE } from "@/lib/dm-keys/account.js";
+import { ForwardDialog, openForwardFromDm } from "./forward/ForwardDialog.js";
+import { forwardBody } from "./forward/forwardBody.js";
+import { dmForward } from "./forward/forwardText.js";
+import { ChatNotice } from "./pins/ChatNotice.js";
+
+/** What shows in place of a DM no key opens: nothing there to forward. */
+const UNREADABLE = new Set([KEY_UNAVAILABLE, DECRYPTION_FAILED, FROM_OLD_APP, COPIED, AFTER_REPLACED]);
 
 const LOAD_MORE_PX = 400;
 const STATUS_LABELS: Record<string, string> = { online: "Online", idle: "Idle", dnd: "Do not disturb", offline: "Offline", invisible: "Offline" };
@@ -43,11 +52,12 @@ function undecryptedText(ciphertext: string): string {
  * or an edit time arriving with one were made up, and aren't shown. One object per message, so
  * memoized rows stay put.
  */
-const rowMessages = new WeakMap<DMMessage, { id: string; createdAt: string }>();
-function rowMessage(msg: DMMessage): { id: string; createdAt: string } {
+const rowMessages = new WeakMap<DMMessage, { id: string; createdAt: string; forward?: ForwardedMessage }>();
+function rowMessage(msg: DMMessage, forward: ForwardedMessage | null): { id: string; createdAt: string; forward?: ForwardedMessage } {
   let row = rowMessages.get(msg);
-  if (!row) {
-    row = { id: msg.id, createdAt: msg.createdAt };
+  // A forward's text form shows as its frame (forwardText.ts), once the text is decrypted.
+  if (!row || row.forward !== (forward ?? undefined)) {
+    row = { id: msg.id, createdAt: msg.createdAt, ...(forward && { forward }) };
     rowMessages.set(msg, row);
   }
   return row;
@@ -130,7 +140,10 @@ export function DMChatView() {
   // late decryption renders only those.
   const renderCtx = useMemo(() => ({ customEmojis, apiBase: API_BASE, memberNames, selfUsername: self?.username }), [customEmojis, memberNames, self?.username]);
   const rendered = useMemo(
-    () => new Map(list.map((msg) => [msg.id, renderMessageCached(msg, textOf(msg), renderCtx)])),
+    () => new Map(list.map((msg) => {
+      const forward = dmForward(msg, textOf(msg));
+      return [msg.id, forward ? forwardBody(forward, renderCtx) : renderMessageCached(msg, textOf(msg), renderCtx)];
+    })),
     [list, textOf, renderCtx],
   );
 
@@ -140,7 +153,7 @@ export function DMChatView() {
   }), [list, searching, rendered]);
 
   const [hoverId, setHoverId] = useState<string | null>(null);
-  const [menu, setMenu] = useState<{ id: string; x: number; y: number; link: string | null } | null>(null);
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number; link: string | null; linkMasked?: boolean } | null>(null);
   const lastMessageId = list[list.length - 1]?.id;
 
   // Only the rows near the view are mounted.
@@ -162,8 +175,12 @@ export function DMChatView() {
     keep: [menu?.id, lastMessageId],
   });
 
-  const caps = (msg: DMMessage, link: string | null = null): MessageCapabilities => ({
-    canReact: false, canReply: !searching, canEdit: false, canDelete: false, hasText: textOf(msg).trim().length > 0, link,
+  const caps = (msg: DMMessage, link: string | null = null, linkMasked = false): MessageCapabilities => ({
+    canReact: false, canReply: !searching, canEdit: false, canDelete: false,
+    // A sticker has no text to copy.
+    hasText: textOf(msg).trim().length > 0 && !rendered.get(msg.id)?.sticker, link, linkMasked,
+    // Forwarding: what this computer has read of it, so not before it's decrypted, nor what no key opens.
+    canForward: msg.id in decrypted && !UNREADABLE.has(decrypted[msg.id]),
   });
 
   const reply_ = (msg: DMMessage) => {
@@ -180,7 +197,7 @@ export function DMChatView() {
   });
   const onRowContextMenu = useCallback((e: MouseEvent<HTMLDivElement>, id: string) => {
     e.preventDefault();
-    setMenu({ id, x: e.clientX, y: e.clientY, link: (e.target as HTMLElement).closest("a")?.href ?? null });
+    setMenu({ id, x: e.clientX, y: e.clientY, ...linkAt(e.target as HTMLElement) });
   }, []);
   const onRowKeyDown = useCallback((e: KeyboardEvent<HTMLDivElement>, id: string) => {
     if (e.key === "Escape") focusComposer();
@@ -242,7 +259,8 @@ export function DMChatView() {
               return (
                 <MessageRow
                   key={item.key}
-                  message={rowMessage(msg)}
+                  message={rowMessage(msg, dmForward(msg, textOf(msg)))}
+                  dm
                   body={body}
                   head={item.head}
                   authorName={nameOf(msg.senderId)}
@@ -271,6 +289,7 @@ export function DMChatView() {
             })}
           </div>
         </div>
+        <ChatNotice />
       </div>
 
       {dmError && (
@@ -290,6 +309,7 @@ export function DMChatView() {
             await sendDM(text);
             if (useDMStore.getState().dmError) return false;
           }}
+          expressions={{ where: "dm" }}
           memberNames={memberNames}
         />
       </DMKeysGate>
@@ -300,14 +320,16 @@ export function DMChatView() {
           y={menu.y}
           aria-label="Message actions"
           onClose={() => setMenu(null)}
-          items={messageMenuEntries(caps(menuMsg, menu.link), {
+          items={messageMenuEntries(caps(menuMsg, menu.link, menu.linkMasked), {
             reply: () => reply_(menuMsg),
             copyText: () => { navigator.clipboard.writeText(textOf(menuMsg)).catch(() => {}); },
+            forward: () => openForwardFromDm(menuMsg, textOf(menuMsg)),
           })}
         />
       )}
 
       <ImageViewer />
+      <ForwardDialog />
     </div>
   );
 }

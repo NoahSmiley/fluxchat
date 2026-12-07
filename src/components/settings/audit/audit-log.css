@@ -1,0 +1,60 @@
+/* Settings, Audit log: two filters over rows on hairlines, each the actor's avatar, one sentence
+   and when. No cards. Names read in the body color, the words between them a step quieter. */
+
+.audit-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.audit-row {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--space-3);
+  min-height: 44px;
+  padding: var(--space-2) 0;
+}
+.audit-row + .audit-row,
+.audit-row + .audit-more,
+.audit-row + .settings-footnote,
+.audit-empty + .settings-footnote {
+  border-top: 1px solid var(--border);
+}
+
+.audit-sentence {
+  min-width: 0;
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.audit-name {
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.audit-time {
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.audit-empty {
+  padding: var(--space-3) 0;
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  color: var(--text-secondary);
+}
+
+/* Load more, or why the next page didn't come. */
+.audit-more {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+}

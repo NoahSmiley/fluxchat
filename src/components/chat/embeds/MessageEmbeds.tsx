@@ -7,6 +7,8 @@ import { EmbedVideo, SizedImage } from "./EmbedMedia.js";
 import { layoutEmbed, replacesLink, type EmbedLayout } from "./layout.js";
 import { playerEmbed } from "./players.js";
 import { useLinkEmbed } from "./useLinkEmbed.js";
+import { useGifStore } from "@/stores/gifs.js";
+import { DmGif } from "../gifs/DmGif.js";
 import "./embeds.css";
 
 /** A linked image in search results: a thumbnail, as photos are there. */
@@ -84,25 +86,34 @@ export interface MessageEmbedsProps {
   suppressed?: boolean;
   /** Search results: a linked image is a thumbnail. */
   compact?: boolean;
+  /** A DM's: a GIF's link gets a tile that loads nothing until Show (gifs/DmGif.tsx). */
+  dm?: boolean;
   /** The author's remove control; Shift skips the confirmation. */
   onRemove?: (skipConfirm: boolean) => void;
 }
 
 /** A message's embeds, in link order: cards, images, GIFs, videos and players. */
 export const MessageEmbeds = memo(function MessageEmbeds({
-  links, embeds, serverPreviews = false, suppressed, compact = false, onRemove,
+  links, embeds, serverPreviews = false, suppressed, compact = false, dm = false, onRemove,
 }: MessageEmbedsProps) {
   // Laid out here: the server's embeds, or players built from the links. Null: each link is asked for.
   const layouts = useMemo(() => {
     if (embeds) return embeds.map(layoutEmbed).filter(laidOut);
     return serverPreviews ? null : playerLayouts(links);
   }, [embeds, links, serverPreviews]);
-  if (suppressed || (layouts ?? links).length === 0) return null;
+  const gifPrefix = useGifStore((s) => s.status?.shareUrl);
+  const dmGifs = dm && gifPrefix ? links.filter((url) => url.startsWith(gifPrefix)) : [];
+  if (suppressed || ((layouts ?? links).length === 0 && dmGifs.length === 0)) return null;
   return (
     <div className="msg-embeds">
       {layouts
         ? layouts.map((layout, i) => <Slot key={`${layout.embed.url}-${i}`} layout={layout} compact={compact} onRemove={onRemove} />)
         : links.map((url) => <FetchedEmbed key={url} url={url} compact={compact} onRemove={onRemove} />)}
+      {gifPrefix && dmGifs.map((url) => (
+        <div key={url} className="embed-slot" data-stands-in="">
+          <DmGif url={url} prefix={gifPrefix} />
+        </div>
+      ))}
     </div>
   );
 });

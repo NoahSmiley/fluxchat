@@ -1,13 +1,19 @@
-import { memo, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import type { Attachment, CustomEmoji, Embed } from "@/types/shared.js";
+import { memo, useCallback, useMemo, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import type { Attachment, CustomEmoji, Embed, ForwardedMessage, Poll, Thread } from "@/types/shared.js";
 import type { ReactionGroup } from "@/stores/chat/types.js";
 import { Avatar, Tooltip } from "@/components/ui/index.js";
 import { MessageAttachments } from "./MessageAttachments.js";
 import { MessageEditor } from "./MessageEditor.js";
 import { MessageEmbeds } from "./embeds/MessageEmbeds.js";
+import { PollCard, PollMark } from "./polls/PollCard.js";
+import { StickerMessage } from "./stickers/StickerMessage.js";
 import { glideReactions, Reactions } from "./Reactions.js";
-import type { RenderedMessage } from "./renderMessage.js";
+import { visibleEmbeds, type RenderedMessage } from "./renderMessage.js";
+import { restoreSpoilers } from "./formatting/spoilers.js";
+import { ThreadLine } from "./threads/ThreadLine.js";
 import { formatClock, formatFullDate, formatShortDateTime } from "./time.js";
+import { PinMark } from "./pins/PinMark.js";
+import { ForwardFrame } from "./forward/ForwardFrame.js";
 
 /** For messages without reactions: one array, so rows memoized on it stay put. */
 export const NO_REACTIONS: ReactionGroup[] = [];
@@ -18,12 +24,24 @@ export interface MessageRowProps {
    * can't unfurl them (they are end-to-end encrypted), so a DM's row gets its id and time only
    * (DMChatView).
    */
-  message: { id: string; content?: string; createdAt: string; editedAt?: string; attachments?: Attachment[]; embeds?: Embed[]; suppressEmbeds?: boolean };
+  message: {
+    id: string; content?: string; createdAt: string; editedAt?: string; attachments?: Attachment[]; embeds?: Embed[]; suppressEmbeds?: boolean;
+    /** Pinned (channels): when, and by whom. */
+    pinnedAt?: string; pinnedBy?: string;
+    /** A forward: it shows this snapshot of the original instead of its own text, files and embeds. */
+    forward?: ForwardedMessage;
+    /** A poll: the message's text is its question. */
+    poll?: Poll;
+    /** The thread it started. */
+    thread?: Thread;
+  };
   /**
    * A channel message: links the server hasn't unfurled yet are asked for there. Never for a DM,
    * whose links the server isn't told (MessageEmbeds).
    */
   serverPreviews?: boolean;
+  /** A DM's row (DMChatView): what it shows must not tell the server which sticker it holds. */
+  dm?: boolean;
   body: RenderedMessage;
   /** First of its group: avatar, name and time. Otherwise compact, with the time in the gutter on hover. */
   head: boolean;
@@ -61,6 +79,8 @@ export interface MessageRowProps {
   onRemoveEmbeds?: (id: string, skipConfirm: boolean) => void;
   onSaveEdit?: (id: string, text: string) => void;
   onCancelEdit?: () => void;
+  /** Opens the thread the message started, from the line under it (a channel's list only). */
+  onOpenThread?: (threadId: string) => void;
 }
 
 function Time({ createdAt, full, className }: { createdAt: string; full: boolean; className: string }) {
@@ -79,12 +99,21 @@ function Time({ createdAt, full, className }: { createdAt: string; full: boolean
  * list (the lists pass stable callbacks for that).
  */
 export const MessageRow = memo(function MessageRow({
-  message: msg, serverPreviews, body, head, authorName, authorImage, replyAuthorImage, mentionsMe, own, channelLabel, active, flash, fresh,
+  message: msg, serverPreviews, dm, body, head, authorName, authorImage, replyAuthorImage, mentionsMe, own, channelLabel, active, flash, fresh,
   focusTarget, editing, reactions, customEmojis = [], selfId, nameOf, toolbar, onHover, onContextMenu, onKeyDown, onFocusChange,
-  onReplyClick, onToggleReaction, onAddReaction, onRemoveEmbeds, onSaveEdit, onCancelEdit,
+  onReplyClick, onToggleReaction, onAddReaction, onRemoveEmbeds, onSaveEdit, onCancelEdit, onOpenThread,
 }: MessageRowProps) {
   const id = msg.id;
   const searchResult = channelLabel != null;
+  // One object per text: React redraws the HTML whenever this object changes, which on every hover
+  // would hide revealed spoilers again (and drop a selection in the text).
+  const html = useMemo(() => ({ __html: body.html }), [body.html]);
+  // Pinned (channels): a small mark after the text, the poll's status or the sticker.
+  const pinMark = msg.pinnedAt && msg.pinnedBy ? <PinMark by={nameOf?.(msg.pinnedBy) ?? "an admin"} /> : null;
+  // Spoilers revealed before stay revealed when the row is drawn again (scrolled back, edited).
+  const showText = useCallback((el: HTMLSpanElement | null) => {
+    if (el && body.html) restoreSpoilers(el, id);
+  }, [id, body.html]);
   return (
     <div
       ref={glideReactions}
@@ -133,25 +162,48 @@ export const MessageRow = memo(function MessageRow({
       )}
       {editing && onSaveEdit && onCancelEdit ? (
         <MessageEditor initialText={msg.content ?? ""} onSave={(text) => onSaveEdit(id, text)} onCancel={onCancelEdit} />
+      ) : msg.forward ? (
+        // A forward shows its snapshot (`body` is the snapshot's), with its own files and embeds.
+        <ForwardFrame
+          forward={msg.forward}
+          body={body}
+          compact={searchResult}
+          serverPreviews={serverPreviews}
+          nameOf={nameOf}
+          forwarder={authorName}
+          messageId={id}
+          trailing={pinMark}
+        />
+      ) : msg.poll && !searchResult ? (
+        // Polls: the card shows the question.
+        <PollCard messageId={id} poll={msg.poll} questionHtml={body.html} own={own} selfId={selfId} nameOf={nameOf} trailing={pinMark} />
+      ) : body.sticker ? (
+        <>
+          <StickerMessage id={body.sticker} compact={searchResult} dm={dm} />
+          {pinMark}
+        </>
       ) : (
         <div className="msg-body" data-emoji-only={body.emojiOnly || undefined} data-link-only={body.linkOnly || undefined}>
-          <span dangerouslySetInnerHTML={{ __html: body.html }} />
+          {msg.poll && <PollMark />}
+          <span ref={showText} dangerouslySetInnerHTML={html} />
           {msg.editedAt && (
             <Tooltip content={`Edited ${formatFullDate(msg.editedAt)}`}>
               <span className="msg-edited" tabIndex={-1}>(edited)</span>
             </Tooltip>
           )}
+          {pinMark}
         </div>
       )}
       {/* Search results show photos as small thumbnails. */}
-      {!!msg.attachments?.length && <MessageAttachments attachments={msg.attachments} compact={searchResult} />}
-      {(body.urls.length > 0 || !!msg.embeds?.length) && (
+      {!msg.forward && !!msg.attachments?.length && <MessageAttachments attachments={msg.attachments} compact={searchResult} />}
+      {!msg.forward && !msg.poll && (body.urls.length > 0 || !!msg.embeds?.length) && (
         <MessageEmbeds
           links={body.urls}
-          embeds={msg.embeds}
+          embeds={visibleEmbeds(msg.embeds, body)}
           serverPreviews={serverPreviews}
           suppressed={msg.suppressEmbeds}
           compact={searchResult}
+          dm={dm}
           onRemove={own && !searchResult && onRemoveEmbeds ? (skip) => onRemoveEmbeds(id, skip) : undefined}
         />
       )}
@@ -165,6 +217,7 @@ export const MessageRow = memo(function MessageRow({
           onAdd={searchResult || !onAddReaction ? undefined : (el) => onAddReaction(id, el)}
         />
       )}
+      {msg.thread && onOpenThread && !searchResult && <ThreadLine thread={msg.thread} onOpen={onOpenThread} />}
       {toolbar}
     </div>
   );
