@@ -493,7 +493,10 @@ next one on the server: its ring, keys and backup key, with the keys, people's k
 keys of the server's copy that it can open, sealed for the computers the server's version seals that
 it has taken in. It shows the write key of the server's version, as every write does: a computer
 keeps the backup keys it held before its current one (the last eight, on that computer only, never
-used to trust a version), so a restore from before a new recovery key doesn't stop it. If the server's account key is one the computer never held, the account moved on
+used to trust a version), so a restore from before a new recovery key doesn't stop it. A server
+with no backup at all (restored from before the account set up) is behind too, for a computer that
+trusts a version: Put mine back writes that version as the first again, which takes a setup approval
+for the same key. If the server's account key is one the computer never held, the account moved on
 in a way it can't check (another computer, one that saw a removal this one missed, put its newer
 version back): it keeps its keys, sends nothing ("Your account has a newer encryption key"), writes
 nothing, never offers Put mine back (which would put back a key a removed computer holds), and says

@@ -30,8 +30,8 @@ export function RestoreDialog() {
         <p className="dialog-text">
           Your Flux server has an older copy of your encryption keys than this computer, as when it's restored from a backup.
           Until this computer's are back on it, your computers can't save changes to your keys, and the people you talk to may
-          be shown an old key of yours. If your account key changed since that copy, Athion asks for your password to confirm
-          it's you.
+          be shown an old key of yours. If that copy is from before a change of your account key, or from before you set up,
+          Athion asks for your password to confirm it's you.
         </p>
         {waiting && (
           <p className="dm-keys-waiting">

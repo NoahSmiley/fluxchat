@@ -363,8 +363,16 @@ export class DMKeyAccount {
       // No answer: carry on with what this computer has until the next connection.
       return this.carryOn();
     }
-    // A computer that holds the ring never takes "no backup" for an answer: the server lost it, or lies.
+    // A computer that holds the ring never takes "no backup" for an answer: the server lost it
+    // (restored from before the account set up), or lies. One that trusts a version says the
+    // server is behind, and offers to put that version back (as the first, with a setup approval).
     this.serverCurrent = latest ? await wireKeyId(latest.publicKey) : null;
+    if (!latest && local.ring && local.backupKey) {
+      this.serverBehind = true;
+      this.alert = "server-behind";
+      this.changed();
+      return this.carryOn();
+    }
     if (!latest) return local.ring ? this.carryOn() : this.startUnset();
     // This computer's 0.6 key goes into the account's ring: messages it sent or received were sealed with it.
     await this.claimInstallKey(false);
@@ -1266,6 +1274,8 @@ export class DMKeyAccount {
     for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
       const latest = (await this.api.getKeyBackup()).backup;
       const from = await this.trustedVersion();
+      // No backup at all on the server: it went back to before the account set up.
+      if (!latest && from) throw new ServerBehind();
       if (!latest || !from) throw new DMKeysLocked();
       // Off its line of versions: the server went back (put this computer's version back first),
       // or the account moved on under a key this computer never held (its recovery key brings it in).
@@ -1553,6 +1563,8 @@ export class DMKeyAccount {
   async restoreChange(): Promise<KeyChange | null> {
     const latest = (await this.api.getKeyBackup()).backup;
     const from = await this.trustedVersion();
+    // Back to before the account set up: putting it back sets it up again, to the same key.
+    if (!latest && from) return { action: "setup", keyId: from.ring.current };
     if (!latest || !from || !(await this.diverged(latest, from))) return null;
     // A key this computer never held: nothing to put back (restoreServer refuses).
     const serverKey = await wireKeyId(latest.publicKey);
@@ -1576,7 +1588,17 @@ export class DMKeyAccount {
     return this.serial(async () => {
       const latest = (await this.api.getKeyBackup()).backup;
       const from = await this.trustedVersion();
-      if (!latest || !from) throw new DMKeysLocked();
+      if (!from) throw new DMKeysLocked();
+      if (!latest) {
+        // The first version again: the ring as this computer trusts it, sealed for its computers.
+        const ring = await this.withThisDevice(await this.mergeLocal(await this.checkRing(from.ring)));
+        const written = await this.put(0, { ring, backupKey: from.backupKey, sealedKey: from.sealedKey }, { grant });
+        if (!written) throw new Error("Your key backup changed meanwhile. Try again.");
+        this.serverBehind = false;
+        if (this.alert === "server-behind") this.alert = null;
+        this.changed();
+        return;
+      }
       if (!(await this.diverged(latest, from))) {
         this.serverBehind = false;
         if (this.alert === "server-behind") this.alert = null;
