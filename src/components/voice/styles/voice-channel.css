@@ -405,8 +405,12 @@
   mask-image: linear-gradient(to bottom, var(--text-primary) calc(100% - var(--space-8)), transparent);
 }
 
-/* margin: auto centers the tiles while they fit and lets them scroll from the top when they don't. */
+/* margin: auto centers the tiles while they fit and lets them scroll from the top when they don't.
+   Tiles come, go and resize through Glide's flow mode (VoiceParticipantGrid.tsx); a leaving one
+   fades here, under the ones sliding over its place. */
 .call-grid-tiles {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;

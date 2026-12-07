@@ -108,6 +108,11 @@ labels. No emoji in UI copy, no exclamation marks.
   elsewhere brings it back up. Nothing in that swap fades. Elsewhere new pieces fade in rising
   8px and leaving ones fade out in place (140ms), showing what they last showed; a room card's
   surface stretches in three pieces and clips its rows at its edge. Never animate height there.
+- Rows and grids move the same way, through Glide's flow mode (`src/lib/glideFlow.ts`), on the same
+  300ms curve and fades: call tiles as people join and leave (they slide and scale to their new
+  size, keeping their shape). New pieces fade in rising 8px; leaving ones fade out where they were
+  (140ms), under the ones sliding over their place. Only changes move: what loads (the tiles of a
+  call you open) lands as it is. Transform and opacity only; nothing there animates layout.
 - Speaking is the only continuous motion: a ring that eases in while someone speaks and out when
   they stop, never a canned pulse. Also allowed: typing dots, a loading spinner.
 - `prefers-reduced-motion`: no transforms; fades of 90ms or less.
