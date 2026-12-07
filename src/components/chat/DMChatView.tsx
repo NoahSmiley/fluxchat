@@ -37,6 +37,22 @@ function undecryptedText(ciphertext: string): string {
   }
 }
 
+/**
+ * What a DM's row takes from the message besides its text: its id and time. The server can't read
+ * a DM, so it can't have unfurled its links, attached files to it or edited it: embeds, attachments
+ * or an edit time arriving with one were made up, and aren't shown. One object per message, so
+ * memoized rows stay put.
+ */
+const rowMessages = new WeakMap<DMMessage, { id: string; createdAt: string }>();
+function rowMessage(msg: DMMessage): { id: string; createdAt: string } {
+  let row = rowMessages.get(msg);
+  if (!row) {
+    row = { id: msg.id, createdAt: msg.createdAt };
+    rowMessages.set(msg, row);
+  }
+  return row;
+}
+
 /** DM search: a compact field in the header; Enter searches, the X clears. */
 function DMSearch({ active, onSearch, onClear }: { active: boolean; onSearch: (q: string) => void; onClear: () => void }) {
   const [draft, setDraft] = useState("");
@@ -226,7 +242,7 @@ export function DMChatView() {
               return (
                 <MessageRow
                   key={item.key}
-                  message={msg}
+                  message={rowMessage(msg)}
                   body={body}
                   head={item.head}
                   authorName={nameOf(msg.senderId)}

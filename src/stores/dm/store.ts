@@ -195,14 +195,15 @@ export const useDMStore = create<DMState>((set, get) => ({
     }
   },
 
-  // The server can't read DMs, so it returns candidates and we match on the decrypted text.
+  // The server can't read DMs, so it returns the newest messages and we match on the decrypted
+  // text. What is searched for stays here.
   searchDMMessages: async (query) => {
     const { activeDMChannelId: dmChannelId, dmChannels } = get();
     if (!dmChannelId || !query.trim()) return;
     set({ dmSearchQuery: query });
 
     try {
-      const { items } = await api.searchDMMessages(dmChannelId, query);
+      const { items } = await api.searchDMMessages(dmChannelId);
       const dm = dmChannels.find((d) => d.id === dmChannelId);
       if (!dm) {
         set({ dmSearchResults: [] });

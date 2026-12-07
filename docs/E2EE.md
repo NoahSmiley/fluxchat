@@ -287,6 +287,20 @@ change waits for the person here, the app sends them nothing: the notice takes t
 until the new key is accepted, with or without comparing codes. Asked anyway, the account seals to the
 key accepted before, never to one only the server vouches for. A locked computer doesn't send.
 
+## Links and search
+
+The server can't read a DM, so the app doesn't tell it what one says in other ways either. Searching a
+conversation fetches its newest 500 messages (`GET /api/dms/{id}/messages/search`) and matches the
+decrypted text on this computer: the search words aren't sent. Older apps still add them to the address
+as `q`, which the server ignores (a proxy in front of it may still log the address until they update).
+
+Links in a DM aren't sent to the server for a preview. A YouTube, Vimeo, SoundCloud or Spotify link
+gets that site's player, built on this computer from the link alone, at the embed address the server
+uses for channels (`src/components/chat/embeds/players.ts`). Nothing loads from the site until Play is
+pressed; then the site sees the link, as it would if the person opened it. Other links get no preview.
+Channel messages, which the server reads anyway, keep its previews. Nor does a DM show embeds, files or
+an edit time that arrive with it: the server can't read the message, so it would have made them up.
+
 ## Modes
 
 Worked out on every gateway connection, per account and computer:
