@@ -15,6 +15,8 @@
   width: min(340px, calc(100vw - var(--space-8)));
   pointer-events: none;
   transition: bottom var(--dur-4) var(--ease-in-out);
+  /* A toast that closes fades under the ones sliding over its place. */
+  isolation: isolate;
 }
 :root[data-rail="right"] .toast-viewport {
   right: calc(var(--rail-size) + var(--space-4));
@@ -23,9 +25,9 @@
   bottom: calc(var(--rail-bar-size) + var(--toast-bottom));
 }
 
+/* Toasts come and go through Glide's flow mode (Toasts.tsx): a new one fades in rising, one that
+   closes fades where it was while the rest slide over its place. Nothing here animates. */
 .toast {
-  --ui-y: var(--travel-lg);
-
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   column-gap: var(--space-3);
@@ -36,12 +38,6 @@
   border-radius: var(--radius);
   box-shadow: var(--shadow-popover);
   pointer-events: auto;
-  animation: ui-in var(--dur-3) var(--ease-out);
-}
-.toast[data-state="closed"] {
-  --ui-y: 0px;
-  animation: ui-out var(--dur-2-exit) var(--ease-in) forwards;
-  pointer-events: none;
 }
 
 .toast-icon {
