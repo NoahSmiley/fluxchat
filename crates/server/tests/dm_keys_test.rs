@@ -1063,6 +1063,46 @@ async fn refused_writes_hold_off_only_their_session_and_never_an_approval() {
     assert_eq!(put(&server, &mac, &removal, &grant).await, StatusCode::OK);
 }
 
+/// A version seals the backup key for a computer the latest didn't only if that computer is the
+/// one writing it, and leaves out one the latest sealed it for only as an approved removal or
+/// start over: a computer still in the account can't add a computer of its own, nor lock the
+/// others out.
+#[tokio::test]
+async fn only_a_computer_adds_itself_and_only_an_approval_leaves_one_out() {
+    let pool = common::setup_test_db().await;
+    let server = common::serve(pool.clone(), common::test_config());
+    let (alice_id, mac) = common::create_test_user(&pool, "alice").await;
+    let laptop = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
+    let version = |expected: i64, key: &str, writer: &str, sealed: &[&str]| {
+        let mut body = backup(expected, key);
+        body["writer"] = json!(writer);
+        body["deviceKeys"] = Value::Object(sealed.iter().map(|id| (id.to_string(), json!("d3JhcHBlZA=="))).collect());
+        body
+    };
+    assert_eq!(put_backup(&server, &mac, &version(0, "k1", "mac", &["mac"])).await.0, StatusCode::OK);
+    // The laptop joins by writing itself in.
+    assert_eq!(put_backup(&server, &laptop, &version(1, "k1", "laptop", &["mac", "laptop"])).await.0, StatusCode::OK);
+    // Neither adds another computer, nor leaves one out, in an ordinary write.
+    for (token, body) in [
+        (&laptop, version(2, "k1", "laptop", &["mac", "laptop", "planted"])),
+        (&laptop, version(2, "k1", "laptop", &["laptop"])),
+        (&mac, version(2, "k1", "mac", &["mac", "laptop", "planted"])),
+        (&mac, version(2, "k1", "mac", &["mac"])),
+    ] {
+        let (status, answer) = put_backup(&server, token, &body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body} got {answer}");
+    }
+    // An approved removal leaves the laptop out, but adds nobody either.
+    let mut planting = version(2, "k2", "mac", &["mac", "planted"]);
+    planting["removeDevices"] = json!(["laptop"]);
+    assert_eq!(put_backup(&server, &mac, &planting).await.0, StatusCode::BAD_REQUEST);
+    let mut removal = version(2, "k2", "mac", &["mac"]);
+    removal["removeDevices"] = json!(["laptop"]);
+    assert_eq!(put_backup(&server, &mac, &removal).await.0, StatusCode::OK);
+    let latest: i64 = sqlx::query_scalar("SELECT MAX(version) FROM dm_key_backups").fetch_one(&pool).await.unwrap();
+    assert_eq!(latest, 3);
+}
+
 /// The newest eight versions are kept, and the newest version of an older sealed key (an older
 /// recovery key still opens it); the rest go.
 #[tokio::test]

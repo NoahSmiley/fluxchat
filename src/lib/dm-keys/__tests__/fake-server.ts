@@ -327,6 +327,17 @@ export class FakeServer {
         }
         if ((write.removeDevices ?? []).length > 0 && !approved) throw new ApiError(400, { error: "Removing a computer gives the account a new key" });
         if (write.signOutOthers && !approved) throw new ApiError(400, { error: "Signing out your other sessions comes with starting over" });
+        // Seals: a new one only for the writer itself; one the latest had is left out only by an
+        // approved key change (keys.rs put_backup).
+        if (latest > 0) {
+          const previous = user.backups[user.backups.length - 1].deviceKeys;
+          if (Object.keys(write.deviceKeys).some((id) => !(id in previous) && id !== write.writer)) {
+            throw new ApiError(400, { error: "A version seals your backup key only for your computers and the one writing it" });
+          }
+          if (!approved && Object.keys(previous).some((id) => !(id in write.deviceKeys))) {
+            throw new ApiError(400, { error: "A computer leaves your key backup only when you remove it" });
+          }
+        }
         if (approved) this.grants.delete(grant!);
         const version = latest + 1;
         const { publicKey, sealedKey, deviceKeys, data, writer, signature } = write;

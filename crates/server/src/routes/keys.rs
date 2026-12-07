@@ -492,6 +492,10 @@ impl PutBackupRequest {
 /// another of their computers' keys. Likewise only the first backup and approved changes add
 /// keys to the history; other versions only mark keys already there as seen.
 ///
+/// Once set up, a version may seal the backup key for a computer the latest version doesn't
+/// only if it is the computer writing it, and may leave out one the latest seals it for only if
+/// it is an approved key change (a removal, starting over); else 400.
+///
 /// An approved version may name computers it removes (`removeDevices`): their sessions are
 /// signed out and their connections closed, and no session can be that computer again. One that
 /// starts over may sign out every other session of the user (`signOutOthers`): they belong to
@@ -649,6 +653,32 @@ async fn write_backup(
         if verifier.is_none() || shown != verifier {
             return Err(AppError::forbidden(
                 "Only a computer that holds your backup key can change it",
+            ));
+        }
+    }
+    // Which computers get the backup key. Once set up, a version seals it for a computer the
+    // latest version didn't only if that computer is the one writing it: a computer joins by
+    // writing itself in, and no computer can add another (one about to be removed can't plant a
+    // computer of its own). And it leaves out one the latest sealed it for only as an approved
+    // removal or start over: an ordinary write can't lock the others out.
+    if latest > 0 {
+        let previous: String = sqlx::query_scalar(
+            "SELECT device_keys FROM dm_key_backups WHERE user_id = ? AND version = ?",
+        )
+        .bind(&user.id)
+        .bind(latest)
+        .fetch_one(&mut *tx)
+        .await?;
+        let previous: Map<String, Value> = serde_json::from_str(&previous).unwrap_or_default();
+        let writer = body.writer.as_deref();
+        if body.device_keys.keys().any(|id| !previous.contains_key(id) && Some(id.as_str()) != writer) {
+            return Err(AppError::bad_request(
+                "A version seals your backup key only for your computers and the one writing it",
+            ));
+        }
+        if !approved && previous.keys().any(|id| !body.device_keys.contains_key(id)) {
+            return Err(AppError::bad_request(
+                "A computer leaves your key backup only when you remove it",
             ));
         }
     }
