@@ -165,6 +165,25 @@ describe("scenario simulator, reproductions", () => {
         { op: "putBack", a: 6, b: 843 }, { op: "unlock", a: 497, b: 213 }, { op: "restore", a: 467, b: 158 },
       ],
     ],
+    [
+      // A computer that first meets Bob through the server's lie starts the account over; when the
+      // server is honest again, Bob's own key looked older, and the codes matching did nothing.
+      "a computer that took a swapped key at first sight takes Bob's own once the codes match",
+      [
+        { op: "snapshot", a: 100, b: 616 }, { op: "newRecoveryKey", a: 861, b: 795 }, { op: "restore", a: 569, b: 549 },
+        { op: "addByKey", a: 474, b: 40 }, { op: "addByLink", a: 96, b: 471 }, { op: "lie", a: 132, b: 762 },
+        { op: "startOver", a: 566, b: 423 }, { op: "addByLink", a: 691, b: 552 }, { op: "aliceSends", a: 78, b: 768 },
+      ],
+    ],
+    [
+      // Bob sets up again on a new computer after a restore lost his first setup: his first
+      // computer takes the new key with his recovery key, as his app asks.
+      "Bob's first computer takes his new setup with the recovery key",
+      [
+        { op: "snapshot", a: 389, b: 634 }, { op: "bobSetsUp", a: 145, b: 364 }, { op: "restore", a: 739, b: 101 },
+        { op: "bobAdds", a: 190, b: 291 }, { op: "bobSetsUp", a: 311, b: 832 },
+      ],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {

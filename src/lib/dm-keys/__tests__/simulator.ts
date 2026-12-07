@@ -86,6 +86,11 @@ interface Comp {
   readable: Set<string>;
   /** Its id when it was removed (a removed computer that starts again takes a new one). */
   removedId?: string;
+  /**
+   * The first key it took for Bob. One the server swapped in is taken on trust (todo.md): while
+   * it still seals to that key, it doesn't count as knowing he set up.
+   */
+  firstBobKey?: string;
 }
 
 interface Sent {
@@ -215,6 +220,7 @@ class World {
     // They have met: each has the other's key.
     await this.aliceSends(0, 0);
     await this.bobSends(0, 0);
+    this.noteFirstSightings();
   }
 
   // ---- Steps ----
@@ -223,6 +229,15 @@ class World {
     this.log.push(`${index}: ${step.op}(${step.a}, ${step.b})`);
     await this[step.op](step.a, step.b);
     await this.server.settle();
+    this.noteFirstSightings();
+  }
+
+  /** The first key each computer of Alice's took for Bob, as it first shows one. */
+  private noteFirstSightings(): void {
+    for (const c of this.comps.filter((x) => x.user === "alice" && x.firstBobKey === undefined)) {
+      const first = this.contactOf(c, "bob")?.keyId;
+      if (first) c.firstBobKey = first;
+    }
   }
 
   private ready(c: Comp) {
@@ -241,7 +256,10 @@ class World {
 
   private async send(from: Comp, to: "alice" | "bob"): Promise<void> {
     const text = `${from.name} #${this.sent.length + 1}`;
-    const knewSetUp = to === "bob" && !!this.contactOf(from, "bob")?.setUp;
+    const kept = to === "bob" ? this.contactOf(from, "bob") : undefined;
+    // Took the server's key at first sight (it met Bob through the lie) and still seals to it.
+    const fooled = !!this.swap && from.firstBobKey === this.swap.id && kept?.keyId === this.swap.id;
+    const knewSetUp = !!kept?.setUp && !fooled;
     let message: DMMessage;
     try {
       message = await from.c.send(DM, to, text);
@@ -614,6 +632,15 @@ class World {
         }
         await this.server.settle();
       }
+      for (const c of this.named("bob")) {
+        const account = c.c.account;
+        if (this.bobKey && (account.mode === "locked" || account.alert === "untrusted-backup" || account.alert === "tampered")) {
+          const result = await account.unlock(this.bobKey).catch((e: Error) => ({ ok: false, reason: e.message }));
+          this.note(`${c.name} unlock: ${JSON.stringify(result)}`);
+          account.dismissAlert();
+        }
+        await this.server.settle();
+      }
       for (const c of [...this.honest(), ...this.named("bob")]) await c.c.signIn(c.user);
       await this.server.settle();
       this.note(`round ${round}: ${this.honest().map((c) => `${c.name} ${c.c.account.mode}/${c.c.account.alert}/${c.c.account.ring?.current?.slice(0, 4)}`).join(", ")}; server v${this.server.user("alice").backups.length}`);
@@ -673,15 +700,11 @@ class World {
     await this.server.settle();
     const aliceKey = this.server.user("alice").current;
     const bobKey = this.server.user("bob").current;
-    for (const bob of this.named("bob")) {
-      const notice = bob.c.account.notices.get("alice");
-      if (notice && aliceKey && notice.contact.keyId === (await keyId(parseWireKey(aliceKey)!))) await bob.c.account.acknowledge("alice", notice.contact.keyId).catch(() => false);
-    }
+    for (const bob of this.named("bob")) await this.compareCodes(bob, "alice", aliceKey);
     for (const c of this.honest()) {
       const account = c.c.account;
       if (account.mode === "locked" || account.alert === "untrusted-backup") await this.unlockWithKnownKeys(c, 0);
-      const notice = account.notices.get("bob");
-      if (notice && bobKey && notice.contact.keyId === (await keyId(parseWireKey(bobKey)!))) await account.acknowledge("bob", notice.contact.keyId).catch(() => false);
+      await this.compareCodes(c, "bob", bobKey);
     }
     await this.server.settle();
     // Alice sends from each honest computer, and Bob reads it; Bob sends, and each reads it.
@@ -722,6 +745,19 @@ class World {
   }
 
   /** Computers whose removal stands now: the server holds it. */
+  /**
+   * The person on `c` reads the safety code with `other`, whose computers use `wire` (the server's
+   * current key for them, the server honest again): the codes match when the code is for that key,
+   * and the person says so ("The codes match"), which accepts it.
+   */
+  private async compareCodes(c: Comp, other: "alice" | "bob", wire: string | null): Promise<void> {
+    const jwk = wire ? parseWireKey(wire) : null;
+    if (!jwk) return;
+    const real = await keyId(jwk);
+    const shown = await c.c.account.safetyCodeFor(other).catch(() => null);
+    if (shown?.keyId === real) await c.c.account.acknowledge(other, real, true).catch(() => false);
+  }
+
   private removedNow(): string[] {
     const removed = this.server.user("alice").removedDevices;
     return this.comps.filter((x) => x.removedId && removed.has(x.removedId)).map((x) => x.name);
