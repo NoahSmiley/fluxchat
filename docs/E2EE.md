@@ -676,13 +676,12 @@ With 0.6 apps still in use:
 
 - A 0.6 computer of a set-up account: its `PUT /users/me/public-key` is answered 409 (0.6 only logs it)
   and not recorded, so computers no longer take turns at the account's key, and a stolen session can't
-  slip in a key that would open messages as the person's. What it sends stays readable when its key was
-  in the history before setup (each 0.6 computer uploads its key on every start); a 0.6 install made
-  after setup sends nothing at all: the server drops a set-up account's DMs from any session that
-  isn't one of its sealed computers ("Sending"), and 0.6 never says which computer it is. Messages the
-  server marked as such before (`fromOldApp`) show as "[sent from an old version of Flux, so it can't
-  be read]", whatever key opens them. It can't read messages sealed with the account key until it
-  updates.
+  slip in a key that would open messages as the person's. Once the account set up, what any of its 0.6
+  apps sends reaches nobody, whenever that app was installed: the server drops a set-up account's DMs
+  from any session that isn't one of its sealed computers ("Sending"), and 0.6 never says which
+  computer it is. The 0.6 app still shows them as sent. Messages the server marked as from an old app
+  before (`fromOldApp`) show as "[sent from an old version of Flux, so it can't be read]", whatever key
+  opens them. It can't read messages sealed with the account key until it updates.
 - A 0.6 contact reads and is read as before: it uses the current key, which setup keeps. It keeps the
   key it fetched until its app restarts, so after a removal the removed computer may read what that
   contact sends until then.

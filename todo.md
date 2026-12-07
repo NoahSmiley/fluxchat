@@ -69,9 +69,10 @@
   start 300; a flood from 30 addresses or more can still use those up for a minute at a time. Key
   change approvals are counted apart at Athion (120 a minute) and per user here, so a removal still
   gets its approval.
-- A 0.6 install made after its account set up sends DMs nobody can read (the server no longer records
-  its key, which a stolen session could use to forge messages); the apps say they came from an old
-  version. Everyone is to update.
+- Once an account set up, the DMs its 0.6 apps send reach nobody: the server drops a set-up account's
+  DMs from any session that isn't one of its sealed computers, and 0.6 never says which computer it
+  is (which a removed computer's fresh sign-in could otherwise use to send as the account). The 0.6
+  app still shows them as sent, and its user isn't told. Everyone is to update.
 - Anyone with an Athion account can sign in and join; there is no invite or allow-list since the
   whitelist routes were removed.
 
