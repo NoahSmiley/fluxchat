@@ -513,7 +513,8 @@ pub async fn put_backup(
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
     let session = auth::session_token(&headers).unwrap_or_default();
-    let approved = changes_key && state.reauth.is_valid(grant, &user.id, session);
+    // Used up here, under the grant's lock, so one approval can't allow two changes.
+    let approved = changes_key && state.reauth.take(grant, &user.id, session);
     if changes_key && !approved {
         return Ok((
             StatusCode::FORBIDDEN,
@@ -564,9 +565,6 @@ pub async fn put_backup(
     }
     prune_versions(&mut tx, &user.id, version).await?;
     tx.commit().await?;
-    if approved {
-        state.reauth.consume(grant);
-    }
     state.gateway.close_sessions(&revoked).await;
 
     // The first backup changes what the key is even when it keeps it: from then on it changes

@@ -50,15 +50,50 @@ impl Grants {
         grant
     }
 
-    /// Whether `grant` is unused, unexpired, and was issued to this user's session.
-    pub fn is_valid(&self, grant: &str, user_id: &str, session_token: &str) -> bool {
-        self.lock().get(grant).is_some_and(|g| {
+    /// Uses `grant` up if it is unused, unexpired, and was issued to this user's session; whether
+    /// it was. Checked and removed under one lock, so two requests can't both use it.
+    pub fn take(&self, grant: &str, user_id: &str, session_token: &str) -> bool {
+        let mut grants = self.lock();
+        let valid = grants.get(grant).is_some_and(|g| {
             g.user_id == user_id && g.session_token == session_token && g.expires > Instant::now()
-        })
+        });
+        if valid {
+            grants.remove(grant);
+        }
+        valid
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_grant_is_used_once_by_its_own_session() {
+        let grants = Grants::default();
+        let minute = Duration::from_secs(60);
+        let grant = grants.issue("alice", "session-a", minute);
+        assert!(!grants.take(&grant, "alice", "session-b"));
+        assert!(!grants.take(&grant, "bob", "session-a"));
+        assert!(grants.take(&grant, "alice", "session-a"));
+        assert!(!grants.take(&grant, "alice", "session-a"));
+        let expired = grants.issue("alice", "session-a", Duration::ZERO);
+        assert!(!grants.take(&expired, "alice", "session-a"));
     }
 
-    /// Uses a grant up.
-    pub fn consume(&self, grant: &str) {
-        self.lock().remove(grant);
+    #[test]
+    fn of_many_requests_at_once_one_uses_a_grant() {
+        let grants = std::sync::Arc::new(Grants::default());
+        let grant = grants.issue("alice", "session-a", Duration::from_secs(60));
+        let taken: usize = (0..16)
+            .map(|_| {
+                let (grants, grant) = (grants.clone(), grant.clone());
+                std::thread::spawn(move || grants.take(&grant, "alice", "session-a"))
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|t| usize::from(t.join().unwrap()))
+            .sum();
+        assert_eq!(taken, 1);
     }
 }
