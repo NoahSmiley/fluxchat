@@ -184,6 +184,16 @@ describe("scenario simulator, reproductions", () => {
         { op: "bobAdds", a: 190, b: 291 }, { op: "bobSetsUp", a: 311, b: 832 },
       ],
     ],
+    [
+      // Bob's laptop, before his account set up again after a restore, writes to Alice under the key
+      // the server named then; joining, it took the account's entry for her and lost that key.
+      "a computer joining keeps the keys of theirs it read and sent with",
+      [
+        { op: "remove", a: 674, b: 983 }, { op: "snapshot", a: 472, b: 617 }, { op: "bobSetsUp", a: 321, b: 618 },
+        { op: "addByLink", a: 500, b: 186 }, { op: "remove", a: 595, b: 206 }, { op: "restore", a: 552, b: 634 },
+        { op: "bobAdds", a: 476, b: 119 }, { op: "bobSends", a: 643, b: 266 },
+      ],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {

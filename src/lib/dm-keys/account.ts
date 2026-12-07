@@ -1685,12 +1685,16 @@ export class DMKeyAccount {
     this.noteWalk(caught);
     // On its first look at the account, what this computer saw of people before (from the server
     // alone, while it was locked) gives way to what the account keeps for them: a lying server's
-    // key, taken on a first sighting, doesn't override the one the account accepted.
+    // key, taken on a first sighting, doesn't override the one the account accepted. The keys of
+    // theirs that opened messages here, or that it sealed to, stay with that entry: it goes on
+    // reading what it read and sent.
     if (caught.firstLook) {
-      for (const id of Object.keys(trusted.ring.contacts)) {
+      for (const [id, theirs] of Object.entries(trusted.ring.contacts)) {
+        const opened = local.contacts[id]?.opened ?? [];
         delete local.contacts[id];
         if (local.contactKeys) delete local.contactKeys[id];
         this.notices.delete(id);
+        if (opened.length) local.contacts[id] = { ...theirs, opened: [...new Set([...(theirs.opened ?? []), ...opened])].slice(-MAX_OPENED) };
       }
       if (this.ring) this.ring = { ...this.ring, contacts: Object.fromEntries(Object.entries(this.ring.contacts).filter(([id]) => !(id in trusted.ring.contacts))) };
     }

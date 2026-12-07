@@ -682,6 +682,39 @@ describe("DM keys, hardened", () => {
     await expect(mac.send(DM, "bob", "the door code")).rejects.toBeInstanceOf(SendHeld);
   });
 
+  it("keeps, when a computer joins, the keys of theirs it read and sent with before: it takes the account's key for them and still reads its own earlier message", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Laptop");
+    const pc = new Computer(server, "Bob's PC");
+    const bobLaptop = new Computer(server, "Bob's laptop");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await pc.signIn("bob");
+    // Bob's PC meets Alice under her first key, then sleeps through her key change.
+    expect(await mac.read(await pc.send(DM, "alice", "hi"), "bob")).toBe("hi");
+    const met = await keyId_(server.user("alice").current!);
+    pc.goOffline();
+    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await server.settle();
+    // Bob's laptop, before his account sets up, meets her new key and writes to her.
+    await bobLaptop.signIn("bob");
+    const early = await bobLaptop.send(DM, "alice", "from the laptop, early");
+    expect(await bobLaptop.read(early, "alice")).toBe("from the laptop, early");
+    // Bob's PC sets his account up, with Alice's key as it met her.
+    const bobRecovery = generateRecoveryKey();
+    await pc.account.setUp(bobRecovery);
+    await server.settle();
+    // The laptop joins: it takes the account's entry for Alice, and its own message still reads.
+    await bobLaptop.signIn("bob");
+    expect(await bobLaptop.account.unlock(bobRecovery)).toEqual({ ok: true });
+    expect((bobLaptop.account.local!.contacts.alice ?? bobLaptop.account.ring!.contacts.alice).keyId).toBe(met);
+    expect(await bobLaptop.read(early, "alice")).toBe("from the laptop, early");
+  });
+
   it("accepts the key whose code the person compared when no change waits: after a server that swapped a key in at first sight is honest again, the codes matching moves Alice to Bob's own", async () => {
     const server = setting();
     let swapped: string | null = null;
