@@ -85,11 +85,17 @@ fn invalid_response() -> AppError {
 }
 
 /// POST /api/auth/sso/initiate
+///
+/// Asks Athion with this server's app secret when it has one: every sign-in comes from this one
+/// server, and Athion counts requests with an app's secret against that app (300 a minute), not
+/// against the address they come from (30).
 pub async fn sso_initiate(State(state): State<Arc<AppState>>) -> AppResult<Json<InitiateResponse>> {
     let athion = &state.config.athion_url;
-    let response = state
-        .http
-        .post(format!("{athion}/api/auth/ide/initiate"))
+    let mut request = state.http.post(format!("{athion}/api/auth/ide/initiate"));
+    if let Some(secret) = state.config.athion_app_secret.as_deref() {
+        request = request.bearer_auth(secret);
+    }
+    let response = request
         .send()
         .await
         .map_err(|e| {

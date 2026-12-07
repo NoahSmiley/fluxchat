@@ -27,6 +27,8 @@ const ATHION_TOKEN: &str = "athion-token";
 struct Athion {
     approved_by: Arc<Mutex<Option<(String, bool)>>>,
     actions: Arc<Mutex<Vec<String>>>,
+    /// For each sign-in asked for, whether it carried Flux's app secret.
+    sign_ins: Arc<Mutex<Vec<bool>>>,
     /// An Athion from before re-auth codes: it ignores the request and echoes nothing.
     old: bool,
 }
@@ -51,6 +53,9 @@ impl Athion {
                 "/api/auth/ide/initiate",
                 post(move |headers: HeaderMap, body: Option<Json<Value>>| {
                     let reauth = body.map(|Json(b)| b["reauth"].clone()).filter(|r| !r.is_null() && !initiate.old);
+                    if reauth.is_none() {
+                        initiate.sign_ins.lock().unwrap().push(from_flux(&headers));
+                    }
                     let answer = match reauth {
                         None => Ok(json!({ "code": "c0de", "expiresAt": "2030-01-01T00:00:00Z" })),
                         Some(_) if !from_flux(&headers) => Err(StatusCode::UNAUTHORIZED),
@@ -298,6 +303,19 @@ async fn only_this_server_with_its_app_secret_starts_an_approval() {
     let token = set_up(&server, &pool).await;
     assert_eq!(reauth(&server, &token, &removal).await.0, StatusCode::BAD_GATEWAY);
     assert_eq!(athion.actions.lock().unwrap().len(), 1);
+}
+
+/// Every sign-in comes from this one server: it asks with its app secret when it has one, so
+/// Athion counts them against Flux, not against the server's address. Without one, as before.
+#[tokio::test]
+async fn sign_ins_are_asked_for_with_the_app_secret() {
+    let athion = Athion::default();
+    let (server, _) = setup(&athion, common::test_config()).await;
+    server.post("/api/auth/sso/initiate").await.assert_status_ok();
+    let config = Config { athion_app_secret: None, ..common::test_config() };
+    let (server, _) = setup(&athion, config).await;
+    server.post("/api/auth/sso/initiate").await.assert_status_ok();
+    assert_eq!(athion.sign_ins.lock().unwrap().clone(), [true, false]);
 }
 
 /// A code that confirms a key change never signs anyone in: not one this server started (its

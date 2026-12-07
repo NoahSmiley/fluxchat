@@ -109,7 +109,9 @@ Icons are generated from `src-tauri/icons/flux-icon.svg` with `npx tauri icon sr
 - choose a new LiveKit key pair (the development pair is public in this repository);
 - set `LIVEKIT_URL` to the address clients use to reach LiveKit, for example `ws://192.168.0.93:7880`;
 - set `ATHION_APP_SECRET` to the value Athion has as `IDE_APP_SECRET_FLUX`: without it nobody can set
-  up, change or remove DM keys (Athion confirms those only when Flux's server asks with it);
+  up, change or remove DM keys (Athion confirms those only when Flux's server asks with it), and
+  Athion counts every sign-in against the server's one address (30 a minute) instead of Flux's own
+  budget (300);
 - keep `test` and `e2e` out of `BETTER_AUTH_SECRET`.
 
 ```sh

@@ -41,7 +41,9 @@ signs the tokens that admit them to a room.
 Sign-in is single sign-on through Athion (`ATHION_URL`); Flux has no passwords.
 
 1. The client calls `POST /api/auth/sso/initiate`. The server asks Athion for a one-time code and returns
-   it with a login URL, which the client opens in the system browser.
+   it with a login URL, which the client opens in the system browser. It asks with its app secret
+   (`ATHION_APP_SECRET`) when it has one: every sign-in comes from this one server, and Athion counts
+   requests with an app's secret against that app (300 a minute), not against their address (30).
 2. The client polls `POST /api/auth/sso/poll` with the code every two seconds, for up to ten minutes. The
    server relays each poll to Athion. Once the user approves, it validates Athion's token against
    `/api/auth/ide/me`, then finds the user by email or creates one. The very first user also creates the
