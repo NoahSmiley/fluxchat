@@ -61,24 +61,36 @@ public enum Replies {
         let ping = !first[at].isEmpty
         let name = String(first[author])
         if !ping, !memberNames.contains(name) { return (nil, content) }
-        return (ReplyQuote(author: name, text: String(first[text]), ping: ping), String(content[content.index(after: newline)...]))
+        // Plain text: a quote from an older app may still hold marks, or a spoiler.
+        return (ReplyQuote(author: name, text: Markdown.plainText(String(first[text])), ping: ping),
+                String(content[content.index(after: newline)...]))
     }
 
-    /// The first line of a message, flattened and shortened, for a reply quote or a preview.
+    /// A message flattened to one line of plain text and shortened, for a reply quote or a
+    /// preview (renderMessage.ts snippetOf). Spoilers stay hidden; a sticker says so.
     public static func snippet(of content: String, max: Int = snippetLength) -> String {
-        let withoutFences = content.replacingOccurrences(of: "```[A-Za-z0-9_+-]*\\n?", with: "", options: .regularExpression)
-        let flat = withoutFences.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespaces)
-        guard flat.count > max else { return flat }
-        let cut = String(flat.prefix(max - 1))
+        if Stickers.id(of: parse(content).body) != nil { return "Sticker" }
+        let flat = Markdown.plainText(content)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let units = Array(flat.utf16)
+        guard units.count > max else { return flat }
+        let cut = String(decoding: units[..<(max - 1)], as: UTF16.self)
         return cut.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression) + "…"
     }
 
+    /// A snippet as the reply line carries it: escaped where it would read as formatting, so the
+    /// quote shows it as it was.
+    static func quotable(_ snippet: String) -> String {
+        guard Markdown.plainText(snippet) != snippet else { return snippet }
+        return snippet.replacingOccurrences(of: "[\\\\`*_~|\\[\\]<>#-]", with: "\\\\$0", options: .regularExpression)
+    }
+
     /// The text sent for a reply to `original` by `author`: a one-line quote, then the reply. The
-    /// quote's own mentions are defused, so replying to "@everyone ..." doesn't ping everyone
-    /// again; only `ping` names the author.
+    /// quote is plain text (spoilers stay hidden), and its own mentions are defused, so replying
+    /// to "@everyone ..." doesn't ping everyone again; only `ping` names the author.
     public static func compose(author: String, original: String, body: String, ping: Bool, memberNames: Set<String> = []) -> String {
-        let quoted = snippet(of: parse(original, memberNames: memberNames).body)
+        let quoted = quotable(snippet(of: parse(original, memberNames: memberNames).body))
             .replacingOccurrences(of: "@(?=[A-Za-z0-9_-])", with: defuse, options: .regularExpression)
         return "> \(ping ? "@" : "")\(author): \(quoted.isEmpty ? "Attachment" : quoted)\n\(body)"
     }

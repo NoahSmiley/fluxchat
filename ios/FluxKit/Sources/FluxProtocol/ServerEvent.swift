@@ -26,12 +26,18 @@ public enum ServerEvent: Decodable, Sendable, Equatable {
     /// Sent for every deleted channel, not only rooms (`room_deleted`).
     case channelDeleted(channelId: String, serverId: String)
     case error(String)
+    case messagePin(messageId: String, channelId: String, pinnedAt: String?)
+    /// How many have voted; `voted` when it is this person's own vote.
+    case pollUpdate(messageId: String, channelId: String, voterCount: Int)
+    /// The votes, to those who have voted after every vote, and to everyone once it ends.
+    case pollResults(messageId: String, channelId: String, voterCount: Int, results: [Poll.Tally], ended: Bool)
+    case stickersChanged(serverId: String)
     case other(type: String)
 
     private enum Key: String, CodingKey {
         case type, message, attachments, messageId, channelId, serverId, userId, content, editedAt
         case embeds, suppressEmbeds, active, emoji, status, username, image, participants, name
-        case role, channel
+        case role, channel, pinnedAt, voterCount, results, ended
     }
 
     public init(from decoder: Decoder) throws {
@@ -131,6 +137,28 @@ public enum ServerEvent: Decodable, Sendable, Equatable {
             )
         case "error":
             self = .error(try c.decode(String.self, forKey: .message))
+        case "message_pin":
+            self = .messagePin(
+                messageId: try c.decode(String.self, forKey: .messageId),
+                channelId: try c.decode(String.self, forKey: .channelId),
+                pinnedAt: try c.decodeIfPresent(String.self, forKey: .pinnedAt)
+            )
+        case "poll_update":
+            self = .pollUpdate(
+                messageId: try c.decode(String.self, forKey: .messageId),
+                channelId: try c.decode(String.self, forKey: .channelId),
+                voterCount: try c.decode(Int.self, forKey: .voterCount)
+            )
+        case "poll_results":
+            self = .pollResults(
+                messageId: try c.decode(String.self, forKey: .messageId),
+                channelId: try c.decode(String.self, forKey: .channelId),
+                voterCount: try c.decode(Int.self, forKey: .voterCount),
+                results: try c.decode([Poll.Tally].self, forKey: .results),
+                ended: try c.decode(Bool.self, forKey: .ended)
+            )
+        case "stickers_changed":
+            self = .stickersChanged(serverId: try c.decode(String.self, forKey: .serverId))
         default:
             self = .other(type: type)
         }

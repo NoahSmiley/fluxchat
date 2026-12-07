@@ -148,6 +148,11 @@ public final class APIClient: Sendable {
         try await request("GET", "/api/link-preview", query: [URLQueryItem(name: "url", value: url)])
     }
 
+    /// The community's stickers.
+    public func stickers(serverId: String) async throws -> [Sticker] {
+        try await request("GET", "/api/servers/\(serverId.pathSafe)/stickers")
+    }
+
     /// The server's full-text search over the community's channels, newest first.
     public func search(serverId: String, text: String) async throws -> [Message] {
         struct Results: Decodable { let items: [Message] }

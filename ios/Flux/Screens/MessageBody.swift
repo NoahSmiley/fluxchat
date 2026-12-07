@@ -3,75 +3,80 @@ import SwiftUI
 import UIKit
 
 /// What a message body needs besides its text: who reads it (their own mentions take the mention
-/// color), the community's emoji pictures, and whether its spoilers are open.
+/// color), the community's members and emoji, and which of its spoilers are open.
 struct BodyContext: Equatable {
     var me: String
     var emoji: [String: UIImage] = [:]
-    var spoilersShown = false
+    var markup = Markup.Context()
+    /// The spoilers shown, by their number in the message (in drawing order, as the desktop
+    /// numbers them).
+    var revealed: Set<Int> = []
 }
 
-/// A message's text, drawn from Markup's blocks the way the desktop draws them: links in the
+/// A hidden spoiler is drawn as a link to this, so a tap on it reaches the row (`revealSpoiler`).
+enum SpoilerLink {
+    static let scheme = "flux-spoiler"
+
+    static func url(_ number: Int) -> URL { URL(string: "\(scheme):\(number)")! }
+
+    static func number(_ url: URL) -> Int? {
+        url.scheme == scheme ? Int(url.absoluteString.dropFirst(scheme.count + 1)) : nil
+    }
+}
+
+/// A message's text, drawn from Markdown's blocks the way the desktop draws them: links in the
 /// accent, mention pills (yours in the mention blue), code on the field color, quotes behind a
-/// rule, headings, lists and fenced code.
+/// rule, headings, subtext, nested lists, fenced code, and spoilers hidden until tapped.
 struct MessageBlocks: View {
-    let blocks: [Markup.Block]
+    let blocks: [Markdown.Block]
     let context: BodyContext
     var color: Color = Theme.textPrimary
     /// Appended to the last paragraph, as the desktop shows it.
     var edited = false
     var emojiOnly = false
+    /// The number of the first spoiler here: blocks inside a quote go on counting.
+    var firstSpoiler = 0
 
     var body: some View {
+        let starts = SpoilerCount.starts(blocks, from: firstSpoiler)
         VStack(alignment: .leading, spacing: 4) {
             ForEach(blocks.indices, id: \.self) { index in
-                block(blocks[index], last: index == blocks.count - 1)
+                block(blocks[index], last: index == blocks.count - 1, spoiler: starts[index])
             }
         }
     }
 
     @ViewBuilder
-    private func block(_ block: Markup.Block, last: Bool) -> some View {
+    private func block(_ block: Markdown.Block, last: Bool, spoiler: Int) -> some View {
         switch block {
         case .paragraph(let inline):
-            paragraph(inline, step: .lg, weight: .regular, color: color, edited: edited && last)
+            paragraph(inline, step: .lg, weight: .regular, color: color, edited: edited && last, spoiler: spoiler)
         case let .heading(level, inline):
-            paragraph(inline, step: level == 1 ? .xl2 : level == 2 ? .xl : .lg, weight: .semibold, color: color, edited: edited && last)
+            paragraph(inline, step: level == 1 ? .xl2 : level == 2 ? .xl : .lg, weight: .semibold, color: color,
+                      edited: edited && last, spoiler: spoiler)
                 .padding(.top, 4)
         case .subtext(let inline):
-            paragraph(inline, step: .xs, weight: .regular, color: Theme.textMuted, edited: edited && last)
+            paragraph(inline, step: .xs, weight: .regular, color: Theme.textMuted, edited: edited && last, spoiler: spoiler)
         case .quote(let inner):
             HStack(alignment: .top, spacing: 0) {
                 RoundedRectangle(cornerRadius: 1)
                     .fill(Theme.textPrimary.opacity(0.2))
                     .frame(width: 2)
-                MessageBlocks(blocks: inner, context: context, color: Theme.textSecondary, edited: edited && last)
+                MessageBlocks(blocks: inner, context: context, color: Theme.textSecondary, edited: edited && last, firstSpoiler: spoiler)
                     .padding(.leading, 12)
             }
             .padding(.vertical, 2)
             .fixedSize(horizontal: false, vertical: true)
-        case let .list(ordered, start, items):
-            VStack(alignment: .leading, spacing: 2) {
-                let markers = Self.markers(ordered: ordered, start: start, items: items)
-                ForEach(items.indices, id: \.self) { index in
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(markers[index])
-                            .type(.lg)
-                            .monospacedDigit()
-                            .foregroundStyle(Theme.textMuted)
-                        paragraph(items[index].blocks, step: .lg, weight: .regular, color: color,
-                                  edited: edited && last && index == items.count - 1)
-                    }
-                    .padding(.leading, CGFloat(items[index].depth) * 16)
-                }
-            }
-        case let .code(language, text):
-            CodeBlock(language: language, text: text)
+        case .list(let list):
+            ListView(list: list, depth: 0, blocks: self, edited: edited && last, spoiler: spoiler)
+        case let .code(lang, text):
+            CodeBlock(language: lang, text: text)
         }
     }
 
-    private func paragraph(_ inline: [Markup.Inline], step: TypeStep, weight: Inter.Weight, color: Color, edited: Bool) -> some View {
+    func paragraph(_ inline: [Markdown.Inline], step: TypeStep, weight: Inter.Weight, color: Color, edited: Bool, spoiler: Int) -> some View {
         let size = emojiOnly ? 40 : step.size
-        var text = InlineText(context: context, size: size, color: color).text(inline, weight: weight)
+        var text = InlineText(context: context, size: size, color: color).text(inline, weight: weight, firstSpoiler: spoiler)
         if edited {
             text = Text("\(text) \(Text("(edited)").font(Inter.font(12)).foregroundStyle(Theme.textMuted))")
         }
@@ -84,22 +89,91 @@ struct MessageBlocks: View {
             .tint(Theme.accent)
     }
 
-    /// "•" and its smaller kin by depth; numbers count within their own level.
-    static func markers(ordered: Bool, start: Int, items: [Markup.ListItem]) -> [String] {
-        var counters: [Int: Int] = [:]
-        return items.map { item in
-            for deeper in counters.keys where deeper > item.depth { counters[deeper] = nil }
-            if ordered {
-                let number = (counters[item.depth] ?? ((item.depth == 0 ? start : 1) - 1)) + 1
-                counters[item.depth] = number
-                return "\(number)."
+    /// A list and the lists under its items: "•" and its smaller kin by depth, numbers from the
+    /// list's own start.
+    private struct ListView: View {
+        let list: Markdown.List
+        let depth: Int
+        let blocks: MessageBlocks
+        let edited: Bool
+        let spoiler: Int
+
+        var body: some View {
+            var next = spoiler
+            let starts = list.items.map { item -> Int in
+                defer { next += SpoilerCount.inItem(item) }
+                return next
             }
-            return ["•", "◦", "▪"][item.depth % 3]
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(list.items.indices, id: \.self) { index in
+                    let item = list.items[index]
+                    let lastItem = index == list.items.count - 1
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(list.ordered ? "\(list.start + index)." : ["•", "◦", "▪"][depth % 3])
+                            .type(.lg)
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.textMuted)
+                        blocks.paragraph(item.children, step: .lg, weight: .regular, color: blocks.color,
+                                         edited: edited && lastItem && item.lists.isEmpty, spoiler: starts[index])
+                    }
+                    let nestedStarts = SpoilerCount.nestedStarts(item, from: starts[index])
+                    ForEach(item.lists.indices, id: \.self) { n in
+                        ListView(list: item.lists[n], depth: depth + 1, blocks: blocks,
+                                 edited: edited && lastItem && n == item.lists.count - 1, spoiler: nestedStarts[n])
+                            .padding(.leading, 16)
+                    }
+                }
+            }
         }
     }
 }
 
-/// Inline runs as one Text: styles as attributes, the community's emoji as pictures in the line.
+/// Spoilers numbered as the desktop draws them: through the blocks in order, each list item's
+/// text before the lists under it, a spoiler before what it holds.
+enum SpoilerCount {
+    static func inInline(_ nodes: [Markdown.Inline]) -> Int {
+        nodes.reduce(0) { total, node in
+            switch node {
+            case .text, .code: total
+            case .spoiler(let c): total + 1 + inInline(c)
+            case .strong(let c), .em(let c), .u(let c), .s(let c), .link(_, _, _, let c): total + inInline(c)
+            }
+        }
+    }
+
+    static func inItem(_ item: Markdown.List.Item) -> Int {
+        inInline(item.children) + item.lists.reduce(0) { $0 + inList($1) }
+    }
+
+    static func inList(_ list: Markdown.List) -> Int { list.items.reduce(0) { $0 + inItem($1) } }
+
+    static func inBlock(_ block: Markdown.Block) -> Int {
+        switch block {
+        case .paragraph(let c), .heading(_, let c), .subtext(let c): inInline(c)
+        case .list(let list): inList(list)
+        case .quote(let blocks): blocks.reduce(0) { $0 + inBlock($1) }
+        case .code: 0
+        }
+    }
+
+    static func starts(_ blocks: [Markdown.Block], from first: Int) -> [Int] {
+        var next = first
+        return blocks.map { block in
+            defer { next += inBlock(block) }
+            return next
+        }
+    }
+
+    static func nestedStarts(_ item: Markdown.List.Item, from first: Int) -> [Int] {
+        var next = first + inInline(item.children)
+        return item.lists.map { list in
+            defer { next += inList(list) }
+            return next
+        }
+    }
+}
+
+/// Inline nodes as one Text: styles as attributes, the community's emoji as pictures in the line.
 @MainActor
 struct InlineText {
     let context: BodyContext
@@ -112,13 +186,15 @@ struct InlineText {
         var underline = false
         var strike = false
         var link: URL?
-        var hidden = false
+        /// The hidden spoiler this is in: drawn as a block, and a tap shows it.
+        var hiddenIn: Int?
         var shownSpoiler = false
     }
 
-    func text(_ inline: [Markup.Inline], weight: Inter.Weight) -> Text {
+    func text(_ inline: [Markdown.Inline], weight: Inter.Weight, firstSpoiler: Int = 0) -> Text {
         var pieces: [Text] = []
         var run = AttributedString()
+        var nextSpoiler = firstSpoiler
         func flush() {
             if !run.characters.isEmpty {
                 pieces.append(Text(run))
@@ -129,8 +205,9 @@ struct InlineText {
         func add(_ string: String, _ style: Style, font: Font? = nil, foreground: Color? = nil, background: Color? = nil) {
             var piece = AttributedString(string)
             piece.font = font ?? Inter.font(size, style.weight, italic: style.italic)
-            piece.foregroundColor = style.hidden ? Theme.bgHover : (foreground ?? (style.link == nil ? color : Theme.accent))
-            if style.hidden {
+            let hidden = style.hiddenIn != nil
+            piece.foregroundColor = hidden ? Theme.bgHover : (foreground ?? (style.link == nil ? color : Theme.accent))
+            if hidden {
                 piece.backgroundColor = Theme.bgHover
             } else if style.shownSpoiler {
                 piece.backgroundColor = Theme.pressed
@@ -139,43 +216,24 @@ struct InlineText {
             }
             if style.underline { piece.underlineStyle = .single }
             if style.strike { piece.strikethroughStyle = .single }
-            // A hidden spoiler is no link: nothing in it may be read or followed until it's shown.
-            if let link = style.link, !style.hidden { piece.link = link }
+            // A hidden spoiler is no link: nothing in it may be followed until it is shown.
+            if let spoiler = style.hiddenIn {
+                piece.link = SpoilerLink.url(spoiler)
+            } else if let link = style.link {
+                piece.link = link
+            }
             run.append(piece)
         }
 
-        func walk(_ inline: [Markup.Inline], _ style: Style) {
-            for piece in inline {
+        func content(_ string: String, _ style: Style) {
+            for piece in Content.runs(string, memberNames: context.markup.memberNames, customEmoji: context.markup.customEmoji) {
                 switch piece {
-                case .text(let string):
-                    add(string, style)
-                case .bold(let inner):
-                    var next = style
-                    next.weight = .bold
-                    walk(inner, next)
-                case .italic(let inner):
-                    var next = style
-                    next.italic = true
-                    walk(inner, next)
-                case .underline(let inner):
-                    var next = style
-                    next.underline = true
-                    walk(inner, next)
-                case .strike(let inner):
-                    var next = style
-                    next.strike = true
-                    walk(inner, next)
-                case .spoiler(let inner):
-                    var next = style
-                    if context.spoilersShown { next.shownSpoiler = true } else { next.hidden = true }
-                    walk(inner, next)
-                case .code(let code):
-                    add(code, style, font: .system(size: size * 0.84, design: .monospaced),
-                        foreground: Theme.textPrimary, background: Theme.bgInput)
-                case let .link(inner, url):
-                    var next = style
-                    next.link = URL(string: url)
-                    walk(inner, next)
+                case .text(let text):
+                    add(text, style)
+                case .link(let url):
+                    var linked = style
+                    if linked.link == nil { linked.link = URL(string: url) }
+                    add(url, linked)
                 case .mention(let name):
                     let yours = ["everyone", "here", context.me.lowercased()].contains(name.lowercased())
                     var mention = style
@@ -184,12 +242,49 @@ struct InlineText {
                         foreground: yours ? Theme.mention : Theme.accent,
                         background: yours ? Theme.mention.opacity(0.18) : Theme.accentSoft)
                 case .customEmoji(let name):
-                    if let image = context.emoji[name], !style.hidden {
+                    if let image = context.emoji[name], style.hiddenIn == nil {
                         flush()
                         pieces.append(Text(Image(uiImage: Self.sized(image, to: size * 1.375))).baselineOffset(-size * 0.25))
                     } else {
                         add(":\(name):", style)
                     }
+                }
+            }
+        }
+
+        func walk(_ inline: [Markdown.Inline], _ style: Style) {
+            for node in inline {
+                var next = style
+                switch node {
+                case .text(let string):
+                    content(string, style)
+                case .code(let code):
+                    add(code, style, font: .system(size: size * 0.84, design: .monospaced),
+                        foreground: Theme.textPrimary, background: Theme.bgInput)
+                case .strong(let inner):
+                    next.weight = .bold
+                    walk(inner, next)
+                case .em(let inner):
+                    next.italic = true
+                    walk(inner, next)
+                case .u(let inner):
+                    next.underline = true
+                    walk(inner, next)
+                case .s(let inner):
+                    next.strike = true
+                    walk(inner, next)
+                case .spoiler(let inner):
+                    let number = nextSpoiler
+                    nextSpoiler += 1
+                    if next.hiddenIn == nil, !context.revealed.contains(number) {
+                        next.hiddenIn = number
+                    } else if next.hiddenIn == nil {
+                        next.shownSpoiler = true
+                    }
+                    walk(inner, next)
+                case let .link(href, _, _, inner):
+                    next.link = URL(string: href)
+                    walk(inner, next)
                 }
             }
         }

@@ -105,26 +105,39 @@ extension Links {
 
     public struct Found: Equatable, Sendable {
         public let url: String
+        /// Where the link text starts and ends, in UTF-16 offsets as the desktop counts them.
+        public let start: Int
+        public let end: Int
         /// Written as `<url>`: shown as a link, never embedded.
         public let suppressed: Bool
+
+        public init(url: String, start: Int, end: Int, suppressed: Bool) {
+            self.url = url
+            self.start = start
+            self.end = end
+            self.suppressed = suppressed
+        }
     }
 
-    /// Every http(s) link in `text`, in order. A link runs to whitespace or an angle bracket, less
-    /// trailing punctuation and brackets it didn't open.
+    /// Every http(s) link in `text`, in order (lib/links.ts findLinks). A link runs to whitespace
+    /// or an angle bracket, less trailing punctuation and brackets it didn't open.
     public static func find(_ text: String) -> [Found] {
+        let s = U16(text)
         var found: [Found] = []
-        var from = text.startIndex
-        while let scheme = text.range(of: "https?://", options: .regularExpression, range: from..<text.endIndex) {
-            let start = scheme.lowerBound
-            let stop = text[start...].firstIndex { $0.isWhitespace || $0 == "<" || $0 == ">" } ?? text.endIndex
-            let url = trim(String(text[start..<stop]))
-            let end = text.index(start, offsetBy: url.count)
-            from = end > start ? end : text.index(after: start)
+        var from = 0
+        while true {
+            let http = s.index(of: "http://", from: from)
+            let https = s.index(of: "https://", from: from)
+            let start = [http, https].filter { $0 >= 0 }.min() ?? -1
+            if start < 0 { return found }
+            var stop = start
+            while stop < s.count, !Chars.isAddressStop(s.u[stop]) { stop += 1 }
+            let url = trim(s.text(start, stop))
+            let end = start + url.utf16.count
+            from = max(end, start + 1)
             guard parses(url) else { continue }
-            let opened = start > text.startIndex && text[text.index(before: start)] == "<"
-            found.append(Found(url: url, suppressed: opened && end < text.endIndex && text[end] == ">"))
+            found.append(Found(url: url, start: start, end: end, suppressed: s[start - 1] == 0x3C && s[end] == 0x3E))
         }
-        return found
     }
 
     /// The links that get embeds: outside code, not suppressed, each once, at most five.

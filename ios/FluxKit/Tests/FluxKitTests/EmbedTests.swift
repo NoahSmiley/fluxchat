@@ -69,8 +69,8 @@ import Testing
         #expect(Links.embedLinks("ftp://a.example/file").isEmpty)
         #expect(Links.embedLinks("javascript:alert(1)").isEmpty)
         #expect(Links.find("a <https://x.example/p> b https://y.example.") == [
-            Links.Found(url: "https://x.example/p", suppressed: true),
-            Links.Found(url: "https://y.example", suppressed: false),
+            Links.Found(url: "https://x.example/p", start: 3, end: 22, suppressed: true),
+            Links.Found(url: "https://y.example", start: 26, end: 43, suppressed: false),
         ])
         // renderMessage.ts leaves code out before looking.
         #expect(Links.embedLinks("`https://a.example/code` ```\nhttps://a.example/fenced\n``` https://a.example/out") == ["https://a.example/out"])

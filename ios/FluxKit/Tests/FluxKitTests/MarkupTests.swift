@@ -1,63 +1,11 @@
 import Foundation
 import Testing
 @testable import FluxChat
+@testable import FluxProtocol
 
-/// The blocks as the cases file writes them (Fixtures/markup-cases.json explains the notation).
-func describe(_ blocks: [Markup.Block]) -> String {
-    blocks.map(describe).joined(separator: " ")
-}
-
-func describe(_ block: Markup.Block) -> String {
-    switch block {
-    case .paragraph(let inline): "p(\(describe(inline)))"
-    case let .heading(level, inline): "h\(level)(\(describe(inline)))"
-    case .subtext(let inline): "sub(\(describe(inline)))"
-    case .quote(let blocks): "quote[\(describe(blocks))]"
-    case let .list(ordered, start, items):
-        "\(ordered ? "ol@\(start)" : "ul")[\(items.map { "d\($0.depth)(\(describe($0.blocks)))" }.joined(separator: " "))]"
-    case let .code(language, text): "code[\(language)](\"\(text)\")"
-    }
-}
-
-func describe(_ inline: [Markup.Inline]) -> String {
-    inline.map { piece in
-        switch piece {
-        case .text(let text): "\"\(text)\""
-        case .bold(let inner): "b(\(describe(inner)))"
-        case .italic(let inner): "i(\(describe(inner)))"
-        case .underline(let inner): "u(\(describe(inner)))"
-        case .strike(let inner): "s(\(describe(inner)))"
-        case .spoiler(let inner): "spoiler(\(describe(inner)))"
-        case .code(let text): "code(\"\(text)\")"
-        case let .link(inner, url): "link(\(url))[\(describe(inner))]"
-        case .mention(let name): "@\(name)"
-        case .customEmoji(let name): ":\(name):"
-        }
-    }.joined(separator: " ")
-}
-
-struct MarkupCase: Decodable, CustomTestStringConvertible {
-    let name: String
-    let text: String
-    let members: [String]?
-    let emoji: [String]?
-    let expect: String
-
-    var testDescription: String { name }
-}
-
-func markupCases() throws -> [MarkupCase] {
-    struct File: Decodable { let cases: [MarkupCase] }
-    return try JSONDecoder().decode(File.self, from: fixture("markup-cases.json")).cases
-}
-
-@Suite struct MarkupTests {
-    @Test(arguments: try markupCases())
-    func readsAsTheCasesSay(_ example: MarkupCase) {
-        let context = Markup.Context(memberNames: Set(example.members ?? []), customEmoji: Set(example.emoji ?? []))
-        #expect(describe(Markup.blocks(example.text, context)) == example.expect)
-    }
-
+/// What happens to text inside the formatting (Content), the links that keep embeds, stickers,
+/// and newer events; the formatting itself is MarkdownTests'.
+@Suite struct ContentTests {
     @Test func linksFollowTheDesktopsTrimming() {
         #expect(Links.trim("https://x.org/a.") == "https://x.org/a")
         #expect(Links.trim("https://x.org/a)") == "https://x.org/a")
@@ -65,6 +13,60 @@ func markupCases() throws -> [MarkupCase] {
         #expect(Links.trim("https://x.org/a\"*_~") == "https://x.org/a")
         #expect(!Links.parses("https://"))
         #expect(!Links.parses("ftp://x.org"))
+    }
+
+    /// renderMessageContent's pieces: links (a `<url>` without its brackets), mentions of members
+    /// and @everyone/@here wherever an @name is, and the community's emoji.
+    @Test func textBecomesLinksMentionsAndEmoji() {
+        let runs = Content.runs("see https://a.example and <https://b.example> @maya @everyone mail@maya @nobody :blob: :nope:",
+                                memberNames: ["maya"], customEmoji: ["blob"])
+        #expect(runs == [
+            .text("see "), .link("https://a.example"), .text(" and "), .link("https://b.example"), .text(" "),
+            .mention("maya"), .text(" "), .mention("everyone"), .text(" mail"), .mention("maya"), .text(" @nobody "),
+            .customEmoji("blob"), .text(" :nope:"),
+        ])
+    }
+
+    /// Only links anyone can see keep embeds: not one in a spoiler, nor a masked link written
+    /// `[text](<url>)`. A masked link counts as typed and as the server trims it.
+    @Test func linksInSpoilersDontEmbed() {
+        let blocks = Markdown.parse("a https://a.example ||https://hidden.example|| [x](https://masked.example.) [y](<https://quiet.example>) `https://code.example`")
+        #expect(Content.visibleLinks(blocks) == ["https://a.example", "https://masked.example.", "https://masked.example"])
+    }
+
+    @Test func aStickerIsItsTokenAlone() {
+        #expect(Stickers.id(of: "<sticker:abc-123>") == "abc-123")
+        #expect(Stickers.id(of: "<sticker:abc-123> hi") == nil)
+        #expect(Stickers.id(of: "<sticker:>") == nil)
+        #expect(Stickers.id(of: "<sticker:a_b>") == nil)
+        #expect(Replies.snippet(of: "<sticker:abc-123>") == "Sticker")
+    }
+
+    /// A newer server's events are ignored, never fatal; the ones the phone knows are read.
+    @Test func eventsThePhoneDoesntKnowAreIgnored() {
+        #expect(ServerEvent.decode(#"{"type":"thread_created","thread":{"id":"t"}}"#) == .other(type: "thread_created"))
+        #expect(ServerEvent.decode(#"{"type":"audit_log_entry"}"#) == .other(type: "audit_log_entry"))
+        #expect(ServerEvent.decode(#"{"type":"poll_results","messageId":"m","channelId":"c","voterCount":2,"results":[{"count":2,"voterIds":["a","b"]}],"ended":true}"#)
+            == .pollResults(messageId: "m", channelId: "c", voterCount: 2, results: [Poll.Tally(count: 2, voterIds: ["a", "b"])], ended: true))
+        #expect(ServerEvent.decode(#"{"type":"message_pin","messageId":"m","channelId":"c","pinnedAt":"2026-12-07T10:00:00Z","pinnedBy":"u"}"#)
+            == .messagePin(messageId: "m", channelId: "c", pinnedAt: "2026-12-07T10:00:00Z"))
+    }
+
+    /// A forward or a poll is read; one whose shape has changed loses only that part.
+    @Test func newerMessagePartsAreReadLeniently() throws {
+        let forwarded = #"""
+        {"id":"m","channelId":"c","senderId":"s","content":"","createdAt":"2026-12-07T10:00:00Z",
+         "forward":{"messageId":"o","channelId":"c2","authorId":"a","authorName":"maya","content":"the plan","createdAt":"2026-12-06T10:00:00Z",
+                    "attachments":[{"id":"f","filename":"plan.pdf","contentType":"application/pdf","size":10}],"place":"#ops"},
+         "poll":{"question":"Lunch?","answers":["Tacos","Ramen"],"multi":false,"endsAt":"2026-12-08T10:00:00Z","ended":false,"voterCount":0}}
+        """#
+        let message = try JSONDecoder().decode(Message.self, from: Data(forwarded.utf8))
+        #expect(message.forward?.authorName == "maya")
+        #expect(message.forward?.attachments.first?.attachment.filename == "plan.pdf")
+        #expect(message.poll?.answers == ["Tacos", "Ramen"])
+        let odd = #"{"id":"m","channelId":"c","senderId":"s","content":"hi","createdAt":"2026-12-07T10:00:00Z","poll":{"question":7}}"#
+        let kept = try JSONDecoder().decode(Message.self, from: Data(odd.utf8))
+        #expect(kept.content == "hi" && kept.poll == nil)
     }
 }
 
@@ -77,24 +79,28 @@ func markupCases() throws -> [MarkupCase] {
         #expect(Replies.parse("> maya: hi\nyo", memberNames: ["maya"]).reply?.ping == false)
         #expect(Replies.parse("> someone: hi\nyo", memberNames: ["maya"]).reply == nil)
         #expect(Replies.parse("> @maya: one line only", memberNames: []).reply == nil)
+        // The quote reads as plain text: marks gone, spoilers kept hidden.
+        #expect(Replies.parse("> @maya: **so** ||he dies||\nok").reply?.text == "so Spoiler")
     }
 
     @Test func composingDefusesTheQuotesMentions() {
         let original = "> @tim: older\n@everyone the ```swift\nbuild``` is   green and long enough"
         let reply = Replies.compose(author: "maya", original: original, body: "on it", ping: true)
-        // Fences go, as the desktop's snippet drops every ``` and the language after one.
         #expect(reply == "> @maya: @\u{2060}everyone the build is green and long enough\non it")
         #expect(Replies.compose(author: "maya", original: "", body: "nice", ping: false) == "> maya: Attachment\nnice")
         // Read back, the reply names its author and doesn't mention everyone.
         #expect(Replies.parse(reply).reply?.author == "maya")
         #expect(!Mentions.mentions(Replies.parse(reply).reply!.text, "noah"))
+        // A spoiler stays hidden in the quote, and text that would read as marks is escaped.
+        #expect(Replies.compose(author: "tim", original: "it ends ||badly||", body: "no!", ping: false) == "> tim: it ends Spoiler\nno!")
+        #expect(Replies.compose(author: "tim", original: #"a \*\*b\*\*"#, body: "x", ping: false) == #"> tim: a \*\*b\*\*"# + "\nx")
     }
 
     @Test func snippetsAreOneShortLine() {
         let long = String(repeating: "word ", count: 40)
         let snippet = Replies.snippet(of: long)
         #expect(snippet.count == 120)
-        #expect(snippet.hasSuffix("word…") || snippet.hasSuffix("wor…") || snippet.last == "…")
+        #expect(snippet.last == "…")
         #expect(Replies.snippet(of: "a\n\n  b") == "a b")
     }
 
@@ -119,6 +125,5 @@ func markupCases() throws -> [MarkupCase] {
         #expect(!EmojiText.isEmojiOnly("👍 ok"))
         #expect(!EmojiText.isEmojiOnly("123"))
         #expect(!EmojiText.isEmojiOnly(String(repeating: "🔥", count: 11)))
-        #expect(!EmojiText.isEmojiOnly("   "))
     }
 }

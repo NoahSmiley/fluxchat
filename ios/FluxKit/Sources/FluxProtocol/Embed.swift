@@ -118,6 +118,17 @@ struct Lossy<Element: Decodable>: Decodable {
     }
 }
 
+/// A community's sticker (crates/server/src/routes/stickers.rs): a picture people send whole.
+public struct Sticker: Decodable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let name: String
+    public let attachmentId: String
+    public let filename: String
+    public let contentType: String
+    public let width: Int?
+    public let height: Int?
+}
+
 /// What `POST /api/upload` answers: the stored file, not yet part of a message.
 public struct UploadedFile: Decodable, Sendable, Equatable {
     public let id: String

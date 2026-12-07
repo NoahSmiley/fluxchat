@@ -140,7 +140,8 @@ private struct SearchResultRow: View {
     var body: some View {
         let context = chat.markupContext
         let body = Replies.parse(message.content, memberNames: context.memberNames).body
-        let blocks = body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : Markup.blocks(body, context)
+        let blocks = body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? [] : Markdown.parse(body) { context.customEmoji.contains($0) }
         let when = Timestamp.parse(message.createdAt).map(relativeTime) ?? ""
         VStack(alignment: .leading, spacing: 6) {
             Text("#\(chat.channel(message.channelId)?.name ?? "channel")\(when.isEmpty ? "" : " \u{00B7} \(when)")")
@@ -155,7 +156,7 @@ private struct SearchResultRow: View {
                     if !blocks.isEmpty {
                         MessageBlocks(
                             blocks: blocks,
-                            context: BodyContext(me: chat.name(of: chat.me.id), emoji: [:], spoilersShown: false),
+                            context: BodyContext(me: chat.name(of: chat.me.id), markup: context),
                             edited: message.editedAt != nil,
                             emojiOnly: false
                         )

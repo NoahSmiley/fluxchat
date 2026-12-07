@@ -20,12 +20,18 @@ struct ChatRow: Identifiable, Equatable {
 /// A message as its text reads: worked out once per message and kept, not on every redraw.
 struct ParsedMessage: Equatable {
     let reply: ReplyQuote?
-    let blocks: [Markup.Block]
+    let blocks: [Markdown.Block]
     let emojiOnly: Bool
     let mentionsMe: Bool
-    let hasSpoilers: Bool
-    /// The links that get embeds (outside code, not written `<url>`, at most five).
+    /// The links that get embeds: outside code, not written `<url>`, at most five, and none a
+    /// spoiler hides.
     let links: [String]
+    /// The links anyone can see without revealing a spoiler: only their embeds show.
+    let visibleLinks: Set<String>
+    /// `<sticker:ID>`: the message is that sticker.
+    let sticker: String?
+    /// A forwarded message's own text.
+    let forwardBlocks: [Markdown.Block]
     /// The text is one link and nothing else: an embed that stands in for it hides it.
     let linkOnly: Bool
 }
@@ -51,6 +57,9 @@ struct MessageRowModel: Equatable {
     /// The server's embeds, laid out; nil until it has unfurled the message's links.
     let embeds: [EmbedLayout]?
     let media: RowMedia
+    let sticker: StickerArt?
+    /// A forwarded message's files.
+    let forwardFiles: [AttachmentFile]
 
     /// An embed stands in for the link the text is made of, as on the desktop: the text hides.
     @MainActor
@@ -82,6 +91,7 @@ struct MessageListActions {
     var toggleReaction: (String, Message) -> Void = { _, _ in }
     var view: (Viewing) -> Void = { _ in }
     var openFile: (AttachmentFile) -> Void = { _ in }
+    var vote: (Int, Message) -> Void = { _, _ in }
 }
 
 /// The message list. A collection view drawn upside down, the way chat lists are built: it
@@ -269,7 +279,12 @@ struct DayDivider: View {
 struct MessageRowView: View {
     let model: MessageRowModel
     let actions: MessageListActions
-    @State private var spoilersShown = false
+    /// The spoilers shown here, by number; each opens on its own tap.
+    @State private var revealed: Set<Int> = []
+
+    private var context: BodyContext {
+        BodyContext(me: model.body.me, emoji: model.body.emoji, markup: model.body.markup, revealed: revealed)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -300,14 +315,22 @@ struct MessageRowView: View {
                                 .foregroundStyle(Theme.textMuted)
                         }
                     }
-                    if !model.parsed.blocks.isEmpty, !model.embedStandsIn {
+                    if model.parsed.sticker != nil {
+                        StickerView(art: model.sticker)
+                    } else if !model.parsed.blocks.isEmpty, !model.embedStandsIn {
                         MessageBlocks(
                             blocks: model.parsed.blocks,
-                            context: BodyContext(me: model.body.me, emoji: model.body.emoji, spoilersShown: spoilersShown),
+                            context: context,
                             edited: model.message.editedAt != nil,
                             emojiOnly: model.parsed.emojiOnly
                         )
-                        .modifier(RevealOnTap(active: model.parsed.hasSpoilers && !spoilersShown) { spoilersShown = true })
+                    }
+                    if let forward = model.message.forward {
+                        ForwardView(forward: forward, blocks: model.parsed.forwardBlocks, files: model.forwardFiles,
+                                    context: context, media: model.media, actions: actions)
+                    }
+                    if let poll = model.message.poll {
+                        PollView(poll: poll, me: model.me) { actions.vote($0, model.message) }
                     }
                     if !model.files.isEmpty {
                         MessageAttachments(files: model.files, media: model.media, actions: actions)
@@ -336,27 +359,17 @@ struct MessageRowView: View {
             }
         }
         .contentShape(Rectangle())
+        // A hidden spoiler is a link to itself: a tap shows it; other links open as usual.
+        .environment(\.openURL, OpenURLAction { url in
+            guard let number = SpoilerLink.number(url) else { return .systemAction }
+            revealed.insert(number)
+            return .handled
+        })
         .onLongPressGesture(minimumDuration: 0.35) { actions.openActions(model.message) }
         .accessibilityAction(named: "Message actions") { actions.openActions(model.message) }
     }
 }
 
-/// While a message hides spoilers, a tap on its text shows them; after that its links work as usual.
-struct RevealOnTap: ViewModifier {
-    let active: Bool
-    let reveal: () -> Void
-
-    func body(content: Content) -> some View {
-        if active {
-            content
-                .contentShape(Rectangle())
-                .onTapGesture(perform: reveal)
-                .accessibilityAction(named: "Show spoilers", reveal)
-        } else {
-            content
-        }
-    }
-}
 
 /// A reply's quote, above its header: the quoted person's picture and name, and the first line
 /// of what they said, joined to the avatar by a spine.

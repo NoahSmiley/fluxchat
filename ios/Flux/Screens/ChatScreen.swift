@@ -179,7 +179,8 @@ struct ChatScreen: View {
                 case .video(let url): Presenter.play(url)
                 }
             },
-            openFile: { file in open(file) }
+            openFile: { file in open(file) },
+            vote: { [chat] answer, message in chat.vote(answer, in: message) }
         )
     }
 
@@ -220,7 +221,7 @@ struct ChatScreen: View {
         guard let history else { return [] }
         let context = chat.markupContext
         let me = chat.name(of: chat.me.id)
-        let body = BodyContext(me: me, emoji: emojiImages)
+        let body = BodyContext(me: me, emoji: emojiImages, markup: context)
         // The row's gutter: 16 each side, the 40-point avatar and 16 beside it.
         let media = RowMedia(api: session.api, previews: session.previews, width: max(200, listWidth - 88))
         var rows: [ChatRow] = []
@@ -249,8 +250,16 @@ struct ChatScreen: View {
                     parsed: parsed,
                     replyAvatar: replyAuthor?.image,
                     body: body,
-                    embeds: message.embeds?.compactMap(EmbedLayout.layout),
-                    media: media
+                    // Not one for a link a spoiler hides.
+                    embeds: message.embeds?.filter { parsed.visibleLinks.contains($0.url) }.compactMap(EmbedLayout.layout),
+                    media: media,
+                    sticker: parsed.sticker.flatMap { chat.stickers[$0] }.map { sticker in
+                        StickerArt(name: sticker.name, url: session.api.baseURL.appending(path: "api/files/\(sticker.attachmentId)/\(sticker.filename)"),
+                                   width: sticker.width, height: sticker.height)
+                    },
+                    forwardFiles: (message.forward?.attachments ?? []).map {
+                        AttachmentFile(attachment: $0.attachment, url: session.api.fileURL($0.attachment))
+                    }
                 ))))
                 afterDivider = false
             }
@@ -281,37 +290,25 @@ final class ParseCache {
         let key = hasher.finalize()
         if let entry = entries[message.id], entry.content == message.content, entry.key == key { return entry.parsed }
         let (reply, body) = Replies.parse(message.content, memberNames: context.memberNames)
-        let blocks = body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : Markup.blocks(body, context)
+        // Attachment-only messages carry a single space: no empty line for it.
+        let blocks = body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? [] : Markdown.parse(body) { context.customEmoji.contains($0) }
+        let visible = Content.visibleLinks(blocks)
         let parsed = ParsedMessage(
             reply: reply,
             blocks: blocks,
             emojiOnly: EmojiText.isEmojiOnly(body, customEmoji: context.customEmoji),
             mentionsMe: Replies.mentionsMe(message.content, username: me, memberNames: context.memberNames),
-            hasSpoilers: blocks.contains(where: Self.hasSpoiler),
-            links: Links.embedLinks(body),
+            links: Links.embedLinks(body).filter(visible.contains),
+            visibleLinks: visible,
+            sticker: Stickers.id(of: body),
+            forwardBlocks: message.forward.map { Markdown.parse($0.content) { context.customEmoji.contains($0) } } ?? [],
             linkOnly: Links.isOnlyLink(body)
         )
         entries[message.id] = (message.content, key, parsed)
         return parsed
     }
 
-    private static func hasSpoiler(_ block: Markup.Block) -> Bool {
-        switch block {
-        case .paragraph(let inline), .heading(_, let inline), .subtext(let inline): inline.contains(where: hasSpoiler)
-        case .quote(let blocks): blocks.contains(where: hasSpoiler)
-        case .list(_, _, let items): items.contains { $0.blocks.contains(where: hasSpoiler) }
-        case .code: false
-        }
-    }
-
-    private static func hasSpoiler(_ inline: Markup.Inline) -> Bool {
-        switch inline {
-        case .spoiler: true
-        case .bold(let inner), .italic(let inner), .underline(let inner), .strike(let inner), .link(let inner, _):
-            inner.contains(where: hasSpoiler)
-        default: false
-        }
-    }
 }
 
 enum ComposerMode: Equatable {

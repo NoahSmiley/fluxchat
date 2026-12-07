@@ -14,10 +14,12 @@ public enum ClientEvent: Encodable, Sendable, Equatable {
     case typingStart(channelId: String)
     case typingStop(channelId: String)
     case updateStatus(status: String)
+    /// The answers this person chooses (by index; one unless the poll takes several).
+    case pollVote(messageId: String, answers: [Int])
     case ping
 
     private enum Key: String, CodingKey {
-        case type, channelId, messageId, content, attachmentIds, emoji, status
+        case type, channelId, messageId, content, attachmentIds, emoji, status, answers
     }
 
     public var type: String {
@@ -32,6 +34,7 @@ public enum ClientEvent: Encodable, Sendable, Equatable {
         case .typingStart: "typing_start"
         case .typingStop: "typing_stop"
         case .updateStatus: "update_status"
+        case .pollVote: "poll_vote"
         case .ping: "ping"
         }
     }
@@ -57,6 +60,9 @@ public enum ClientEvent: Encodable, Sendable, Equatable {
             try c.encode(channelId, forKey: .channelId)
         case let .updateStatus(status):
             try c.encode(status, forKey: .status)
+        case let .pollVote(messageId, answers):
+            try c.encode(messageId, forKey: .messageId)
+            try c.encode(answers, forKey: .answers)
         case .ping:
             break
         }

@@ -10,6 +10,11 @@ public protocol ChatService: Sendable {
     func customEmojis(serverId: String) async throws -> [CustomEmoji]
     func emojiFavorites() async throws -> EmojiFavorites
     func messages(channelId: String, before cursor: String?) async throws -> MessagesPage
+    func stickers(serverId: String) async throws -> [Sticker]
+}
+
+extension ChatService {
+    public func stickers(serverId: String) async throws -> [Sticker] { [] }
 }
 
 extension APIClient: ChatService {}
@@ -56,6 +61,8 @@ public final class ChatStore {
     public private(set) var channels: [Channel] = []
     public private(set) var members: [String: Member] = [:]
     public private(set) var customEmojis: [CustomEmoji] = []
+    /// The community's stickers, which `<sticker:ID>` messages show.
+    public private(set) var stickers: [String: Sticker] = [:]
     /// The standard emoji this person favorited, most recent first.
     public private(set) var favoriteEmoji: [String] = []
     public private(set) var state: LoadState = .loading
@@ -129,6 +136,7 @@ public final class ChatStore {
         subscribeToText()
         // The rest only adds to what shows; the channels work without it.
         if let emojis = try? await service.customEmojis(serverId: community.id) { customEmojis = emojis }
+        await loadStickers()
         if let favorites = try? await service.emojiFavorites() { favoriteEmoji = favorites.standard }
     }
 
@@ -413,6 +421,18 @@ public final class ChatStore {
             if community?.id == serverId { community?.name = name }
         case .error(let message):
             notice = message
+        case let .messagePin(messageId, _, pinnedAt):
+            updateMessage(messageId) { $0.pinnedAt = pinnedAt }
+        case let .pollUpdate(messageId, _, voterCount):
+            updateMessage(messageId) { $0.poll?.voterCount = voterCount }
+        case let .pollResults(messageId, _, voterCount, results, ended):
+            updateMessage(messageId) {
+                $0.poll?.voterCount = voterCount
+                $0.poll?.results = results
+                $0.poll?.ended = ended
+            }
+        case .stickersChanged(let serverId):
+            if serverId == community?.id { Task { await loadStickers() } }
         case .voiceState, .other:
             break
         }
@@ -435,6 +455,18 @@ public final class ChatStore {
 
     private func channelOf(message id: String) -> String? {
         histories.first { $0.value.messages.contains { $0.id == id } }?.key
+    }
+
+    private func loadStickers() async {
+        guard let community, let list = try? await service.stickers(serverId: community.id) else { return }
+        stickers = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Votes in a poll: the answer's index (a poll that takes several gets one at a time here).
+    @discardableResult
+    public func vote(_ answer: Int, in message: Message) -> Bool {
+        guard let poll = message.poll, !poll.ended, poll.answers.indices.contains(answer), let gateway else { return false }
+        return gateway.send(.pollVote(messageId: message.id, answers: [answer]))
     }
 
     private func updateMessage(_ id: String, _ change: (inout Message) -> Void) {
