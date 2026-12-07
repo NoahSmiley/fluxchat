@@ -322,6 +322,44 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
   the room, and members can favorite sounds.
 - **Emoji.** Custom emoji are per community; both custom and standard emoji can be favorited.
 
+## iPhone app (`ios/`)
+
+SwiftUI for iOS 18 and later, generated with XcodeGen from `ios/project.yml` (bundle `me.athion.flux`,
+team 8656625Z2P). It has Athion sign-in, the channel list, history and live messages, sending and
+reactions; voice, DMs and push come later.
+
+- **FluxKit** (`ios/FluxKit`) is a Swift package whose tests run on the Mac with `swift test`.
+  `FluxProtocol` holds the server's JSON (models, gateway events both ways, REST) and the gateway
+  connection. `FluxChat` holds the chat state: channels, members, and each opened channel's history and
+  reactions. It merges REST pages and gateway events by message id, as the desktop's store does. The
+  decoding tests read fixtures recorded from a real server (`ios/scripts/record-fixtures.mjs`). With
+  `FLUX_TEST_SERVER` set, live tests run two people through a development server.
+- **Sign-in** is the desktop's Athion flow (`/api/auth/sso/initiate`, then `/poll` every two seconds).
+  - Athion's page opens in `ASWebAuthenticationSession`, which shares Safari's cookies. Athion's page
+    ends on "You can close this tab", so the app closes the sheet itself when the poll returns the
+    session.
+  - The token is kept in the Keychain, on this device only, readable after the first unlock.
+  - Debug builds also offer Sign in locally.
+- **Gateway.** One `URLSessionWebSocketTask`, with the token in `Authorization`.
+  - Keepalive: the server answers WebSocket pings but never the app-level `ping`. So a WebSocket ping
+    goes out every 20 seconds and must be answered within 10.
+  - Reconnecting: with backoff from 0.5 to 30 seconds, and at once when the network changes or the app
+    returns to the screen. The socket is closed cleanly when the app leaves the screen.
+  - On every connect the app joins every text channel, as the desktop does, and reloads the open
+    channel.
+- **The message list** is a collection view drawn upside down, with rows in SwiftUI
+  (`UIHostingConfiguration`). It opens at the newest message, and older pages load above it without
+  moving what is on screen.
+- **Design.**
+  - The tokens are `ios/Flux/Design/Theme.swift`.
+  - Inter's variable font is used with its weight and optical size set as the browser sets them.
+  - Lucide icons are drawn at stroke 1.75 (`ios/scripts/icons.mjs`).
+  - The app icon is the desktop's mark (`ios/scripts/app-icon.swift`).
+- **Checking it.** `ios/scripts/selftest.sh` regenerates the project and starts a private server with a
+  fake Athion on 127.0.0.1:5250 and 5251 (`ios/scripts/devstack.sh`). It then runs FluxKit's tests and
+  the app's end-to-end UI test in a simulator, and prints `failures=0`. Debug builds talk to
+  127.0.0.1:5250 (`-FluxServerURL` points them elsewhere); release builds talk to flux.athion.me.
+
 ## Deployment and releases
 
 - **Server.** `Dockerfile` builds a slim image containing `flux-server` and `yt-dlp`, and
