@@ -241,15 +241,16 @@ pub async fn sso_poll(
     Ok(([(SET_COOKIE, cookie)], Json(body)).into_response())
 }
 
-/// Whether `session` of `user_id` may start an approval now, counting it if so. Each of the
-/// account's computers (a session the latest version seals) has a budget of its own; every other
-/// session (a fresh sign-in, an old app) one of its own and one all of them share; and the user
-/// as a whole a ceiling, to keep Athion's budget for everyone else. A computer's first starts in a
-/// minute never wait on that ceiling: no other session, however many, holds off the person's own
-/// computer, as when it removes the stolen one.
+/// Whether `session` of `user_id` may start an approval now, counting it if so. Each computer (a
+/// session that said which computer it is, sealed in the backup or not yet: one locked, setting
+/// up or starting over) has a budget of its own; every session that never said (a fresh sign-in,
+/// an old app) one of its own and one all of those share; and the user as a whole a ceiling, to
+/// keep Athion's budget for everyone else. A computer's first starts in a minute never wait on
+/// that ceiling: no other session, however many, holds off the person's own computer, as when it
+/// removes the stolen one, sets up or starts over.
 async fn approval_start_allowed(state: &AppState, user_id: &str, session: &str) -> AppResult<bool> {
     let (limits, config) = (&state.limits, &state.config);
-    let computer = crate::routes::keys::sealed_device(&state.db, user_id, session).await?;
+    let computer = crate::routes::keys::bound_device(&state.db, user_id, session).await?;
     let own = match &computer {
         Some(device) => format!("approval-start:computer:{user_id}:{device}"),
         None => format!("approval-start:session:{}", STANDARD.encode(Sha256::digest(session.as_bytes()))),
