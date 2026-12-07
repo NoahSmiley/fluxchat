@@ -9,12 +9,8 @@ pub struct VoiceSettings {
     /// Device id from [`crate::DeviceInfo::id`]; `None` follows the system default.
     pub input_device: Option<String>,
     pub output_device: Option<String>,
-    /// Noise model id (see [`crate::models`]).
-    pub noise_model: String,
-    /// The user picked the model. An automatic choice (the default) may be
-    /// replaced by the light model on a machine too slow for it; a manual
-    /// one never is.
-    pub noise_model_manual: bool,
+    /// Noise suppression (DPDFNet-2) on or off.
+    pub noise_suppression: bool,
     pub echo_cancellation: bool,
     pub auto_gain_control: bool,
     /// Transmit only while speaking (the engine's speech gate).
@@ -31,8 +27,7 @@ impl Default for VoiceSettings {
         Self {
             input_device: None,
             output_device: None,
-            noise_model: flux_audio::engine::default_model().id().to_string(),
-            noise_model_manual: false,
+            noise_suppression: true,
             echo_cancellation: true,
             auto_gain_control: true,
             voice_gating: false,
@@ -43,15 +38,15 @@ impl Default for VoiceSettings {
     }
 }
 
-/// A partial update; absent fields stay as they are. An empty device id
-/// selects the system default.
+/// A partial update; absent fields stay as they are, and fields this
+/// version does not know (an older client's `noiseModel`) are ignored. An
+/// empty device id selects the system default.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsPatch {
     pub input_device: Option<String>,
     pub output_device: Option<String>,
-    pub noise_model: Option<String>,
-    pub noise_model_manual: Option<bool>,
+    pub noise_suppression: Option<bool>,
     pub echo_cancellation: Option<bool>,
     pub auto_gain_control: Option<bool>,
     pub voice_gating: Option<bool>,
@@ -73,14 +68,8 @@ impl VoiceSettings {
         if let Some(v) = p.output_device {
             self.output_device = device(v);
         }
-        if let Some(v) = p.noise_model {
-            self.noise_model = v;
-        }
-        if let Some(v) = p.noise_model_manual {
-            self.noise_model_manual = v;
-        }
-        if !self.noise_model_manual {
-            self.noise_model = flux_audio::engine::default_model().id().to_string();
+        if let Some(v) = p.noise_suppression {
+            self.noise_suppression = v;
         }
         if let Some(v) = p.echo_cancellation {
             self.echo_cancellation = v;
@@ -102,12 +91,13 @@ impl VoiceSettings {
         }
     }
 
-    /// The model to run: the chosen one if it is known, otherwise the
-    /// default.
+    /// What the settings ask the engine to run: DPDFNet-2, or nothing.
     pub fn model(&self) -> NsModel {
-        self.noise_model
-            .parse::<NsModel>()
-            .unwrap_or_else(|_| flux_audio::engine::default_model())
+        if self.noise_suppression {
+            NsModel::DpdfNet2
+        } else {
+            NsModel::Off
+        }
     }
 
     /// The speech detector (Silero VAD, as in the browser path).
@@ -131,30 +121,33 @@ mod tests {
         let mut s = VoiceSettings::default();
         s.apply(
             serde_json::from_str(
-                r#"{"inputDevice":"coreaudio:mic","micVolume":5,"noiseModel":"rnnoise","noiseModelManual":true}"#,
+                r#"{"inputDevice":"coreaudio:mic","micVolume":5,"noiseSuppression":false}"#,
             )
             .unwrap(),
         );
         assert_eq!(s.input_device.as_deref(), Some("coreaudio:mic"));
         assert_eq!(s.mic_volume, 2.0);
-        assert_eq!(s.model(), NsModel::RnNoise);
-        s.apply(serde_json::from_str(r#"{"inputDevice":""}"#).unwrap());
+        assert_eq!(s.model(), NsModel::Off);
+        s.apply(serde_json::from_str(r#"{"inputDevice":"","noiseSuppression":true}"#).unwrap());
         assert_eq!(s.input_device, None);
+        assert_eq!(s.model(), NsModel::DpdfNet2);
     }
 
+    /// Settings saved when there was a choice of models still apply: a
+    /// model that is gone (or any model) means the default, noise
+    /// suppression on, without an error.
     #[test]
-    fn unknown_models_fall_back_to_the_default() {
-        let s = VoiceSettings {
-            noise_model: "nonsense".into(),
-            ..Default::default()
-        };
-        assert_eq!(s.model(), flux_audio::engine::default_model());
-    }
-
-    #[test]
-    fn an_automatic_choice_always_means_the_default() {
-        let mut s = VoiceSettings::default();
-        s.apply(serde_json::from_str(r#"{"noiseModel":"rnnoise"}"#).unwrap());
-        assert_eq!(s.noise_model, "dpdfnet2");
+    fn a_removed_model_lands_on_the_default() {
+        assert!(VoiceSettings::default().noise_suppression);
+        for old in [
+            r#"{"noiseModel":"deepfilternet3","noiseModelManual":true,"micVolume":0.5}"#,
+            r#"{"noiseModel":"rnnoise","noiseModelManual":true}"#,
+            r#"{"noiseModel":"webrtc"}"#,
+        ] {
+            let mut s = VoiceSettings::default();
+            let patch: SettingsPatch = serde_json::from_str(old).unwrap();
+            s.apply(patch);
+            assert_eq!(s.model(), NsModel::DpdfNet2, "{old}");
+        }
     }
 }

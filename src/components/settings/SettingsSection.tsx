@@ -47,16 +47,17 @@ export function SettingsRow({ label, description, htmlFor, children, below, alig
 }
 
 /** A row whose control is an on/off switch; the label names the switch and toggles it. */
-export function ToggleRow({ label, description, checked, onChange, disabled }: {
+export function ToggleRow({ label, description, checked, onChange, disabled, below }: {
   label: string;
   description?: ReactNode;
   checked: boolean;
   onChange: (checked: boolean) => void;
   disabled?: boolean;
+  below?: ReactNode;
 }) {
   const id = useId();
   return (
-    <SettingsRow label={label} description={description} htmlFor={id}>
+    <SettingsRow label={label} description={description} htmlFor={id} below={below}>
       <Toggle id={id} checked={checked} onChange={onChange} disabled={disabled} />
     </SettingsRow>
   );

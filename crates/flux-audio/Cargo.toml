@@ -3,7 +3,7 @@ name = "flux-audio"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Native voice processing engine for Flux: WebRTC APM (AEC3, AGC2, high-pass) plus runtime-swappable noise suppression models"
+description = "Native voice processing engine for Flux: WebRTC APM (AEC3, AGC2, high-pass) plus DPDFNet-2 noise suppression"
 
 [lib]
 name = "flux_audio"
@@ -20,19 +20,14 @@ thiserror = "2"
 # Its build script downloads the library once (~277 MB zip) from LiveKit's
 # GitHub releases; csrc/flux_apm.cc is compiled against its headers.
 webrtc-sys = "0.3.55"
-# RNNoise (pure Rust, weights compiled in).
+# RNNoise's speech detector, which the speech gate uses only if Silero VAD
+# fails to load (src/vad.rs). Pure Rust, weights compiled in.
 nnnoiseless = { version = "0.5.2", default-features = false }
-# DeepFilterNet3 via libDF + tract (pure Rust, model embedded in the binary).
-# libDF is not published on crates.io past 0.2.5 (pre-DeepFilterNet3); pin the
-# upstream commit that documents the weights as MIT/Apache-2.0.
-deep_filter = { git = "https://github.com/Rikorose/DeepFilterNet", rev = "7b14b895fe7fc42cab72b4a4c1e49c982bd6404b", default-features = false, features = ["tract", "default-model"] }
-ndarray = "0.15"
 # DPDFNet-2 (weights loaded from a file) and Silero VAD v5 (MIT, embedded from
-# assets/) run with tract. libDF only compiles against tract 0.21.4 (later
-# 0.21.x patch releases renamed fields it uses), so the tract family is pinned
-# exactly.
+# assets/) run with tract. It is pinned exactly: the workspace patches
+# tract-linalg 0.21.4 (third_party/tract-linalg), and the model's output was
+# verified bit for bit against that build.
 tract-onnx = "=0.21.4"
-tract-pulse = "=0.21.4"
 
 [build-dependencies]
 cc = "1.2"

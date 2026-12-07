@@ -1,6 +1,6 @@
 //! Build steps for the desktop shell.
 //!
-//! * The default noise model, DPDFNet-2, ships with the app: its weights
+//! * The noise suppression model, DPDFNet-2, ships with the app: its weights
 //!   (Apache-2.0, Ceva-IP/DPDFNet on Hugging Face) are bundled as a resource
 //!   from `resources/models/dpdfnet/`. They are not in git; this script puts
 //!   them there once, copied from `$FLUX_AUDIO_MODELS_DIR` when a verified
@@ -79,11 +79,23 @@ fn main() {
     if os == "macos" {
         println!("cargo:rustc-link-arg=-ObjC");
     }
+    // Windows: the dialog plugin imports TaskDialogIndirect, which only Common Controls 6 has.
+    // tauri-build embeds the manifest that asks for it in the app binary alone, so the test
+    // binaries failed to start (STATUS_ENTRYPOINT_NOT_FOUND). The linker embeds it in every
+    // binary of this package instead, and tauri-build adds none of its own.
+    let mut windows = tauri_build::WindowsAttributes::new();
+    if os == "windows" {
+        let manifest = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("windows-app-manifest.xml");
+        println!("cargo:rerun-if-changed={}", manifest.display());
+        println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
+        println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", manifest.display());
+        windows = tauri_build::WindowsAttributes::new_without_app_manifest();
+    }
     println!("cargo:rerun-if-changed=src/commands.rs");
     let manifest = tauri_build::AppManifest::new().commands(COMMANDS);
-    if let Err(error) =
-        tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
-    {
+    if let Err(error) = tauri_build::try_build(
+        tauri_build::Attributes::new().windows_attributes(windows).app_manifest(manifest),
+    ) {
         // As tauri_build::build() reports it.
         println!("{error:#}");
         std::process::exit(1);

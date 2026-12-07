@@ -11,7 +11,9 @@ mod commands;
 mod dm_keys;
 #[cfg(windows)]
 mod global_keys;
-#[cfg(any(windows, test))]
+#[cfg(target_os = "macos")]
+mod global_keys_mac;
+#[cfg(any(windows, target_os = "macos", test))]
 mod hold_channel;
 mod idle;
 mod ipc_origin;
@@ -63,7 +65,6 @@ pub fn run() -> tauri::Result<()> {
             voice::voice_join,
             voice::voice_leave,
             voice::voice_mic_test,
-            voice::voice_models,
             voice::voice_set_bitrate,
             voice::voice_set_deafened,
             voice::voice_set_e2ee_key,
@@ -83,6 +84,14 @@ pub fn run() -> tauri::Result<()> {
             global_keys::start_global_key_listen,
             #[cfg(windows)]
             global_keys::stop_global_key_listen,
+            #[cfg(target_os = "macos")]
+            global_keys_mac::start_global_key_listen,
+            #[cfg(target_os = "macos")]
+            global_keys_mac::stop_global_key_listen,
+            #[cfg(target_os = "macos")]
+            global_keys_mac::global_key_access,
+            #[cfg(target_os = "macos")]
+            global_keys_mac::open_global_key_settings,
         ]));
 
     let builder = builder.setup(|app| {

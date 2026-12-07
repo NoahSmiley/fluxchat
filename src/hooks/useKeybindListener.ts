@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { checkGlobalKeyAccess } from "@/lib/globalKeyAccess.js";
 import { useKeybindsStore, type KeybindAction, type KeybindEntry } from "@/stores/keybinds.js";
 import { useVoiceStore } from "@/stores/voice/index.js";
 
@@ -28,8 +29,8 @@ function hold(action: HoldAction, down: boolean) {
   useVoiceStore.getState().setMuted(action === "push-to-talk" ? !down : down, true);
 }
 
-function holdKeybind() {
-  return useKeybindsStore.getState().keybinds.find(
+function holdKeybind(keybinds = useKeybindsStore.getState().keybinds) {
+  return keybinds.find(
     (kb): kb is KeybindEntry & { action: HoldAction; key: string } => isHoldAction(kb.action) && !!kb.key,
   );
 }
@@ -55,6 +56,8 @@ async function startGlobalHook(keyCode: string, action: HoldAction, onKey: (down
     globalHookActive = true;
   } catch {
     globalHookActive = false;
+    // On macOS that is Input Monitoring missing, which Settings then says.
+    void checkGlobalKeyAccess(false);
   }
 }
 
@@ -69,7 +72,9 @@ const inVoice = () => !!useVoiceStore.getState().connectedChannelId;
 
 function syncGlobalHook(onKey: (down: boolean) => void) {
   const kb = holdKeybind();
-  if (inVoice() && kb) startGlobalHook(kb.key, kb.action, onKey);
+  // On macOS without Input Monitoring the hook can't start: the window's own key events serve.
+  const allowed = useKeybindsStore.getState().inputMonitoring !== false;
+  if (inVoice() && kb && allowed) startGlobalHook(kb.key, kb.action, onKey);
   else stopGlobalHook();
 }
 
@@ -93,7 +98,10 @@ export function listenForKeybinds(): () => void {
       if (action && inVoice()) hold(action, false);
     }
   }
-  syncGlobalHook(onGlobalKey);
+  // macOS: whether the hook may hear the key in other apps, first. Only a look: Flux asks when
+  // push-to-talk is turned on, not as it starts.
+  if (holdKeybind()) void checkGlobalKeyAccess(false).then(() => syncGlobalHook(onGlobalKey));
+  else syncGlobalHook(onGlobalKey);
 
   let prevChannel = useVoiceStore.getState().connectedChannelId;
   const unsubVoice = useVoiceStore.subscribe(({ connectedChannelId }) => {
@@ -109,11 +117,26 @@ export function listenForKeybinds(): () => void {
   let prevKeybinds = useKeybindsStore.getState().keybinds;
   const unsubKeybinds = useKeybindsStore.subscribe(({ keybinds }) => {
     if (keybinds === prevKeybinds) return;
+    const before = holdKeybind(prevKeybinds);
+    const after = holdKeybind(keybinds);
     prevKeybinds = keybinds;
     held.clear();
     globalHold = null;
-    syncGlobalHook(onGlobalKey);
+    if (after && (after.key !== before?.key || after.action !== before?.action)) {
+      // Push-to-talk turned on, or moved: the one time Flux asks macOS for Input Monitoring.
+      void checkGlobalKeyAccess(true).then(() => syncGlobalHook(onGlobalKey));
+    } else {
+      syncGlobalHook(onGlobalKey);
+    }
   });
+
+  // Back from System Settings, Input Monitoring may be on: then the hook starts (macOS).
+  function onFocus() {
+    if (useKeybindsStore.getState().inputMonitoring !== false || !holdKeybind()) return;
+    void checkGlobalKeyAccess(false).then((granted) => {
+      if (granted) syncGlobalHook(onGlobalKey);
+    });
+  }
 
   /** While Settings is recording a keybind, the next key or button becomes it. */
   function capture(e: Event, code: string, label: string) {
@@ -192,6 +215,7 @@ export function listenForKeybinds(): () => void {
   window.addEventListener("mouseup", onMouseUp, true);
   window.addEventListener("contextmenu", onContextMenu, true);
   window.addEventListener("blur", onBlur);
+  window.addEventListener("focus", onFocus);
 
   return () => {
     window.removeEventListener("keydown", onKeyDown, true);
@@ -200,6 +224,7 @@ export function listenForKeybinds(): () => void {
     window.removeEventListener("mouseup", onMouseUp, true);
     window.removeEventListener("contextmenu", onContextMenu, true);
     window.removeEventListener("blur", onBlur);
+    window.removeEventListener("focus", onFocus);
     unsubVoice();
     unsubKeybinds();
     stopGlobalHook();

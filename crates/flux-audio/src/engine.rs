@@ -2,15 +2,14 @@
 //!
 //! ```text
 //! mic ──► sanitize ──► [HPF + AEC3] ──► [noise model] ──► [AGC2] ──► limiter ──► VAD ──► out
-//!                          ▲  (WebRTC APM)  (swappable,       (APM)               (Silero, on
-//! far end (playback) ──────┘                 crossfaded)                           what is sent)
+//!                          ▲  (WebRTC APM)  (DPDFNet-2 or     (APM)               (Silero, on
+//! far end (playback) ──────┘                 off, crossfaded)                      what is sent)
 //! ```
 //!
 //! AGC2 runs after the noise model. In front of it (the order some apps
 //! use), the 38 DNS5 headset clips scored DNSMOS OVRL 2.621 against 2.626
-//! with DPDFNet-2 (BAK 3.72 against 3.77) and 2.574 against 2.583 with
-//! DeepFilterNet3, and left the same noise between words relative to the
-//! speech (about 70 dB down with DPDFNet-2) at a 2 dB lower level.
+//! with DPDFNet-2 (BAK 3.72 against 3.77), and left the same noise between
+//! words relative to the speech (about 70 dB down) at a 2 dB lower level.
 //!
 //! Threading model (the usual one for real-time audio):
 //! * [`VoiceEngine`] lives on the capture/audio thread and is driven one
@@ -56,6 +55,11 @@ pub struct EngineConfig {
     pub auto_gain: bool,
     /// Final safety limiter: -1 dBFS, 60 ms release.
     pub limiter: bool,
+    /// DPDFNet-2 (the default) or off. DPDFNet-2 scores best on the full
+    /// capture chain (DNSMOS OVRL 2.63 on the DNS5 headset set) and keeps
+    /// speech intact under keyboard noise; it costs about 2.4 ms per 10 ms
+    /// frame (M4 Pro) and 50 ms of delay. Its weights load from the models
+    /// directory.
     pub noise_model: NsModel,
     pub ns_options: NsOptions,
     pub vad: VadConfig,
@@ -69,29 +73,12 @@ impl Default for EngineConfig {
             echo_cancellation: true,
             auto_gain: true,
             limiter: true,
-            noise_model: default_model(),
+            noise_model: NsModel::DpdfNet2,
             ns_options: NsOptions::default(),
             vad: VadConfig::default(),
             stream_delay_ms: 0,
         }
     }
-}
-
-/// The default noise model: DPDFNet-2. It scores best on the full capture
-/// chain (DNSMOS OVRL 2.63 against 2.58 for DeepFilterNet3 on the DNS5
-/// headset set) and keeps speech intact under keyboard noise, where
-/// DeepFilterNet3 damages it; it costs about 2.4 ms per 10 ms frame (M4 Pro)
-/// and 50 ms of delay. Its weights load from the models directory; without them the
-/// engine builds [`fallback_model`] instead.
-pub fn default_model() -> NsModel {
-    NsModel::DpdfNet2
-}
-
-/// DeepFilterNet3, the best model that needs no external weight file: the
-/// light choice for machines too slow for DPDFNet-2, and the fallback when
-/// its weights are missing.
-pub fn fallback_model() -> NsModel {
-    NsModel::DeepFilterNet3
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -116,7 +103,6 @@ pub struct CaptureStats {
 
 enum Command {
     Install(Box<dyn NoiseSuppressor>),
-    Replace(Box<dyn NoiseSuppressor>),
     SetVad(VadConfig),
     SetStreamDelay(i32),
     SetFront(Front),
@@ -267,16 +253,10 @@ impl EngineController {
     }
 
     /// Hands a prebuilt suppressor to the engine, which warms it up while
-    /// the current one plays and crossfades to it once it has settled.
+    /// the current one plays and crossfades to it once it has settled (off
+    /// at once, after the shortest warm-up: 200 ms).
     pub fn install_suppressor(&mut self, ns: Box<dyn NoiseSuppressor>) -> Result<(), EngineError> {
         self.send(Command::Install(ns))
-    }
-
-    /// As [`Self::install_suppressor`], for a current model the computer
-    /// cannot keep up with: `ns` is heard after the shortest warm-up (200 ms),
-    /// settled or not, instead of running beside it for seconds.
-    pub fn replace_suppressor(&mut self, ns: Box<dyn NoiseSuppressor>) -> Result<(), EngineError> {
-        self.send(Command::Replace(ns))
     }
 
     pub fn set_echo_cancellation(&mut self, on: bool) -> Result<(), EngineError> {
@@ -333,25 +313,14 @@ impl VoiceEngine {
         Ok(Self::with_suppressor(config, ns))
     }
 
-    /// Builds the noise model [`VoiceEngine::new`] starts with:
-    /// `config.noise_model`, or [`fallback_model`] when that cannot be built
-    /// (its weights file is missing). Blocking, up to a few hundred ms:
-    /// done ahead on a control thread, it lets an engine start without
-    /// waiting for it ([`VoiceEngine::with_suppressor`]).
+    /// Builds the noise model [`VoiceEngine::new`] starts with,
+    /// `config.noise_model`. Blocking, up to a few hundred ms: done ahead on
+    /// a control thread, it lets an engine start without waiting for it
+    /// ([`VoiceEngine::with_suppressor`]). Fails when DPDFNet-2's weights
+    /// are missing or do not load; what a stream does then (go on without
+    /// noise suppression, say why) is the caller's choice.
     pub fn build_model(config: &EngineConfig) -> Result<Box<dyn NoiseSuppressor>, EngineError> {
-        let fallback = fallback_model();
-        match config.noise_model.build(&config.ns_options) {
-            Ok(ns) => Ok(ns),
-            Err(e) if config.noise_model != fallback => {
-                log::warn!(
-                    "flux-audio: {} unavailable ({e}); using {}",
-                    config.noise_model,
-                    fallback
-                );
-                Ok(fallback.build(&config.ns_options)?)
-            }
-            Err(e) => Err(e.into()),
-        }
+        Ok(config.noise_model.build(&config.ns_options)?)
     }
 
     /// Builds the engine around a noise model built earlier, in its built
@@ -489,7 +458,6 @@ impl VoiceEngine {
         while let Ok(cmd) = self.cmd_rx.pop() {
             match cmd {
                 Command::Install(ns) => self.ns.install(ns),
-                Command::Replace(ns) => self.ns.replace(ns),
                 Command::SetVad(v) => self.detector.set_config(v),
                 Command::SetStreamDelay(ms) => {
                     self.stream_delay_ms = ms;

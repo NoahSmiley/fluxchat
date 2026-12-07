@@ -13,7 +13,7 @@ How the pieces fit together, the encryption design and the deployment model are 
 | Path | What it is |
 | --- | --- |
 | `crates/server` | `flux-server`: Axum REST API, WebSocket gateway, SQLite storage, LiveKit token signing |
-| `crates/flux-audio` | The desktop app's voice processing: echo cancellation, noise models, gain control |
+| `crates/flux-audio` | The desktop app's voice processing: echo cancellation, noise suppression, gain control |
 | `crates/flux-voice` | The desktop app's native voice client: devices, mixing, the LiveKit transport |
 | `crates/flux-stream` | Go Live: native screen capture and hardware video encoding on macOS and Windows |
 | `crates/flux-e2ee` | Call encryption: the MLS group every call member shares |
@@ -46,7 +46,7 @@ npm run tauri dev                                     # desktop app, served by V
 Or run `node scripts/launcher.mjs`, which starts all three and shows their logs, with start, stop and
 restart buttons, at http://localhost:9000.
 
-The desktop app's default noise model, DPDFNet-2, needs its weights file (10.5 MB, Apache-2.0). The
+The desktop app's noise suppression model, DPDFNet-2, needs its weights file (10.5 MB, Apache-2.0). The
 first build of `src-tauri` fetches it into `src-tauri/resources/models` (pinned revision, SHA-256
 checked) unless `FLUX_AUDIO_MODELS_DIR` already holds `dpdfnet/dpdfnet2_48khz_hr.onnx`; it is bundled
 with the app from there. Without network access, run `crates/flux-audio/scripts/fetch-dpdfnet.sh

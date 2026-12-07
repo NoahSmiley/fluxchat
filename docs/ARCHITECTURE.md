@@ -113,8 +113,9 @@ from Rust only, so no capability grants the webview a dialog):
 | `device_name` | The computer's network name, for the account's list of computers (`docs/E2EE.md`, "Computers") |
 | `choose_recovery_key_file` | Asks where to save the DM recovery key in the system's save dialog (Documents, `Flux recovery key.txt`) and writes nothing: returns a one-use token for the place and its path (null if cancelled). The webview never names a path |
 | `write_recovery_key_file` | Once the key change is done: writes the key's text (only a recovery key file) to the place chosen for the token, owner-only on macOS and Linux, and returns the path |
-| `start_global_key_listen`, `stop_global_key_listen` | Windows only: low-level keyboard/mouse hook for push-to-talk and push-to-mute while Flux is unfocused; each press mutes or unmutes the native voice engine directly, then is reported over the channel the main window's page hands the command (`onKey`, `src-tauri/src/hold_channel.rs`), never as an app event: any page or frame allowed to emit events could fake one and open the microphone |
-| `voice_*` | The native voice engine (next section): `voice_join`, `voice_leave`, `voice_set_muted`, `voice_set_deafened`, `voice_set_participant_volume`, `voice_set_bitrate`, `voice_set_e2ee_key`, `voice_set_send_key_index`, `voice_configure` (devices, noise model, echo cancellation, gain control, gating, volumes), `voice_devices`, `voice_models`, `voice_mic_test`; everything it reports arrives as `voice-event` events. `voice_join` connects only to the app's own LiveKit: a `ws:`/`wss:` server the window's `connect-src` names (the server's name over `wss:` in release builds, the local LiveKit in development) |
+| `start_global_key_listen`, `stop_global_key_listen` | Push-to-talk and push-to-mute while Flux is unfocused: a low-level keyboard/mouse hook on Windows, a listen-only Quartz event tap on macOS (it is handed a copy of each event and can't swallow or hold one up). Each press mutes or unmutes the native voice engine directly, then is reported over the channel the main window's page hands the command (`onKey`, `src-tauri/src/hold_channel.rs`), never as an app event: any page or frame allowed to emit events could fake one and open the microphone. On macOS a hold the tap may not have seen end is checked against the hardware four times a second while it lasts, when another app comes to the front, after waking and when the tap comes back, and let go when the Mac sleeps or the session is switched away from |
+| `global_key_access`, `open_global_key_settings` | macOS only: whether Flux may hear keys while another app is in front (Input Monitoring, or Accessibility, which covers it), asking the person only when push-to-talk is turned on (macOS shows its alert once ever); and System Settings at Privacy & Security, Input Monitoring. Without it the tap isn't made, the window's own key events serve, and Settings says so (Voice & Audio, Keybinds) |
+| `voice_*` | The native voice engine (next section): `voice_join`, `voice_leave`, `voice_set_muted`, `voice_set_deafened`, `voice_set_participant_volume`, `voice_set_bitrate`, `voice_set_e2ee_key`, `voice_set_send_key_index`, `voice_configure` (devices, noise suppression, echo cancellation, gain control, gating, volumes), `voice_devices`, `voice_mic_test`; everything it reports arrives as `voice-event` events. `voice_join` connects only to the app's own LiveKit: a `ws:`/`wss:` server the window's `connect-src` names (the server's name over `wss:` in release builds, the local LiveKit in development) |
 | `stream_*` | The native stream (`docs/STREAMING.md`): `stream_caps`, `stream_list_targets`, `stream_thumbnails` (at most 1920 pixels square), `stream_open_permission_settings`, `stream_start` (to the app's own LiveKit only, as `voice_join`), `stream_stop`, `stream_set_key`, `stream_set_send_key_index`, `stream_set_codec` |
 
 The shell serves one scheme of its own, `flux-spotify`, for the Spotify SDK's frame ("The Spotify
@@ -269,48 +270,54 @@ SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─
   which stops the packets (one every 400 ms) without the track looking muted. The last 80 ms of audio
   wait in a pre-roll buffer and go out first when the gate opens, so the first syllable is not cut by
   the detector's own delay; receivers absorb the 80 ms by skipping comfort noise.
-- **Noise models.** DPDFNet-2 is the default: on the full capture chain it scores DNSMOS OVRL 2.63
-  against 2.58 for DeepFilterNet3 on the DNS5 headset set, and keeps speech intact under keyboard
-  noise (typing 2.17 against 1.83, the raw microphone's 1.80). It costs about 2.4 ms per 10 ms frame
-  on an M4 Pro (one thread) and adds 50 ms of delay, against 0.30 ms and 30 ms for DeepFilterNet3.
-  On macOS tract runs its NEON matrix kernels rather than Apple AMX (`third_party/tract-linalg`):
-  for these small, one-frame-at-a-time matrices AMX was a third slower, with identical output.
-  Its weights (Apache-2.0, 10.5 MB) ship as a bundled resource; `src-tauri/build.rs` puts them in
-  `src-tauri/resources/models` at build time (copied from `$FLUX_AUDIO_MODELS_DIR` or downloaded once
-  from a pinned revision and checked by SHA-256). If they are missing the engine runs DeepFilterNet3. A
-  watchdog on the capture thread flags a model that cannot keep up (more than 1 % of frames over 7 ms
-  in a 2 s window, or any capture overflow); when that is the automatic default, the engine switches
-  to DeepFilterNet3 for the session and settings say so in plain words. A model the user picks is
-  never replaced. Settings list DPDFNet-2 (default), DeepFilterNet3 (light), RNNoise, WebRTC and Off,
-  each with its delay and processing cost; switches crossfade without clicks.
+- **Noise suppression.** DPDFNet-2 is the one noise model, and settings turn it on (the default) or
+  off. On the full capture chain it scores DNSMOS OVRL 2.63 on the DNS5 headset set and keeps speech
+  intact under keyboard noise (typing 2.17, the raw microphone's 1.80). It costs about 2.4 ms per
+  10 ms frame on an M4 Pro (one thread) and adds 50 ms of delay. On macOS tract runs its NEON matrix
+  kernels rather than Apple AMX (`third_party/tract-linalg`): for these small, one-frame-at-a-time
+  matrices AMX was a third slower, with identical output. Its weights (Apache-2.0, 10.5 MB) ship as a
+  bundled resource; `src-tauri/build.rs` puts them in `src-tauri/resources/models` at build time
+  (copied from `$FLUX_AUDIO_MODELS_DIR` or downloaded once from a pinned revision and checked by
+  SHA-256). Nothing stands in for it. When it cannot load (its file is missing or damaged), or a
+  watchdog on the capture thread finds that the computer cannot keep up with it (more than a tenth
+  of the frames over 7 ms, or a capture overflow, in three 2 s windows in a row), calls and the mic
+  test go on without noise suppression for the rest of the session: the first time a call or the
+  mic test runs that way a notice says so, once a run, and Settings, Voice says why under the
+  switch. It never comes back on by itself, so it can't flap; turning it off and on again tries
+  again. The watchdog waits for that much because a busy computer that keeps up has a few slow
+  frames (8 over 7 ms in 19 s on an M4 Pro at a load average of 25), and the remedy now is no noise
+  suppression rather than a lighter model. DPDFNet-2 runs while muted and deafened too, about nine
+  tenths of a call's CPU; pausing it then is still open. Turning it on or off crossfades without
+  clicks. Settings once
+  also offered DeepFilterNet3, RNNoise and WebRTC's statistical suppressor; a saved choice of any of
+  them means noise suppression on, and Off picked by hand stays off.
 - **Starts and switches.** A neural model that has not heard the stream yet starts too quiet: until
   its recurrent state and running feature normalization have settled it takes some speech for noise.
   On the DNS5 headset clips a new DPDFNet-2 is 14 to 26 dB under its steady speech level in the first
-  300 ms (60 dB on some clips until 500 ms) and DeepFilterNet3 18 to 32 dB. At the start of a call or
+  300 ms (60 dB on some clips until 500 ms). At the start of a call or
   the mic test the model is heard from its first frame all the same: noise is removed from the start,
   and the first words can come through quieter. An RNNoise stand-in heard until the model had settled
   kept the first words at their level but let more noise through (between words about -60 dBFS
   against DPDFNet-2's -90, median); it was taken out, full noise removal from the first frame coming
   first. Starting a model from a saved or kept state, or from a normalization estimated on the first
   frames, was measured and rejected: none became bit-identical (still up to -70 dBFS apart after a
-  minute), and a state from another recording left some clips 60 to 90 dB too quiet for seconds. A
-  switch during a call keeps the current, settled model heard until the new one has settled (2 s for
-  DPDFNet-2, 3 s for DeepFilterNet3; `ns/switcher.rs`), then crossfades; having run on every frame
-  since the switch, the new model sounds from then on exactly as if it had been heard all along.
-  When the watchdog replaces a model too slow for the computer, the light model is heard after
-  200 ms instead, settled or not, so the two do not run side by side for seconds.
+  minute), and a state from another recording left some clips 60 to 90 dB too quiet for seconds.
+  Turning noise suppression on during a call keeps the sound as it was until DPDFNet-2 has settled
+  (2 s; `ns/switcher.rs`), then crossfades; having run on every frame since, it sounds from then on
+  exactly as if it had been on all along. Turning it off, by hand or by the watchdog, crossfades
+  after 200 ms.
 - **The model is built at launch and stays loaded.** The web client sends its saved settings as it
-  starts; from then on the voice client keeps the user's noise model built (`voice_configure` calls
-  `prepare_noise_model`). It builds it on a thread of its own, off the UI and audio threads (about
-  0.5 s of one core for DPDFNet-2, 0.2 s for DeepFilterNet3), and a change of model before a call
-  builds the new one the same way. Nothing is built before the webview has loaded, by when the
+  starts; from then on, while noise suppression is on, the voice client keeps DPDFNet-2 built
+  (`voice_configure` calls `prepare_noise_model`). It builds it on a thread of its own, off the UI
+  and audio threads (about 0.5 s of one core), and turning noise suppression on before a call
+  builds it the same way. Nothing is built before the webview has loaded, by when the
   window is already up, so the app opens as fast as before. After a call or the mic test the engine
-  hands its model back, reset to its built state; either way the model stays loaded (DPDFNet-2
-  holds 15 MB, DeepFilterNet3 11 MB), and a call or mic test starts with it instead of building
+  hands its model back, reset to its built state; either way the model stays loaded (15 MB), and a
+  call or mic test starts with it instead of building
   one. So every join skips the build, the first one included: with DPDFNet-2 about 210 ms instead of
   560 (simulated devices, local LiveKit), the time a join takes with no noise model at all. A join
   that comes while the build is still running waits for the rest of it rather than building a
-  second copy. Choosing another model or leaving the app frees it.
+  second copy. Turning noise suppression off or leaving the app frees it.
 - **The web client's side.** In the desktop app the voice store gets tokens from the server, hands the
   voice-room token to `voice_join`, and joins only the screen room itself. Participants, speaking
   indicators and disconnects come from the engine's `voice-event` stream; mute, deafen, volumes,
@@ -438,8 +445,8 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
 
 - The native engine above (AEC3, the noise model, AGC2, a limiter, and Silero VAD with a pre-roll
   gate for voice gating), with libwebrtc's processing switched off so nothing runs twice.
-- Push-to-talk and push-to-mute work from the app window everywhere, and globally on Windows through
-  the shell's input hook.
+- Push-to-talk and push-to-mute work from the app window everywhere, and globally through the
+  shell's input hook (Windows) or event tap (macOS, with Input Monitoring).
 
 ## Listening sessions, soundboard and emoji
 
