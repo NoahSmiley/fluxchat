@@ -1,7 +1,7 @@
 import type {
   Attachment, Channel, CreateChannelRequest, CustomEmoji, DMChannel, DMMessage, Embed, EmojiFavorites, Gif, GifPage, GifStatus,
   ListeningSession, MemberRole, MemberWithUser, Message, MessagesPage, PaginatedResponse, Poll, ProfileUpdate, QueueItem, Reaction,
-  ReorderItem, Server, ServerWithRole, SessionUser, SoundboardSound, SpotifyAccount, SpotifyTrack, Sticker,
+  ReorderItem, Server, ServerWithRole, SessionUser, SoundboardSound, SpotifyAccount, SpotifyTrack, Sticker, Thread,
   UpdateChannelRequest, UpdateServerRequest, UserProfile, YouTubeTrack
 } from "@/types/shared.js";
 import { API_BASE } from "@/lib/serverUrl.js";
@@ -306,3 +306,29 @@ export const removeGifFavorite = (id: string) => del(`/me/gif-favorites/${encode
 
 /** As a GIF is sent in a channel (never a DM): the provider hears of it, and its embed is ready. */
 export const shareGif = (id: string, q: string) => post<{ url: string }>("/gifs/share", { id, q });
+
+// Threads (src/stores/chat/threads.ts).
+
+export const createThread = (channelId: string, messageId: string, name: string) =>
+  post<Thread>(`/channels/${channelId}/threads`, { messageId, name });
+
+/** The server's active threads, or with `archived` a page of its archived ones; one channel's with `channelId`. */
+export function getThreads(serverId: string, options: { channelId?: string; archived?: boolean; before?: string } = {}) {
+  const params = new URLSearchParams();
+  if (options.channelId) params.set("channel_id", options.channelId);
+  if (options.archived) params.set("archived", "true");
+  if (options.before) params.set("before", options.before);
+  const query = params.toString();
+  return get<PaginatedResponse<Thread>>(`/servers/${serverId}/threads${query ? `?${query}` : ""}`);
+}
+
+/** A thread, whether you follow it, and the message it started from (null once deleted). */
+export const getThread = (threadId: string) => get<Thread & { starterMessage: Message | null }>(`/threads/${threadId}`);
+
+export const renameThread = (threadId: string, name: string) => patch<Thread>(`/threads/${threadId}`, { name });
+
+export const deleteThread = (threadId: string) => del(`/threads/${threadId}`);
+
+export const followThread = (threadId: string) => put(`/threads/${threadId}/follow`);
+
+export const unfollowThread = (threadId: string) => del(`/threads/${threadId}/follow`);

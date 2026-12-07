@@ -1,5 +1,5 @@
 import { memo, useCallback, useMemo, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import type { Attachment, CustomEmoji, Embed, ForwardedMessage, Poll } from "@/types/shared.js";
+import type { Attachment, CustomEmoji, Embed, ForwardedMessage, Poll, Thread } from "@/types/shared.js";
 import type { ReactionGroup } from "@/stores/chat/types.js";
 import { Avatar, Tooltip } from "@/components/ui/index.js";
 import { MessageAttachments } from "./MessageAttachments.js";
@@ -10,6 +10,7 @@ import { StickerMessage } from "./stickers/StickerMessage.js";
 import { glideReactions, Reactions } from "./Reactions.js";
 import { visibleEmbeds, type RenderedMessage } from "./renderMessage.js";
 import { restoreSpoilers } from "./formatting/spoilers.js";
+import { ThreadLine } from "./threads/ThreadLine.js";
 import { formatClock, formatFullDate, formatShortDateTime } from "./time.js";
 import { PinMark } from "./pins/PinMark.js";
 import { ForwardFrame } from "./forward/ForwardFrame.js";
@@ -31,6 +32,8 @@ export interface MessageRowProps {
     forward?: ForwardedMessage;
     /** A poll: the message's text is its question. */
     poll?: Poll;
+    /** The thread it started. */
+    thread?: Thread;
   };
   /**
    * A channel message: links the server hasn't unfurled yet are asked for there. Never for a DM,
@@ -76,6 +79,8 @@ export interface MessageRowProps {
   onRemoveEmbeds?: (id: string, skipConfirm: boolean) => void;
   onSaveEdit?: (id: string, text: string) => void;
   onCancelEdit?: () => void;
+  /** Opens the thread the message started, from the line under it (a channel's list only). */
+  onOpenThread?: (threadId: string) => void;
 }
 
 function Time({ createdAt, full, className }: { createdAt: string; full: boolean; className: string }) {
@@ -96,7 +101,7 @@ function Time({ createdAt, full, className }: { createdAt: string; full: boolean
 export const MessageRow = memo(function MessageRow({
   message: msg, serverPreviews, dm, body, head, authorName, authorImage, replyAuthorImage, mentionsMe, own, channelLabel, active, flash, fresh,
   focusTarget, editing, reactions, customEmojis = [], selfId, nameOf, toolbar, onHover, onContextMenu, onKeyDown, onFocusChange,
-  onReplyClick, onToggleReaction, onAddReaction, onRemoveEmbeds, onSaveEdit, onCancelEdit,
+  onReplyClick, onToggleReaction, onAddReaction, onRemoveEmbeds, onSaveEdit, onCancelEdit, onOpenThread,
 }: MessageRowProps) {
   const id = msg.id;
   const searchResult = channelLabel != null;
@@ -206,6 +211,7 @@ export const MessageRow = memo(function MessageRow({
           onAdd={searchResult || !onAddReaction ? undefined : (el) => onAddReaction(id, el)}
         />
       )}
+      {msg.thread && onOpenThread && !searchResult && <ThreadLine thread={msg.thread} onOpen={onOpenThread} />}
       {toolbar}
     </div>
   );

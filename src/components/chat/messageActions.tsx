@@ -1,4 +1,4 @@
-import { Copy, ExternalLink, Forward, ImageDown, Image, Link, Pencil, Pin, PinOff, Reply, SmilePlus, Trash2 } from "lucide-react";
+import { Copy, ExternalLink, Forward, ImageDown, Image, Link, MessagesSquare, Pencil, Pin, PinOff, Reply, SmilePlus, Trash2 } from "lucide-react";
 import type { MenuEntry } from "@/components/ui/index.js";
 import { openExternal } from "@/lib/tauri.js";
 import { confirmLink } from "./formatting/confirmLink.js";
@@ -34,6 +34,9 @@ export interface MessageCapabilities {
   pinned?: boolean;
   /** Forwarding: anyone who reads a message may forward it. */
   canForward?: boolean;
+  /** Threads: a channel's message can start one (or open the one it started). */
+  canThread?: boolean;
+  hasThread?: boolean;
 }
 
 /** React, edit, remove and pin show only with their handler (DMs have none of them). */
@@ -47,6 +50,7 @@ export interface MessageActionHandlers {
   togglePin?: () => void;
   /** Opens the Forward dialog for it. */
   forward?: () => void;
+  thread?: () => void;
 }
 
 function saveImage(src: string) {
@@ -73,6 +77,10 @@ export function messageMenuEntries(caps: MessageCapabilities, on: MessageActionH
     entries.push(caps.pinned
       ? { label: "Unpin message", icon: <PinOff />, onClick: on.togglePin }
       : { label: "Pin message", icon: <Pin />, onClick: on.togglePin });
+  }
+  // Threads: not on the toolbar, so in its More too.
+  if (caps.canThread && on.thread) {
+    entries.push({ label: caps.hasThread ? "Open thread" : "Create thread", icon: <MessagesSquare />, onClick: on.thread });
   }
 
   const copy: MenuEntry[] = [];

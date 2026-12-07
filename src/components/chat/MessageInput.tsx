@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 import type { Attachment } from "@/types/shared.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
+import type { ThreadConversation } from "@/stores/chat/threads.js";
 import { getFileUrl } from "@/lib/api/index.js";
 import { gateway } from "@/lib/ws.js";
 import { stickerLabel } from "@/lib/stickers.js";
@@ -18,13 +19,13 @@ const TYPING_RESEND_MS = 2_500;
 const TYPING_IDLE_MS = 3_000;
 
 /**
- * Who is typing in the open channel, other than you: "noah is typing", with the dots, the one
- * continuous motion chat allows besides speaking.
+ * Who is typing in the channel (or thread), other than you: "noah is typing", with the dots, the
+ * one continuous motion chat allows besides speaking.
  */
-function TypingIndicator() {
+function TypingIndicator({ channelId }: { channelId: string | null }) {
   const selfId = useAuthStore((s) => s.user?.id);
   const names = useChatStore(useShallow((s) => {
-    const typers = s.activeChannelId ? s.typingUsers[s.activeChannelId] : undefined;
+    const typers = channelId ? s.typingUsers[channelId] : undefined;
     if (!typers) return [];
     return [...typers]
       .filter((id) => id !== selfId)
@@ -98,16 +99,19 @@ function UploadChips({ attachments, progress, onRemove }: {
   );
 }
 
-/** The composer for a text channel: uploads, mentions, typing. */
-export function MessageInput() {
-  const { activeChannelId, channelName, members, userStatuses, onlineUsers, pendingAttachments, uploadProgress } = useChatStore(useShallow((s) => ({
+/** The composer for a text channel, or with `thread` for the thread open beside it: uploads, mentions, typing. */
+export function MessageInput({ thread }: { thread?: ThreadConversation } = {}) {
+  const channel = useChatStore(useShallow((s) => ({
     activeChannelId: s.activeChannelId,
     channelName: s.channels.find((c) => c.id === s.activeChannelId)?.name,
     members: s.members, userStatuses: s.userStatuses, onlineUsers: s.onlineUsers,
     pendingAttachments: s.pendingAttachments, uploadProgress: s.uploadProgress,
   })));
+  const { members, userStatuses, onlineUsers } = channel;
+  const { activeChannelId, pendingAttachments, uploadProgress } = thread ?? channel;
+  const channelName = thread ? thread.name : channel.channelName;
   // The store's actions never change, so they are read where they're used.
-  const { sendMessage, uploadFile, removePendingAttachment } = useChatStore.getState();
+  const { sendMessage, uploadFile, removePendingAttachment } = thread ?? useChatStore.getState();
   const selfId = useAuthStore((s) => s.user?.id);
 
   const typingSentAt = useRef(0);
@@ -146,7 +150,8 @@ export function MessageInput() {
       onSend={sendMessage}
       hasAttachments={pendingAttachments.length > 0}
       onAttach={(files) => files.forEach((file) => uploadFile(file))}
-      onCreatePoll={activeChannelId ? () => openCreatePoll(activeChannelId) : undefined}
+      // Polls are for the channel itself: a thread's composer offers none.
+      onCreatePoll={activeChannelId && !thread ? () => openCreatePoll(activeChannelId) : undefined}
       mentionables={mentionables}
       memberNames={memberNames}
       onTyping={typing}
@@ -154,18 +159,19 @@ export function MessageInput() {
       onEditLast={() => {
         // A poll's text is its question, which can't be edited, and a sticker has no text: the last
         // message you wrote.
-        const last = [...useChatStore.getState().messages].reverse()
+        const last = [...(thread?.messages ?? useChatStore.getState().messages)].reverse()
           .find((m) => m.senderId === selfId && !m.poll && stickerLabel(m.content) === null);
         if (!last) return false;
         useChatUi.getState().startEditing(last.id);
         return true;
       }}
-      // A sticker goes out on its own: the waiting uploads stay for the next message.
+      // A sticker goes out on its own: the waiting uploads stay for the next message. In a thread
+      // `activeChannelId` is the thread's, so stickers and GIFs go there.
       expressions={{
         where: "channel",
         send: (content) => !!activeChannelId && gateway.send({ type: "send_message", channelId: activeChannelId, content }),
       }}
-      status={<TypingIndicator />}
+      status={<TypingIndicator channelId={activeChannelId} />}
       top={<UploadChips attachments={pendingAttachments} progress={uploadProgress} onRemove={removePendingAttachment} />}
     />
   );

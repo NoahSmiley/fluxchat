@@ -202,6 +202,26 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   that matched in `--selection` and show photos as 64px thumbnails. "Jump to message" on a result
   leaves the search for the message in its channel, however far back it is. A poll shows as its
   question after a small poll mark (16px, muted), without its card.
+- **Threads** (channels only) open in a 400px panel to the right of the channel, inside the chat
+  view, the channel narrowing beside it. Its 48px header has the thread's name, "in" its channel
+  muted, "Archived" once it is, Follow or Unfollow (a ghost button saying what it does), More
+  (Rename for its creator and admins, Delete for admins, last) and close. Under it, the message it
+  started from as it reads in the channel, without its actions (a muted line once deleted), then
+  its own messages in the same rows, and the shared composer. Where the chat view is narrower than
+  880px (the 940px window at the default sidebar) the thread takes the channel's place, its close
+  becoming a back arrow before its name; the channel stays laid out under it and comes back as it
+  was. Create thread in a channel message's menu (Open thread once it has one) opens the panel on
+  that message with a name field, the start of the message as its placeholder; the first message
+  starts the thread. Under a message that started one, a quiet line: the icon, the name, its count
+  in the accent (the part you open, "4 messages", "No messages yet"), the time of its last message
+  (the clock today, else the day) and "Archived" once it is. In the sidebar a text channel's active
+  threads sit under it, oldest first, in its slot (they fold and move with it): 24px rows, 12px
+  text a step further in, muted at rest, with a channel row's marks (unread bold with the pill on
+  the column's edge, mention counts, quieter with the channel's mute). The open thread takes the
+  active tint; the accent bar on the column's edge stays its channel's, so one row has it. The
+  threads button in the channel header lists its active threads, the most recently active first,
+  then archived ones 25 at a time. A search result from a thread says the thread's name, and
+  opens it beside its channel.
 - **Jumping to a message** (a search result, a pin) opens its channel, loads the history back to it
   (one request, the spinner at the top meanwhile) and brings it into view with the flash a reply
   quote's jump gives. The list stays whole down to the newest message, so "Jump to present" is the

@@ -510,6 +510,19 @@ routes in `src/routes/threads.rs`). Channels only: DMs are end-to-end encrypted 
   (`threads::spawn_archiver`) looks every quarter of that time, at most every ten minutes, and tells
   the members with a `thread_update`. Posting in an archived thread reopens it. The time is
   `THREAD_ARCHIVE_AFTER_SECS` (259200), which tests and test stacks shorten.
+- **The app.** `src/stores/chat/threads.ts` keeps the open server's threads, the ones the user
+  follows, and the side panel's own messages, reactions, paging and uploads, apart from the
+  channel's. `events.ts` hands it a thread's messages; edits, embeds, deletions and reactions reach
+  the panel through the same handlers as the channel's list. The panel is the same `MessageList` and
+  `MessageInput`, given the thread's conversation in place of the channel's, so its rows, grouping,
+  replies, reactions, editing and composer are the channel's own. The app subscribes to the active
+  threads as to text channels: when a server opens, on reconnect, and when one is started or reopened.
+- **Unread and notifications.** A thread's marks live with the channels' (`unreadChannels` and
+  `mentionCounts`, by thread id), never on its channel. A message marks a thread unread only if you
+  follow it, unless its channel or category is muted; a mention of you counts in any thread unless
+  mentions are muted there. Desktop notifications follow the same lines (any message in a thread you
+  follow, a mention in another), silenced by the channel's or category's mute, the channel set to
+  nothing, and do not disturb. Opening a thread marks it read.
 
 ## End-to-end encryption
 

@@ -3,6 +3,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useChatStore } from "@/stores/chat/index.js";
 import { Button } from "@/components/ui/index.js";
 import { PinsButton } from "./pins/PinsButton.js";
+import { ThreadsButton } from "./threads/ThreadsButton.js";
 
 const SearchBar = lazy(() => import("./SearchBar.js").then((m) => ({ default: m.SearchBar })));
 
@@ -55,6 +56,7 @@ export function ChatHeader() {
         title={channelName}
         actions={(
           <>
+            <ThreadsButton />
             {channelId && <PinsButton channelId={channelId} channelName={channelName ?? ""} />}
             <Suspense fallback={<div className="search-bar" />}><SearchBar /></Suspense>
           </>

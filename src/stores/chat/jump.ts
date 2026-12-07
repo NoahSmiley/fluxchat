@@ -41,7 +41,14 @@ export async function jumpToMessage({ channelId, messageId, createdAt }: JumpTar
   const current = () => jump === jumps && get().activeChannelId === channelId;
 
   if (get().activeChannelId !== channelId) {
-    if (!get().channels.some((c) => c.id === channelId)) return notify(GONE);
+    if (!get().channels.some((c) => c.id === channelId)) {
+      // Threads aren't in the channel list: a thread's message opens its thread beside its channel
+      // (from its start). Loaded here, as the thread store itself loads the chat store.
+      const { useThreadStore } = await import("./threads.js");
+      await useThreadStore.getState().openThread(channelId);
+      if (jump === jumps && useThreadStore.getState().threads[channelId]) return;
+      return notify(GONE);
+    }
     await get().selectChannel(channelId);
   } else if (get().searchResults !== null || get().searchQuery) {
     get().clearSearch();

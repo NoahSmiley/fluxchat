@@ -131,6 +131,29 @@ export interface Channel {
 
 export type ChannelType = "text" | "voice" | "category";
 
+/**
+ * A thread: a conversation started from a text channel's message, kept as a channel of its own,
+ * so its id is that channel's (its messages, typing and subscription go by it). Channels only.
+ */
+export interface Thread {
+  id: string;
+  serverId: string;
+  parentChannelId: string;
+  name: string;
+  /** The message it started from; null once that message is deleted. */
+  starterMessageId: string | null;
+  creatorId: string;
+  createdAt: string;
+  lastMessageAt: string;
+  /** Its messages, not counting the one it started from. */
+  messageCount: number;
+  /** No message for three days: out of the lists of active threads until the next one. */
+  archived: boolean;
+  archivedAt: string | null;
+  /** Whether you follow it: in answers to you, never in gateway events. */
+  following?: boolean;
+}
+
 export interface VoiceParticipant {
   userId: string;
   username: string;
@@ -272,6 +295,8 @@ export interface Message {
   forward?: ForwardedMessage;
   /** The message is a poll, and `content` its question. */
   poll?: Poll;
+  /** The thread it started (history pages, kept current from the gateway). */
+  thread?: Thread;
 }
 
 /**
@@ -527,6 +552,10 @@ export type WSServerEvent =
   /** Each answer's votes: to voters after every vote, and to everyone when the poll ends. */
   | { type: "poll_results"; messageId: string; channelId: string; voterCount: number; results: PollTally[]; ended: boolean }
   // Stickers: the server's set changed; load it again.
-  | { type: "stickers_changed"; serverId: string };
+  | { type: "stickers_changed"; serverId: string }
+  // Threads (src/stores/chat/threads.ts).
+  | { type: "thread_created"; thread: Thread }
+  | { type: "thread_update"; thread: Thread }
+  | { type: "thread_deleted"; threadId: string; parentChannelId: string; serverId: string; starterMessageId: string | null };
 
 export type WSServerEventOf<T extends WSServerEvent["type"]> = Extract<WSServerEvent, { type: T }>;

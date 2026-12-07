@@ -5,6 +5,7 @@ import type { Message } from "@/types/shared.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { mayPin, setPinned } from "@/stores/chat/pins.js";
+import { useThreadStore, type ThreadConversation } from "@/stores/chat/threads.js";
 import { useUIStore } from "@/stores/ui.js";
 import { API_BASE } from "@/lib/serverUrl.js";
 import { Avatar, Button, ContextMenu, Dialog, IconButton, Spinner, TooltipBubble, isMac } from "@/components/ui/index.js";
@@ -57,15 +58,23 @@ function rowElement(scroller: HTMLElement | null, id: string): HTMLElement | nul
   return scroller?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`) ?? null;
 }
 
-export function MessageList() {
-  const { messages, searchResults, searchQuery, members, channels, reactions, customEmojis, activeChannelId, hasMoreMessages, loadingMessages, messagesLoad } =
-    useChatStore(useShallow((s) => ({
-      messages: s.messages, searchResults: s.searchResults, searchQuery: s.searchQuery, members: s.members, channels: s.channels,
-      reactions: s.reactions, customEmojis: s.customEmojis, activeChannelId: s.activeChannelId, hasMoreMessages: s.hasMoreMessages,
-      loadingMessages: s.loadingMessages, messagesLoad: s.messagesLoad,
-    })));
+/**
+ * The open channel's messages; with `thread`, the open thread's beside it (ThreadPanel): the same
+ * list on the thread's own messages, paging and uploads.
+ */
+export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
+  const channel = useChatStore(useShallow((s) => ({
+    messages: s.messages, searchResults: thread ? null : s.searchResults, searchQuery: s.searchQuery, members: s.members, channels: s.channels,
+    reactions: s.reactions, customEmojis: s.customEmojis, activeChannelId: s.activeChannelId, hasMoreMessages: s.hasMoreMessages,
+    loadingMessages: s.loadingMessages, messagesLoad: s.messagesLoad,
+  })));
+  const { searchResults, searchQuery, members, channels, customEmojis } = channel;
+  const { messages, reactions, activeChannelId, hasMoreMessages, loadingMessages, messagesLoad } = thread ?? channel;
+  const threads = useThreadStore((s) => s.threads);
   // The stores' actions never change, so they are read where they're used.
-  const { loadMoreMessages, addReaction, removeReaction, editMessage, deleteMessage, suppressEmbeds, uploadFile, retryMessages } = useChatStore.getState();
+  const { addReaction, removeReaction, editMessage, deleteMessage, suppressEmbeds } = useChatStore.getState();
+  const { loadMoreMessages, uploadFile, retryMessages } = thread ?? useChatStore.getState();
+  const { startThread, openThread } = useThreadStore.getState();
   // Pins: admins pin and unpin.
   const canPin = useChatStore(mayPin);
   const { startEditing, stopEditing, startReply, focusComposer } = useChatUi.getState();
@@ -75,8 +84,9 @@ export function MessageList() {
 
   const searching = searchResults !== null;
   const list = searchResults ?? messages;
-  const channelName = channels.find((c) => c.id === activeChannelId)?.name ?? "";
-  const channelNames = useMemo(() => new Map(channels.map((c) => [c.id, c.name])), [channels]);
+  const channelName = thread?.name ?? channels.find((c) => c.id === activeChannelId)?.name ?? "";
+  // Search results say where each came from: its channel, or its thread.
+  const channelNames = useMemo(() => new Map([...channels, ...Object.values(threads)].map((c) => [c.id, c.name])), [channels, threads]);
   const membersById = useMemo(() => new Map(members.map((m) => [m.userId, m])), [members]);
   const memberNames = useMemo(() => new Set(members.map((m) => m.username)), [members]);
   const membersByName = useMemo(() => new Map(members.map((m) => [m.username, m])), [members]);
@@ -230,6 +240,7 @@ export function MessageList() {
   const emojiTip = useEmojiTooltip();
   const tipId = useId();
 
+  const inThread = !!thread;
   const capsFor = useCallback((msg: Message, extra?: Pick<MessageCapabilities, "link" | "linkMasked" | "imageSrc">): MessageCapabilities => {
     const own = msg.senderId === selfId;
     // A sticker has no text to edit or copy.
@@ -241,12 +252,16 @@ export function MessageList() {
       canEdit: own && !searching && !msg.forward && !msg.poll && !sticker,
       canDelete: own,
       hasText: msg.content.trim().length > 0 && !sticker,
-      canPin,
+      // Pins are listed in the channel's header, so a thread's messages aren't pinned.
+      canPin: canPin && !inThread,
       pinned: !!msg.pinnedAt,
       canForward: true,
+      // A thread starts from a channel's message, not a thread's.
+      canThread: !inThread && !searching,
+      hasThread: !!msg.thread,
       ...extra,
     };
-  }, [selfId, searching, canPin, rendered]);
+  }, [selfId, searching, canPin, rendered, inThread]);
 
   // The row may be out of the window: it is mounted first, then brought into view.
   const flash = useCallback((id: string) => {
@@ -301,6 +316,7 @@ export function MessageList() {
       remove: () => act(msg.id, "delete"),
       togglePin: () => setPinned(msg.id, !msg.pinnedAt),
       forward: () => openForward(msg),
+      thread: () => startThread(msg),
     }, { besideToolbar: from.besideToolbar })
   );
 
@@ -332,7 +348,7 @@ export function MessageList() {
     if (e.key === "ArrowDown") return move(1);
     if (e.key === "Escape") {
       e.preventDefault();
-      focusComposer();
+      focusComposer(activeChannelId);
       return;
     }
     const keyboard = row.matches(":focus-visible");
@@ -344,8 +360,8 @@ export function MessageList() {
       return;
     }
     // Typing on a message you clicked goes to the composer.
-    if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) focusComposer();
-  }, [focusComposer]);
+    if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) focusComposer(activeChannelId);
+  }, [focusComposer, activeChannelId]);
 
   const replyClick = useCallback((id: string) => {
     const msg = byId.get(id);
@@ -389,8 +405,9 @@ export function MessageList() {
   ), [addReaction, removeReaction]);
   const onSaveEdit = useCallback((id: string, text: string) => {
     editMessage(id, text);
-    stopEditing();
-  }, [editMessage, stopEditing]);
+    stopEditing(activeChannelId);
+  }, [editMessage, stopEditing, activeChannelId]);
+  const onCancelEdit = useCallback(() => stopEditing(activeChannelId), [stopEditing, activeChannelId]);
 
   const toolbarFor = overlay?.messageId ?? hoverId ?? keyboardId;
 
@@ -437,9 +454,9 @@ export function MessageList() {
         onDrop={handleDrop}
       >
         <div ref={contentRef} className="msg-content">
-          {showStart && (
+          {showStart && (thread ? thread.start : (
             <ChannelStart icon={<MessageSquareText />} title={<>Welcome to {channelName}</>} />
-          )}
+          ))}
           {/* The first page: nothing at first, a spinner if it takes a while (CSS), or a way to try again. */}
           {firstPage === "loading" && <div className="msg-loading" data-first=""><Spinner size={16} label="Loading messages" /></div>}
           {firstPage === "error" && (
@@ -491,9 +508,13 @@ export function MessageList() {
                         label="Jump to message"
                         icon={<CornerDownRight />}
                         size="sm"
-                        onClick={() => void useChatStore.getState().jumpToMessage({
-                          channelId: msg.channelId, messageId: msg.id, createdAt: msg.createdAt,
-                        })}
+                        onClick={() => {
+                          // A thread's message: its thread opens beside its channel.
+                          if (threads[msg.channelId]) return void openThread(msg.channelId);
+                          void useChatStore.getState().jumpToMessage({
+                            channelId: msg.channelId, messageId: msg.id, createdAt: msg.createdAt,
+                          });
+                        }}
                       />
                     </div>
                   ) : (
@@ -519,7 +540,8 @@ export function MessageList() {
                 onAddReaction={onAddReaction}
                 onRemoveEmbeds={removeEmbeds}
                 onSaveEdit={onSaveEdit}
-                onCancelEdit={stopEditing}
+                onCancelEdit={onCancelEdit}
+                onOpenThread={thread ? undefined : openThread}
               />
             );
           })}
@@ -611,7 +633,8 @@ export function MessageList() {
         )}
       />
 
-      <ImageViewer />
+      {/* One per chat view: the channel's shows a thread's images too. */}
+      {!thread && <ImageViewer />}
 
       <Dialog
         open={!!deleting}

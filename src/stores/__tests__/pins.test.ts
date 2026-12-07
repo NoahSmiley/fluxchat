@@ -6,6 +6,7 @@ vi.mock("../../lib/api/index.js", () => ({
   getReactions: vi.fn(async () => []),
   getMessagesBackTo: vi.fn(),
   getPins: vi.fn(),
+  getThread: vi.fn(),
   getStoredToken: vi.fn(() => null),
 }));
 
@@ -33,6 +34,7 @@ import { useChatStore } from "@/stores/chat/index.js";
 import { channelSnapshots } from "@/stores/chat/store.js";
 import { setPinned, showPins, usePinsStore } from "@/stores/chat/pins.js";
 import { useChatNotice } from "@/stores/chat/notice.js";
+import { openThreadId, useThreadStore } from "@/stores/chat/threads.js";
 
 const mockedApi = vi.mocked(api);
 
@@ -195,5 +197,32 @@ describe("jumpToMessage", () => {
     expect(mockedApi.getMessagesBackTo).toHaveBeenCalledTimes(1);
     expect(useChatNotice.getState().notice?.text).toBe("That message was deleted.");
     expect(useChatStore.getState().jumpTarget).toBeNull();
+  });
+});
+
+describe("jumpToMessage into a thread", () => {
+  const thread = {
+    id: "th1", serverId: "s1", parentChannelId: "ch1", name: "ranked tonight", starterMessageId: "m5", creatorId: "u2",
+    createdAt: at(5), lastMessageAt: at(9), messageCount: 3, archived: false, archivedAt: null,
+  };
+
+  it("opens a thread's message in its thread beside its channel, and says a gone one is gone", async () => {
+    useChatStore.setState({ activeChannelId: "ch1", messagesLoad: "done", messages: range(0, 9) });
+    useThreadStore.setState({ threads: { th1: thread }, panel: null });
+    mockedApi.getMessages.mockResolvedValue(page([message(7, { channelId: "th1" })], false));
+    mockedApi.getThread.mockResolvedValue({ ...thread, starterMessage: null });
+
+    // A forward's line points at the thread (threads aren't in the channel list).
+    await useChatStore.getState().jumpToMessage({ channelId: "th1", messageId: "m7", createdAt: at(7) });
+    expect(openThreadId(useThreadStore.getState())).toBe("th1");
+    expect(useChatStore.getState().activeChannelId).toBe("ch1");
+    expect(useChatNotice.getState().notice).toBeNull();
+
+    // A thread the server no longer has: the message is gone.
+    useThreadStore.setState({ panel: null });
+    mockedApi.getThread.mockRejectedValueOnce(new Error("404"));
+    await useChatStore.getState().jumpToMessage({ channelId: "th-gone", messageId: "m1", createdAt: at(1) });
+    expect(openThreadId(useThreadStore.getState())).toBeNull();
+    expect(useChatNotice.getState().notice?.text).toBe("That message was deleted.");
   });
 });

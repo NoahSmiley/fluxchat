@@ -91,7 +91,9 @@ export function Composer({
 }: ComposerProps) {
   const customEmojis = useChatStore((s) => s.customEmojis);
   const { spellcheck, showSendButton } = useUIStore(useShallow((s) => ({ spellcheck: s.spellcheck, showSendButton: s.showSendButton })));
-  const { reply, replyPing, focusTick } = useChatUi(useShallow((s) => ({ reply: s.reply, replyPing: s.replyPing, focusTick: s.focusTick })));
+  const { reply, replyPing, focusTick, focusKey } = useChatUi(useShallow((s) => ({
+    reply: s.reply, replyPing: s.replyPing, focusTick: s.focusTick, focusKey: s.focusKey,
+  })));
   // The stores' actions never change, so they are read where they're used.
   const { setSpellcheck, setShowSendButton } = useUIStore.getState();
   const { cancelReply, setReplyPing } = useChatUi.getState();
@@ -148,11 +150,14 @@ export function Composer({
   }, [draftKey, sync]);
 
   useEffect(() => {
-    if (!focusTick) return;
+    // Asked for another conversation's composer (an open thread's, or the channel's beside it).
+    if (!focusTick || (focusKey !== null && focusKey !== draftKey)) return;
     const field = fieldRef.current;
     if (!field) return;
     field.focus();
     setCursorAtOffset(field, getDivPlainText(field).length);
+    // Only when asked: switching conversations focuses the field on its own (above).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusTick]);
 
   // ── Suggestions ──
