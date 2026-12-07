@@ -175,12 +175,13 @@ export class ServerBehind extends Error {
 }
 
 /**
- * The server's copy of the account names a key this computer never held: the account moved on in
- * a way it can't check (another computer put a newer version back), so it puts nothing back.
+ * The server's copy of the account names a key this computer never held (the account moved on in
+ * a way it can't check: another computer put a newer version back), or was sealed since with a
+ * backup key it doesn't hold: it puts nothing back, and its recovery key brings it in.
  */
 export class CantPutBack extends Error {
   constructor() {
-    super("Your Flux server has your keys from another of your computers, newer than this one's. Enter your recovery key here instead.");
+    super("Your Flux server has a copy of your keys this computer can't put its own over. Enter your recovery key here instead.");
   }
 }
 
@@ -1731,15 +1732,25 @@ export class DMKeyAccount {
       const sealed = base.devices.filter((d) => !!latest.deviceKeys[d.id] || d.id === this.state.deviceId);
       // The server's copy may be sealed with a backup key this computer held before (a new
       // recovery key made since): it shows that one's write key, as the server wants.
+      // Or with one made since, sealed for this computer by another (a new recovery key made on
+      // the server's copy): it opens that with its device key.
+      const local = this.state;
+      const sealedHere = latest.deviceKeys[local.deviceId];
+      const handed = sealedHere
+        ? await openForDevice(sealedHere, local.deviceKey.privateKey, this.userId, local.deviceId, latest.version).catch(() => null)
+        : null;
       let held: Uint8Array<ArrayBuffer> | null = null;
       let theirs: Ring | null = null;
-      for (const key of [from.backupKey, ...[...(this.state.previousBackupKeys ?? [])].reverse().map((k) => fromBase64(k))]) {
+      for (const key of [from.backupKey, ...[...(local.previousBackupKeys ?? [])].reverse().map((k) => fromBase64(k)), ...(handed ? [handed] : [])]) {
         theirs = await this.openWith(latest, key);
         if (theirs) {
           held = key;
           break;
         }
       }
+      // None of them opens it: the server takes no ordinary write from this computer (an approved
+      // key change needs no write key); its recovery key brings it in.
+      if (!held && sameKey) throw new CantPutBack();
       // Computers that joined the server's copy (since it went back) by writing themselves in, as a
       // walk takes them in: putting this version back doesn't leave them out (the server wouldn't
       // take that without a removal), and the person is told they joined. Only when it keeps the
