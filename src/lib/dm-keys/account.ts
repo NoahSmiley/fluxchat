@@ -906,7 +906,11 @@ export class DMKeyAccount {
    * catchUp), and the keys it accepted for people. A computer whose keys differ raises the alert.
    * A record from before computers were remembered here takes the ring's as they are, unless an
    * entry carries a signature its own signing key didn't make. A sighting of someone dated in the
-   * future (it would win every merge for good) gives way to what this computer had.
+   * future (it would win every merge for good) gives way to what this computer had. And another
+   * computer's change of a key accepted here isn't taken as it is: this computer keeps the key it
+   * accepted, and, if the change is newer, tells the person as when the server shows a new key, so
+   * nothing goes to the new key until they accept it here (a computer about to be removed can't
+   * leave a key behind that a server hands out later).
    */
   private async checkRing(ring: Ring): Promise<Ring> {
     const local = this.state;
@@ -937,6 +941,9 @@ export class DMKeyAccount {
       const mine = had[id];
       if (fromTheFuture(c)) {
         if (mine) contacts[id] = mine;
+      } else if (mine && c.keyId !== mine.keyId && (mine.setUp || c.setUp)) {
+        contacts[id] = mine;
+        if (c.seenAt > mine.seenAt) this.changeSeen(id, c);
       } else {
         contacts[id] = c;
       }
@@ -948,6 +955,13 @@ export class DMKeyAccount {
     return { ...ring, devices, contacts };
   }
 
+  /** Someone's key, as another computer of the account accepted it, waits for the person here. */
+  private changeSeen(userId: string, contact: ContactKey): void {
+    const waiting = this.notices.get(userId);
+    if (waiting?.kind === "changed" && !waiting.back && waiting.contact.keyId === contact.keyId) return;
+    this.notices.set(userId, { userId, kind: "changed", contact: { ...contact, verified: false } });
+    this.changed();
+  }
 
   /** The person saw which computers joined. */
   dismissJoined(): void {

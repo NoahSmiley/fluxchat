@@ -556,6 +556,10 @@ conversation then says "Alice's encryption key changed" in place of the composer
 and Compare codes, and nothing is sent to her until one of them accepts the key the notice shows. The
 account itself refuses meanwhile, not only the app: it seals nothing for her, to the new key or to the
 one accepted before (which a computer she removed may still hold), and re-shares nothing to her.
+A key accepted on another of the account's computers arrives with the backup, and is taken quietly
+only for someone this computer hasn't met. For someone it has, it keeps the key it accepted and, if
+the other is newer, shows the same notice: accepting on one computer doesn't accept on the others,
+so a computer about to be removed can't leave behind a key that a server could hand out later.
 
 The safety code is 30 digits in six groups of five, by the call code's formula over SHA-256("flux-dm-
 safety-v1" 0 id1 0 key1 id2 0 key2): the two people ordered by user id, their current keys as 65-byte

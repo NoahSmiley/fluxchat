@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import { ApiError } from "@/lib/api/base.js";
 import { loadAccount, saveAccount } from "../local.js";
-import { ApprovalNeeded } from "../account.js";
+import { ApprovalNeeded, SendHeld } from "../account.js";
 import {
   aad, exportPair, fromBase64, generateDeviceKey, generateEcdhPair, generateSigningKey, importAesKey, keyId, parseWireKey, randomBytes,
   seal, sign, toBase64, toBase64Url, toWireKey, utf8,
@@ -363,6 +363,38 @@ describe("DM keys, hardened", () => {
     const bad = btoa(JSON.stringify({ kty: "EC", crv: "P-256", x: "A".repeat(43), y: "A".repeat(43) }));
     await expect(server.apiFor("bob").setPublicKey(bad)).rejects.toBeInstanceOf(ApiError);
     expect(server.user("bob").history.size).toBe(0);
+  });
+
+  it("waits for the person here when another of their computers accepted someone's new key", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Laptop");
+    const pc = new Computer(server, "Bob's PC");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await pc.signIn("bob");
+    await pc.account.setUp(generateRecoveryKey());
+    await mac.send(DM, "bob", "hi");
+    await server.settle();
+    // While the Mac is asleep, Bob starts over and Alice accepts his new key on her laptop.
+    mac.goOffline();
+    pc.clearData();
+    await pc.signIn("bob");
+    await pc.account.startOver(generateRecoveryKey(), server.approve("bob"));
+    await server.settle();
+    expect(await laptop.account.acknowledge("bob")).toBe(true);
+    await server.settle();
+    // The Mac takes the laptop's version, but not that acceptance: it says Bob's key changed, and
+    // sends nothing to him until Alice accepts it there too.
+    await mac.signIn("alice");
+    expect(mac.account.notices.get("bob")).toMatchObject({ kind: "changed", contact: { publicKey: server.user("bob").current } });
+    await expect(mac.send(DM, "bob", "to the new key?")).rejects.toBeInstanceOf(SendHeld);
+    expect(await mac.account.acknowledge("bob")).toBe(true);
+    const sent = await mac.send(DM, "bob", "accepted here too");
+    expect(await pc.read(sent, "alice")).toBe("accepted here too");
   });
 
   it("judges each version's writer by the keys it first saw for it, whatever a version before said", async () => {
