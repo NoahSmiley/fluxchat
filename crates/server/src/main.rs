@@ -56,6 +56,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let addr = format!("{}:{}", config.host, config.port);
     let cors = flux_server::cors::layer(&config.cors_origins);
     let state = Arc::new(AppState::new(db, config)?);
+    // Which proxies' X-Forwarded-For names the client (besides one on this machine): the first
+    // request that carries one logs its peer, to check this against (crate::limits).
+    tracing::info!("TRUSTED_PROXIES: {:?}", state.config.trusted_proxies);
 
     // Room music: the queues and timelines that outlived the restart, then its background work.
     state.music.youtube.log_version().await;

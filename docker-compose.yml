@@ -18,6 +18,9 @@ services:
       ATHION_URL: ${ATHION_URL:-https://www.athion.me}
       # Athion's IDE_APP_SECRET_FLUX: without it no DM key change can be approved.
       ATHION_APP_SECRET: ${ATHION_APP_SECRET:-}
+      # The proxy in front (Caddy), by the address the server sees it connect from: only its
+      # X-Forwarded-For names the client, for the limits per address (.env.example).
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:?required}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?required}
       # Handed to clients, so it must be the address they can reach, e.g. ws://192.168.0.93:7880.

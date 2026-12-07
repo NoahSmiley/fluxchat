@@ -5,6 +5,7 @@
 use axum::http::HeaderMap;
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -24,6 +25,16 @@ pub fn client_address(headers: &HeaderMap, peer: Option<SocketAddr>, proxies: &[
         .map(|ip| ip.to_canonical());
     let peer = peer.map(|p| p.ip().to_canonical());
     let trusted = |ip: IpAddr| ip.is_loopback() || proxies.iter().any(|p| p.to_canonical() == ip);
+    // Once: the address a proxy in front of this server reaches it from, as the server sees it.
+    // That is what TRUSTED_PROXIES needs (unless it is this machine), whatever Docker sits between.
+    if forwarded.is_some() && !FIRST_FORWARDED.swap(true, Ordering::Relaxed) {
+        let peer_text = peer.map_or_else(|| "unknown".to_string(), |p| p.to_string());
+        let taken = peer.is_some_and(trusted);
+        tracing::info!(
+            "First request with X-Forwarded-For came from {peer_text}: {} (TRUSTED_PROXIES: {proxies:?})",
+            if taken { "trusted, its X-Forwarded-For names the client" } else { "not trusted, counted as the client itself" }
+        );
+    }
     match (peer, forwarded) {
         (Some(peer), Some(client)) if trusted(peer) => client.to_string(),
         (Some(peer), _) => peer.to_string(),
@@ -31,6 +42,9 @@ pub fn client_address(headers: &HeaderMap, peer: Option<SocketAddr>, proxies: &[
         (None, None) => "unknown".to_string(),
     }
 }
+
+/// Whether the first request with X-Forwarded-For was logged (client_address).
+static FIRST_FORWARDED: AtomicBool = AtomicBool::new(false);
 
 /// Most keys tracked before old ones are dropped.
 const MAX_TRACKED: usize = 10_000;
