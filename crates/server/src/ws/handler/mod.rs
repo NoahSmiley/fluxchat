@@ -80,7 +80,8 @@ async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser, session: S
     let (sink, mut stream) = socket.split();
     let (outbox, rx) = Outbox::new(state.config.gateway_outbox_limit);
     presence::connect(&state, &conn, outbox.clone()).await;
-    state.gateway.set_session(conn.id, session).await;
+    state.gateway.set_session(conn.id, session.clone()).await;
+    close_if_signed_out(&state, &session, &outbox).await;
 
     let mut send_task = tokio::spawn(write_events(sink, rx));
     let mut recv_task = tokio::spawn({
@@ -121,6 +122,20 @@ async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser, session: S
         }
     }
     presence::disconnect(&state, &conn).await;
+}
+
+/// Closes a connection whose session is gone. One signed out between authenticating and
+/// registering wasn't among the connections the sign-out closed (Gateway::close_sessions), so
+/// each connection checks once it is registered.
+pub async fn close_if_signed_out(state: &AppState, session: &str, outbox: &Outbox) {
+    let alive: bool = sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "session" WHERE token = ?)"#)
+        .bind(session)
+        .fetch_one(&state.db)
+        .await
+        .unwrap_or(true);
+    if !alive {
+        outbox.close();
+    }
 }
 
 /// Writes the connection's queued events to its socket. What is already queued
