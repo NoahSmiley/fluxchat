@@ -108,6 +108,18 @@ describe("scenario simulator, reproductions", () => {
         { op: "restore", a: 677, b: 742 }, { op: "addByLink", a: 992, b: 855 }, { op: "bobSetsUp", a: 270, b: 633 },
       ],
     ],
+    [
+      // The Mac removes the laptop; the server is restored to before that, a PC joins the restored
+      // copy (the laptop a member there again) and removes no one; the Mac, unable to check that
+      // line, takes it by the newest recovery key. The copy seals the laptop the Mac removed: every
+      // ordinary write of the Mac's was refused, and nothing said why.
+      "a computer the server's copy has back after its removal is said so, and removed again",
+      [
+        { op: "snapshot", a: 788, b: 520 }, { op: "remove", a: 338, b: 237 }, { op: "restore", a: 987, b: 887 },
+        { op: "addByLink", a: 771, b: 669 }, { op: "sleep", a: 416, b: 792 }, { op: "addByKey", a: 214, b: 529 },
+        { op: "remove", a: 18, b: 953 },
+      ],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {

@@ -367,8 +367,9 @@ class World {
    */
   private async unlockWithKnownKeys(c: Comp, _n: number): Promise<boolean> {
     if (c.removedId) await c.c.signIn("alice");
-    for (const key of [...this.aliceKeys].reverse()) {
-      const result = await c.c.account.unlock(key).catch(() => null);
+    for (const [i, key] of [...this.aliceKeys].reverse().entries()) {
+      const result = await c.c.account.unlock(key).catch((e: Error) => ({ ok: false, reason: e.message }));
+      this.note(`${c.name} unlock with key -${i}: ${JSON.stringify(result)}`);
       if (result?.ok) break;
     }
     const current = this.server.user("alice").current;
@@ -583,6 +584,7 @@ class World {
       for (const c of [...this.honest(), ...this.named("bob")]) {
         if (c.c.account.alert === "server-behind") {
           const change = await c.c.account.restoreChange().catch(() => null);
+          this.note(`${c.name} puts back (${JSON.stringify(change)})`);
           const put = await c.c.account.restoreServer(change ? this.server.approve(c.user) : undefined).then(() => true, (e: Error) => {
             this.note(`${c.name} put back: ${e.message}`);
             return false;
@@ -591,6 +593,18 @@ class World {
           if (!put && c.user === "alice") await this.unlockWithKnownKeys(c, 0);
           await this.server.settle();
         }
+      }
+      // A computer it removed is back (the restore lost the removal): she removes it again.
+      for (const c of this.honest()) {
+        const lost = c.c.account.alert === "removal-lost" ? c.c.account.lostRemoval : null;
+        if (!lost) continue;
+        const recovery = generateRecoveryKey();
+        const removed = await c.c.account.removeDevice(lost.id, recovery, this.server.approve("alice")).then(() => true, (e: Error) => {
+          this.note(`${c.name} removes ${lost.name} again: ${e.message}`);
+          return false;
+        });
+        if (removed) this.aliceKeys.push(recovery);
+        await this.server.settle();
       }
       for (const c of this.honest()) {
         const account = c.c.account;
@@ -602,9 +616,35 @@ class World {
       }
       for (const c of [...this.honest(), ...this.named("bob")]) await c.c.signIn(c.user);
       await this.server.settle();
+      this.note(`round ${round}: ${this.honest().map((c) => `${c.name} ${c.c.account.mode}/${c.c.account.alert}/${c.c.account.ring?.current?.slice(0, 4)}`).join(", ")}; server v${this.server.user("alice").backups.length}`);
     }
     const working = this.honest().filter((x) => x.c.account.mode === "ready");
     if (!working.length) throw new Violation("no-path", "no honest computer of Alice's is ready after the quiet period");
+    // The person removes the computers the app announced as joined ("A computer was added", "While
+    // ... was in your account, this computer joined") that aren't hers: a removed computer back
+    // under a new id after a restore, one the thief linked.
+    const ours = new Set(this.honest().map((c) => c.c.account.local?.deviceId));
+    for (const c of this.honest().filter((x) => x.c.account.mode === "ready")) {
+      const announced = [...c.c.account.joined, ...(c.c.account.joinedWhile?.devices ?? [])];
+      for (const d of announced) {
+        if (ours.has(d.id) || !c.c.account.ring?.devices.some((x) => x.id === d.id)) continue;
+        const recovery = generateRecoveryKey();
+        const removed = await c.c.account.removeDevice(d.id, recovery, this.server.approve("alice")).then(() => true, (e: Error) => {
+          this.note(`${c.name} removes announced ${d.name}: ${e.message}`);
+          return false;
+        });
+        if (!removed) continue;
+        this.aliceKeys.push(recovery);
+        for (const x of this.comps.filter((y) => y.c.account.local?.deviceId === d.id)) {
+          x.in = false;
+          x.removedId = d.id;
+          x.loot = [...x.loot, ...(x.c.account.ring?.keys ?? [])];
+        }
+        await this.server.settle();
+      }
+      c.c.account.dismissJoined();
+      c.c.account.dismissJoinedWhile();
+    }
     // Remove what the thief holds.
     for (const thief of this.comps.filter((x) => x.user === "alice" && x.in && x.stolen)) {
       const by = this.honest().find((x) => x.c.account.mode === "ready");
