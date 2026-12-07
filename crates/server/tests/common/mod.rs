@@ -142,6 +142,7 @@ pub fn test_config() -> Config {
         // test sets it (dm_keys_test.rs).
         dm_shares_per_minute: 1_000,
         dm_backup_writes_per_minute: 1_000,
+        dm_backup_refusals_per_minute: 1_000,
         ..Config::default()
     }
 }

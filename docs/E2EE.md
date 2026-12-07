@@ -373,8 +373,11 @@ session token alone, or a computer of the account's own that doesn't hold the ba
 An approved key change needs only its approval: starting over is for someone who lost the backup key.
 No version may seal the backup key for a computer the account removed. The server keeps the newest
 version each of the account's computers wrote, besides the newest eight, so a computer still in the
-account writing in a flood can't push out all the others wrote; and it takes at most 30 versions a
-minute from one person.
+account writing in a flood can't push out all the others wrote. It takes at most 30 versions a minute
+from one person, counting only the versions it takes; an approved key change neither counts nor
+waits. Refused writes (and ones a newer version beat) count against their session only: after 20 in
+a minute it is held off until the minute is over, unless it holds a live approval. So a stolen
+session can't spend what the person's computers need, nor hold off the removal that signs it out.
 
 ## Recovery key
 
@@ -578,7 +581,7 @@ dm_channel_id, sender_id, recipient_id, data, created_at)`, the newest 16 per DM
 | `GET /api/users/{id}/public-keys` | `{current, setUp, keys: [{publicKey}]}`, most recently seen first. |
 | `GET /api/users/me/dm-key-backup[?version=n]` | `{backup}`: `{version, publicKey, sealedKey, deviceKeys, data, createdAt, writer, signature}`, or null before the first; 404 for a version that doesn't exist (or was pruned). The caller's own only. |
 | `GET /api/users/me/dm-key-backups` | `{versions: [{version, sealedKey, createdAt}]}`, newest first. |
-| `PUT /api/users/me/dm-key-backup {expectedVersion, publicKey, sealedKey, deviceKeys, data, pastPublicKeys, writer, signature, writeVerifier, writeProof?, removeDevices?, signOutOthers?}` | Once set up, only from the session of the computer named `writer` and with the write key of the latest version's backup key (`writeProof`), unless an approved key change (403 otherwise); no seal for a removed computer (400); 30 a minute (429). `{version}`, or 409 `{error, version}` with the latest. Keys up to 1 KB and points on P-256, data up to 1 MB, up to 64 computers and 256 past keys; device ids base64url, up to 64 characters; signatures up to 256 characters. The first version, and once set up a new `publicKey`, need a grant in `x-flux-reauth` for that change, else 403 `{error, reauth: true}`; `removeDevices` and `signOutOthers` only with one (else 400). `signOutOthers` signs out every session of the user but the caller's. |
+| `PUT /api/users/me/dm-key-backup {expectedVersion, publicKey, sealedKey, deviceKeys, data, pastPublicKeys, writer, signature, writeVerifier, writeProof?, removeDevices?, signOutOthers?}` | Once set up, only from the session of the computer named `writer` and with the write key of the latest version's backup key (`writeProof`), unless an approved key change (403 otherwise); no seal for a removed computer (400); 30 versions taken a minute per person, approved key changes aside, and 20 refused a minute per session, then 429 for the rest of the minute unless the session holds a live approval. `{version}`, or 409 `{error, version}` with the latest. Keys up to 1 KB and points on P-256, data up to 1 MB, up to 64 computers and 256 past keys; device ids base64url, up to 64 characters; signatures up to 256 characters. The first version, and once set up a new `publicKey`, need a grant in `x-flux-reauth` for that change, else 403 `{error, reauth: true}`; `removeDevices` and `signOutOthers` only with one (else 400). `signOutOthers` signs out every session of the user but the caller's. |
 | `POST /api/auth/sso/reauth/start {action, deviceId?, keyId}` | `{code, expiresAt, loginUrl}` for an Athion approval of that change (`start-over`, or `remove` naming the computer; the new key's id); 502 if Athion can't ask for the password. |
 | `POST /api/auth/sso/reauth {code}` | Athion's `{status}` until the person approves; then `{status: "complete", grant}` if the approving Athion account is the caller's, else 403. |
 | `POST /api/auth/test-reauth {action, deviceId?, keyId}` | `{status: "complete", grant}` for that change without Athion; test deployments only (404 otherwise). |

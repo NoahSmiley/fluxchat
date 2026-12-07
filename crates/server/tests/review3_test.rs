@@ -61,6 +61,7 @@ async fn a_stolen_session_cannot_hold_off_a_removal() {
     let pool = common::setup_test_db().await;
     let config = Config {
         dm_backup_writes_per_minute: Config::default().dm_backup_writes_per_minute,
+        dm_backup_refusals_per_minute: Config::default().dm_backup_refusals_per_minute,
         ..common::test_config()
     };
     let server = common::serve(pool.clone(), config);
@@ -98,8 +99,11 @@ async fn a_stolen_session_cannot_hold_off_a_removal() {
             other => panic!("a junk write got {other}"),
         }
     }
-    // None of them was written.
-    assert_eq!(refused, Config::default().dm_backup_writes_per_minute - 1);
+    // None of them was written: the server refused each, and once its session had made the
+    // refusals it may make in a minute, held the rest off.
+    assert_eq!(refused, Config::default().dm_backup_refusals_per_minute);
+    let latest: Value = server.get("/api/users/me/dm-key-backup").authorization_bearer(&mac).await.json();
+    assert_eq!(latest["backup"]["version"], 1);
 
     // Alice removes the laptop from her Mac, with a fresh approval, as the app does.
     let mut removal = common::as_computer(json!({

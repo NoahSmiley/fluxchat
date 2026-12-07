@@ -973,7 +973,8 @@ async fn each_computers_newest_version_is_kept() {
 }
 
 /// A computer removed from the account never gets the backup key again: no version may seal it
-/// one. And one person writes only so many versions a minute.
+/// one. And one person writes only so many versions a minute: those the server takes count, not
+/// refused ones nor approved key changes, which never wait.
 #[tokio::test]
 async fn a_removed_computer_stays_out_and_writes_are_limited() {
     let pool = common::setup_test_db().await;
@@ -994,9 +995,72 @@ async fn a_removed_computer_stays_out_and_writes_are_limited() {
     back["writer"] = json!("mac");
     back["deviceKeys"] = json!({ "mac": "d3JhcHBlZA==", "laptop": "d3JhcHBlZA==" });
     assert_eq!(put_backup(&server, &mac, &back).await.0, StatusCode::BAD_REQUEST);
-    let mut next = backup(2, "k2");
+    for v in 2..5 {
+        let mut next = backup(v, "k2");
+        next["writer"] = json!("mac");
+        assert_eq!(put_backup(&server, &mac, &next).await.0, StatusCode::OK, "write {v}");
+    }
+    let mut next = backup(5, "k2");
     next["writer"] = json!("mac");
     assert_eq!(put_backup(&server, &mac, &next).await.0, StatusCode::TOO_MANY_REQUESTS);
+    let mut removal = backup(5, "k3");
+    removal["writer"] = json!("mac");
+    removal["removeDevices"] = json!(["phone"]);
+    assert_eq!(put_backup(&server, &mac, &removal).await.0, StatusCode::OK);
+}
+
+/// Refused writes are held off per session: past the limit that session gets 429 for the rest of
+/// the minute, while the account's other sessions write as before, and the same session still
+/// gets an approved key change through. Only a live grant lifts the hold.
+#[tokio::test]
+async fn refused_writes_hold_off_only_their_session_and_never_an_approval() {
+    let pool = common::setup_test_db().await;
+    let config = Config {
+        dm_backup_refusals_per_minute: 2,
+        ..common::test_config()
+    };
+    let server = common::serve(pool.clone(), config);
+    let (alice_id, mac) = common::create_test_user(&pool, "alice").await;
+    let laptop = flux_server::auth::create_session(&pool, &alice_id).await.unwrap();
+    // With only the grant given, as an ordinary write goes (none).
+    async fn put(server: &TestServer, token: &str, body: &Value, grant: &str) -> StatusCode {
+        common::bind(server, token, body).await;
+        let mut req = server.put("/api/users/me/dm-key-backup").authorization_bearer(token);
+        if !grant.is_empty() {
+            req = req.add_header("x-flux-reauth", grant.to_string());
+        }
+        req.json(body).await.status_code()
+    }
+    let mut first = backup(0, "k1");
+    first["writer"] = json!("mac");
+    assert_eq!(put_backup(&server, &mac, &first).await.0, StatusCode::OK);
+    // The laptop's session shows a write key that isn't the backup key's.
+    let mut junk = backup(1, "k1");
+    junk["writer"] = json!("laptop");
+    junk["writeProof"] = json!("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+    let mut statuses = Vec::new();
+    for _ in 0..3 {
+        statuses.push(put(&server, &laptop, &junk, "").await);
+    }
+    assert_eq!(statuses, [StatusCode::FORBIDDEN, StatusCode::FORBIDDEN, StatusCode::TOO_MANY_REQUESTS]);
+    let mut next = backup(1, "k1");
+    next["writer"] = json!("mac");
+    assert_eq!(put(&server, &mac, &next, "").await, StatusCode::OK);
+    // The Mac's own session, held off after two refused writes, still removes the laptop.
+    let mut stale = backup(1, "k1");
+    stale["writer"] = json!("mac");
+    for _ in 0..2 {
+        assert_eq!(put(&server, &mac, &stale, "").await, StatusCode::CONFLICT);
+    }
+    let mut ordinary = backup(2, "k1");
+    ordinary["writer"] = json!("mac");
+    assert_eq!(put(&server, &mac, &ordinary, "").await, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(put(&server, &mac, &ordinary, "not-a-grant").await, StatusCode::TOO_MANY_REQUESTS);
+    let mut removal = backup(2, "k2");
+    removal["writer"] = json!("mac");
+    removal["removeDevices"] = json!(["laptop"]);
+    let grant = common::grant_for(&server, &mac, &removal).await;
+    assert_eq!(put(&server, &mac, &removal, &grant).await, StatusCode::OK);
 }
 
 /// The newest eight versions are kept, and the newest version of an older sealed key (an older

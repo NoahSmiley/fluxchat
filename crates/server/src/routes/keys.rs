@@ -496,21 +496,58 @@ impl PutBackupRequest {
 /// signed out and their connections closed, and no session can be that computer again. One that
 /// starts over may sign out every other session of the user (`signOutOthers`): they belong to
 /// the lost computers, or to apps that never joined the account's keys (0.6 installs).
+///
+/// Limits: only versions the server takes count against the account (30 a minute), and an
+/// approved key change neither counts nor waits. Refused writes count against their session
+/// only: past 20 a minute it is held off (429) until the minute is over, unless it carries a
+/// live approval. So a stolen session can't spend what the person's own computers need, nor
+/// hold off the removal that signs it out.
 pub async fn put_backup(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     headers: HeaderMap,
     Json(body): Json<PutBackupRequest>,
 ) -> AppResult<Response> {
-    body.check()?;
-    // Real use writes a few versions a minute at most.
-    let key = format!("backup:{}", user.id);
-    if !state.limits.allow(&key, state.config.dm_backup_writes_per_minute, Duration::from_secs(60)) {
-        return Err(AppError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "Your key backup changed too often. Try again in a minute.",
-        ));
+    let session = auth::session_token(&headers).unwrap_or_default();
+    let grant = headers
+        .get(reauth::HEADER)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    let refusals = format!("backup-refused:{}", STANDARD.encode(Sha256::digest(session.as_bytes())));
+    let limit = state.config.dm_backup_refusals_per_minute;
+    if state.limits.reached(&refusals, limit, MINUTE) && !state.reauth.holds(grant, &user.id, session) {
+        return Err(too_often());
     }
+    let result = write_backup(&state, &user, session, grant, body).await;
+    let status = match &result {
+        Ok(response) => response.status(),
+        Err(AppError::Client(status, _) | AppError::Status(status)) => *status,
+        Err(AppError::Internal(_)) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    if status.is_client_error() && status != StatusCode::TOO_MANY_REQUESTS {
+        state.limits.count(&refusals, MINUTE);
+    }
+    result
+}
+
+const MINUTE: Duration = Duration::from_secs(60);
+
+fn too_often() -> AppError {
+    AppError::new(
+        StatusCode::TOO_MANY_REQUESTS,
+        "Your key backup changed too often. Try again in a minute.",
+    )
+}
+
+/// put_backup, once the session may try.
+async fn write_backup(
+    state: &AppState,
+    user: &AuthUser,
+    session: &str,
+    grant: &str,
+    body: PutBackupRequest,
+) -> AppResult<Response> {
+    body.check()?;
     let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
     let latest: i64 =
         sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) FROM dm_key_backups WHERE user_id = ?")
@@ -536,11 +573,6 @@ pub async fn put_backup(
         || current
             .as_deref()
             .is_some_and(|key| key != body.public_key);
-    let grant = headers
-        .get(reauth::HEADER)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default();
-    let session = auth::session_token(&headers).unwrap_or_default();
     // Once set up, only one of the account's computers writes, as itself: its session is that
     // computer (touch_device, proven with its signing key) and the version says so.
     if latest > 0 {
@@ -620,6 +652,12 @@ pub async fn put_backup(
             ));
         }
     }
+    // Real use writes a few versions a minute at most. Only versions taken count, and an approved
+    // key change never waits.
+    let writes = format!("backup:{}", user.id);
+    if !approved && !state.limits.allow(&writes, state.config.dm_backup_writes_per_minute, MINUTE) {
+        return Err(too_often());
+    }
     let version = latest + 1;
     sqlx::query(
         "INSERT INTO dm_key_backups
@@ -656,7 +694,7 @@ pub async fn put_backup(
     // The first backup changes what the key is even when it keeps it: from then on it changes
     // only when the person resets or removes a computer, so others start watching it.
     if latest == 0 || previous.as_deref() != Some(body.public_key.as_str()) {
-        announce_key_change(&state, &user.id).await?;
+        announce_key_change(state, &user.id).await?;
     }
     state
         .gateway

@@ -133,6 +133,13 @@ impl Grants {
         grant
     }
 
+    /// Whether `grant` is a live grant of this user's session (for any change). Uses nothing up.
+    pub fn holds(&self, grant: &str, user_id: &str, session_token: &str) -> bool {
+        lock(&self.grants)
+            .get(grant)
+            .is_some_and(|g| g.user_id == user_id && g.session_token == session_token && g.expires > Instant::now())
+    }
+
     /// Uses `grant` up if it is unused, unexpired, was issued to this user's session, and allows
     /// exactly `wanted`; whether it was. Checked and removed under one lock, so two requests can't
     /// both use it.
@@ -162,6 +169,9 @@ mod tests {
         let minute = Duration::from_secs(60);
         let wanted = binding(Action::StartOver, None);
         let grant = grants.issue("alice", "session-a", wanted.clone(), minute);
+        assert!(grants.holds(&grant, "alice", "session-a"));
+        assert!(!grants.holds(&grant, "alice", "session-b"));
+        assert!(!grants.holds("not-a-grant", "alice", "session-a"));
         assert!(!grants.take(&grant, "alice", "session-b", &wanted));
         assert!(!grants.take(&grant, "bob", "session-a", &wanted));
         assert!(grants.take(&grant, "alice", "session-a", &wanted));
