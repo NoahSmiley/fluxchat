@@ -7,6 +7,8 @@ use axum::{
     response::{IntoResponse, Response},
     Extension, Json,
 };
+use base64::{engine::general_purpose::STANDARD, Engine};
+use sha2::{Digest, Sha256};
 use std::net::SocketAddr;
 use std::time::Duration;
 use serde::{Deserialize, Serialize};
@@ -103,7 +105,7 @@ pub async fn sso_initiate(
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
 ) -> AppResult<Json<InitiateResponse>> {
-    let address = crate::limits::client_address(&headers, peer.map(|Extension(ConnectInfo(addr))| addr));
+    let address = crate::limits::client_address(&headers, peer.map(|Extension(ConnectInfo(addr))| addr), &state.config.trusted_proxies);
     if !state.limits.allow(&format!("sign-in-start:{address}"), state.config.sign_in_starts_per_minute, MINUTE) {
         return Err(too_many("Too many sign-ins from here. Try again in a minute."));
     }
@@ -239,13 +241,42 @@ pub async fn sso_poll(
     Ok(([(SET_COOKIE, cookie)], Json(body)).into_response())
 }
 
+/// Whether `session` of `user_id` may start an approval now, counting it if so. Each of the
+/// account's computers (a session the latest version seals) has a budget of its own; every other
+/// session (a fresh sign-in, an old app) one of its own and one all of them share; and the user
+/// as a whole a ceiling, to keep Athion's budget for everyone else. A computer's first starts in a
+/// minute never wait on that ceiling: no other session, however many, holds off the person's own
+/// computer, as when it removes the stolen one.
+async fn approval_start_allowed(state: &AppState, user_id: &str, session: &str) -> AppResult<bool> {
+    let (limits, config) = (&state.limits, &state.config);
+    let computer = crate::routes::keys::sealed_device(&state.db, user_id, session).await?;
+    let own = match &computer {
+        Some(device) => format!("approval-start:computer:{user_id}:{device}"),
+        None => format!("approval-start:session:{}", STANDARD.encode(Sha256::digest(session.as_bytes()))),
+    };
+    let others = computer.is_none().then(|| format!("approval-start:others:{user_id}"));
+    let ceiling = format!("approval-start:user:{user_id}");
+    let reserved = computer.is_some() && !limits.reached(&own, config.approval_starts_reserved_per_minute, MINUTE);
+    if limits.reached(&own, config.approval_starts_per_minute, MINUTE)
+        || others.as_deref().is_some_and(|k| limits.reached(k, config.approval_starts_by_others_per_minute, MINUTE))
+        || (!reserved && limits.reached(&ceiling, config.approval_starts_per_user_per_minute, MINUTE))
+    {
+        return Ok(false);
+    }
+    for key in [Some(own), others, Some(ceiling)].into_iter().flatten() {
+        limits.count(&key, MINUTE);
+    }
+    Ok(true)
+}
+
 /// POST /api/auth/sso/reauth/start {action, deviceId?, keyId}
 ///
 /// A signed-in user is about to change their DM key: starts an Athion approval for exactly that
 /// change (crate::reauth), on which Athion asks for their password. Only this server can start
 /// one: it asks with its app secret (`ATHION_APP_SECRET`), naming the action by its id in
 /// Athion's fixed list. Responds `{code, expiresAt, loginUrl}` as `initiate` does; 503 without
-/// the secret; 502 if Athion refuses this server or can't ask for the password.
+/// the secret; 502 if Athion refuses this server or can't ask for the password; 429 past the
+/// limits (approval_start_allowed).
 pub async fn sso_reauth_start(
     State(state): State<Arc<AppState>>,
     user: auth::AuthUser,
@@ -256,7 +287,8 @@ pub async fn sso_reauth_start(
         return Err(AppError::bad_request("Invalid key change"));
     }
     // A person confirms a key change now and then; a session asking all the time is held off.
-    if !state.limits.allow(&format!("approval-start:{}", user.id), state.config.approval_starts_per_minute, MINUTE) {
+    let session = auth::session_token(&headers).unwrap_or_default();
+    if !approval_start_allowed(&state, &user.id, session).await? {
         return Err(too_many("Too many approvals started. Try again in a minute."));
     }
     let Some(secret) = state.config.athion_app_secret.as_deref() else {

@@ -58,11 +58,24 @@ pub struct Config {
     /// Most refused key backup writes one session may make per minute (routes::keys); then it is
     /// held off until the minute is over, unless it carries a live approval.
     pub dm_backup_refusals_per_minute: usize,
+    /// Proxies besides one on this machine whose `X-Forwarded-For` names the client, for limits
+    /// per address (crate::limits::client_address; TRUSTED_PROXIES, comma-separated addresses).
+    pub trusted_proxies: Vec<std::net::IpAddr>,
     /// Most sign-ins one address may start per minute (routes::auth::sso): every one asks Athion
     /// with this server's app secret, so a flood from anywhere would use up Flux's budget there.
     pub sign_in_starts_per_minute: usize,
-    /// Most key change approvals one user may start per minute (routes::auth::sso).
+    /// Most key change approvals one of the account's computers may start per minute, or one
+    /// other session (routes::auth::sso).
     pub approval_starts_per_minute: usize,
+    /// Most approvals all of a user's sessions that aren't one of its computers (fresh sign-ins,
+    /// old apps) may start per minute together.
+    pub approval_starts_by_others_per_minute: usize,
+    /// Most approvals one user may start per minute in all, to keep Athion's budget for everyone
+    /// (it lets Flux's server start 120 a minute)...
+    pub approval_starts_per_user_per_minute: usize,
+    /// ...except that each of the account's computers may start this many a minute whatever the
+    /// others started, so no other session holds off the person's own computer.
+    pub approval_starts_reserved_per_minute: usize,
     /// The owner's music library: Jellyfin's address as the server reaches it, and the access
     /// token of the user Flux reads it as (a non-admin user whose access is the Music library).
     /// Without both, rooms play YouTube only.
@@ -158,8 +171,12 @@ impl Default for Config {
             dm_shares_per_minute: 6,
             dm_backup_writes_per_minute: 30,
             dm_backup_refusals_per_minute: 20,
+            trusted_proxies: Vec::new(),
             sign_in_starts_per_minute: 10,
             approval_starts_per_minute: 6,
+            approval_starts_by_others_per_minute: 6,
+            approval_starts_per_user_per_minute: 30,
+            approval_starts_reserved_per_minute: 2,
             jellyfin_url: None,
             jellyfin_token: None,
             athion_books_url: None,
@@ -216,8 +233,14 @@ impl Config {
             dm_shares_per_minute: defaults.dm_shares_per_minute,
             dm_backup_writes_per_minute: defaults.dm_backup_writes_per_minute,
             dm_backup_refusals_per_minute: defaults.dm_backup_refusals_per_minute,
+            trusted_proxies: non_empty("TRUSTED_PROXIES")
+                .map(|list| list.split(',').filter_map(|a| a.trim().parse().ok()).collect())
+                .unwrap_or_default(),
             sign_in_starts_per_minute: defaults.sign_in_starts_per_minute,
             approval_starts_per_minute: defaults.approval_starts_per_minute,
+            approval_starts_by_others_per_minute: defaults.approval_starts_by_others_per_minute,
+            approval_starts_per_user_per_minute: defaults.approval_starts_per_user_per_minute,
+            approval_starts_reserved_per_minute: defaults.approval_starts_reserved_per_minute,
             jellyfin_url: non_empty("JELLYFIN_URL"),
             jellyfin_token: non_empty("JELLYFIN_TOKEN"),
             athion_books_url: non_empty("ATHION_BOOKS_URL"),

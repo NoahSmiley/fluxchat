@@ -59,12 +59,33 @@
   its old computers ready with the old key, saying they couldn't check it; they need the new recovery key.
 - DM contacts: a computer about to be removed can neither change the key accepted for someone on
   the others nor add keys that count for them there (each computer counts only the keys it took
-  itself, and the removal writes the remover's). What it plants is still taken by a computer whose
-  first look at the account, or first sight of that person, comes from a version it wrote before
-  the removal, as a first key is taken on trust. Signing each kept key by the computer that added
-  it would let every computer drop a removed one's.
+  itself, and the removal writes the remover's). A plant dated back is written over by the others
+  as soon as they see it (4af59287). One dated newer stays in the backup as a change that waits for
+  the person on the others, and is still taken by a computer whose first look at the account comes
+  from it, as a first key is taken on trust. Signing each kept key by the computer that added it
+  would let every computer drop a removed one's.
 - DMs to and from people who aren't set up stay v1: the server could pass one off as the other
   person's or show it twice. Every DM still carries the time the server says it was sent.
+- DM keys after a restore: Put mine back removes again only the first computer whose removal the
+  server lost (an approval names one computer). Any other such computer stays out: the version
+  seals nothing for it, it isn't in the ring, and its DMs and key shares are dropped (not a sealed
+  computer). But the server no longer refuses its id, a session of it from before the restore works
+  again, and, until a computer puts its version back, it holds the backup key of the restored
+  version, so it can write to the backup in that window. An approval naming several computers would
+  close it. A computer whose account key a removed computer holds (a version sealed for it after a
+  restore lost its removal) can't remove it again on a server restored to before the account set
+  up (a first version takes only a setup approval), and won't put that key back: another computer's
+  Put mine back comes first, then Remove it again.
+- DMs: a message sealed with a conversation key someone re-shared (earlier messages, after a key
+  change) isn't checked against when this account's keys were replaced: a re-shared key doesn't say
+  which of this account's keys it pairs with. So a removed computer that kept such a key can, with
+  the server's help, show the account a message as that person's, sealed with it and dated after
+  the removal. Keeping, with each re-shared key, the key of this account's it pairs with would let
+  the app date them.
+- DMs: a message a contact's computer sealed to this account's old key around a removal (before it
+  heard of the new key; the server dates it after the removal) is hidden on this account's computers
+  for good, as sealed with a replaced key: the contact sends it again. An up-to-date app fetches the
+  new key on the key change event before it sends, so this needs that event to arrive late.
 - DMs: a removed computer that also controls the server can still send the account's contacts
   messages sealed with the account key of before the removal (an honest server drops them: the
   session isn't a sealed computer's). The account's own computers don't show them (sealed with a key

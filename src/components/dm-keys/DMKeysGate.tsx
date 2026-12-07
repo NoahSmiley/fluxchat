@@ -124,11 +124,39 @@ function JoinedNotice({ joined }: { joined: { id: string; name: string }[] }) {
   );
 }
 
+/** Removes again a computer whose removal the server lost: the removal's own dialog, approval and all. */
+function RemoveAgain() {
+  const lost = useCryptoStore((s) => s.lostRemoval);
+  if (!lost) return null;
+  const open = () => useCryptoStore.getState().openRecovery({ kind: "remove", deviceId: lost.id, deviceName: lost.name });
+  return <Button size="sm" variant="secondary" onClick={open}>Remove {lost.name} again</Button>;
+}
+
 const ALERTS = {
   tampered: "Your key backup changed in a way your computers never change it: it tried to add a computer, change one's keys, or leave this one out. This computer kept its keys. Check your computers in Settings, Privacy, and remove any you don't have.",
   "untrusted-backup": "Your key backup changed in a way this computer couldn't check, so it kept its keys. If you started over on another computer, enter your new recovery key here.",
   "server-behind": "Your Flux server has an older copy of your keys than this computer, as when it's restored from a backup. Put yours back on it.",
+  "removal-lost": "A computer you removed is back in your key backup, as when your Flux server is restored from a backup. Remove it again.",
 };
+
+/**
+ * After a removal: the computers that joined while the removed one was in (a stolen computer can
+ * link one of the thief's), for the person to remove too.
+ */
+function JoinedWhileNotice({ removed, devices }: { removed: string; devices: { id: string; name: string }[] }) {
+  const names = devices.map((d) => d.name).join(", ");
+  const one = devices.length === 1;
+  return (
+    <div className="dm-keys-notice" role="status">
+      <ShieldAlert aria-hidden="true" />
+      <span className="dm-keys-notice-text">
+        While {removed} was in your account, {one ? "this computer" : "these computers"} joined: {names}. If you don't
+        know {one ? "it" : "them"}, remove {one ? "it" : "them"} too in Settings, Privacy.
+      </span>
+      <Button size="sm" variant="ghost" onClick={() => useCryptoStore.getState().dismissJoinedWhile()}>Got it</Button>
+    </div>
+  );
+}
 
 /**
  * A newer version of the key backup this computer couldn't trust, or one that tried to add a
@@ -145,6 +173,7 @@ function BackupAlert({ kind }: { kind: keyof typeof ALERTS }) {
       <Button size="sm" variant="ghost" onClick={() => useCryptoStore.getState().dismissAlert()}>Got it</Button>
       {kind === "untrusted-backup" && <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>Enter recovery key</Button>}
       {kind === "server-behind" && <Button size="sm" variant="secondary" onClick={openRestore}>Put mine back</Button>}
+      {kind === "removal-lost" && <RemoveAgain />}
       <Dialog open={open} onClose={() => setOpen(false)} size="md" title="Enter your recovery key">
         <div className="dm-keys-steps">
           <RecoveryKeyField
@@ -171,6 +200,7 @@ export function DMKeysGate({ dm, children }: { dm: DMChannel | undefined; childr
   const notice = useCryptoStore((s) => (dm ? s.notices[dm.otherUser.id] : undefined));
   const alert = useCryptoStore((s) => s.alert);
   const joined = useCryptoStore((s) => s.joined);
+  const joinedWhile = useCryptoStore((s) => s.joinedWhile);
   const changed = notice?.kind === "changed";
   const mode = useCryptoStore((s) => s.mode);
   // Opened from the notice, it goes on to offer a re-share once the codes match. It lives here,
@@ -188,6 +218,7 @@ export function DMKeysGate({ dm, children }: { dm: DMChannel | undefined; childr
     <>
       {alert && !locked && <BackupAlert kind={alert} />}
       {joined.length > 0 && !locked && <JoinedNotice joined={joined} />}
+      {joinedWhile && !locked && <JoinedWhileNotice removed={joinedWhile.removed} devices={joinedWhile.devices} />}
       {notice?.kind === "unknown-key" && !locked && <UnknownKeyNotice other={dm.otherUser} notice={notice} />}
       {locked ? <UnlockPanel /> : changed ? <KeyChangeNotice other={dm.otherUser} notice={notice} onCompare={() => setComparing(true)} /> : children}
       <SafetyCodeDialog open={comparing} afterChange={changed} onClose={() => setComparing(false)} dmChannelId={dm.id} other={dm.otherUser} />

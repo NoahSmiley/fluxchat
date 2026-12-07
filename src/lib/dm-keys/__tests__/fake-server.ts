@@ -208,18 +208,29 @@ export class FakeServer {
   }
 
   /**
-   * As the gateway stores a DM; `oldApp` for a 0.6 app's session, which never says which computer
-   * it is; `id` as the app chose it (the server stores it once under that id), else a new one.
+   * As the gateway stores a DM; `id` as the app chose it (the server stores it once under that id),
+   * else a new one. `oldApp` for a session that never said which computer it is (a 0.6 app, or a
+   * fresh sign-in on a removed computer): once the account set up, the server drops what it sends
+   * (ws/handler/dm.rs send_dm), and this answers null. Without it, the server stores what it is
+   * given: as an honest server from one of the account's computers, or as a compromised one.
    */
-  sendDm(senderId: string, dmChannelId: string, ciphertext: string, mlsEpoch = 1, oldApp = false, id?: string): DMMessage {
+  sendDm(senderId: string, dmChannelId: string, ciphertext: string, mlsEpoch?: number, oldApp?: false, id?: string): DMMessage;
+  sendDm(senderId: string, dmChannelId: string, ciphertext: string, mlsEpoch: number, oldApp: boolean, id?: string): DMMessage | null;
+  sendDm(senderId: string, dmChannelId: string, ciphertext: string, mlsEpoch = 1, oldApp = false, id?: string): DMMessage | null {
     const pair = this.dms.get(dmChannelId);
     if (!pair?.includes(senderId)) throw new Error("not in this DM");
     if (id && this.messages.some((m) => m.id === id)) throw new Error("a message with that id is stored already");
-    const fromOldApp = oldApp && !this.legacy && this.user(senderId).backups.length > 0;
-    const message = { id: id ?? `m${this.messages.length + 1}`, dmChannelId, senderId, ciphertext, mlsEpoch, createdAt: tick(), ...(fromOldApp && { fromOldApp }) };
+    if (oldApp && !this.legacy && this.user(senderId).backups.length > 0) {
+      this.dropped++;
+      return null;
+    }
+    const message = { id: id ?? `m${this.messages.length + 1}`, dmChannelId, senderId, ciphertext, mlsEpoch, createdAt: tick() };
     this.messages.push(message);
     return message;
   }
+
+  /** DMs dropped because the sending session wasn't one of its set-up account's computers. */
+  dropped = 0;
 
   /**
    * A version put straight on the server, as a compromised server could (or a computer it lets
@@ -234,6 +245,19 @@ export class FakeServer {
     this.pruneVersions(userId);
     this.emit(userId, { type: "dm_key_backup_changed", version });
     return backup;
+  }
+
+  /** The sessions, and which computer each said it is, as a backup of the database holds them. */
+  saveSessions(): { sessions: Map<string, string>; devices: Map<string, string> } {
+    return { sessions: new Map(this.sessions), devices: new Map(this.sessionDevice) };
+  }
+
+  /** Puts back what saveSessions() saved, as restoring the database does: sessions made since answer 401. */
+  restoreSessions(saved: { sessions: Map<string, string>; devices: Map<string, string> }): void {
+    this.sessions.clear();
+    for (const [k, v] of saved.sessions) this.sessions.set(k, v);
+    this.sessionDevice.clear();
+    for (const [k, v] of saved.devices) this.sessionDevice.set(k, v);
   }
 
   /** A session signed out by the server answers 401 to everything. */
@@ -402,6 +426,12 @@ export class FakeServer {
         notFound();
         const pair = this.dms.get(dmChannelId);
         if (!pair?.includes(userId)) throw new ApiError(403, { error: "Not a participant in this DM" });
+        // Once set up, only one of the account's computers shares keys (keys.rs share_keys).
+        const backups = this.user(userId).backups;
+        const device = this.sessionDevice.get(session);
+        if (backups.length > 0 && !(device && backups[backups.length - 1].deviceKeys[device])) {
+          throw new ApiError(403, { error: "Only one of your computers can share your keys" });
+        }
         const recipientId = pair[0] === userId ? pair[1] : pair[0];
         this.shares.push({ id: `s${this.shares.length + 1}`, dmChannelId, senderId: userId, recipientId, data, createdAt: tick() });
         const mine = this.shares.filter((share) => share.dmChannelId === dmChannelId && share.senderId === userId);

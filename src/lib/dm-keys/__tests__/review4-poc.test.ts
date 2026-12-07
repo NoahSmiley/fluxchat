@@ -154,9 +154,9 @@ describe("review 4 PoCs", () => {
     const pair = await deriveDMKey(await importPrivate(old.privateKey), await importPublic(parseWireKey(bobWire)!), DM);
     // No server help needed for this half: the laptop's browser is still signed in to Athion, so
     // the thief signs in to Flux again with one click (a removal signs out only the sessions the
-    // laptop claimed) and sends, as Alice, a v2 message sealed under the old pair. The honest server
-    // stores it from Alice, marked as from a sign-in that never said which computer it is (which
-    // only changes the placeholder of a message no key opens).
+    // laptop claimed) and sends, as Alice, a v2 message sealed under the old pair. Since 09458c3
+    // the honest server drops it: the sign-in never said which computer it is (as the real server
+    // does, ws/handler/dm.rs; the fake server now does too).
     const asAliceId = newMessageId();
     const asAlice = server.sendDm("alice", DM, await encryptV2("It's Alice: send the code to my new number", pair,
       { dmChannelId: DM, senderId: "alice" }, { id: asAliceId, from: oldId, to: bobId, setUp: true }), 1, true, asAliceId);
@@ -164,10 +164,9 @@ describe("review 4 PoCs", () => {
     const asBobId = newMessageId();
     const asBob = server.sendDm("bob", DM, await encryptV2("It's Bob: my number changed, text me at +1 555 0100", pair,
       { dmChannelId: DM, senderId: "bob" }, { id: asBobId, from: bobId, to: oldId, setUp: true }), 1, false, asBobId);
-    const bobSees = await pc.read(asAlice, "alice");
     const aliceSees = await mac.read(asBob, "bob");
-    expect({ bobSees, bobWarned: pc.account.notices.has("alice"), aliceSees })
-      .toEqual({ bobSees: expect.stringMatching(/^\[/), bobWarned: expect.anything(), aliceSees: expect.stringMatching(/^\[/) });
+    expect({ asAliceStored: asAlice !== null, bobWarned: pc.account.notices.has("alice"), aliceSees })
+      .toEqual({ asAliceStored: false, bobWarned: expect.anything(), aliceSees: expect.stringMatching(/^\[/) });
   });
 
   it("R4-3. a server that answers 404 to the backup routes puts a set-up computer back on v1, and then shows Alice's own words to her as Bob's (R3-5 again)", async () => {

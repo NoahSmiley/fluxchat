@@ -454,7 +454,7 @@ describe("review PoCs", () => {
     const aliceId = await keyId(parseWireKey(server.user("alice").current!)!);
     const { seal, utf8 } = await import("../primitives.js");
     const sealed = await seal(await conversationKey(bobKey, server.user("alice").current!), utf8(JSON.stringify({ keys: ["AAAA"] })), aad("flux-dm-reshare-v1", DM, "bob", aliceId));
-    await server.apiFor("bob").shareKeys(DM, sealed);
+    await pc.api.shareKeys(DM, sealed);
     await mac.account.receiveShares(DM, "bob"); // the conversation opening (DMKeysGate) does this
     await quiesce(server);
     const reread = await mac.read(history, "bob");
@@ -486,7 +486,7 @@ describe("review PoCs", () => {
     // 14 shares of ~1,300 valid 32-byte keys each (each share under the server's 64 KB limit).
     for (let s = 0; s < 14; s++) {
       const keys = Array.from({ length: 1300 }, () => toBase64(randomBytes(32)));
-      await server.apiFor("bob").shareKeys(DM, await seal(cipher, utf8(JSON.stringify({ keys })), aad("flux-dm-reshare-v1", DM, "bob", aliceId)));
+      await pc.api.shareKeys(DM, await seal(cipher, utf8(JSON.stringify({ keys })), aad("flux-dm-reshare-v1", DM, "bob", aliceId)));
     }
     await mac.account.receiveShares(DM, "bob");
     await server.settle();

@@ -478,6 +478,44 @@ impl PutBackupRequest {
     }
 }
 
+/// The computer `session` is (it said so, touch_device), if the latest version seals the backup
+/// key for it: one of the account's computers now. None for any other session, and before the
+/// account set up.
+pub(crate) async fn sealed_device(
+    db: &sqlx::SqlitePool,
+    user_id: &str,
+    session: &str,
+) -> sqlx::Result<Option<String>> {
+    let latest: Option<String> = sqlx::query_scalar(
+        "SELECT device_keys FROM dm_key_backups WHERE user_id = ? ORDER BY version DESC LIMIT 1",
+    )
+    .bind(user_id)
+    .fetch_optional(db)
+    .await?;
+    let Some(latest) = latest else {
+        return Ok(None);
+    };
+    let device: Option<String> =
+        sqlx::query_scalar(r#"SELECT dm_device_id FROM "session" WHERE token = ?"#)
+            .bind(session)
+            .fetch_optional(db)
+            .await?
+            .flatten();
+    let sealed: Map<String, Value> = serde_json::from_str(&latest).unwrap_or_default();
+    Ok(device.filter(|d| sealed.contains_key(d)))
+}
+
+/// Whether `session` may act for `user_id`'s DM keys (share them, send DMs): any session before
+/// the account set up; once set up, only one of its computers the latest version seals. Not an
+/// old app (0.6), nor a fresh sign-in on a removed computer, which holds the account's old key.
+pub(crate) async fn acts_for_keys(db: &sqlx::SqlitePool, user_id: &str, session: &str) -> sqlx::Result<bool> {
+    let set_up: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM dm_key_backups WHERE user_id = ?)")
+        .bind(user_id)
+        .fetch_one(db)
+        .await?;
+    Ok(!set_up || sealed_device(db, user_id, session).await?.is_some())
+}
+
 /// PUT /api/users/me/dm-key-backup: stores the next version of the caller's key backup, if
 /// `expectedVersion` is still the latest; otherwise 409 with the latest version, and the app
 /// merges and tries again. The backup's key becomes the account's current key. People with DMs
@@ -1006,10 +1044,16 @@ pub struct ShareKeysRequest {
 pub async fn share_keys(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
+    headers: HeaderMap,
     Path(dm_channel_id): Path<String>,
     Json(body): Json<ShareKeysRequest>,
 ) -> AppResult<StatusCode> {
     let recipient = other_participant(&state.db, &dm_channel_id, &user.id).await?;
+    // Once set up, keys are shared only from one of the account's computers, as DMs are sent.
+    let session = auth::session_token(&headers).unwrap_or_default();
+    if !acts_for_keys(&state.db, &user.id, session).await? {
+        return Err(AppError::forbidden("Only one of your computers can share your keys"));
+    }
     if body.data.is_empty() || body.data.len() > MAX_SHARE_LEN {
         return Err(AppError::bad_request("Invalid key share"));
     }

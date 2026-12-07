@@ -36,6 +36,11 @@ export interface LocalAccount {
   sealedKey: string | null;
   /** The newest backup version trusted here; an older one offered later is not taken. */
   version: number;
+  /**
+   * SHA-256 (base64) of that version's data as the server held it: another version under the same
+   * number (written after a restore) is told apart by it (account.ts sameVersion).
+   */
+  versionData?: string;
   /** Keys seen for other people that no version holds yet (they go into the next one). */
   contacts: Record<string, ContactKey>;
   /** Conversation keys others re-shared that no version holds yet, by DM channel id. */
@@ -67,6 +72,25 @@ export interface LocalAccount {
    * that isn't shown (account.ts decrypt). Kept on this computer only.
    */
   replacedKeys?: Record<string, string>;
+  /**
+   * This account's keys a computer this one removed holds, by id, with that computer: a version
+   * sealed for it again (its removal lost by a restore) had the key. Never sent with nor put back;
+   * removing that computer again replaces it (account.ts noteLostRemoval). Kept on this computer only.
+   */
+  exposedKeys?: Record<string, { id: string; name: string }>;
+  /**
+   * The backup keys this computer held before `backupKey` (base64), newest last, at most 8: a
+   * server restored from before a new recovery key wants the older one's write key, which Put
+   * mine back shows (account.ts restoreServer). Never used to trust a version. Kept on this
+   * computer only.
+   */
+  previousBackupKeys?: string[];
+  /** Computers announced as joined (account.ts joined), until the person dismisses them. */
+  announced?: JoinedDevice[];
+  /** The backup alert (account.ts alert), until the person dismisses it. */
+  alert?: "untrusted-backup" | "tampered" | null;
+  /** After a removal, the computers that joined while the removed one was in, until dismissed. */
+  joinedWhile?: JoinedWhile | null;
 }
 
 /** A computer's keys as first seen here. */
@@ -74,6 +98,21 @@ export interface KnownDevice {
   publicKey: JsonWebKey;
   signingKey?: JsonWebKey;
   proof?: string;
+  /** When this computer took it in (absent for computers taken in before this was kept). */
+  takenAt?: string;
+}
+
+/** A computer as announced to the person. */
+export interface JoinedDevice {
+  id: string;
+  name: string;
+  platform: string;
+}
+
+/** The computers that joined while `removed` (its name) was in the account. */
+export interface JoinedWhile {
+  removed: string;
+  devices: JoinedDevice[];
 }
 
 function settle<T>(req: IDBRequest<T>): Promise<T> {

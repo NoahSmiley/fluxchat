@@ -122,7 +122,7 @@ describe("a fresh Athion approval before a key change", () => {
     expect(text()).toContain("Starting over gives your account a new encryption key");
     act(() => useCryptoStore.getState().openRecovery({ kind: "setup" }));
     expect(heading()).toBe("Confirm it's you");
-    expect(text()).toContain("Setting up fixes your account's encryption key");
+    expect(text()).toContain("Setting up gives your account its encryption key");
     act(() => useCryptoStore.getState().openRecovery({ kind: "replace" }));
     expect(shownKey()).not.toBeNull();
   });

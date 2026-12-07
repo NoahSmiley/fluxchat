@@ -4,7 +4,7 @@
 // alongside; and a cleared computer with no recovery key brought back by a re-share.
 import { describe, expect, it } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
-import { DECRYPTION_FAILED, FROM_OLD_APP } from "../account.js";
+import { DECRYPTION_FAILED, FROM_OLD_APP, SET_UP_MARK } from "../account.js";
 import { randomBytes, toBase64 } from "../primitives.js";
 import { formatRecoveryKey, generateRecoveryKey } from "../recovery-key.js";
 import { App06, Computer } from "./computers.js";
@@ -132,12 +132,13 @@ describe("from 0.6 to key backups", () => {
     const win06 = new App06(server, win.idb, "alice");
     await win06.start();
     expect(server.user("alice").current).toBe(aliceCurrent);
-    const fromWin06 = await win06.send(DM, "bob", "still on 0.6");
+    const fromWin06 = await win06.trySend(DM, "bob", "still on 0.6");
     // Bob, also still on 0.6.1, reads the updated Mac (its key is the one he has) and is read by it.
     const bob06 = new App06(server, pc.idb, "bob");
     await bob06.start();
     const fromMac = await mac.send(DM, "bob", "from the updated Mac");
-    expect(await bob06.read(fromMac, "alice")).toBe("from the updated Mac");
+    // (After the set-up mark, invisible characters: Alice's account is set up.)
+    expect(await bob06.read(fromMac, "alice")).toBe(`${SET_UP_MARK}from the updated Mac`);
     const fromBob06 = await bob06.send(DM, "alice", "from 0.6 Bob");
     expect(await mac.read(fromBob06, "bob")).toBe("from 0.6 Bob");
     // 0.6.1 Windows can't read messages sealed with her account key until it updates (as documented).
@@ -146,14 +147,14 @@ describe("from 0.6 to key backups", () => {
     // Bob updates: with key history he reads everything from before, and the Mac's.
     await pc.signIn("bob");
     await readsAll(pc, "alice", [...messages, fromMac], [...texts, "from the updated Mac"]);
-    expect(fromWin06.fromOldApp).toBe(true);
-    expect(await pc.read(fromWin06, "alice")).toBe(FROM_OLD_APP);
+    // What 0.6.1 Windows sent after she set up never reached anyone: the server dropped it.
+    expect(fromWin06).toBeNull();
     // Windows updates: locked, then unlocked, it reads everything too.
     await win.signIn("alice");
     expect(win.account.mode).toBe("locked");
   });
 
-  it("says plainly that a message from a 0.6 install made after setup came from an old version", async () => {
+  it("drops what a 0.6 install made after setup sends, and says plainly that a message the server marked so before came from an old version", async () => {
     const server = new FakeServer();
     server.dm(DM, "alice", "bob");
     const mac = new Computer(server, "Alice's Mac");
@@ -164,10 +165,11 @@ describe("from 0.6 to key backups", () => {
     // A new computer of hers still on 0.6.1: its key isn't recorded, so nobody can open what it sends.
     const laptop06 = new App06(server, new IDBFactory(), "alice");
     await laptop06.start();
-    const fromLaptop06 = await laptop06.send(DM, "bob", "from a new 0.6 install");
-    expect(fromLaptop06.fromOldApp).toBe(true);
-    expect(await pc.read(fromLaptop06, "alice")).toBe(FROM_OLD_APP);
-    expect(await mac.read(fromLaptop06, "bob")).toBe(FROM_OLD_APP);
+    expect(await laptop06.trySend(DM, "bob", "from a new 0.6 install")).toBeNull();
+    // One the server stored and marked before it dropped them (as the release before this stored them).
+    const marked = { ...server.sendDm("alice", DM, toBase64(randomBytes(40))), fromOldApp: true };
+    expect(await pc.read(marked, "alice")).toBe(FROM_OLD_APP);
+    expect(await mac.read(marked, "bob")).toBe(FROM_OLD_APP);
     // Only for what doesn't open: what her computers send reads as usual, and anything else
     // nobody can open says only that.
     expect(await pc.read(await mac.send(DM, "bob", "from the Mac"), "alice")).toBe("from the Mac");

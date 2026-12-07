@@ -16,6 +16,7 @@ vi.mock("@/stores/crypto.js", () => ({
 }));
 
 import { gateway } from "@/lib/ws.js";
+import { RemovalLost, SendHeld } from "@/lib/dm-keys/account.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useDMStore } from "@/stores/dm/index.js";
@@ -117,6 +118,19 @@ describe("forwarding into a direct message", () => {
     expect(wire).not.toContain("the plan for friday");
     expect(wire).not.toContain("for friday");
     expect(document.querySelector("[role=dialog]")?.getAttribute("data-state") ?? "closed").not.toBe("open");
+  });
+
+  it("sends nothing while the DM keys hold sends to that person, and says why, the dialog open", async () => {
+    for (const held of [new SendHeld(), new RemovalLost()]) {
+      vi.mocked(gateway.send).mockClear();
+      encryptDM.mockRejectedValueOnce(held);
+      await act(async () => openForward(withPhoto));
+      await act(async () => choose("maya"));
+      await act(async () => button("Forward").click());
+
+      expect(sent()).toEqual([]);
+      expect(dialog().querySelector("[role=alert]")!.textContent).toBe(held.message);
+    }
   });
 
   it("isn't offered for a message with no text, which a DM can't carry", async () => {
