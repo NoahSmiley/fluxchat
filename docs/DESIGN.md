@@ -130,7 +130,8 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   Consecutive messages from one person within 5 minutes form a group: avatar, name and time once,
   follow-ups compact with the time in the gutter on hover. Day dividers. No card per message; hover
   tints the row and shows a floating toolbar (react, reply, edit, more). Mentions of you get a blue
-  bar and tint. Times read "3:41 PM", with "Yesterday" and dates in dividers.
+  bar and tint; your own messages never do, @here and @everyone included. Times read "3:41 PM",
+  with "Yesterday" and dates in dividers.
 - **Composer**: one field with attach on the left and emoji plus send inside on the right; send is an
   icon that enables with text. Enter sends. The line above it says who is typing; while the gateway
   is down it says "Reconnecting…" instead, and a message sent meanwhile stays in the field.

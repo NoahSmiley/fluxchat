@@ -435,7 +435,8 @@ export function MessageList() {
                 authorName={nameOf(msg.senderId)}
                 authorImage={membersById.get(msg.senderId)?.image ?? (own ? self?.image : null)}
                 replyAuthorImage={body.reply ? membersByName.get(body.reply.author)?.image : null}
-                mentionsMe={body.mentionsMe}
+                // Your own @here or @everyone doesn't mention you.
+                mentionsMe={body.mentionsMe && !own}
                 own={own}
                 channelLabel={searching ? (channelNames.get(msg.channelId) ?? "unknown") : null}
                 active={overlay?.messageId === msg.id}

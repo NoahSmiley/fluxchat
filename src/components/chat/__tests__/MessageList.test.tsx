@@ -72,3 +72,17 @@ describe("MessageList: the first page", () => {
     expect(container.querySelector('[data-message-id="m1"]')).not.toBeNull();
   });
 });
+
+describe("MessageList: mentions", () => {
+  it("marks messages that mention you, but not your own @here or @everyone", async () => {
+    useChatStore.setState({
+      activeChannelId: "ch1", messagesLoad: "done",
+      messages: [message("m1", "u2", "@here standup in 5"), message("m2", "u1", "@everyone maintenance tonight"), message("m3", "u2", "@noah look")],
+    });
+    render(<MessageList />);
+    await act(async () => {});
+
+    const marked = [...container.querySelectorAll<HTMLElement>("[data-message-id][data-mention]")].map((row) => row.dataset.messageId);
+    expect(marked).toEqual(["m1", "m3"]);
+  });
+});
