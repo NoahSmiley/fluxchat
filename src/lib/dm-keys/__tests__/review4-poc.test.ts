@@ -243,6 +243,43 @@ describe("review 4 PoCs", () => {
     expect({ warned: mac.account.notices.has("bob"), sealedToServer }).toEqual({ warned: true, sealedToServer: false });
   });
 
+  it("R4-7. after the server's database is restored from a backup taken before a removal, Alice's computers can't send or write, nothing offers a way out, and Bob is asked to take the removed laptop's key back", async () => {
+    const server = new FakeServer();
+    server.dm(DM, "alice", "bob");
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Lost laptop");
+    const pc = new Computer(server, "Bob's PC");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await pc.signIn("bob");
+    await pc.account.setUp(generateRecoveryKey());
+    await mac.send(DM, "bob", "hi");
+    await pc.send(DM, "alice", "hi back");
+    await server.settle();
+    // The nightly backup of flux.db is taken here.
+    const alice = server.user("alice");
+    const snapshot = { backups: [...alice.backups], current: alice.current, history: new Map(alice.history), verifiers: new Map(alice.verifiers) };
+
+    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await server.settle();
+    expect(await pc.account.acknowledge("alice")).toBe(true);
+    await server.settle();
+
+    // The disk dies; the owner restores last night's flux.db. Both apps reconnect.
+    Object.assign(alice, snapshot);
+    alice.removedDevices.clear();
+    await mac.signIn("alice");
+    await pc.signIn("bob");
+    await pc.account.theirKeyChanged("alice");
+    const send = await mac.send(DM, "bob", "are you there?").then(() => "sent", (e: Error) => e.message);
+    const write = await mac.account.replaceRecoveryKey(generateRecoveryKey()).then(() => "written", (e: Error) => e.message);
+    expect({ send, write, alert: mac.account.alert, mode: mac.account.mode, bobAskedToTakeOldKey: pc.account.notices.get("alice")?.kind === "changed" })
+      .toEqual({ send: "sent", write: "written", alert: null, mode: "ready", bobAskedToTakeOldKey: false });
+  });
+
   it("R4-5. one ordinary write that the honest server takes, from a laptop about to be removed, brings back a computer removed earlier: every write of the Mac's is refused after it, its removal of the laptop included", async () => {
     const server = new FakeServer();
     server.dm(DM, "alice", "bob");
