@@ -240,6 +240,8 @@ pub struct Server {
     pub name: String,
     pub owner_id: String,
     pub created_at: String,
+    /// Old threads are cleaned up automatically (crate::threads::clean_up); admins turn it off.
+    pub thread_cleanup: bool,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -249,6 +251,7 @@ pub struct ServerWithRole {
     pub name: String,
     pub owner_id: String,
     pub created_at: String,
+    pub thread_cleanup: bool,
     pub role: String,
 }
 

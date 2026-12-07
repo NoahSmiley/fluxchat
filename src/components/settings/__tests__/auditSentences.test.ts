@@ -62,6 +62,8 @@ group("audit log sentences", () => {
     [entry("sound_update", ["sound", "horn"], { emoji: { from: "📯", to: null } }), "noah removed the emoji of the sound horn"],
     [entry("sound_delete", ["sound", "horn"]), "noah deleted the sound horn"],
     [entry("server_update", ["server", "flux"], { name: { from: "flux", to: "friends" } }), "noah renamed the server flux to friends"],
+    [entry("server_update", ["server", "flux"], { threadCleanup: { from: true, to: false } }), "noah turned off automatic thread cleanup"],
+    [entry("server_update", ["server", "flux"], { threadCleanup: { from: false, to: true } }), "noah turned on automatic thread cleanup"],
     // From a server newer than the app.
     [entry("something_new", ["thing", "x"]), "noah made a change"],
   ])("%#: %s", (e, expected) => {

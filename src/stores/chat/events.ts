@@ -289,7 +289,11 @@ gateway.on((event) => {
     case "member_left": return handleMemberLeft(event);
     case "member_role_updated": return handleMemberRoleUpdated(event);
     case "profile_update": return handleProfileUpdate(event);
-    case "server_updated": return set((s) => ({ servers: s.servers.map((sv) => (sv.id === event.serverId ? { ...sv, name: event.name } : sv)) }));
+    case "server_updated": return set((s) => ({
+      servers: s.servers.map((sv) => (sv.id === event.serverId
+        ? { ...sv, name: event.name, ...(event.threadCleanup !== undefined && { threadCleanup: event.threadCleanup }) }
+        : sv)),
+    }));
 
     case "channel_update": return handleChannelUpdate(event);
     case "room_created":

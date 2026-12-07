@@ -172,6 +172,28 @@ describe("thread events", () => {
     expect(sent()).toContainEqual({ type: "join_channel", channelId: "t1" });
   });
 
+  it("archiving ends following a thread and takes its marks away, so old threads leave no unread behind", () => {
+    useThreadStore.setState({ following: { t1: true, t2: true } });
+    useChatStore.setState({ unreadChannels: new Set(["t1", "t2"]), mentionCounts: { t1: 1 } });
+    dispatch({ type: "thread_update", thread: thread({ archived: true, archivedAt: "2026-12-10T09:00:00Z", messageCount: 2 }) });
+    expect(useThreadStore.getState().following).toEqual({ t2: true });
+    expect(useChatStore.getState()).toMatchObject({ unreadChannels: new Set(["t2"]), mentionCounts: {} });
+
+    // Another update while archived (a rename) changes nothing more.
+    useThreadStore.setState({ following: { t1: true, t2: true } });
+    dispatch({ type: "thread_update", thread: thread({ name: "renamed", archived: true, archivedAt: "2026-12-10T09:00:00Z", messageCount: 2 }) });
+    expect(useThreadStore.getState().following).toEqual({ t1: true, t2: true });
+  });
+
+  it("a server's cleanup setting follows server_updated", () => {
+    useChatStore.setState({ servers: [{ id: "s1", name: "flux", ownerId: "u1", createdAt: "", role: "owner", threadCleanup: true }] });
+    dispatch({ type: "server_updated", serverId: "s1", name: "flux", threadCleanup: false });
+    expect(useChatStore.getState().servers[0]).toMatchObject({ name: "flux", threadCleanup: false });
+    // An older server says nothing about it: it stays as it was.
+    dispatch({ type: "server_updated", serverId: "s1", name: "friends" });
+    expect(useChatStore.getState().servers[0]).toMatchObject({ name: "friends", threadCleanup: false });
+  });
+
   it("a deleted thread goes, with its line, its marks and the panel showing it", () => {
     useChatStore.setState({
       activeChannelId: "general", messages: [{ ...message("m1", "general", "u2", "anyone up for friday?"), thread: thread() }],

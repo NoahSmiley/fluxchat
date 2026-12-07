@@ -221,9 +221,10 @@ fn server_events() {
     assert_eq!(
         encode(ServerEvent::ServerUpdated {
             server_id: s("s1"),
-            name: s("n")
+            name: s("n"),
+            thread_cleanup: true
         }),
-        json!({"type": "server_updated", "serverId": "s1", "name": "n"})
+        json!({"type": "server_updated", "serverId": "s1", "name": "n", "threadCleanup": true})
     );
     assert_eq!(
         encode(ServerEvent::MemberRoleUpdated {

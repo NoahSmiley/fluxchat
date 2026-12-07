@@ -432,6 +432,24 @@ export const useThreadStore = create<ThreadState>((set, get) => ({
   },
 }));
 
+/**
+ * Turns cleaning up old threads on or off for a server (admins), at once here; put back if the
+ * server refuses. Everyone else hears of it in `server_updated`.
+ */
+export async function setThreadCleanup(serverId: string, on: boolean): Promise<void> {
+  const put = (value: boolean) => useChatStore.setState((s) => ({
+    servers: s.servers.map((sv) => (sv.id === serverId ? { ...sv, threadCleanup: value } : sv)),
+  }));
+  const before = useChatStore.getState().servers.find((sv) => sv.id === serverId)?.threadCleanup ?? true;
+  put(on);
+  try {
+    await api.updateServer(serverId, { threadCleanup: on });
+  } catch (e) {
+    put(before);
+    throw e;
+  }
+}
+
 // ── The gateway (events.ts routes these here) ──
 
 /**
@@ -499,6 +517,12 @@ export function handleThreadUpdate({ thread }: WSServerEventOf<"thread_update">)
   if (before?.archived && !thread.archived) {
     gateway.send({ type: "join_channel", channelId: thread.id });
     void learnThread(thread.id);
+  }
+  // Archived by the cleanup: following it ended (the server's rule too), so an old thread leaves
+  // no unread mark behind.
+  if (thread.archived && !before?.archived) {
+    useThreadStore.setState((s) => ({ following: withFollowing(s.following, thread.id, false) }));
+    useChatStore.getState().markChannelRead(thread.id);
   }
 }
 

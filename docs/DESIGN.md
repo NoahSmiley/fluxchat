@@ -245,6 +245,15 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
     rest: once there is something new in it for you (you follow it, or someone mentioned you
     there) the count takes the accent and the name its weight. Hover tints it and firms its edge;
     the open thread's card takes the active tint, as its sidebar row.
+  - **Old threads clean themselves up**, so neither list piles up and nothing anyone wrote is lost:
+    a thread quiet for a day (two messages or fewer), three days, or a week (twenty or more) is
+    archived, leaving the sidebar and the header's list for Archived threads, and following it
+    ends, so it leaves no unread mark; its next message brings it back. A thread nobody wrote in is
+    deleted after a day; the message it started from stays, without a card. An archived thread's
+    card stays under its starter with "Archived" and still opens it. Settings, Overview has it under
+    a Threads label: "Clean up old threads automatically", a switch on by default that admins turn
+    off (members see it, disabled), with what it does in one line under it; turning it off or on
+    shows in the audit log ("noah turned off automatic thread cleanup").
   - **In the sidebar** a text channel's active threads sit under it, oldest first, in its slot (they
     fold and move with it): 24px rows, the mark at 14px a step in from the channel's name, then 12px
     text, muted at rest, with a channel row's marks (unread bold with the pill on the column's

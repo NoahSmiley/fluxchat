@@ -298,6 +298,8 @@ pub enum ServerEvent {
     ServerUpdated {
         server_id: String,
         name: String,
+        /// Old threads are cleaned up automatically.
+        thread_cleanup: bool,
     },
     MemberJoined {
         server_id: String,

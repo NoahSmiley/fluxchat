@@ -35,7 +35,7 @@ signs the tokens that admit them to a room.
   request origin, with credentials. JSON answers go out brotli-compressed to clients that ask for it,
   as the desktop webviews do over TLS (`src/routes/mod.rs`).
 - **Startup.** Rooms are deleted on boot, because their cleanup timers only live in memory, open
-  polls get their end timers again ("Polls", below), the archive sweep for threads starts, audit log
+  polls get their end timers again ("Polls", below), the cleanup sweep for threads starts, audit log
   entries older than 90 days are swept (and every six hours after), and the server logs whether
   `yt-dlp` is available.
 
@@ -485,7 +485,8 @@ routes in `src/routes/threads.rs`). Channels only: DMs are end-to-end encrypted 
   subscriptions and membership checks) works in it unchanged. The `threads` table adds what it
   started from (`starter_message_id`, unique: one thread per message, cleared when that message is
   deleted), who started it, when, its `message_count`, `last_message_at` and `archived_at`;
-  `thread_members` says who follows it: whoever started it or posted in it, and whoever chose to.
+  `thread_members` says who follows it: whoever started it or posted in it, and whoever chose to,
+  until it is archived.
   Deleting the parent channel deletes its threads with their messages and their rows in the search
   index (`db::delete_channel` follows `parent_id` down).
 - **Routes.** `POST /api/channels/{channelId}/threads` (`messageId`, `name`) starts one: any member,
@@ -513,10 +514,20 @@ routes in `src/routes/threads.rs`). Channels only: DMs are end-to-end encrypted 
   starter message, before the message goes out. Deleting a message counts it out the same way. A new
   thread, and one a message brings back from the archive, gets the parent channel's subscribers as
   its own at once, so they hear its messages before their own `join_channel` arrives.
-- **Archive.** A thread without a message for three days is archived: a sweep on the server
-  (`threads::spawn_archiver`) looks every quarter of that time, at most every ten minutes, and tells
-  the members with a `thread_update`. Posting in an archived thread reopens it. The time is
-  `THREAD_ARCHIVE_AFTER_SECS` (259200), which tests and test stacks shorten.
+- **Cleaning up.** So the lists never pile up, and without deleting anything anyone wrote, each
+  server cleans up its old threads unless its admins turn it off (`servers.thread_cleanup`, on by
+  default; `PATCH /api/servers/{serverId}` with `threadCleanup`, admins only, recorded in the audit
+  log as a `server_update` and announced in `server_updated`). A sweep (`threads::clean_up`, run by
+  `threads::spawn_archiver`) archives a thread after a while without a message, by how alive it
+  was: two messages or fewer, a day; twenty or more, a week; the rest, three days. Archiving ends
+  following it for everyone (its `thread_members` go), so old threads leave no unread marks;
+  posting in an archived thread reopens it, and the one who posts follows it again. A thread with
+  no messages is deleted a day after its last (or its start), only if it still holds none at that
+  moment; the message it started from stays and loses its line. The members hear a `thread_update`
+  or a `thread_deleted`. The sweep looks every quarter of the base time, at most every ten
+  minutes. The base time (three days) is `THREAD_ARCHIVE_AFTER_SECS` (259200), which tests and
+  test stacks shorten; the day and the week are a third of it and seven thirds of it. With the
+  setting off nothing is archived or deleted on its own.
 - **The app.** `src/stores/chat/threads.ts` keeps the open server's threads, the ones the user
   follows, and the side panel's own messages, reactions, paging and uploads, apart from the
   channel's. `events.ts` hands it a thread's messages; edits, embeds, deletions and reactions reach
@@ -553,13 +564,13 @@ routes in `src/routes/threads.rs`). Channels only: DMs are end-to-end encrypted 
   message, pinning and unpinning messages, and ending someone else's poll early (`poll_end`), each
   by the message's author and channel or thread, never its text (a poll's question is its text);
   custom emoji added and deleted; stickers added, renamed and deleted; soundboard sounds added,
-  edited and deleted; renaming the server. Each entry holds who acted, the action, the target's
+  edited and deleted; renaming the server and turning its thread cleanup on or off. Each entry holds who acted, the action, the target's
   kind, id and name at the time (so it still reads after a rename or a deletion) and details as
   JSON (old and new values, a deleted category's channels, a thread's channel). A route calls
   `audit::record` once its change has succeeded; recording never fails the action, it only logs.
   What anyone may do, or what happens on its own, isn't recorded: a room's runner opening,
   renaming, locking or closing it, empty rooms cleaned up, threads started, renamed by whoever
-  started them or archived when quiet, a poll's author ending it. An admin changing or deleting a
+  started them, or archived or deleted by the cleanup, a poll's author ending it. An admin changing or deleting a
   room someone else runs is, and an admin renaming or deleting a thread someone else started: a
   thread is a channel, so those are `channel_update` and `channel_delete` with the target kind
   `thread`.
