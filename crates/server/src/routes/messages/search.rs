@@ -6,11 +6,10 @@ use serde::{Deserialize, Serialize};
 use sqlx::{QueryBuilder, Sqlite};
 use std::sync::Arc;
 
-use super::{with_attachments, MessageWithAttachments};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::membership;
-use crate::models::Message;
+use crate::models::{with_attachments, Message, MessageWithAttachments};
 use crate::AppState;
 
 const MAX_RESULTS: i64 = 50;

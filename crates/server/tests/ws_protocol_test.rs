@@ -49,17 +49,29 @@ fn server_events() {
     assert_eq!(
         encode(ServerEvent::Message {
             message: message.clone(),
-            attachments: vec![attachment]
+            attachments: vec![attachment],
+            nonce: None,
         }),
         json!({"type": "message", "message": {"id": "m1", "channelId": "c1", "senderId": "u1", "content": "hi", "createdAt": "t0", "editedAt": null},
                "attachments": [{"id": "a1", "messageId": "m1", "uploaderId": "u1", "filename": "f.png", "contentType": "image/png", "size": 3, "createdAt": "t0"}]})
     );
     assert_eq!(
         encode(ServerEvent::Message {
-            message,
-            attachments: vec![]
+            message: message.clone(),
+            attachments: vec![],
+            nonce: None,
         }),
         json!({"type": "message", "message": {"id": "m1", "channelId": "c1", "senderId": "u1", "content": "hi", "createdAt": "t0", "editedAt": null}})
+    );
+    // An acknowledged send's event carries its nonce.
+    assert_eq!(
+        encode(ServerEvent::Message {
+            message,
+            attachments: vec![],
+            nonce: Some(s("n-1")),
+        }),
+        json!({"type": "message", "message": {"id": "m1", "channelId": "c1", "senderId": "u1", "content": "hi", "createdAt": "t0", "editedAt": null},
+               "nonce": "n-1"})
     );
     assert_eq!(
         encode(ServerEvent::MessageEdit {
@@ -357,8 +369,15 @@ fn server_events() {
         json!({"type": "room_force_move", "targetChannelId": "v2", "targetChannelName": "Other"})
     );
     assert_eq!(
-        encode(ServerEvent::Error { message: s("nope") }),
+        encode(ServerEvent::error("nope")),
         json!({"type": "error", "message": "nope"})
+    );
+    assert_eq!(
+        encode(ServerEvent::Error {
+            message: s("Message too long"),
+            nonce: Some(s("n-1"))
+        }),
+        json!({"type": "error", "message": "Message too long", "nonce": "n-1"})
     );
     e2ee_server_events();
 }
@@ -433,12 +452,23 @@ fn decode(value: Value) -> ClientEvent {
 fn client_events() {
     assert!(matches!(
         decode(json!({"type": "send_message", "channelId": "c1", "content": "x"})),
-        ClientEvent::SendMessage { channel_id, content, attachment_ids } if channel_id == "c1" && content == "x" && attachment_ids.is_empty()
+        ClientEvent::SendMessage { channel_id, content, attachment_ids, nonce: None } if channel_id == "c1" && content == "x" && attachment_ids.is_empty()
     ));
     assert!(matches!(
         decode(json!({"type": "send_message", "channelId": "c1", "content": "x", "attachmentIds": ["a", "b"]})),
         ClientEvent::SendMessage { attachment_ids, .. } if attachment_ids == ["a", "b"]
     ));
+    assert!(matches!(
+        decode(json!({"type": "send_message", "channelId": "c1", "content": "x", "nonce": "Ab_9-z"})),
+        ClientEvent::SendMessage { nonce: Some(n), .. } if n == "Ab_9-z"
+    ));
+    // A nonce that isn't 1 to 64 of [A-Za-z0-9_-] is ignored, and the send goes as if it had none.
+    for nonce in [json!(""), json!("a b"), json!("x".repeat(65)), json!(7), json!(null), json!({})] {
+        assert!(matches!(
+            decode(json!({"type": "send_message", "channelId": "c1", "content": "x", "nonce": nonce})),
+            ClientEvent::SendMessage { nonce: None, .. }
+        ));
+    }
     assert!(matches!(
         decode(json!({"type": "edit_message", "messageId": "m1", "content": "y"})),
         ClientEvent::EditMessage { message_id, content } if message_id == "m1" && content == "y"

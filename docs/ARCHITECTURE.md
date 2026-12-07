@@ -348,7 +348,17 @@ The gateway is one WebSocket per client at `/gateway`. Messages are JSON objects
   in which voice room, and room cleanup timers. All of it is in memory and resets with the process.
 
 Channel messages are written through the gateway: the server validates and stores them, then broadcasts
-them to the channel's subscribers. Loading history, search and everything else go through REST.
+them to the channel's subscribers. A client without a socket (the iPhone's reply from a notification)
+sends with `POST /api/channels/{id}/messages` instead, which answers 201 with the message as history
+gives it and broadcasts it the same way (`src/sending.rs`). Loading history, search and everything else
+go through REST.
+
+A send may carry a `nonce` (1 to 64 of `[A-Za-z0-9_-]`; anything else is ignored), which makes it safe
+to repeat. Its `message` event carries the nonce to every subscriber. For two minutes the server
+remembers which message each user's nonce stored: the same nonce again, over the gateway or REST,
+stores nothing and answers with that message, its `message` event to the sending connection only (or
+200 over REST). A refused send answers `error {message, nonce}` to the sender. Two sends of one nonce
+at once store one message; the second waits for the first and gets it back.
 
 ## Messages, files and search
 

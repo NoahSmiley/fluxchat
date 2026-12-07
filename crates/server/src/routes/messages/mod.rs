@@ -3,27 +3,22 @@ mod search;
 pub use search::search_server_messages;
 
 use axum::{
-    extract::{Path, Query, State},
+    extract::{rejection::JsonRejection, Path, Query, State},
+    http::StatusCode,
     Json,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::auth::AuthUser;
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::membership;
-use crate::models::{Attachment, Message, PageQuery, PaginatedResponse, Reaction};
+use crate::models::{
+    with_attachments, Message, MessageWithAttachments, PageQuery, PaginatedResponse, Reaction,
+};
+use crate::sending::{self, Sent};
 use crate::AppState;
-
-#[derive(Serialize)]
-pub struct MessageWithAttachments {
-    #[serde(flatten)]
-    message: Message,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    attachments: Vec<Attachment>,
-}
 
 #[derive(Deserialize)]
 pub struct ReactionQuery {
@@ -31,34 +26,43 @@ pub struct ReactionQuery {
     ids: Option<String>,
 }
 
-/// Pairs each message with its attachments, loaded in one query.
-async fn with_attachments(
-    db: &SqlitePool,
-    messages: Vec<Message>,
-) -> sqlx::Result<Vec<MessageWithAttachments>> {
-    let mut by_message: HashMap<String, Vec<Attachment>> = HashMap::new();
-    if !messages.is_empty() {
-        let mut query =
-            QueryBuilder::<Sqlite>::new("SELECT * FROM attachments WHERE message_id IN (");
-        let mut ids = query.separated(", ");
-        for message in &messages {
-            ids.push_bind(&message.id);
-        }
-        ids.push_unseparated(")");
-        for attachment in query.build_query_as::<Attachment>().fetch_all(db).await? {
-            if let Some(message_id) = attachment.message_id.clone() {
-                by_message.entry(message_id).or_default().push(attachment);
-            }
-        }
-    }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendMessageRequest {
+    content: String,
+    #[serde(default)]
+    attachment_ids: Vec<String>,
+    #[serde(default, deserialize_with = "sending::lenient_nonce")]
+    nonce: Option<String>,
+}
 
-    Ok(messages
-        .into_iter()
-        .map(|message| MessageWithAttachments {
-            attachments: by_message.remove(&message.id).unwrap_or_default(),
-            message,
-        })
-        .collect())
+/// POST /api/channels/{channelId}/messages
+///
+/// Sends as the gateway's `send_message` does, for a client without a socket (a reply from a
+/// notification): 201 with the message as history gives it, sent to the channel. A nonce sent in
+/// the last two minutes stores nothing and answers 200 with that message. 400 for an unreadable
+/// or refused message, 403 outside the channel's server, 404 for an unknown channel.
+pub async fn send_message(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    Path(channel_id): Path<String>,
+    body: Result<Json<SendMessageRequest>, JsonRejection>,
+) -> AppResult<(StatusCode, Json<MessageWithAttachments>)> {
+    let Json(body) = body.map_err(|e| AppError::bad_request(e.body_text()))?;
+    let sent = sending::send(
+        &state,
+        &user.id,
+        channel_id,
+        body.content,
+        body.attachment_ids,
+        body.nonce,
+    )
+    .await
+    .map_err(|refused| AppError::new(refused.status, refused.message))?;
+    Ok(match sent {
+        Sent::New(message) => (StatusCode::CREATED, Json(message)),
+        Sent::Again(message) => (StatusCode::OK, Json(message)),
+    })
 }
 
 /// A page of a channel's messages, with their reactions, so a client shows them together: a

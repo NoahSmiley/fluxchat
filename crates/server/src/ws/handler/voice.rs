@@ -19,9 +19,8 @@ pub(super) async fn voice_state(
 ) -> sqlx::Result<()> {
     match action {
         "join" if e2ee != crate::e2ee::PROTOCOL => {
-            let refused = ServerEvent::Error {
-                message: "Calls are end-to-end encrypted. Update Flux to join.".to_string(),
-            };
+            let refused =
+                ServerEvent::error("Calls are end-to-end encrypted. Update Flux to join.");
             state.gateway.send_to(conn.id, &refused).await;
         }
         "join" => join(state, conn, channel_id).await?,
@@ -69,9 +68,7 @@ async fn join(state: &AppState, conn: &Connection, channel_id: &str) -> sqlx::Re
         return Ok(());
     }
     if !crate::rooms::may_enter(state, &channel, &conn.user.id).await? {
-        let refused = ServerEvent::Error {
-            message: "This room is locked. Knock to get in.".to_string(),
-        };
+        let refused = ServerEvent::error("This room is locked. Knock to get in.");
         state.gateway.send_to(conn.id, &refused).await;
         return Ok(());
     }

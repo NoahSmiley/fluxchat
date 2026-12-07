@@ -93,7 +93,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route(
             "/channels/{channelId}/messages",
-            get(messages::list_messages),
+            get(messages::list_messages).post(messages::send_message),
         )
         .route(
             "/servers/{serverId}/messages/search",

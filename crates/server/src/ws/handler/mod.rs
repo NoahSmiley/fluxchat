@@ -180,7 +180,11 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
             channel_id,
             content,
             attachment_ids,
-        } => chat::send_message(state, conn, channel_id, content, attachment_ids).await,
+            nonce,
+        } => {
+            chat::send_message(state, conn, channel_id, content, attachment_ids, nonce).await;
+            Ok(())
+        }
         ClientEvent::EditMessage {
             message_id,
             content,

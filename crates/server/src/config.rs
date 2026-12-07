@@ -25,6 +25,9 @@ pub struct Config {
     /// Bytes of events a gateway connection may have waiting before it is closed
     /// for not reading them (ws::gateway::outbox). Fixed; tests lower it.
     pub gateway_outbox_limit: usize,
+    /// How long a send's nonce names the message it stored (crate::sending): two minutes. Fixed;
+    /// tests shorten it.
+    pub send_nonce_ttl: std::time::Duration,
     pub athion_url: String,
     /// What Athion knows this server by (its `IDE_APP_SECRET_FLUX`): Athion makes and answers
     /// re-auth codes (crate::reauth) only for a request carrying it. Without it, key changes
@@ -87,6 +90,7 @@ impl Default for Config {
             room_cleanup_delay_secs: 120,
             e2ee: Default::default(),
             gateway_outbox_limit: crate::ws::gateway::DEFAULT_OUTBOX_LIMIT,
+            send_nonce_ttl: std::time::Duration::from_secs(120),
             athion_url: "https://www.athion.me".into(),
             athion_app_secret: None,
             reauth_window: std::time::Duration::from_secs(5 * 60),
@@ -130,6 +134,7 @@ impl Config {
             ),
             e2ee: defaults.e2ee,
             gateway_outbox_limit: defaults.gateway_outbox_limit,
+            send_nonce_ttl: defaults.send_nonce_ttl,
             athion_url: string("ATHION_URL", defaults.athion_url),
             athion_app_secret: non_empty("ATHION_APP_SECRET"),
             reauth_window: defaults.reauth_window,

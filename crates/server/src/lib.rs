@@ -12,6 +12,7 @@ pub mod profile_images;
 pub mod reauth;
 pub mod rooms;
 pub mod routes;
+pub mod sending;
 pub mod validation;
 pub mod ws;
 
@@ -50,6 +51,8 @@ pub struct AppState {
     pub key_announcements: routes::keys::Announcements,
     /// How often each user has lately done what is limited (crate::limits).
     pub limits: limits::Limits,
+    /// The nonces of the last two minutes' sends, with the message each stored (crate::sending).
+    pub sent_nonces: sending::Nonces,
 }
 
 impl AppState {
@@ -75,6 +78,7 @@ impl AppState {
             reauth: reauth::Grants::default(),
             key_announcements: routes::keys::Announcements::default(),
             limits: limits::Limits::default(),
+            sent_nonces: sending::Nonces::default(),
         })
     }
 }

@@ -110,6 +110,62 @@ pub struct Message {
     pub suppress_embeds: bool,
 }
 
+/// A channel message as history gives it: the message, with its attachments when it has any.
+#[derive(Debug, Serialize)]
+pub struct MessageWithAttachments {
+    #[serde(flatten)]
+    pub message: Message,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
+}
+
+/// Pairs each message with its attachments, loaded in one query.
+pub async fn with_attachments(
+    db: &SqlitePool,
+    messages: Vec<Message>,
+) -> sqlx::Result<Vec<MessageWithAttachments>> {
+    let mut by_message: std::collections::HashMap<String, Vec<Attachment>> =
+        std::collections::HashMap::new();
+    if !messages.is_empty() {
+        let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+            "SELECT * FROM attachments WHERE message_id IN (",
+        );
+        let mut ids = query.separated(", ");
+        for message in &messages {
+            ids.push_bind(&message.id);
+        }
+        ids.push_unseparated(")");
+        for attachment in query.build_query_as::<Attachment>().fetch_all(db).await? {
+            if let Some(message_id) = attachment.message_id.clone() {
+                by_message.entry(message_id).or_default().push(attachment);
+            }
+        }
+    }
+
+    Ok(messages
+        .into_iter()
+        .map(|message| MessageWithAttachments {
+            attachments: by_message.remove(&message.id).unwrap_or_default(),
+            message,
+        })
+        .collect())
+}
+
+/// One channel message with its attachments, if it exists.
+pub async fn message_with_attachments(
+    db: &SqlitePool,
+    message_id: &str,
+) -> sqlx::Result<Option<MessageWithAttachments>> {
+    let message: Option<Message> = sqlx::query_as("SELECT * FROM messages WHERE id = ?")
+        .bind(message_id)
+        .fetch_optional(db)
+        .await?;
+    let Some(message) = message else {
+        return Ok(None);
+    };
+    Ok(with_attachments(db, vec![message]).await?.pop())
+}
+
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct Reaction {
