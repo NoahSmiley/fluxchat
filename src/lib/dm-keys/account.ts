@@ -71,6 +71,8 @@ export interface KeyNotice {
   userId: string;
   kind: "changed" | "unknown-key";
   contact: ContactKey;
+  /** Their key changed and then changed back to the one accepted here: `contact` is that one. */
+  back?: boolean;
 }
 
 export type UnlockResult = { ok: true } | { ok: false; reason: "format" | "mismatch" | "older"; replacedAt?: string };
@@ -579,8 +581,9 @@ export class DMKeyAccount {
         // Skipped: one bad key doesn't cost the conversation.
       }
     }
+    // Only keys kept for them: the server's word that a key is their current one isn't enough.
     const trusted = trustedIds(this.contacts()[otherUserId]);
-    const theirs = trusted ? info.keys.filter((k) => trusted.has(k.id) || k.id === info.current?.id) : info.keys;
+    const theirs = trusted ? info.keys.filter((k) => trusted.has(k.id)) : info.keys;
     const untrusted = trusted ? info.keys.filter((k) => !theirs.includes(k)) : [];
     return new Conversation(dmChannelId, this.mine, theirs, direct, untrusted);
   }
@@ -969,16 +972,15 @@ export class DMKeyAccount {
     });
     const waiting = this.notices.get(userId);
     if (result.kind === "changed") {
-      if (waiting?.kind !== "changed" || waiting.contact.keyId !== result.contact.keyId) {
+      if (waiting?.kind !== "changed" || waiting.back || waiting.contact.keyId !== result.contact.keyId) {
         this.notices.set(userId, { userId, kind: "changed", contact: result.contact });
         this.changed();
       }
-      if (result.pin) await this.remember(userId, result.pin);
       return;
     }
-    // Back to the key accepted here.
-    if (waiting?.kind === "changed") {
-      this.notices.delete(userId);
+    // Back to the key accepted here: the warning stays, for that key, until the person looks.
+    if (known && waiting?.kind === "changed" && !waiting.back) {
+      this.notices.set(userId, { userId, kind: "changed", contact: known, back: true });
       this.changed();
     }
     if (result.kind === "pin") await this.remember(userId, result.contact);

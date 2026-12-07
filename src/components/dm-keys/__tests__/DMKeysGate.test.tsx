@@ -123,6 +123,20 @@ describe("a conversation's keys around its composer", () => {
     expect(document.querySelector(".composer-stand-in")).not.toBeNull();
   });
 
+  it("says when a key changed and changed back, and keeping it accepts the key they had", async () => {
+    const acknowledge = vi.fn(async () => true);
+    useCryptoStore.setState({
+      mode: "ready",
+      notices: { "u-maya": { userId: "u-maya", kind: "changed", back: true, contact: { keyId: "k1", publicKey: "", setUp: true, seenAt: "" } } },
+      acknowledge,
+    });
+    render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
+    expect(document.querySelector(".composer-stand-in")).toBeNull();
+    expect(document.querySelector(".dm-keys-notice")?.textContent).toContain("maya's encryption key changed, then changed back.");
+    await act(async () => button("Keep this key")!.click());
+    expect(acknowledge).toHaveBeenCalledWith("u-maya", "k1");
+  });
+
   it("says, where the person chooses to start over, that it signs them out everywhere else", async () => {
     useCryptoStore.setState({ mode: "locked", notices: {} });
     render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);

@@ -21,8 +21,11 @@ export interface Sighting {
 export type Observation =
   /** Keep this for them: a first sighting, or a 0.6 contact's key moving. */
   | { kind: "pin"; contact: ContactKey }
-  /** A set-up contact's key isn't the one accepted here: `contact` waits for the person; `pin`, if any, records it as seen. */
-  | { kind: "changed"; contact: ContactKey; pin: ContactKey | null }
+  /**
+   * A set-up contact's key isn't the one accepted here: `contact` waits for the person. Nothing
+   * about the new key is kept until they accept it, so a key the server shows once opens nothing.
+   */
+  | { kind: "changed"; contact: ContactKey }
   | { kind: "same" };
 
 const unique = (ids: string[]) => [...new Set(ids)].slice(-MAX_SEEN);
@@ -37,11 +40,10 @@ export function observe(known: ContactKey | undefined, s: Sighting): Observation
   const seen = known.seen ?? [known.keyId];
   if (known.setUp) {
     if (s.currentId === known.keyId) return { kind: "same" };
-    const withNew = seen.includes(s.currentId) ? null : { ...known, seen: unique([...seen, s.currentId]), seenAt: s.at };
+    // Accepted, the new key joins the ones kept, the old one with them (it opens earlier messages).
     return {
       kind: "changed",
-      contact: { keyId: s.currentId, publicKey: s.currentWire, setUp: true, seenAt: s.at, seen: withNew?.seen ?? seen },
-      pin: withNew,
+      contact: { keyId: s.currentId, publicKey: s.currentWire, setUp: true, seenAt: s.at, seen: unique([...seen, known.keyId]) },
     };
   }
   const merged = unique([...seen, ...s.historyIds, s.currentId]);

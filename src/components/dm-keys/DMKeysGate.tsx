@@ -81,11 +81,12 @@ function KeyChangeNotice({ other, notice, onCompare }: { other: DMChannel["other
     <div className="dm-keys-notice" role="status">
       <ShieldAlert aria-hidden="true" />
       <span className="dm-keys-notice-text">
-        {other.username}'s encryption key changed. That happens when someone starts over or removes a computer. To send
-        again, compare codes with {other.username}, or accept the new key.
+        {notice.back
+          ? `${other.username}'s encryption key changed, then changed back. To send again, compare codes with ${other.username}, or keep the key you had.`
+          : `${other.username}'s encryption key changed. That happens when someone starts over or removes a computer. To send again, compare codes with ${other.username}, or accept the new key.`}
       </span>
       <Button size="sm" variant="ghost" onClick={() => void useCryptoStore.getState().acknowledge(other.id, notice.contact.keyId)}>
-        Accept new key
+        {notice.back ? "Keep this key" : "Accept new key"}
       </Button>
       <Button size="sm" variant="secondary" onClick={onCompare}>Compare codes</Button>
     </div>
