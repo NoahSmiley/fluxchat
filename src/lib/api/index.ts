@@ -1,7 +1,7 @@
 import type {
   Attachment, Channel, CreateChannelRequest, CustomEmoji, DMChannel, DMMessage, Embed, EmojiFavorites,
   ListeningSession, MemberRole, MemberWithUser, Message, MessagesPage, PaginatedResponse, Poll, ProfileUpdate, QueueItem, Reaction,
-  ReorderItem, Server, ServerWithRole, SessionUser, SoundboardSound, SpotifyAccount, SpotifyTrack,
+  ReorderItem, Server, ServerWithRole, SessionUser, SoundboardSound, SpotifyAccount, SpotifyTrack, Sticker,
   UpdateChannelRequest, UpdateServerRequest, UserProfile, YouTubeTrack
 } from "@/types/shared.js";
 import { API_BASE } from "@/lib/serverUrl.js";
@@ -277,3 +277,15 @@ export function getMessagesBackTo(channelId: string, cursor: string | null, back
 
 /** A poll as you may see it now: asked for when its time is up and the results haven't come. */
 export const getPoll = (messageId: string) => get<Poll>(`/messages/${messageId}/poll`);
+
+// Stickers: the server's set, changed by its admins.
+
+export const getStickers = (serverId: string) => get<Sticker[]>(`/servers/${serverId}/stickers`);
+
+export const createSticker = (serverId: string, sticker: { name: string; attachmentId: string }) =>
+  post<Sticker>(`/servers/${serverId}/stickers`, sticker);
+
+export const renameSticker = (serverId: string, stickerId: string, name: string) =>
+  patch<Sticker>(`/servers/${serverId}/stickers/${stickerId}`, { name });
+
+export const deleteSticker = (serverId: string, stickerId: string) => del(`/servers/${serverId}/stickers/${stickerId}`);

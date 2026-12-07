@@ -12,6 +12,7 @@ import { handleSoundboardPlay, handleVoiceJoinLeave } from "@/stores/voice/gatew
 import { channelSnapshots, updateSnapshotMessages, useChatStore } from "./store.js";
 import { handleMessagePin } from "./pins.js";
 import { handlePollResults, handlePollUpdate, notificationText } from "./polls.js";
+import { handleStickersChanged } from "./stickers.js";
 
 const { getState: get, setState: set } = useChatStore;
 
@@ -311,6 +312,7 @@ gateway.on((event) => {
     case "poll_results": return handlePollResults(event);
 
     case "error": return dbg("chat", `Server error: ${event.message}`);
+    case "stickers_changed": return handleStickersChanged(event);
   }
 });
 

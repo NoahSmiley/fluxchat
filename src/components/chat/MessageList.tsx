@@ -232,19 +232,21 @@ export function MessageList() {
 
   const capsFor = useCallback((msg: Message, extra?: Pick<MessageCapabilities, "link" | "linkMasked" | "imageSrc">): MessageCapabilities => {
     const own = msg.senderId === selfId;
+    // A sticker has no text to edit or copy.
+    const sticker = !!rendered.get(msg.id)?.sticker;
     return {
       canReact: !searching,
       canReply: !searching,
-      // A forward shows the original as it was; a poll's text is its question.
-      canEdit: own && !searching && !msg.forward && !msg.poll,
+      // A forward shows the original as it was; a poll's text is its question; a sticker has none.
+      canEdit: own && !searching && !msg.forward && !msg.poll && !sticker,
       canDelete: own,
-      hasText: msg.content.trim().length > 0,
+      hasText: msg.content.trim().length > 0 && !sticker,
       canPin,
       pinned: !!msg.pinnedAt,
       canForward: true,
       ...extra,
     };
-  }, [selfId, searching, canPin]);
+  }, [selfId, searching, canPin, rendered]);
 
   // The row may be out of the window: it is mounted first, then brought into view.
   const flash = useCallback((id: string) => {

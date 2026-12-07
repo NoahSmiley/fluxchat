@@ -7,6 +7,8 @@ import { prefetchEmojiFavorites, useEmojiFavorites } from "@/lib/emojiCache.js";
 import { Avatar, ContextMenu, Input, Popover, Tooltip } from "./ui/index.js";
 import { EmojiGlyph, EmojiSection, cellId } from "./EmojiGrid.js";
 import { buildSections, loadRecents, recordRecent, searchSections, GRID_COLUMNS, type PickerCell } from "./emojiPickerData.js";
+import { PickerTabs, type PickerExtras, type PickerTab } from "./picker/PickerTabs.js";
+import { StickerTab } from "./chat/stickers/StickerTab.js";
 
 /** Rows of emoji rendered as the picker opens: over twice what it shows; the rest as they scroll near. */
 const EAGER_ROWS = 24;
@@ -24,6 +26,8 @@ interface EmojiPickerProps {
   placement: "right" | "auto";
   /** The element it opens from. Without one, the element the picker is rendered inside. */
   anchor?: HTMLElement | null;
+  /** The composer's picker: tabs for the server's stickers beside emoji. */
+  extras?: PickerExtras;
 }
 
 interface NavCell {
@@ -36,7 +40,7 @@ interface NavCell {
  * scrolling grid with sticky headers and a jump bar, and a footer naming the emoji under the
  * pointer or the keyboard. Render it while open; it calls onClose on Escape or an outside press.
  */
-export default function EmojiPicker({ onSelect, onClose, placement, anchor }: EmojiPickerProps) {
+export default function EmojiPicker({ onSelect, onClose, placement, anchor, extras }: EmojiPickerProps) {
   const customEmojis = useChatStore((s) => s.customEmojis);
   const selfId = useAuthStore((s) => s.user?.id);
   const { standard: standardFavorites, customIds: customFavoriteIds } = useEmojiFavorites();
@@ -50,6 +54,7 @@ export default function EmojiPicker({ onSelect, onClose, placement, anchor }: Em
   const [active, setActive] = useState<{ row: number; col: number } | null>(null);
   const [visibleSection, setVisibleSection] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; cell: PickerCell; favorite: boolean } | null>(null);
+  const [tab, setTab] = useState<PickerTab>(extras?.tab ?? "emoji");
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const sectionEls = useRef(new Map<string, HTMLElement>());
@@ -200,10 +205,13 @@ export default function EmojiPicker({ onSelect, onClose, placement, anchor }: Em
         align={placement === "right" ? "start" : "end"}
         offset={8}
         flush
-        autoFocus="first"
-        aria-label="Emoji picker"
+        // With tabs, each tab's search field takes focus as it opens.
+        autoFocus={extras ? "none" : "first"}
+        aria-label={extras ? "Emoji and stickers" : "Emoji picker"}
       >
-        <div className="ep">
+        <div className="ep" data-tabs={extras ? "" : undefined}>
+          {extras && <PickerTabs value={tab} onChange={setTab} />}
+          {extras && tab === "stickers" ? <StickerTab onPick={extras.onSticker} /> : (<>
           {/* Focus stays here while the arrow keys move through the grid (aria-activedescendant names the highlighted emoji). */}
           <div className="ep-search">
             <Input
@@ -217,6 +225,7 @@ export default function EmojiPicker({ onSelect, onClose, placement, anchor }: Em
               aria-activedescendant={activeDomId ?? undefined}
               autoComplete="off"
               spellCheck={false}
+              autoFocus={!!extras}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               onKeyDown={onKeyDown}
@@ -273,6 +282,7 @@ export default function EmojiPicker({ onSelect, onClose, placement, anchor }: Em
               <span className="ep-footer-hint">Arrow keys move, Enter picks</span>
             )}
           </footer>
+          </>)}
         </div>
 
         {menu && (

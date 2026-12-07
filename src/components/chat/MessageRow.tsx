@@ -6,6 +6,7 @@ import { MessageAttachments } from "./MessageAttachments.js";
 import { MessageEditor } from "./MessageEditor.js";
 import { MessageEmbeds } from "./embeds/MessageEmbeds.js";
 import { PollCard, PollMark } from "./polls/PollCard.js";
+import { StickerMessage } from "./stickers/StickerMessage.js";
 import { glideReactions, Reactions } from "./Reactions.js";
 import { visibleEmbeds, type RenderedMessage } from "./renderMessage.js";
 import { restoreSpoilers } from "./formatting/spoilers.js";
@@ -36,6 +37,8 @@ export interface MessageRowProps {
    * whose links the server isn't told (MessageEmbeds).
    */
   serverPreviews?: boolean;
+  /** A DM's row (DMChatView): what it shows must not tell the server which sticker it holds. */
+  dm?: boolean;
   body: RenderedMessage;
   /** First of its group: avatar, name and time. Otherwise compact, with the time in the gutter on hover. */
   head: boolean;
@@ -91,7 +94,7 @@ function Time({ createdAt, full, className }: { createdAt: string; full: boolean
  * list (the lists pass stable callbacks for that).
  */
 export const MessageRow = memo(function MessageRow({
-  message: msg, serverPreviews, body, head, authorName, authorImage, replyAuthorImage, mentionsMe, own, channelLabel, active, flash, fresh,
+  message: msg, serverPreviews, dm, body, head, authorName, authorImage, replyAuthorImage, mentionsMe, own, channelLabel, active, flash, fresh,
   focusTarget, editing, reactions, customEmojis = [], selfId, nameOf, toolbar, onHover, onContextMenu, onKeyDown, onFocusChange,
   onReplyClick, onToggleReaction, onAddReaction, onRemoveEmbeds, onSaveEdit, onCancelEdit,
 }: MessageRowProps) {
@@ -166,6 +169,8 @@ export const MessageRow = memo(function MessageRow({
       ) : msg.poll && !searchResult ? (
         // Polls: the card shows the question.
         <PollCard messageId={id} poll={msg.poll} questionHtml={body.html} own={own} selfId={selfId} nameOf={nameOf} />
+      ) : body.sticker ? (
+        <StickerMessage id={body.sticker} compact={searchResult} dm={dm} />
       ) : (
         <div className="msg-body" data-emoji-only={body.emojiOnly || undefined} data-link-only={body.linkOnly || undefined}>
           {msg.poll && <PollMark />}

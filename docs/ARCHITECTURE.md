@@ -28,11 +28,12 @@ signs the tokens that admit them to a room.
   channel removes its rows there by hand). Uploaded files live on disk under `UPLOAD_DIR`, referenced from
   the `attachments` table.
 - **Routes.** `src/routes/` holds one module per area (servers and channels, rooms, messages and search,
-  DMs, users, DM keys, voice, files and link previews, Spotify, YouTube, soundboard, emoji, SSO). Every
-  handler that needs a user takes the `AuthUser` extractor (`src/middleware/auth.rs`), which accepts the
-  session token as `Authorization: Bearer`, or as the `better-auth.session_token` cookie (the name dates
-  from the Better Auth days). CORS mirrors the request origin, with credentials. JSON answers go out
-  brotli-compressed to clients that ask for it, as the desktop webviews do over TLS (`src/routes/mod.rs`).
+  DMs, users, DM keys, voice, files and link previews, Spotify, YouTube, soundboard, emoji, stickers,
+  SSO). Every handler that needs a user takes the `AuthUser` extractor (`src/middleware/auth.rs`), which
+  accepts the session token as `Authorization: Bearer`, or as the `better-auth.session_token` cookie
+  (the name dates from the Better Auth days). CORS mirrors the request origin, with credentials. JSON
+  answers go out brotli-compressed to clients that ask for it, as the desktop webviews do over TLS
+  (`src/routes/mod.rs`).
 - **Startup.** Rooms are deleted on boot, because their cleanup timers only live in memory, open
   polls get their end timers again ("Polls", below), and the server logs whether `yt-dlp` is
   available.
@@ -354,11 +355,11 @@ The gateway is one WebSocket per client at `/gateway`. Messages are JSON objects
   and ending a poll (`poll_vote`, `poll_end`), and `ping`.
 - **Server to client:** the resulting messages, edits, deletions, reactions and typing; presence; room
   occupancy (`voice_state`) and room events (created, deleted, locked, knock, invite, forced move);
-  member, profile, channel and server updates; Spotify queue and playback sync; soundboard plays; the
-  calls' MLS messages, relayed in order; DM key changes (`dm_key_changed`, `dm_key_backup_changed`,
-  `dm_key_share`) and linking messages (`dm_link`), relayed between one user's own connections only;
-  pins (`message_pin`); polls' voter counts and results (`poll_update`, `poll_results`, to whom in
-  "Polls").
+  member, profile, channel and server updates; sticker set changes (`stickers_changed`); Spotify queue
+  and playback sync; soundboard plays; the calls' MLS messages, relayed in order; DM key changes
+  (`dm_key_changed`, `dm_key_backup_changed`, `dm_key_share`) and linking messages (`dm_link`), relayed
+  between one user's own connections only; pins (`message_pin`); polls' voter counts and results
+  (`poll_update`, `poll_results`, to whom in "Polls").
 - **Refusals** come back as an `error` event with a plain sentence and nothing else. The client logs
   them, except after a request the user should hear the answer to (pinning, forwarding): the next
   error within five seconds shows as a notice over the messages (`src/stores/chat/notice.ts`).
@@ -540,7 +541,7 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
 - Push-to-talk and push-to-mute work from the app window everywhere, and globally through the
   shell's input hook (Windows) or event tap (macOS, with Input Monitoring).
 
-## Listening sessions, soundboard and emoji
+## Listening sessions, soundboard, emoji and stickers
 
 - **Spotify.** Linking an account uses PKCE. The client creates the verifier, and
   `POST /api/spotify/init-auth` keeps it under a state nonce. Spotify redirects to the server's callback,
@@ -555,6 +556,18 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
 - **Soundboard.** Owners and admins upload short clips to the community. Playing one broadcasts it to
   the room, and members can favorite sounds.
 - **Emoji.** Custom emoji are per community; both custom and standard emoji can be favorited.
+- **Stickers** (`src/routes/stickers.rs`). Each server has one set (`stickers`: the name, the upload,
+  the type and pixel size read from it, who uploaded it, in upload order), which its owner and admins
+  upload, rename and delete (`/api/servers/{id}/stickers`) and every member reads and sends. An upload
+  becomes a sticker only if its bytes are a PNG (APNG too), GIF or WebP, at most 512 KB and 1024
+  pixels on a side, whatever its name or declared type, and it is served as what it is from then on.
+  Names are 1 to 30 letters, numbers, spaces, - and _, unique in the server whatever their case. A
+  sticker is sent as a message whose text, after a reply quote if any, is exactly `<sticker:ID>`:
+  text is all a DM carries, so channels and DMs share one form, and anything around the token makes
+  it ordinary text. The gateway refuses a channel message (or an edit) that is another server's
+  sticker. Every change sends `stickers_changed` to the server's members, whose apps load the set
+  again, so open pickers and messages follow at once. A DM never asks the server for one sticker's
+  image (docs/E2EE.md, "Links and search").
 
 ## Deployment and releases
 

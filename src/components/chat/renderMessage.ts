@@ -4,6 +4,7 @@ import { embedLinks, findLinks, trimLink } from "@/lib/links.js";
 import { parseMarkup, plainTextOf, type Block, type Inline, type ListBlock, type MarkupContext } from "@/lib/markdown.js";
 import { isUserMentioned } from "@/lib/mention.js";
 import "./formatting/formatting.css";
+import { stickerIdOf, stickerLabel } from "@/lib/stickers.js";
 
 /**
  * Message text to HTML for the chat list: Discord's formatting (lib/markdown.ts parses it; this
@@ -49,6 +50,8 @@ export interface RenderedMessage {
   /** The text is a single link and nothing else: a media embed can stand in for it. */
   linkOnly: boolean;
   mentionsMe: boolean;
+  /** The message is this sticker: its text after any reply quote is exactly `<sticker:ID>` (lib/stickers.ts). */
+  sticker: string | null;
 }
 
 /** Splits off a reply quote. A ping names the author with @; without one, only a known member counts. */
@@ -65,6 +68,8 @@ export function parseReply(content: string, memberNames?: Set<string>): { reply:
 
 /** A message flattened to one line of plain text and shortened, for a reply quote or a preview. Spoilers stay hidden. */
 export function snippetOf(content: string, max = REPLY_SNIPPET_LENGTH): string {
+  const sticker = stickerLabel(content);
+  if (sticker) return sticker;
   const flat = plainTextOf(content).replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
 }
@@ -184,6 +189,7 @@ export function renderMessage(content: string, ctx: RenderContext): RenderedMess
     // The quote's text doesn't count; a reply that pings you does.
     mentionsMe: !!ctx.selfUsername && (isUserMentioned(body, ctx.selfUsername)
       || (!!reply?.ping && reply.author.toLowerCase() === ctx.selfUsername.toLowerCase())),
+    sticker: stickerIdOf(body),
   };
 }
 

@@ -86,6 +86,7 @@
 - Message formatting is drawn by the app, so 0.6 apps show the marks as typed, a spoiler's text in
   the open included (in the list, their notifications and the reply quotes they write; newer apps
   hide a spoiler in such a quote when they show it).
+- A deleted sticker's upload stays on disk and at its address, as a deleted custom emoji's does.
 
 ## Features
 

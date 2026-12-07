@@ -6,6 +6,7 @@ import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { getFileUrl } from "@/lib/api/index.js";
 import { gateway } from "@/lib/ws.js";
+import { stickerLabel } from "@/lib/stickers.js";
 import { IconButton } from "@/components/ui/index.js";
 import { Composer, type Mentionable } from "./Composer.js";
 import { fileIcon, formatFileSize } from "./MessageAttachments.js";
@@ -151,11 +152,18 @@ export function MessageInput() {
       onTyping={typing}
       onStopTyping={stopTyping}
       onEditLast={() => {
-        // A poll's text is its question, which can't be edited.
-        const last = [...useChatStore.getState().messages].reverse().find((m) => m.senderId === selfId && !m.poll);
+        // A poll's text is its question, which can't be edited, and a sticker has no text: the last
+        // message you wrote.
+        const last = [...useChatStore.getState().messages].reverse()
+          .find((m) => m.senderId === selfId && !m.poll && stickerLabel(m.content) === null);
         if (!last) return false;
         useChatUi.getState().startEditing(last.id);
         return true;
+      }}
+      // A sticker goes out on its own: the waiting uploads stay for the next message.
+      expressions={{
+        where: "channel",
+        send: (content) => !!activeChannelId && gateway.send({ type: "send_message", channelId: activeChannelId, content }),
       }}
       status={<TypingIndicator />}
       top={<UploadChips attachments={pendingAttachments} progress={uploadProgress} onRemove={removePendingAttachment} />}

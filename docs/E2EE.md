@@ -350,6 +350,12 @@ pressed; then the site sees the link, as it would if the person opened it. Other
 Channel messages, which the server reads anyway, keep its previews. Nor does a DM show embeds, files or
 an edit time that arrive with it: the server can't read the message, so it would have made them up.
 
+A sticker travels as text too (`<sticker:ID>`), and its image comes from the server, so a DM never
+asks for one sticker's image alone: the first time a DM view has a sticker to show, every image of
+the server's set is asked for at once, and only then is it shown; after that they come from the
+browser's cache. From then on a change to the set is loaded as it happens, so a sticker added later
+isn't first asked for when a DM shows it.
+
 ## Forwarding
 
 A forward into a DM is sealed by the forwarder's app like any DM (`sendDM` with the conversation to

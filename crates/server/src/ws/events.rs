@@ -455,6 +455,11 @@ pub enum ServerEvent {
         results: Vec<crate::polls::Tally>,
         ended: bool,
     },
+    // Stickers: the server's set changed (an upload, a rename or a delete); its members' apps
+    // load it again.
+    StickersChanged {
+        server_id: String,
+    },
     Error {
         message: String,
     },

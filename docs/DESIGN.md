@@ -145,7 +145,9 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   link's place when the embed can stand in for it (media, or a card with a title). Photos sent
   together share one gallery, as link embeds' do: one at its own shape up to 420 x 320 (its box
   kept from the size the server records, before it loads), two side by side, three as one and two,
-  four as a square, in a 400 x 300 box; more start another gallery. Mentions of you get a blue
+  four as a square, in a 400 x 300 box; more start another gallery. A sticker stands alone: its
+  image 160px on its long side, at its own shape, no card, its name on hover (64px in search
+  results); one no longer in the server's set says "Sticker", muted. Mentions of you get a blue
   bar and tint; your own messages never do, @here and @everyone included. Times read "3:41 PM",
   with "Yesterday" and dates in dividers.
 - **Message formatting** reads Discord's marks, since that is what people type, and draws them in
@@ -246,6 +248,12 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   as rows between hairlines, and Cancel (ghost) and Post (primary). Post enables once the poll is
   one the server takes; empty answer fields are left out. An answer given twice (any case) marks
   its field in `--danger` and says "Each answer can be given only once."
+- **The composer's picker** has tabs along its top, a small segmented control: Emoji and Stickers
+  (the reaction picker stays emoji only). Each tab's search field takes focus as it opens. Stickers
+  shows the server's set as a grid of 80px tiles, the ones you sent lately first (kept on this
+  computer), with the hovered one's name in the footer; picking one sends it at once, on its own,
+  with the reply quote when replying, and the draft stays in the field. An empty set says "No
+  stickers yet." (admins are told where to add them), a search with no match "No stickers match".
 - **Sidebar**: rooms live with the channels and show who is in them and who is speaking, not a card
   pinned to the bottom. When connected, the voice panel at the bottom shows the room, the
   connection's grade (the figures on hover), mute, deafen and disconnect. While your connected
@@ -254,7 +262,12 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
 - **Settings**: a centered sheet (up to 1000 x 760) over the scrim, not a full-window takeover. Left
   nav, page title, 11px section labels, rows with label and description on the left and the control
   on the right, hairlines between rows, no card per group. Small choice sets are segmented controls,
-  not big tiles.
+  not big tiles. The server's Stickers page is built as Emojis is: admins get an upload row (a 96px
+  preview, the name, taken from the file's name when it makes one, and Upload; a wrong file is
+  refused in one line before anything uploads), and everyone sees the set as a grid of 96px tiles
+  with the name and who uploaded it. Admins get Rename and Delete over a tile's corner on hover;
+  Rename edits the name in place (Enter or leaving the field saves, Escape cancels), Delete asks
+  first.
 - **Voice**: tiles on raised surfaces with the speaking ring, name, and mute and deafen state.
   Tiles shrink to 176px before the grid scrolls, so nine people fit the smallest window. Other
   people's mute and deafen marks are `--text-muted`; your own muted mic is the one in danger. A

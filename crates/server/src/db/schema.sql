@@ -338,4 +338,22 @@ CREATE TABLE IF NOT EXISTS "poll_votes" (
     answer INTEGER NOT NULL,
     created_at TEXT NOT NULL,
     PRIMARY KEY (message_id, user_id, answer)
-)
+);
+
+-- Stickers: each server's set (routes::stickers), uploaded by its admins. Each is an image upload,
+-- PNG (APNG too), GIF or WebP judged by its bytes, with the type and pixel size read from them.
+-- Names are unique in a server whatever their case. Listed in upload order.
+CREATE TABLE IF NOT EXISTS "stickers" (
+    id TEXT PRIMARY KEY,
+    server_id TEXT NOT NULL REFERENCES "servers"(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    attachment_id TEXT NOT NULL REFERENCES "attachments"(id) ON DELETE CASCADE,
+    filename TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    width INTEGER NOT NULL,
+    height INTEGER NOT NULL,
+    uploader_id TEXT NOT NULL REFERENCES "user"(id),
+    created_at TEXT NOT NULL,
+    UNIQUE(server_id, name COLLATE NOCASE)
+);
+CREATE INDEX IF NOT EXISTS idx_stickers_server_time ON stickers(server_id, created_at)

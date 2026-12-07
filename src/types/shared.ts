@@ -52,6 +52,26 @@ export interface CustomEmoji {
   createdAt: string;
 }
 
+/**
+ * One of the server's stickers (crates/server/src/routes/stickers.rs): an image upload, PNG (APNG
+ * too), GIF or WebP by its bytes, at most 1024 pixels on a side. A message that is exactly
+ * `<sticker:ID>` (after a reply quote) shows it.
+ */
+export interface Sticker {
+  id: string;
+  serverId: string;
+  name: string;
+  attachmentId: string;
+  filename: string;
+  contentType: string;
+  width: number;
+  height: number;
+  uploaderId: string;
+  uploaderUsername: string;
+  uploaderImage: string | null;
+  createdAt: string;
+}
+
 export interface EmojiFavorites {
   /** Native Unicode emoji. */
   standard: string[];
@@ -468,6 +488,8 @@ export type WSServerEvent =
   // connections after you took your vote back.
   | { type: "poll_update"; messageId: string; channelId: string; voterCount: number; voted?: false }
   /** Each answer's votes: to voters after every vote, and to everyone when the poll ends. */
-  | { type: "poll_results"; messageId: string; channelId: string; voterCount: number; results: PollTally[]; ended: boolean };
+  | { type: "poll_results"; messageId: string; channelId: string; voterCount: number; results: PollTally[]; ended: boolean }
+  // Stickers: the server's set changed; load it again.
+  | { type: "stickers_changed"; serverId: string };
 
 export type WSServerEventOf<T extends WSServerEvent["type"]> = Extract<WSServerEvent, { type: T }>;

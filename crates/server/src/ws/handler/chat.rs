@@ -5,6 +5,7 @@ use super::Connection;
 use crate::embeds::urls::message_links;
 use crate::membership;
 use crate::models::{Attachment, Message};
+use crate::routes::stickers;
 use crate::validation::validate_message_content;
 use crate::ws::events::ServerEvent;
 use crate::AppState;
@@ -51,6 +52,23 @@ fn id_phrase(id: &str) -> Option<String> {
         .then(|| format!("message_id:\"{}\"", id.replace('"', "\"\"")))
 }
 
+// Stickers: a message that is one must be one of the channel's server's (routes::stickers).
+async fn sticker_usable(
+    state: &AppState,
+    conn: &Connection,
+    content: &str,
+    channel_id: &str,
+) -> sqlx::Result<bool> {
+    let Some(sticker) = stickers::sticker_in(content) else {
+        return Ok(true);
+    };
+    let usable = stickers::usable_in_channel(&state.db, sticker, channel_id).await?;
+    if !usable {
+        send_error(state, conn, "That sticker isn't in this server").await;
+    }
+    Ok(usable)
+}
+
 /// Subscribes to a channel's messages and typing, if the user belongs to its server.
 pub(super) async fn join_channel(
     state: &AppState,
@@ -84,6 +102,9 @@ pub(super) async fn send_message(
             send_error(state, conn, "Channel not found").await;
             return Ok(());
         }
+    }
+    if !sticker_usable(state, conn, &content, &channel_id).await? {
+        return Ok(());
     }
 
     let message = Message {
@@ -255,6 +276,9 @@ pub(super) async fn edit_message(
     // Polls: the text is the question, which votes were cast on.
     if crate::polls::is_poll(&state.db, &message_id).await? {
         send_error(state, conn, "A poll can't be edited").await;
+        return Ok(());
+    }
+    if !sticker_usable(state, conn, &content, &channel_id).await? {
         return Ok(());
     }
 

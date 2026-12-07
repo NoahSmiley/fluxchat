@@ -14,6 +14,7 @@ import { ProfileTab } from "./settings/ProfileTab.js";
 import { ServerMembersTab } from "./settings/ServerMembersTab.js";
 import { ServerOverviewTab } from "./settings/ServerOverviewTab.js";
 import { SpotifyTab } from "./settings/SpotifyTab.js";
+import { StickersTab } from "./settings/StickersTab.js";
 import { UpdatesTab } from "./settings/UpdatesTab.js";
 import { VoiceTab } from "./settings/VoiceTab.js";
 
@@ -36,6 +37,7 @@ const SERVER_TABS = {
   "server-overview": "Overview",
   "server-members": "Members",
   "server-emojis": "Emojis",
+  "server-stickers": "Stickers",
   "server-soundboard": "Soundboard",
 } as const;
 
@@ -112,6 +114,7 @@ export function SettingsModal() {
             {server && tab === "server-overview" && <ServerOverviewTab server={server} />}
             {server && tab === "server-members" && <ServerMembersTab server={server} />}
             {server && tab === "server-emojis" && <EmojiTab server={server} />}
+            {server && tab === "server-stickers" && <StickersTab server={server} />}
             {server && tab === "server-soundboard" && <SoundboardTab serverId={server.id} />}
           </div>
         </div>

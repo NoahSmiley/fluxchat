@@ -176,7 +176,9 @@ export function DMChatView() {
   });
 
   const caps = (msg: DMMessage, link: string | null = null, linkMasked = false): MessageCapabilities => ({
-    canReact: false, canReply: !searching, canEdit: false, canDelete: false, hasText: textOf(msg).trim().length > 0, link, linkMasked,
+    canReact: false, canReply: !searching, canEdit: false, canDelete: false,
+    // A sticker has no text to copy.
+    hasText: textOf(msg).trim().length > 0 && !rendered.get(msg.id)?.sticker, link, linkMasked,
     // Forwarding: what this computer has read of it, so not before it's decrypted, nor what no key opens.
     canForward: msg.id in decrypted && !UNREADABLE.has(decrypted[msg.id]),
   });
@@ -258,6 +260,7 @@ export function DMChatView() {
                 <MessageRow
                   key={item.key}
                   message={rowMessage(msg, dmForward(msg, textOf(msg)))}
+                  dm
                   body={body}
                   head={item.head}
                   authorName={nameOf(msg.senderId)}
@@ -306,6 +309,7 @@ export function DMChatView() {
             await sendDM(text);
             if (useDMStore.getState().dmError) return false;
           }}
+          expressions={{ where: "dm" }}
           memberNames={memberNames}
         />
       </DMKeysGate>

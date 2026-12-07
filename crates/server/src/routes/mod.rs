@@ -7,6 +7,7 @@ pub mod messages;
 pub mod servers;
 pub mod soundboard;
 pub mod spotify;
+pub mod stickers;
 pub mod users;
 pub mod voice;
 pub mod youtube;
@@ -190,7 +191,16 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // Pins
         .route("/channels/{channelId}/pins", get(messages::list_pins))
         // Polls.
-        .route("/messages/{messageId}/poll", get(crate::polls::get_poll));
+        .route("/messages/{messageId}/poll", get(crate::polls::get_poll))
+        // Stickers: the server's set.
+        .route(
+            "/servers/{serverId}/stickers",
+            get(stickers::list_stickers).post(stickers::create_sticker),
+        )
+        .route(
+            "/servers/{serverId}/stickers/{stickerId}",
+            patch(stickers::rename_sticker).delete(stickers::delete_sticker),
+        );
 
     Router::new()
         .nest("/api/auth", auth_routes)

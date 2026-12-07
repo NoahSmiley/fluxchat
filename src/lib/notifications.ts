@@ -3,6 +3,7 @@ import { useChatStore } from "@/stores/chat/store.js";
 import { useNotifStore } from "@/stores/notifications.js";
 import { dbg } from "./debug.js";
 import { EVERYONE_MENTION_RE, HERE_MENTION_RE, mentionPattern } from "./mention.js";
+import { stickerLabel } from "./stickers.js";
 
 function isDoNotDisturb(): boolean {
   const userId = useAuthStore.getState().user?.id;
@@ -35,8 +36,10 @@ export function playMessageSound() {
   }
 }
 
-export function showDesktopNotification(title: string, text: string) {
+export function showDesktopNotification(title: string, content: string) {
   if (isDoNotDisturb()) return;
+  // A sticker says "Sticker: wave", not its token.
+  const text = stickerLabel(content) ?? content;
   const body = text.length > 100 ? text.slice(0, 100) + "..." : text;
   import("@tauri-apps/plugin-notification")
     .then(async ({ isPermissionGranted, sendNotification }) => {
