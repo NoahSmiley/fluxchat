@@ -161,7 +161,10 @@ export function describe(entry: AuditEntry): Part[] {
       return [actor, " deleted ", ...target(entry)];
     case "server_update": {
       const name = changeOf<string>(details, "name");
-      return name ? [actor, " renamed the server ", { name: name.from }, " to ", { name: name.to }] : [actor, " changed the server's settings"];
+      if (name) return [actor, " renamed the server ", { name: name.from }, " to ", { name: name.to }];
+      const cleanup = changeOf<boolean>(details, "threadCleanup");
+      if (cleanup) return [actor, cleanup.to ? " turned on" : " turned off", " automatic thread cleanup"];
+      return [actor, " changed the server's settings"];
     }
     default:
       // An action from a newer server than this app.

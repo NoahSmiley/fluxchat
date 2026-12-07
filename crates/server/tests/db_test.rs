@@ -257,3 +257,43 @@ async fn opening_an_older_database_drops_what_nothing_uses() {
         let _ = std::fs::remove_file(format!("{path}{suffix}"));
     }
 }
+
+/// Spotify's listening sessions and the linked accounts' tokens go when an older database is
+/// opened; Athion's links in the same table stay, and opening it again changes nothing.
+#[tokio::test]
+async fn opening_an_older_database_drops_spotify_sessions_and_tokens() {
+    let pool = empty_db().await;
+    for statement in include_str!("fixtures/legacy_schema.sql").split(';') {
+        if !statement.trim().is_empty() {
+            sqlx::query(statement).execute(&pool).await.unwrap();
+        }
+    }
+    for statement in [
+        r#"INSERT INTO "user" (id, name, username, email, createdAt, updatedAt)
+           VALUES ('u1', 'U', 'u', 'u@example.com', '', '')"#,
+        r#"INSERT INTO "account" (id, userId, accountId, providerId, accessToken, refreshToken, createdAt, updatedAt)
+           VALUES ('a1', 'u1', 'noah', 'spotify', 'access', 'refresh', '', '')"#,
+        r#"INSERT INTO "account" (id, userId, accountId, providerId, createdAt, updatedAt)
+           VALUES ('a2', 'u1', 'athion-id', 'athion', '', '')"#,
+        r#"INSERT INTO "listening_sessions" (id, voice_channel_id, host_user_id, created_at, updated_at)
+           VALUES ('ls', 'v1', 'u1', '', '')"#,
+        r#"INSERT INTO "session_queue" (id, session_id, track_uri, track_name, track_artist,
+                                        track_duration_ms, added_by_user_id, position, created_at)
+           VALUES ('q', 'ls', 'spotify:track:1', 'T', 'A', 1, 'u1', 0, '')"#,
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+
+    for _ in 0..2 {
+        db::migrate(&pool).await.unwrap();
+        let tables = columns(&pool).await;
+        assert!(!tables.contains_key("listening_sessions"));
+        assert!(!tables.contains_key("session_queue"));
+        assert!(tables.contains_key("music_rooms"));
+        let providers: Vec<String> = sqlx::query_scalar(r#"SELECT providerId FROM "account""#)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(providers, ["athion"]);
+    }
+}

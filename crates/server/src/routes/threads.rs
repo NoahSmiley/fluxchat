@@ -37,6 +37,8 @@ pub struct ListThreadsQuery {
     archived: bool,
     /// The cursor of the page before (archived threads only).
     before: Option<String>,
+    /// Only threads whose names hold this, in any case.
+    q: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -170,11 +172,11 @@ pub async fn create_thread(
     ))
 }
 
-/// GET /api/servers/{serverId}/threads?channel_id=&archived=true&before=
+/// GET /api/servers/{serverId}/threads?channel_id=&archived=true&before=&q=
 ///
 /// The server's active threads, each with whether the caller follows it, the most recently active
 /// first; with `archived`, a page of its archived ones (`cursor` leads to the next). Only one
-/// channel's with `channel_id`.
+/// channel's with `channel_id`, and only those whose names hold `q`.
 pub async fn list_threads(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
@@ -182,13 +184,17 @@ pub async fn list_threads(
     Query(query): Query<ListThreadsQuery>,
 ) -> AppResult<Json<PaginatedResponse<ThreadForUser>>> {
     membership::require_member(&state.db, &user.id, &server_id).await?;
+    let search = query.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
     let mut items = threads::list_for(
         &state.db,
         &server_id,
         &user.id,
-        query.channel_id.as_deref(),
-        query.archived,
-        query.before.as_deref(),
+        threads::ListFilter {
+            channel_id: query.channel_id.as_deref(),
+            archived: query.archived,
+            before: query.before.as_deref(),
+            search,
+        },
     )
     .await?;
     let page = usize::try_from(threads::ARCHIVED_PAGE).unwrap_or(usize::MAX);

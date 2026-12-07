@@ -72,7 +72,7 @@ pub enum Action {
     /// `details`: what changed, each as `{ "from", "to" }`: `name`, `emoji`, `volume` (0 to 1).
     SoundUpdate,
     SoundDelete,
-    /// `details`: `name` as `{ "from", "to" }`.
+    /// `details`: what changed, each as `{ "from", "to" }`: `name`, `threadCleanup` (true or false).
     ServerUpdate,
 }
 

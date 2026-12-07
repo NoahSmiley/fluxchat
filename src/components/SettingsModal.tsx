@@ -14,7 +14,6 @@ import { PrivacyTab } from "./settings/PrivacyTab.js";
 import { ProfileTab } from "./settings/ProfileTab.js";
 import { ServerMembersTab } from "./settings/ServerMembersTab.js";
 import { ServerOverviewTab } from "./settings/ServerOverviewTab.js";
-import { SpotifyTab } from "./settings/SpotifyTab.js";
 import { StickersTab } from "./settings/StickersTab.js";
 import { UpdatesTab } from "./settings/UpdatesTab.js";
 import { VoiceTab } from "./settings/VoiceTab.js";
@@ -30,7 +29,6 @@ const USER_TABS = {
 
 const APP_TABS = {
   updates: "Updates",
-  spotify: "Spotify",
   debug: "Debug",
 } as const;
 
@@ -114,7 +112,6 @@ export function SettingsModal() {
             {tab === "keybinds" && <KeybindsTab />}
             {tab === "privacy" && <PrivacyTab />}
             {tab === "updates" && <UpdatesTab />}
-            {tab === "spotify" && <SpotifyTab />}
             {tab === "debug" && <DebugTab />}
             {server && tab === "server-overview" && <ServerOverviewTab server={server} />}
             {server && tab === "server-members" && <ServerMembersTab server={server} />}

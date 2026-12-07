@@ -1,7 +1,8 @@
 //! Pins the gateway's JSON wire format, which the web and desktop clients depend on.
 
-use flux_server::models::{Attachment, Channel, DmMessage, Message, QueueItem, VoiceParticipant};
-use flux_server::ws::events::{ActivityInfo, ClientEvent, E2eeAdd, PlaybackControl, ServerEvent};
+use flux_server::models::{Attachment, Channel, DmMessage, Message, VoiceParticipant};
+use flux_server::music::RoomView;
+use flux_server::ws::events::{ActivityInfo, ClientEvent, E2eeAdd, ServerEvent};
 use serde_json::{json, Value};
 
 fn encode(event: ServerEvent) -> Value {
@@ -53,17 +54,29 @@ fn server_events() {
     assert_eq!(
         encode(ServerEvent::Message {
             message: Box::new(message.clone()),
-            attachments: vec![attachment]
+            attachments: vec![attachment],
+            nonce: None,
         }),
         json!({"type": "message", "message": {"id": "m1", "channelId": "c1", "senderId": "u1", "content": "hi", "createdAt": "t0", "editedAt": null},
                "attachments": [{"id": "a1", "messageId": "m1", "uploaderId": "u1", "filename": "f.png", "contentType": "image/png", "size": 3, "createdAt": "t0"}]})
     );
     assert_eq!(
         encode(ServerEvent::Message {
-            message: Box::new(message),
-            attachments: vec![]
+            message: Box::new(message.clone()),
+            attachments: vec![],
+            nonce: None,
         }),
         json!({"type": "message", "message": {"id": "m1", "channelId": "c1", "senderId": "u1", "content": "hi", "createdAt": "t0", "editedAt": null}})
+    );
+    // An acknowledged send's event carries its nonce.
+    assert_eq!(
+        encode(ServerEvent::Message {
+            message: Box::new(message),
+            attachments: vec![],
+            nonce: Some(s("n-1")),
+        }),
+        json!({"type": "message", "message": {"id": "m1", "channelId": "c1", "senderId": "u1", "content": "hi", "createdAt": "t0", "editedAt": null},
+               "nonce": "n-1"})
     );
     assert_eq!(
         encode(ServerEvent::MessageEdit {
@@ -221,9 +234,10 @@ fn server_events() {
     assert_eq!(
         encode(ServerEvent::ServerUpdated {
             server_id: s("s1"),
-            name: s("n")
+            name: s("n"),
+            thread_cleanup: true
         }),
-        json!({"type": "server_updated", "serverId": "s1", "name": "n"})
+        json!({"type": "server_updated", "serverId": "s1", "name": "n", "threadCleanup": true})
     );
     assert_eq!(
         encode(ServerEvent::MemberRoleUpdated {
@@ -240,51 +254,21 @@ fn server_events() {
         }),
         json!({"type": "member_left", "serverId": "s1", "userId": "u1"})
     );
-    let queue_item = QueueItem {
-        id: s("q1"),
-        session_id: s("ls"),
-        track_uri: s("spotify:track:1"),
-        track_name: s("T"),
-        track_artist: s("A"),
-        track_album: None,
-        track_image_url: Some(s("img")),
-        track_duration_ms: 9,
-        added_by_user_id: s("u1"),
-        position: 0,
-        created_at: s("t0"),
-        source: s("spotify"),
-    };
     assert_eq!(
-        encode(ServerEvent::SpotifyQueueUpdate {
-            session_id: s("ls"),
-            voice_channel_id: s("v1"),
-            queue_item
+        encode(ServerEvent::MusicState {
+            channel_id: s("v1"),
+            state: Box::new(RoomView {
+                current: None,
+                queue: vec![],
+                notice: None,
+                server_time: 5,
+                requests: false,
+                library: true,
+                share: false,
+            }),
         }),
-        json!({"type": "spotify_queue_update", "sessionId": "ls", "voiceChannelId": "v1", "queueItem": {
-            "id": "q1", "sessionId": "ls", "trackUri": "spotify:track:1", "trackName": "T", "trackArtist": "A", "trackAlbum": null,
-            "trackImageUrl": "img", "trackDurationMs": 9, "addedByUserId": "u1", "position": 0, "createdAt": "t0", "source": "spotify"}})
-    );
-    assert_eq!(
-        encode(spotify_playback_sync()),
-        json!({
-            "type": "spotify_playback_sync", "sessionId": "ls", "voiceChannelId": "v1", "action": "play",
-            "trackUri": "spotify:track:1", "source": "youtube", "trackName": "T", "trackDurationMs": 5
-        })
-    );
-    assert_eq!(
-        encode(ServerEvent::SpotifyQueueRemove {
-            session_id: s("ls"),
-            voice_channel_id: s("v1"),
-            item_id: s("q1")
-        }),
-        json!({"type": "spotify_queue_remove", "sessionId": "ls", "voiceChannelId": "v1", "itemId": "q1"})
-    );
-    assert_eq!(
-        encode(ServerEvent::SpotifySessionEnded {
-            session_id: s("ls"),
-            voice_channel_id: s("v1")
-        }),
-        json!({"type": "spotify_session_ended", "sessionId": "ls", "voiceChannelId": "v1"})
+        json!({"type": "music_state", "channelId": "v1", "state": {
+            "current": null, "queue": [], "serverTime": 5, "requests": false, "library": true, "share": false}})
     );
     assert_eq!(
         encode(ServerEvent::SoundboardPlay {
@@ -361,8 +345,32 @@ fn server_events() {
         json!({"type": "room_force_move", "targetChannelId": "v2", "targetChannelName": "Other"})
     );
     assert_eq!(
-        encode(ServerEvent::Error { message: s("nope") }),
+        encode(ServerEvent::ReadState {
+            channel_id: s("c1"),
+            last_read_at: s("t1"),
+            last_read_message_id: s("m1")
+        }),
+        json!({"type": "read_state", "channelId": "c1", "lastReadAt": "t1", "lastReadMessageId": "m1"})
+    );
+    assert_eq!(
+        encode(ServerEvent::NotificationSettings {
+            settings: Default::default()
+        }),
+        json!({"type": "notification_settings", "settings": {
+            "defaultChannelSetting": "only_mentions", "channelSettings": {}, "categorySettings": {},
+            "mutedChannels": {}, "mutedCategories": {}, "mutedMentionChannels": {},
+            "mutedMentionCategories": {}}})
+    );
+    assert_eq!(
+        encode(ServerEvent::error("nope")),
         json!({"type": "error", "message": "nope"})
+    );
+    assert_eq!(
+        encode(ServerEvent::Error {
+            message: s("Message too long"),
+            nonce: Some(s("n-1"))
+        }),
+        json!({"type": "error", "message": "Message too long", "nonce": "n-1"})
     );
     e2ee_server_events();
 }
@@ -412,23 +420,6 @@ fn e2ee_server_events() {
     );
 }
 
-fn spotify_playback_sync() -> ServerEvent {
-    ServerEvent::SpotifyPlaybackSync {
-        voice_channel_id: s("v1"),
-        playback: PlaybackControl {
-            session_id: s("ls"),
-            action: s("play"),
-            track_uri: Some(s("spotify:track:1")),
-            position_ms: None,
-            source: s("youtube"),
-            track_name: Some(s("T")),
-            track_artist: None,
-            track_image_url: None,
-            track_duration_ms: Some(5),
-        },
-    }
-}
-
 fn decode(value: Value) -> ClientEvent {
     serde_json::from_value(value).unwrap()
 }
@@ -437,12 +428,23 @@ fn decode(value: Value) -> ClientEvent {
 fn client_events() {
     assert!(matches!(
         decode(json!({"type": "send_message", "channelId": "c1", "content": "x"})),
-        ClientEvent::SendMessage { channel_id, content, attachment_ids, poll: None } if channel_id == "c1" && content == "x" && attachment_ids.is_empty()
+        ClientEvent::SendMessage { channel_id, content, attachment_ids, poll: None, nonce: None } if channel_id == "c1" && content == "x" && attachment_ids.is_empty()
     ));
     assert!(matches!(
         decode(json!({"type": "send_message", "channelId": "c1", "content": "x", "attachmentIds": ["a", "b"]})),
         ClientEvent::SendMessage { attachment_ids, .. } if attachment_ids == ["a", "b"]
     ));
+    assert!(matches!(
+        decode(json!({"type": "send_message", "channelId": "c1", "content": "x", "nonce": "Ab_9-z"})),
+        ClientEvent::SendMessage { nonce: Some(n), .. } if n == "Ab_9-z"
+    ));
+    // A nonce that isn't 1 to 64 of [A-Za-z0-9_-] is ignored, and the send goes as if it had none.
+    for nonce in [json!(""), json!("a b"), json!("x".repeat(65)), json!(7), json!(null), json!({})] {
+        assert!(matches!(
+            decode(json!({"type": "send_message", "channelId": "c1", "content": "x", "nonce": nonce})),
+            ClientEvent::SendMessage { nonce: None, .. }
+        ));
+    }
     assert!(matches!(
         decode(json!({"type": "edit_message", "messageId": "m1", "content": "y"})),
         ClientEvent::EditMessage { message_id, content } if message_id == "m1" && content == "y"
@@ -461,7 +463,11 @@ fn client_events() {
     );
     assert!(matches!(
         decode(json!({"type": "voice_state_update", "channelId": "v1", "action": "join", "e2ee": 1})),
-        ClientEvent::VoiceStateUpdate { channel_id, action, e2ee: 1 } if channel_id == "v1" && action == "join"
+        ClientEvent::VoiceStateUpdate { channel_id, action, e2ee: 1, resume: false } if channel_id == "v1" && action == "join"
+    ));
+    assert!(matches!(
+        decode(json!({"type": "voice_state_update", "channelId": "v1", "action": "join", "e2ee": 1, "resume": true})),
+        ClientEvent::VoiceStateUpdate { resume: true, .. }
     ));
     assert!(matches!(
         decode(json!({"type": "voice_state_update", "channelId": "v1", "action": "leave"})),
@@ -513,8 +519,16 @@ fn client_events() {
     assert!(
         matches!(decode(json!({"type": "room_knock", "channelId": "r1"})), ClientEvent::RoomKnock { channel_id } if channel_id == "r1")
     );
+    assert!(matches!(
+        decode(json!({"type": "ack", "channelId": "c1", "messageId": "m1"})),
+        ClientEvent::Ack { channel_id, message_id } if channel_id == "c1" && message_id == "m1"
+    ));
     assert!(matches!(decode(json!({"type": "ping"})), ClientEvent::Ping));
-    spotify_playback_control();
+    // Room music is steered over REST now; the Spotify sessions' event is gone.
+    assert!(serde_json::from_value::<ClientEvent>(
+        json!({"type": "spotify_playback_control", "sessionId": "ls", "action": "pause"})
+    )
+    .is_err());
     e2ee_client_events();
 }
 
@@ -540,52 +554,4 @@ fn e2ee_client_events() {
         decode(json!({"type": "e2ee_reset", "channelId": "v1", "keyPackage": "a3A="})),
         ClientEvent::E2eeReset { channel_id, key_package } if channel_id == "v1" && key_package == "a3A="
     ));
-}
-
-fn spotify_playback_control() {
-    match decode(
-        json!({"type": "spotify_playback_control", "sessionId": "ls", "action": "seek", "positionMs": 7}),
-    ) {
-        ClientEvent::SpotifyPlaybackControl(PlaybackControl {
-            session_id,
-            action,
-            track_uri,
-            position_ms,
-            source,
-            track_name,
-            ..
-        }) => {
-            assert_eq!(
-                (session_id.as_str(), action.as_str(), source.as_str()),
-                ("ls", "seek", "spotify")
-            );
-            assert_eq!((track_uri, position_ms, track_name), (None, Some(7), None));
-        }
-        other => panic!("unexpected {other:?}"),
-    }
-    match decode(
-        json!({"type": "spotify_playback_control", "sessionId": "ls", "action": "skip", "trackUri": "yt:1",
-                        "source": "youtube", "trackName": "T", "trackArtist": "A", "trackImageUrl": "i", "trackDurationMs": 5}),
-    ) {
-        ClientEvent::SpotifyPlaybackControl(PlaybackControl {
-            track_uri,
-            source,
-            track_artist,
-            track_image_url,
-            track_duration_ms,
-            ..
-        }) => {
-            assert_eq!(track_uri.as_deref(), Some("yt:1"));
-            assert_eq!(source, "youtube");
-            assert_eq!(
-                (
-                    track_artist.as_deref(),
-                    track_image_url.as_deref(),
-                    track_duration_ms
-                ),
-                (Some("A"), Some("i"), Some(5))
-            );
-        }
-        other => panic!("unexpected {other:?}"),
-    }
 }

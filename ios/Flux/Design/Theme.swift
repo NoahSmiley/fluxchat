@@ -53,20 +53,23 @@ enum Inter {
         case regular = 400
         case medium = 500
         case semibold = 600
+        /// Message text only: **bold** reads as a browser draws <strong>. The interface keeps to
+        /// 400, 500 and 600.
+        case bold = 700
     }
 
     private static let lock = NSLock()
     nonisolated(unsafe) private static var fonts: [String: UIFont] = [:]
 
-    static func uiFont(_ size: CGFloat, _ weight: Weight = .regular) -> UIFont {
-        let key = "\(size)-\(weight.rawValue)"
+    static func uiFont(_ size: CGFloat, _ weight: Weight = .regular, italic: Bool = false) -> UIFont {
+        let key = "\(size)-\(weight.rawValue)-\(italic)"
         lock.lock()
         defer { lock.unlock() }
         if let font = fonts[key] { return font }
         let wght = 0x7767_6874 // 'wght'
         let opsz = 0x6F70_737A // 'opsz'
         let descriptor = UIFontDescriptor(fontAttributes: [
-            .name: "InterVariable",
+            .name: italic ? "InterVariableItalic" : "InterVariable",
             UIFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): [
                 wght: weight.rawValue,
                 opsz: min(max(size, 14), 32),
@@ -77,8 +80,8 @@ enum Inter {
         return font
     }
 
-    static func font(_ size: CGFloat, _ weight: Weight = .regular) -> Font {
-        Font(uiFont(size, weight) as CTFont)
+    static func font(_ size: CGFloat, _ weight: Weight = .regular, italic: Bool = false) -> Font {
+        Font(uiFont(size, weight, italic: italic) as CTFont)
     }
 }
 

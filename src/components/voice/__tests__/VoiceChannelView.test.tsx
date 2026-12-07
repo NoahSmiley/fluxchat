@@ -4,14 +4,12 @@ import { createRoot, type Root } from "react-dom/client";
 import type { Channel } from "@/types/shared.js";
 
 vi.mock("@/lib/api/index.js", () => ({
-  getListeningSession: vi.fn(async () => ({ session: null, queue: [] })),
   getSoundboardSounds: vi.fn(async () => []),
 }));
 vi.mock("@/lib/ws.js", () => ({ gateway: { on: vi.fn(), onConnect: vi.fn(), send: vi.fn() } }));
 
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useChatStore } from "@/stores/chat/index.js";
-import { useSpotifyStore } from "@/stores/spotify/index.js";
 import { requestCallTab, useCallTabRequest } from "@/stores/voice/call-tab.js";
 import { VoiceChannelView } from "../VoiceChannelView.js";
 
@@ -19,7 +17,6 @@ import { VoiceChannelView } from "../VoiceChannelView.js";
 
 const channel = { id: "vc", serverId: "srv", name: "Lounge", type: "voice", bitrate: null, isRoom: false } as Channel;
 const voiceInitial = useVoiceStore.getState();
-const spotifyInitial = useSpotifyStore.getState();
 
 let container: HTMLDivElement;
 let root: Root;
@@ -43,7 +40,6 @@ function connect() {
 
 beforeEach(() => {
   useVoiceStore.setState(voiceInitial, true);
-  useSpotifyStore.setState(spotifyInitial, true);
   useChatStore.setState({ channels: [channel], activeChannelId: "vc", activeServerId: "srv", members: [] });
   container = document.createElement("div");
   root = createRoot(container);

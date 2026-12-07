@@ -3,6 +3,8 @@ export interface Server {
   name: string;
   ownerId: string;
   createdAt: string;
+  /** Old threads are cleaned up automatically (docs/ARCHITECTURE.md, "Threads"). Older servers send none. */
+  threadCleanup?: boolean;
 }
 
 export interface ServerWithRole extends Server {
@@ -24,6 +26,7 @@ export type MemberRole = "owner" | "admin" | "member";
 
 export interface UpdateServerRequest {
   name?: string;
+  threadCleanup?: boolean;
 }
 
 /** What the owner or an admin did to a server (the server's `crate::audit` says what each holds). */
@@ -188,9 +191,11 @@ export interface Thread {
   lastMessageAt: string;
   /** Its messages, not counting the one it started from. */
   messageCount: number;
-  /** No message for three days: out of the lists of active threads until the next one. */
+  /** Quiet past its time (cleaned up): out of the lists of active threads until the next message. */
   archived: boolean;
   archivedAt: string | null;
+  /** The last three people who wrote in it (fewer if fewer did), the most recent first. Older servers send none. */
+  recentSenderIds?: string[];
   /** Whether you follow it: in answers to you, never in gateway events. */
   following?: boolean;
 }
@@ -440,51 +445,90 @@ export interface ProfileUpdate {
   bannerCss?: string | null;
 }
 
-export interface SpotifyAccount {
-  linked: boolean;
-  displayName?: string;
+/** What a track's audio is: `codec` as Jellyfin's probe names it (`flac`, `mp3`, ...). */
+export interface AudioQuality {
+  codec?: string;
+  lossless: boolean;
+  bitDepth?: number;
+  sampleRate?: number;
+  channels?: number;
+  /** Bits per second. */
+  bitrate?: number;
 }
 
-export interface ListeningSession {
+/** A track in a room's music (crates/server/src/music/room.rs). */
+export interface MusicEntry {
   id: string;
-  voiceChannelId: string;
-  hostUserId: string;
-  currentTrackUri?: string;
-  currentTrackPositionMs: number;
-  isPlaying: number;
-  createdAt: string;
-  updatedAt: string;
+  source: "library" | "youtube";
+  /** The library item id, or the YouTube video id. */
+  sourceId: string;
+  title: string;
+  artist: string;
+  album?: string;
+  durationMs: number;
+  quality?: AudioQuality;
+  addedBy: string;
+  addedByName: string;
+  /** The cover: a library image on the Flux server, or the video's thumbnail. */
+  art?: string;
+  /** The gain that brings the track to -18 LUFS, in dB; and its album's, for album order. */
+  gain?: number;
+  albumGain?: number;
+  albumId?: string;
 }
 
-export interface QueueItem {
+/** The track playing: position 0 plays at server time `startedAt`; `pausedAt` while paused. */
+export interface MusicCurrent {
+  entry: MusicEntry;
+  startedAt: number | null;
+  pausedAt: number | null;
+  /** Waiting for its audio: a YouTube fetch, or the library track's Opus copy. */
+  loading: boolean;
+}
+
+/** A voice room's music as the server sends it. */
+export interface RoomMusic {
+  current: MusicCurrent | null;
+  queue: MusicEntry[];
+  notice?: { text: string; at: number };
+  serverTime: number;
+  /** Admins can ask for a missing album (athion-books is set up). */
+  requests: boolean;
+  /** The server has a library at all. */
+  library: boolean;
+  /** A screen share is live: lossless listeners get Opus meanwhile. */
+  share: boolean;
+}
+
+export interface LibraryTrack {
   id: string;
-  sessionId: string;
-  trackUri: string;
-  trackName: string;
-  trackArtist: string;
-  trackAlbum?: string;
-  trackImageUrl?: string;
-  trackDurationMs: number;
-  addedByUserId: string;
-  position: number;
-  createdAt: string;
-  source: string;
+  title: string;
+  artist: string;
+  album?: string;
+  durationMs?: number;
+  art?: string;
+  quality: AudioQuality;
 }
 
-export interface SpotifyTrack {
-  uri: string;
-  name: string;
-  artists: { name: string }[];
-  album: { name: string; images: { url: string; width: number; height: number }[] };
-  duration_ms: number;
-}
-
-export interface YouTubeTrack {
+export interface YouTubeVideo {
   id: string;
   title: string;
   channel: string;
+  durationMs?: number;
   thumbnail: string;
-  durationMs: number;
+}
+
+/** A stream the server granted (crates/server/src/routes/music.rs, `Delivered`). */
+export interface StreamGrant {
+  url: string;
+  /** What the server gives: Opus 256 (everyone's) or lossless (chosen, while the upload allows). */
+  quality: "opus" | "lossless";
+  /** What the stream is: `opus`, `flac`, or a lossy original's codec (`mp3`, `aac`). */
+  codec: string;
+  lossless: boolean;
+  bitrate: number;
+  /** Why it is Opus when lossless was asked for. */
+  reason?: "budget" | "share";
 }
 
 // End-to-end encrypted calls (docs/E2EE.md). Binary values are standard base64; `epoch` is
@@ -525,12 +569,13 @@ export type WSClientEvent =
   | { type: "join_dm"; dmChannelId: string }
   | { type: "leave_dm"; dmChannelId: string }
   | { type: "update_activity"; activity: ActivityInfo | null }
-  | { type: "spotify_playback_control"; sessionId: string; action: string; trackUri?: string; positionMs?: number; source?: string }
   | { type: "update_status"; status: string }
   | { type: "play_sound"; channelId: string; soundId: string }
   | { type: "room_knock"; channelId: string }
   /** Linking a computer (docs/E2EE.md): to one of this account's connections, or to all its others. */
   | { type: "dm_link"; to?: number; payload: object }
+  /** Read up to this message (docs/ARCHITECTURE.md, "Read state"); it never moves the read point back. */
+  | { type: "ack"; channelId: string; messageId: string }
   | { type: "ping" }
   // Pins (admins)
   | { type: "pin_message"; messageId: string }
@@ -552,7 +597,7 @@ export type WSServerEvent =
   | { type: "presence"; userId: string; status: PresenceStatus }
   | { type: "member_joined"; serverId: string; userId: string; username: string; image: string | null; role: MemberRole }
   | { type: "member_left"; serverId: string; userId: string }
-  | { type: "server_updated"; serverId: string; name: string }
+  | { type: "server_updated"; serverId: string; name: string; threadCleanup?: boolean }
   | { type: "member_role_updated"; serverId: string; userId: string; role: MemberRole }
   | { type: "channel_update"; channelId: string; name?: string; bitrate: number | null }
   | { type: "profile_update"; userId: string; username?: string; image?: string | null }
@@ -565,10 +610,7 @@ export type WSServerEvent =
   | { type: "message_embeds"; messageId: string; channelId: string; embeds: Embed[]; suppressEmbeds?: boolean }
   | { type: "dm_message"; message: DMMessage }
   | { type: "activity_update"; userId: string; activity: ActivityInfo | null }
-  | { type: "spotify_queue_update"; sessionId: string; voiceChannelId: string; queueItem: QueueItem }
-  | { type: "spotify_queue_remove"; sessionId: string; voiceChannelId: string; itemId: string }
-  | { type: "spotify_playback_sync"; sessionId: string; voiceChannelId: string; action: string; trackUri?: string; positionMs?: number; source?: string; trackName?: string; trackArtist?: string; trackImageUrl?: string; trackDurationMs?: number }
-  | { type: "spotify_session_ended"; sessionId: string; voiceChannelId: string }
+  | { type: "music_state"; channelId: string; state: RoomMusic }
   | { type: "soundboard_play"; channelId: string; soundId: string; audioAttachmentId: string; audioFilename: string; volume: number; username: string }
   | { type: "room_created"; channel: Channel }
   | { type: "room_deleted"; channelId: string; serverId: string }
@@ -584,6 +626,10 @@ export type WSServerEvent =
   | { type: "dm_key_backup_changed"; version: number }
   | { type: "dm_key_share"; dmChannelId: string }
   | { type: "dm_link"; from: number; payload: unknown }
+  /** Your read point in a channel moved, on this device or another. */
+  | { type: "read_state"; channelId: string; lastReadAt: string; lastReadMessageId: string }
+  /** You saved your notification settings on another device. */
+  | { type: "notification_settings"; settings: NotificationSettings }
   | { type: "error"; message: string }
   /** Pins: a message was pinned, or unpinned (both null). */
   | { type: "message_pin"; messageId: string; channelId: string; pinnedAt: string | null; pinnedBy: string | null }
@@ -600,3 +646,26 @@ export type WSServerEvent =
   | { type: "thread_deleted"; threadId: string; parentChannelId: string; serverId: string; starterMessageId: string | null };
 
 export type WSServerEventOf<T extends WSServerEvent["type"]> = Extract<WSServerEvent, { type: T }>;
+
+/** How far you have read a text channel or DM, as the server keeps it (GET /api/me/read-states). */
+export interface ReadState {
+  channelId: string;
+  /** Null while nothing has been read there since read state began. */
+  lastReadAt: string | null;
+  lastReadMessageId: string | null;
+  /** A message from someone else after the read point. */
+  unread: boolean;
+  /** Of those, the ones that mention you (in a DM, all of them). */
+  mentions: number;
+}
+
+/** Your notification settings as the server keeps them: src/stores/notifications.ts's persisted fields. */
+export interface NotificationSettings {
+  defaultChannelSetting: "all" | "only_mentions" | "none";
+  channelSettings: Record<string, "all" | "only_mentions" | "none" | "default">;
+  categorySettings: Record<string, "all" | "only_mentions" | "none">;
+  mutedChannels: Record<string, number>;
+  mutedCategories: Record<string, number>;
+  mutedMentionChannels: Record<string, boolean>;
+  mutedMentionCategories: Record<string, boolean>;
+}

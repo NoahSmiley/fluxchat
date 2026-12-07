@@ -44,7 +44,7 @@ export default defineConfig({
     port: parseInt(process.env.VITE_PORT || "1420"),
     strictPort: true,
     fs: { allow: fsAllow },
-    // No Cross-Origin-Embedder-Policy: it breaks the Spotify SDK.
+    // No Cross-Origin-Embedder-Policy: the embedded players (YouTube, Vimeo) don't send one.
     headers: {
       "Cross-Origin-Opener-Policy": "same-origin",
       "Content-Security-Policy": devCspHeader,

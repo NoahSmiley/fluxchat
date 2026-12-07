@@ -22,8 +22,17 @@ services:
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?required}
       # Handed to clients, so it must be the address they can reach, e.g. ws://192.168.0.93:7880.
       LIVEKIT_URL: ${LIVEKIT_URL:?required}
-      SPOTIFY_CLIENT_ID: ${SPOTIFY_CLIENT_ID:-}
-      SPOTIFY_REDIRECT_URI: ${SPOTIFY_REDIRECT_URI:-http://127.0.0.1:3001/api/spotify/callback}
+      # Room music from the owner's library (.env.example): without both, rooms play YouTube only.
+      JELLYFIN_URL: ${JELLYFIN_URL:-}
+      JELLYFIN_TOKEN: ${JELLYFIN_TOKEN:-}
+      ATHION_BOOKS_URL: ${ATHION_BOOKS_URL:-}
+      MUSIC_UPLOAD_KBPS: ${MUSIC_UPLOAD_KBPS:-10000}
+      # The iPhone app's notifications, optional: the .p8 key's path inside the container (mount it
+      # read-only), its key id and the team id. Push is off without them.
+      APNS_KEY_PATH: ${APNS_KEY_PATH:-}
+      APNS_KEY_ID: ${APNS_KEY_ID:-}
+      APNS_TEAM_ID: ${APNS_TEAM_ID:-}
+      APNS_TOPIC: ${APNS_TOPIC:-me.athion.flux}
       # GIFs through KLIPY: off until GIF_PROVIDER=klipy and GIF_API_KEY are set (README, "GIFs").
       GIF_PROVIDER: ${GIF_PROVIDER:-}
       GIF_API_KEY: ${GIF_API_KEY:-}

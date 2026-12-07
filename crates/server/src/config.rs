@@ -28,6 +28,17 @@ pub struct Config {
     /// Bytes of events a gateway connection may have waiting before it is closed
     /// for not reading them (ws::gateway::outbox). Fixed; tests lower it.
     pub gateway_outbox_limit: usize,
+    /// How long a send's nonce names the message it stored (crate::sending): two minutes. Fixed;
+    /// tests shorten it.
+    pub send_nonce_ttl: std::time::Duration,
+    /// How often the gateway pings each connection (a WebSocket ping), and how long it waits to
+    /// hear anything from one (any frame, a pong included) before closing it (ws::handler): 30
+    /// and 75 seconds. Fixed; tests shorten them.
+    pub gateway_ping_every: std::time::Duration,
+    pub gateway_silence_limit: std::time::Duration,
+    /// How long a call keeps the seat of a connection that dropped (ws::handler::voice): 15
+    /// seconds. Fixed; tests shorten it.
+    pub voice_grace: std::time::Duration,
     pub athion_url: String,
     /// What Athion knows this server by (its `IDE_APP_SECRET_FLUX`): Athion makes and answers
     /// re-auth codes (crate::reauth) only for a request carrying it. Without it, key changes
@@ -65,8 +76,23 @@ pub struct Config {
     /// ...except that each of the account's computers may start this many a minute whatever the
     /// others started, so no other session holds off the person's own computer.
     pub approval_starts_reserved_per_minute: usize,
-    pub spotify_client_id: Option<String>,
-    pub spotify_redirect_uri: String,
+    /// The owner's music library: Jellyfin's address as the server reaches it, and the access
+    /// token of the user Flux reads it as (a non-admin user whose access is the Music library).
+    /// Without both, rooms play YouTube only.
+    pub jellyfin_url: Option<String>,
+    pub jellyfin_token: Option<String>,
+    /// athion-books, where admins' requests for missing albums go (crate::music::requests).
+    pub athion_books_url: Option<String>,
+    /// MusicBrainz, which names a song's album for those requests. Tests point it elsewhere.
+    pub musicbrainz_url: String,
+    /// The room music's share of the home upload, in kbps: lossless while it fits, Opus past it.
+    pub music_upload_kbps: u32,
+    /// The yt-dlp to run (`YT_DLP`); by default the one beside the binary or on PATH.
+    pub yt_dlp: Option<String>,
+    /// ffmpeg, for the copies of library tracks (`FFMPEG`; `ffmpeg` on PATH otherwise).
+    pub ffmpeg: Option<String>,
+    /// Apple's push service, for the iPhone app's notifications (crate::push). Off without it.
+    pub apns: Option<ApnsConfig>,
     /// Browser origins allowed to make credentialed cross-origin requests:
     /// the desktop app's webviews by default. Native clients send no Origin
     /// header and the Vite dev server proxies the API, so neither needs one.
@@ -79,6 +105,33 @@ pub struct Config {
     /// GIFs: the provider and its key (`GIF_PROVIDER`, `GIF_API_KEY`, `GIF_CONTENT_FILTER`,
     /// `GIF_LOCALE`; crate::gifs).
     pub gifs: crate::gifs::GifConfig,
+}
+
+/// How the server reaches Apple's push service (crate::push): `APNS_KEY_PATH` (the .p8 key Apple
+/// issues), `APNS_KEY_ID` and `APNS_TEAM_ID` turn it on.
+#[derive(Clone, Debug)]
+pub struct ApnsConfig {
+    pub key_path: String,
+    pub key_id: String,
+    pub team_id: String,
+    /// The app's bundle id (`APNS_TOPIC`, `me.athion.flux` by default).
+    pub topic: String,
+    /// Where to send instead of Apple's hosts (`APNS_ORIGIN`), for tests.
+    pub origin: Option<String>,
+}
+
+pub const DEFAULT_APNS_TOPIC: &str = "me.athion.flux";
+
+impl ApnsConfig {
+    fn from_env() -> Option<Self> {
+        Some(Self {
+            key_path: non_empty("APNS_KEY_PATH")?,
+            key_id: non_empty("APNS_KEY_ID")?,
+            team_id: non_empty("APNS_TEAM_ID")?,
+            topic: non_empty("APNS_TOPIC").unwrap_or_else(|| DEFAULT_APNS_TOPIC.into()),
+            origin: non_empty("APNS_ORIGIN").map(|o| o.trim_end_matches('/').to_string()),
+        })
+    }
 }
 
 /// The desktop app's webview origins (macOS/Linux, then Windows) and the dev server.
@@ -107,6 +160,10 @@ impl Default for Config {
             thread_archive_after_secs: 3 * 86_400,
             e2ee: Default::default(),
             gateway_outbox_limit: crate::ws::gateway::DEFAULT_OUTBOX_LIMIT,
+            send_nonce_ttl: std::time::Duration::from_secs(120),
+            gateway_ping_every: std::time::Duration::from_secs(30),
+            gateway_silence_limit: std::time::Duration::from_secs(75),
+            voice_grace: std::time::Duration::from_secs(15),
             athion_url: "https://www.athion.me".into(),
             athion_app_secret: None,
             reauth_window: std::time::Duration::from_secs(5 * 60),
@@ -120,8 +177,14 @@ impl Default for Config {
             approval_starts_by_others_per_minute: 6,
             approval_starts_per_user_per_minute: 30,
             approval_starts_reserved_per_minute: 2,
-            spotify_client_id: None,
-            spotify_redirect_uri: "http://127.0.0.1:3001/api/spotify/callback".into(),
+            jellyfin_url: None,
+            jellyfin_token: None,
+            athion_books_url: None,
+            musicbrainz_url: "https://musicbrainz.org".into(),
+            music_upload_kbps: 10_000,
+            yt_dlp: None,
+            ffmpeg: None,
+            apns: None,
             cors_origins: DEFAULT_CORS_ORIGINS.iter().map(|o| o.to_string()).collect(),
             link_preview_allow: Vec::new(),
             link_preview_endpoints: crate::embeds::Endpoints::default(),
@@ -159,6 +222,10 @@ impl Config {
             ),
             e2ee: defaults.e2ee,
             gateway_outbox_limit: defaults.gateway_outbox_limit,
+            send_nonce_ttl: defaults.send_nonce_ttl,
+            gateway_ping_every: defaults.gateway_ping_every,
+            gateway_silence_limit: defaults.gateway_silence_limit,
+            voice_grace: defaults.voice_grace,
             athion_url: string("ATHION_URL", defaults.athion_url),
             athion_app_secret: non_empty("ATHION_APP_SECRET"),
             reauth_window: defaults.reauth_window,
@@ -174,8 +241,14 @@ impl Config {
             approval_starts_by_others_per_minute: defaults.approval_starts_by_others_per_minute,
             approval_starts_per_user_per_minute: defaults.approval_starts_per_user_per_minute,
             approval_starts_reserved_per_minute: defaults.approval_starts_reserved_per_minute,
-            spotify_client_id: non_empty("SPOTIFY_CLIENT_ID"),
-            spotify_redirect_uri: string("SPOTIFY_REDIRECT_URI", defaults.spotify_redirect_uri),
+            jellyfin_url: non_empty("JELLYFIN_URL"),
+            jellyfin_token: non_empty("JELLYFIN_TOKEN"),
+            athion_books_url: non_empty("ATHION_BOOKS_URL"),
+            musicbrainz_url: string("MUSICBRAINZ_URL", defaults.musicbrainz_url),
+            music_upload_kbps: parsed("MUSIC_UPLOAD_KBPS", defaults.music_upload_kbps),
+            yt_dlp: non_empty("YT_DLP"),
+            ffmpeg: non_empty("FFMPEG"),
+            apns: ApnsConfig::from_env(),
             cors_origins: match non_empty("CORS_ORIGINS") {
                 // Extra origins (e.g. a hosted web client) on top of the defaults.
                 Some(extra) => defaults

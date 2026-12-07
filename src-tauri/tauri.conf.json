@@ -37,7 +37,6 @@
           "data:",
           "blob:",
           "https://flux.athion.me",
-          "https://i.scdn.co",
           "https://i.ytimg.com"
         ],
         "media-src": [
@@ -54,16 +53,13 @@
           "ipc:",
           "http://ipc.localhost",
           "https://flux.athion.me",
-          "wss://flux.athion.me",
-          "https://api.spotify.com"
+          "wss://flux.athion.me"
         ],
         "worker-src": [
           "'self'",
           "blob:"
         ],
         "frame-src": [
-          "flux-spotify:",
-          "http://flux-spotify.localhost",
           "https://www.youtube-nocookie.com",
           "https://www.youtube.com",
           "https://player.vimeo.com",
@@ -91,7 +87,6 @@
           "blob:",
           "http://localhost:3001",
           "http://127.0.0.1:3001",
-          "https://i.scdn.co",
           "https://i.ytimg.com"
         ],
         "media-src": [
@@ -117,16 +112,13 @@
           "ws://localhost:7880",
           "ws://127.0.0.1:7880",
           "http://localhost:7880",
-          "http://127.0.0.1:7880",
-          "https://api.spotify.com"
+          "http://127.0.0.1:7880"
         ],
         "worker-src": [
           "'self'",
           "blob:"
         ],
         "frame-src": [
-          "flux-spotify:",
-          "http://flux-spotify.localhost",
           "https://www.youtube-nocookie.com",
           "https://www.youtube.com",
           "https://player.vimeo.com",

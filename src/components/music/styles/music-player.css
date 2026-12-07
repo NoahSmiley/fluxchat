@@ -101,8 +101,36 @@
   color: var(--text-muted);
 }
 
-.music-end-session {
+/* An inline action in the quality line ("Try lossless"): text in the accent, as it acts. */
+.music-track-action {
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.music-track-action:hover {
+  color: var(--accent-hover);
+}
+
+/* What went wrong with the room's music lately ("Skipped ...: YouTube wouldn't give it"). */
+.music-notice {
+  margin: 0;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--danger);
+}
+
+.music-request {
   align-self: flex-start;
+}
+
+.music-request-answer {
+  margin: 0;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
 }
 
 .music-browse {
@@ -119,5 +147,3 @@
   color: var(--text-muted);
 }
 
-/* Not used by the music panel any more (it uses Button): the Spotify settings tab still does.
-   It reads as a primary button until that tab moves to the primitives. */

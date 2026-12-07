@@ -14,7 +14,6 @@ pub const COMMANDS: &[&str] = &[
     "write_recovery_key_file",
     "get_system_idle_ms",
     "native_logs",
-    "start_oauth_listener",
     "open_popout_window",
     "check_for_update",
     "download_and_install_update",

@@ -1,7 +1,8 @@
-import { Copy, ExternalLink, Forward, ImageDown, Image, Link, MessagesSquare, Pencil, Pin, PinOff, Reply, SmilePlus, Trash2 } from "lucide-react";
+import { Bell, BellOff, Copy, ExternalLink, Forward, ImageDown, Image, Link, Pencil, Pin, PinOff, Reply, SmilePlus, Trash2 } from "lucide-react";
 import type { MenuEntry } from "@/components/ui/index.js";
 import { openExternal } from "@/lib/tauri.js";
 import { confirmLink } from "./formatting/confirmLink.js";
+import { ThreadIcon } from "./threads/ThreadIcon.js";
 
 /**
  * The actions on a message, in one place, so the hover toolbar, its More menu, the right-click
@@ -12,6 +13,7 @@ import { confirmLink } from "./formatting/confirmLink.js";
 export const MESSAGE_SHORTCUTS = {
   react: "+",
   reply: "R",
+  thread: "T",
   edit: "E",
   copy: "Mod+C",
   delete: "Backspace",
@@ -37,6 +39,8 @@ export interface MessageCapabilities {
   /** Threads: a channel's message can start one (or open the one it started). */
   canThread?: boolean;
   hasThread?: boolean;
+  /** You follow the thread it started: Unfollow thread in place of Follow thread. */
+  followingThread?: boolean;
 }
 
 /** React, edit, remove and pin show only with their handler (DMs have none of them). */
@@ -50,7 +54,10 @@ export interface MessageActionHandlers {
   togglePin?: () => void;
   /** Opens the Forward dialog for it. */
   forward?: () => void;
+  /** Starts a thread from it, or opens the one it started. */
   thread?: () => void;
+  /** Follows the thread it started, or stops following it. */
+  toggleFollow?: () => void;
 }
 
 function saveImage(src: string) {
@@ -62,14 +69,26 @@ function saveImage(src: string) {
 
 /**
  * The message's menu. `besideToolbar`: opened from the toolbar's More, it leaves out what the
- * toolbar itself offers (react, reply, edit); the right-click menu has everything.
+ * toolbar itself offers (react, reply, thread, edit); the right-click menu has everything, in the
+ * toolbar's order.
  */
 export function messageMenuEntries(caps: MessageCapabilities, on: MessageActionHandlers, { besideToolbar = false } = {}): MenuEntry[] {
   const entries: MenuEntry[] = [];
   if (!besideToolbar) {
     if (caps.canReact && on.react) entries.push({ label: "Add reaction", icon: <SmilePlus />, shortcut: MESSAGE_SHORTCUTS.react, onClick: on.react });
     if (caps.canReply) entries.push({ label: "Reply", icon: <Reply />, shortcut: MESSAGE_SHORTCUTS.reply, onClick: on.reply });
-    if (caps.canEdit && on.edit) entries.push({ label: "Edit message", icon: <Pencil />, shortcut: MESSAGE_SHORTCUTS.edit, onClick: on.edit });
+    if (caps.canThread && on.thread) {
+      entries.push({ label: caps.hasThread ? "Open thread" : "Create thread", icon: <ThreadIcon />, shortcut: MESSAGE_SHORTCUTS.thread, onClick: on.thread });
+    }
+  }
+  // Following the thread it started: not on the toolbar, so in its More as well.
+  if (caps.canThread && caps.hasThread && on.toggleFollow) {
+    entries.push(caps.followingThread
+      ? { label: "Unfollow thread", icon: <BellOff />, onClick: on.toggleFollow }
+      : { label: "Follow thread", icon: <Bell />, onClick: on.toggleFollow });
+  }
+  if (!besideToolbar && caps.canEdit && on.edit) {
+    entries.push({ label: "Edit message", icon: <Pencil />, shortcut: MESSAGE_SHORTCUTS.edit, onClick: on.edit });
   }
   // Forwarding and pins: not on the toolbar, so in its More menu as well.
   if (caps.canForward && on.forward) entries.push({ label: "Forward", icon: <Forward />, onClick: on.forward });
@@ -77,10 +96,6 @@ export function messageMenuEntries(caps: MessageCapabilities, on: MessageActionH
     entries.push(caps.pinned
       ? { label: "Unpin message", icon: <PinOff />, onClick: on.togglePin }
       : { label: "Pin message", icon: <Pin />, onClick: on.togglePin });
-  }
-  // Threads: not on the toolbar, so in its More too.
-  if (caps.canThread && on.thread) {
-    entries.push({ label: caps.hasThread ? "Open thread" : "Create thread", icon: <MessagesSquare />, onClick: on.thread });
   }
 
   const copy: MenuEntry[] = [];
@@ -119,6 +134,7 @@ export function shortcutFor(e: { key: string; metaKey: boolean; ctrlKey: boolean
   if (e.metaKey || e.ctrlKey || e.altKey) return null;
   if (e.key === "+" || e.key === "=") return "react";
   if (e.key.toLowerCase() === "r") return "reply";
+  if (e.key.toLowerCase() === "t") return "thread";
   if (e.key.toLowerCase() === "e") return "edit";
   if (e.key === "Backspace" || e.key === "Delete") return "delete";
   return null;

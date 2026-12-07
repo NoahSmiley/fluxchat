@@ -33,7 +33,6 @@
     "allow-write-recovery-key-file",
     "allow-get-system-idle-ms",
     "allow-native-logs",
-    "allow-start-oauth-listener",
     "allow-open-popout-window",
     "allow-check-for-update",
     "allow-download-and-install-update",

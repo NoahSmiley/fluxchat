@@ -16,7 +16,7 @@
   model has (`docs/ARCHITECTURE.md`, "Starts and switches").
 - The native voice engine's reports (`voice-event`: participants, speaking, the call's connection,
   frame decryption, stats, devices, the stream's state) still arrive as app events, which any page or
-  frame allowed to emit events can fake (the pop-outs; on Windows, the Spotify player's frame). None
+  frame allowed to emit events can fake (the pop-outs). None
   reaches the microphone, which push-to-talk's own channel now guards, but a fake one can make the
   app leave a call, show who is speaking wrongly, or show a participant whose frames it can't decrypt
   as readable. Sending them over a channel the page hands the engine, as push-to-talk does, would
@@ -24,9 +24,17 @@
 - Voice RED is off everywhere. The LiveKit Rust SDK (0.12.1) sets codec preferences only for video,
   so the desktop microphone cannot send `audio/red`. Turning it back on needs the SDK to order audio
   codecs, then a check between two desktop apps.
-- Native voice: sound the webview plays (screen-share audio, the soundboard, join cues, lobby music)
-  is not part of the echo canceller's reference, so on open speakers its echo is not removed.
-  Screen-share audio could move into the engine as a subscribe-only screen-room participant.
+- Native voice: sound the webview plays (screen-share audio, room music, the soundboard, join cues,
+  lobby music) is not part of the echo canceller's reference, so on open speakers its echo is not
+  removed, and it plays on the system's default output rather than the device chosen for voice.
+  Screen-share audio could move into the engine as a subscribe-only screen-room participant, and room
+  music as a source the playout thread mixes (it would also start exactly on time).
+- Room music hands over from one track to the next with two `<audio>` elements, within tens of
+  milliseconds: near gapless, not sample-exact. A gapless album (a live set, a classical work) needs a
+  player that decodes and schedules the audio itself (Web Audio, or one MediaSource fed track after
+  track).
+- Room music in the macOS app needs WebKit from Safari 18.4 (macOS 15.4) for Ogg Opus; an older
+  WebKit gets lossless whatever the upload. A WebM copy would reach back to Safari 17.4.
 - Native voice: changing a room's bitrate republishes the microphone (LiveKit has no in-place Opus
   bitrate change), a short gap for listeners.
 - A 0.6 computer of an account that has set up its DM recovery key can't read DMs sealed with the
@@ -35,16 +43,6 @@
   DMs turn out unreadable.
 - The Content Security Policy allows `'unsafe-inline'` styles (React's `style` attributes); moving
   them to classes would let it drop that.
-- Windows, the Spotify player frame and the plugins' permissions, left as they are for this release
-  (real playback can't be tested here). WebView2 runs Tauri's bridge, with its invoke key, in every
-  frame, not only the window's (wry can't keep it to the main frame there). The app's own commands
-  need a permission, which only the main window's own pages get, and a guard refuses any other
-  origin, the Spotify frame's included (Tauri counts registered schemes as its own). The plugins'
-  permissions in `capabilities/main.json` have no such guard: on Windows the Spotify SDK's frame is
-  kept from them (opening links, notifications, restarting the app, window controls) only by its
-  own policy, which lets it connect nowhere, and by WebView2 not delivering a frame's messages to
-  the app. Moving the SDK into a window of its own, with no capability, would close it; it needs
-  checking with real playback on Windows.
 - Release builds have no web inspector; a diagnostic build is `npm run tauri build -- --features
   devtools`.
 - DM backups: a computer offline across more than eight backup versions can't check the ones it
@@ -161,7 +159,7 @@
 - Admins can remove reactions.
 - DM calls, possibly group DMs as temporary end-to-end encrypted rooms.
 - Large files: expiring shares or owner approval above a size limit.
-- Uploaded audio files as a source in listening sessions, next to Spotify and YouTube.
+- Uploaded audio files as a source in room music, next to the library and YouTube.
 - Community events (movie nights, drinking games). Polls exist in channels (docs/ARCHITECTURE.md,
   "Polls"); DMs have none, since the server can't count what it can't read.
 - Recheck notification settings for channels nested in categories, which were reported as not
@@ -171,4 +169,7 @@
   notification setting cover it); following or unfollowing on one computer reaches the user's
   others when they reconnect; the message a thread started from shows in its panel without its
   reactions. Threads in DMs would have to be end-to-end encrypted like the DMs, and the server
-  couldn't name or count them; threads are channels only for now.
+  couldn't name or count them; threads are channels only for now. Reply in thread moves the text
+  you wrote, not files waiting to be sent (they stay in the channel's composer). The archived
+  threads' search matches ASCII letters in any case and other letters only as typed. The iPhone
+  app shows no threads yet.

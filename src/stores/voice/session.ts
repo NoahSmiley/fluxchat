@@ -5,7 +5,7 @@ import { dbg } from "@/lib/debug.js";
 import { playPresenceSound } from "@/lib/sounds.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { hasPushToTalk, useKeybindsStore } from "@/stores/keybinds.js";
-import { useSpotifyStore } from "@/stores/spotify/store.js";
+import { useMusicStore } from "@/stores/music/store.js";
 import { FluxKeyProvider } from "@/lib/e2ee/livekit-keys.js";
 import { CallEncryption, CallKeys, encryptedRoom } from "./e2ee.js";
 import { rampLobbyMusic, stopLobbyMusic, updateLobbyMusic } from "./lobby.js";
@@ -226,6 +226,7 @@ export async function joinVoiceChannel(store: VoiceStore, channelId: string) {
     updateLobbyMusic(store);
     playPresenceSound("join", useAuthStore.getState().user?.introSoundUrl);
     announce(channelId);
+    useMusicStore.getState().attach(channelId);
     session.startEncryption(identity);
   } catch (err) {
     if (session.disposed) return;
@@ -248,7 +249,7 @@ export function leaveVoiceChannel(store: VoiceStore, { playSound = true } = {}) 
 
   const { connectedChannelId, channelParticipants, localIdentity } = store.getState();
   if (session && playSound) playPresenceSound("leave", useAuthStore.getState().user?.exitSoundUrl);
-  useSpotifyStore.getState().leaveSession();
+  useMusicStore.getState().detach();
   announce(null);
 
   const remaining = connectedChannelId && localIdentity

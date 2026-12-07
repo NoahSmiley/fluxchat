@@ -33,7 +33,7 @@ public struct SignedIn: Decodable, Sendable, Equatable {
 }
 
 /// The community. A server has one, which everyone joins.
-public struct Server: Decodable, Sendable, Equatable, Identifiable {
+public struct Server: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public var name: String
     public let ownerId: String
@@ -132,6 +132,19 @@ public struct Attachment: Codable, Sendable, Equatable, Identifiable {
     public var height: Int?
 
     public var isImage: Bool { contentType.hasPrefix("image/") }
+
+    public init(id: String, messageId: String? = nil, uploaderId: String, filename: String, contentType: String, size: Int,
+                createdAt: String, width: Int? = nil, height: Int? = nil) {
+        self.id = id
+        self.messageId = messageId
+        self.uploaderId = uploaderId
+        self.filename = filename
+        self.contentType = contentType
+        self.size = size
+        self.createdAt = createdAt
+        self.width = width
+        self.height = height
+    }
 }
 
 public struct Message: Codable, Sendable, Equatable, Identifiable {
@@ -143,13 +156,19 @@ public struct Message: Codable, Sendable, Equatable, Identifiable {
     public let createdAt: String
     public var editedAt: String?
     public var attachments: [Attachment]
-    /// Link embeds once the server has unfurled them; shown from a later phase.
-    public var embeds: [JSONValue]?
+    /// Link embeds once the server has unfurled them (absent until then).
+    public var embeds: [Embed]?
     public var suppressEmbeds: Bool
+    /// When it was pinned to its channel.
+    public var pinnedAt: String?
+    /// The message this one passes on, as it was.
+    public var forward: Forward?
+    public var poll: Poll?
 
     public init(
         id: String, channelId: String, senderId: String, content: String, createdAt: String,
-        editedAt: String? = nil, attachments: [Attachment] = [], embeds: [JSONValue]? = nil, suppressEmbeds: Bool = false
+        editedAt: String? = nil, attachments: [Attachment] = [], embeds: [Embed]? = nil, suppressEmbeds: Bool = false,
+        pinnedAt: String? = nil, forward: Forward? = nil, poll: Poll? = nil
     ) {
         self.id = id
         self.channelId = channelId
@@ -160,10 +179,13 @@ public struct Message: Codable, Sendable, Equatable, Identifiable {
         self.attachments = attachments
         self.embeds = embeds
         self.suppressEmbeds = suppressEmbeds
+        self.pinnedAt = pinnedAt
+        self.forward = forward
+        self.poll = poll
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, channelId, senderId, content, createdAt, editedAt, attachments, embeds, suppressEmbeds
+        case id, channelId, senderId, content, createdAt, editedAt, attachments, embeds, suppressEmbeds, pinnedAt, forward, poll
     }
 
     public init(from decoder: Decoder) throws {
@@ -176,9 +198,80 @@ public struct Message: Codable, Sendable, Equatable, Identifiable {
         editedAt = try c.decodeIfPresent(String.self, forKey: .editedAt)
         // Left out when empty.
         attachments = try c.decodeIfPresent([Attachment].self, forKey: .attachments) ?? []
-        embeds = try c.decodeIfPresent([JSONValue].self, forKey: .embeds)
+        embeds = try c.decodeIfPresent(Lossy<Embed>.self, forKey: .embeds)?.elements
         suppressEmbeds = try c.decodeIfPresent(Bool.self, forKey: .suppressEmbeds) ?? false
+        // Newer parts, read leniently: a shape this app doesn't know mustn't lose the message.
+        pinnedAt = try? c.decodeIfPresent(String.self, forKey: .pinnedAt)
+        forward = try? c.decodeIfPresent(Forward.self, forKey: .forward)
+        poll = try? c.decodeIfPresent(Poll.self, forKey: .poll)
     }
+}
+
+/// What a forwarded message carries of the original (crates/server/src/models.rs Forward).
+public struct Forward: Codable, Sendable, Equatable {
+    public struct File: Codable, Sendable, Equatable, Identifiable {
+        public let id: String
+        public let filename: String
+        public let contentType: String
+        public let size: Int
+        public let width: Int?
+        public let height: Int?
+
+        /// As an attachment, to be shown like one.
+        public var attachment: Attachment {
+            Attachment(id: id, uploaderId: "", filename: filename, contentType: contentType, size: size, createdAt: "",
+                       width: width, height: height)
+        }
+    }
+
+    /// What the forwarder says of the original, when the reader can't see where it was: who
+    /// wrote it, and where ("#general"; none for a direct message).
+    public struct Told: Codable, Sendable, Equatable {
+        public let authorName: String
+        public let place: String?
+    }
+
+    public let messageId: String
+    public let channelId: String
+    public let authorId: String
+    public let content: String
+    public let createdAt: String
+    public let editedAt: String?
+    public let attachments: [File]
+    public let told: Told?
+
+    private enum CodingKeys: String, CodingKey {
+        case messageId, channelId, authorId, content, createdAt, editedAt, attachments, told
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        messageId = try c.decode(String.self, forKey: .messageId)
+        channelId = try c.decode(String.self, forKey: .channelId)
+        authorId = try c.decode(String.self, forKey: .authorId)
+        content = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
+        createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
+        editedAt = try c.decodeIfPresent(String.self, forKey: .editedAt)
+        attachments = try c.decodeIfPresent([File].self, forKey: .attachments) ?? []
+        told = try? c.decodeIfPresent(Told.self, forKey: .told)
+    }
+}
+
+/// A poll as this person may see it (crates/server/src/polls.rs PollView): the results only
+/// once they have voted, or once it has ended.
+public struct Poll: Codable, Sendable, Equatable {
+    public struct Tally: Codable, Sendable, Equatable {
+        public let count: Int
+        public let voterIds: [String]
+    }
+
+    public let question: String
+    public let answers: [String]
+    public let multi: Bool
+    public let endsAt: String
+    public var ended: Bool
+    public var voterCount: Int
+    public var results: [Tally]?
 }
 
 public struct Reaction: Codable, Sendable, Equatable {

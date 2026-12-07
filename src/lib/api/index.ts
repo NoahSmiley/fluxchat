@@ -1,8 +1,8 @@
 import type {
   Attachment, Channel, CreateChannelRequest, CustomEmoji, DMChannel, DMMessage, Embed, EmojiFavorites, Gif, GifPage, GifStatus,
-  ListeningSession, MemberRole, MemberWithUser, Message, MessagesPage, PaginatedResponse, Poll, ProfileUpdate, QueueItem, Reaction,
-  ReorderItem, Server, ServerWithRole, SessionUser, SoundboardSound, SpotifyAccount, SpotifyTrack, Sticker, Thread,
-  UpdateChannelRequest, UpdateServerRequest, UserProfile, YouTubeTrack
+  MemberRole, MemberWithUser, Message, MessagesPage, NotificationSettings, PaginatedResponse, Poll, ProfileUpdate,
+  Reaction, ReadState, ReorderItem, Server, ServerWithRole, SessionUser, SoundboardSound, Sticker, Thread,
+  UpdateChannelRequest, UpdateServerRequest, UserProfile
 } from "@/types/shared.js";
 import type { AuditLogPage } from "@/types/shared.js";
 import { API_BASE } from "@/lib/serverUrl.js";
@@ -11,6 +11,7 @@ import { authHeaders, cursorQuery, del, get, getStoredToken, patch, post, put, s
 export { getStoredToken } from "./base.js";
 export * from "./dmKeys.js";
 export * from "./voice.js";
+export * from "./music.js";
 
 interface SsoInitiateResponse {
   code: string;
@@ -143,6 +144,17 @@ export function searchServerMessages(serverId: string, options: ServerSearchOpti
 
 export const getReactions = (messageIds: string[]) => get<Reaction[]>(`/messages/reactions?ids=${messageIds.join(",")}`);
 
+/** Where you have read every text channel and DM to, with what is unread since. */
+export const getReadStates = () => get<ReadState[]>("/me/read-states");
+
+/** The gateway's `ack`, for when it is down. */
+export const ackChannel = (channelId: string, messageId: string) => post(`/channels/${channelId}/ack`, { messageId });
+
+export const getNotificationSettings = () =>
+  get<{ settings: NotificationSettings; stored: boolean }>("/me/notification-settings");
+
+export const putNotificationSettings = (settings: NotificationSettings) => put("/me/notification-settings", settings);
+
 export const getDMChannels = () => get<DMChannel[]>("/dms");
 
 export const createDM = (userId: string) => post<DMChannel>("/dms", { userId });
@@ -190,49 +202,6 @@ export async function getLinkPreview(url: string): Promise<Embed | null> {
   } catch {
     return null;
   }
-}
-
-export const getSpotifyAuthInfo = () => get<SpotifyAccount>("/spotify/auth-info");
-
-export const initSpotifyAuth = (codeVerifier: string) =>
-  post<{ state: string }>("/spotify/init-auth", { codeVerifier });
-
-export const getSpotifyToken = () => get<{ accessToken: string }>("/spotify/token");
-
-export const unlinkSpotify = () => post<{ success: boolean }>("/spotify/unlink");
-
-export const searchSpotifyTracks = (q: string) =>
-  get<{ tracks: { items: SpotifyTrack[] } }>(`/spotify/search?q=${encodeURIComponent(q)}`);
-
-export const createListeningSession = (voiceChannelId: string) =>
-  post<{ sessionId: string; existing?: boolean }>("/spotify/sessions", { voiceChannelId });
-
-export const getListeningSession = (voiceChannelId: string) =>
-  get<{ session: ListeningSession | null; queue: QueueItem[] }>(`/spotify/sessions/channel/${voiceChannelId}`);
-
-export const addToQueue = (sessionId: string, track: {
-  trackUri: string;
-  trackName: string;
-  trackArtist: string;
-  trackAlbum?: string;
-  trackImageUrl?: string;
-  trackDurationMs: number;
-  source?: string;
-}) => post<{ id: string }>(`/spotify/sessions/${sessionId}/queue`, track);
-
-export const removeFromQueue = (sessionId: string, itemId: string) =>
-  del<{ success: boolean }>(`/spotify/sessions/${sessionId}/queue/${itemId}`);
-
-export const deleteListeningSession = (sessionId: string) =>
-  del<{ success: boolean }>(`/spotify/sessions/${sessionId}/end`);
-
-export const searchYouTubeTracks = (q: string) =>
-  get<{ tracks: YouTubeTrack[] }>(`/youtube/search?q=${encodeURIComponent(q)}`);
-
-/** An <audio> src can't send headers, so the stream URL carries the token itself. */
-export function getYouTubeAudioUrl(videoId: string): string {
-  const token = getStoredToken();
-  return `${API_BASE}/youtube/audio/${videoId}${token ? `?token=${token}` : ""}`;
 }
 
 export const getSoundboardSounds = (serverId: string) => get<SoundboardSound[]>(`/servers/${serverId}/soundboard`);
@@ -313,12 +282,16 @@ export const shareGif = (id: string, q: string) => post<{ url: string }>("/gifs/
 export const createThread = (channelId: string, messageId: string, name: string) =>
   post<Thread>(`/channels/${channelId}/threads`, { messageId, name });
 
-/** The server's active threads, or with `archived` a page of its archived ones; one channel's with `channelId`. */
-export function getThreads(serverId: string, options: { channelId?: string; archived?: boolean; before?: string } = {}) {
+/**
+ * The server's active threads, or with `archived` a page of its archived ones; one channel's with
+ * `channelId`, only those whose names hold `search` with it.
+ */
+export function getThreads(serverId: string, options: { channelId?: string; archived?: boolean; before?: string; search?: string } = {}) {
   const params = new URLSearchParams();
   if (options.channelId) params.set("channel_id", options.channelId);
   if (options.archived) params.set("archived", "true");
   if (options.before) params.set("before", options.before);
+  if (options.search) params.set("q", options.search);
   const query = params.toString();
   return get<PaginatedResponse<Thread>>(`/servers/${serverId}/threads${query ? `?${query}` : ""}`);
 }

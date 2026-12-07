@@ -1,0 +1,4371 @@
+{
+ "source": "src/lib/markdown.ts",
+ "customEmoji": [
+  "big__smile",
+  "party_parrot"
+ ],
+ "cases": [
+  {
+   "input": "# Title\nsome **bold**\n- a\n> q",
+   "blocks": [
+    {
+     "type": "heading",
+     "level": 1,
+     "children": [
+      {
+       "type": "text",
+       "text": "Title"
+      }
+     ]
+    },
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "some "
+      },
+      {
+       "type": "strong",
+       "children": [
+        {
+         "type": "text",
+         "text": "bold"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "list",
+     "ordered": false,
+     "start": 1,
+     "items": [
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "a"
+        }
+       ],
+       "lists": []
+      }
+     ]
+    },
+    {
+     "type": "quote",
+     "children": [
+      {
+       "type": "paragraph",
+       "children": [
+        {
+         "type": "text",
+         "text": "q"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "Title\nsome bold\n- a\nq"
+  },
+  {
+   "input": "[docs](https://Example.com)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "link",
+       "href": "https://example.com/",
+       "source": "https://Example.com",
+       "embed": true,
+       "children": [
+        {
+         "type": "text",
+         "text": "docs"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "docs"
+  },
+  {
+   "input": "[docs](<https://example.com>)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "link",
+       "href": "https://example.com/",
+       "source": "https://example.com",
+       "embed": false,
+       "children": [
+        {
+         "type": "text",
+         "text": "docs"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "docs"
+  },
+  {
+   "input": "look: ```code``` then",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "look: "
+      }
+     ]
+    },
+    {
+     "type": "code",
+     "lang": "",
+     "text": "code"
+    },
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": " then"
+      }
+     ]
+    }
+   ],
+   "plain": "look: \ncode\n then"
+  },
+  {
+   "input": "```a``` # not a heading",
+   "blocks": [
+    {
+     "type": "code",
+     "lang": "",
+     "text": "a"
+    },
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": " # not a heading"
+      }
+     ]
+    }
+   ],
+   "plain": "a\n # not a heading"
+  },
+  {
+   "input": "```js\nnever closed",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "```js\nnever closed"
+      }
+     ]
+    }
+   ],
+   "plain": "```js\nnever closed"
+  },
+  {
+   "input": "# Title\n-# small\n**b** *i* __u__ ~~s~~ `c`\n- one\n  - two\n3. three\n4. four\n> q\n```\ncode\n```\n>>> rest\nof it",
+   "blocks": [
+    {
+     "type": "heading",
+     "level": 1,
+     "children": [
+      {
+       "type": "text",
+       "text": "Title"
+      }
+     ]
+    },
+    {
+     "type": "subtext",
+     "children": [
+      {
+       "type": "text",
+       "text": "small"
+      }
+     ]
+    },
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "strong",
+       "children": [
+        {
+         "type": "text",
+         "text": "b"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "em",
+       "children": [
+        {
+         "type": "text",
+         "text": "i"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "u",
+       "children": [
+        {
+         "type": "text",
+         "text": "u"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "s",
+       "children": [
+        {
+         "type": "text",
+         "text": "s"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "code",
+       "text": "c"
+      }
+     ]
+    },
+    {
+     "type": "list",
+     "ordered": false,
+     "start": 1,
+     "items": [
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "one"
+        }
+       ],
+       "lists": [
+        {
+         "type": "list",
+         "ordered": false,
+         "start": 1,
+         "items": [
+          {
+           "children": [
+            {
+             "type": "text",
+             "text": "two"
+            }
+           ],
+           "lists": []
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "list",
+     "ordered": true,
+     "start": 3,
+     "items": [
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "three"
+        }
+       ],
+       "lists": []
+      },
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "four"
+        }
+       ],
+       "lists": []
+      }
+     ]
+    },
+    {
+     "type": "quote",
+     "children": [
+      {
+       "type": "paragraph",
+       "children": [
+        {
+         "type": "text",
+         "text": "q"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "code",
+     "lang": "",
+     "text": "code"
+    },
+    {
+     "type": "quote",
+     "children": [
+      {
+       "type": "paragraph",
+       "children": [
+        {
+         "type": "text",
+         "text": "rest\nof it"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "Title\nsmall\nb i u s c\n- one\n  - two\n3. three\n4. four\nq\ncode\nrest\nof it"
+  },
+  {
+   "input": "the killer is ||**Bob**|| and ||the butler, `in code`||",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "the killer is "
+      },
+      {
+       "type": "spoiler",
+       "children": [
+        {
+         "type": "strong",
+         "children": [
+          {
+           "type": "text",
+           "text": "Bob"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " and "
+      },
+      {
+       "type": "spoiler",
+       "children": [
+        {
+         "type": "text",
+         "text": "the butler, "
+        },
+        {
+         "type": "code",
+         "text": "in code"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "the killer is Spoiler and Spoiler"
+  },
+  {
+   "input": "# ||Bob||\n- ||the end||\n> ||twist||",
+   "blocks": [
+    {
+     "type": "heading",
+     "level": 1,
+     "children": [
+      {
+       "type": "spoiler",
+       "children": [
+        {
+         "type": "text",
+         "text": "Bob"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "list",
+     "ordered": false,
+     "start": 1,
+     "items": [
+      {
+       "children": [
+        {
+         "type": "spoiler",
+         "children": [
+          {
+           "type": "text",
+           "text": "the end"
+          }
+         ]
+        }
+       ],
+       "lists": []
+      }
+     ]
+    },
+    {
+     "type": "quote",
+     "children": [
+      {
+       "type": "paragraph",
+       "children": [
+        {
+         "type": "spoiler",
+         "children": [
+          {
+           "type": "text",
+           "text": "twist"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "Spoiler\n- Spoiler\nSpoiler"
+  },
+  {
+   "input": "read [the notes](https://a.example/x) \\*now\\*",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "read "
+      },
+      {
+       "type": "link",
+       "href": "https://a.example/x",
+       "source": "https://a.example/x",
+       "embed": true,
+       "children": [
+        {
+         "type": "text",
+         "text": "the notes"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "text",
+       "text": "*"
+      },
+      {
+       "type": "text",
+       "text": "now"
+      },
+      {
+       "type": "text",
+       "text": "*"
+      }
+     ]
+    }
+   ],
+   "plain": "read the notes *now*"
+  },
+  {
+   "input": "**b** *i* _j_ __u__ ~~s~~",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "strong",
+       "children": [
+        {
+         "type": "text",
+         "text": "b"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "em",
+       "children": [
+        {
+         "type": "text",
+         "text": "i"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "em",
+       "children": [
+        {
+         "type": "text",
+         "text": "j"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "u",
+       "children": [
+        {
+         "type": "text",
+         "text": "u"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "s",
+       "children": [
+        {
+         "type": "text",
+         "text": "s"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "b i j u s"
+  },
+  {
+   "input": "***x***",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "strong",
+       "children": [
+        {
+         "type": "em",
+         "children": [
+          {
+           "type": "text",
+           "text": "x"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "x"
+  },
+  {
+   "input": "__*x*__",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "u",
+       "children": [
+        {
+         "type": "em",
+         "children": [
+          {
+           "type": "text",
+           "text": "x"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "x"
+  },
+  {
+   "input": "~~**x**~~",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "s",
+       "children": [
+        {
+         "type": "strong",
+         "children": [
+          {
+           "type": "text",
+           "text": "x"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "x"
+  },
+  {
+   "input": "___x___",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "u",
+       "children": [
+        {
+         "type": "em",
+         "children": [
+          {
+           "type": "text",
+           "text": "x"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "x"
+  },
+  {
+   "input": "*a **b** c*",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "em",
+       "children": [
+        {
+         "type": "text",
+         "text": "a "
+        },
+        {
+         "type": "strong",
+         "children": [
+          {
+           "type": "text",
+           "text": "b"
+          }
+         ]
+        },
+        {
+         "type": "text",
+         "text": " c"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "a b c"
+  },
+  {
+   "input": "**bold _and italic_ ~~and gone~~**",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "strong",
+       "children": [
+        {
+         "type": "text",
+         "text": "bold "
+        },
+        {
+         "type": "em",
+         "children": [
+          {
+           "type": "text",
+           "text": "and italic"
+          }
+         ]
+        },
+        {
+         "type": "text",
+         "text": " "
+        },
+        {
+         "type": "s",
+         "children": [
+          {
+           "type": "text",
+           "text": "and gone"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "bold and italic and gone"
+  },
+  {
+   "input": "snake_case_names and a_b_c stay, snake_case_ too",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "snake_case_names and a_b_c stay, snake_case_ too"
+      }
+     ]
+    }
+   ],
+   "plain": "snake_case_names and a_b_c stay, snake_case_ too"
+  },
+  {
+   "input": "call _it_ now",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "call "
+      },
+      {
+       "type": "em",
+       "children": [
+        {
+         "type": "text",
+         "text": "it"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " now"
+      }
+     ]
+    }
+   ],
+   "plain": "call it now"
+  },
+  {
+   "input": "_snake_case_",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "em",
+       "children": [
+        {
+         "type": "text",
+         "text": "snake_case"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "snake_case"
+  },
+  {
+   "input": "2 * 3 = 6, a ** b, ~~ and a lone || here",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "2 * 3 = 6, a ** b, ~~ and a lone || here"
+      }
+     ]
+    }
+   ],
+   "plain": "2 * 3 = 6, a ** b, ~~ and a lone || here"
+  },
+  {
+   "input": "****, ||||, ~~~~ and a *spaced *star",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "****, ||||, ~~~~ and a *spaced *star"
+      }
+     ]
+    }
+   ],
+   "plain": "****, ||||, ~~~~ and a *spaced *star"
+  },
+  {
+   "input": "\\*not italic\\* \\_x\\_ \\~~y~~ \\|\\|z|| \\`code\\`",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "*"
+      },
+      {
+       "type": "text",
+       "text": "not italic"
+      },
+      {
+       "type": "text",
+       "text": "*"
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "text",
+       "text": "_"
+      },
+      {
+       "type": "text",
+       "text": "x"
+      },
+      {
+       "type": "text",
+       "text": "_"
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "text",
+       "text": "~"
+      },
+      {
+       "type": "text",
+       "text": "~y~~ "
+      },
+      {
+       "type": "text",
+       "text": "|"
+      },
+      {
+       "type": "text",
+       "text": "|"
+      },
+      {
+       "type": "text",
+       "text": "z|| "
+      },
+      {
+       "type": "text",
+       "text": "`"
+      },
+      {
+       "type": "text",
+       "text": "code"
+      },
+      {
+       "type": "text",
+       "text": "`"
+      }
+     ]
+    }
+   ],
+   "plain": "*not italic* _x_ ~~y~~ ||z|| `code`"
+  },
+  {
+   "input": "\\# not a heading",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "#"
+      },
+      {
+       "type": "text",
+       "text": " not a heading"
+      }
+     ]
+    }
+   ],
+   "plain": "# not a heading"
+  },
+  {
+   "input": "\\@noah and \\:fortune:",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "@"
+      },
+      {
+       "type": "text",
+       "text": "noah and "
+      },
+      {
+       "type": "text",
+       "text": ":"
+      },
+      {
+       "type": "text",
+       "text": "fortune:"
+      }
+     ]
+    }
+   ],
+   "plain": "@noah and :fortune:"
+  },
+  {
+   "input": "a\\\\b",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "a"
+      },
+      {
+       "type": "text",
+       "text": "\\"
+      },
+      {
+       "type": "text",
+       "text": "b"
+      }
+     ]
+    }
+   ],
+   "plain": "a\\b"
+  },
+  {
+   "input": "**@tim** *@noah* ~~:fortune:~~ __🔥__",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "strong",
+       "children": [
+        {
+         "type": "text",
+         "text": "@tim"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "em",
+       "children": [
+        {
+         "type": "text",
+         "text": "@noah"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "s",
+       "children": [
+        {
+         "type": "text",
+         "text": ":fortune:"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "u",
+       "children": [
+        {
+         "type": "text",
+         "text": "🔥"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "@tim @noah :fortune: 🔥"
+  },
+  {
+   "input": "||@noah|| and ~~@everyone~~",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "spoiler",
+       "children": [
+        {
+         "type": "text",
+         "text": "@noah"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " and "
+      },
+      {
+       "type": "s",
+       "children": [
+        {
+         "type": "text",
+         "text": "@everyone"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "Spoiler and @everyone"
+  },
+  {
+   "input": "hi @_maya_ :big__smile:",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "hi @_maya_ :big__smile:"
+      }
+     ]
+    }
+   ],
+   "plain": "hi @_maya_ :big__smile:"
+  },
+  {
+   "input": "_@noah_ and __@noah__",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "_@noah_ and __@noah__"
+      }
+     ]
+    }
+   ],
+   "plain": "_@noah_ and __@noah__"
+  },
+  {
+   "input": "https://a.example/~~x~~/_y_",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "https://a.example/~~x~~/_y_"
+      }
+     ]
+    }
+   ],
+   "plain": "https://a.example/~~x~~/_y_"
+  },
+  {
+   "input": "**https://a.example/x**",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "strong",
+       "children": [
+        {
+         "type": "text",
+         "text": "https://a.example/x"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "https://a.example/x"
+  },
+  {
+   "input": "_see <https://a.example/x>_",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "em",
+       "children": [
+        {
+         "type": "text",
+         "text": "see <https://a.example/x>"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "see <https://a.example/x>"
+  },
+  {
+   "input": "`**not bold** @noah :fortune:`",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "code",
+       "text": "**not bold** @noah :fortune:"
+      }
+     ]
+    }
+   ],
+   "plain": "**not bold** @noah :fortune:"
+  },
+  {
+   "input": "``a `tick` **x**``",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "code",
+       "text": "a `tick` **x**"
+      }
+     ]
+    }
+   ],
+   "plain": "a `tick` **x**"
+  },
+  {
+   "input": "`` `x` ``",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "code",
+       "text": "`x`"
+      }
+     ]
+    }
+   ],
+   "plain": "`x`"
+  },
+  {
+   "input": "```\n||not a spoiler|| [x](https://a.example)\n# no\n```",
+   "blocks": [
+    {
+     "type": "code",
+     "lang": "",
+     "text": "||not a spoiler|| [x](https://a.example)\n# no"
+    }
+   ],
+   "plain": "||not a spoiler|| [x](https://a.example)\n# no"
+  },
+  {
+   "input": "**a `**` b**",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "strong",
+       "children": [
+        {
+         "type": "text",
+         "text": "a "
+        },
+        {
+         "type": "code",
+         "text": "**"
+        },
+        {
+         "type": "text",
+         "text": " b"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "a ** b"
+  },
+  {
+   "input": "||a `||` b||",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "spoiler",
+       "children": [
+        {
+         "type": "text",
+         "text": "a "
+        },
+        {
+         "type": "code",
+         "text": "||"
+        },
+        {
+         "type": "text",
+         "text": " b"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "Spoiler"
+  },
+  {
+   "input": "```sh\nls\n```",
+   "blocks": [
+    {
+     "type": "code",
+     "lang": "sh",
+     "text": "ls"
+    }
+   ],
+   "plain": "ls"
+  },
+  {
+   "input": "```hello world```",
+   "blocks": [
+    {
+     "type": "code",
+     "lang": "",
+     "text": "hello world"
+    }
+   ],
+   "plain": "hello world"
+  },
+  {
+   "input": "> ```\n> code\n> ```",
+   "blocks": [
+    {
+     "type": "quote",
+     "children": [
+      {
+       "type": "code",
+       "lang": "",
+       "text": "code"
+      }
+     ]
+    }
+   ],
+   "plain": "code"
+  },
+  {
+   "input": "```\n> not a quote\n```",
+   "blocks": [
+    {
+     "type": "code",
+     "lang": "",
+     "text": "> not a quote"
+    }
+   ],
+   "plain": "> not a quote"
+  },
+  {
+   "input": "# One\n## Two\n### Three\n-# small print\ntext",
+   "blocks": [
+    {
+     "type": "heading",
+     "level": 1,
+     "children": [
+      {
+       "type": "text",
+       "text": "One"
+      }
+     ]
+    },
+    {
+     "type": "heading",
+     "level": 2,
+     "children": [
+      {
+       "type": "text",
+       "text": "Two"
+      }
+     ]
+    },
+    {
+     "type": "heading",
+     "level": 3,
+     "children": [
+      {
+       "type": "text",
+       "text": "Three"
+      }
+     ]
+    },
+    {
+     "type": "subtext",
+     "children": [
+      {
+       "type": "text",
+       "text": "small print"
+      }
+     ]
+    },
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "text"
+      }
+     ]
+    }
+   ],
+   "plain": "One\nTwo\nThree\nsmall print\ntext"
+  },
+  {
+   "input": "#general",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "#general"
+      }
+     ]
+    }
+   ],
+   "plain": "#general"
+  },
+  {
+   "input": "#### four",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "#### four"
+      }
+     ]
+    }
+   ],
+   "plain": "#### four"
+  },
+  {
+   "input": "a # b\n-#nope",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "a # b\n-#nope"
+      }
+     ]
+    }
+   ],
+   "plain": "a # b\n-#nope"
+  },
+  {
+   "input": "# **Big** ||news||",
+   "blocks": [
+    {
+     "type": "heading",
+     "level": 1,
+     "children": [
+      {
+       "type": "strong",
+       "children": [
+        {
+         "type": "text",
+         "text": "Big"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "spoiler",
+       "children": [
+        {
+         "type": "text",
+         "text": "news"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "Big Spoiler"
+  },
+  {
+   "input": "- one\n* two",
+   "blocks": [
+    {
+     "type": "list",
+     "ordered": false,
+     "start": 1,
+     "items": [
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "one"
+        }
+       ],
+       "lists": []
+      },
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "two"
+        }
+       ],
+       "lists": []
+      }
+     ]
+    }
+   ],
+   "plain": "- one\n- two"
+  },
+  {
+   "input": "- a\n  - b\n    - c\n  - d\n- e",
+   "blocks": [
+    {
+     "type": "list",
+     "ordered": false,
+     "start": 1,
+     "items": [
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "a"
+        }
+       ],
+       "lists": [
+        {
+         "type": "list",
+         "ordered": false,
+         "start": 1,
+         "items": [
+          {
+           "children": [
+            {
+             "type": "text",
+             "text": "b"
+            }
+           ],
+           "lists": [
+            {
+             "type": "list",
+             "ordered": false,
+             "start": 1,
+             "items": [
+              {
+               "children": [
+                {
+                 "type": "text",
+                 "text": "c"
+                }
+               ],
+               "lists": []
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "children": [
+            {
+             "type": "text",
+             "text": "d"
+            }
+           ],
+           "lists": []
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "e"
+        }
+       ],
+       "lists": []
+      }
+     ]
+    }
+   ],
+   "plain": "- a\n  - b\n    - c\n  - d\n- e"
+  },
+  {
+   "input": "3. three\n4. four",
+   "blocks": [
+    {
+     "type": "list",
+     "ordered": true,
+     "start": 3,
+     "items": [
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "three"
+        }
+       ],
+       "lists": []
+      },
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "four"
+        }
+       ],
+       "lists": []
+      }
+     ]
+    }
+   ],
+   "plain": "3. three\n4. four"
+  },
+  {
+   "input": "9. nine\n7. ten",
+   "blocks": [
+    {
+     "type": "list",
+     "ordered": true,
+     "start": 9,
+     "items": [
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "nine"
+        }
+       ],
+       "lists": []
+      },
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "ten"
+        }
+       ],
+       "lists": []
+      }
+     ]
+    }
+   ],
+   "plain": "9. nine\n10. ten"
+  },
+  {
+   "input": "- a\n  1. b\n- c\n1. d",
+   "blocks": [
+    {
+     "type": "list",
+     "ordered": false,
+     "start": 1,
+     "items": [
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "a"
+        }
+       ],
+       "lists": [
+        {
+         "type": "list",
+         "ordered": true,
+         "start": 1,
+         "items": [
+          {
+           "children": [
+            {
+             "type": "text",
+             "text": "b"
+            }
+           ],
+           "lists": []
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "c"
+        }
+       ],
+       "lists": []
+      }
+     ]
+    },
+    {
+     "type": "list",
+     "ordered": true,
+     "start": 1,
+     "items": [
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "d"
+        }
+       ],
+       "lists": []
+      }
+     ]
+    }
+   ],
+   "plain": "- a\n  1. b\n- c\n1. d"
+  },
+  {
+   "input": "-1 degrees",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "-1 degrees"
+      }
+     ]
+    }
+   ],
+   "plain": "-1 degrees"
+  },
+  {
+   "input": "*em* here",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "em",
+       "children": [
+        {
+         "type": "text",
+         "text": "em"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " here"
+      }
+     ]
+    }
+   ],
+   "plain": "em here"
+  },
+  {
+   "input": "1.5 million",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "1.5 million"
+      }
+     ]
+    }
+   ],
+   "plain": "1.5 million"
+  },
+  {
+   "input": "intro\n- a\n  more\nafter",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "intro"
+      }
+     ]
+    },
+    {
+     "type": "list",
+     "ordered": false,
+     "start": 1,
+     "items": [
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "a\nmore"
+        }
+       ],
+       "lists": []
+      }
+     ]
+    },
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "after"
+      }
+     ]
+    }
+   ],
+   "plain": "intro\n- a\nmore\nafter"
+  },
+  {
+   "input": "> a\n> b\nafter",
+   "blocks": [
+    {
+     "type": "quote",
+     "children": [
+      {
+       "type": "paragraph",
+       "children": [
+        {
+         "type": "text",
+         "text": "a\nb"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "after"
+      }
+     ]
+    }
+   ],
+   "plain": "a\nb\nafter"
+  },
+  {
+   "input": "before\n>>> all\n> of\nthis",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "before"
+      }
+     ]
+    },
+    {
+     "type": "quote",
+     "children": [
+      {
+       "type": "paragraph",
+       "children": [
+        {
+         "type": "text",
+         "text": "all\n> of\nthis"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "before\nall\n> of\nthis"
+  },
+  {
+   "input": ">>> # Title\n- **item**\n```\ncode\n```\nend",
+   "blocks": [
+    {
+     "type": "quote",
+     "children": [
+      {
+       "type": "heading",
+       "level": 1,
+       "children": [
+        {
+         "type": "text",
+         "text": "Title"
+        }
+       ]
+      },
+      {
+       "type": "list",
+       "ordered": false,
+       "start": 1,
+       "items": [
+        {
+         "children": [
+          {
+           "type": "strong",
+           "children": [
+            {
+             "type": "text",
+             "text": "item"
+            }
+           ]
+          }
+         ],
+         "lists": []
+        }
+       ]
+      },
+      {
+       "type": "code",
+       "lang": "",
+       "text": "code"
+      },
+      {
+       "type": "paragraph",
+       "children": [
+        {
+         "type": "text",
+         "text": "end"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "Title\n- item\ncode\nend"
+  },
+  {
+   "input": ">>> ",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": ">>> "
+      }
+     ]
+    }
+   ],
+   "plain": ">>> "
+  },
+  {
+   "input": ">",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": ">"
+      }
+     ]
+    }
+   ],
+   "plain": ">"
+  },
+  {
+   "input": "a ||b|| c ||**d**||",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "a "
+      },
+      {
+       "type": "spoiler",
+       "children": [
+        {
+         "type": "text",
+         "text": "b"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " c "
+      },
+      {
+       "type": "spoiler",
+       "children": [
+        {
+         "type": "strong",
+         "children": [
+          {
+           "type": "text",
+           "text": "d"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "a Spoiler c Spoiler"
+  },
+  {
+   "input": "||https://a.example/x|| ||[t](https://c.example/y)|| and https://b.example",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "spoiler",
+       "children": [
+        {
+         "type": "text",
+         "text": "https://a.example/x"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "spoiler",
+       "children": [
+        {
+         "type": "link",
+         "href": "https://c.example/y",
+         "source": "https://c.example/y",
+         "embed": true,
+         "children": [
+          {
+           "type": "text",
+           "text": "t"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " and https://b.example"
+      }
+     ]
+    }
+   ],
+   "plain": "Spoiler Spoiler and https://b.example"
+  },
+  {
+   "input": "see https://b.example and [notes](https://c.example/notes.)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "see https://b.example and "
+      },
+      {
+       "type": "link",
+       "href": "https://c.example/notes.",
+       "source": "https://c.example/notes.",
+       "embed": true,
+       "children": [
+        {
+         "type": "text",
+         "text": "notes"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "see https://b.example and notes"
+  },
+  {
+   "input": "[release notes](https://example.com/notes)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "link",
+       "href": "https://example.com/notes",
+       "source": "https://example.com/notes",
+       "embed": true,
+       "children": [
+        {
+         "type": "text",
+         "text": "release notes"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "release notes"
+  },
+  {
+   "input": "[home](https://example.com)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "link",
+       "href": "https://example.com/",
+       "source": "https://example.com",
+       "embed": true,
+       "children": [
+        {
+         "type": "text",
+         "text": "home"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "home"
+  },
+  {
+   "input": "[login](https://раураl.com/login)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "link",
+       "href": "https://xn--l-7sba6dbr.com/login",
+       "source": "https://раураl.com/login",
+       "embed": true,
+       "children": [
+        {
+         "type": "text",
+         "text": "login"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "login"
+  },
+  {
+   "input": "[wiki](https://en.wikipedia.org/wiki/Rust_(programming_language))",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "link",
+       "href": "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+       "source": "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+       "embed": true,
+       "children": [
+        {
+         "type": "text",
+         "text": "wiki"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "wiki"
+  },
+  {
+   "input": "[notes](https://example.com/notes)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "link",
+       "href": "https://example.com/notes",
+       "source": "https://example.com/notes",
+       "embed": true,
+       "children": [
+        {
+         "type": "text",
+         "text": "notes"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "notes"
+  },
+  {
+   "input": "[notes](<https://example.com/notes>)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "link",
+       "href": "https://example.com/notes",
+       "source": "https://example.com/notes",
+       "embed": false,
+       "children": [
+        {
+         "type": "text",
+         "text": "notes"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "notes"
+  },
+  {
+   "input": "[https://paypal.com](https://evil.example)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "["
+      },
+      {
+       "type": "text",
+       "text": "https://paypal.com"
+      },
+      {
+       "type": "text",
+       "text": "]("
+      },
+      {
+       "type": "text",
+       "text": "https://evil.example"
+      },
+      {
+       "type": "text",
+       "text": ")"
+      }
+     ]
+    }
+   ],
+   "plain": "[https://paypal.com](https://evil.example)"
+  },
+  {
+   "input": "[‮evil‬ safe‏](https://a.example)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "link",
+       "href": "https://a.example/",
+       "source": "https://a.example",
+       "embed": true,
+       "children": [
+        {
+         "type": "text",
+         "text": "evil safe"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "evil safe"
+  },
+  {
+   "input": "[**bold** link](https://a.example)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "link",
+       "href": "https://a.example/",
+       "source": "https://a.example",
+       "embed": true,
+       "children": [
+        {
+         "type": "strong",
+         "children": [
+          {
+           "type": "text",
+           "text": "bold"
+          }
+         ]
+        },
+        {
+         "type": "text",
+         "text": " link"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "bold link"
+  },
+  {
+   "input": "[[inner](https://a.example)](https://b.example)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "["
+      },
+      {
+       "type": "link",
+       "href": "https://a.example/",
+       "source": "https://a.example",
+       "embed": true,
+       "children": [
+        {
+         "type": "text",
+         "text": "inner"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": "]("
+      },
+      {
+       "type": "text",
+       "text": "https://b.example"
+      },
+      {
+       "type": "text",
+       "text": ")"
+      }
+     ]
+    }
+   ],
+   "plain": "[inner](https://b.example)"
+  },
+  {
+   "input": "[x](https://a.example/a b)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "[x](https://a.example/a b)"
+      }
+     ]
+    }
+   ],
+   "plain": "[x](https://a.example/a b)"
+  },
+  {
+   "input": "[x] (https://a.example)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "[x] (https://a.example)"
+      }
+     ]
+    }
+   ],
+   "plain": "[x] (https://a.example)"
+  },
+  {
+   "input": "\\[x](https://a.example)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "["
+      },
+      {
+       "type": "text",
+       "text": "x](https://a.example)"
+      }
+     ]
+    }
+   ],
+   "plain": "[x](https://a.example)"
+  },
+  {
+   "input": "**<img src=x onerror=alert(1)>** [<b>x</b>](https://a.example)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "strong",
+       "children": [
+        {
+         "type": "text",
+         "text": "<img src=x onerror=alert(1)>"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "link",
+       "href": "https://a.example/",
+       "source": "https://a.example",
+       "embed": true,
+       "children": [
+        {
+         "type": "text",
+         "text": "<b>x</b>"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "<img src=x onerror=alert(1)> <b>x</b>"
+  },
+  {
+   "input": "> @tim: the killer is ||Bob||\nno way",
+   "blocks": [
+    {
+     "type": "quote",
+     "children": [
+      {
+       "type": "paragraph",
+       "children": [
+        {
+         "type": "text",
+         "text": "@tim: the killer is "
+        },
+        {
+         "type": "spoiler",
+         "children": [
+          {
+           "type": "text",
+           "text": "Bob"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "no way"
+      }
+     ]
+    }
+   ],
+   "plain": "@tim: the killer is Spoiler\nno way"
+  },
+  {
+   "input": "**stream** _streams_ ||stream|| [stream notes](https://a.example/stream)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "strong",
+       "children": [
+        {
+         "type": "text",
+         "text": "stream"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "em",
+       "children": [
+        {
+         "type": "text",
+         "text": "streams"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "spoiler",
+       "children": [
+        {
+         "type": "text",
+         "text": "stream"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "link",
+       "href": "https://a.example/stream",
+       "source": "https://a.example/stream",
+       "embed": true,
+       "children": [
+        {
+         "type": "text",
+         "text": "stream notes"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "stream streams Spoiler stream notes"
+  },
+  {
+   "input": "🔥 :fortune:",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "🔥 :fortune:"
+      }
+     ]
+    }
+   ],
+   "plain": "🔥 :fortune:"
+  },
+  {
+   "input": "https://tenor.com/view/x",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "https://tenor.com/view/x"
+      }
+     ]
+    }
+   ],
+   "plain": "https://tenor.com/view/x"
+  },
+  {
+   "input": "[gif](https://tenor.com/view/x)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "link",
+       "href": "https://tenor.com/view/x",
+       "source": "https://tenor.com/view/x",
+       "embed": true,
+       "children": [
+        {
+         "type": "text",
+         "text": "gif"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "gif"
+  },
+  {
+   "input": "||https://tenor.com/view/x||",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "spoiler",
+       "children": [
+        {
+         "type": "text",
+         "text": "https://tenor.com/view/x"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "Spoiler"
+  },
+  {
+   "input": "plain text",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "plain text"
+      }
+     ]
+    }
+   ],
+   "plain": "plain text"
+  },
+  {
+   "input": "**bold** and *italic* and _italic_ and __underline__ and ~~gone~~",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "strong",
+       "children": [
+        {
+         "type": "text",
+         "text": "bold"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " and "
+      },
+      {
+       "type": "em",
+       "children": [
+        {
+         "type": "text",
+         "text": "italic"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " and "
+      },
+      {
+       "type": "em",
+       "children": [
+        {
+         "type": "text",
+         "text": "italic"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " and "
+      },
+      {
+       "type": "u",
+       "children": [
+        {
+         "type": "text",
+         "text": "underline"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " and "
+      },
+      {
+       "type": "s",
+       "children": [
+        {
+         "type": "text",
+         "text": "gone"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "bold and italic and italic and underline and gone"
+  },
+  {
+   "input": "***both***",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "strong",
+       "children": [
+        {
+         "type": "em",
+         "children": [
+          {
+           "type": "text",
+           "text": "both"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "both"
+  },
+  {
+   "input": "**a*b*c**",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "strong",
+       "children": [
+        {
+         "type": "text",
+         "text": "a"
+        },
+        {
+         "type": "em",
+         "children": [
+          {
+           "type": "text",
+           "text": "b"
+          }
+         ]
+        },
+        {
+         "type": "text",
+         "text": "c"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "abc"
+  },
+  {
+   "input": "snake_case_name and _x_",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "snake_case_name and "
+      },
+      {
+       "type": "em",
+       "children": [
+        {
+         "type": "text",
+         "text": "x"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "snake_case_name and x"
+  },
+  {
+   "input": "2*3*4",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "2"
+      },
+      {
+       "type": "em",
+       "children": [
+        {
+         "type": "text",
+         "text": "3"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": "4"
+      }
+     ]
+    }
+   ],
+   "plain": "234"
+  },
+  {
+   "input": "*nope *",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "*nope *"
+      }
+     ]
+    }
+   ],
+   "plain": "*nope *"
+  },
+  {
+   "input": "_a_b_",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "em",
+       "children": [
+        {
+         "type": "text",
+         "text": "a_b"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "a_b"
+  },
+  {
+   "input": "**unclosed",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "**unclosed"
+      }
+     ]
+    }
+   ],
+   "plain": "**unclosed"
+  },
+  {
+   "input": "||secret|| and ||https://a.example||",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "spoiler",
+       "children": [
+        {
+         "type": "text",
+         "text": "secret"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " and "
+      },
+      {
+       "type": "spoiler",
+       "children": [
+        {
+         "type": "text",
+         "text": "https://a.example"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "Spoiler and Spoiler"
+  },
+  {
+   "input": "`code **x**` and ``a`b``",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "code",
+       "text": "code **x**"
+      },
+      {
+       "type": "text",
+       "text": " and "
+      },
+      {
+       "type": "code",
+       "text": "a`b"
+      }
+     ]
+    }
+   ],
+   "plain": "code **x** and a`b"
+  },
+  {
+   "input": "a\\*b\\* \\_c\\_ \\\\",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "a"
+      },
+      {
+       "type": "text",
+       "text": "*"
+      },
+      {
+       "type": "text",
+       "text": "b"
+      },
+      {
+       "type": "text",
+       "text": "*"
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "text",
+       "text": "_"
+      },
+      {
+       "type": "text",
+       "text": "c"
+      },
+      {
+       "type": "text",
+       "text": "_"
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "text",
+       "text": "\\"
+      }
+     ]
+    }
+   ],
+   "plain": "a*b* _c_ \\"
+  },
+  {
+   "input": "# One\n## Two\n### Three\n#### Four",
+   "blocks": [
+    {
+     "type": "heading",
+     "level": 1,
+     "children": [
+      {
+       "type": "text",
+       "text": "One"
+      }
+     ]
+    },
+    {
+     "type": "heading",
+     "level": 2,
+     "children": [
+      {
+       "type": "text",
+       "text": "Two"
+      }
+     ]
+    },
+    {
+     "type": "heading",
+     "level": 3,
+     "children": [
+      {
+       "type": "text",
+       "text": "Three"
+      }
+     ]
+    },
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "#### Four"
+      }
+     ]
+    }
+   ],
+   "plain": "One\nTwo\nThree\n#### Four"
+  },
+  {
+   "input": "#nospace",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "#nospace"
+      }
+     ]
+    }
+   ],
+   "plain": "#nospace"
+  },
+  {
+   "input": "-# small print",
+   "blocks": [
+    {
+     "type": "subtext",
+     "children": [
+      {
+       "type": "text",
+       "text": "small print"
+      }
+     ]
+    }
+   ],
+   "plain": "small print"
+  },
+  {
+   "input": "-#no",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "-#no"
+      }
+     ]
+    }
+   ],
+   "plain": "-#no"
+  },
+  {
+   "input": "- a\n- b\n  - c\n    - d\n- e",
+   "blocks": [
+    {
+     "type": "list",
+     "ordered": false,
+     "start": 1,
+     "items": [
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "a"
+        }
+       ],
+       "lists": []
+      },
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "b"
+        }
+       ],
+       "lists": [
+        {
+         "type": "list",
+         "ordered": false,
+         "start": 1,
+         "items": [
+          {
+           "children": [
+            {
+             "type": "text",
+             "text": "c"
+            }
+           ],
+           "lists": [
+            {
+             "type": "list",
+             "ordered": false,
+             "start": 1,
+             "items": [
+              {
+               "children": [
+                {
+                 "type": "text",
+                 "text": "d"
+                }
+               ],
+               "lists": []
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "e"
+        }
+       ],
+       "lists": []
+      }
+     ]
+    }
+   ],
+   "plain": "- a\n- b\n  - c\n    - d\n- e"
+  },
+  {
+   "input": "1. one\n2. two\n10. ten",
+   "blocks": [
+    {
+     "type": "list",
+     "ordered": true,
+     "start": 1,
+     "items": [
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "one"
+        }
+       ],
+       "lists": []
+      },
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "two"
+        }
+       ],
+       "lists": []
+      },
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "ten"
+        }
+       ],
+       "lists": []
+      }
+     ]
+    }
+   ],
+   "plain": "1. one\n2. two\n3. ten"
+  },
+  {
+   "input": "3. starts at three\n4. four",
+   "blocks": [
+    {
+     "type": "list",
+     "ordered": true,
+     "start": 3,
+     "items": [
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "starts at three"
+        }
+       ],
+       "lists": []
+      },
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "four"
+        }
+       ],
+       "lists": []
+      }
+     ]
+    }
+   ],
+   "plain": "3. starts at three\n4. four"
+  },
+  {
+   "input": "- item\n  continued\n- next",
+   "blocks": [
+    {
+     "type": "list",
+     "ordered": false,
+     "start": 1,
+     "items": [
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "item\ncontinued"
+        }
+       ],
+       "lists": []
+      },
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "next"
+        }
+       ],
+       "lists": []
+      }
+     ]
+    }
+   ],
+   "plain": "- item\ncontinued\n- next"
+  },
+  {
+   "input": "- a\n1. b",
+   "blocks": [
+    {
+     "type": "list",
+     "ordered": false,
+     "start": 1,
+     "items": [
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "a"
+        }
+       ],
+       "lists": []
+      }
+     ]
+    },
+    {
+     "type": "list",
+     "ordered": true,
+     "start": 1,
+     "items": [
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "b"
+        }
+       ],
+       "lists": []
+      }
+     ]
+    }
+   ],
+   "plain": "- a\n1. b"
+  },
+  {
+   "input": "  - a\n- b",
+   "blocks": [
+    {
+     "type": "list",
+     "ordered": false,
+     "start": 1,
+     "items": [
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "a"
+        }
+       ],
+       "lists": []
+      },
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "b"
+        }
+       ],
+       "lists": []
+      }
+     ]
+    }
+   ],
+   "plain": "- a\n- b"
+  },
+  {
+   "input": "* star\n* list",
+   "blocks": [
+    {
+     "type": "list",
+     "ordered": false,
+     "start": 1,
+     "items": [
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "star"
+        }
+       ],
+       "lists": []
+      },
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "list"
+        }
+       ],
+       "lists": []
+      }
+     ]
+    }
+   ],
+   "plain": "- star\n- list"
+  },
+  {
+   "input": "- a\n  1. inner\n  - other kind",
+   "blocks": [
+    {
+     "type": "list",
+     "ordered": false,
+     "start": 1,
+     "items": [
+      {
+       "children": [
+        {
+         "type": "text",
+         "text": "a"
+        }
+       ],
+       "lists": [
+        {
+         "type": "list",
+         "ordered": true,
+         "start": 1,
+         "items": [
+          {
+           "children": [
+            {
+             "type": "text",
+             "text": "inner"
+            }
+           ],
+           "lists": []
+          }
+         ]
+        },
+        {
+         "type": "list",
+         "ordered": false,
+         "start": 1,
+         "items": [
+          {
+           "children": [
+            {
+             "type": "text",
+             "text": "other kind"
+            }
+           ],
+           "lists": []
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "- a\n  1. inner\n  - other kind"
+  },
+  {
+   "input": "> quoted\n> more\nafter",
+   "blocks": [
+    {
+     "type": "quote",
+     "children": [
+      {
+       "type": "paragraph",
+       "children": [
+        {
+         "type": "text",
+         "text": "quoted\nmore"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "after"
+      }
+     ]
+    }
+   ],
+   "plain": "quoted\nmore\nafter"
+  },
+  {
+   "input": ">>> all of\nthis\nis quoted",
+   "blocks": [
+    {
+     "type": "quote",
+     "children": [
+      {
+       "type": "paragraph",
+       "children": [
+        {
+         "type": "text",
+         "text": "all of\nthis\nis quoted"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "all of\nthis\nis quoted"
+  },
+  {
+   "input": "> ",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "> "
+      }
+     ]
+    }
+   ],
+   "plain": "> "
+  },
+  {
+   "input": "> ```\ncode\n```",
+   "blocks": [
+    {
+     "type": "quote",
+     "children": [
+      {
+       "type": "paragraph",
+       "children": [
+        {
+         "type": "text",
+         "text": "```"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "code\n```"
+      }
+     ]
+    }
+   ],
+   "plain": "```\ncode\n```"
+  },
+  {
+   "input": "> # heading in a quote",
+   "blocks": [
+    {
+     "type": "quote",
+     "children": [
+      {
+       "type": "heading",
+       "level": 1,
+       "children": [
+        {
+         "type": "text",
+         "text": "heading in a quote"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "heading in a quote"
+  },
+  {
+   "input": "```js\nlet x = 1\n```",
+   "blocks": [
+    {
+     "type": "code",
+     "lang": "js",
+     "text": "let x = 1"
+    }
+   ],
+   "plain": "let x = 1"
+  },
+  {
+   "input": "```\nno lang\n```",
+   "blocks": [
+    {
+     "type": "code",
+     "lang": "",
+     "text": "no lang"
+    }
+   ],
+   "plain": "no lang"
+  },
+  {
+   "input": "text ```inline fence``` more",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "text "
+      }
+     ]
+    },
+    {
+     "type": "code",
+     "lang": "",
+     "text": "inline fence"
+    },
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": " more"
+      }
+     ]
+    }
+   ],
+   "plain": "text \ninline fence\n more"
+  },
+  {
+   "input": "```unclosed",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "```unclosed"
+      }
+     ]
+    }
+   ],
+   "plain": "```unclosed"
+  },
+  {
+   "input": "[docs](https://example.com)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "link",
+       "href": "https://example.com/",
+       "source": "https://example.com",
+       "embed": true,
+       "children": [
+        {
+         "type": "text",
+         "text": "docs"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "docs"
+  },
+  {
+   "input": "[https://evil.example](https://good.example)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "["
+      },
+      {
+       "type": "text",
+       "text": "https://evil.example"
+      },
+      {
+       "type": "text",
+       "text": "]("
+      },
+      {
+       "type": "text",
+       "text": "https://good.example"
+      },
+      {
+       "type": "text",
+       "text": ")"
+      }
+     ]
+    }
+   ],
+   "plain": "[https://evil.example](https://good.example)"
+  },
+  {
+   "input": "[paypal.com](https://evil.example)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "["
+      },
+      {
+       "type": "text",
+       "text": "paypal.com"
+      },
+      {
+       "type": "text",
+       "text": "]("
+      },
+      {
+       "type": "text",
+       "text": "https://evil.example"
+      },
+      {
+       "type": "text",
+       "text": ")"
+      }
+     ]
+    }
+   ],
+   "plain": "[paypal.com](https://evil.example)"
+  },
+  {
+   "input": "[click](javascript:alert(1))",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "["
+      },
+      {
+       "type": "text",
+       "text": "click"
+      },
+      {
+       "type": "text",
+       "text": "]("
+      },
+      {
+       "type": "text",
+       "text": "javascript:alert(1)"
+      },
+      {
+       "type": "text",
+       "text": ")"
+      }
+     ]
+    }
+   ],
+   "plain": "[click](javascript:alert(1))"
+  },
+  {
+   "input": "[www.site](https://a.example)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "["
+      },
+      {
+       "type": "text",
+       "text": "www.site"
+      },
+      {
+       "type": "text",
+       "text": "]("
+      },
+      {
+       "type": "text",
+       "text": "https://a.example"
+      },
+      {
+       "type": "text",
+       "text": ")"
+      }
+     ]
+    }
+   ],
+   "plain": "[www.site](https://a.example)"
+  },
+  {
+   "input": "[Rust](https://en.wikipedia.org/wiki/Rust_(programming_language))",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "link",
+       "href": "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+       "source": "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+       "embed": true,
+       "children": [
+        {
+         "type": "text",
+         "text": "Rust"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "Rust"
+  },
+  {
+   "input": "[**bold** link](https://a.example/x)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "link",
+       "href": "https://a.example/x",
+       "source": "https://a.example/x",
+       "embed": true,
+       "children": [
+        {
+         "type": "strong",
+         "children": [
+          {
+           "type": "text",
+           "text": "bold"
+          }
+         ]
+        },
+        {
+         "type": "text",
+         "text": " link"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "bold link"
+  },
+  {
+   "input": "[  ](https://a.example)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "["
+      },
+      {
+       "type": "text",
+       "text": "  "
+      },
+      {
+       "type": "text",
+       "text": "]("
+      },
+      {
+       "type": "text",
+       "text": "https://a.example"
+      },
+      {
+       "type": "text",
+       "text": ")"
+      }
+     ]
+    }
+   ],
+   "plain": "[  ](https://a.example)"
+  },
+  {
+   "input": "[a](https://a.example) [b](https://b.example)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "link",
+       "href": "https://a.example/",
+       "source": "https://a.example",
+       "embed": true,
+       "children": [
+        {
+         "type": "text",
+         "text": "a"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": " "
+      },
+      {
+       "type": "link",
+       "href": "https://b.example/",
+       "source": "https://b.example",
+       "embed": true,
+       "children": [
+        {
+         "type": "text",
+         "text": "b"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "a b"
+  },
+  {
+   "input": "[a [b] c](https://a.example)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "link",
+       "href": "https://a.example/",
+       "source": "https://a.example",
+       "embed": true,
+       "children": [
+        {
+         "type": "text",
+         "text": "a [b] c"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "a [b] c"
+  },
+  {
+   "input": "[unclosed](https://a.example",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "[unclosed](https://a.example"
+      }
+     ]
+    }
+   ],
+   "plain": "[unclosed](https://a.example"
+  },
+  {
+   "input": "[x](https://a.example/path?q=1#frag)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "link",
+       "href": "https://a.example/path?q=1#frag",
+       "source": "https://a.example/path?q=1#frag",
+       "embed": true,
+       "children": [
+        {
+         "type": "text",
+         "text": "x"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "x"
+  },
+  {
+   "input": "[1.2.3.4](https://a.example)",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "["
+      },
+      {
+       "type": "text",
+       "text": "1.2.3.4"
+      },
+      {
+       "type": "text",
+       "text": "]("
+      },
+      {
+       "type": "text",
+       "text": "https://a.example"
+      },
+      {
+       "type": "text",
+       "text": ")"
+      }
+     ]
+    }
+   ],
+   "plain": "[1.2.3.4](https://a.example)"
+  },
+  {
+   "input": "see https://a.example/x_y_z and <https://b.example/*>",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "see https://a.example/x_y_z and <https://b.example/*>"
+      }
+     ]
+    }
+   ],
+   "plain": "see https://a.example/x_y_z and <https://b.example/*>"
+  },
+  {
+   "input": "https://a.example/**not bold**",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "https://a.example/**not bold**"
+      }
+     ]
+    }
+   ],
+   "plain": "https://a.example/**not bold**"
+  },
+  {
+   "input": "<https://a.example>",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "<https://a.example>"
+      }
+     ]
+    }
+   ],
+   "plain": "<https://a.example>"
+  },
+  {
+   "input": "@noah_dev and @everyone",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "@noah_dev and @everyone"
+      }
+     ]
+    }
+   ],
+   "plain": "@noah_dev and @everyone"
+  },
+  {
+   "input": "_@noah_",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "_@noah_"
+      }
+     ]
+    }
+   ],
+   "plain": "_@noah_"
+  },
+  {
+   "input": "mail@example.com",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "mail@example.com"
+      }
+     ]
+    }
+   ],
+   "plain": "mail@example.com"
+  },
+  {
+   "input": ":party_parrot: and :big__smile: and :not_known:",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": ":party_parrot: and :big__smile: and :not_known:"
+      }
+     ]
+    }
+   ],
+   "plain": ":party_parrot: and :big__smile: and :not_known:"
+  },
+  {
+   "input": "#⃣ keycap *️⃣ and 1️⃣",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "#⃣ keycap *️⃣ and 1️⃣"
+      }
+     ]
+    }
+   ],
+   "plain": "#⃣ keycap *️⃣ and 1️⃣"
+  },
+  {
+   "input": "~~**nested** strike~~",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "s",
+       "children": [
+        {
+         "type": "strong",
+         "children": [
+          {
+           "type": "text",
+           "text": "nested"
+          }
+         ]
+        },
+        {
+         "type": "text",
+         "text": " strike"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "nested strike"
+  },
+  {
+   "input": "||**bold** spoiler||",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "spoiler",
+       "children": [
+        {
+         "type": "strong",
+         "children": [
+          {
+           "type": "text",
+           "text": "bold"
+          }
+         ]
+        },
+        {
+         "type": "text",
+         "text": " spoiler"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "Spoiler"
+  },
+  {
+   "input": "**||spoiler in bold||**",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "strong",
+       "children": [
+        {
+         "type": "spoiler",
+         "children": [
+          {
+           "type": "text",
+           "text": "spoiler in bold"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "Spoiler"
+  },
+  {
+   "input": "a\nb\n\nc",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "a\nb\n\nc"
+      }
+     ]
+    }
+   ],
+   "plain": "a\nb\n\nc"
+  },
+  {
+   "input": "  leading spaces",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "  leading spaces"
+      }
+     ]
+    }
+   ],
+   "plain": "  leading spaces"
+  },
+  {
+   "input": "trailing  ",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "trailing  "
+      }
+     ]
+    }
+   ],
+   "plain": "trailing  "
+  },
+  {
+   "input": "🔥 emoji 🔥",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "🔥 emoji 🔥"
+      }
+     ]
+    }
+   ],
+   "plain": "🔥 emoji 🔥"
+  },
+  {
+   "input": "日本語 _テスト_",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "日本語 "
+      },
+      {
+       "type": "em",
+       "children": [
+        {
+         "type": "text",
+         "text": "テスト"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "日本語 テスト"
+  },
+  {
+   "input": "~~ ~~",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "s",
+       "children": [
+        {
+         "type": "text",
+         "text": " "
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": " "
+  },
+  {
+   "input": "|| ||",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "spoiler",
+       "children": [
+        {
+         "type": "text",
+         "text": " "
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "Spoiler"
+  },
+  {
+   "input": "**",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "**"
+      }
+     ]
+    }
+   ],
+   "plain": "**"
+  },
+  {
+   "input": "****",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "****"
+      }
+     ]
+    }
+   ],
+   "plain": "****"
+  },
+  {
+   "input": "__ __",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "u",
+       "children": [
+        {
+         "type": "text",
+         "text": " "
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": " "
+  },
+  {
+   "input": "*",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "*"
+      }
+     ]
+    }
+   ],
+   "plain": "*"
+  },
+  {
+   "input": "_",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "_"
+      }
+     ]
+    }
+   ],
+   "plain": "_"
+  },
+  {
+   "input": "x_y_ z",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "x_y_ z"
+      }
+     ]
+    }
+   ],
+   "plain": "x_y_ z"
+  },
+  {
+   "input": "a__b__c",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "text": "a"
+      },
+      {
+       "type": "u",
+       "children": [
+        {
+         "type": "text",
+         "text": "b"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": "c"
+      }
+     ]
+    }
+   ],
+   "plain": "abc"
+  },
+  {
+   "input": "**a**b**c**",
+   "blocks": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "strong",
+       "children": [
+        {
+         "type": "text",
+         "text": "a"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": "b"
+      },
+      {
+       "type": "strong",
+       "children": [
+        {
+         "type": "text",
+         "text": "c"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "plain": "abc"
+  }
+ ]
+}

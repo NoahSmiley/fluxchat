@@ -30,6 +30,18 @@
   height: var(--ib-icon);
 }
 
+/* With a count: as tall, as wide as the icon and the number need. */
+.ui-icon-btn[data-count] {
+  gap: var(--space-1);
+  width: auto;
+  padding: 0 var(--space-2) 0 calc(var(--space-2) - var(--space-0-5));
+}
+.ui-icon-btn-count {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+}
+
 .ui-icon-btn[data-size="sm"] {
   --ib-size: 28px;
   --ib-icon: var(--icon-dense);

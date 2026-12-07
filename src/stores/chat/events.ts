@@ -18,6 +18,8 @@ import {
   handleThreadCreated, handleThreadDeleted, handleThreadMessage, handleThreadUpdate, reactInThread, updateThreadMessages,
 } from "./threads.js";
 import { handleMemberLeft } from "./moderation.js";
+// Read state kept by the server: badges on connect, acks while reading (readState.ts).
+import { resetReadState } from "./readState.js";
 
 const { getState: get, setState: set } = useChatStore;
 
@@ -261,9 +263,6 @@ gateway.onConnect(() => {
   }
 
   useCryptoStore.getState().initialize().catch((e) => dbg("chat", "Crypto init failed:", e));
-  import("@/stores/spotify/store.js").then(({ useSpotifyStore }) => {
-    useSpotifyStore.getState().loadAccount().catch((e) => dbg("chat", "Spotify init failed:", e));
-  });
 
   stopActivityPolling();
   pollActivity();
@@ -289,7 +288,11 @@ gateway.on((event) => {
     case "member_left": return handleMemberLeft(event);
     case "member_role_updated": return handleMemberRoleUpdated(event);
     case "profile_update": return handleProfileUpdate(event);
-    case "server_updated": return set((s) => ({ servers: s.servers.map((sv) => (sv.id === event.serverId ? { ...sv, name: event.name } : sv)) }));
+    case "server_updated": return set((s) => ({
+      servers: s.servers.map((sv) => (sv.id === event.serverId
+        ? { ...sv, name: event.name, ...(event.threadCleanup !== undefined && { threadCleanup: event.threadCleanup }) }
+        : sv)),
+    }));
 
     case "channel_update": return handleChannelUpdate(event);
     case "room_created":
@@ -326,4 +329,5 @@ gateway.on((event) => {
 /** Stops background work started on connect; call before `gateway.disconnect()`. */
 export function teardownChatEvents() {
   stopActivityPolling();
+  resetReadState();
 }

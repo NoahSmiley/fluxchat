@@ -4,7 +4,7 @@ import { X } from "lucide-react";
 import type { Attachment } from "@/types/shared.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
-import type { ThreadConversation } from "@/stores/chat/threads.js";
+import { newThreadDraftKey, useThreadStore, type ThreadConversation } from "@/stores/chat/threads.js";
 import { getFileUrl } from "@/lib/api/index.js";
 import { gateway } from "@/lib/ws.js";
 import { stickerLabel } from "@/lib/stickers.js";
@@ -99,6 +99,23 @@ function UploadChips({ attachments, progress, onRemove }: {
   );
 }
 
+/**
+ * Reply in thread: the reply being written in a channel becomes a message in the thread of the
+ * message it answers (started if it has none). What you wrote moves to the thread's composer,
+ * naming the author when the reply would have mentioned them. False if that message isn't here.
+ */
+function replyInThread(text: string): boolean {
+  const { reply, replyPing, cancelReply, handOff } = useChatUi.getState();
+  const message = reply && useChatStore.getState().messages.find((m) => m.id === reply.messageId);
+  if (!reply || !message) return false;
+  const mention = replyPing && reply.author !== useAuthStore.getState().user?.username ? `@${reply.author} ` : "";
+  const handed = `${mention}${text}`;
+  cancelReply();
+  if (handed) handOff(message.thread ? message.thread.id : newThreadDraftKey(message.id), handed);
+  useThreadStore.getState().startThread(message);
+  return true;
+}
+
 /** The composer for a text channel, or with `thread` for the thread open beside it: uploads, mentions, typing. */
 export function MessageInput({ thread }: { thread?: ThreadConversation } = {}) {
   const channel = useChatStore(useShallow((s) => ({
@@ -145,7 +162,7 @@ export function MessageInput({ thread }: { thread?: ThreadConversation } = {}) {
 
   return (
     <Composer
-      draftKey={activeChannelId}
+      draftKey={thread?.draftKey ?? activeChannelId}
       placeholder={channelName ? `Message ${channelName}` : "Message"}
       onSend={sendMessage}
       hasAttachments={pendingAttachments.length > 0}
@@ -173,6 +190,8 @@ export function MessageInput({ thread }: { thread?: ThreadConversation } = {}) {
       }}
       status={<TypingIndicator channelId={activeChannelId} />}
       top={<UploadChips attachments={pendingAttachments} progress={uploadProgress} onRemove={removePendingAttachment} />}
+      // Threads start from a channel's messages, never a thread's.
+      onReplyInThread={thread ? undefined : replyInThread}
     />
   );
 }

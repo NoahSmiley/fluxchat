@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+pub mod apns;
 pub mod ws_helpers;
 
 use axum_test::TestServer;
@@ -151,6 +152,9 @@ pub fn test_config() -> Config {
         approval_starts_per_minute: 1_000,
         approval_starts_by_others_per_minute: 1_000,
         approval_starts_per_user_per_minute: 1_000,
+        // A dropped connection's seat in a call is held this long before it leaves (15 seconds in
+        // use); voice_grace_test.rs sets its own.
+        voice_grace: std::time::Duration::from_millis(300),
         ..Config::default()
     }
 }
@@ -267,19 +271,6 @@ pub async fn create_test_attachment(
         .bind(&id).bind(uploader_id).bind(filename).bind(content_type).bind(&now)
         .execute(pool).await.unwrap();
     id
-}
-
-/// Link a Spotify account for a user.
-pub async fn link_spotify_account(pool: &SqlitePool, user_id: &str, display_name: &str) {
-    let now = chrono::Utc::now().to_rfc3339();
-    let expires = (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
-    let account_id = uuid::Uuid::new_v4().to_string();
-    sqlx::query(
-        r#"INSERT INTO "account" (id, userId, accountId, providerId, accessToken, refreshToken, accessTokenExpiresAt, scope, createdAt, updatedAt)
-           VALUES (?, ?, ?, 'spotify', 'test-access-token', 'test-refresh-token', ?, 'streaming', ?, ?)"#
-    )
-    .bind(&account_id).bind(user_id).bind(display_name).bind(&expires).bind(&now).bind(&now)
-    .execute(pool).await.unwrap();
 }
 
 /// A server owned by `owner_id` with one voice channel; returns `(server_id, voice_channel_id)`.

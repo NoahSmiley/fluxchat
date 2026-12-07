@@ -2,8 +2,8 @@
 //! global_keys_mac.rs on macOS): only over the channel the main window's own page handed
 //! `start_global_key_listen`, never as an app event.
 //! Any page or frame allowed to emit events (`core:event:allow-emit`: the main window's pages, the
-//! pop-outs, and on Windows a frame Tauri counts as the app's own, such as the Spotify player's)
-//! could emit one that looks like a press and open the microphone in a call. A channel's messages
+//! pop-outs, and on Windows any frame Tauri counts as the app's own) could emit one that looks like
+//! a press and open the microphone in a call. A channel's messages
 //! go to the one page that made it, and only the shell sends on it (docs/ARCHITECTURE.md,
 //! "Commands and permissions").
 

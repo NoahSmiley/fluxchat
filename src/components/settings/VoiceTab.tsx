@@ -3,6 +3,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useVoiceStore } from "@/stores/voice/index.js";
 import { useNativeVoiceStore, type NativeDevice } from "@/stores/voice/native.js";
 import { useKeybindsStore } from "@/stores/keybinds.js";
+import { useMusicStore } from "@/stores/music/index.js";
 import { Select, Slider, type SelectOption } from "@/components/ui/index.js";
 import { GlobalKeyAccessRow } from "./GlobalKeyAccessRow.js";
 import { IntroExitSounds } from "./IntroExitSounds.js";
@@ -202,7 +203,24 @@ export function VoiceTab() {
         <GlobalKeyAccessRow />
       </SettingsSection>
 
+      <SettingsSection label="Room music">
+        <LosslessRow />
+      </SettingsSection>
+
       <IntroExitSounds />
     </>
+  );
+}
+
+/** The same choice as the switch in a room's player. */
+function LosslessRow() {
+  const { lossless, setLossless } = useMusicStore(useShallow((s) => ({ lossless: s.lossless, setLossless: s.setLossless })));
+  return (
+    <ToggleRow
+      label="Lossless"
+      description="CD-quality FLAC instead of Opus 256 kbps, while the room's upload allows it"
+      checked={lossless}
+      onChange={setLossless}
+    />
   );
 }

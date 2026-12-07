@@ -4,21 +4,23 @@
  Desktop app ─────────────────┐   REST  /api/*           ┌──────────────┐   SQLite (flux.db)
    ├ webview: web client      │                          │ flux-server  │── uploads/ on disk
    └ native voice engine      └─────────────────────────▶│ Axum, Tokio  │── Athion (SSO)
-        │                         WebSocket /gateway     └──────┬───────┘── Spotify API, yt-dlp
+        │                         WebSocket /gateway     └──────┬───────┘── Jellyfin, yt-dlp
         │                                                       │ signs access tokens
         └──────── WebRTC: voice and screen share ───────▶ LiveKit SFU (self-hosted)
 ```
 
 One `flux-server` process serves one community. Clients use REST for request/response work (sign-in,
 history, search, uploads, settings, LiveKit tokens) and a single WebSocket, the gateway, for everything
-live. Media never passes through the Flux server: clients exchange it through LiveKit, and the server only
-signs the tokens that admit them to a room.
+live. Call media never passes through the Flux server: clients exchange it through LiveKit, and the
+server only signs the tokens that admit them to a room. A room's music does: the server streams it to
+each listener ("Room music", below).
 
 ## Server (`crates/server`)
 
 - **Stack.** Axum 0.8 on Tokio, SQLx over a bundled SQLite build (bundled so FTS5 is always present).
   Shared state is one `AppState`: the connection pool, the config read from the environment at startup,
-  the gateway, the GIF provider, pending Spotify PKCE verifiers and a YouTube stream URL cache.
+  the gateway, the GIF provider, and the room music (`src/music/`: queues and timelines, the
+  library index, the YouTube cache, stream signing and the upload budget).
 - **Storage.** A single SQLite file in WAL mode. `src/db/schema.sql` creates every table and index with
   `IF NOT EXISTS` on each start, and `src/db/mod.rs` follows with the changes made since (`ALTER TABLE`,
   new indexes, dropped tables), each safe to repeat, then with one-time repairs of existing data, which
@@ -28,16 +30,17 @@ signs the tokens that admit them to a room.
   channel removes its rows there by hand). Uploaded files live on disk under `UPLOAD_DIR`, referenced from
   the `attachments` table.
 - **Routes.** `src/routes/` holds one module per area (servers and channels, rooms, messages and search,
-  threads, DMs, users, DM keys, voice, files and link previews, Spotify, YouTube, soundboard, emoji,
+  threads, DMs, users, DM keys, voice, files and link previews, room music, soundboard, emoji,
   stickers, SSO, the audit log). Every handler that needs a user takes the `AuthUser` extractor
   (`src/middleware/auth.rs`), which accepts the session token as `Authorization: Bearer`, or as the
   `better-auth.session_token` cookie (the name dates from the Better Auth days). CORS mirrors the
   request origin, with credentials. JSON answers go out brotli-compressed to clients that ask for it,
   as the desktop webviews do over TLS (`src/routes/mod.rs`).
 - **Startup.** Rooms are deleted on boot, because their cleanup timers only live in memory, open
-  polls get their end timers again ("Polls", below), the archive sweep for threads starts, audit log
-  entries older than 90 days are swept (and every six hours after), and the server logs whether
-  `yt-dlp` is available.
+  polls get their end timers again ("Polls", below), the cleanup sweep for threads starts, audit log
+  entries older than 90 days are swept (and every six hours after), the room music left in permanent
+  voice channels is read back, the library's index is read, and the server logs whether `yt-dlp` is
+  available.
 
 ## Authentication
 
@@ -63,7 +66,9 @@ Sign-in is single sign-on through Athion (`ATHION_URL`); Flux has no passwords.
    community ("flux", with a `general` channel) and owns it; everyone after joins it as a member.
 3. The server returns a Flux session token valid for 30 days. The client keeps it in `localStorage`
    (`flux-session-token`) and sends it as a bearer token on REST calls and as `?token=` when it opens
-   the gateway.
+   the gateway. A session in use slides: a request or gateway sign-in with less than 29 days left
+   extends it to 30 days from then (`auth::authenticate`, so at most one write a day per session).
+   One unused for 30 days ends, and stays refused.
 
 Flux does not restrict who may join: anyone Athion lets through gets an account in the community.
 
@@ -86,7 +91,7 @@ on test deployments, as test-signup does. docs/E2EE.md, "A fresh sign-in", has t
 
 ## Web client (`src/`)
 
-- React 19 with one Zustand store per domain under `src/stores/` (auth, chat, dm, voice, spotify, crypto,
+- React 19 with one Zustand store per domain under `src/stores/` (auth, chat, dm, voice, music, crypto,
   notifications, keybinds, ui). REST helpers live in `src/lib/api/`, the gateway client in
   `src/lib/ws.ts` (reconnects with exponential backoff from 1 to 30 seconds and sends a heartbeat every
   30 seconds), and the DM keys and their Web Crypto code in `src/lib/dm-keys/` and `src/lib/crypto.ts`.
@@ -114,6 +119,20 @@ on test deployments, as test-signup does. docs/E2EE.md, "A fresh sign-in", has t
   (`formatting/spoilers.ts`), so rows the list mounts again keep it.
 - Popout windows load the bundle with `?popout=<kind>` (`screenshare`, from a stream tile) and stay in
   sync with the main window over Tauri events and a `BroadcastChannel` (`src/lib/broadcast.ts`).
+- Unread badges follow the server's read state (`src/stores/chat/readState.ts`). On each connect the
+  sidebar's channels take theirs from `GET /api/me/read-states`, filtered by this computer's mutes as
+  live messages are (a muted channel shows no dot; its mentions count unless mentions are muted too);
+  the open channel is left out. Reading the open channel acks its newest message about a second later,
+  only while the window has focus and only when that moves the read point; Mark as read acks each
+  channel's newest message too. A `read_state` from another device clears a channel's badges when it
+  covers everything seen there, and otherwise asks for the counts again. Live messages count as before.
+  The DM list shows no unread, so DMs' read states go unused here.
+- Notification settings are kept on the server as well (`src/stores/notificationSync.ts`, started with
+  the gateway after sign-in). On each connect the server's copy replaces this computer's; a change is
+  saved a moment after it is made (once for a run of changes); a save on another device arrives as
+  `notification_settings` and is taken at once. The store's own persisted copy stays, for when the
+  server can't be reached. The first time, a server that has none takes this computer's settings, if
+  it has any of its own; a server from before keeps nothing, and the settings stay this computer's.
 
 ## Desktop shell (`src-tauri/`)
 
@@ -128,7 +147,6 @@ from Rust only, so no capability grants the webview a dialog):
 | `open_popout_window` | Opens or focuses the `popout-<kind>` window |
 | `get_system_idle_ms` | Time since the last input anywhere on the system (`GetLastInputInfo` on Windows, CoreGraphics on macOS); drives automatic idle status |
 | `detect_activity` | Matches running processes against known games and Spotify; the client polls it every 15 seconds while in a voice room and publishes the result as the user's activity |
-| `start_oauth_listener` | Receives the Spotify OAuth redirect on `127.0.0.1:29170` and forwards it to the server's callback, only on the Flux server itself: one the window's `connect-src` names over https and, on the same name, over wss (`src-tauri/src/reach.rs`; the local server in development builds) |
 | `device_name` | The computer's network name, for the account's list of computers (`docs/E2EE.md`, "Computers") |
 | `choose_recovery_key_file` | Asks where to save the DM recovery key in the system's save dialog (Documents, `Flux recovery key.txt`) and writes nothing: returns a one-use token for the place and its path (null if cancelled). The webview never names a path |
 | `write_recovery_key_file` | Once the key change is done: writes the key's text (only a recovery key file) to the place chosen for the token, owner-only on macOS and Linux, and returns the path |
@@ -137,10 +155,9 @@ from Rust only, so no capability grants the webview a dialog):
 | `voice_*` | The native voice engine (next section): `voice_join`, `voice_leave`, `voice_set_muted`, `voice_set_deafened`, `voice_set_participant_volume`, `voice_set_bitrate`, `voice_set_e2ee_key`, `voice_set_send_key_index`, `voice_configure` (devices, noise suppression, echo cancellation, gain control, gating, volumes), `voice_devices`, `voice_mic_test`; everything it reports arrives as `voice-event` events. `voice_join` connects only to the app's own LiveKit: a `ws:`/`wss:` server the window's `connect-src` names (the server's name over `wss:` in release builds, the local LiveKit in development) |
 | `stream_*` | The native stream (`docs/STREAMING.md`): `stream_caps`, `stream_list_targets`, `stream_thumbnails` (at most 1920 pixels square), `stream_open_permission_settings`, `stream_start` (to the app's own LiveKit only, as `voice_join`), `stream_stop`, `stream_set_key`, `stream_set_send_key_index`, `stream_set_codec` |
 
-The shell serves one scheme of its own, `flux-spotify`, for the Spotify SDK's frame ("The Spotify
-SDK's frame", below). The webview sends `Cross-Origin-Opener-Policy: same-origin` but no COEP header,
-so pages are not cross-origin isolated and `SharedArrayBuffer` is unavailable; COEP was dropped
-because it broke the Spotify Web Playback SDK. On Windows the shell registers its AppUserModelID so
+The webview sends `Cross-Origin-Opener-Policy: same-origin` but no COEP header, so pages are not
+cross-origin isolated and `SharedArrayBuffer` is unavailable; the chat's embedded players (YouTube,
+Vimeo, SoundCloud) don't opt in to COEP. On Windows the shell registers its AppUserModelID so
 toast notifications are attributed to Flux. On macOS, `Info.plist` adds the microphone and camera
 usage strings and allows plain-HTTP loads, which release builds need while the server URL is
 `http://`. Release builds have no web inspector; a build made to diagnose a problem gets it back with
@@ -163,12 +180,12 @@ capabilities grant them, each permission by name (never a plugin's whole default
 
 A frame of another site in the main window (a YouTube, Vimeo, SoundCloud or Spotify player) is remote
 to Tauri, so it gets nothing, though on Windows WebView2 runs Tauri's bridge in every frame. Tauri
-counts every scheme the app registers as local, though, so the Spotify SDK's frame would pass for the
-window's own pages; each command therefore also checks the caller's origin
+counts every scheme an app registers as local, though (Flux registers none), so each command also
+checks the caller's origin
 (`src-tauri/src/ipc_origin.rs`) and runs only for `tauri://localhost` (`http://tauri.localhost` on
 Windows) or, in development builds, the dev server. `src-tauri/src/acl_tests.rs` keeps the list, the
 handler, the capabilities and the client's calls in step, and asks through Tauri's IPC (its mock
-runtime, with these capabilities) that pop-outs, players' frames and the Spotify frame are refused.
+runtime, with these capabilities) that pop-outs and players' frames are refused.
 
 ### Content Security Policy
 
@@ -177,65 +194,21 @@ runtime, with these capabilities) that pop-outs, players' frames and the Spotify
 | Directive | Allows | For |
 | --- | --- | --- |
 | `default-src` | `'self'` | Anything not named below. |
-| `script-src` | `'self' 'wasm-unsafe-eval'` | The app's own modules; compiling the call encryption's WebAssembly (`crates/flux-e2ee`). No `eval`, no inline or remote script: the Spotify SDK runs in a frame of its own (below). |
+| `script-src` | `'self' 'wasm-unsafe-eval'` | The app's own modules; compiling the call encryption's WebAssembly (`crates/flux-e2ee`). No `eval`, no inline or remote script. |
 | `style-src` | `'self' 'unsafe-inline'` | The stylesheets, and React's `style` attributes. The built pages have no `<style>` element, so Tauri adds no nonce that would void `'unsafe-inline'`. |
-| `img-src` | `'self' data: blob:`, the server, `i.scdn.co`, `i.ytimg.com` | The emoji images, which ship with the app (`public/emoji`); attachments, avatars, custom emoji and embed media (all through the server); Spotify album art; YouTube thumbnails; upload previews. |
-| `media-src` | `'self' blob:`, the server | Video and GIF attachments and embeds, sounds, the YouTube audio proxy. |
+| `img-src` | `'self' data: blob:`, the server, `i.ytimg.com` | The emoji images, which ship with the app (`public/emoji`); attachments, avatars, custom emoji, embed media and the library's covers (all through the server); YouTube thumbnails; upload previews. |
+| `media-src` | `'self' blob:`, the server | Video and GIF attachments and embeds, sounds, room music. |
 | `font-src` | `'self' data:` | The bundled fonts. |
-| `connect-src` | `'self' ipc: http://ipc.localhost`, the server over https and wss, `api.spotify.com` | The API, the gateway and LiveKit (`/rtc` on the same name), Tauri's IPC (`ipc:` on macOS and Linux, `http://ipc.localhost` on Windows), Spotify playback control. |
+| `connect-src` | `'self' ipc: http://ipc.localhost`, the server over https and wss | The API, the gateway and LiveKit (`/rtc` on the same name), Tauri's IPC (`ipc:` on macOS and Linux, `http://ipc.localhost` on Windows). |
 | `worker-src` | `'self' blob:` | LiveKit's frame encryption worker. |
-| `frame-src` | `flux-spotify: http://flux-spotify.localhost` and the players' hosts | The Spotify SDK's frame (below: `flux-spotify:` on macOS and Linux, `http://flux-spotify.localhost` on Windows); YouTube (`www.youtube-nocookie.com`, `www.youtube.com`), Vimeo, Spotify and SoundCloud players (the hosts `embeds/layout.ts` allows). |
+| `frame-src` | the players' hosts | The chat's YouTube (`www.youtube-nocookie.com`, `www.youtube.com`), Vimeo, Spotify and SoundCloud players (the hosts `embeds/layout.ts` allows). |
 | `object-src`, `base-uri`, `form-action` | `'none'`, `'self'`, `'none'` | Nothing else. |
 
 `devCsp` is the same for development with the local servers instead: the dev server
 (`ws://localhost:1420` for its reloads), the API and gateway on 3001, LiveKit on 7880, and
 `'unsafe-inline'` scripts for the React refresh preamble. With `devUrl` Tauri doesn't serve the pages,
 so the Vite dev server sends it (`vite.config.ts`), its ports following `VITE_PORT` and the API's.
-`src/lib/__tests__/csp.test.ts` keeps both in step with the hosts the code loads from, and the
-Spotify SDK's frame's own policy too.
-
-### The Spotify SDK's frame
-
-The Spotify Web Playback SDK is the only third-party script Flux runs, and it runs where it can
-reach nothing of the window's: in a hidden frame on an origin of its own, `flux-spotify://localhost`
-(`http://flux-spotify.localhost` on Windows), which the shell serves from the binary
-(`src-tauri/src/spotify.rs`; the page and its script are `src-tauri/spotify/`). The browser treats
-the frame as another site: its code can't open the window's storage (the DM keys in IndexedDB
-`flux-dm-keys`, the session token in `localStorage`) or cookies, nor touch the window's objects.
-
-- **Its policy.** The frame's page has a Content Security Policy of its own: its script, the SDK's
-  script and the SDK's player frame on `sdk.scdn.co`, and nothing else; no connections of any kind,
-  no workers, no forms. The window's policy allows no remote script at all.
-- **Its sandbox.** The frame may run scripts on its own origin and nothing more
-  (`sandbox="allow-scripts allow-same-origin"`: no popups, top navigation, forms or dialogs), and may
-  use `encrypted-media` and `autoplay`, which it passes on to the SDK's player frame, where Spotify's
-  DRM and playback run. A sandbox without `allow-same-origin` would give the frame an opaque origin,
-  but the player frame inherits it, and the SDK's script then can't reach its player frame at all
-  (it addresses its messages to `https://sdk.scdn.co`; Chromium also refuses EME there). A hidden
-  window instead would get Tauri's bridge, and need Tauri's IPC to talk to the main window.
-- **The protocol.** The window and the frame talk over `postMessage` in a few messages
-  (`src/stores/spotify/frame.ts` is the window's side, `src-tauri/spotify/player.js` the frame's):
-  the commands connect, disconnect, pause, resume, seek, volume and token, and the events sdk (the
-  SDK loaded), token-request, connected, ready, not-ready, state and error. The window takes only
-  messages from the frame's window, on the frame's origin, of a known type, each rebuilt from the
-  fields it may have (a device id, which goes into a Web API address, only of letters, digits, `-`
-  and `_`; artwork only on https); anything else is dropped. It sends commands to the frame's origin only, so a frame that
-  navigated elsewhere gets nothing. The frame takes commands only from the window that embeds it,
-  and sends only the state fields the window uses.
-- **What crosses.** The one thing of Flux's the frame is given is the Spotify access token, when the
-  SDK asks for one (requests while one is being fetched share it). Starting a track stays in the
-  window, which asks Spotify's Web API to play on the SDK's device, as before.
-- **Tauri's IPC.** Tauri counts a scheme the app registers as the app's own origin, so its
-  permissions can't tell an IPC request from the frame from the window's. What keeps the frame out:
-  on macOS and Linux Tauri puts its bridge, and the invoke key every request must carry, in the main
-  frame only (WKWebView offers its message handler to every frame, but Tauri drops a message without
-  the key); on every platform the frame's policy allows no connection to the IPC (`ipc:`,
-  `http://ipc.localhost`); and every command checks the caller's origin and refuses this one
-  ("Commands and permissions", above). On Windows WebView2 runs Tauri's bridge, key and all, in every
-  frame, this one included, so there the policy and that check stop it; the plugin calls main.json
-  grants have no such check, so for those the policy is what stops it (todo.md).
-
-`src/stores/__tests__/spotify-frame.test.ts` covers the protocol on both sides.
+`src/lib/__tests__/csp.test.ts` keeps both in step with the hosts the code loads from.
 
 ## Native voice engine (`crates/flux-voice`, `crates/flux-audio`)
 
@@ -353,33 +326,55 @@ The gateway is one WebSocket per client at `/gateway`. Messages are JSON objects
 `type`; the client-side union is in `src/types/shared.ts`, the server side in `ws/events/`.
 
 - **Client to server:** sending, editing and deleting channel messages (a poll is sent as a message),
-  typing, reactions, channel subscriptions (`join_channel`/`leave_channel`), DMs, voice room
-  join/leave, status and activity updates, room knocks, soundboard plays, Spotify playback control,
-  the calls' MLS messages (`e2ee_*`, see `docs/E2EE.md`), linking a computer to an account
-  (`dm_link`), pinning (`pin_message`/`unpin_message`), forwarding (`forward_message`), poll votes
-  and ending a poll (`poll_vote`, `poll_end`), and `ping`.
-- **Server to client:** the resulting messages, edits, deletions, reactions and typing; presence; room
+  typing, reactions, channel subscriptions (`join_channel`/`leave_channel`), read points (`ack`), DMs,
+  voice room join/leave, status and activity updates, room knocks, soundboard plays, the calls' MLS
+  messages (`e2ee_*`, see `docs/E2EE.md`), linking a computer to an account (`dm_link`), pinning
+  (`pin_message`/`unpin_message`), forwarding (`forward_message`), poll votes and ending a poll
+  (`poll_vote`, `poll_end`), and `ping`.
+- **Server to client:** the resulting messages, edits, deletions, reactions and typing; the user's own
+  read points (`read_state`) and notification settings saved on another device
+  (`notification_settings`); presence; room
   occupancy (`voice_state`) and room events (created, deleted, locked, knock, invite, forced move);
   member, profile, channel and server updates; threads started, changed and deleted (`thread_*`, see
-  "Threads"); sticker set changes (`stickers_changed`); Spotify queue and playback sync; soundboard
-  plays; the calls' MLS messages, relayed in order; DM key changes (`dm_key_changed`,
-  `dm_key_backup_changed`, `dm_key_share`) and linking messages (`dm_link`), relayed between one
-  user's own connections only; pins (`message_pin`); polls' voter counts and results (`poll_update`,
-  `poll_results`, to whom in "Polls").
+  "Threads"); sticker set changes (`stickers_changed`); each voice room's music (`music_state`, to the
+  people in it); soundboard plays; the calls' MLS messages, relayed in order; DM key changes
+  (`dm_key_changed`, `dm_key_backup_changed`, `dm_key_share`) and linking messages (`dm_link`),
+  relayed between one user's own connections only; pins (`message_pin`); polls' voter counts and
+  results (`poll_update`, `poll_results`, to whom in "Polls").
 - **Refusals** come back as an `error` event with a plain sentence and nothing else. The client logs
   them, except after a request the user should hear the answer to (pinning, forwarding): the next
   error within five seconds shows as a notice over the messages (`src/stores/chat/notice.ts`).
 - **State.** `GatewayState` holds the connected clients, which channels each one subscribes to, who is
   in which voice room, and room cleanup timers. All of it is in memory and resets with the process.
+- **Keepalive.** The server sends every connection a WebSocket ping every 30 seconds and closes one it
+  has heard nothing from (no frame of any kind, a pong included) for 75 seconds, as a disconnect: a
+  phone that slept or changed networks without closing would otherwise look connected, and keep its
+  own notifications from being sent. A connection that falls 8 MB behind on its events is closed too
+  (`ws/gateway/outbox.rs`).
 
 Channel messages are written through the gateway: the server validates and stores them, then broadcasts
-them to the channel's subscribers. Loading history, search and everything else go through REST.
+them to the channel's subscribers. A client without a socket (the iPhone's reply from a notification)
+sends with `POST /api/channels/{id}/messages` instead, which answers 201 with the message as history
+gives it and broadcasts it the same way (`src/sending.rs`). Loading history, search and everything else
+go through REST.
+
+A send may carry a `nonce` (1 to 64 of `[A-Za-z0-9_-]`; anything else is ignored), which makes it safe
+to repeat. Its `message` event carries the nonce to every subscriber. For two minutes the server
+remembers which message each user's nonce stored: the same nonce again, over the gateway or REST,
+stores nothing and answers with that message, its `message` event to the sending connection only (or
+200 over REST). A refused send answers `error {message, nonce}` to the sender. Two sends of one nonce
+at once store one message; the second waits for the first and gets it back.
 
 ## Messages, files and search
 
 - **Text channels** are stored in plaintext. That is deliberate: it enables server-side full-text search
   with SQLite FTS5 (`messages_fts`), with filters for sender, channel, content type, mentions and dates.
-  History pages are 50 messages, by cursor.
+  History pages are 50 messages, by cursor. A client catching up after a gap asks for what came
+  after a time instead (`?after=<createdAt>`): up to 100 newer messages, oldest first, in the same
+  page shape (polls as the reader may see them, the threads messages started), `cursor` then being
+  the newest one's `createdAt` for the next `after` (`after` goes alone: with `cursor` or `back_to`
+  it is a 400). `GET /api/messages/{id}` gives one message as history does, with its reactions, its
+  channel's name and its sender, to members of its channel only (404 to anyone else).
 - **Jumping to a message** (from a pin or a search result) is `jumpToMessage` in the chat store
   (`src/stores/chat/jump.ts`): it opens the channel, loads the history back to the message, and the
   list brings it into view and flashes it. The history comes in one request,
@@ -436,6 +431,59 @@ them to the channel's subscribers. Loading history, search and everything else g
 - **Direct messages** reach the server only as ciphertext (next section). DM search therefore runs on the
   client: it fetches the newest 500 messages of the conversation, without the search words, decrypts them
   and filters locally.
+- **Read state** (`src/read_states.rs`) is kept by the server, so reading on one device clears unread on
+  the others and a phone's badge can be counted. Each person has a read point per text channel and DM
+  (`read_states`): a message and its time. The gateway's `ack {channelId, messageId}`, or `POST
+  /api/channels/{id}/ack {messageId}` for a client without a socket, moves it to that message, never
+  back, and `read_state {channelId, lastReadAt, lastReadMessageId}` then goes to every connection of
+  theirs. A person's baseline (`read_baselines`) is set the first time their read state is asked for or
+  written; a channel without a read point reads as read up to it, so nothing old turned unread when
+  this began, and a channel made later counts from its first message. `GET /api/me/read-states` lists
+  every text channel and DM they can read with `unread` (a message from someone else after the read
+  point) and `mentions`: in a text channel, how many of those mention them by the desktop's rule
+  (`src/lib/mention.ts`: `@name`, `@everyone` or `@here`, any case, not glued to a word), counted over
+  at most the newest 500; in a DM, every message of the other person's after it, since a DM can't be
+  read for mentions.
+- **Notification settings** (`src/notification_settings.rs`) are kept on the server too, one document
+  per person: the desktop's notification store as it persists (`src/stores/notifications.ts`), with
+  the default level, each channel's and category's level (`all`, `only_mentions`, `none`, and
+  `default` for a channel), mutes (Unix ms until, or -1 for good) and mention mutes. `GET
+  /api/me/notification-settings` gives `{settings, stored}`, the defaults with `stored: false` for
+  someone who never saved. `PUT` takes the whole document, refuses unknown values, ids over 64
+  characters, maps over 500 entries and mutes that are neither a time nor -1 (400), and sends
+  `notification_settings {settings}` to the person's connections on their other sessions (their other
+  devices). The phone's pushes follow it.
+
+## Push notifications (`crates/server/src/push/`)
+
+The iPhone app is told of messages while it is away through Apple's push service (APNs).
+
+- **Devices.** The app registers its device token with `PUT /api/push/devices/{token} {environment}`
+  (64 to 200 hex digits; `sandbox` or `production`, the APNs environment it was built for), and
+  `DELETE` removes one of the caller's. A device belongs to the session that registered it
+  (`push_devices`, deleted with its session), so signing out stops that phone's notifications, as does
+  its session ending: ended sessions are deleted every six hours, and a device on one gets nothing
+  meanwhile. A token seen before under another session moves to the new one.
+- **Who.** For a channel message, each member but the sender who has a device, has no gateway connection
+  open, isn't on Do Not Disturb (the stored status) and whose notification settings call for it: the
+  channel's level (its own, else its category's, else the default, as the desktop resolves it) is `all`,
+  or `only_mentions` and the message mentions them by the read state's rule; never while the channel or
+  its category is muted, and a mention doesn't count where mentions are muted. For a DM, the other
+  person, unless they are connected or on Do Not Disturb.
+- **What.** Ids only, never a message's text: `{"aps": {"alert": {"title": "Flux", "body": "New
+  message"}, "sound": "default", "mutable-content": 1, "thread-id": <channel or DM id>, "badge": <the
+  person's mentions over all their read states>}, "flux": {"kind": "message" | "dm", "channelId",
+  "messageId"}}`. The app's notification extension fetches the message (`GET /api/messages/{id}`) and,
+  for a DM, decrypts it on the phone.
+- **How.** HTTP/2 to `api.push.apple.com` or `api.sandbox.push.apple.com` by the device's environment,
+  `POST /3/device/{token}` with `apns-push-type: alert`, `apns-priority: 10` and `apns-topic` (the
+  app's bundle id), authorised by a provider token: an ES256 JWT (`kid`, `iss` the team, `iat`) signed
+  with the .p8 key, used for 50 minutes. Apple answering 410, or 400 `BadDeviceToken` or
+  `DeviceTokenNotForTopic`, deletes the device; other failures are logged and dropped, with no retries.
+- **Settings.** `APNS_KEY_PATH`, `APNS_KEY_ID` and `APNS_TEAM_ID` turn it on, `APNS_TOPIC` names the app
+  (`me.athion.flux` by default), and `APNS_ORIGIN` replaces Apple's hosts for tests (which run a stand-in
+  that speaks HTTP/2 without TLS, `tests/common/apns.rs`). Without the key settings push is off, and the
+  server says so once at startup.
 
 ## Polls
 
@@ -489,7 +537,8 @@ routes in `src/routes/threads.rs`). Channels only: DMs are end-to-end encrypted 
   subscriptions and membership checks) works in it unchanged. The `threads` table adds what it
   started from (`starter_message_id`, unique: one thread per message, cleared when that message is
   deleted), who started it, when, its `message_count`, `last_message_at` and `archived_at`;
-  `thread_members` says who follows it: whoever started it or posted in it, and whoever chose to.
+  `thread_members` says who follows it: whoever started it or posted in it, and whoever chose to,
+  until it is archived.
   Deleting the parent channel deletes its threads with their messages and their rows in the search
   index (`db::delete_channel` follows `parent_id` down).
 - **Routes.** `POST /api/channels/{channelId}/threads` (`messageId`, `name`) starts one: any member,
@@ -497,24 +546,40 @@ routes in `src/routes/threads.rs`). Channels only: DMs are end-to-end encrypted 
   characters, the start of the message by default (past a reply's quote). `GET
   /api/servers/{serverId}/threads` lists the active ones with the caller's `following`, or, with
   `archived=true`, a page of 25 archived ones (`cursor` for the next), either only one channel's
-  with `channel_id`. `GET /api/threads/{threadId}` gives one with its starter message, `PATCH` renames
+  with `channel_id`, and only those whose names hold `q` (SQLite's `LIKE`: ASCII letters in any
+  case, `%` and `_` as typed). `GET /api/threads/{threadId}` gives one with its starter message, `PATCH` renames
   it (its creator or an admin) and `DELETE` deletes it (admins); `PUT` and `DELETE
   /api/threads/{threadId}/follow` follow and unfollow. `GET /api/servers/{serverId}/channels` never
   lists threads (older apps would show them as channels), and the channel routes don't edit, delete
   or reorder them.
+- **Who wrote last.** A thread carries `recentSenderIds`: the last three people who wrote in it,
+  each once by their latest message, the newest first, read from its messages
+  (`idx_messages_channel_time`) wherever a thread is read, so a message or a deletion changes them
+  in the same `thread_update` as the count.
 - **History pages** attach each starter message's thread (`thread`: its id, name, count, last
-  message time, archived and the rest), read per page in one query, as reactions are.
+  message time, archived, who wrote last and the rest), read per page in one query, as reactions
+  are.
 - **Gateway.** `thread_created`, `thread_update` (the whole thread: name, count, last message time,
-  starter, archived) and `thread_deleted` go to the server's members. A message in a thread updates
+  who wrote last, starter, archived) and `thread_deleted` go to the server's members. A message in a thread updates
   the thread's count and last message time in the same write as the message, and the sender follows
   it; the `thread_update` for that goes to the parent channel's subscribers, who show it under the
   starter message, before the message goes out. Deleting a message counts it out the same way. A new
   thread, and one a message brings back from the archive, gets the parent channel's subscribers as
   its own at once, so they hear its messages before their own `join_channel` arrives.
-- **Archive.** A thread without a message for three days is archived: a sweep on the server
-  (`threads::spawn_archiver`) looks every quarter of that time, at most every ten minutes, and tells
-  the members with a `thread_update`. Posting in an archived thread reopens it. The time is
-  `THREAD_ARCHIVE_AFTER_SECS` (259200), which tests and test stacks shorten.
+- **Cleaning up.** So the lists never pile up, and without deleting anything anyone wrote, each
+  server cleans up its old threads unless its admins turn it off (`servers.thread_cleanup`, on by
+  default; `PATCH /api/servers/{serverId}` with `threadCleanup`, admins only, recorded in the audit
+  log as a `server_update` and announced in `server_updated`). A sweep (`threads::clean_up`, run by
+  `threads::spawn_archiver`) archives a thread after a while without a message, by how alive it
+  was: two messages or fewer, a day; twenty or more, a week; the rest, three days. Archiving ends
+  following it for everyone (its `thread_members` go), so old threads leave no unread marks;
+  posting in an archived thread reopens it, and the one who posts follows it again. A thread with
+  no messages is deleted a day after its last (or its start), only if it still holds none at that
+  moment; the message it started from stays and loses its line. The members hear a `thread_update`
+  or a `thread_deleted`. The sweep looks every quarter of the base time, at most every ten
+  minutes. The base time (three days) is `THREAD_ARCHIVE_AFTER_SECS` (259200), which tests and
+  test stacks shorten; the day and the week are a third of it and seven thirds of it. With the
+  setting off nothing is archived or deleted on its own.
 - **The app.** `src/stores/chat/threads.ts` keeps the open server's threads, the ones the user
   follows, and the side panel's own messages, reactions, paging and uploads, apart from the
   channel's. `events.ts` hands it a thread's messages; edits, embeds, deletions and reactions reach
@@ -551,13 +616,13 @@ routes in `src/routes/threads.rs`). Channels only: DMs are end-to-end encrypted 
   message, pinning and unpinning messages, and ending someone else's poll early (`poll_end`), each
   by the message's author and channel or thread, never its text (a poll's question is its text);
   custom emoji added and deleted; stickers added, renamed and deleted; soundboard sounds added,
-  edited and deleted; renaming the server. Each entry holds who acted, the action, the target's
+  edited and deleted; renaming the server and turning its thread cleanup on or off. Each entry holds who acted, the action, the target's
   kind, id and name at the time (so it still reads after a rename or a deletion) and details as
   JSON (old and new values, a deleted category's channels, a thread's channel). A route calls
   `audit::record` once its change has succeeded; recording never fails the action, it only logs.
   What anyone may do, or what happens on its own, isn't recorded: a room's runner opening,
   renaming, locking or closing it, empty rooms cleaned up, threads started, renamed by whoever
-  started them or archived when quiet, a poll's author ending it. An admin changing or deleting a
+  started them, or archived or deleted by the cleanup, a poll's author ending it. An admin changing or deleting a
   room someone else runs is, and an admin renaming or deleting a thread someone else started: a
   thread is a channel, so those are `channel_update` and `channel_delete` with the target kind
   `thread`.
@@ -626,6 +691,14 @@ The client then announces the join on the gateway. The gateway's occupancy list 
 sidebar shows, and the join and leave events trigger the users' intro and exit sounds. Deafen state
 travels as LiveKit participant metadata in the voice room.
 
+A gateway connection that drops while in a room (rather than leaving, being moved, or its room being
+deleted) keeps its seat for 15 seconds, with no change anyone sees, so a phone switching networks
+doesn't leave and rejoin. The same person joining that room again from a new connection within them
+takes the seat back in its place in line, unannounced; with `resume: true` on the join it keeps the
+call's encryption leaf too, so nothing re-keys. With no rejoin, they leave as they did at once before.
+A connection whose session was signed out leaves at once. `docs/E2EE.md` ("How a change happens") has
+the rules.
+
 **Media.** Voice is mono Opus in VoIP mode at the channel's bitrate, with DTX when voice gating is on
 or the user asks for it, and in-band FEC, which libwebrtc turns on once the SFU reports loss, plus
 NACK retransmission. There is no RED: the LiveKit Rust SDK orders codecs only for video, so the desktop
@@ -642,18 +715,76 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
 - Push-to-talk and push-to-mute work from the app window everywhere, and globally through the
   shell's input hook (Windows) or event tap (macOS, with Input Monitoring).
 
-## Listening sessions, soundboard, emoji and stickers
+## Room music, soundboard, emoji and stickers
 
-- **Spotify.** Linking an account uses PKCE. The client creates the verifier, and
-  `POST /api/spotify/init-auth` keeps it under a state nonce. Spotify redirects to the server's callback,
-  or in the desktop app to the loopback listener, which forwards there. The server exchanges the code,
-  stores the tokens and refreshes them as needed. Each voice room can hold one listening session with
-  a shared queue in SQLite. Playback control and position sync travel over the gateway, and every
-  listener plays through their own Spotify Web Playback SDK (Spotify Premium), which runs in a
-  frame of its own ("The Spotify SDK's frame").
-- **YouTube.** Search and stream resolution use `yt-dlp` on the server. The server proxies the audio
-  (stream URLs are cached for 30 minutes), so clients play it in a plain `<audio>` element, and YouTube
-  tracks share the queue with Spotify tracks.
+- **Room music** (`crates/server/src/music/`, `src/stores/music/`). Every voice room plays the
+  owner's library first and YouTube for the rest: Opus 256 kbps to everyone, CD-quality FLAC to
+  whoever chooses lossless while the upload allows it. Anyone in the room searches, queues, plays,
+  pauses, seeks, skips and removes; there are no votes. Music is only for the people in the room:
+  every route checks that the caller is one of its voice participants.
+  - *The library.* The server reads Jellyfin (`JELLYFIN_URL`) as a user of its own (`JELLYFIN_TOKEN`:
+    not an administrator, its access the Music library) and keeps an index of every track and album
+    in memory, with Jellyfin's normalization gains, read again every 10 minutes. Search runs on it (every word must start a word of the title, an
+    artist or the album), and so does matching: a YouTube video of a song the library has (the same
+    title once edition and upload noise is stripped, an artist in common, lengths within 3 s) is
+    answered by the library's track instead, unless its link was pasted.
+  - *YouTube.* `yt-dlp` searches, and fetches each video's audio once into
+    `UPLOAD_DIR/music-cache/youtube` (2 GB at most, files unplayed for 7 days deleted), trying the
+    visionos client first (the default clients make a download wait out an ad); listeners stream that
+    copy. The next two YouTube entries are fetched ahead. The server updates `yt-dlp` daily.
+  - *The timeline.* The server owns each room's queue and timeline (`music_rooms`, one row per channel,
+    going with it): the server time at which the current track's position 0 plays, or the position
+    while paused. A library track starts once its Opus copy is made, YouTube's once it is fetched; new
+    tracks start a second ahead, so every listener buffers and starts together, and a track that ends
+    hands over to the next at that instant. Changes go to the room as `music_state`, and
+    the state goes with every voice join. An empty room pauses; a playing room nobody rejoins within 30
+    s of a restart pauses too. A YouTube video that can't be fetched is skipped with a notice; a library
+    the server can't stream pauses the room with one.
+  - *Listening.* Each client measures its clock against the server's (`GET /api/music/clock`, the
+    sample with the shortest round trip, every minute) and plays the current track in an `<audio>`
+    element, comparing it with the timeline five times a second: off by more than 300 ms it seeks, past
+    20 ms it plays up to 3% faster or slower until within 8 ms, and a rate change that hasn't closed a
+    third of the gap in four seconds becomes a seek. After each start or seek the element settles for
+    0.8 s (longer while a seek is still finding its place), and its readings then teach the player how
+    late this computer starts and seeks. A player that pays for a rate change (WebKit stalls about
+    200 ms each time it leaves rate 1) corrects by seeking only: at once when far off, past 60 ms no
+    more than every 3 s; the computer remembers that. The next track waits preloaded, and starts on its
+    own at the instant the last one ends.
+  - *Streams.* Each stream URL is signed for one listener (`/api/music/stream/<token>`, HMAC on a key
+    from `BETTER_AUTH_SECRET`, six hours) and works only while its track is the room's current or next
+    one, for someone still in the room: the next one's first 15 seconds at once, a request past them
+    waiting until it is current. Bytes go out paced in 16 KB pieces: three seconds of audio at once
+    (256 KB at least, which lets a browser seeking in an Ogg file bisect it fast), then 1.25 times the
+    audio's rate. A stream that errors, or stands still for five seconds with nothing coming (ten at
+    most), is asked for again and plays on from the room's place.
+  - *Copies.* The server makes what it streams of a library track with ffmpeg (`FFMPEG`), from the
+    original fetched from Jellyfin, and keeps it in `UPLOAD_DIR/music-cache/copies` (4 GB at most,
+    unplayed for 7 days deleted): Opus at 256 kbps (stereo, 48 kHz, full band, no processing) for
+    every track that plays, the next two made ahead; and for lossless listeners FLAC in an MP4 whose
+    index comes first, so a seek is one request: a CD-quality original's frames as they are, or
+    hi-res, multichannel, ALAC or WAV brought down to 16 bits at 44.1 kHz (that family) or 48,
+    stereo, resampled with soxr where ffmpeg has it and dithered (high-passed triangular). A lossy
+    original (MP3, AAC) goes out as it is; a copy that can't be made falls back to the original
+    through Jellyfin.
+  - *Quality.* Each listener chooses lossless or not (the player's switch, Settings, Voice & Audio).
+    Lossless is granted while the room's lossless listeners fit the upload budget, counted at the
+    rate streams are sent (`MUSIC_UPLOAD_KBPS`, 10,000 by default: eight listeners of a 1 Mbps file),
+    and while no screen share is live: the server asks LiveKit (`ListRooms`) every 5 s while music
+    plays whether a screen room has someone publishing, and tells the rooms when that changes. A
+    lossless listener past the budget, during a share, or whose connection can't keep up gets Opus,
+    and the player says why. Can't keep up: over ten to twenty seconds of play, the element stood
+    still more than 15% of the time while its data kept coming (a seek finding its place isn't
+    counted; standing still with nothing coming is the server or the connection gone, which no
+    lower quality mends). A player that can't play Ogg Opus (WebKit before Safari 18.4) gets
+    lossless. YouTube is whatever YouTube gives.
+  - *Loudness.* Each track plays at the gain that brings it to -18 LUFS (Jellyfin's for the library,
+    the track's or, beside a track of its album, the album's; the server measures YouTube audio with
+    ffmpeg's EBU R128 meter), as one multiplier on the element's volume, never above the track's own
+    level, with no limiter or compressor. Music plays through the webview, so the native voice
+    engine's echo canceller doesn't hear it, and deafening silences it.
+  - *Missing songs.* An admin can ask for a YouTube track's album (`ATHION_BOOKS_URL`): MusicBrainz
+    names the album, and athion-books files it as `mb:<release-group>` under the Jellyfin user Flux uses,
+    pending the owner's approval in Volumes.
 - **Soundboard.** Owners and admins upload short clips to the community. Playing one broadcasts it to
   the room, and members can favorite sounds.
 - **Emoji.** Custom emoji are per community; both custom and standard emoji can be favorited.
@@ -713,8 +844,10 @@ routes answer 404.
 ## iPhone app (`ios/`)
 
 SwiftUI for iOS 18 and later, generated with XcodeGen from `ios/project.yml` (bundle `me.athion.flux`,
-team 8656625Z2P). It has Athion sign-in, the channel list, history and live messages, sending and
-reactions; voice, DMs and push come later.
+team 8656625Z2P). It has Athion sign-in, the channel list with unread and mention counts, history and
+live messages, formatting, sending, uploads, link embeds, replies, editing and deleting, reactions,
+@ and :emoji: suggestions, search, typing, presence, status, notification settings, stickers,
+forwarded messages and polls; voice, DMs and push come later.
 
 - **FluxKit** (`ios/FluxKit`) is a Swift package whose tests run on the Mac with `swift test`.
   `FluxProtocol` holds the server's JSON (models, gateway events both ways, REST) and the gateway
@@ -722,6 +855,12 @@ reactions; voice, DMs and push come later.
   reactions. It merges REST pages and gateway events by message id, as the desktop's store does. The
   decoding tests read fixtures recorded from a real server (`ios/scripts/record-fixtures.mjs`). With
   `FLUX_TEST_SERVER` set, live tests run two people through a development server.
+- **The contract.** `Fixtures/contract` holds one example of every gateway event and REST answer the
+  app reads, and the push payload, written by the server's own test
+  (`crates/server/tests/contract_fixtures_test.rs`) from a server driven as the apps drive it, with
+  ids, tokens and times replaced by fixed ones. With `UPDATE_FIXTURES=1` it writes them; otherwise
+  it fails when the server sends anything else, so a change of shape on the server can't reach the
+  phone unnoticed.
 - **Sign-in** is the desktop's Athion flow (`/api/auth/sso/initiate`, then `/poll` every two seconds).
   - Athion's page opens in `ASWebAuthenticationSession`, which shares Safari's cookies. Athion's page
     ends on "You can close this tab", so the app closes the sheet itself when the poll returns the
@@ -733,8 +872,37 @@ reactions; voice, DMs and push come later.
     goes out every 20 seconds and must be answered within 10.
   - Reconnecting: with backoff from 0.5 to 30 seconds, and at once when the network changes or the app
     returns to the screen. The socket is closed cleanly when the app leaves the screen.
-  - On every connect the app joins every text channel, as the desktop does, and reloads the open
-    channel.
+  - On every connect the app joins every text channel, as the desktop does, and the open channel
+    catches up from its newest message (`?after=`, a page at a time).
+  - Every send carries a nonce, so a repeat after a reconnect isn't stored twice. Events the app
+    doesn't know (threads, the audit log) decode as `.other` and are ignored, and a part of a message
+    in a shape it can't read (a forward, a poll) is dropped without losing the message.
+- **Read state** is the server's (`GET /api/me/read-states`, the `read_state` event and the `ack` the app
+  sends), so reading on the phone clears the desktop and the other way round. Notification settings
+  are the desktop's document, kept on the server (`/api/me/notification-settings`): what each channel
+  notifies about, and what is muted.
+- **Message text.** `Markdown` in FluxChat is a port of `src/lib/markdown.ts`, function for function and
+  by UTF-16 offset as JavaScript counts. It is held to cases written by the desktop's own parser:
+  `ios/scripts/markdown-cases.mjs` bundles it with esbuild, runs it over the desktop's formatting tests'
+  inputs and a corpus, and writes `Fixtures/markdown-cases.json`. When the desktop's rules change, run
+  the script and `swift test` names what moved. `Content` ports `renderMessageContent` (links,
+  mentions, custom emoji inside the formatting) and the rule that a link a spoiler hides gets no embed;
+  `Replies` and `Mentions` port the reply quotes and `mention.ts`.
+- **Files.** Picked photos, camera shots, videos and files upload at once (`POST /api/upload`, streamed
+  from disk) and Send names them. `UploadPrep` makes them readable everywhere: HEIC as JPEG, video as
+  H.264, and no location in either; its tests check both on real files. In messages they are laid
+  out as the desktop lays them out, and open full screen, in the system player or in Quick Look.
+- **Link embeds** follow the desktop's `layout.ts`: images through the server's media proxy at the
+  width shown, cards, GIFs muted on a loop, and YouTube, Vimeo, Spotify and SoundCloud players framed
+  from the server's origin as the desktop frames them. Links from before embeds are asked for one by
+  one (`/api/link-preview`).
+- **Opening offline.** Going to the background saves the community, its channels, members, emoji,
+  read state and each open channel's newest 50 messages to the caches folder; the next launch shows
+  them at once and the server's answers replace them. The file is the account's own and is deleted
+  on sign-out.
+- **The contract.** The server records what it sends (`Fixtures/contract/`, written by its
+  `contract_fixtures_test`), and `ContractTests` reads every file as the phone reads it, so a change
+  the phone can't read fails in `swift test`.
 - **The message list** is a collection view drawn upside down, with rows in SwiftUI
   (`UIHostingConfiguration`). It opens at the newest message, and older pages load above it without
   moving what is on screen.
@@ -745,15 +913,22 @@ reactions; voice, DMs and push come later.
   - The app icon is the desktop's mark (`ios/scripts/app-icon.swift`).
 - **Checking it.** `ios/scripts/selftest.sh` regenerates the project and starts a private server with a
   fake Athion on 127.0.0.1:5250 and 5251 (`ios/scripts/devstack.sh`). It then runs FluxKit's tests and
-  the app's end-to-end UI test in a simulator, and prints `failures=0`. Debug builds talk to
+  the app's end-to-end UI tests in a simulator, and prints `failures=0`. Tests make no sound: the
+  simulator's keyboard clicks and lock sound are off, and the app runs with `-FluxSilent` (videos
+  muted, web players unable to start). Debug builds talk to
   127.0.0.1:5250 (`-FluxServerURL` points them elsewhere); release builds talk to flux.athion.me.
 
 ## Deployment and releases
 
-- **Server.** `Dockerfile` builds a slim image containing `flux-server` and `yt-dlp`, and
+- **Server.** `Dockerfile` builds a slim image containing `flux-server`, `yt-dlp` and Deno (the
+  JavaScript runtime yt-dlp needs for YouTube), and
   `docker-compose.yml` runs it next to LiveKit with settings from `.env`. The image's dependency layer
   stays cached until a manifest changes; both containers keep at most five 10 MB log files and have
   health checks. The README lists the ports and required variables.
+- **TURN.** LiveKit runs without TURN: media needs UDP 50000-50060 or TCP 7881 to reach it. If phones
+  on networks that block both can't join calls, enable LiveKit's built-in TURN over TLS (`turn:` in
+  `livekit-server/livekit.yaml`: `enabled: true`, a `domain` with a certificate, `tls_port: 5349` or
+  443 behind Caddy's TLS passthrough) and open that port; clients then fall back to it on their own.
 - **Desktop app.** Pushing a `v*` tag runs `.github/workflows/release.yml`. It builds the Windows NSIS
   installer and the macOS DMG, signs the updater artifacts with the minisign key whose public half is in
   `tauri.conf.json`, and publishes a GitHub release with `latest.json`. Beta and RC tags become
@@ -774,9 +949,7 @@ reactions; voice, DMs and push come later.
   computers a backup key, put a key in its history or link a computer (`docs/E2EE.md`, "What it
   protects").
 - The webviews run under a Content Security Policy ("Content Security Policy", above): no inline or
-  remote script, and nothing reached outside the server and the listed hosts. The Spotify SDK, the
-  one third-party script, runs in a frame on an origin of its own, without the window's storage or
-  Tauri's IPC ("The Spotify SDK's frame").
+  remote script, and nothing reached outside the server and the listed hosts.
   Message bodies render as HTML, so a script that got past it could still use the DM keys while it
   runs: the device keys can't be exported, but the ring and the backup key can be read.
 - Text channel messages are stored in plaintext on the server, by design.

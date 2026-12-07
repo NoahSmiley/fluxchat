@@ -18,17 +18,10 @@ mod hold_channel;
 mod idle;
 mod ipc_origin;
 mod logs;
-mod oauth;
 mod popout;
 mod reach;
-mod spotify;
 mod updater;
 mod voice;
-
-/// The schemes the shell serves besides Tauri's: the Spotify SDK's frame (spotify.rs).
-fn protocols<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
-    builder.register_uri_scheme_protocol(spotify::SCHEME, |_, request| spotify::serve(&request))
-}
 
 pub fn run() -> tauri::Result<()> {
     logs::install();
@@ -40,7 +33,7 @@ pub fn run() -> tauri::Result<()> {
         context.config().product_name.as_deref().unwrap_or("Flux"),
     );
 
-    let builder = protocols(tauri::Builder::default())
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(dm_keys::KeyFiles::default())
@@ -56,7 +49,6 @@ pub fn run() -> tauri::Result<()> {
             dm_keys::write_recovery_key_file,
             idle::get_system_idle_ms,
             logs::native_logs,
-            oauth::start_oauth_listener,
             popout::open_popout_window,
             updater::check_for_update,
             updater::download_and_install_update,

@@ -54,7 +54,9 @@ CREATE TABLE IF NOT EXISTS "servers" (
     -- Unused since invite codes went (the one server gets 'none'). SQLite
     -- cannot drop a UNIQUE column in place, so it stays.
     invite_code TEXT UNIQUE NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    -- Old threads are archived and empty ones deleted on their own (crate::threads::clean_up).
+    thread_cleanup INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS "channels" (
@@ -199,6 +201,46 @@ CREATE TABLE IF NOT EXISTS "dm_key_shares" (
 );
 CREATE INDEX IF NOT EXISTS idx_dm_key_shares_recipient ON dm_key_shares(recipient_id, dm_channel_id);
 
+-- Read state (src/read_states.rs): how far each person has read each text channel and DM.
+-- channel_id is either kind of channel's id, so no foreign key reaches it. Acks move a read point
+-- forward only.
+CREATE TABLE IF NOT EXISTS "read_states" (
+    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    channel_id TEXT NOT NULL,
+    last_read_at TEXT NOT NULL,
+    last_read_message_id TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, channel_id)
+);
+
+-- When each person's read state began (the first time it was asked for or written): a channel
+-- with no read point reads as read up to it.
+CREATE TABLE IF NOT EXISTS "read_baselines" (
+    user_id TEXT PRIMARY KEY REFERENCES "user"(id) ON DELETE CASCADE,
+    at TEXT NOT NULL
+);
+
+-- Each person's notification settings (src/notification_settings.rs): the desktop's notification
+-- store as JSON, the whole document at once.
+CREATE TABLE IF NOT EXISTS "notification_settings" (
+    user_id TEXT PRIMARY KEY REFERENCES "user"(id) ON DELETE CASCADE,
+    settings TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+-- The iPhone app's APNs device tokens (src/push/), each bound to the session that registered it:
+-- signing out, or the session ending and being pruned, takes the device with it.
+CREATE TABLE IF NOT EXISTS "push_devices" (
+    token TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL REFERENCES "session"(id) ON DELETE CASCADE,
+    environment TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_push_devices_user ON push_devices(user_id);
+CREATE INDEX IF NOT EXISTS idx_push_devices_session ON push_devices(session_id);
+
 CREATE TABLE IF NOT EXISTS "attachments" (
     id TEXT PRIMARY KEY,
     message_id TEXT REFERENCES "messages"(id) ON DELETE CASCADE,
@@ -292,31 +334,12 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
     tokenize='porter unicode61'
 );
 
--- Spotify / YouTube group listening.
-CREATE TABLE IF NOT EXISTS "listening_sessions" (
-    id TEXT PRIMARY KEY,
-    voice_channel_id TEXT NOT NULL,
-    host_user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
-    current_track_uri TEXT,
-    current_track_position_ms INTEGER DEFAULT 0,
-    is_playing INTEGER DEFAULT 0,
-    created_at TEXT NOT NULL,
+-- Each voice room's music: its queue and timeline as JSON (crate::music::room). Goes with
+-- the channel.
+CREATE TABLE IF NOT EXISTS "music_rooms" (
+    channel_id TEXT PRIMARY KEY REFERENCES "channels"(id) ON DELETE CASCADE,
+    state TEXT NOT NULL,
     updated_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS "session_queue" (
-    id TEXT PRIMARY KEY,
-    session_id TEXT NOT NULL REFERENCES "listening_sessions"(id) ON DELETE CASCADE,
-    track_uri TEXT NOT NULL,
-    track_name TEXT NOT NULL,
-    track_artist TEXT NOT NULL,
-    track_album TEXT,
-    track_image_url TEXT,
-    track_duration_ms INTEGER NOT NULL,
-    added_by_user_id TEXT NOT NULL,
-    position INTEGER NOT NULL,
-    created_at TEXT NOT NULL,
-    source TEXT NOT NULL DEFAULT 'spotify'
 );
 
 -- Polls (crate::polls), in channels only: the message's content is the question. answers is a

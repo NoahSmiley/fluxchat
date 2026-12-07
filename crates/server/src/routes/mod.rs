@@ -5,14 +5,16 @@ pub mod emojis;
 pub mod files;
 pub mod keys;
 pub mod messages;
+pub mod music;
+pub mod notification_settings;
+pub mod push;
+pub mod read_states;
 pub mod servers;
 pub mod soundboard;
-pub mod spotify;
 pub mod stickers;
 pub mod threads;
 pub mod users;
 pub mod voice;
-pub mod youtube;
 
 use axum::{
     extract::DefaultBodyLimit,
@@ -97,13 +99,24 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route(
             "/channels/{channelId}/messages",
-            get(messages::list_messages),
+            get(messages::list_messages).post(messages::send_message),
+        )
+        .route("/channels/{channelId}/ack", post(read_states::ack))
+        .route("/me/read-states", get(read_states::list))
+        .route(
+            "/me/notification-settings",
+            get(notification_settings::get).put(notification_settings::put),
+        )
+        .route(
+            "/push/devices/{token}",
+            put(push::put_device).delete(push::delete_device),
         )
         .route(
             "/servers/{serverId}/messages/search",
             get(messages::search_server_messages),
         )
         .route("/messages/reactions", get(messages::get_reactions))
+        .route("/messages/{messageId}", get(messages::get_message))
         .route("/dms", get(dms::list_dms).post(dms::create_dm))
         .route("/dms/{dmChannelId}/messages", get(dms::list_dm_messages))
         .route(
@@ -137,31 +150,20 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/profile-images/{name}", get(files::serve_profile_image))
         .route("/link-preview", get(files::link_preview))
         .route("/embed-media/{id}", get(files::embed_media))
-        .route("/spotify/auth-info", get(spotify::get_auth_info))
-        .route("/spotify/init-auth", post(spotify::init_auth))
-        .route("/spotify/callback", get(spotify::spotify_callback_get))
-        .route("/spotify/unlink", post(spotify::unlink_spotify))
-        .route("/spotify/token", get(spotify::get_token))
-        .route("/spotify/search", get(spotify::search_tracks))
-        .route("/spotify/sessions", post(spotify::create_session))
+        .route("/music/clock", get(music::clock))
+        .route("/music/rooms/{channelId}", get(music::room))
+        .route("/music/rooms/{channelId}/search", get(music::search_library))
+        .route("/music/rooms/{channelId}/youtube", get(music::search_youtube))
+        .route("/music/rooms/{channelId}/queue", post(music::add))
         .route(
-            "/spotify/sessions/channel/{voiceChannelId}",
-            get(spotify::get_session),
+            "/music/rooms/{channelId}/queue/{entryId}",
+            delete(music::remove),
         )
-        .route(
-            "/spotify/sessions/{sessionId}/queue",
-            post(spotify::add_to_queue),
-        )
-        .route(
-            "/spotify/sessions/{sessionId}/queue/{itemId}",
-            delete(spotify::remove_from_queue),
-        )
-        .route(
-            "/spotify/sessions/{sessionId}/end",
-            delete(spotify::delete_session),
-        )
-        .route("/youtube/search", get(youtube::search))
-        .route("/youtube/audio/{videoId}", get(youtube::stream_audio))
+        .route("/music/rooms/{channelId}/control", post(music::control))
+        .route("/music/rooms/{channelId}/stream", post(music::stream_url))
+        .route("/music/rooms/{channelId}/request", post(music::request_album))
+        .route("/music/stream/{token}", get(music::stream_audio))
+        .route("/music/art/{imageId}", get(music::art))
         .route(
             "/servers/{serverId}/soundboard",
             get(soundboard::list_sounds).post(soundboard::create_sound),

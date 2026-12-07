@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-use crate::models::{Attachment, Channel, DmMessage, Message, QueueItem, VoiceParticipant};
+use crate::models::{Attachment, Channel, DmMessage, Message, VoiceParticipant};
+use crate::music::RoomView;
 
 /// What a user is doing, such as the game they are playing or song they are
 /// listening to.
@@ -17,29 +18,6 @@ pub struct ActivityInfo {
     pub duration_ms: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress_ms: Option<i64>,
-}
-
-/// A playback change in a listening session, relayed to the other listeners.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PlaybackControl {
-    pub session_id: String,
-    /// `play`, `pause`, `seek` or `skip`.
-    pub action: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub track_uri: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub position_ms: Option<i64>,
-    #[serde(default = "crate::models::default_track_source")]
-    pub source: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub track_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub track_artist: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub track_image_url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub track_duration_ms: Option<i64>,
 }
 
 /// Someone to add to a call's MLS group, with their KeyPackage (docs/E2EE.md).
@@ -79,6 +57,10 @@ pub enum ClientEvent {
         /// A poll (crate::polls): the message's content is then its question.
         #[serde(default)]
         poll: Option<crate::polls::NewPoll>,
+        /// Names the send so it can be repeated safely (crate::sending): 1 to 64 of
+        /// `[A-Za-z0-9_-]`. Anything else is ignored, as if absent.
+        #[serde(default, deserialize_with = "crate::sending::lenient_nonce")]
+        nonce: Option<String>,
     },
     EditMessage {
         message_id: String,
@@ -111,6 +93,11 @@ pub enum ClientEvent {
         message_id: String,
         emoji: String,
     },
+    /// The user has read a text channel or DM up to this message (crate::read_states).
+    Ack {
+        channel_id: String,
+        message_id: String,
+    },
     JoinDm {
         dm_channel_id: String,
     },
@@ -127,12 +114,16 @@ pub enum ClientEvent {
         id: Option<String>,
     },
     /// `action` is `join` or `leave`. A join must carry `e2ee`, the call
-    /// protocol the client speaks (`crate::e2ee::PROTOCOL`).
+    /// protocol the client speaks (`crate::e2ee::PROTOCOL`). `resume` on a join
+    /// takes over the user's own seat in the channel, with its MLS leaf, after
+    /// their connection dropped (ws::gateway::voice).
     VoiceStateUpdate {
         channel_id: String,
         action: String,
         #[serde(default)]
         e2ee: u32,
+        #[serde(default)]
+        resume: bool,
     },
     PlaySound {
         channel_id: String,
@@ -141,7 +132,6 @@ pub enum ClientEvent {
     RoomKnock {
         channel_id: String,
     },
-    SpotifyPlaybackControl(PlaybackControl),
     UpdateActivity {
         activity: Option<ActivityInfo>,
     },
@@ -220,6 +210,9 @@ pub enum ServerEvent {
         message: Box<Message>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<Attachment>,
+        /// The nonce the send carried, if it had one (crate::sending).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        nonce: Option<String>,
     },
     MessageEdit {
         message_id: String,
@@ -256,6 +249,17 @@ pub enum ServerEvent {
     },
     DmMessage {
         message: DmMessage,
+    },
+    /// The user's read point in a text channel or DM moved (crate::read_states), to all of their
+    /// connections.
+    ReadState {
+        channel_id: String,
+        last_read_at: String,
+        last_read_message_id: String,
+    },
+    /// The user saved their notification settings on another device (crate::notification_settings).
+    NotificationSettings {
+        settings: crate::notification_settings::NotificationSettings,
     },
     /// Other users see an `invisible` user as `offline`.
     Presence {
@@ -298,6 +302,8 @@ pub enum ServerEvent {
     ServerUpdated {
         server_id: String,
         name: String,
+        /// Old threads are cleaned up automatically.
+        thread_cleanup: bool,
     },
     MemberJoined {
         server_id: String,
@@ -361,24 +367,10 @@ pub enum ServerEvent {
         target_channel_id: String,
         target_channel_name: String,
     },
-    SpotifyQueueUpdate {
-        session_id: String,
-        voice_channel_id: String,
-        queue_item: QueueItem,
-    },
-    SpotifyQueueRemove {
-        session_id: String,
-        voice_channel_id: String,
-        item_id: String,
-    },
-    SpotifyPlaybackSync {
-        voice_channel_id: String,
-        #[serde(flatten)]
-        playback: PlaybackControl,
-    },
-    SpotifySessionEnded {
-        session_id: String,
-        voice_channel_id: String,
+    /// A voice room's music (crate::music), to the people in it.
+    MusicState {
+        channel_id: String,
+        state: Box<RoomView>,
     },
     /// The calls' MLS messages (docs/E2EE.md), sent only to the voice
     /// connection in `channel_id`. The first person in creates the group
@@ -478,7 +470,20 @@ pub enum ServerEvent {
         server_id: String,
         starter_message_id: Option<String>,
     },
+    /// What the connection asked for was refused. A refused send carries its nonce, if it had one.
     Error {
         message: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        nonce: Option<String>,
     },
+}
+
+impl ServerEvent {
+    /// An error that answers no send.
+    pub fn error(message: impl Into<String>) -> Self {
+        Self::Error {
+            message: message.into(),
+            nonce: None,
+        }
+    }
 }

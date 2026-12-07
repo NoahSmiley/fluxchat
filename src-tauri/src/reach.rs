@@ -1,7 +1,7 @@
 //! Where the app's native side may send things the webview hands it: only to servers the window's
 //! own Content Security Policy lets it reach (`connect-src` of tauri.conf.json's `csp`, or `devCsp`
-//! in development builds). A page or frame that reached a command can't point the microphone, the
-//! screen or an OAuth code anywhere else.
+//! in development builds). A page or frame that reached a command can't point the microphone or the
+//! screen anywhere else.
 
 use std::collections::HashMap;
 use tauri::utils::config::{Csp, CspDirectiveSources};
@@ -45,25 +45,6 @@ pub fn allowed(url: &str, csp: &Csp, schemes: &[&str]) -> bool {
         })
 }
 
-/// Whether `url` is the Flux server itself: one `csp` lets the window reach over `http:`/`https:`
-/// (its API) and, on the same host and port, over `ws:`/`wss:` (its gateway). Other HTTP sources the
-/// window may reach (Spotify's API) aren't the Flux server.
-pub fn flux_server(url: &str, csp: &Csp) -> bool {
-    let Ok(parsed) = Url::parse(url) else {
-        return false;
-    };
-    let gateway = match parsed.scheme() {
-        "https" => "wss",
-        "http" => "ws",
-        _ => return false,
-    };
-    let mut socket = parsed.clone();
-    if socket.set_scheme(gateway).is_err() {
-        return false;
-    }
-    allowed(url, csp, &["http", "https"]) && allowed(socket.as_str(), csp, &["ws", "wss"])
-}
-
 #[cfg(test)]
 pub mod tests {
     use super::*;
@@ -76,43 +57,9 @@ pub mod tests {
     }
 
     #[test]
-    fn release_builds_know_only_the_flux_server_as_flux() {
-        let csp = policy("csp");
-        for url in ["https://flux.athion.me", "https://flux.athion.me/", "https://flux.athion.me:443"] {
-            assert!(flux_server(url, &csp), "{url}");
-        }
-        for url in [
-            "http://flux.athion.me",
-            "wss://flux.athion.me",
-            "https://api.spotify.com",
-            "https://flux.athion.me:8443",
-            "https://flux.athion.me.evil.example",
-            "https://evil.example",
-            "https://user:pass@flux.athion.me",
-            "http://127.0.0.1:3001",
-            "not a url",
-            "",
-        ] {
-            assert!(!flux_server(url, &csp), "{url}");
-        }
-    }
-
-    #[test]
-    fn development_builds_know_only_the_local_server_as_flux() {
-        let csp = policy("devCsp");
-        assert!(flux_server("http://127.0.0.1:3001", &csp));
-        assert!(flux_server("http://localhost:3001", &csp));
-        // The dev server takes reloads over ws only; Spotify's API is not Flux.
-        assert!(!flux_server("http://localhost:1420", &csp));
-        assert!(!flux_server("https://api.spotify.com", &csp));
-        assert!(!flux_server("http://evil.example:3001", &csp));
-        assert!(!flux_server("https://flux.athion.me", &csp));
-    }
-
-    #[test]
     fn a_policy_without_connections_allows_none() {
         let csp = Csp::Policy("default-src 'self'; connect-src 'none'".into());
         assert!(!allowed("wss://flux.athion.me", &csp, &["wss"]));
-        assert!(!flux_server("https://flux.athion.me", &csp));
+        assert!(!allowed("https://flux.athion.me", &csp, &["https"]));
     }
 }

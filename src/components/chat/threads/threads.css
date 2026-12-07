@@ -1,5 +1,5 @@
-/* ── Threads: the panel beside the channel, the line under a message that started one, the sidebar's
-   rows and the header's list (docs/DESIGN.md, "Threads") ── */
+/* ── Threads: the panel beside the channel, the card under a message that started one, the nudge,
+   the sidebar's rows and the header's list (docs/DESIGN.md, "Threads") ── */
 
 /* The channel and its open thread side by side. Narrower than SIDE_BY_SIDE_MIN_PX (ThreadPanel.tsx)
    the thread lies over the channel, which stays laid out under it, inert, and comes back as it was. */
@@ -90,55 +90,140 @@
   color: var(--danger);
 }
 
-/* ── The line under a message that started a thread ── */
+/* ── Under a message that started a thread: a card, joined to the message by a spine ──
+   The spine is the reply quote's (chat-context.css), turned down: from under the author's avatar
+   (or the first line of a follow-up) down the gutter and into the card's middle. The card is the
+   last thing in its row, so its middle sits a fixed distance from the row's foot. */
+.msg {
+  --thread-line-h: 32px;
+  --thread-spine: color-mix(in srgb, var(--text-primary) 18%, transparent);
+}
+.thread-spine {
+  position: absolute;
+  top: calc(var(--space-0-5) + var(--leading-lg) + var(--space-1));
+  bottom: calc(var(--space-0-5) + var(--thread-line-h) / 2);
+  left: calc(var(--msg-pad-x) + var(--msg-avatar) / 2 - 0.75px);
+  width: calc(var(--msg-gutter) - var(--msg-pad-x) - var(--msg-avatar) / 2 - var(--space-1));
+  border-left: 1.5px solid var(--thread-spine);
+  border-bottom: 1.5px solid var(--thread-spine);
+  border-bottom-left-radius: var(--radius-sm);
+  pointer-events: none;
+}
+.msg[data-head] > .thread-spine {
+  top: calc(var(--space-1) + var(--space-0-5) + var(--msg-avatar) + var(--space-1));
+}
+.msg[data-head]:has(.msg-reply) > .thread-spine {
+  top: calc(var(--space-1) + var(--leading-sm) + var(--space-0-5) * 2 + var(--msg-avatar) + var(--space-1));
+}
+
 .thread-line {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  width: fit-content;
   max-width: 100%;
-  margin: var(--space-1) 0 0 calc(var(--space-1-5) * -1);
-  padding: var(--space-0-5) var(--space-1-5);
+  height: var(--thread-line-h);
+  margin-top: var(--space-1);
+  padding: 0 var(--space-3) 0 var(--space-2);
   font: inherit;
   font-size: var(--font-sm);
   line-height: var(--leading-sm);
-  color: var(--text-muted);
+  color: var(--text-secondary);
   text-align: left;
+  white-space: nowrap;
   background: none;
-  border: none;
-  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
   cursor: pointer;
-  transition: background-color var(--dur-1) var(--ease-out);
+  transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out);
 }
 .thread-line:hover {
   background: var(--bg-modifier-hover);
+  border-color: color-mix(in srgb, var(--text-primary) 16%, var(--border));
+}
+/* Open beside the channel: the active tint, as its sidebar row. */
+.thread-line[data-active] {
+  background: var(--bg-modifier-active);
 }
 .thread-line:focus-visible {
   outline-offset: -2px;
 }
 .thread-line-icon {
   flex: none;
-  width: 14px;
-  height: 14px;
+  width: var(--icon-dense);
+  height: var(--icon-dense);
+  color: var(--text-muted);
 }
 .thread-line-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
   font-weight: var(--weight-medium);
   color: var(--text-primary);
 }
-/* What you open: the accent, as a link. */
+/* The last few who wrote in it, overlapping. Each face but the last is cut where the next one
+   lies over it, so they read apart on any ground (a mask reads only alpha; the color is any
+   opaque one). */
+.thread-people {
+  --face: 18px;
+  --overlap: 5px;
+  --cut: calc(var(--face) / 2 + 1.5px);
+
+  display: flex;
+  flex: none;
+}
+.thread-people > .ui-avatar + .ui-avatar {
+  margin-left: calc(var(--overlap) * -1);
+}
+.thread-people > .ui-avatar:not(:last-child) {
+  -webkit-mask-image: radial-gradient(circle at calc(100% + var(--face) / 2 - var(--overlap)) 50%, transparent var(--cut), var(--text-primary) calc(var(--cut) + 0.5px));
+  mask-image: radial-gradient(circle at calc(100% + var(--face) / 2 - var(--overlap)) 50%, transparent var(--cut), var(--text-primary) calc(var(--cut) + 0.5px));
+}
 .thread-line-count {
   flex: none;
-  font-weight: var(--weight-medium);
-  color: var(--accent);
-}
-.thread-line:hover .thread-line-count {
-  color: var(--accent-hover);
 }
 .thread-line-time {
   flex: none;
+  color: var(--text-muted);
+}
+/* Something new for you in it: the count takes the accent and the name its weight. */
+.thread-line[data-unread] .thread-line-count {
+  font-weight: var(--weight-medium);
+  color: var(--accent);
+}
+.thread-line[data-unread] .thread-line-name {
+  font-weight: var(--weight-semibold);
+}
+
+/* ── Under a message collecting replies in the channel: Continue in a thread, muted until pointed at ── */
+.thread-nudge {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  width: fit-content;
+  margin: var(--space-1) 0 0 calc(var(--space-1-5) * -1);
+  padding: var(--space-0-5) var(--space-1-5);
+  font: inherit;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+.thread-nudge:hover {
+  color: var(--text-primary);
+  background: var(--bg-modifier-hover);
+}
+.thread-nudge:focus-visible {
+  outline-offset: -2px;
+}
+.thread-nudge svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
 }
 
 /* ── The sidebar: a channel's active threads under its row, indented and smaller ── */
@@ -153,7 +238,7 @@
   align-items: center;
   height: 24px;
   margin: 0 var(--space-2);
-  padding-left: calc(var(--channel-indent, 0px) + var(--space-4));
+  padding-left: calc(var(--channel-indent, 0px) + var(--space-1));
   color: var(--text-muted);
   border-radius: var(--radius-md);
   transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
@@ -172,6 +257,7 @@
 .thread-row-main {
   display: flex;
   align-items: center;
+  gap: var(--space-1-5);
   flex: 1;
   min-width: 0;
   height: 100%;
@@ -192,6 +278,16 @@
 .thread-row-name {
   flex: 1;
   min-width: 0;
+}
+/* The thread mark, as a voice channel's icon: muted, a step up when unread or open. */
+.thread-row-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+}
+.thread-row:is([data-unread], [data-active]) .thread-row-icon {
+  color: var(--text-secondary);
 }
 
 /* Unread: as a channel's, bold with the short pill on the column's edge. */
@@ -232,12 +328,9 @@
   flex-direction: column;
   padding: var(--space-1) 0;
 }
-.threads-list-section + .threads-list-section {
-  margin-top: var(--space-1);
-}
-.threads-list-label {
-  padding: var(--space-2) var(--space-3) var(--space-1);
-  color: var(--text-muted);
+.threads-list-rows {
+  display: flex;
+  flex-direction: column;
 }
 .threads-list-row {
   display: flex;
@@ -272,12 +365,69 @@
   color: var(--text-primary);
 }
 .threads-list-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
   font-size: var(--font-xs);
   line-height: var(--leading-xs);
   color: var(--text-muted);
 }
 .threads-list-more {
   padding: var(--space-1) var(--space-2) 0;
+}
+/* The way to the archived ones: a quiet row under the active ones, past a hairline. */
+.threads-list-foot {
+  margin-top: var(--space-1);
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--border);
+}
+.threads-list-archived {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: calc(100% - var(--space-2));
+  margin: 0 var(--space-1);
+  padding: var(--space-1-5) var(--space-2);
+  font: inherit;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.threads-list-archived:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+.threads-list-archived:focus-visible {
+  outline-offset: -2px;
+}
+.threads-list-archived svg {
+  width: var(--icon-dense);
+  height: var(--icon-dense);
+  color: var(--text-muted);
+}
+/* The archived ones: a way back, their name, and a search over their names. */
+.threads-list-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2) 0 var(--space-1);
+}
+.threads-list-title {
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+/* The field runs the list's width. */
+.threads-list-search {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-1) var(--space-2) var(--space-1-5);
 }
 .threads-list-loading {
   display: flex;

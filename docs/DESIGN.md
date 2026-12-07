@@ -140,8 +140,8 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   load messages." with Retry. Older messages load above what you are reading without moving it.
   Consecutive messages from one person within 5 minutes form a group: avatar, name and time once,
   follow-ups compact with the time in the gutter on hover. Day dividers. No card per message; hover
-  tints the row and shows a floating toolbar (react, reply, edit, and More with the rest of the
-  right-click menu, when there is any). Admins can delete anyone's message (More, the right-click
+  tints the row and shows a floating toolbar (react, reply, a thread in a channel, edit, and More
+  with the rest of the right-click menu, when there is any). Admins can delete anyone's message (More, the right-click
   menu, Backspace; not in search results), and the confirmation then names whose it is ("Delete
   maya's message"). A message that is only a link shows its embed in the
   link's place when the embed can stand in for it (media, or a card with a title). Photos sent
@@ -204,26 +204,70 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   that matched in `--selection` and show photos as 64px thumbnails. "Jump to message" on a result
   leaves the search for the message in its channel, however far back it is. A poll shows as its
   question after a small poll mark (16px, muted), without its card.
-- **Threads** (channels only) open in a 400px panel to the right of the channel, inside the chat
-  view, the channel narrowing beside it. Its 48px header has the thread's name, "in" its channel
-  muted, "Archived" once it is, Follow or Unfollow (a ghost button saying what it does), More
-  (Rename for its creator and admins, Delete for admins, last) and close. Under it, the message it
-  started from as it reads in the channel, without its actions (a muted line once deleted), then
-  its own messages in the same rows, and the shared composer. Where the chat view is narrower than
-  880px (the 940px window at the default sidebar) the thread takes the channel's place, its close
-  becoming a back arrow before its name; the channel stays laid out under it and comes back as it
-  was. Create thread in a channel message's menu (Open thread once it has one) opens the panel on
-  that message with a name field, the start of the message as its placeholder; the first message
-  starts the thread. Under a message that started one, a quiet line: the icon, the name, its count
-  in the accent (the part you open, "4 messages", "No messages yet"), the time of its last message
-  (the clock today, else the day) and "Archived" once it is. In the sidebar a text channel's active
-  threads sit under it, oldest first, in its slot (they fold and move with it): 24px rows, 12px
-  text a step further in, muted at rest, with a channel row's marks (unread bold with the pill on
-  the column's edge, mention counts, quieter with the channel's mute). The open thread takes the
-  active tint; the accent bar on the column's edge stays its channel's, so one row has it. The
-  threads button in the channel header lists its active threads, the most recently active first,
-  then archived ones 25 at a time. A search result from a thread says the thread's name, and
-  opens it beside its channel.
+- **Threads** (channels only) have a mark of their own wherever one shows (the message toolbar and
+  menus, the card under the message one started from, the header's button, the sidebar): lucide's
+  Workflow, a message with a line running into a second one, as a thread hangs from its message.
+  The speech bubbles stay with direct messages (two), text channels (one with lines) and Message
+  (one, empty).
+  - **Starting one.** Create thread sits on a channel message's hover toolbar right after Reply, and
+    T does the same on a message focused from the keyboard; once the message has a thread both say
+    Open thread instead. Either opens the panel on that message with a name field, the start of the
+    message as its placeholder; the first message starts the thread. The right-click menu has them
+    in the toolbar's order, and on a message with a thread, Follow thread or Unfollow thread right
+    after Open thread; More, which leaves out what the toolbar has, offers only that one. While you
+    reply to a channel's message, the reply bar offers Reply in thread (a small ghost button with
+    the mark, before the mention toggle): what you wrote moves to that message's thread, started
+    if it has none, led by "@tim " when the reply would have mentioned its author, and the
+    channel's field empties.
+  - **A nudge, never a popup.** A channel message that took three replies in the channel within the
+    last hour, and has no thread, shows one muted line where its card would hang: the mark (14px)
+    and "Continue in a thread", the body color on a tint when pointed at. It starts a thread from
+    that message as Create thread does, and goes once the message has one or the replies go quiet.
+    A reply counts toward the message its quote points to, found as a click on the quote finds it
+    (the quote's author and first words; `threads/nudge.ts`).
+  - **The panel** is 400px, to the right of the channel, inside the chat view, the channel
+    narrowing beside it. Its 48px header has the thread's name, "in" its channel muted, "Archived"
+    once it is, Follow or Unfollow (a ghost button saying what it does), More (Rename for its
+    creator and admins, Delete for admins, last) and close. Under it, the message it started from
+    as it reads in the channel, without its actions (a muted line once deleted), then its own
+    messages in the same rows, and the shared composer. Where the chat view is narrower than 880px
+    (the 940px window at the default sidebar) the thread takes the channel's place, its close
+    becoming a back arrow before its name; the channel stays laid out under it and comes back as it
+    was.
+  - **Under a message that started one** hangs a card, so a starter reads as one at a glance: a
+    1.5px spine, the reply quote's turned down (`--text-primary` at 18%), runs from under the
+    author's avatar (from under the first line of a follow-up) down the gutter and into the card's
+    middle. The card is 32px, a hairline box as wide as it needs: the mark (16px, muted), the name
+    when someone gave one (a name that is only the start of the message isn't said again under
+    it), the last three people who wrote in it (18px faces overlapping by 5px, each cut where the
+    next lies over it), the count ("4 messages", "No messages yet") in `--text-secondary`, the time
+    of the last message (the clock today, else the day) and "Archived" in muted text. No color at
+    rest: once there is something new in it for you (you follow it, or someone mentioned you
+    there) the count takes the accent and the name its weight. Hover tints it and firms its edge;
+    the open thread's card takes the active tint, as its sidebar row.
+  - **Old threads clean themselves up**, so neither list piles up and nothing anyone wrote is lost:
+    a thread quiet for a day (two messages or fewer), three days, or a week (twenty or more) is
+    archived, leaving the sidebar and the header's list for Archived threads, and following it
+    ends, so it leaves no unread mark; its next message brings it back. A thread nobody wrote in is
+    deleted after a day; the message it started from stays, without a card. An archived thread's
+    card stays under its starter with "Archived" and still opens it. Settings, Overview has it under
+    a Threads label: "Clean up old threads automatically", a switch on by default that admins turn
+    off (members see it, disabled), with what it does said under it; turning it off or on
+    shows in the audit log ("noah turned off automatic thread cleanup").
+  - **In the sidebar** a text channel's active threads sit under it, oldest first, in its slot (they
+    fold and move with it): 24px rows, the mark at 14px a step in from the channel's name, then 12px
+    text, muted at rest, with a channel row's marks (unread bold with the pill on the column's
+    edge, mention counts, quieter with the channel's mute); the mark takes a step up with them. The
+    open thread takes the active tint; the accent bar on the column's edge stays its channel's, so
+    one row has it.
+  - **The threads button** in the channel header says how many of its threads are active, after
+    the mark in medium tabular numbers (none at 0). It opens a 320px list of them, the most recently
+    active first, each its name over its faces (16px), its count and its last message's time, then,
+    past a hairline, one quiet row: "Archived threads" with a chevron. That view has a back arrow
+    before its name, a search field over the archived threads' names (searched as you stop typing)
+    and the list, 25 at a time with Show more; with none, one line ("No archived threads in
+    general.", "No archived threads match."). With no active threads the list says how to start
+    one. A search result from a thread says the thread's name, and opens it beside its channel.
 - **Jumping to a message** (a search result, a pin, a forward's line) opens its channel, loads the
   history back to it (one request, the spinner at the top meanwhile) and brings it into view with
   the flash a reply quote's jump gives. The list stays whole down to the newest message, so "Jump to
@@ -326,6 +370,16 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
 - **Toasts and the floating stream** stay above the open view's bottom bar (the composer, or the
   call's controls), which MainLayout reports as `--main-floor`, so they never cover Send or
   Disconnect.
+- **Music** (a room's Music tab): what plays for everyone beside one search and Up next. The search
+  lists the library's tracks first, under "In the library", with a neutral Lossless badge on lossless
+  files and "Not in the library" when it has none, then "YouTube" below. Under the track playing, in
+  a word, what plays: "Opus 256", "Lossless", a lossy original's "MP3 320", or the YouTube mark; the
+  file's own figures ("FLAC · 24-bit · 96 kHz") are the line's title. When lossless was chosen and
+  Opus comes, a few words say why ("upload full", "screen share on", "your connection" with Try
+  lossless in the accent). The Lossless switch sits quietly between the buttons and the volume, its
+  track the accent only when on, and the same choice is in Settings, Voice & Audio, "Room music". A
+  queued row says where it plays from (the badge or the mark) and who added it. What went wrong
+  lately ("Skipped ...") is one line in `--danger` under the title.
 - **Go live** in a short window (740px or less) puts the targets, smaller and two across, beside
   the choices, so every choice shows without scrolling.
 - **The pop-out viewer** is titled after whose screen it shows ("maya's screen") in the system's
@@ -341,11 +395,29 @@ only and portrait. It differs only where touch needs it:
 
 - Rows you tap are at least 44pt tall (channels, sheet actions). Reaction chips are 30pt rather than
   26.
-- A long press on a message opens a sheet: quick reactions (your favorites first), then Copy text. That
-  is where the desktop has the hover toolbar and the right-click menu. A reaction that is already yours
-  shows the accent edge in the sheet as on its chip, and a tap takes it back.
+- A long press on a message opens a sheet: quick reactions (your favorites first), then Reply, Edit
+  message and Delete message (your own; Delete in red, asked first in the desktop's words), and Copy
+  text. That is where the desktop has the hover toolbar and the right-click menu. A reaction that is
+  already yours shows the accent edge in the sheet as on its chip, and a tap takes it back.
+- Replying and editing put a bar over the field ("Replying to maya" with the mention toggle, or
+  "Editing message"), as the desktop's composer does. Editing a reply changes its own text; the
+  quote stays.
+- A spoiler is a block of the hover color until a tap on it shows it; each opens on its own, as on
+  the desktop.
 - Navigation is a stack: the community's channels, then a channel. The bar is the page's graphite with
   a hairline under it, titled in 15pt semibold. Categories are quiet folder rows above their channels.
+  Search and Members are icons in the bar; the account avatar holds status, the default for
+  notifications and Sign out.
+- A channel with something new is brighter, with a 4pt mark at the left edge, and mentions waiting
+  are a red count on the right; a muted channel is quieter. A long press on a channel marks it read,
+  mutes it, or picks what it notifies about.
+- Attach is a paperclip at the left of the field (Photos, Camera, Files). Picked files wait in a tray
+  above the text with their progress, and Send lights up once they are up.
+- Typing @ or :name lists what it could be above the field, people with their presence and a status
+  hint, as the desktop's suggestions do.
+- Photos, galleries, file cards, embeds and polls take the desktop's boxes, no wider than the text
+  column. A photo opens full screen (pinch, double-tap, swipe down to close, share); a video opens in
+  the system player; a file in Quick Look. YouTube and Vimeo play in the message after a tap.
 - Emoji in messages and reactions are the system's for now; Twemoji comes with the emoji picker.
 
 ## Removed
@@ -370,7 +442,8 @@ primitive's internals, they place it.
 - **Button** `variant` primary | secondary | ghost | danger, `size` sm | md | lg (28/32/40), `icon`,
   `iconEnd`, `loading`, `fullWidth`. **IconButton** needs `label` (accessible name and tooltip) and
   `icon`; `pressed` for toggles (mute, deafen), `shortcut="Mod+Shift+M"` adds the hint to the
-  tooltip. Sizes set the icon size (16/18/20), so pass lucide icons without `size`.
+  tooltip, `count` puts a number after the icon (it widens to hold it; none at 0). Sizes set the
+  icon size (16/18/20), so pass lucide icons without `size`.
 - **Tooltip** wraps one element that takes a ref. A `shortcut` reads `"Mod+K"` (Mod is ⌘ on macOS,
   Ctrl elsewhere). A keycap in text is a plain `<kbd>`.
 - **Toggle**, **Slider** (`showValue`, `formatValue`, `onCommit`), **Input** (`icon`, `invalid`),

@@ -4,7 +4,6 @@ mod forward;
 mod pins;
 mod polls;
 mod presence;
-mod spotify;
 mod voice;
 
 use axum::{
@@ -17,9 +16,13 @@ use axum::{
 };
 use futures::{stream::SplitSink, SinkExt, StreamExt};
 use serde::Deserialize;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::auth::{self, AuthUser};
+use crate::read_states;
+use crate::sending::Outgoing;
 use crate::ws::events::ClientEvent;
 use crate::ws::gateway::{ClientId, Outbox, OutboxReceiver};
 use crate::AppState;
@@ -86,12 +89,15 @@ async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser, session: S
     state.gateway.set_session(conn.id, session.clone()).await;
     close_if_signed_out(&state, &session, &outbox).await;
 
-    let mut send_task = tokio::spawn(write_events(sink, rx));
+    let heard = Arc::new(Heard::new());
+    let mut send_task = tokio::spawn(write_events(sink, rx, state.config.gateway_ping_every));
     let mut recv_task = tokio::spawn({
         let state = state.clone();
         let conn = conn.clone();
+        let heard = heard.clone();
         async move {
             while let Some(Ok(message)) = stream.next().await {
+                heard.now();
                 match message {
                     Message::Text(text) => match serde_json::from_str(&text) {
                         Ok(event) => dispatch(&state, &conn, event).await,
@@ -106,8 +112,11 @@ async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser, session: S
 
     // The connection is over when either direction ends; stop the other so no
     // events are handled for a client that is no longer registered. It is also
-    // over when the client stops reading and falls too far behind: dropping the
-    // socket closes it, and the client reconnects and loads what it missed.
+    // over when the client stops reading and falls too far behind, or when
+    // nothing has come from it (not even a pong) for the silence limit: a phone
+    // that slept or changed networks without closing. Dropping the socket closes
+    // it, and the client reconnects and loads what it missed.
+    let silence_limit = state.config.gateway_silence_limit;
     tokio::select! {
         _ = &mut send_task => recv_task.abort(),
         _ = &mut recv_task => send_task.abort(),
@@ -123,8 +132,50 @@ async fn run(socket: WebSocket, state: Arc<AppState>, user: AuthUser, session: S
             send_task.abort();
             recv_task.abort();
         }
+        () = heard.silent_for(silence_limit) => {
+            tracing::info!(
+                "Closing a connection of {}: nothing heard from it for {silence_limit:?}",
+                conn.user.id
+            );
+            send_task.abort();
+            recv_task.abort();
+        }
     }
-    presence::disconnect(&state, &conn).await;
+    // A signed-out session's connection leaves its call at once; any other that ends has
+    // dropped, and keeps its seat for a while (voice::hold_after_drop).
+    presence::disconnect(&state, &conn, outbox.revoked()).await;
+}
+
+/// When a connection last sent anything, a frame of any kind.
+struct Heard {
+    since: tokio::time::Instant,
+    /// Milliseconds after `since`.
+    last: AtomicU64,
+}
+
+impl Heard {
+    fn new() -> Self {
+        Self {
+            since: tokio::time::Instant::now(),
+            last: AtomicU64::new(0),
+        }
+    }
+
+    fn now(&self) {
+        let elapsed = u64::try_from(self.since.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.last.store(elapsed, Ordering::Relaxed);
+    }
+
+    /// Resolves once nothing has been heard for `limit`.
+    async fn silent_for(&self, limit: Duration) {
+        loop {
+            let last = self.last.load(Ordering::Relaxed);
+            tokio::time::sleep_until(self.since + Duration::from_millis(last) + limit).await;
+            if self.last.load(Ordering::Relaxed) == last {
+                return;
+            }
+        }
+    }
 }
 
 /// Closes a connection whose session is gone. One signed out between authenticating and
@@ -141,22 +192,38 @@ pub async fn close_if_signed_out(state: &AppState, session: &str, outbox: &Outbo
     }
 }
 
-/// Writes the connection's queued events to its socket. What is already queued
-/// goes out in one write: a burst (the presence list on connect, typing) costs one
-/// flush rather than one per event.
-async fn write_events(mut sink: SplitSink<WebSocket, Message>, mut rx: OutboxReceiver) {
-    while let Some(mut text) = rx.recv().await {
-        loop {
-            if sink.feed(Message::Text(text)).await.is_err() {
-                return;
+/// Writes the connection's queued events to its socket, and a WebSocket ping every `ping_every`,
+/// which a live client answers. What is already queued goes out in one write: a burst (the
+/// presence list on connect, typing) costs one flush rather than one per event.
+async fn write_events(
+    mut sink: SplitSink<WebSocket, Message>,
+    mut rx: OutboxReceiver,
+    ping_every: Duration,
+) {
+    let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + ping_every, ping_every);
+    ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            queued = rx.recv() => {
+                let Some(mut text) = queued else { return };
+                loop {
+                    if sink.feed(Message::Text(text)).await.is_err() {
+                        return;
+                    }
+                    match rx.try_recv() {
+                        Ok(next) => text = next,
+                        Err(_) => break,
+                    }
+                }
+                if sink.flush().await.is_err() {
+                    return;
+                }
             }
-            match rx.try_recv() {
-                Ok(next) => text = next,
-                Err(_) => break,
+            _ = ping.tick() => {
+                if sink.send(Message::Ping(Default::default())).await.is_err() {
+                    return;
+                }
             }
-        }
-        if sink.flush().await.is_err() {
-            return;
         }
     }
 }
@@ -179,19 +246,23 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
             state.gateway.dm_subs.remove(&dm_channel_id, conn.id).await;
             Ok(())
         }
-        // Polls: a message that is a poll.
-        ClientEvent::SendMessage {
-            channel_id,
-            attachment_ids,
-            poll: Some(poll),
-            ..
-        } => polls::send_poll(state, conn, channel_id, poll, attachment_ids).await,
+        // Text or a poll, through one send path (crate::sending).
         ClientEvent::SendMessage {
             channel_id,
             content,
             attachment_ids,
-            ..
-        } => chat::send_message(state, conn, channel_id, content, attachment_ids).await,
+            poll,
+            nonce,
+        } => {
+            let outgoing = Outgoing {
+                channel_id,
+                content,
+                attachment_ids,
+                poll,
+            };
+            chat::send_message(state, conn, outgoing, nonce).await;
+            Ok(())
+        }
         ClientEvent::EditMessage {
             message_id,
             content,
@@ -214,6 +285,18 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
         ClientEvent::RemoveReaction { message_id, emoji } => {
             chat::remove_reaction(state, conn, message_id, emoji).await
         }
+        ClientEvent::Ack {
+            channel_id,
+            message_id,
+        } => {
+            // One that doesn't fit (no such message there, not the user's channel) is ignored.
+            match read_states::ack_and_announce(state, &conn.user.id, &channel_id, &message_id)
+                .await
+            {
+                Err(read_states::AckRefused::Db(e)) => Err(e),
+                _ => Ok(()),
+            }
+        }
         ClientEvent::SendDm {
             dm_channel_id,
             ciphertext,
@@ -224,15 +307,13 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
             channel_id,
             action,
             e2ee,
-        } => voice::voice_state(state, conn, &channel_id, &action, e2ee).await,
+            resume,
+        } => voice::voice_state(state, conn, &channel_id, &action, e2ee, resume).await,
         ClientEvent::PlaySound {
             channel_id,
             sound_id,
         } => voice::play_sound(state, conn, channel_id, sound_id).await,
         ClientEvent::RoomKnock { channel_id } => voice::room_knock(state, conn, channel_id).await,
-        ClientEvent::SpotifyPlaybackControl(playback) => {
-            spotify::playback_control(state, conn, playback).await
-        }
         ClientEvent::UpdateActivity { activity } => {
             presence::update_activity(state, conn, activity).await;
             Ok(())

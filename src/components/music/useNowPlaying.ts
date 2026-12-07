@@ -1,27 +1,28 @@
-import { useSpotifyStore } from "@/stores/spotify/index.js";
-import { useYouTubeStore } from "@/stores/youtube.js";
+import { useEffect, useState } from "react";
+import { useMusicStore } from "@/stores/music/index.js";
+import { serverNow } from "@/stores/music/clock.js";
+import { roomPosition } from "@/stores/music/sync.js";
+import type { MusicCurrent } from "@/types/shared.js";
 
-export interface NowPlaying {
-  source: "spotify" | "youtube";
-  name: string;
-  artist: string;
-  albumArtUrl: string | undefined;
+/** The room's current track, or null. */
+export function useNowPlaying(): MusicCurrent | null {
+  return useMusicStore((s) => s.room?.current ?? null);
 }
 
-/** The jam session's current track; YouTube wins while a video is loaded. */
-export function useNowPlaying(): NowPlaying | null {
-  const youtubeTrack = useYouTubeStore((s) => s.youtubeTrack);
-  const spotifyTrack = useSpotifyStore((s) => s.playerState?.track_window.current_track ?? null);
-  if (youtubeTrack) {
-    return { source: "youtube", name: youtubeTrack.name, artist: youtubeTrack.artist, albumArtUrl: youtubeTrack.imageUrl };
-  }
-  if (spotifyTrack) {
-    return {
-      source: "spotify",
-      name: spotifyTrack.name,
-      artist: spotifyTrack.artists.map((a) => a.name).join(", "),
-      albumArtUrl: spotifyTrack.album.images[0]?.url,
-    };
-  }
-  return null;
+function positionOf(current: MusicCurrent | null): number {
+  if (!current) return 0;
+  const position = roomPosition(current, serverNow()) ?? current.pausedAt ?? 0;
+  return Math.max(0, Math.min(position, current.entry.durationMs));
+}
+
+/** Where the room is in the current track, read four times a second while it plays. */
+export function useRoomPosition(current: MusicCurrent | null): number {
+  const [position, setPosition] = useState(() => positionOf(current));
+  useEffect(() => {
+    setPosition(positionOf(current));
+    if (!current || current.startedAt === null) return;
+    const timer = setInterval(() => setPosition(positionOf(current)), 250);
+    return () => clearInterval(timer);
+  }, [current]);
+  return position;
 }

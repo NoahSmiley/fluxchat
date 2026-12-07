@@ -105,7 +105,7 @@ export const UserCard = memo(function UserCard({ member, activity, isOnline, sta
               )}
               <div className="user-card-activity-info">
                 <span className="user-card-activity-label type-2xs">
-                  {activity.activityType === "listening" ? "Listening to Spotify" : "Playing"}
+                  {activity.activityType === "listening" ? "Listening" : "Playing"}
                 </span>
                 <span className="user-card-activity-name">{activity.name}</span>
                 {activity.activityType === "listening" && activity.artist && (

@@ -1,0 +1,114 @@
+import FluxChat
+import FluxProtocol
+import SwiftUI
+
+/// Who and what the composer can suggest.
+struct SuggestionSource {
+    var members: [Member] = []
+    var presence: [String: String] = [:]
+    var customEmoji: [CustomEmoji] = []
+    var emojiImages: [String: UIImage] = [:]
+}
+
+extension EmojiCatalog {
+    /// The standard emoji, from Resources/emoji.json (ios/scripts/emoji-data.mjs), read once.
+    static let bundled: EmojiCatalog = {
+        guard let url = Bundle.main.url(forResource: "emoji", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let catalog = try? JSONDecoder().decode(EmojiCatalog.self, from: data)
+        else { return EmojiCatalog(categories: [], entries: []) }
+        return catalog
+    }()
+}
+
+/// One suggestion: a person, @everyone or @here, or an emoji.
+struct SuggestionOption: Identifiable {
+    enum Leading {
+        case avatar(name: String, image: String?, status: String?)
+        case at
+        case emoji(String)
+        case custom(UIImage?)
+    }
+
+    let id: String
+    /// What replaces the word being typed.
+    let value: String
+    let leading: Leading
+    let label: String
+    let hint: String?
+
+    /// The desktop's status hints: online goes without saying.
+    static let statusHints = ["idle": "Idle", "dnd": "Do not disturb", "offline": "Offline", "invisible": "Offline"]
+
+    static func options(for trigger: Suggest.Trigger, from source: SuggestionSource) -> [SuggestionOption] {
+        switch trigger.kind {
+        case .mention:
+            let people = Suggest.people(trigger.query, among: source.members).map { member in
+                let status = source.presence[member.userId] ?? "offline"
+                return SuggestionOption(
+                    id: member.userId,
+                    value: "@\(member.username)",
+                    leading: .avatar(name: member.username, image: member.image, status: status),
+                    label: member.username,
+                    hint: statusHints[status]
+                )
+            }
+            let special = Suggest.special(trigger.query).map {
+                SuggestionOption(id: $0.name, value: "@\($0.name)", leading: .at, label: "@\($0.name)", hint: $0.hint)
+            }
+            return people + special
+        case .emoji:
+            return EmojiCatalog.bundled.search(trigger.query, custom: source.customEmoji, limit: 8).map { found in
+                switch found {
+                case let .standard(id, name, native):
+                    SuggestionOption(id: id, value: native, leading: .emoji(native), label: name, hint: ":\(id):")
+                case .custom(let emoji):
+                    SuggestionOption(id: emoji.id, value: ":\(emoji.name):", leading: .custom(source.emojiImages[emoji.name]),
+                                     label: emoji.name, hint: ":\(emoji.name):")
+                }
+            }
+        }
+    }
+}
+
+struct SuggestionRow: View {
+    let option: SuggestionOption
+
+    var body: some View {
+        HStack(spacing: 10) {
+            leading.frame(width: 24, height: 24)
+            Text(option.label)
+                .type(.md, .medium)
+                .foregroundStyle(Theme.textPrimary)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            if let hint = option.hint {
+                Text(hint)
+                    .type(.xs)
+                    .foregroundStyle(Theme.textMuted)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private var leading: some View {
+        switch option.leading {
+        case let .avatar(name, image, status):
+            Avatar(name: name, url: image, size: 24, status: status, surface: Theme.bgTertiary)
+        case .at:
+            IconView(icon: .mention, size: 16).foregroundStyle(Theme.textSecondary)
+        case .emoji(let native):
+            Text(verbatim: native).font(.system(size: 20))
+        case .custom(let image):
+            if let image {
+                Image(uiImage: image).resizable().scaledToFit()
+            } else {
+                RoundedRectangle(cornerRadius: 4).fill(Theme.bgHover)
+            }
+        }
+    }
+}
