@@ -338,7 +338,7 @@ export type WSClientEvent =
   | { type: "delete_message"; messageId: string }
   /** The author removes a message's embeds, for everyone. */
   | { type: "suppress_embeds"; messageId: string }
-  | { type: "send_dm"; dmChannelId: string; ciphertext: string; mlsEpoch: number }
+  | { type: "send_dm"; dmChannelId: string; ciphertext: string; mlsEpoch: number; id?: string }
   | { type: "join_dm"; dmChannelId: string }
   | { type: "leave_dm"; dmChannelId: string }
   | { type: "update_activity"; activity: ActivityInfo | null }

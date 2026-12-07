@@ -101,7 +101,7 @@ interface CryptoState {
   reset: () => void;
   /** Retry after an error: fetch everyone's keys again and start over from the server. */
   retry: () => Promise<void>;
-  decryptDM: (dmChannelId: string, otherUserId: string, message: Pick<DMMessage, "ciphertext" | "mlsEpoch" | "createdAt">) => Promise<string>;
+  decryptDM: (dmChannelId: string, otherUserId: string, message: Pick<DMMessage, "id" | "senderId" | "ciphertext" | "mlsEpoch" | "createdAt" | "fromOldApp">) => Promise<string>;
   encryptDM: (dmChannelId: string, otherUserId: string, text: string) => Promise<string>;
   /** DMs were opened: the first time after the update, offer to save a recovery key. */
   dmsOpened: () => void;

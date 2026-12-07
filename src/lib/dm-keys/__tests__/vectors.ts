@@ -14,6 +14,8 @@ export const KAT = {
   safetyCode: "36241 29770 31650 93957 75827 55670",
   linkCode: "32721 05158",
   linkConfirmCode: "18434 21010",
+  /** From Alice ("user-alice") to Bob in dm-known-answer, id 0f8e2a4c-1b3d-4e5f-8a9b-0c1d2e3f4a5b. */
+  messageV2: "v2:0f8e2a4c-1b3d-4e5f-8a9b-0c1d2e3f4a5b:SrW-qt6KmMGX9isopZN_n4xrGTsFCNVwFWu5gNYBHZI:Abno_zv4hGU8SkYneut7frsxjKs2S83F77Gwwb36pTM:yMnKy8zNzs/Q0dLTW4rsSmjcbKQjtnwZiI5CoBM7Bgm6viwCx+XOTGNXjR94I7+2qA==",
   linkCommitment: "dEapEkz6Ff30hHLKUvGMfcqRnIxs+74i7dJoaKWD5EY=",
   reshare: "oKGio6SlpqeoqaqrCns+YmdN/KUNFAxXS2Wg+0RI9RP97lcmekVp2fTYGaXDga8Lbp7jgD/bktgc0xp2qF8mUKdMM5o5fswk6hYsD5lbFTO7Z3FfIAkXn3XmlzVEaVCjxisq+Nj7pWho9irie7Fgnt52bBbkZhR7OabefmjKrZco72xfczk=",
   sharedKeyMessage: "tLW2t7i5uru8vb6/R7z3d3WdXVTIuzpasILfKAR0ssSbNOkz3tpo9OY=",

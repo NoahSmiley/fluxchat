@@ -2,7 +2,7 @@
 // clearing the app's data, or a second computer, would), and runs either this app's DM keys or
 // the 0.6.1 app's.
 import { IDBFactory } from "fake-indexeddb";
-import { decrypt, deriveDMKey, encrypt } from "@/lib/crypto.js";
+import { decrypt, deriveDMKey, encrypt, messageHeader } from "@/lib/crypto.js";
 import type { DMMessage } from "@/types/shared.js";
 import { DMKeyAccount, type DMKeysApi } from "../account.js";
 import { LinkRequester, LinkResponder, type ConfirmedLink, type LinkMessage, type LinkPayload } from "../link.js";
@@ -59,7 +59,8 @@ export class Computer {
   }
 
   async send(dmChannelId: string, otherUserId: string, text: string): Promise<DMMessage> {
-    return this.server.sendDm(this.account.userId, dmChannelId, await this.account.encrypt(dmChannelId, otherUserId, text));
+    const sealed = await this.account.encrypt(dmChannelId, otherUserId, text);
+    return this.server.sendDm(this.account.userId, dmChannelId, sealed, 1, false, messageHeader(sealed)?.id);
   }
 }
 

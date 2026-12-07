@@ -207,7 +207,8 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
             dm_channel_id,
             ciphertext,
             mls_epoch,
-        } => dm::send_dm(state, conn, dm_channel_id, ciphertext, mls_epoch).await,
+            id,
+        } => dm::send_dm(state, conn, dm_channel_id, ciphertext, mls_epoch, id).await,
         ClientEvent::VoiceStateUpdate {
             channel_id,
             action,

@@ -207,12 +207,16 @@ export class FakeServer {
     if (firstBackup || previous !== key) for (const partner of this.partners(userId)) this.emit(partner, { type: "dm_key_changed", userId });
   }
 
-  /** As the gateway stores a DM; `oldApp` for a 0.6 app's session, which never says which computer it is. */
-  sendDm(senderId: string, dmChannelId: string, ciphertext: string, mlsEpoch = 1, oldApp = false): DMMessage {
+  /**
+   * As the gateway stores a DM; `oldApp` for a 0.6 app's session, which never says which computer
+   * it is; `id` as the app chose it (the server stores it once under that id), else a new one.
+   */
+  sendDm(senderId: string, dmChannelId: string, ciphertext: string, mlsEpoch = 1, oldApp = false, id?: string): DMMessage {
     const pair = this.dms.get(dmChannelId);
     if (!pair?.includes(senderId)) throw new Error("not in this DM");
+    if (id && this.messages.some((m) => m.id === id)) throw new Error("a message with that id is stored already");
     const fromOldApp = oldApp && !this.legacy && this.user(senderId).backups.length > 0;
-    const message = { id: `m${this.messages.length + 1}`, dmChannelId, senderId, ciphertext, mlsEpoch, createdAt: tick(), ...(fromOldApp && { fromOldApp }) };
+    const message = { id: id ?? `m${this.messages.length + 1}`, dmChannelId, senderId, ciphertext, mlsEpoch, createdAt: tick(), ...(fromOldApp && { fromOldApp }) };
     this.messages.push(message);
     return message;
   }

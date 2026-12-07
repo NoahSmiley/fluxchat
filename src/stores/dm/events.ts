@@ -4,14 +4,17 @@ import { playMessageSound, showDesktopNotification } from "@/lib/notifications.j
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/store.js";
 import { useCryptoStore } from "@/stores/crypto.js";
-import { decryptDM, dmSnapshots, rememberDecrypted, useDMStore } from "./store.js";
+import { decryptDM, dmSnapshots, newMessages, rememberDecrypted, useDMStore } from "./store.js";
 
 async function receiveDM(message: DMMessage) {
   const { activeDMChannelId, dmChannels } = useDMStore.getState();
+  // A message already here, delivered again, is the same message: it isn't shown twice.
   if (message.dmChannelId === activeDMChannelId) {
+    if (newMessages(useDMStore.getState().dmMessages, [message]).length === 0) return;
     useDMStore.setState((s) => (s.activeDMChannelId === message.dmChannelId ? { dmMessages: [...s.dmMessages, message] } : s));
   } else {
     const snapshot = dmSnapshots.get(message.dmChannelId);
+    if (snapshot && newMessages(snapshot.dmMessages, [message]).length === 0) return;
     if (snapshot) snapshot.dmMessages = [...snapshot.dmMessages, message];
     else dmSnapshots.set(message.dmChannelId, { dmMessages: [message], dmHasMore: true, dmCursor: null });
   }

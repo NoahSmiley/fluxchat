@@ -71,17 +71,28 @@ pub(super) async fn join_dm(
     Ok(())
 }
 
+/// Whether `id` is a message id as the apps choose one: a UUID, lowercase with hyphens.
+fn valid_message_id(id: &str) -> bool {
+    uuid::Uuid::parse_str(id).is_ok_and(|parsed| parsed.hyphenated().to_string() == id)
+}
+
 /// Stores an encrypted DM and delivers it to the connections that have the
 /// conversation open. If none of the recipient's connections do, it is sent to
 /// all of them instead. DMs are never refused for their keys; one from an old app
-/// of a set-up account is marked (`from_old_app`).
+/// of a set-up account is marked (`from_old_app`). It is stored under the id the app
+/// chose (its encryption names it, so the apps can tell a copy under another id), or a
+/// new one for an app from before; a malformed id, or one already used, stores nothing.
 pub(super) async fn send_dm(
     state: &AppState,
     conn: &Connection,
     dm_channel_id: String,
     ciphertext: String,
     mls_epoch: i64,
+    id: Option<String>,
 ) -> sqlx::Result<()> {
+    if id.as_deref().is_some_and(|id| !valid_message_id(id)) {
+        return Ok(());
+    }
     let Some((user1, user2)) = dm_participants(&state.db, &dm_channel_id).await? else {
         return Ok(());
     };
@@ -95,7 +106,7 @@ pub(super) async fn send_dm(
     };
 
     let message = DmMessage {
-        id: uuid::Uuid::new_v4().to_string(),
+        id: id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
         dm_channel_id,
         sender_id: sender.clone(),
         ciphertext,
@@ -103,8 +114,8 @@ pub(super) async fn send_dm(
         created_at: chrono::Utc::now().to_rfc3339(),
         from_old_app: from_old_app(state, conn).await?,
     };
-    sqlx::query(
-        "INSERT INTO dm_messages (id, dm_channel_id, sender_id, ciphertext, mls_epoch, created_at, from_old_app)
+    let stored = sqlx::query(
+        "INSERT OR IGNORE INTO dm_messages (id, dm_channel_id, sender_id, ciphertext, mls_epoch, created_at, from_old_app)
          VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&message.id)
@@ -116,6 +127,9 @@ pub(super) async fn send_dm(
     .bind(message.from_old_app)
     .execute(&state.db)
     .await?;
+    if stored.rows_affected() == 0 {
+        return Ok(());
+    }
 
     let dm_channel_id = message.dm_channel_id.clone();
     let event = ServerEvent::DmMessage { message };

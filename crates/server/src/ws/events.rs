@@ -105,6 +105,10 @@ pub enum ClientEvent {
         dm_channel_id: String,
         ciphertext: String,
         mls_epoch: i64,
+        /// The id the app chose: a message's encryption names it (docs/E2EE.md, "Messages"), so
+        /// it is stored under that id. Apps from before choose none.
+        #[serde(default)]
+        id: Option<String>,
     },
     /// `action` is `join` or `leave`. A join must carry `e2ee`, the call
     /// protocol the client speaks (`crate::e2ee::PROTOCOL`).

@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { DMChannel, DMMessage } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
+import { messageHeader } from "@/lib/crypto.js";
 import { DMKeysLocked, KEY_UNAVAILABLE, KeyOutOfDate, SendHeld } from "@/lib/dm-keys/account.js";
 import { gateway } from "@/lib/ws.js";
 import { dbg } from "@/lib/debug.js";
@@ -46,6 +47,15 @@ function snapshotDM(dmChannelId: string, { dmMessages, dmHasMore, dmCursor }: DM
 export async function decryptDM(dm: DMChannel | undefined, message: DMMessage): Promise<string> {
   if (!dm) return KEY_UNAVAILABLE;
   return useCryptoStore.getState().decryptDM(dm.id, dm.otherUser.id, message);
+}
+
+/**
+ * `incoming` without the messages `have` already holds, or that come twice: a message id is shown
+ * once, wherever the server repeats it (docs/E2EE.md, "Messages").
+ */
+export function newMessages(have: DMMessage[], incoming: DMMessage[]): DMMessage[] {
+  const seen = new Set(have.map((m) => m.id));
+  return incoming.filter((m) => !seen.has(m.id) && seen.add(m.id));
 }
 
 export function rememberDecrypted(texts: Record<string, string>) {
@@ -112,7 +122,7 @@ export const useDMStore = create<DMState>((set, get) => ({
     try {
       const page = await api.getDMMessages(dmChannelId);
       if (get().activeDMChannelId !== dmChannelId) return;
-      set({ dmMessages: page.items, dmHasMore: page.hasMore, dmCursor: page.cursor, loadingDMMessages: false });
+      set({ dmMessages: newMessages([], page.items), dmHasMore: page.hasMore, dmCursor: page.cursor, loadingDMMessages: false });
       snapshotDM(dmChannelId, get());
       await decryptPage(dmChannelId, page.items);
     } catch (e) {
@@ -159,8 +169,10 @@ export const useDMStore = create<DMState>((set, get) => ({
       return;
     }
     set({ dmError: null });
-    // The server requires an epoch, but DMs don't use MLS; it is always 1.
-    gateway.send({ type: "send_dm", dmChannelId: activeDMChannelId, ciphertext, mlsEpoch: 1 });
+    // The server requires an epoch, but DMs don't use MLS; it is always 1. A v2 message is stored
+    // under the id it names.
+    const id = messageHeader(ciphertext)?.id;
+    gateway.send({ type: "send_dm", dmChannelId: activeDMChannelId, ciphertext, mlsEpoch: 1, ...(id && { id }) });
   },
 
   clearDmError: () => set({ dmError: null }),
@@ -183,7 +195,7 @@ export const useDMStore = create<DMState>((set, get) => ({
       const page = await api.getDMMessages(dmChannelId, dmCursor ?? undefined);
       if (get().activeDMChannelId !== dmChannelId) return;
       set((s) => ({
-        dmMessages: [...page.items, ...s.dmMessages],
+        dmMessages: [...newMessages(s.dmMessages, page.items), ...s.dmMessages],
         dmHasMore: page.hasMore,
         dmCursor: page.cursor,
         loadingDMMessages: false,

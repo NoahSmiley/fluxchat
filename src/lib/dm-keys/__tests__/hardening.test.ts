@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import { ApiError } from "@/lib/api/base.js";
 import { loadAccount, saveAccount } from "../local.js";
-import { ApprovalNeeded, SendHeld } from "../account.js";
+import { ApprovalNeeded, COPIED, SendHeld } from "../account.js";
+import { messageHeader } from "@/lib/crypto.js";
 import {
   aad, exportPair, fromBase64, generateDeviceKey, generateEcdhPair, generateSigningKey, importAesKey, keyId, parseWireKey, randomBytes,
   seal, sign, toBase64, toBase64Url, toWireKey, utf8,
@@ -17,7 +18,7 @@ import { deviceStatement, newStoredKey, openRing, sealForDevice, sealRing, type 
 /** The id of a key as the server hands it out. */
 const keyId_ = (wire: string) => keyId(parseWireKey(wire)!);
 import { signVersion, verifyVersion, writeFields } from "../versions.js";
-import { Computer, confirmedLink } from "./computers.js";
+import { App06, Computer, confirmedLink } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
 
 const DM = "dm-ab";
@@ -395,6 +396,38 @@ describe("DM keys, hardened", () => {
     expect(await mac.account.acknowledge("bob")).toBe(true);
     const sent = await mac.send(DM, "bob", "accepted here too");
     expect(await pc.read(sent, "alice")).toBe("accepted here too");
+  });
+
+  it("sends a set-up person v2, which names its sender, keys and id, and a 0.6 app v1", async () => {
+    const server = setting();
+    server.dm("dm-ac", "alice", "carol");
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Laptop");
+    const pc = new Computer(server, "Bob's PC");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await pc.signIn("bob");
+    await pc.account.setUp(generateRecoveryKey());
+    const carol = new App06(server, new IDBFactory(), "carol");
+    await carol.start();
+    const toBob = await mac.send(DM, "bob", "to Bob");
+    expect(messageHeader(toBob.ciphertext)).toEqual({
+      id: toBob.id, from: await keyId_(server.user("alice").current!), to: await keyId_(server.user("bob").current!),
+    });
+    expect(await pc.read(toBob, "alice")).toBe("to Bob");
+    expect(await laptop.read(toBob, "bob")).toBe("to Bob");
+    const fromBob = await pc.send(DM, "alice", "from Bob");
+    expect(await mac.read(fromBob, "bob")).toBe("from Bob");
+    // Carol's 0.6 app reads v1 only.
+    const toCarol = await mac.send("dm-ac", "carol", "to Carol");
+    expect(messageHeader(toCarol.ciphertext)).toBeNull();
+    expect(await carol.read(toCarol, "alice")).toBe("to Carol");
+    // Delivered under another id it is a copy; said to be from Bob, it doesn't open.
+    expect(await pc.read({ ...toBob, id: "m-elsewhere" }, "alice")).toBe(COPIED);
+    expect(await pc.read({ ...toBob, senderId: "bob" }, "alice")).toMatch(/^\[encrypted message/);
   });
 
   it("judges each version's writer by the keys it first saw for it, whatever a version before said", async () => {

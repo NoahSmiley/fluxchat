@@ -206,6 +206,7 @@ format in `src/lib/crypto.ts` and the store in `src/stores/crypto.ts`) and
 
 - Protected: what DMs say, from the server and from anyone with its database or its traffic.
 - Not protected: who writes to whom, when and how much. The server stores and delivers the messages.
+  It can't make one person's message look like the other's, nor show a message twice (v2, "Messages").
 - No forward secrecy: the same two keys and conversation always give the same conversation key. Whoever
   later gets a private key, or a recovery key with the server's data, reads everything that key opened.
   An older recovery key opens the backup versions it sealed, and the keys in them.
@@ -259,11 +260,25 @@ format in `src/lib/crypto.ts` and the store in `src/stores/crypto.ts`) and
 
 ## Messages
 
-Unchanged from 0.6. Conversation key = HKDF-SHA-256(ECDH(my private, their public), 32 bytes; salt the
-DM channel id as UTF-8; info `flux-dm`) as AES-256-GCM. A message is base64(12-byte IV || ciphertext
-|| tag), sent with `mlsEpoch: 1` (a leftover name; nothing else uses it). Nothing is shown as text
-without encryption: epoch 0, plaintext from before Flux encrypted DMs, shows as unreadable, since the
-server could make such a message up dated whenever it liked. Production has none.
+Conversation key = HKDF-SHA-256(ECDH(my private, their public), 32 bytes; salt the DM channel id as
+UTF-8; info `flux-dm`) as AES-256-GCM, unchanged from 0.6. Messages are sent with `mlsEpoch: 1` (a
+leftover name; nothing else uses it), in one of two formats (`src/lib/crypto.ts`):
+
+- **v2**, to someone set up: `v2:` id `:` sender's key id `:` recipient's key id `:` base64(12-byte
+  IV || ciphertext || tag), with associated data `flux-dm-message-v2` 0 DM channel id 0 sender's user
+  id 0 sender's key id 0 recipient's key id 0 id 0. The id is a random UUID the sending app chooses,
+  and `send_dm {..., id}` has the server store the message under it, once (a malformed id, or one
+  already used, stores nothing). A computer opens it only as the message the server delivers: from
+  that sender, in that conversation, under that id. So the server can't show one person's message as
+  the other's, and can't show a message again: under another id it reads "[a copy of another message,
+  so it isn't shown]", and under its own the app keeps one. It still says when each was sent.
+- **v1**, 0.6's: base64(12-byte IV || ciphertext || tag), with no associated data. Still read. Sent
+  only to someone not set up, whose 0.6 apps read nothing else, and through a server from before key
+  backups. The server could pass a v1 message off as the other person's, or show it twice.
+
+Nothing is shown as text without encryption: epoch 0, plaintext from before Flux encrypted DMs, shows
+as unreadable, since the server could make such a message up dated whenever it liked. Production has
+none.
 
 ## Reading
 
@@ -275,7 +290,8 @@ only keys seen for them count: their history when first met, and each current ke
 that only another key in their history opens isn't shown ("[encrypted message - decryption failed]"),
 and the conversation says a message said to be from them was sealed with a key they haven't used.
 
-A message names no key, so the candidates are tried in turn, the one that last opened a message in the
+A v2 message names its two keys, so only that pair is tried, with the re-shared keys. A v1 message
+names no key, so the candidates are tried in turn, the one that last opened a message in the
 conversation first; AES-GCM rejects a wrong key outright. When none opens a message, the other person's
 keys are fetched again (at most every 10 s, once for all such messages) before it shows as unreadable.
 History, live messages, search and notifications all read this way. People's keys are fetched once per

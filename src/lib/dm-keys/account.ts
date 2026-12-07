@@ -18,7 +18,7 @@
 // version it can't trust changes nothing here: it keeps its keys, says so, and writes over it
 // (versions.ts, "Trusting a version" in the docs). A computer enters the ring here only from a
 // version it wrote itself; one version leaves this computer out only by changing the account key.
-import { encrypt as sealMessage } from "@/lib/crypto.js";
+import { encrypt as sealMessage, encryptV2, messageHeader, newMessageId } from "@/lib/crypto.js";
 import type { DMMessage } from "@/types/shared.js";
 import type { DeviceClaim, DeviceSeen, KeyBackup, KeyBackupWrite, KeyShare, PublicKeyHistory } from "@/lib/api/dmKeys.js";
 import { Conversation, type MyKey, type TheirKey } from "./candidates.js";
@@ -88,6 +88,8 @@ export const KEY_UNAVAILABLE = "[encrypted message - key unavailable]";
 export const DECRYPTION_FAILED = "[encrypted message - decryption failed]";
 /** In place of a message no key opens that the server says an old app (0.6) sent after its account set up. */
 export const FROM_OLD_APP = "[sent from an old version of Flux, so it can't be read]";
+/** In place of a message the server delivers under another id than the one its encryption names. */
+export const COPIED = "[a copy of another message, so it isn't shown]";
 const RESHARE = "flux-dm-reshare-v1";
 const WRITE_ATTEMPTS = 5;
 /** How soon a message no key opens may fetch the sender's keys again. */
@@ -785,14 +787,19 @@ export class DMKeyAccount {
   async decrypt(
     dmChannelId: string,
     otherUserId: string,
-    message: Pick<DMMessage, "ciphertext" | "mlsEpoch" | "createdAt" | "fromOldApp">,
+    message: Pick<DMMessage, "id" | "senderId" | "ciphertext" | "mlsEpoch" | "createdAt" | "fromOldApp">,
   ): Promise<string> {
+    // A v2 message names the id it was sent under: under another, it is a copy (the server can
+    // show a message again, but not under its own id twice).
+    const header = messageHeader(message.ciphertext);
+    if (header && header.id !== message.id) return COPIED;
     if (this.mine.length === 0) return KEY_UNAVAILABLE;
+    const reading = { messageId: message.id, senderId: message.senderId, me: this.userId };
     const read = async () => {
       const conv = await this.conversation(dmChannelId, otherUserId);
-      const text = await conv.open(message.ciphertext);
+      const text = await conv.open(message.ciphertext, reading);
       if (text !== null) return text;
-      const forged = await conv.openUntrusted(message.ciphertext);
+      const forged = await conv.openUntrusted(message.ciphertext, reading);
       if (forged) await this.flagUnknownKey(otherUserId, forged.keyId);
       return null;
     };
@@ -814,7 +821,9 @@ export class DMKeyAccount {
 
   /**
    * Encrypts with this account's current key and the other person's current key. While a change of
-   * a set-up person's key waits for the person here, it refuses (SendHeld).
+   * a set-up person's key waits for the person here, it refuses (SendHeld). To a set-up person as
+   * v2, naming a new message id (the server stores it under that id, crypto.ts messageHeader); to
+   * someone not set up (their 0.6 apps read v1 only), or through a server from before, as v1.
    */
   async encrypt(dmChannelId: string, otherUserId: string, text: string): Promise<string> {
     if (this.mode === "locked") throw new DMKeysLocked();
@@ -825,7 +834,11 @@ export class DMKeyAccount {
     if (this.serverCurrent && mine.id !== this.serverCurrent) throw new KeyOutOfDate();
     if (!info.current) throw new Error("The other person has no DM key yet");
     const conv = await this.conversation(dmChannelId, otherUserId);
-    const sealed = await sealMessage(text, await conv.pairKey(mine, info.current));
+    const key = await conv.pairKey(mine, info.current);
+    const v2 = this.mode !== "legacy" && (info.setUp || !!this.contacts()[otherUserId]?.setUp);
+    const sealed = v2
+      ? await encryptV2(text, key, { dmChannelId, senderId: this.userId }, { id: newMessageId(), from: mine.id, to: info.current.id })
+      : await sealMessage(text, key);
     await this.keep(otherUserId, info.current.wire);
     return sealed;
   }
