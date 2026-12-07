@@ -3,11 +3,12 @@
 // what was lost. Nothing here changes the implementation.
 import { describe, expect, it } from "vitest";
 import type { DMMessage } from "@/types/shared.js";
-import { decryptV2, deriveDMKey } from "@/lib/crypto.js";
+import { decryptV2, deriveDMKey, messageHeader } from "@/lib/crypto.js";
+import type { PublicKeyHistory } from "@/lib/api/dmKeys.js";
 import type { DMKeysApi } from "../account.js";
-import { fromBase64, importPrivate, importPublic, keyId, parseWireKey } from "../primitives.js";
+import { fromBase64, importPrivate, importPublic, keyId, parseWireKey, toWireKey } from "../primitives.js";
 import { generateRecoveryKey } from "../recovery-key.js";
-import { openRing, sealForDevice, sealRing, type Ring, type StoredKey } from "../ring.js";
+import { newStoredKey, openRing, sealForDevice, sealRing, type Ring, type StoredKey } from "../ring.js";
 import { signVersion, writeFields } from "../versions.js";
 import { Computer } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
@@ -25,6 +26,25 @@ async function readWith(server: FakeServer, key: StoredKey, message: DMMessage):
   const bob = parseWireKey(server.user("bob").current!)!;
   const pair = await deriveDMKey(await importPrivate(key.privateKey), await importPublic(bob), message.dmChannelId);
   return decryptV2(message.ciphertext, pair, { dmChannelId: message.dmChannelId, senderId: message.senderId }).catch(() => null);
+}
+
+/**
+ * A server that answers `getPublicKeys` as `lie` says (given the asker, the person asked about and
+ * the honest answer) and every other route honestly.
+ */
+function lyingAboutKeys(server: FakeServer, lie: (asker: string, id: string, real: PublicKeyHistory) => PublicKeyHistory): void {
+  const honest = server.apiFor.bind(server);
+  server.apiFor = (userId: string) => {
+    const api = honest(userId);
+    return new Proxy(api, {
+      get: (target, name: keyof DMKeysApi) => name !== "getPublicKeys"
+        ? target[name]
+        : async (id: string) => {
+          const real = await target.getPublicKeys(id);
+          return id === userId ? real : lie(userId, id, real);
+        },
+    });
+  };
 }
 
 /**
@@ -235,5 +255,34 @@ describe("review 5 PoCs", () => {
     const removal = await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"))
       .then(() => "removed", (e: Error) => e.message);
     expect({ ...seen, putBack, removal }).toEqual({ mode: "ready", alert: "server-behind", putBack: "put back", removal: "removed" });
+  });
+
+  it("R5-6. a server that tells each of two set-up people the other never set up keeps both on v1, so no message says either set up: it swaps Bob's key with no warning, and Alice's next message is sealed to its key (R4-6 again)", async () => {
+    const server = new FakeServer();
+    server.dm(DM, "alice", "bob");
+    let swapped: string | null = null;
+    // To each of them, the other isn't set up; to Alice, once it chooses, Bob's key is the server's.
+    lyingAboutKeys(server, (asker, id, real) => (asker === "alice" && id === "bob" && swapped
+      ? { current: swapped, setUp: false, keys: [{ publicKey: swapped }, ...real.keys] }
+      : { ...real, setUp: false }));
+    const mac = new Computer(server, "Mac");
+    const pc = new Computer(server, "Bob's PC");
+    await pc.signIn("bob");
+    await pc.account.setUp(generateRecoveryKey());
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    // They talk, and each app reads what the other sends, as the app does as messages arrive.
+    expect(await pc.read(await mac.send(DM, "bob", "hi"), "alice")).toBe("hi");
+    expect(await mac.read(await pc.send(DM, "alice", "hi back"), "bob")).toBe("hi back");
+    await server.settle();
+
+    // Weeks later the server hands Alice its own key as Bob's.
+    const evil = await newStoredKey();
+    swapped = toWireKey(evil.publicKey);
+    await mac.account.theirKeyChanged("bob");
+    const sent = await mac.send(DM, "bob", "the door code is 4471").catch(() => null);
+    const header = sent ? messageHeader(sent.ciphertext) : null;
+    const sealedToServer = header?.to === (await keyId(evil.publicKey)) || (!!sent && !header);
+    expect({ warned: mac.account.notices.has("bob"), sealedToServer }).toEqual({ warned: true, sealedToServer: false });
   });
 });
