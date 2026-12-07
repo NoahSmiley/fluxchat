@@ -345,4 +345,55 @@ describe("review 5 PoCs", () => {
     const macSees = await mac.read(later, "bob");
     expect({ macSees }).toEqual({ macSees: "running 10 minutes late" });
   });
+
+  it("R5-9. an old computer unlocking with the recovery key of a start over loses its old keys for good if its one write fails: the joined version was already saved over its own", async () => {
+    const server = new FakeServer();
+    server.dm(DM, "alice", "bob");
+    // The network drops while `failWrite` is set: a write of Alice's fails as fetch does.
+    let failWrite = false;
+    const honest = server.apiFor.bind(server);
+    server.apiFor = (userId: string) => {
+      const api = honest(userId);
+      return new Proxy(api, {
+        get: (target, name: keyof DMKeysApi) => (name === "putKeyBackup" && userId === "alice"
+          ? (...args: Parameters<DMKeysApi["putKeyBackup"]>) => {
+            if (!failWrite) return target.putKeyBackup(...args);
+            failWrite = false;
+            return Promise.reject(new TypeError("Failed to fetch"));
+          }
+          : target[name]),
+      });
+    };
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Laptop");
+    const bobPc = new Computer(server, "Bob's PC");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await bobPc.signIn("bob");
+    await bobPc.account.setUp(generateRecoveryKey());
+    const fromBefore = await mac.send(DM, "bob", "the flat's wifi password is hunter2");
+    await server.settle();
+
+    // The Mac is lost. Away from home with no recovery key, Alice starts over on a new PC.
+    const pc = new Computer(server, "New PC");
+    await pc.signIn("alice");
+    const fresh = generateRecoveryKey();
+    await pc.account.startOver(fresh, server.approve("alice"));
+    await server.settle();
+    // Back home, the laptop signs in again: it kept its keys, and reads what the account wrote before.
+    await laptop.signIn("alice");
+    expect(await laptop.read(fromBefore, "bob")).toBe("the flat's wifi password is hunter2");
+    // Alice enters the new recovery key there, as its alert asks, and the Wi-Fi drops for a moment.
+    failWrite = true;
+    const unlock = await laptop.account.unlock(fresh).then((r) => (r.ok ? "ok" : r.reason), (e: Error) => e.message);
+    // The app reconnects (or restarts) and she tries again.
+    await laptop.signIn("alice");
+    const again = laptop.account.mode === "locked" ? await laptop.account.unlock(fresh).then((r) => (r.ok ? "ok" : r.reason)) : laptop.account.mode;
+    await server.settle();
+    expect({ unlock, again, laptopReads: await laptop.read(fromBefore, "bob") })
+      .toEqual({ unlock: "Failed to fetch", again: "ready", laptopReads: "the flat's wifi password is hunter2" });
+  });
 });
