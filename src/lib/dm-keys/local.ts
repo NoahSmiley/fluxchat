@@ -67,6 +67,13 @@ export interface LocalAccount {
    * that isn't shown (account.ts decrypt). Kept on this computer only.
    */
   replacedKeys?: Record<string, string>;
+  /**
+   * The backup keys this computer held before `backupKey` (base64), newest last, at most 8: a
+   * server restored from before a new recovery key wants the older one's write key, which Put
+   * mine back shows (account.ts restoreServer). Never used to trust a version. Kept on this
+   * computer only.
+   */
+  previousBackupKeys?: string[];
 }
 
 /** A computer's keys as first seen here. */

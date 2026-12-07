@@ -256,6 +256,9 @@ type Verdict =
  */
 const listsItsSeals = (ring: Ring, backup: KeyBackup) => Object.keys(backup.deviceKeys).every((id) => ring.devices.some((d) => d.id === id));
 
+/** Backup keys a computer keeps from before its current one (local.ts previousBackupKeys). */
+const KEPT_BACKUP_KEYS = 8;
+
 /** A public key's id, as the server hands it out; null if it isn't one. */
 async function wireKeyId(wire: string): Promise<string | null> {
   const jwk = parseWireKey(wire);
@@ -785,7 +788,11 @@ export class DMKeyAccount {
     const kept = await addKeys(trusted.ring, [...(local.ring?.keys ?? []), ...(this.ring?.keys ?? [])]);
     trusted = { ...trusted, ring: await this.checkRing(kept) };
     local.ring = trusted.ring;
-    local.backupKey = toBase64(trusted.backupKey);
+    const backupKey = toBase64(trusted.backupKey);
+    if (local.backupKey && local.backupKey !== backupKey) {
+      local.previousBackupKeys = [...(local.previousBackupKeys ?? []).filter((k) => k !== backupKey && k !== local.backupKey), local.backupKey].slice(-KEPT_BACKUP_KEYS);
+    }
+    local.backupKey = backupKey;
     local.sealedKey = trusted.sealedKey;
     local.version = trusted.version;
     // Kept apart only until a version holds them.
@@ -1582,13 +1589,23 @@ export class DMKeyAccount {
       const removing = sameKey ? [] : this.lostRemovals(latest, from.ring).slice(0, 1);
       const base = await this.checkRing(from.ring);
       const sealed = base.devices.filter((d) => !!latest.deviceKeys[d.id] || d.id === this.state.deviceId);
+      // The server's copy may be sealed with a backup key this computer held before (a new
+      // recovery key made since): it shows that one's write key, as the server wants.
+      let held: Uint8Array<ArrayBuffer> | null = null;
+      let theirs: Ring | null = null;
+      for (const key of [from.backupKey, ...[...(this.state.previousBackupKeys ?? [])].reverse().map((k) => fromBase64(k))]) {
+        theirs = await this.openWith(latest, key);
+        if (theirs) {
+          held = key;
+          break;
+        }
+      }
       // What the server's copy holds that this computer can open comes along (keys, people's keys,
       // re-shared keys; not its computers or removals): putting this version back loses none of it.
-      const theirs = await this.openWith(latest, from.backupKey);
       const ring = await this.withThisDevice(await this.mergeLocal({ ...base, devices: sealed },
         [this.ring, this.local?.ring ?? null, theirs && { ...theirs, removedDevices: [] }]));
       const written = await this.put(latest.version, { ring, backupKey: from.backupKey, sealedKey: from.sealedKey }, {
-        grant, removeDevices: removing, signOutOthers: !sameKey && removing.length === 0, replacing: from.backupKey,
+        grant, removeDevices: removing, signOutOthers: !sameKey && removing.length === 0, replacing: held ?? from.backupKey,
       });
       if (!written) throw new Error("Your key backup changed meanwhile. Try again.");
       this.serverBehind = false;
