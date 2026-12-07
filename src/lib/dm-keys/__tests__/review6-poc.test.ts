@@ -6,7 +6,8 @@ import type { DMMessage } from "@/types/shared.js";
 import { decryptV2, deriveDMKey, messageHeader } from "@/lib/crypto.js";
 import { generateRecoveryKey } from "../recovery-key.js";
 import { SET_UP_MARK } from "../account.js";
-import { importPrivate, importPublic, keyId, parseWireKey, toWireKey } from "../primitives.js";
+import { fromBase64, importPrivate, importPublic, keyId, parseWireKey, randomBytes, toBase64, toWireKey } from "../primitives.js";
+import { writeFields } from "../versions.js";
 import { newStoredKey } from "../ring.js";
 import { IDBFactory } from "fake-indexeddb";
 import { App06, Computer } from "./computers.js";
@@ -277,6 +278,41 @@ describe("review 6 PoCs", () => {
       macNoticeKey: macNotice?.contact.keyId === planted.keyId ? "the thief's" : macNotice?.contact.keyId ?? null,
       macAcceptedThiefReads: macAccepted,
     }).toEqual({ pcThiefReads: null, bobReadsPc: "the PC, after the laptop is gone", macNoticeKey: null, macAcceptedThiefReads: null });
+  });
+
+  it("R6-13. one version the Mac can't check, naming its own key and sealing for the laptop it removed, marks that key as the laptop's for good: sending stays refused after the server is honest again", async () => {
+    const server = new FakeServer();
+    server.dm(DM, "alice", "bob");
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Laptop");
+    const bob = new Computer(server, "Bob");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    expect((await laptop.account.unlock(recovery)).ok).toBe(true);
+    await bob.signIn("bob");
+    await mac.signIn("alice");
+    const laptopId = laptop.account.local!.deviceId;
+    await mac.account.removeDevice(laptopId, generateRecoveryKey(), server.approve("alice"));
+    await server.settle();
+    // A server that wants Alice to change her key again puts one version it made on top: her
+    // current key, a seal (any bytes) said to be for the laptop, a ring nobody can open.
+    const alice = server.user("alice");
+    const latest = alice.backups[alice.backups.length - 1];
+    const { writeVerifier } = await writeFields(fromBase64(mac.account.local!.backupKey!), null, "alice");
+    const forged = server.inject("alice", {
+      publicKey: latest.publicKey, sealedKey: latest.sealedKey, deviceKeys: { ...latest.deviceKeys, [laptopId]: toBase64(randomBytes(120)) },
+      data: toBase64(randomBytes(200)), writer: null, signature: null,
+    }, writeVerifier);
+    await server.settle();
+    await mac.signIn("alice");
+    const whileLying = await mac.send(DM, "bob", "during").then(() => "sent", (e: Error) => e.message);
+    // The server is honest again: the version it made is gone, the latest is the Mac's own.
+    alice.backups.splice(alice.backups.indexOf(forged), 1);
+    await mac.signIn("alice");
+    const after = await mac.send(DM, "bob", "after").then(() => "sent", (e: Error) => e.message);
+    expect({ whileLying, after, alert: mac.account.alert }).toEqual({ whileLying, after: "sent", alert: null });
   });
 
   it("R6-3. a 0.6 contact whose message starts with the four invisible characters is pinned as set up: from then on Alice sends v2, which 0.6 can't read", async () => {
