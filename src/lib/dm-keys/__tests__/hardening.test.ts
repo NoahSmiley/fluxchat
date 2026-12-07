@@ -468,6 +468,41 @@ describe("DM keys, hardened", () => {
     expect(mac.account.alert).toBe("tampered");
   });
 
+  it("doesn't write back and forth while two computers keep different keys for someone", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Laptop");
+    const pc = new Computer(server, "Bob's PC");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await pc.signIn("bob");
+    await pc.account.setUp(generateRecoveryKey());
+    await mac.send(DM, "bob", "hi");
+    await server.settle();
+    pc.clearData();
+    await pc.signIn("bob");
+    await pc.account.startOver(generateRecoveryKey(), server.approve("bob"));
+    await server.settle();
+    // Alice accepts Bob's new key on her laptop; her Mac still waits for her.
+    expect(await laptop.account.acknowledge("bob")).toBe(true);
+    await server.settle();
+    const written = () => server.user("alice").backups[server.user("alice").backups.length - 1].version;
+    const before = written();
+    // Each starts again, as on a reconnect: neither writes its own view of Bob over the other's.
+    await mac.signIn("alice");
+    await server.settle();
+    await laptop.signIn("alice");
+    await server.settle();
+    expect(written() - before).toBeLessThanOrEqual(1);
+    // Each still goes by its own: the Mac holds what it sends Bob until Alice accepts there.
+    await expect(mac.send(DM, "bob", "still waiting")).rejects.toBeInstanceOf(SendHeld);
+    expect(mac.account.notices.get("bob")?.kind).toBe("changed");
+    expect(await pc.read(await laptop.send(DM, "bob", "accepted here"), "alice")).toBe("accepted here");
+  });
+
   it("leaves out, on a new computer's first look, a computer the version it opens doesn't seal the backup key for", async () => {
     const server = setting();
     const mac = new Computer(server, "Mac");

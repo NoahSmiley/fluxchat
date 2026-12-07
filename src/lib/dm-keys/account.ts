@@ -1007,8 +1007,18 @@ export class DMKeyAccount {
         this.changed();
       }
       if (caught.trusted.version > from.version) await this.adoptVersion(caught.trusted);
-      const next = await build({ ...caught.trusted, ring: await this.checkRing(caught.trusted.ring) });
-      if (options.skipIfSame && caught.state === "current" && sameRing(next.ring, caught.trusted.ring)) {
+      const base = await this.checkRing(caught.trusted.ring);
+      const next = await build({ ...caught.trusted, ring: base });
+      // How this computer keeps people's keys differently from the version (a change not accepted
+      // here) isn't news by itself: written alone, it would undo what another computer wrote,
+      // which would write it back. What it learned that no version holds yet is.
+      const quiet = { ...base.contacts };
+      for (const id of Object.keys(this.state.contacts)) {
+        const theirs = caught.trusted.ring.contacts[id];
+        if (theirs) quiet[id] = theirs;
+        else delete quiet[id];
+      }
+      if (options.skipIfSame && caught.state === "current" && sameRing(next.ring, { ...caught.trusted.ring, contacts: quiet })) {
         await this.useRing(this.withPending(caught.trusted.ring), "ready");
         return;
       }
