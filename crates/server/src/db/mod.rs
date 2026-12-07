@@ -57,6 +57,11 @@ const UPGRADES: &[&str] = &[
     // Image attachments' sizes (routes::files): earlier uploads get theirs at startup.
     r#"ALTER TABLE "attachments" ADD COLUMN width INTEGER"#,
     r#"ALTER TABLE "attachments" ADD COLUMN height INTEGER"#,
+    // Pins (ws::handler::pins). The index lists a channel's pins, newest first, and counts them
+    // against the limit; it holds only pinned messages.
+    r#"ALTER TABLE "messages" ADD COLUMN pinned_at TEXT"#,
+    r#"ALTER TABLE "messages" ADD COLUMN pinned_by TEXT REFERENCES "user"(id)"#,
+    r#"CREATE INDEX IF NOT EXISTS idx_messages_pinned ON messages(channel_id, pinned_at) WHERE pinned_at IS NOT NULL"#,
 ];
 
 /// One-time repairs of existing data, applied in order after UPGRADES. Unlike those they are not

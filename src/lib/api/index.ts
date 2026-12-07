@@ -257,3 +257,19 @@ export const favoriteSoundboardSound = (serverId: string, soundId: string) =>
 
 export const unfavoriteSoundboardSound = (serverId: string, soundId: string) =>
   del(`/servers/${serverId}/soundboard/${soundId}/favorite`);
+
+// ── Pins, and jumping to a message ──
+
+/** A channel's pinned messages, the latest pin first. */
+export const getPins = (channelId: string) => get<Message[]>(`/channels/${channelId}/pins`);
+
+/**
+ * Every message before `cursor` (the oldest one held, or none: from the newest) back to the time
+ * `backTo`, and a few before it, oldest first: at most 1000, the newest of them, so it always joins
+ * on to what is held. `cursor` and `hasMore` work as for a page.
+ */
+export function getMessagesBackTo(channelId: string, cursor: string | null, backTo: string) {
+  const params = new URLSearchParams({ back_to: backTo });
+  if (cursor) params.set("cursor", cursor);
+  return get<MessagesPage>(`/channels/${channelId}/messages?${params}`);
+}

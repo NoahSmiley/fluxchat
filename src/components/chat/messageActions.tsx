@@ -1,4 +1,4 @@
-import { Copy, ExternalLink, ImageDown, Image, Link, Pencil, Reply, SmilePlus, Trash2 } from "lucide-react";
+import { Copy, ExternalLink, ImageDown, Image, Link, Pencil, Pin, PinOff, Reply, SmilePlus, Trash2 } from "lucide-react";
 import type { MenuEntry } from "@/components/ui/index.js";
 import { openExternal } from "@/lib/tauri.js";
 import { confirmLink } from "./formatting/confirmLink.js";
@@ -29,15 +29,20 @@ export interface MessageCapabilities {
   linkMasked?: boolean;
   /** An image under the pointer, for the right-click menu. */
   imageSrc?: string | null;
+  /** Pins: admins pin and unpin channel messages; `pinned` offers Unpin instead. */
+  canPin?: boolean;
+  pinned?: boolean;
 }
 
-/** React, edit and remove show only with their handler (DMs have none of them). */
+/** React, edit, remove and pin show only with their handler (DMs have none of them). */
 export interface MessageActionHandlers {
   react?: () => void;
   reply: () => void;
   edit?: () => void;
   copyText: () => void;
   remove?: () => void;
+  /** Pins the message, or unpins it if it is pinned. */
+  togglePin?: () => void;
 }
 
 function saveImage(src: string) {
@@ -57,6 +62,12 @@ export function messageMenuEntries(caps: MessageCapabilities, on: MessageActionH
     if (caps.canReact && on.react) entries.push({ label: "Add reaction", icon: <SmilePlus />, shortcut: MESSAGE_SHORTCUTS.react, onClick: on.react });
     if (caps.canReply) entries.push({ label: "Reply", icon: <Reply />, shortcut: MESSAGE_SHORTCUTS.reply, onClick: on.reply });
     if (caps.canEdit && on.edit) entries.push({ label: "Edit message", icon: <Pencil />, shortcut: MESSAGE_SHORTCUTS.edit, onClick: on.edit });
+  }
+  // Pins: not on the toolbar, so in its More menu as well.
+  if (caps.canPin && on.togglePin) {
+    entries.push(caps.pinned
+      ? { label: "Unpin message", icon: <PinOff />, onClick: on.togglePin }
+      : { label: "Pin message", icon: <Pin />, onClick: on.togglePin });
   }
 
   const copy: MenuEntry[] = [];

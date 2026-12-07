@@ -160,6 +160,13 @@ pub enum ClientEvent {
         to: Option<u64>,
         payload: serde_json::Value,
     },
+    // Pins: admins pin and unpin channel messages.
+    PinMessage {
+        message_id: String,
+    },
+    UnpinMessage {
+        message_id: String,
+    },
     Ping,
 }
 
@@ -383,6 +390,13 @@ pub enum ServerEvent {
     DmLink {
         from: u64,
         payload: serde_json::Value,
+    },
+    // Pins: a message was pinned, or unpinned (`pinned_at` and `pinned_by` null).
+    MessagePin {
+        message_id: String,
+        channel_id: String,
+        pinned_at: Option<String>,
+        pinned_by: Option<String>,
     },
     Error {
         message: String,

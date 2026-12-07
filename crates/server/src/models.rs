@@ -108,7 +108,15 @@ pub struct Message {
     /// The author removed the embeds.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub suppress_embeds: bool,
+    /// When an admin pinned it, and who; absent while it isn't pinned.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pinned_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pinned_by: Option<String>,
 }
+
+/// The most messages a channel can have pinned.
+pub const MAX_PINS: i64 = 50;
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]

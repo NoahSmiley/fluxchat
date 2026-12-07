@@ -1,4 +1,5 @@
 import type { ActivityInfo, Attachment, Channel, CustomEmoji, MemberWithUser, Message, PresenceStatus, ServerWithRole } from "@/types/shared.js";
+import type { JumpTarget } from "./jump.js";
 
 export interface ReactionGroup {
   emoji: string;
@@ -84,4 +85,10 @@ export interface ChatState {
   markChannelRead: (channelId: string) => void;
   dismissKnock: (timestamp: number) => void;
   dismissRoomInvite: (timestamp: number) => void;
+
+  // Jumping to a message (pins, search results, forwards; jump.ts)
+  /** The message the list brings into view and flashes, once it is among `messages`; the list clears it. */
+  jumpTarget: { channelId: string; messageId: string } | null;
+  /** Opens its channel and loads the history back to it, keeping the list one unbroken run to the newest. */
+  jumpToMessage: (target: JumpTarget) => Promise<void>;
 }

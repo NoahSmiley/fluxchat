@@ -348,12 +348,17 @@ The gateway is one WebSocket per client at `/gateway`. Messages are JSON objects
 - **Client to server:** sending, editing and deleting channel messages, typing, reactions, channel
   subscriptions (`join_channel`/`leave_channel`), DMs, voice room join/leave, status and activity
   updates, room knocks, soundboard plays, Spotify playback control, the calls' MLS messages (`e2ee_*`,
-  see `docs/E2EE.md`), linking a computer to an account (`dm_link`), and `ping`.
+  see `docs/E2EE.md`), linking a computer to an account (`dm_link`), pinning
+  (`pin_message`/`unpin_message`), and `ping`.
 - **Server to client:** the resulting messages, edits, deletions, reactions and typing; presence; room
   occupancy (`voice_state`) and room events (created, deleted, locked, knock, invite, forced move);
   member, profile, channel and server updates; Spotify queue and playback sync; soundboard plays; the
   calls' MLS messages, relayed in order; DM key changes (`dm_key_changed`, `dm_key_backup_changed`,
-  `dm_key_share`) and linking messages (`dm_link`), relayed between one user's own connections only.
+  `dm_key_share`) and linking messages (`dm_link`), relayed between one user's own connections only;
+  pins (`message_pin`).
+- **Refusals** come back as an `error` event with a plain sentence and nothing else. The client logs
+  them, except after a request the user should hear the answer to (pinning): the next error within
+  five seconds shows as a notice over the messages (`src/stores/chat/notice.ts`).
 - **State.** `GatewayState` holds the connected clients, which channels each one subscribes to, who is
   in which voice room, and room cleanup timers. All of it is in memory and resets with the process.
 
@@ -365,6 +370,20 @@ them to the channel's subscribers. Loading history, search and everything else g
 - **Text channels** are stored in plaintext. That is deliberate: it enables server-side full-text search
   with SQLite FTS5 (`messages_fts`), with filters for sender, channel, content type, mentions and dates.
   History pages are 50 messages, by cursor.
+- **Jumping to a message** (from a pin or a search result) is `jumpToMessage` in the chat store
+  (`src/stores/chat/jump.ts`): it opens the channel, loads the history back to the message, and the
+  list brings it into view and flashes it. The history comes in one request,
+  `GET /api/channels/{channelId}/messages?cursor=<oldest held>&back_to=<the message's createdAt>`:
+  every message between the two and 25 before the target, at most 1000 (the newest of them, so the
+  answer always joins on; a message further back takes another request). The list stays one
+  unbroken run down to the newest message. A message no longer there ends the jump with a notice.
+- **Pins.** The owner and admins pin up to 50 messages per channel; everyone in the channel sees
+  them. A pin is two columns on the message, `pinned_at` and `pinned_by`, so history pages and search
+  results carry it. `pin_message` and `unpin_message` go over the gateway (role and membership
+  checked there, in one statement against the limit); the channel's subscribers get `message_pin`
+  (`pinnedAt` and `pinnedBy`, both null on unpin). `GET /api/channels/{channelId}/pins` lists a
+  channel's pins with their attachments, the latest pin first, members only, from a partial index
+  (`idx_messages_pinned`). A deleted message leaves the list with its row. DMs have no pins yet.
 - **Attachments** are uploaded as multipart to `POST /api/upload`, written under `UPLOAD_DIR`, and served
   from `GET /api/files/{id}/{filename}`. Serving needs no session: the random attachment ID acts as the
   capability.

@@ -34,6 +34,8 @@ fn server_events() {
         edited_at: None,
         embeds: None,
         suppress_embeds: false,
+        pinned_at: None,
+        pinned_by: None,
     };
     let attachment = Attachment {
         id: s("a1"),

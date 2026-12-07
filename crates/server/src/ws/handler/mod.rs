@@ -1,5 +1,6 @@
 mod chat;
 mod dm;
+mod pins;
 mod presence;
 mod spotify;
 mod voice;
@@ -260,6 +261,13 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
         ClientEvent::DmLink { to, payload } => {
             dm::relay_link(state, conn, to, payload).await;
             Ok(())
+        }
+        // Pins
+        ClientEvent::PinMessage { message_id } => {
+            pins::set_pinned(state, conn, message_id, true).await
+        }
+        ClientEvent::UnpinMessage { message_id } => {
+            pins::set_pinned(state, conn, message_id, false).await
         }
         ClientEvent::Ping => Ok(()),
     };

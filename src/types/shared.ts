@@ -177,6 +177,9 @@ export interface Message {
   embeds?: Embed[];
   /** The author removed the embeds. */
   suppressEmbeds?: boolean;
+  /** When an admin pinned it, and who; absent while it isn't pinned. */
+  pinnedAt?: string;
+  pinnedBy?: string;
 }
 
 export interface Reaction {
@@ -348,7 +351,10 @@ export type WSClientEvent =
   | { type: "room_knock"; channelId: string }
   /** Linking a computer (docs/E2EE.md): to one of this account's connections, or to all its others. */
   | { type: "dm_link"; to?: number; payload: object }
-  | { type: "ping" };
+  | { type: "ping" }
+  // Pins (admins)
+  | { type: "pin_message"; messageId: string }
+  | { type: "unpin_message"; messageId: string };
 
 export type WSServerEvent =
   | E2EEServerEvent
@@ -389,6 +395,8 @@ export type WSServerEvent =
   | { type: "dm_key_backup_changed"; version: number }
   | { type: "dm_key_share"; dmChannelId: string }
   | { type: "dm_link"; from: number; payload: unknown }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string }
+  /** Pins: a message was pinned, or unpinned (both null). */
+  | { type: "message_pin"; messageId: string; channelId: string; pinnedAt: string | null; pinnedBy: string | null };
 
 export type WSServerEventOf<T extends WSServerEvent["type"]> = Extract<WSServerEvent, { type: T }>;

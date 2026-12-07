@@ -94,8 +94,10 @@
 - Sessions page listing the devices an account is signed in on, with sign-out per device. Per-device
   settings such as soundboard volume could live there instead of in localStorage.
 - One voice connection per account: joining a room from a second device disconnects the first.
-- Pins for text channels and DMs. Replies exist, as a quote of the message; they could also link to
-  the original and jump to it.
+- Pins in DMs (text channels have them). Both people would pin; the server would keep which message
+  and when, never what it says, and the list would be decrypted in the app (`src/stores/dm`).
+- Replies exist, as a quote of the message; they could also link to the original and jump to it
+  (`jumpToMessage` in `src/stores/chat/jump.ts` does the jumping).
 - Links to channels and messages: copy one from the context menu, and pasted links render as tags
   that jump to the target.
 - Nicknames per community, which members can set for each other.

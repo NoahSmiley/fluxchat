@@ -4,6 +4,7 @@ import { CornerDownRight, MessageSquareText, Paperclip } from "lucide-react";
 import type { Message } from "@/types/shared.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
+import { mayPin, setPinned } from "@/stores/chat/pins.js";
 import { useUIStore } from "@/stores/ui.js";
 import { API_BASE } from "@/lib/serverUrl.js";
 import { Avatar, Button, ContextMenu, Dialog, IconButton, Spinner, TooltipBubble, isMac } from "@/components/ui/index.js";
@@ -20,6 +21,7 @@ import { lastSeen, useChatUi } from "./chatUiStore.js";
 import { useEmojiTooltip } from "./useEmojiTooltip.js";
 import { formatClock, formatShortDateTime } from "./time.js";
 import { linkAt } from "./formatting/confirmLink.js";
+import { ChatNotice } from "./pins/ChatNotice.js";
 
 const EmojiPicker = lazy(() => import("@/components/EmojiPicker.js"));
 
@@ -61,7 +63,9 @@ export function MessageList() {
       loadingMessages: s.loadingMessages, messagesLoad: s.messagesLoad,
     })));
   // The stores' actions never change, so they are read where they're used.
-  const { loadMoreMessages, addReaction, removeReaction, editMessage, deleteMessage, suppressEmbeds, uploadFile, selectChannel, retryMessages } = useChatStore.getState();
+  const { loadMoreMessages, addReaction, removeReaction, editMessage, deleteMessage, suppressEmbeds, uploadFile, retryMessages } = useChatStore.getState();
+  // Pins: admins pin and unpin.
+  const canPin = useChatStore(mayPin);
   const { startEditing, stopEditing, startReply, focusComposer } = useChatUi.getState();
   const editingId = useChatUi((s) => s.editingId);
   const self = useAuthStore((s) => s.user);
@@ -219,7 +223,7 @@ export function MessageList() {
   }, [suppressEmbeds]);
   const [flashId, setFlashId] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
-  const [pendingJump, setPendingJump] = useState<string | null>(null);
+  const jumpTarget = useChatStore((s) => s.jumpTarget);
   const emojiTip = useEmojiTooltip();
   const tipId = useId();
 
@@ -231,9 +235,11 @@ export function MessageList() {
       canEdit: own && !searching,
       canDelete: own,
       hasText: msg.content.trim().length > 0,
+      canPin,
+      pinned: !!msg.pinnedAt,
       ...extra,
     };
-  }, [selfId, searching]);
+  }, [selfId, searching, canPin]);
 
   // The row may be out of the window: it is mounted first, then brought into view.
   const flash = useCallback((id: string) => {
@@ -244,14 +250,13 @@ export function MessageList() {
     });
   }, [reveal]);
 
-  // A search result was opened: once its channel's messages are in, bring it into view.
+  // A jump (jumpToMessage: a search result, a pin): once its message is in, bring it into view.
   useEffect(() => {
-    if (!pendingJump || searching) return;
-    if (messages.some((m) => m.id === pendingJump)) {
-      requestAnimationFrame(() => flash(pendingJump));
-      setPendingJump(null);
-    }
-  }, [pendingJump, messages, searching, flash]);
+    if (!jumpTarget || searching || jumpTarget.channelId !== activeChannelId) return;
+    if (!messages.some((m) => m.id === jumpTarget.messageId)) return;
+    useChatStore.setState({ jumpTarget: null });
+    requestAnimationFrame(() => flash(jumpTarget.messageId));
+  }, [jumpTarget, messages, searching, activeChannelId, flash]);
 
   const act = useCallback((id: string, action: "react" | "reply" | "edit" | "copy" | "delete", anchorEl?: HTMLElement | null) => {
     const msg = byId.get(id);
@@ -287,6 +292,7 @@ export function MessageList() {
       edit: () => act(msg.id, "edit"),
       copyText: () => act(msg.id, "copy"),
       remove: () => act(msg.id, "delete"),
+      togglePin: () => setPinned(msg.id, !msg.pinnedAt),
     }, { besideToolbar: from.besideToolbar })
   );
 
@@ -477,11 +483,9 @@ export function MessageList() {
                         label="Jump to message"
                         icon={<CornerDownRight />}
                         size="sm"
-                        onClick={() => {
-                          setPendingJump(msg.id);
-                          if (msg.channelId !== activeChannelId) selectChannel(msg.channelId);
-                          else useChatStore.getState().clearSearch();
-                        }}
+                        onClick={() => void useChatStore.getState().jumpToMessage({
+                          channelId: msg.channelId, messageId: msg.id, createdAt: msg.createdAt,
+                        })}
                       />
                     </div>
                   ) : (
@@ -528,6 +532,7 @@ export function MessageList() {
           onJump={() => anchor.scrollToBottom(!anchor.far)}
         />
       )}
+      <ChatNotice />
 
       {emojiTip.tip && (
         <TooltipBubble

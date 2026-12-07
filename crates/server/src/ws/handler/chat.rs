@@ -9,7 +9,7 @@ use crate::validation::validate_message_content;
 use crate::ws::events::ServerEvent;
 use crate::AppState;
 
-async fn send_error(state: &AppState, conn: &Connection, message: impl Into<String>) {
+pub(super) async fn send_error(state: &AppState, conn: &Connection, message: impl Into<String>) {
     let event = ServerEvent::Error {
         message: message.into(),
     };
@@ -95,6 +95,8 @@ pub(super) async fn send_message(
         edited_at: None,
         embeds: None,
         suppress_embeds: false,
+        pinned_at: None,
+        pinned_by: None,
     };
     let attachments = match store_message(&state.db, &message, &attachment_ids).await {
         Ok(attachments) => attachments,

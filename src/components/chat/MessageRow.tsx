@@ -9,6 +9,7 @@ import { glideReactions, Reactions } from "./Reactions.js";
 import { visibleEmbeds, type RenderedMessage } from "./renderMessage.js";
 import { restoreSpoilers } from "./formatting/spoilers.js";
 import { formatClock, formatFullDate, formatShortDateTime } from "./time.js";
+import { PinMark } from "./pins/PinMark.js";
 
 /** For messages without reactions: one array, so rows memoized on it stay put. */
 export const NO_REACTIONS: ReactionGroup[] = [];
@@ -19,7 +20,11 @@ export interface MessageRowProps {
    * can't unfurl them (they are end-to-end encrypted), so a DM's row gets its id and time only
    * (DMChatView).
    */
-  message: { id: string; content?: string; createdAt: string; editedAt?: string; attachments?: Attachment[]; embeds?: Embed[]; suppressEmbeds?: boolean };
+  message: {
+    id: string; content?: string; createdAt: string; editedAt?: string; attachments?: Attachment[]; embeds?: Embed[]; suppressEmbeds?: boolean;
+    /** Pinned (channels): when, and by whom. */
+    pinnedAt?: string; pinnedBy?: string;
+  };
   /**
    * A channel message: links the server hasn't unfurled yet are asked for there. Never for a DM,
    * whose links the server isn't told (MessageEmbeds).
@@ -149,6 +154,7 @@ export const MessageRow = memo(function MessageRow({
               <span className="msg-edited" tabIndex={-1}>(edited)</span>
             </Tooltip>
           )}
+          {msg.pinnedAt && msg.pinnedBy && <PinMark by={nameOf?.(msg.pinnedBy) ?? "an admin"} />}
         </div>
       )}
       {/* Search results show photos as small thumbnails. */}

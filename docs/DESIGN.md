@@ -180,7 +180,23 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
     masked link as its text, each spoiler as "Spoiler".
 - **Search** keeps what you searched for in its field (filters as tags), so the bar over the results
   says only how many there are ("No results" once, when there are none). Results mark the words
-  that matched in `--selection` and show photos as 64px thumbnails.
+  that matched in `--selection` and show photos as 64px thumbnails. "Jump to message" on a result
+  leaves the search for the message in its channel, however far back it is.
+- **Jumping to a message** (a search result, a pin) opens its channel, loads the history back to it
+  (one request, the spinner at the top meanwhile) and brings it into view with the flash a reply
+  quote's jump gives. The list stays whole down to the newest message, so "Jump to present" is the
+  way back. If the message is gone, one line says "That message was deleted." for a few seconds.
+- **Pins**: a pin icon button in the channel header, left of search, opens the channel's pinned
+  messages in a popover (420px) hanging from it, the latest pin first, hairlines between them, no
+  title (the button names it). Each is compact: a 32px avatar, the name, the date ("Dec 6, 2026,
+  9:12 AM"), the text as the list renders it at 14px, photos as 64px thumbnails and files as cards.
+  A click anywhere on one jumps to it; on hover (or focus) "Jump to message" and, for admins,
+  "Unpin" show at its top right. With none, one line: "No pinned messages in general." Admins pin
+  and unpin from the message menu (right-click and More, not the toolbar). A pinned message carries
+  a 12px muted pin after its text (after "(edited)"), "Pinned by noah" on hover; no system message
+  announces it. A channel holds 50 pins; the 51st is refused in a notice line.
+- **Notices** over the bottom of the messages ("That message was deleted.", a refused pin) are one
+  line on a raised pill for four seconds, above "Jump to present" when that shows.
 - **Composer**: one field with attach on the left and emoji plus send inside on the right; send is an
   icon that enables with text. Enter sends. The line above it says who is typing; while the gateway
   is down it says "Reconnecting…" instead, and a message sent meanwhile stays in the field. No

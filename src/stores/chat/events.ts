@@ -11,6 +11,7 @@ import { useNotifStore } from "@/stores/notifications.js";
 // Join/leave cues and soundboard playback belong to the voice store.
 import { handleSoundboardPlay, handleVoiceJoinLeave } from "@/stores/voice/gateway-sounds.js";
 import { channelSnapshots, updateSnapshotMessages, useChatStore } from "./store.js";
+import { handleMessagePin } from "./pins.js";
 
 const { getState: get, setState: set } = useChatStore;
 
@@ -302,6 +303,8 @@ gateway.on((event) => {
     case "room_force_move": return void voiceStore().then((voice) => voice.joinVoiceChannel(event.targetChannelId));
     case "soundboard_play": return handleSoundboardPlay(event);
     case "voice_join_leave": return handleVoiceJoinLeave(event);
+    // Pins
+    case "message_pin": return handleMessagePin(event);
 
     case "error": return dbg("chat", `Server error: ${event.message}`);
   }

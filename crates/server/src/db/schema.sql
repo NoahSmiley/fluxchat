@@ -81,7 +81,10 @@ CREATE TABLE IF NOT EXISTS "messages" (
     -- JSON array of the link embeds, once unfurled (NULL until then).
     embeds TEXT,
     -- The author removed the embeds.
-    suppress_embeds INTEGER NOT NULL DEFAULT 0
+    suppress_embeds INTEGER NOT NULL DEFAULT 0,
+    -- Pins: when and by which admin, NULL while it is not pinned.
+    pinned_at TEXT,
+    pinned_by TEXT REFERENCES "user"(id)
 );
 CREATE INDEX IF NOT EXISTS idx_messages_channel_time ON messages(channel_id, created_at);
 -- Server search returns the newest matches: one sender's (from:), and for filters

@@ -6,6 +6,7 @@ import { dbg } from "@/lib/debug.js";
 import { useAuthStore } from "@/stores/auth.js";
 import type { ChatState, ReactionsByMessage } from "./types.js";
 import { reuseIfSame, reuseMessages, reuseReactions } from "./reuse.js";
+import { jumpToMessage } from "./jump.js";
 
 const CLEARED_SEARCH = { searchQuery: "", searchFilters: {}, searchResults: null } satisfies Partial<ChatState>;
 
@@ -25,7 +26,7 @@ export function updateSnapshotMessages(update: (messages: Message[]) => Message[
   for (const snapshot of channelSnapshots.values()) snapshot.messages = update(snapshot.messages);
 }
 
-function groupReactions(rows: Reaction[]): ReactionsByMessage {
+export function groupReactions(rows: Reaction[]): ReactionsByMessage {
   const grouped: ReactionsByMessage = {};
   for (const { messageId, emoji, userId } of rows) {
     const groups = (grouped[messageId] ??= []);
@@ -110,6 +111,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   customEmojis: [],
   roomKnocks: [],
   roomInvites: [],
+  jumpTarget: null,
 
   loadServers: async () => {
     const early = serversAtStart;
@@ -385,4 +387,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   dismissKnock: (timestamp) => set((s) => ({ roomKnocks: s.roomKnocks.filter((k) => k.timestamp !== timestamp) })),
   dismissRoomInvite: (timestamp) => set((s) => ({ roomInvites: s.roomInvites.filter((i) => i.timestamp !== timestamp) })),
+
+  jumpToMessage: (target) => jumpToMessage(target),
 }));
