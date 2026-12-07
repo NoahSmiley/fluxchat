@@ -285,10 +285,16 @@ none.
 The candidate keys for a conversation are each of this computer's keys (the ring's and the install
 key, the current one first) with the other person's keys it may read with, plus conversation keys
 they re-shared. Their keys come from `GET /users/{id}/public-keys`: the current one, then the 64 most
-recently seen (the server keeps 256); one that isn't a point on P-256 is skipped. For a set-up person,
-only keys seen for them count: their history when first met, and each current key since. A message
-that only another key in their history opens isn't shown ("[encrypted message - decryption failed]"),
-and the conversation says a message said to be from them was sealed with a key they haven't used.
+recently seen (the server keeps 256); one that isn't a point on P-256 is skipped. Only keys this
+computer took for them itself count: the ones it had when it first met them (their history then, from
+the server, or what the backup listed on this computer's first look at the account), each key it saw
+for them since while they weren't set up, and each key accepted here. Keys another computer of the
+account lists for them later don't, and a computer keeps and writes only the keys it counts, so a
+computer about to be removed can't add one that a message forged later opens, there or on a computer
+that joins after (the removal writes the remover's keys). These ids are kept on each computer
+(`contactKeys`), not in the backup. A message that only another key in their history opens isn't
+shown ("[encrypted message - decryption failed]"), and the conversation says a message said to be from
+them was sealed with a key they haven't used.
 
 A v2 message names its two keys, so only that pair is tried, with the re-shared keys. A v1 message
 names no key, so the candidates are tried in turn, the one that last opened a message in the
@@ -576,6 +582,8 @@ A key accepted on another of the account's computers arrives with the backup, an
 only for someone this computer hasn't met. For someone it has, it keeps the key it accepted and, if
 the other is newer, shows the same notice: accepting on one computer doesn't accept on the others,
 so a computer about to be removed can't leave behind a key that a server could hand out later.
+Accepting it here takes that computer's keys for them too ("Reading"). Neither computer writes its
+own view of that person over the other's until it has something new to write.
 
 The safety code is 30 digits in six groups of five, by the call code's formula over SHA-256("flux-dm-
 safety-v1" 0 id1 0 key1 id2 0 key2): the two people ordered by user id, their current keys as 65-byte

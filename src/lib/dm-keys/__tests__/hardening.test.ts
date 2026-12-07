@@ -5,15 +5,17 @@ import { IDBFactory } from "fake-indexeddb";
 import { ApiError } from "@/lib/api/base.js";
 import { loadAccount, saveAccount } from "../local.js";
 import { ApprovalNeeded, COPIED, SendHeld } from "../account.js";
-import { messageHeader } from "@/lib/crypto.js";
+import { deriveDMKey, encryptV2, messageHeader, newMessageId } from "@/lib/crypto.js";
 import {
-  aad, exportPair, fromBase64, generateDeviceKey, generateEcdhPair, generateSigningKey, importAesKey, keyId, parseWireKey, randomBytes,
-  seal, sign, toBase64, toBase64Url, toWireKey, utf8,
+  aad, exportPair, fromBase64, generateDeviceKey, generateEcdhPair, generateSigningKey, importAesKey, importPrivate, importPublic, keyId,
+  parseWireKey, randomBytes, seal, sign, toBase64, toBase64Url, toWireKey, utf8,
 } from "../primitives.js";
 import { LinkNotConfirmed } from "../link.js";
 import { MAX_SHARE_LEN } from "../shares.js";
 import { generateRecoveryKey, openBackupKey } from "../recovery-key.js";
-import { deviceStatement, newStoredKey, openRing, sealForDevice, sealRing, type Ring, type RingDevice } from "../ring.js";
+import {
+  deviceStatement, newStoredKey, openRing, sealForDevice, sealRing, type Ring, type RingDevice, type StoredKey,
+} from "../ring.js";
 
 /** The id of a key as the server hands it out. */
 const keyId_ = (wire: string) => keyId(parseWireKey(wire)!);
@@ -466,6 +468,75 @@ describe("DM keys, hardened", () => {
     expect(mac.account.mode).toBe("ready");
     expect(mac.account.local!.backupKey).toBe(toBase64(backupKey));
     expect(mac.account.alert).toBe("tampered");
+  });
+
+  it("counts for someone only keys this computer took for them itself: ones another computer adds open nothing as theirs, and a removal drops them", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Laptop");
+    const pc = new Computer(server, "Bob's PC");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await pc.signIn("bob");
+    await pc.account.setUp(generateRecoveryKey());
+    await mac.send(DM, "bob", "hi");
+    await server.settle();
+    // Before it is removed, the laptop keeps two keys of the thief's as Bob's, with the key accepted
+    // for him unchanged (so no notice): one among the keys seen for him, one among those that
+    // opened his messages.
+    const seenKey = await newStoredKey();
+    const openedKey = await newStoredKey();
+    const seenId = await keyId(seenKey.publicKey);
+    const base = laptop.account.ring!;
+    const bob = base.contacts.bob;
+    const backupKey = fromBase64(laptop.account.local!.backupKey!);
+    const latest = (await laptop.api.getKeyBackup()).backup!;
+    const version = latest.version + 1;
+    const planted: Ring = {
+      ...base,
+      contacts: {
+        ...base.contacts,
+        bob: { ...bob, seen: [...(bob.seen ?? []), seenId], opened: [...(bob.opened ?? []), toWireKey(openedKey.publicKey)], seenAt: new Date().toISOString() },
+      },
+    };
+    const deviceKeys: Record<string, string> = {};
+    for (const d of base.devices) deviceKeys[d.id] = await sealForDevice(backupKey, d, "alice", version);
+    server.inject("alice", {
+      publicKey: latest.publicKey, sealedKey: latest.sealedKey, deviceKeys, data: await sealRing(planted, backupKey, version), writer: null, signature: null,
+    }, (await writeFields(backupKey, null, "alice")).writeVerifier);
+    await server.settle();
+    // A server that lists the first among Bob's keys, and delivers what the thief seals as his.
+    server.user("bob").history.set(toWireKey(seenKey.publicKey), { firstSeen: "", lastSeen: "9" });
+    const forge = async (key: StoredKey, text: string) => {
+      const alice = server.user("alice").current!;
+      const pair = await deriveDMKey(await importPrivate(key.privateKey), await importPublic(parseWireKey(alice)!), DM);
+      const id = newMessageId();
+      const header = { id, from: await keyId(key.publicKey), to: await keyId_(alice) };
+      return server.sendDm("bob", DM, await encryptV2(text, pair, { dmChannelId: DM, senderId: "bob" }, header), 1, false, id);
+    };
+    const forged = [await forge(seenKey, "from the thief, as Bob"), await forge(openedKey, "the thief again")];
+    mac.account.clearCaches();
+    for (const message of forged) expect(await mac.read(message, "bob")).toMatch(/^\[encrypted message/);
+    const real = await pc.send(DM, "alice", "the real Bob");
+    expect(await mac.read(real, "bob")).toBe("the real Bob");
+    // Removing the laptop writes Bob's keys as the Mac counts them: a computer that joins after
+    // doesn't take the thief's either.
+    const fresh = generateRecoveryKey();
+    await mac.account.removeDevice(laptop.account.local!.deviceId, fresh, server.approve("alice"));
+    await server.settle();
+    const backups = server.user("alice").backups;
+    const newest = backups[backups.length - 1];
+    const ring = await openRing(newest.data, fromBase64(mac.account.local!.backupKey!), "alice", newest.version, await keyId_(newest.publicKey));
+    expect(ring.contacts.bob.seen ?? []).not.toContain(seenId);
+    expect(ring.contacts.bob.opened ?? []).not.toContain(toWireKey(openedKey.publicKey));
+    const win = new Computer(server, "Windows");
+    await win.signIn("alice");
+    expect(await win.account.unlock(fresh)).toEqual({ ok: true });
+    for (const message of forged) expect(await win.read(message, "bob")).toMatch(/^\[encrypted message/);
+    expect(await win.read(real, "bob")).toBe("the real Bob");
   });
 
   it("doesn't write back and forth while two computers keep different keys for someone", async () => {

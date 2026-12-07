@@ -30,14 +30,18 @@ export type Observation =
 
 const unique = (ids: string[]) => [...new Set(ids)].slice(-MAX_SEEN);
 
-export function observe(known: ContactKey | undefined, s: Sighting): Observation {
+/**
+ * What a sighting of someone's keys means, given what is kept for them (`known`) and the ids of
+ * their keys that count on this computer (`trusted`; the ones kept for them when not given).
+ */
+export function observe(known: ContactKey | undefined, s: Sighting, trusted?: string[]): Observation {
   if (!known) {
     return {
       kind: "pin",
       contact: { keyId: s.currentId, publicKey: s.currentWire, setUp: s.setUp, seenAt: s.at, seen: unique([...s.historyIds, s.currentId]) },
     };
   }
-  const seen = known.seen ?? [known.keyId];
+  const seen = trusted ?? known.seen ?? [known.keyId];
   if (known.setUp) {
     if (s.currentId === known.keyId) return { kind: "same" };
     // Accepted, the new key joins the ones kept, the old one with them (it opens earlier messages).

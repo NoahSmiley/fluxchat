@@ -47,6 +47,14 @@ export interface LocalAccount {
    * their keys here (account.ts checkDevices). Kept on this computer only, not in the ring.
    */
   knownDevices?: Record<string, KnownDevice>;
+  /**
+   * Per person, the ids of their keys this computer took for them itself: the ones it had when it
+   * first met them (from the server, or from the backup on its first look at the account), the
+   * ones it has seen since, and the ones the person accepted here. Only these, with the key
+   * accepted for them, open messages as theirs here; keys another computer lists for them don't
+   * (account.ts checkRing). Kept on this computer only, not in the ring.
+   */
+  contactKeys?: Record<string, string[]>;
 }
 
 /** A computer's keys as first seen here. */

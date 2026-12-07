@@ -96,6 +96,8 @@ const WRITE_ATTEMPTS = 5;
 const REFETCH_AFTER_MS = 10_000;
 /** Keys of someone's history tried on a message: the most recently seen (the server keeps 256). */
 const MAX_THEIR_KEYS = 64;
+/** Ids of someone's keys counted for them here (local.contactKeys), the newest. */
+const MAX_COUNTED = 256;
 
 /** The account was set up elsewhere while this computer was setting it up. */
 class AlreadySetUp extends Error {
@@ -756,16 +758,17 @@ export class DMKeyAccount {
         // Skipped: one bad key doesn't cost the conversation.
       }
     }
-    // Only keys kept for them: the server's word that a key is their current one isn't enough.
-    // Keys that opened their messages before come too, whatever the server lists now.
+    // Only keys counted for them here: the server's word that a key is their current one isn't
+    // enough, nor another computer's. Keys that opened their messages before come too, whatever
+    // the server lists now.
     const known = this.contacts()[otherUserId];
-    const trusted = trustedIds(known);
+    const trusted = this.counted(otherUserId, known);
     const theirs = trusted ? info.keys.filter((k) => trusted.has(k.id)) : [...info.keys];
     for (const wire of known?.opened ?? []) {
       const jwk = parseWireKey(wire);
       if (!jwk) continue;
       const id = await keyId(jwk).catch(() => null);
-      if (!id || theirs.some((k) => k.id === id)) continue;
+      if (!id || (trusted && !trusted.has(id)) || theirs.some((k) => k.id === id)) continue;
       const publicKey = await importPublic(jwk).catch(() => null);
       if (publicKey) theirs.push({ id, wire, publicKey });
     }
@@ -848,12 +851,13 @@ export class DMKeyAccount {
     const known = this.contacts()[userId];
     if (!known) return [];
     const info = await this.their(userId).catch(() => null);
-    const ids = new Set(known.setUp ? (trustedIds(known) ?? []) : [known.keyId]);
+    const counted = this.counted(userId, known) ?? new Set<string>();
+    const ids = known.setUp ? counted : new Set([known.keyId]);
     const out: TheirKey[] = (info?.keys ?? []).filter((k) => ids.has(k.id));
     for (const wire of [known.publicKey, ...(known.opened ?? [])]) {
       const jwk = parseWireKey(wire);
       const id = jwk && (await keyId(jwk).catch(() => null));
-      if (!jwk || !id || out.some((k) => k.id === id)) continue;
+      if (!jwk || !id || !counted.has(id) || out.some((k) => k.id === id)) continue;
       const publicKey = await importPublic(jwk).catch(() => null);
       if (publicKey) out.push({ id, publicKey });
     }
@@ -923,7 +927,9 @@ export class DMKeyAccount {
    * computer's change of a key accepted here isn't taken as it is: this computer keeps the key it
    * accepted, and, if the change is newer, tells the person as when the server shows a new key, so
    * nothing goes to the new key until they accept it here (a computer about to be removed can't
-   * leave a key behind that a server hands out later).
+   * leave a key behind that a server hands out later). Nor are keys it lists for them besides
+   * the accepted one: only the ones this computer counts for them stay in its ring (and in what it
+   * writes), so one a computer about to be removed adds opens nothing here, then or after.
    */
   private async checkRing(ring: Ring): Promise<Ring> {
     const local = this.state;
@@ -952,20 +958,62 @@ export class DMKeyAccount {
     const contacts: Record<string, ContactKey> = {};
     for (const [id, c] of Object.entries(ring.contacts)) {
       const mine = had[id];
+      let taken: ContactKey | undefined = c;
       if (fromTheFuture(c)) {
-        if (mine) contacts[id] = mine;
+        taken = mine;
       } else if (mine && c.keyId !== mine.keyId && (mine.setUp || c.setUp)) {
-        contacts[id] = mine;
+        taken = mine;
         if (c.seenAt > mine.seenAt) this.changeSeen(id, c);
-      } else {
-        contacts[id] = c;
       }
+      if (!taken) continue;
+      // The keys this computer counts for them: on first meeting them, the ones it then has.
+      if (!local.contactKeys?.[id]) this.countHere(id, await this.idsOf(mine ?? taken));
+      contacts[id] = await this.countedOnly(id, taken);
     }
     if (tampered) {
       this.alert = "tampered";
       this.changed();
     }
     return { ...ring, devices, contacts };
+  }
+
+  /** Ids of a contact's keys: the accepted one, the ones seen, and the ones that opened messages. */
+  private async idsOf(contact: ContactKey): Promise<string[]> {
+    const ids = [contact.keyId, ...(contact.seen ?? [])];
+    for (const wire of contact.opened ?? []) {
+      const id = await wireKeyId(wire);
+      if (id) ids.push(id);
+    }
+    return [...new Set(ids)];
+  }
+
+  /** From now on, these keys of theirs count here (local.contactKeys). */
+  private countHere(userId: string, ids: string[]): void {
+    const local = this.state;
+    const counted = (local.contactKeys ??= {});
+    counted[userId] = [...new Set([...(counted[userId] ?? []), ...ids])].slice(-MAX_COUNTED);
+  }
+
+  /** The ids of their keys that count here: the ones this computer took for them, and the one accepted. */
+  private counted(userId: string, contact: ContactKey | undefined): Set<string> | null {
+    if (!contact) return null;
+    const counted = this.local?.contactKeys?.[userId];
+    return counted ? new Set([...counted, contact.keyId]) : trustedIds(contact);
+  }
+
+  /** `contact` with only the keys that count here in its lists. */
+  private async countedOnly(userId: string, contact: ContactKey): Promise<ContactKey> {
+    const counted = this.counted(userId, contact)!;
+    const opened: string[] = [];
+    for (const wire of contact.opened ?? []) {
+      const id = await wireKeyId(wire);
+      if (id && counted.has(id)) opened.push(wire);
+    }
+    return {
+      ...contact,
+      ...(contact.seen && { seen: contact.seen.filter((id) => counted.has(id)) }),
+      ...(contact.opened && { opened }),
+    };
   }
 
   /** Someone's key, as another computer of the account accepted it, waits for the person here. */
@@ -1010,8 +1058,8 @@ export class DMKeyAccount {
       const base = await this.checkRing(caught.trusted.ring);
       const next = await build({ ...caught.trusted, ring: base });
       // How this computer keeps people's keys differently from the version (a change not accepted
-      // here) isn't news by itself: written alone, it would undo what another computer wrote,
-      // which would write it back. What it learned that no version holds yet is.
+      // here, keys it doesn't count) isn't news by itself: written alone, it would undo what another
+      // computer wrote, which would write it back. What it learned that no version holds yet is.
       const quiet = { ...base.contacts };
       for (const id of Object.keys(this.state.contacts)) {
         const theirs = caught.trusted.ring.contacts[id];
@@ -1338,9 +1386,10 @@ export class DMKeyAccount {
   private async observe(userId: string, info: Theirs): Promise<void> {
     if (!this.local || !info.current || userId === this.userId) return;
     const known = this.contacts()[userId];
+    const counted = this.local.contactKeys?.[userId];
     const result = observeContact(known, {
       currentId: info.current.id, currentWire: info.current.wire, setUp: info.setUp, historyIds: info.keys.map((k) => k.id), at: after(known),
-    });
+    }, counted && known ? [...new Set([...counted, known.keyId])] : undefined);
     const waiting = this.notices.get(userId);
     if (result.kind === "changed") {
       if (waiting?.kind !== "changed" || waiting.back || waiting.contact.keyId !== result.contact.keyId) {
@@ -1364,6 +1413,8 @@ export class DMKeyAccount {
   private async remember(userId: string, contact: ContactKey, sync = true): Promise<void> {
     const local = this.local;
     if (!local) return;
+    // What this computer keeps for them itself (from the server, or accepted here) counts here.
+    this.countHere(userId, await this.idsOf(contact));
     local.contacts = { ...local.contacts, [userId]: contact };
     if (this.ring) this.ring = { ...this.ring, contacts: { ...this.ring.contacts, [userId]: contact } };
     await this.save();
