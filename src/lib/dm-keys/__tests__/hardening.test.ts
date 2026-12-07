@@ -6,16 +6,17 @@ import { ApiError } from "@/lib/api/base.js";
 import { loadAccount, saveAccount } from "../local.js";
 import { ApprovalNeeded } from "../account.js";
 import {
-  aad, exportPair, fromBase64, generateEcdhPair, importAesKey, keyId, parseWireKey, randomBytes, seal, toBase64, toWireKey, utf8,
+  aad, exportPair, fromBase64, generateDeviceKey, generateEcdhPair, generateSigningKey, importAesKey, keyId, parseWireKey, randomBytes,
+  seal, sign, toBase64, toBase64Url, toWireKey, utf8,
 } from "../primitives.js";
 import { LinkNotConfirmed } from "../link.js";
 import { MAX_SHARE_LEN } from "../shares.js";
 import { generateRecoveryKey, openBackupKey } from "../recovery-key.js";
-import { newStoredKey, openRing } from "../ring.js";
+import { deviceStatement, newStoredKey, openRing, sealForDevice, sealRing, type Ring, type RingDevice } from "../ring.js";
 
 /** The id of a key as the server hands it out. */
 const keyId_ = (wire: string) => keyId(parseWireKey(wire)!);
-import { verifyVersion, writeFields } from "../versions.js";
+import { signVersion, verifyVersion, writeFields } from "../versions.js";
 import { Computer, confirmedLink } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
 
@@ -362,5 +363,84 @@ describe("DM keys, hardened", () => {
     const bad = btoa(JSON.stringify({ kty: "EC", crv: "P-256", x: "A".repeat(43), y: "A".repeat(43) }));
     await expect(server.apiFor("bob").setPublicKey(bad)).rejects.toBeInstanceOf(ApiError);
     expect(server.user("bob").history.size).toBe(0);
+  });
+
+  it("judges each version's writer by the keys it first saw for it, whatever a version before said", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Laptop");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await server.settle();
+    mac.goOffline();
+    laptop.goOffline();
+    // With the laptop's backup key, a first version gives the laptop a signing key of the
+    // thief's; a second, signed with it as the laptop, hands every computer a new backup key.
+    const backupKey = fromBase64(laptop.account.local!.backupKey!);
+    const laptopId = laptop.account.local!.deviceId;
+    const base = laptop.account.ring!;
+    const thief = await generateSigningKey();
+    const swapped: Ring = { ...base, devices: base.devices.map((d) => (d.id === laptopId ? { ...d, signingKey: thief.publicKey } : d)) };
+    const write = async (ring: Ring, key: Uint8Array<ArrayBuffer>, signer?: CryptoKey) => {
+      const latest = (await laptop.api.getKeyBackup()).backup!;
+      const version = latest.version + 1;
+      const deviceKeys: Record<string, string> = {};
+      for (const d of base.devices) deviceKeys[d.id] = await sealForDevice(key, d, "alice", version);
+      const content = { publicKey: latest.publicKey, sealedKey: latest.sealedKey, deviceKeys, data: await sealRing(ring, key, version) };
+      const signature = signer ? await signVersion({ userId: "alice", version, writer: laptopId, ...content }, signer) : null;
+      server.inject("alice", { ...content, writer: signer ? laptopId : null, signature }, (await writeFields(key, null, "alice")).writeVerifier);
+      await server.settle();
+    };
+    await write(swapped, backupKey);
+    await write(swapped, randomBytes(32), thief.privateKey);
+    // The Mac judges the second by the laptop's signing key as it first saw it: not trusted.
+    await mac.signIn("alice");
+    expect(mac.account.mode).toBe("ready");
+    expect(mac.account.local!.backupKey).toBe(toBase64(backupKey));
+    expect(mac.account.alert).toBe("tampered");
+  });
+
+  it("leaves out, on a new computer's first look, a computer the version it opens doesn't seal the backup key for", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Laptop");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await server.settle();
+    // A version that lists a computer of someone else's making, signed by itself, which the
+    // backup key isn't sealed for (the server seals it only for a computer writing itself in).
+    const keys = { id: toBase64Url(randomBytes(12)), publicKey: (await generateDeviceKey()).publicKey, signingKey: (await generateSigningKey()).publicKey };
+    const signing = await generateSigningKey();
+    const plantedKeys = { ...keys, signingKey: signing.publicKey };
+    const planted: RingDevice = {
+      ...plantedKeys, name: "Mac", platform: "macOS", fingerprint: null, addedAt: new Date().toISOString(),
+      proof: await sign(signing.privateKey, deviceStatement("alice", plantedKeys)),
+    };
+    const backupKey = fromBase64(laptop.account.local!.backupKey!);
+    const latest = (await laptop.api.getKeyBackup()).backup!;
+    const ring = { ...laptop.account.ring!, devices: [...laptop.account.ring!.devices, planted] };
+    const version = latest.version + 1;
+    const deviceKeys: Record<string, string> = {};
+    for (const d of laptop.account.ring!.devices) deviceKeys[d.id] = await sealForDevice(backupKey, d, "alice", version);
+    server.inject("alice", {
+      publicKey: latest.publicKey, sealedKey: latest.sealedKey, deviceKeys, data: await sealRing(ring, backupKey, version), writer: null, signature: null,
+    }, (await writeFields(backupKey, null, "alice")).writeVerifier);
+    await server.settle();
+    const win = new Computer(server, "Windows");
+    await win.signIn("alice");
+    expect(await win.account.unlock(recovery)).toEqual({ ok: true });
+    await server.settle();
+    expect((await win.account.devices()).map((d) => d.name).sort()).toEqual(["Laptop", "Mac", "Windows"]);
+    expect(win.account.alert).toBe("tampered");
+    expect(win.account.joined).toEqual([]);
+    const backups = server.user("alice").backups;
+    const newest = backups[backups.length - 1];
+    expect(Object.keys(newest.deviceKeys)).not.toContain(planted.id);
   });
 });

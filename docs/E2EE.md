@@ -363,8 +363,21 @@ order:
 - One with a new backup key is trusted only if it is signed by a computer in the ring trusted so far
   that the ring hasn't removed. This computer then opens the new backup key with its device key.
 - One so signed with nothing sealed for this computer means this computer was removed, or the account
-  started over: it locks.
+  started over, only if it also changes the account key, as both do (with an approval): then it
+  locks. Otherwise it locks nobody out: this computer keeps its keys and says the backup was tampered
+  with. (For a computer joining, a new recovery key replaces the version its key opened too.)
 - Anything else isn't trusted, and changes nothing here.
+
+What a trusted version says about the account's computers is checked against what this computer
+knows, at every step of the walk. A computer it has taken in keeps the keys it first saw for it,
+whatever a later version says: so a computer still in the account (a stolen one, before it is
+removed) can't swap another's keys, or its own, so that versions it signs pass as another's or a
+removal seals the new backup key to it. Each version's writer is judged by those keys. A computer it
+hasn't taken in comes in only from a version that computer wrote and signed itself, its entry signed
+by itself: a computer joins by writing itself in, and no computer can add another. On a computer's
+first look at the account (unlocking, linking), it takes the computers the version it opened seals
+the backup key for. Any other computer a version lists is left out, as is any version that changes a
+computer's keys; either raises "Your key backup was tampered with" (keys kept, nothing taken).
 
 If the newest version isn't trusted, the computer stays ready with the keys it has, says "Your key
 backup changed in a way this computer couldn't check, so it kept its keys" until the person dismisses

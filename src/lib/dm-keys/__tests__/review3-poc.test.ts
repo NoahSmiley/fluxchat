@@ -183,8 +183,10 @@ describe("review 3 PoCs", () => {
     };
     const base = laptop.account.ring!;
     await writeAsMember(server, laptop, { ...base, devices: [...base.devices, planted] });
-    // The Mac says "A computer was added to your account: Mac." once; that is all.
-    expect(mac.account.joined.map((d) => d.name)).toEqual(["Mac"]);
+    // The planted computer never wrote itself in, so the Mac doesn't take it in (nor announce it as
+    // added) and says the backup was tampered with.
+    expect(mac.account.joined.map((d) => d.name)).toEqual([]);
+    expect(mac.account.alert).toBe("tampered");
 
     // Alice removes the stolen laptop, with a fresh approval and a new recovery key.
     await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));

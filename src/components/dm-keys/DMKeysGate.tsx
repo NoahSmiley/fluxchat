@@ -125,8 +125,8 @@ function JoinedNotice({ joined }: { joined: { id: string; name: string }[] }) {
 }
 
 /**
- * A newer version of the key backup this computer couldn't trust, or one that tried to change a
- * computer's keys: it kept its keys.
+ * A newer version of the key backup this computer couldn't trust, or one that tried to add a
+ * computer, change one's keys or leave this one out: it kept its keys.
  */
 function BackupAlert({ tampered }: { tampered: boolean }) {
   const [open, setOpen] = useState(false);
@@ -136,7 +136,7 @@ function BackupAlert({ tampered }: { tampered: boolean }) {
       <ShieldAlert aria-hidden="true" />
       <span className="dm-keys-notice-text">
         {tampered
-          ? "Your key backup tried to change the keys of one of your computers, so this computer kept the keys it knew. Check your computers in Settings, Privacy, and remove any you don't have."
+          ? "Your key backup changed in a way your computers never change it: it tried to add a computer, change one's keys, or leave this one out. This computer kept its keys. Check your computers in Settings, Privacy, and remove any you don't have."
           : "Your key backup changed in a way this computer couldn't check, so it kept its keys. If you started over on another computer, enter your new recovery key here."}
       </span>
       <Button size="sm" variant="ghost" onClick={() => useCryptoStore.getState().dismissAlert()}>Got it</Button>

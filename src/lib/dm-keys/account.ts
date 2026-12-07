@@ -13,9 +13,11 @@
 //
 // A computer trusts a backup version it opens with the backup key it holds (only holders could
 // have sealed it), or one signed by a computer of the account it already trusts and hasn't seen
-// removed, which may hand it a new backup key. It walks every version since the last it trusted.
-// A newer version it can't trust changes nothing here: it keeps its keys, says so, and writes over
-// it (versions.ts, "Trusting a version" in the docs).
+// removed, which may hand it a new backup key. It walks every version since the last it trusted,
+// and judges each by the computers it has taken in, with the keys it first saw for them. A newer
+// version it can't trust changes nothing here: it keeps its keys, says so, and writes over it
+// (versions.ts, "Trusting a version" in the docs). A computer enters the ring here only from a
+// version it wrote itself; one version leaves this computer out only by changing the account key.
 import { encrypt as sealMessage } from "@/lib/crypto.js";
 import type { DMMessage } from "@/types/shared.js";
 import type { DeviceClaim, DeviceSeen, KeyBackup, KeyBackupWrite, KeyShare, PublicKeyHistory } from "@/lib/api/dmKeys.js";
@@ -178,7 +180,7 @@ interface Trusted extends Written {
  * `excluded`: a computer of the account it trusts wrote one without it (it was removed, or the
  * account started over), or, for a computer joining, replaced the version it joined from.
  */
-interface CaughtUp {
+interface CaughtUp extends Walk {
   latest: KeyBackup;
   trusted: Trusted;
   state: "current" | "untrusted" | "gap" | "excluded";
@@ -186,7 +188,26 @@ interface CaughtUp {
   replacedAt?: string;
 }
 
-type Verdict = { kind: "open"; ring: Ring; backupKey: Uint8Array<ArrayBuffer> } | { kind: "excluded" } | { kind: "untrusted" };
+/** What walking the versions learned about the account's computers, kept once the walk is taken. */
+interface Walk {
+  /** Every computer taken in, with the keys first seen for it (this computer's own included). */
+  known: Record<string, KnownDevice>;
+  /** Computers taken in on this walk. */
+  joined: RingDevice[];
+  /** The walk of a computer joining, from the version it opened: what it finds isn't news to announce. */
+  firstLook: boolean;
+  /**
+   * A version gave a computer taken in other keys, listed a computer that never wrote itself in,
+   * or, written by a computer of the account, left this one out without changing the account key.
+   */
+  tampered: boolean;
+}
+
+type Verdict =
+  | { kind: "open"; ring: Ring; backupKey: Uint8Array<ArrayBuffer> }
+  | { kind: "excluded" }
+  /** `leftOut`: signed by a computer it trusts, with nothing sealed for this one and the same account key. */
+  | { kind: "untrusted"; leftOut?: boolean };
 
 /** A public key's id, as the server hands it out; null if it isn't one. */
 async function wireKeyId(wire: string): Promise<string | null> {
@@ -298,8 +319,9 @@ export class DMKeyAccount {
     if (latest.version < from.version) return this.useRing(this.withPending(from.ring), "ready");
     const caught = await this.catchUp(latest, from, true);
     if (caught.state === "excluded") return this.lock();
+    this.noteWalk(caught);
     if (caught.trusted.version > from.version) await this.adoptVersion(caught.trusted);
-    if (caught.state !== "current") this.alert = "untrusted-backup";
+    if (caught.state !== "current" && this.alert !== "tampered") this.alert = "untrusted-backup";
     await this.useRing(this.withPending(caught.trusted.ring), "ready");
     // Bring in what only this computer has (its own keys, people's keys, itself), and write over
     // a version it can't trust, so the recovery key and the other computers keep working.
@@ -450,34 +472,124 @@ export class DMKeyAccount {
 
   /**
    * Whether a version can be trusted after `trusted`: sealed with the backup key this computer
-   * holds, or signed by one of the account's computers in `trusted`'s ring that it removed. A
-   * computer that is a `member` opens a new backup key with its device key.
+   * holds, or signed by one of the account's computers in `trusted`'s ring (as this computer
+   * took them in, with the keys it first saw) that it removed. A computer that is a `member`
+   * opens a new backup key with its device key. Such a version with nothing sealed for this
+   * computer replaces it only if it changes the account key, as removing a computer and starting
+   * over do (with an approval), or, for a computer joining, the recovery key's seal: otherwise
+   * it locks nobody out, and this computer keeps its keys.
    */
   private async judge(backup: KeyBackup, trusted: Trusted, member: boolean): Promise<Verdict> {
     const same = await this.openWith(backup, trusted.backupKey);
     if (same) return { kind: "open", ring: same, backupKey: trusted.backupKey };
     const writer = trusted.ring.devices.find((d) => d.id === backup.writer && !trusted.ring.removedDevices.includes(d.id));
-    const signed = !!writer?.signingKey && !!backup.writer && !!backup.signature && (await verifyVersion({
-      userId: this.userId, version: backup.version, writer: backup.writer, publicKey: backup.publicKey, sealedKey: backup.sealedKey,
-      deviceKeys: backup.deviceKeys, data: backup.data,
-    }, backup.signature, writer.signingKey));
-    if (!signed) return { kind: "untrusted" };
+    if (!writer?.signingKey || !(await this.signedBy(backup, writer.signingKey))) return { kind: "untrusted" };
     const local = this.state;
     const sealed = backup.deviceKeys[local.deviceId];
-    if (!member || !sealed) return { kind: "excluded" };
-    try {
-      const backupKey = await openForDevice(sealed, local.deviceKey.privateKey, this.userId, local.deviceId, backup.version);
-      const ring = await this.openWith(backup, backupKey);
-      if (ring) return { kind: "open", ring, backupKey };
-    } catch {
-      // A seal for this computer that doesn't open: nothing to take from it.
+    if (member && sealed) {
+      try {
+        const backupKey = await openForDevice(sealed, local.deviceKey.privateKey, this.userId, local.deviceId, backup.version);
+        const ring = await this.openWith(backup, backupKey);
+        if (ring) return { kind: "open", ring, backupKey };
+      } catch {
+        // A seal for this computer that doesn't open: nothing to take from it.
+      }
+      return { kind: "untrusted" };
     }
-    return { kind: "untrusted" };
+    const newKey = (await wireKeyId(backup.publicKey)) !== trusted.ring.current;
+    const newRecoveryKey = !member && backup.sealedKey !== trusted.sealedKey;
+    return newKey || newRecoveryKey ? { kind: "excluded" } : { kind: "untrusted", leftOut: member };
   }
 
-  /** Walks the versions after `from` to `latest`, keeping the newest it can trust. */
-  private async catchUp(latest: KeyBackup, from: Trusted, member: boolean): Promise<CaughtUp> {
+  /** Whether `backup` carries its writer's signature by `signingKey`. */
+  private async signedBy(backup: KeyBackup, signingKey: JsonWebKey): Promise<boolean> {
+    if (!backup.writer || !backup.signature) return false;
+    return verifyVersion({
+      userId: this.userId, version: backup.version, writer: backup.writer, publicKey: backup.publicKey, sealedKey: backup.sealedKey,
+      deviceKeys: backup.deviceKeys, data: backup.data,
+    }, backup.signature, signingKey).catch(() => false);
+  }
+
+  /** Whether a computer's entry carries its own signature, by the signing key it names. */
+  private async selfSigned(d: RingDevice): Promise<boolean> {
+    return !!d.signingKey && d.proof !== undefined && (await verify(d.signingKey, d.proof, deviceStatement(this.userId, d)).catch(() => false));
+  }
+
+  /** The computers this one has taken in, with the keys it first saw (its own as they are). */
+  private knownHere(): Record<string, KnownDevice> {
+    const local = this.state;
+    return { ...local.knownDevices, [local.deviceId]: { publicKey: local.deviceKey.publicKey, signingKey: local.signingKey.publicKey } };
+  }
+
+  /**
+   * A version's ring as this computer takes it. A computer it has taken in keeps the keys it
+   * first saw, whatever the version says (other keys are tampering): one still in the ring (a
+   * stolen one, before it is removed) can't swap another's keys, or this one's, so that a removal
+   * seals the new backup key to it, or so that versions it signs pass as another's. A computer it
+   * hasn't taken in is taken only from a version that computer wrote and signed itself, with its
+   * entry signed by itself (it joined by writing itself in), or, on this computer's first look at
+   * the account, from the version its recovery key or link opened, if that seals the backup key
+   * for it. Any other computer the version lists is left out (`unverified`): a computer still in
+   * the account can't add one of its own.
+   */
+  private async screen(ring: Ring, backup: KeyBackup, walk: Walk, firstLook: boolean): Promise<{ ring: Ring; unverified: string[] }> {
+    const devices: RingDevice[] = [];
+    const unverified: string[] = [];
+    for (const d of ring.devices) {
+      const k = walk.known[d.id];
+      if (k) {
+        const sameKeys = samePoint(k.publicKey, d.publicKey) && (!k.signingKey || !d.signingKey || samePoint(k.signingKey, d.signingKey));
+        if (!sameKeys) {
+          walk.tampered = true;
+          devices.push({ ...d, publicKey: k.publicKey, signingKey: k.signingKey, proof: k.proof });
+          continue;
+        }
+        // A computer from before signs its entry once it updates: its signing key is taken then.
+        if (!k.signingKey && d.signingKey && (await this.selfSigned(d))) walk.known[d.id] = { ...k, signingKey: d.signingKey, proof: d.proof };
+        devices.push(d);
+        continue;
+      }
+      const wroteItself = backup.writer === d.id && !!d.signingKey && (await this.selfSigned(d)) && (await this.signedBy(backup, d.signingKey));
+      const sealedOnFirstLook = firstLook && !!backup.deviceKeys[d.id] && (d.proof === undefined || (await this.selfSigned(d)));
+      if (!wroteItself && !sealedOnFirstLook) {
+        unverified.push(d.id);
+        continue;
+      }
+      walk.known[d.id] = { publicKey: d.publicKey, signingKey: d.signingKey, proof: d.proof };
+      walk.joined.push(d);
+      devices.push(d);
+    }
+    return { ring: { ...ring, devices }, unverified };
+  }
+
+  /**
+   * Keeps what a walk learned: the computers taken in (announced, except on a computer's first
+   * look at the account), and the alert if a version was tampered with.
+   */
+  private noteWalk(walk: Walk): void {
+    const local = this.state;
+    const before = local.knownDevices ?? {};
+    local.knownDevices = walk.known;
+    const joined = walk.firstLook ? [] : walk.joined.filter((d) => !before[d.id] && d.id !== local.deviceId);
+    if (joined.length) this.joined = [...this.joined, ...joined.map(({ id, name, platform }) => ({ id, name, platform }))];
+    if (walk.tampered) this.alert = "tampered";
+    if (joined.length || walk.tampered) this.changed();
+  }
+
+  /**
+   * Walks the versions after `from` to `latest`, keeping the newest it can trust, each judged by
+   * the computers as this computer took them in up to there. `opened`: the version a computer
+   * joining opened (`from`), whose computers it takes as that version seals them.
+   */
+  private async catchUp(latest: KeyBackup, from: Trusted, member: boolean, opened?: KeyBackup): Promise<CaughtUp> {
+    const walk: Walk = { known: this.knownHere(), joined: [], tampered: false, firstLook: !!opened };
     let trusted = from;
+    let unverified: string[] = [];
+    if (opened) {
+      const first = await this.screen(from.ring, opened, walk, true);
+      trusted = { ...from, ring: first.ring };
+      unverified = first.unverified;
+    }
     let gap = false;
     let replacedAt: string | undefined;
     for (let v = from.version + 1; v <= latest.version; v++) {
@@ -487,17 +599,22 @@ export class DMKeyAccount {
         continue;
       }
       const verdict = await this.judge(backup, trusted, member);
-      if (verdict.kind === "excluded") return { latest, trusted, state: "excluded", replacedAt: backup.createdAt };
+      if (verdict.kind === "excluded") return { latest, trusted, state: "excluded", replacedAt: backup.createdAt, ...walk };
       if (verdict.kind === "open") {
-        trusted = { ring: verdict.ring, backupKey: verdict.backupKey, sealedKey: backup.sealedKey, version: v };
+        const screened = await this.screen(verdict.ring, backup, walk, false);
+        trusted = { ring: screened.ring, backupKey: verdict.backupKey, sealedKey: backup.sealedKey, version: v };
+        unverified = screened.unverified;
         gap = false;
         replacedAt = undefined;
       } else {
+        if (verdict.leftOut) walk.tampered = true;
         replacedAt ??= backup.createdAt;
       }
     }
+    // A computer the newest trusted version lists that never wrote itself in was put there.
+    if (unverified.length > 0) walk.tampered = true;
     const state = trusted.version === latest.version ? "current" : gap ? "gap" : "untrusted";
-    return { latest, trusted, state, replacedAt };
+    return { latest, trusted, state, replacedAt, ...walk };
   }
 
   /** Makes `trusted` the version this computer trusts. What no version held yet stays kept apart. */
@@ -784,56 +901,53 @@ export class DMKeyAccount {
   }
 
   /**
-   * The ring's computers as this computer knows them. One it has seen keeps the keys it first had
-   * here, whatever a version says: a computer still in the ring (a stolen one, before it is
-   * removed) can't swap another's keys, or this one's, so that a removal seals the new backup key
-   * to it. Such a version raises the alert. One it hasn't seen joins with its keys, unless its
-   * entry carries a signature its own signing key didn't make (then it's left out), and is
-   * announced, except on this computer's first look at the account. A sighting of someone dated
-   * in the future (it would win every merge for good) gives way to what this computer had.
+   * A ring this computer goes on with, as it knows the account: its computers as it took them in,
+   * with the keys it first saw (a computer it hasn't taken in is left out: versions bring them in,
+   * catchUp), and the keys it accepted for people. A computer whose keys differ raises the alert.
+   * A record from before computers were remembered here takes the ring's as they are, unless an
+   * entry carries a signature its own signing key didn't make. A sighting of someone dated in the
+   * future (it would win every merge for good) gives way to what this computer had.
    */
   private async checkRing(ring: Ring): Promise<Ring> {
     const local = this.state;
     const first = !local.knownDevices || Object.keys(local.knownDevices).length === 0;
-    const known: Record<string, KnownDevice> = { ...local.knownDevices };
-    known[local.deviceId] = { publicKey: local.deviceKey.publicKey, signingKey: local.signingKey.publicKey };
+    const known = this.knownHere();
     const devices: RingDevice[] = [];
-    const joined: RingDevice[] = [];
     let tampered = false;
     for (const d of ring.devices) {
       const k = known[d.id];
       if (k) {
         const sameKeys = samePoint(k.publicKey, d.publicKey) && (!k.signingKey || !d.signingKey || samePoint(k.signingKey, d.signingKey));
-        if (!sameKeys) {
-          tampered = true;
-          devices.push({ ...d, publicKey: k.publicKey, signingKey: k.signingKey, proof: k.proof });
-          continue;
-        }
-        // A computer from before signs its entry once it updates: its signing key is taken then.
-        if (!k.signingKey && d.signingKey) known[d.id] = { ...k, signingKey: d.signingKey, proof: d.proof };
-        devices.push(d);
+        if (!sameKeys) tampered = true;
+        devices.push(sameKeys ? d : { ...d, publicKey: k.publicKey, signingKey: k.signingKey, proof: k.proof });
         continue;
       }
-      if (d.proof !== undefined && !(d.signingKey && (await verify(d.signingKey, d.proof, deviceStatement(this.userId, d)).catch(() => false)))) {
+      if (!first) continue;
+      if (d.proof !== undefined && !(await this.selfSigned(d))) {
         tampered = true;
         continue;
       }
       known[d.id] = { publicKey: d.publicKey, signingKey: d.signingKey, proof: d.proof };
-      if (!first) joined.push(d);
       devices.push(d);
     }
-    local.knownDevices = known;
+    if (first) local.knownDevices = known;
     const had = this.contacts();
     const contacts: Record<string, ContactKey> = {};
     for (const [id, c] of Object.entries(ring.contacts)) {
-      if (!fromTheFuture(c)) contacts[id] = c;
-      else if (had[id]) contacts[id] = had[id];
+      const mine = had[id];
+      if (fromTheFuture(c)) {
+        if (mine) contacts[id] = mine;
+      } else {
+        contacts[id] = c;
+      }
     }
-    if (tampered) this.alert = "tampered";
-    if (joined.length) this.joined = [...this.joined, ...joined.map(({ id, name, platform }) => ({ id, name, platform }))];
-    if (tampered || joined.length) this.changed();
+    if (tampered) {
+      this.alert = "tampered";
+      this.changed();
+    }
     return { ...ring, devices, contacts };
   }
+
 
   /** The person saw which computers joined. */
   dismissJoined(): void {
@@ -858,6 +972,7 @@ export class DMKeyAccount {
       if (latest.version < from.version) throw new BackupUntrusted();
       const caught = await this.catchUp(latest, from, true);
       if (caught.state === "excluded") throw new DMKeysLocked();
+      this.noteWalk(caught);
       if (caught.state === "gap") throw new BackupUntrusted();
       // Writing over a version it can't check (whichever write found it): the person is told.
       if (caught.state === "untrusted" && this.alert !== "tampered") {
@@ -1004,26 +1119,39 @@ export class DMKeyAccount {
         const backup = v.version === latest.version ? latest : await this.fetchVersion(v.version);
         const ring = backup && (await this.openWith(backup, backupKey));
         if (!backup || !ring) continue;
-        const caught = await this.catchUp(latest, { ring, backupKey, sealedKey: backup.sealedKey, version: v.version }, false);
+        const caught = await this.catchUp(latest, { ring, backupKey, sealedKey: backup.sealedKey, version: v.version }, false, backup);
         // Replaced by a computer of the account, or the key changed in ways this can't check: an older recovery key.
         const current = await this.findKey(caught.trusted.ring, caught.trusted.ring.current);
         if (caught.state === "excluded" || caught.state === "gap" || toWireKey(current.publicKey) !== latest.publicKey) {
           return { ok: false, reason: "older", replacedAt: caught.replacedAt };
         }
-        await this.joinFrom(caught.trusted);
+        await this.joinFrom(caught);
         return { ok: true };
       }
       return { ok: false, reason: "mismatch" };
     });
   }
 
-  /** Joins the account from a version it trusts (by the recovery key or linking). */
-  private async joinFrom(trusted: Trusted): Promise<void> {
+  /**
+   * Joins the account from a version it trusts (by the recovery key or linking): it writes itself
+   * in. A computer already in the account that can't write (a newer version it can't trust holds
+   * the backup off: its alert says so) goes on with the keys it has, and tries again on its next
+   * start.
+   */
+  private async joinFrom(caught: CaughtUp): Promise<void> {
     const local = this.state;
+    const trusted = caught.trusted;
     // A removed computer comes back as a new one.
     if (trusted.ring.removedDevices.includes(local.deviceId)) Object.assign(local, await newDevice());
+    const inAccount = trusted.ring.devices.some((d) => d.id === local.deviceId);
+    this.noteWalk(caught);
     await this.adoptVersion(trusted);
-    await this.write(async (base) => ({ ...base, ring: await this.withThisDevice(await this.mergeLocal(base.ring)) }));
+    try {
+      await this.write(async (base) => ({ ...base, ring: await this.withThisDevice(await this.mergeLocal(base.ring)) }));
+    } catch (e) {
+      if (!inAccount) throw e;
+      await this.useRing(this.withPending(trusted.ring), "ready");
+    }
     this.touch();
   }
 
@@ -1040,9 +1168,9 @@ export class DMKeyAccount {
       const backup = version === latest.version ? latest : await this.fetchVersion(version);
       const ring = backup && (await this.openWith(backup, backupKey));
       if (!backup || !ring) throw new Error("That key doesn't open your account's backup");
-      const caught = await this.catchUp(latest, { ring, backupKey, sealedKey: backup.sealedKey, version }, false);
+      const caught = await this.catchUp(latest, { ring, backupKey, sealedKey: backup.sealedKey, version }, false, backup);
       if (caught.state === "excluded" || caught.state === "gap") throw new Error("Your keys changed while linking. Try again.");
-      await this.joinFrom(caught.trusted);
+      await this.joinFrom(caught);
     });
   }
 

@@ -129,7 +129,7 @@ describe("a conversation's keys around its composer", () => {
     render(<DMKeysGate dm={dm}><div className="composer-stand-in" /></DMKeysGate>);
     const text = [...document.querySelectorAll(".dm-keys-notice")].map((n) => n.textContent).join(" ");
     expect(text).toContain("A computer was added to your account: Laptop.");
-    expect(text).toContain("Your key backup tried to change the keys of one of your computers");
+    expect(text).toContain("it tried to add a computer, change one's keys, or leave this one out");
     await act(async () => [...document.querySelectorAll(".dm-keys-notice")].find((n) => n.textContent?.includes("Laptop"))!.querySelector("button")!.click());
     expect(dismissJoined).toHaveBeenCalled();
   });
