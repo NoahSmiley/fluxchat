@@ -10,7 +10,8 @@ import {
 } from "@/lib/dm-keys/account.js";
 import { deviceInfo } from "@/lib/dm-keys/device.js";
 import {
-  LINK_TIMEOUT_MS, LinkCodeMismatch, LinkCommitmentMismatch, LinkRequester, LinkResponder, parseLinkMessage, type LinkMessage,
+  LINK_TIMEOUT_MS, LinkCodeMismatch, LinkCommitmentMismatch, LinkConfirmMismatch, LinkRequester, LinkResponder, parseLinkMessage,
+  type ConfirmedLink, type LinkMessage,
 } from "@/lib/dm-keys/link.js";
 import { generateRecoveryKey } from "@/lib/dm-keys/recovery-key.js";
 import { openExternal } from "@/lib/tauri.js";
@@ -54,13 +55,21 @@ export interface RecoveryDialog {
 /**
  * Linking (docs/E2EE.md, "Linking a computer"). The new computer waits for one of the account's
  * computers where Add a computer is open, then shows its code. The old one, once asked, waits
- * for a request, then for the person to type that code (`attempts` wrong ones so far).
+ * for a request, then for the person to type that code (`attempts` wrong ones so far), then
+ * shows its own code (`confirmCode`), which the person types on the new one (`confirm`) before
+ * the new one takes anything.
  */
 export type LinkState =
-  | { role: "new"; step: "waiting" | "code" | "done" | "failed"; code: string | null; error: string | null }
-  | { role: "old"; step: "listening" | "connecting" | "code" | "sending" | "done" | "refused" | "failed"; attempts: number; error: string | null };
+  | { role: "new"; step: "waiting" | "code" | "confirm" | "joining" | "done" | "failed"; code: string | null; attempts: number; error: string | null }
+  | {
+    role: "old";
+    step: "listening" | "connecting" | "code" | "sending" | "show" | "done" | "refused" | "failed";
+    attempts: number;
+    confirmCode: string | null;
+    error: string | null;
+  };
 
-/** Wrong codes typed on the old computer before linking stops. */
+/** Wrong codes typed on either computer before linking stops. */
 const LINK_CODE_ATTEMPTS = 3;
 
 /**
@@ -126,6 +135,8 @@ interface CryptoState {
   listenForLink: () => void;
   /** The old computer: the code typed from the new one. */
   confirmLink: (code: string) => Promise<void>;
+  /** The new computer: the code typed from the old one, which it shows once it took the first. */
+  finishLink: (code: string) => Promise<void>;
   cancelLink: () => void;
 }
 
@@ -438,21 +449,21 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
     startLink: async () => {
       const a = current();
       if (!a) return;
-      endLink({ role: "new", step: "waiting", code: null, error: null });
+      endLink({ role: "new", step: "waiting", code: null, attempts: 0, error: null });
       const r = new LinkRequester(sendLink, a.userId);
       requester = r;
       await r.start();
       linkTimer = setTimeout(() => {
         if (requester === r) {
           sendLink({ kind: "cancel", requestId: r.requestId });
-          endLink({ role: "new", step: "failed", code: null, error: "No other computer answered. On a computer where you're signed in, open Settings > Privacy and choose Add a computer, then try again." });
+          endLink({ role: "new", step: "failed", code: null, attempts: 0, error: "No other computer answered. On a computer where you're signed in, open Settings > Privacy and choose Add a computer, then try again." });
         }
       }, LINK_TIMEOUT_MS);
     },
 
     listenForLink: () => {
       if (current()?.mode !== "ready") return;
-      endLink({ role: "old", step: "listening", attempts: 0, error: null });
+      endLink({ role: "old", step: "listening", attempts: 0, confirmCode: null, error: null });
       linkTimer = setTimeout(() => {
         const link = get().link;
         if (link?.role === "old" && link.step === "listening") endLink({ ...link, step: "failed", error: "No new computer asked to link. Try again when it is ready." });
@@ -467,8 +478,9 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
       if (!r || !payload || link?.role !== "old" || link.step !== "code") return;
       set({ link: { ...link, step: "sending", error: null } });
       try {
-        // Done once the new computer says it opened the backup.
-        await r.confirm(payload, code);
+        // The new computer takes it once the person types this one's code there; done once it says so.
+        const confirmCode = await r.confirm(payload, code);
+        if (responder === r) set({ link: { ...link, step: "show", confirmCode, error: null } });
       } catch (e) {
         if (!(e instanceof LinkCodeMismatch)) {
           endLink({ ...link, step: "failed", error: errorText(e) });
@@ -484,9 +496,44 @@ export const useCryptoStore = create<CryptoState>((set, get) => {
       }
     },
 
+    finishLink: async (code) => {
+      const a = current();
+      const r = requester;
+      const link = get().link;
+      if (!a || !r || link?.role !== "new" || link.step !== "confirm") return;
+      set({ link: { ...link, step: "joining", error: null } });
+      let confirmed: ConfirmedLink;
+      try {
+        confirmed = await r.confirm(code);
+      } catch (e) {
+        if (!(e instanceof LinkConfirmMismatch)) {
+          endLink({ ...link, step: "failed", error: errorText(e) });
+          return;
+        }
+        const attempts = link.attempts + 1;
+        if (attempts < LINK_CODE_ATTEMPTS) {
+          set({ link: { ...link, step: "confirm", attempts, error: e.message } });
+          return;
+        }
+        sendLink({ kind: "cancel", requestId: r.requestId }, r.peer ?? undefined);
+        endLink({ ...link, step: "failed", attempts, error: "That code didn't match, so this computer isn't linked. Start again on both computers." });
+        return;
+      }
+      try {
+        await a.joinWithBackupKey(confirmed.backupKey, confirmed.version, confirmed);
+      } catch (e) {
+        sendLink({ kind: "cancel", requestId: r.requestId }, r.peer ?? undefined);
+        endLink({ ...link, step: "failed", error: errorText(e) });
+        return;
+      }
+      sendLink({ kind: "done", requestId: r.requestId });
+      endLink({ role: "new", step: "done", code: null, attempts: 0, error: null });
+      set({ mode: a.mode });
+    },
+
     cancelLink: () => {
       const id = requester?.requestId ?? responder?.requestId;
-      if (id) sendLink({ kind: "cancel", requestId: id }, responder?.requester);
+      if (id) sendLink({ kind: "cancel", requestId: id }, responder?.requester ?? requester?.peer ?? undefined);
       endLink();
     },
   };
@@ -514,7 +561,7 @@ async function onLink(from: number, raw: unknown) {
       linkTimer = setTimeout(() => responder === r && store.getState().cancelLink(), LINK_TIMEOUT_MS);
     } else if (message.kind === "accept" && requester?.requestId === message.requestId) {
       const code = await requester.accepted(from, message.publicKey);
-      if (code) store.setState({ link: { role: "new", step: "code", code, error: null } });
+      if (code) store.setState({ link: { role: "new", step: "code", code, attempts: 0, error: null } });
     } else if (message.kind === "reveal" && responder?.requestId === message.requestId && link?.role === "old") {
       try {
         await responder.revealed(from, message.publicKey);
@@ -526,23 +573,24 @@ async function onLink(from: number, raw: unknown) {
         responder = null;
         store.setState({ link: { ...link, step: "refused", error: null } });
       }
-    } else if (message.kind === "payload" && requester?.requestId === message.requestId) {
-      const r = requester;
-      const { backupKey, version } = await r.received(from, message.sealed);
-      await a.joinWithBackupKey(new Uint8Array(backupKey), version);
-      sendLink({ kind: "done", requestId: r.requestId });
-      clearTimeout(linkTimer);
-      requester = null;
-      store.setState({ link: { role: "new", step: "done", code: null, error: null }, mode: a.mode });
+    } else if (message.kind === "payload" && requester?.requestId === message.requestId && link?.role === "new" && link.step === "code") {
+      // Held until the person types, here, the code the other computer now shows (finishLink).
+      await requester.received(from, message.sealed);
+      store.setState({ link: { ...link, step: "confirm", attempts: 0, error: null } });
     } else if (message.kind === "done" && responder?.requestId === message.requestId && link?.role === "old") {
       clearTimeout(linkTimer);
       responder = null;
-      store.setState({ link: link.step === "sending" ? { ...link, step: "done" } : null });
+      store.setState({ link: link.step === "show" || link.step === "sending" ? { ...link, step: "done" } : null });
     } else if (message.kind === "cancel" && requester?.requestId === message.requestId && requester.peer === from) {
       // The other computer's person chose Not mine, or the codes didn't check out there.
       clearTimeout(linkTimer);
       requester = null;
-      store.setState({ link: { role: "new", step: "failed", code: null, error: "Your other computer didn't link this one. Try again, and check the codes match." } });
+      store.setState({ link: { role: "new", step: "failed", code: null, attempts: 0, error: "Your other computer didn't link this one. Try again, and check the codes match." } });
+    } else if (message.kind === "cancel" && responder?.requestId === message.requestId && responder.requester === from && link?.role === "old" && link.step === "show") {
+      // The code shown here didn't check out on the new computer, or it gave up.
+      clearTimeout(linkTimer);
+      responder = null;
+      store.setState({ link: { ...link, step: "failed", error: "Your new computer wasn't linked. If you still want to link it, start again on both computers." } });
     } else if ((message.kind === "done" || message.kind === "cancel") && responder?.requestId === message.requestId) {
       // Another computer answered first, or the new one gave up.
       clearTimeout(linkTimer);
@@ -555,7 +603,7 @@ async function onLink(from: number, raw: unknown) {
     requester = null;
     responder = null;
     const failed = "Linking didn't finish. Try again.";
-    store.setState({ link: link?.role === "old" ? { ...link, step: "failed", error: failed } : { role: "new", step: "failed", code: null, error: failed } });
+    store.setState({ link: link?.role === "old" ? { ...link, step: "failed", error: failed } : { role: "new", step: "failed", code: null, attempts: 0, error: failed } });
   }
 }
 

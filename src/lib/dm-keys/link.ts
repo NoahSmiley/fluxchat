@@ -5,10 +5,14 @@
 // then does the new one reveal its key, which must match the commitment. The new computer shows
 // a 10-digit code from the two keys and the request id; the person types it on the old one,
 // which sends the backup key, sealed under the two temporary keys, only if it is the code it
-// works out itself. Committing first stops a server in the middle from trying keys until the
-// codes happen to match: each side's code is fixed before it can see the other's key.
+// works out itself. The old one then shows a second code from the same keys, and the new one
+// takes the backup key only once the person types that code on it and it is the one it works
+// out: so each computer takes the other's word only through the person, and a server answering
+// the new computer's request itself, with no other computer of theirs in it, gets nowhere.
+// Committing first stops a server in the middle from trying keys until the codes happen to
+// match: each side's code is fixed before it can see the other's key.
 // Messages travel over the gateway between connections of the same account (dm_link).
-import { linkCode } from "./codes.js";
+import { linkCode, linkConfirmCode } from "./codes.js";
 import {
   aad, concat, ecdh, fromBase64, generateEcdhPair, hkdfAesKey, importRawPublic, open, randomBytes, rawPublic, seal, sha256,
   toBase64, toBase64Url, utf8,
@@ -47,6 +51,33 @@ export class LinkCodeMismatch extends Error {
   constructor() {
     super("That code doesn't match. Check the code on your new computer and type it again.");
   }
+}
+
+/** The code typed on the new computer isn't the one it works out: not the computer the person is linking from. */
+export class LinkConfirmMismatch extends Error {
+  constructor() {
+    super("That code doesn't match. Check the code on your other computer and type it again.");
+  }
+}
+
+/** The new computer was handed a backup key the person hasn't confirmed on it with the second code. */
+export class LinkNotConfirmed extends Error {
+  constructor() {
+    super("Type the code your other computer shows before linking this one");
+  }
+}
+
+/** What the new computer takes, once the person typed the old one's second code on it (LinkRequester.confirm). */
+export interface ConfirmedLink {
+  readonly backupKey: Uint8Array<ArrayBuffer>;
+  readonly version: number;
+}
+
+const confirmedLinks = new WeakSet<ConfirmedLink>();
+
+/** Whether `link` is one LinkRequester.confirm made, for this backup key and version. */
+export function isConfirmedLink(link: ConfirmedLink | undefined, backupKey: Uint8Array, version: number): boolean {
+  return !!link && confirmedLinks.has(link) && link.version === version && equal(link.backupKey, backupKey);
 }
 
 const KINDS = new Set(["request", "accept", "reveal", "payload", "cancel", "done"]);
@@ -91,7 +122,11 @@ async function payloadCipher(own: CryptoKeyPair, theirs: Uint8Array, requestId: 
   return hkdfAesKey(shared, LABEL, concat(utf8(requestId), newKey, oldKey));
 }
 
-const equal = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i]);
+function equal(a: Uint8Array, b: Uint8Array) {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+const digits = (code: string) => code.replace(/\D/g, "");
 
 /** The new computer's side. */
 export class LinkRequester {
@@ -101,6 +136,8 @@ export class LinkRequester {
   private keys: CryptoKeyPair | null = null;
   private own: Uint8Array | null = null;
   private theirs: Uint8Array | null = null;
+  /** What the old computer sent, held until the person types its second code here. */
+  private payload: LinkPayload | null = null;
 
   constructor(private readonly send: LinkSend, private readonly userId: string) {}
 
@@ -121,12 +158,29 @@ export class LinkRequester {
     return linkCode(this.own, this.theirs, this.requestId);
   }
 
-  /** The old computer confirmed and sent the backup key. */
+  /**
+   * The old computer took the code and sent the backup key. It is held here, not taken, until
+   * the person types the second code the old computer now shows (confirm).
+   */
   async received(from: number, sealed: string): Promise<LinkPayload> {
     if (from !== this.peer || !this.keys || !this.own || !this.theirs) throw new Error("not from the computer being linked");
     const cipher = await payloadCipher(this.keys, this.theirs, this.requestId, this.own, this.theirs);
     const plain = JSON.parse(new TextDecoder().decode(await open(cipher, sealed, aad(LABEL, this.requestId, this.userId))));
-    return { backupKey: fromBase64(plain.backupKey), version: plain.version };
+    if (typeof plain?.backupKey !== "string" || !Number.isSafeInteger(plain.version) || plain.version < 1) throw new Error("not a backup key");
+    this.payload = { backupKey: fromBase64(plain.backupKey), version: plain.version };
+    return this.payload;
+  }
+
+  /**
+   * The person typed, here, the code the old computer shows: if it is the one this computer works
+   * out from the keys it saw, what the old computer sent can be taken (else LinkConfirmMismatch).
+   */
+  async confirm(typed: string): Promise<ConfirmedLink> {
+    if (!this.payload || !this.own || !this.theirs) throw new Error("your other computer hasn't sent its code yet");
+    if (digits(typed) !== digits(await linkConfirmCode(this.own, this.theirs, this.requestId))) throw new LinkConfirmMismatch();
+    const link: ConfirmedLink = { backupKey: new Uint8Array(this.payload.backupKey), version: this.payload.version };
+    confirmedLinks.add(link);
+    return link;
   }
 }
 
@@ -167,12 +221,16 @@ export class LinkResponder {
     this.code = await linkCode(key, this.own, this.requestId);
   }
 
-  /** The person typed the new computer's code: if it is this one's, send the backup key (else LinkCodeMismatch). */
-  async confirm(payload: LinkPayload, typed: string): Promise<void> {
+  /**
+   * The person typed the new computer's code: if it is this one's, send the backup key (else
+   * LinkCodeMismatch). Returns the second code, for the person to type on the new computer.
+   */
+  async confirm(payload: LinkPayload, typed: string): Promise<string> {
     if (!this.keys || !this.own || !this.theirs || !this.code) throw new Error("the new computer hasn't shown its code yet");
-    if (typed.replace(/\D/g, "") !== this.code.replace(/\D/g, "")) throw new LinkCodeMismatch();
+    if (digits(typed) !== digits(this.code)) throw new LinkCodeMismatch();
     const cipher = await payloadCipher(this.keys, this.theirs, this.requestId, this.theirs, this.own);
     const body = utf8(JSON.stringify({ backupKey: toBase64(payload.backupKey), version: payload.version }));
     this.send({ kind: "payload", requestId: this.requestId, sealed: await seal(cipher, body, aad(LABEL, this.requestId, this.userId)) }, this.requester);
+    return linkConfirmCode(this.theirs, this.own, this.requestId);
   }
 }

@@ -8,6 +8,7 @@ import { ApprovalNeeded } from "../account.js";
 import {
   aad, exportPair, fromBase64, generateEcdhPair, importAesKey, keyId, parseWireKey, randomBytes, seal, toBase64, toWireKey, utf8,
 } from "../primitives.js";
+import { LinkNotConfirmed } from "../link.js";
 import { MAX_SHARE_LEN } from "../shares.js";
 import { generateRecoveryKey, openBackupKey } from "../recovery-key.js";
 import { newStoredKey, openRing } from "../ring.js";
@@ -15,7 +16,7 @@ import { newStoredKey, openRing } from "../ring.js";
 /** The id of a key as the server hands it out. */
 const keyId_ = (wire: string) => keyId(parseWireKey(wire)!);
 import { verifyVersion, writeFields } from "../versions.js";
-import { Computer } from "./computers.js";
+import { Computer, confirmedLink } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
 
 const DM = "dm-ab";
@@ -190,9 +191,14 @@ describe("DM keys, hardened", () => {
     await mac.account.setUp(generateRecoveryKey());
     await fresh.signIn("alice");
     const { backupKey, version } = mac.account.backupKeyForLink()!;
-    await expect(fresh.account.joinWithBackupKey(new Uint8Array(backupKey), version + 3)).rejects.toThrow(/older than your other computer/);
+    const ahead = (await confirmedLink("alice", { backupKey, version: version + 3 })).link;
+    await expect(fresh.account.joinWithBackupKey(ahead.backupKey, ahead.version, ahead)).rejects.toThrow(/older than your other computer/);
     expect(fresh.account.mode).toBe("locked");
-    await fresh.account.joinWithBackupKey(new Uint8Array(backupKey), version);
+    // Nor from a backup key the person didn't confirm here with the other computer's code.
+    await expect(fresh.account.joinWithBackupKey(new Uint8Array(backupKey), version)).rejects.toBeInstanceOf(LinkNotConfirmed);
+    expect(fresh.account.mode).toBe("locked");
+    const right = (await confirmedLink("alice", { backupKey, version })).link;
+    await fresh.account.joinWithBackupKey(right.backupKey, right.version, right);
     expect(fresh.account.mode).toBe("ready");
   });
 

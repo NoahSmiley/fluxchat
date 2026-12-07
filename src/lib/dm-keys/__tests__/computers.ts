@@ -5,7 +5,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { decrypt, deriveDMKey, encrypt } from "@/lib/crypto.js";
 import type { DMMessage } from "@/types/shared.js";
 import { DMKeyAccount, type DMKeysApi } from "../account.js";
-import { LinkRequester, LinkResponder, type LinkMessage } from "../link.js";
+import { LinkRequester, LinkResponder, type ConfirmedLink, type LinkMessage, type LinkPayload } from "../link.js";
 import type { FakeServer } from "./fake-server.js";
 
 /** A computer running this version of the app. */
@@ -64,24 +64,31 @@ export class Computer {
 }
 
 /**
- * Links `fresh` from `linked` through a relay that passes messages along unchanged, the person
- * typing on `linked` the code `fresh` shows.
+ * A link between two computers of `userId` through a relay that passes messages along
+ * unchanged: the person types the new computer's code on the old one, which then sends
+ * `payload` and shows its own code, and the person types that on the new one.
  */
-export async function link(fresh: Computer, linked: Computer): Promise<{ newCode: string | null }> {
+export async function confirmedLink(userId: string, payload: LinkPayload): Promise<{ link: ConfirmedLink; newCode: string; oldCode: string }> {
   const inbox: { from: number; message: LinkMessage; to?: number }[] = [];
-  const requester = new LinkRequester((message, to) => inbox.push({ from: 1, message, to }), fresh.account.userId);
+  const requester = new LinkRequester((message, to) => inbox.push({ from: 1, message, to }), userId);
   await requester.start();
   const request = inbox.shift()!.message as Extract<LinkMessage, { kind: "request" }>;
-  const responder = new LinkResponder((message, to) => inbox.push({ from: 2, message, to }), linked.account.userId, 1, request);
+  const responder = new LinkResponder((message, to) => inbox.push({ from: 2, message, to }), userId, 1, request);
   await responder.accept();
   const accept = inbox.shift()!.message as Extract<LinkMessage, { kind: "accept" }>;
-  const newCode = await requester.accepted(2, accept.publicKey);
+  const newCode = (await requester.accepted(2, accept.publicKey))!;
   const reveal = inbox.shift()!.message as Extract<LinkMessage, { kind: "reveal" }>;
   await responder.revealed(1, reveal.publicKey);
-  await responder.confirm(linked.account.backupKeyForLink()!, newCode!);
-  const payload = inbox.shift()!.message as Extract<LinkMessage, { kind: "payload" }>;
-  const { backupKey, version } = await requester.received(2, payload.sealed);
-  await fresh.account.joinWithBackupKey(new Uint8Array(backupKey), version);
+  const oldCode = await responder.confirm(payload, newCode);
+  const sent = inbox.shift()!.message as Extract<LinkMessage, { kind: "payload" }>;
+  await requester.received(2, sent.sealed);
+  return { link: await requester.confirm(oldCode), newCode, oldCode };
+}
+
+/** Links `fresh` from `linked`, the person typing each computer's code on the other. */
+export async function link(fresh: Computer, linked: Computer): Promise<{ newCode: string | null }> {
+  const { link: confirmed, newCode } = await confirmedLink(fresh.account.userId, linked.account.backupKeyForLink()!);
+  await fresh.account.joinWithBackupKey(confirmed.backupKey, confirmed.version, confirmed);
   await fresh.server.settle();
   return { newCode };
 }

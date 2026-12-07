@@ -14,8 +14,42 @@ function Waiting({ children }: { children: string }) {
   );
 }
 
-/** The new computer's side: ask, show the code, wait for it to be typed on the other computer. */
-function NewComputer({ link }: { link: Extract<LinkState, { role: "new" }> }) {
+/** A 10-digit code typed from the other computer: `onCode` once all ten digits are in. */
+function CodeForm({ formId, label, invalid, reset, onCode }: {
+  formId: string;
+  label: string;
+  invalid: boolean;
+  /** Changes when the field should be cleared. */
+  reset: unknown;
+  onCode: (code: string) => void;
+}) {
+  const [code, setCode] = useState("");
+  useEffect(() => setCode(""), [reset]);
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (code.replace(/\D/g, "").length === 10) onCode(code);
+  };
+  return (
+    <form id={formId} onSubmit={submit}>
+      <DialogField label={label}>
+        <Input
+          inputMode="numeric"
+          autoComplete="off"
+          autoFocus
+          maxLength={11}
+          value={code}
+          invalid={invalid}
+          aria-label={label}
+          onChange={(e) => setCode(e.target.value)}
+        />
+      </DialogField>
+    </form>
+  );
+}
+
+/** The new computer's side: ask, show the code, then take the other computer's code. */
+function NewComputer({ link, formId }: { link: Extract<LinkState, { role: "new" }>; formId: string }) {
+  const { finishLink } = useCryptoStore.getState();
   return (
     <div className="dm-keys-steps">
       {link.step === "waiting" && (
@@ -33,6 +67,20 @@ function NewComputer({ link }: { link: Extract<LinkState, { role: "new" }> }) {
           <Waiting>Waiting for your other computer</Waiting>
         </>
       )}
+      {(link.step === "confirm" || link.step === "joining") && (
+        <>
+          <p className="dialog-text">Your other computer now shows a 10-digit code. Type it here to finish.</p>
+          <CodeForm
+            formId={formId}
+            label="Code from your other computer"
+            invalid={!!link.error}
+            reset={link.attempts}
+            onCode={(code) => void finishLink(code)}
+          />
+          {link.error && <DialogError>{link.error}</DialogError>}
+          <p className="dm-keys-note">This computer takes nothing unless the code matches the one it works out.</p>
+        </>
+      )}
       {link.step === "done" && <p className="dialog-text">This computer is linked. Your messages are ready to read.</p>}
       {link.step === "failed" && <DialogError>{link.error}</DialogError>}
     </div>
@@ -41,15 +89,7 @@ function NewComputer({ link }: { link: Extract<LinkState, { role: "new" }> }) {
 
 /** A computer already set up, after the person chose Add a computer here. */
 function OldComputer({ link, formId }: { link: Extract<LinkState, { role: "old" }>; formId: string }) {
-  const [code, setCode] = useState("");
   const { confirmLink } = useCryptoStore.getState();
-  useEffect(() => {
-    if (link.step !== "code") setCode("");
-  }, [link.step]);
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (code.replace(/\D/g, "").length === 10) void confirmLink(code);
-  };
   return (
     <div className="dm-keys-steps">
       {link.step === "listening" && (
@@ -60,23 +100,25 @@ function OldComputer({ link, formId }: { link: Extract<LinkState, { role: "old" 
       )}
       {link.step === "connecting" && <Waiting>Connecting to your new computer</Waiting>}
       {(link.step === "code" || link.step === "sending") && (
-        <form id={formId} className="dm-keys-steps" onSubmit={submit}>
+        <>
           <p className="dialog-text">Your new computer shows a 10-digit code. Type it here to link it.</p>
-          <DialogField label="Code from your new computer">
-            <Input
-              inputMode="numeric"
-              autoComplete="off"
-              autoFocus
-              maxLength={11}
-              value={code}
-              invalid={!!link.error}
-              aria-label="Code from your new computer"
-              onChange={(e) => setCode(e.target.value)}
-            />
-          </DialogField>
+          <CodeForm
+            formId={formId}
+            label="Code from your new computer"
+            invalid={!!link.error}
+            reset={link.attempts}
+            onCode={(code) => void confirmLink(code)}
+          />
           {link.error && <DialogError>{link.error}</DialogError>}
           <p className="dm-keys-note">Nothing is shared unless the code matches the one this computer works out.</p>
-        </form>
+        </>
+      )}
+      {link.step === "show" && link.confirmCode && (
+        <>
+          <p className="dialog-text">Now type this code on your new computer to finish.</p>
+          <div className="dm-keys-code"><CallCode code={link.confirmCode} label="Linking code" /></div>
+          <Waiting>Waiting for your new computer</Waiting>
+        </>
       )}
       {link.step === "done" && <p className="dialog-text">Your new computer is linked and can read your messages.</p>}
       {link.step === "refused" && (
@@ -94,6 +136,10 @@ export function LinkDialog() {
   const formId = useId();
   const finished = link && (link.step === "done" || link.step === "failed" || link.step === "refused");
   const title = link?.role === "old" ? "Add a computer" : "Link from another computer";
+  const typing = link && (link.role === "old"
+    ? link.step === "code" || link.step === "sending"
+    : link.step === "confirm" || link.step === "joining");
+  const busy = link?.step === "sending" || link?.step === "joining";
 
   return (
     <Dialog
@@ -106,16 +152,16 @@ export function LinkDialog() {
           {link.role === "new" && link.step === "failed" && <Button variant="ghost" onClick={() => void startLink()}>Try again</Button>}
           <Button variant="primary" onClick={cancelLink}>{link.step === "done" ? "Done" : "Close"}</Button>
         </>
-      ) : link.role === "old" && (link.step === "code" || link.step === "sending") ? (
+      ) : typing ? (
         <>
           <Button variant="ghost" onClick={cancelLink}>Cancel</Button>
-          <Button type="submit" form={formId} variant="primary" loading={link.step === "sending"}>Link</Button>
+          <Button type="submit" form={formId} variant="primary" loading={busy}>Link</Button>
         </>
       ) : (
         <Button variant="ghost" onClick={cancelLink}>Cancel</Button>
       ))}
     >
-      {link && (link.role === "new" ? <NewComputer link={link} /> : <OldComputer link={link} formId={formId} />)}
+      {link && (link.role === "new" ? <NewComputer link={link} formId={formId} /> : <OldComputer link={link} formId={formId} />)}
     </Dialog>
   );
 }

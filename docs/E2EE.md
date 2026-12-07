@@ -217,7 +217,8 @@ format in `src/lib/crypto.ts` and the store in `src/stores/crypto.ts`) and
   key (that needs a fresh Athion approval, "A fresh sign-in"); hand its computers a backup key of their
   choosing (a new backup key is only taken from a version a computer of the account signed, "Trusting a
   version"); put a key into its history that would open messages as the person's; or get a computer
-  linked without the person typing its code on one of theirs; nor write a version of the backup at all
+  linked, or link one to an account of their making, without the person typing a code on each of the
+  two computers; nor write a version of the backup at all
   (only one of the account's computers, holding the backup key, can: "Writing a version"). They can:
   read who the account talks to and its sealed backup; and send whatever a session can, as before. The token
   of a removed computer stops working when it is removed, and starting over ends every session of the
@@ -444,14 +445,21 @@ minutes and none at any other time, and Link from another computer on N. Keys ar
    the same. Three wrong codes end the request (`cancel` to N).
 5. O sends `{kind: "payload", requestId: r, sealed}`: base64(IV || AES-256-GCM(K_L, `{backupKey,
    version}` as JSON)), associated data `flux-dm-link-v1` 0 r 0 user id 0, where K_L =
-   HKDF-SHA-256(ECDH(eO, eN); salt `flux-dm-link-v1`; info r || eN || eO). N refuses it if the server's
+   HKDF-SHA-256(ECDH(eO, eN); salt `flux-dm-link-v1`; info r || eN || eO). It then shows a second
+   10-digit code, from SHA-256(`flux-dm-link-confirm-v1` 0 eN || eO || r) by the same formula.
+6. N holds the payload and asks for the code O shows. Only once the person types it on N, and it is
+   the one N works out from the keys it saw, does N take the payload: it refuses it if the server's
    latest version is older than `version`, joins from that version as on unlocking, and sends `{kind:
-   "done"}` to all. A request nobody finishes ends after 5 minutes.
+   "done"}` to all. Three wrong codes end the request (`cancel` to O). A request nobody finishes ends
+   after 5 minutes.
 
 Committing first matters: a server in the middle must fix the key it gives each side before seeing
-that side's key, so it can't steer either code, and a typed code matches O's by chance once in 10^10.
-Typing the code, rather than comparing two, means one click on a request nobody asked for can't hand
-the backup key over. The messages travel as `dm_link {to?, payload}` and arrive as `dm_link {from,
+that side's key, so it can't steer either code, and a typed code matches by chance once in 10^10.
+Typing the codes, rather than comparing them, means one click on a request nobody asked for can't
+hand the backup key over. The second code is what N checks: a server can answer N's request itself,
+as if it were one of the person's computers, and hand N a backup key and a backup of its own, but it
+can't show a code on the person's other computer, so N never takes them. Each computer takes the
+other's word only through the person. The messages travel as `dm_link {to?, payload}` and arrive as `dm_link {from,
 payload}`, and are checked for shape before anything reads them (known kinds, ids, base64 fields of
 plausible length). The server relays them only between connections of the same user (to the one named,
 or to all the user's others), keeps nothing, and drops a payload that isn't an object or is over 64 KB.

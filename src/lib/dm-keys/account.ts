@@ -22,6 +22,7 @@ import type { DeviceClaim, DeviceSeen, KeyBackup, KeyBackupWrite, KeyShare, Publ
 import { Conversation, type MyKey, type TheirKey } from "./candidates.js";
 import { safetyCode } from "./codes.js";
 import { observe as observeContact, trustedIds } from "./contacts.js";
+import { isConfirmedLink, LinkNotConfirmed, type ConfirmedLink } from "./link.js";
 import {
   claimLegacyIdentity, loadAccount, newDevice, readLegacyIdentity, saveAccount, writeLegacyIdentity, type KnownDevice, type LocalAccount,
 } from "./local.js";
@@ -1027,11 +1028,13 @@ export class DMKeyAccount {
   }
 
   /**
-   * Linking handed this computer the backup key and the version it opens. A server whose latest
-   * is older than that has gone back: refused.
+   * Linking handed this computer the backup key and the version it opens, and the person typed the
+   * other computer's second code here (`link`, from LinkRequester.confirm): nothing else is taken
+   * (LinkNotConfirmed). A server whose latest is older than that version has gone back: refused.
    */
-  joinWithBackupKey(backupKey: Uint8Array<ArrayBuffer>, version: number): Promise<void> {
+  joinWithBackupKey(backupKey: Uint8Array<ArrayBuffer>, version: number, link?: ConfirmedLink): Promise<void> {
     return this.serial(async () => {
+      if (!isConfirmedLink(link, backupKey, version)) throw new LinkNotConfirmed();
       const latest = (await this.api.getKeyBackup()).backup;
       if (!latest || latest.version < version) throw new Error("The server's copy of your keys is older than your other computer's. Try again later.");
       const backup = version === latest.version ? latest : await this.fetchVersion(version);

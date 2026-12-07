@@ -1,8 +1,8 @@
 // Linking a computer through a relay that may be hostile (docs/E2EE.md, "Linking a computer").
 import { describe, expect, it } from "vitest";
 import {
-  LinkCodeMismatch, LinkCommitmentMismatch, linkCommitment, LinkRequester, LinkResponder, parseLinkMessage, type LinkMessage,
-  type LinkSend,
+  isConfirmedLink, LinkCodeMismatch, LinkCommitmentMismatch, linkCommitment, LinkConfirmMismatch, LinkRequester, LinkResponder, parseLinkMessage,
+  type LinkMessage, type LinkSend,
 } from "../link.js";
 import { generateEcdhPair, rawPublic, toBase64 } from "../primitives.js";
 
@@ -24,7 +24,7 @@ function mailbox() {
 }
 
 describe("linking", () => {
-  it("hands over the backup key once the new computer's code is typed on the old one", async () => {
+  it("hands over the backup key once the new computer's code is typed on the old one, and the old one's on the new one", async () => {
     const box = mailbox();
     const requester = new LinkRequester(box.sender(NEW), USER);
     await requester.start();
@@ -47,12 +47,25 @@ describe("linking", () => {
     const wrong = newCode!.replace(/\d$/, (d) => String((Number(d) + 1) % 10));
     await expect(responder.confirm({ backupKey, version: 4 }, wrong)).rejects.toBeInstanceOf(LinkCodeMismatch);
     expect(() => box.take("payload")).toThrow();
-    await responder.confirm({ backupKey, version: 4 }, newCode!.replace(" ", "-"));
+    const oldCode = await responder.confirm({ backupKey, version: 4 }, newCode!.replace(" ", "-"));
+    expect(oldCode).toMatch(/^\d{5} \d{5}$/);
+    expect(oldCode).not.toBe(newCode);
     const payload = box.take("payload");
     expect(payload.to).toBe(NEW);
     const received = await requester.received(OLD, (payload.message as { sealed: string }).sealed);
     expect([...received.backupKey]).toEqual([...backupKey]);
     expect(received.version).toBe(4);
+    // Held until the person types the old computer's code here: a wrong one confirms nothing, nor
+    // does the new computer's own code typed back.
+    expect(isConfirmedLink(received as never, backupKey, 4)).toBe(false);
+    const wrongBack = oldCode.replace(/\d$/, (d) => String((Number(d) + 1) % 10));
+    await expect(requester.confirm(wrongBack)).rejects.toBeInstanceOf(LinkConfirmMismatch);
+    await expect(requester.confirm(newCode!)).rejects.toBeInstanceOf(LinkConfirmMismatch);
+    const confirmed = await requester.confirm(oldCode.replace(" ", ""));
+    expect([...confirmed.backupKey]).toEqual([...backupKey]);
+    expect(isConfirmedLink(confirmed, backupKey, 4)).toBe(true);
+    expect(isConfirmedLink(confirmed, backupKey, 5)).toBe(false);
+    expect(isConfirmedLink({ ...confirmed }, backupKey, 4)).toBe(false);
     // The backup key never travels readable.
     expect(JSON.stringify(payload.message)).not.toContain(toBase64(backupKey));
     // A second computer answering late is ignored; a payload from a stranger is refused.
@@ -83,6 +96,28 @@ describe("linking", () => {
     // a 1 in 10^10 chance.
     await expect(responder.confirm({ backupKey, version: 1 }, newCode!)).rejects.toBeInstanceOf(LinkCodeMismatch);
     expect(() => box.take("payload")).toThrow();
+  });
+
+  it("takes nothing from a relay that answers the request itself: the person has no second code to type", async () => {
+    const box = mailbox();
+    const requester = new LinkRequester(box.sender(NEW), USER);
+    await requester.start();
+    const request = box.take("request").message as Extract<LinkMessage, { kind: "request" }>;
+
+    // The relay plays the old computer: it works out the first code from the keys it chose and
+    // sends a backup key of its own. No computer of the person's shows anything.
+    const relay = new LinkResponder(box.sender(OLD), USER, NEW, request);
+    await relay.accept();
+    const newCode = await requester.accepted(OLD, (box.take("accept").message as { publicKey: string }).publicKey);
+    await relay.revealed(NEW, (box.take("reveal").message as { publicKey: string }).publicKey);
+    const theirs = Uint8Array.from({ length: 32 }, () => 9);
+    await relay.confirm({ backupKey: theirs, version: 7 }, newCode!);
+    const received = await requester.received(OLD, (box.take("payload").message as { sealed: string }).sealed);
+    // The person, asked for the other computer's code, has none: whatever they type, nothing is taken.
+    for (const guess of ["00000 00000", newCode!, "12345 67890"]) {
+      await expect(requester.confirm(guess)).rejects.toBeInstanceOf(LinkConfirmMismatch);
+    }
+    expect(isConfirmedLink(received as never, theirs, 7)).toBe(false);
   });
 
   it("refuses a revealed key that isn't the one committed to, before any code", async () => {

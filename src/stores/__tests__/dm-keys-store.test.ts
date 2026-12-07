@@ -10,7 +10,7 @@ vi.mock("../../lib/ws.js", () => ({
 
 import { gateway } from "@/lib/ws.js";
 import { DMKeyAccount, SendHeld } from "@/lib/dm-keys/account.js";
-import { LinkRequester, type LinkMessage } from "@/lib/dm-keys/link.js";
+import { isConfirmedLink, LinkRequester, LinkResponder, type ConfirmedLink, type LinkMessage } from "@/lib/dm-keys/link.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useCryptoStore } from "@/stores/crypto.js";
 
@@ -75,6 +75,66 @@ describe("the DM keys store", () => {
     expect(sent().some((e) => e.payload.kind === "payload")).toBe(false);
     await useCryptoStore.getState().confirmLink(code!);
     expect(sent().some((e) => e.payload.kind === "payload" && e.to === 9)).toBe(true);
+    // Then it shows its own code, for the person to type on the new computer.
+    const link = useCryptoStore.getState().link;
+    expect(link).toMatchObject({ role: "old", step: "show" });
+    expect(link?.role === "old" && link.confirmCode).toMatch(/^\d{5} \d{5}$/);
+    expect(link?.role === "old" && link.confirmCode).not.toBe(code);
+    deliver(9, { kind: "done", requestId: sent().find((e) => e.payload.kind === "payload")!.payload.requestId });
+    await settle();
+    expect(useCryptoStore.getState().link).toMatchObject({ role: "old", step: "done" });
+  });
+
+  it("takes the backup key on the new computer only once the old computer's code is typed there", async () => {
+    const joined = vi.spyOn(DMKeyAccount.prototype, "joinWithBackupKey").mockResolvedValue();
+    await useCryptoStore.getState().startLink();
+    const request = sent().find((e) => e.payload.kind === "request")!.payload as Extract<LinkMessage, { kind: "request" }>;
+    // The old computer, as connection 4, answers; the person types the new computer's code there.
+    const out: LinkMessage[] = [];
+    const old = new LinkResponder((message) => out.push(message), "u-noah", 1, request);
+    await old.accept();
+    deliver(4, out.shift());
+    await settle();
+    const shown = useCryptoStore.getState().link;
+    expect(shown).toMatchObject({ role: "new", step: "code" });
+    await old.revealed(1, (sent().find((e) => e.payload.kind === "reveal")!.payload as { publicKey: string }).publicKey);
+    const backupKey = new Uint8Array(32).fill(5);
+    const oldCode = await old.confirm({ backupKey, version: 6 }, (shown as { code: string }).code);
+    deliver(4, out.shift());
+    await settle();
+    // Held: nothing joined yet.
+    expect(useCryptoStore.getState().link).toMatchObject({ role: "new", step: "confirm" });
+    expect(joined).not.toHaveBeenCalled();
+    await useCryptoStore.getState().finishLink("00000 00000");
+    expect(useCryptoStore.getState().link).toMatchObject({ role: "new", step: "confirm", attempts: 1 });
+    expect(joined).not.toHaveBeenCalled();
+    await useCryptoStore.getState().finishLink(oldCode);
+    expect(joined).toHaveBeenCalledTimes(1);
+    const [key, version, link] = joined.mock.calls[0];
+    expect(isConfirmedLink(link as ConfirmedLink, key, version)).toBe(true);
+    expect([...key]).toEqual([...backupKey]);
+    expect(useCryptoStore.getState().link).toMatchObject({ role: "new", step: "done" });
+    expect(sent().some((e) => e.payload.kind === "done")).toBe(true);
+  });
+
+  it("stops the new computer after three wrong codes and tells the old one", async () => {
+    const joined = vi.spyOn(DMKeyAccount.prototype, "joinWithBackupKey").mockResolvedValue();
+    await useCryptoStore.getState().startLink();
+    const request = sent().find((e) => e.payload.kind === "request")!.payload as Extract<LinkMessage, { kind: "request" }>;
+    const out: LinkMessage[] = [];
+    const old = new LinkResponder((message) => out.push(message), "u-noah", 1, request);
+    await old.accept();
+    deliver(4, out.shift());
+    await settle();
+    await old.revealed(1, (sent().find((e) => e.payload.kind === "reveal")!.payload as { publicKey: string }).publicKey);
+    const code = (useCryptoStore.getState().link as { code: string }).code;
+    await old.confirm({ backupKey: new Uint8Array(32), version: 2 }, code);
+    deliver(4, out.shift());
+    await settle();
+    for (let i = 0; i < 3; i++) await useCryptoStore.getState().finishLink("12345 67890");
+    expect(useCryptoStore.getState().link).toMatchObject({ role: "new", step: "failed" });
+    expect(sent().some((e) => e.payload.kind === "cancel" && e.to === 4)).toBe(true);
+    expect(joined).not.toHaveBeenCalled();
   });
 
   it("stops after three wrong codes and tells the new computer", async () => {
