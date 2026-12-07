@@ -372,7 +372,9 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   Disconnect.
 - **Music** (a room's Music tab): what plays for everyone beside one search and Up next. The search
   lists the library's tracks first, under "In the library", with a neutral Lossless badge on lossless
-  files and "Not in the library" when it has none, then "YouTube" below. Under the track playing, in
+  files and "Not in the library" when it has none ("Loading the library…" with the small spinner,
+  quietly, while the server reads it for the first time; "The library isn't answering" in
+  `--danger` when it can't), then "YouTube" below. Under the track playing, in
   a word, what plays: "Opus 256", "Lossless", a lossy original's "MP3 320", or the YouTube mark; the
   file's own figures ("FLAC · 24-bit · 96 kHz") are the line's title. When lossless was chosen and
   Opus comes, a few words say why ("upload full", "screen share on", "your connection" with Try

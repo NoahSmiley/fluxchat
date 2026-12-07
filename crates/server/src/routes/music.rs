@@ -18,7 +18,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::membership;
-use crate::music::library::{Quality, Track};
+use crate::music::library::{Quality, Status, Track};
 use crate::music::room::{Entry, Readiness, Refusal, RoomState, Source};
 use crate::music::stream::{self, Grant, Paced};
 use crate::music::youtube::{self, FetchState};
@@ -97,7 +97,8 @@ pub async fn room(
 }
 
 /// GET /api/music/rooms/{channelId}/search?q=: the library's tracks for a search. `status` is
-/// `off` without a library, `unavailable` while its index has never been read.
+/// `off` without a library, `loading` while its index is read for the first time, `unavailable`
+/// once a read failed with no index to fall back on.
 pub async fn search_library(
     user: AuthUser,
     State(state): State<Arc<AppState>>,
@@ -111,8 +112,10 @@ pub async fn search_library(
     let Some(library) = &state.music.library else {
         return Ok(Json(json!({ "tracks": [], "status": "off" })));
     };
-    let Some(index) = library.index() else {
-        return Ok(Json(json!({ "tracks": [], "status": "unavailable" })));
+    let index = match library.status() {
+        Status::Ready(index) => index,
+        Status::Loading => return Ok(Json(json!({ "tracks": [], "status": "loading" }))),
+        Status::Unavailable => return Ok(Json(json!({ "tracks": [], "status": "unavailable" }))),
     };
     let tracks: Vec<TrackView> = index
         .search(&q, LIBRARY_RESULTS)

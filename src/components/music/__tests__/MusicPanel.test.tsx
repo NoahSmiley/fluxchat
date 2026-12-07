@@ -164,6 +164,20 @@ describe("MusicPanel", () => {
     expect(add).toHaveBeenCalledWith("youtube", "liveliveliv");
   });
 
+  it("says quietly that the library is loading, and plainly when it isn't answering", async () => {
+    useMusicStore.setState({ room: room(), query: "harder", library: [], libraryStatus: "loading", youtube: [] });
+    await render();
+    const loading = [...container.querySelectorAll(".music-search-status")].find((n) => n.textContent === "Loading the library…")!;
+    expect(loading).toBeDefined();
+    expect(loading.classList.contains("music-search-error")).toBe(false);
+    expect(text()).not.toContain("Not in the library");
+
+    useMusicStore.setState({ libraryStatus: "unavailable" });
+    await render();
+    const failed = [...container.querySelectorAll(".music-search-status")].find((n) => n.textContent === "The library isn't answering")!;
+    expect(failed.classList.contains("music-search-error")).toBe(true);
+  });
+
   it("says a song isn't in the library, and leaves the section out with no library at all", async () => {
     useMusicStore.setState({ query: "obscure", library: [], youtubeSearching: true });
     await render();

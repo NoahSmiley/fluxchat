@@ -34,6 +34,13 @@ struct Seen {
     audio_down: bool,
     /// LiveKit has a screen room with someone publishing while set.
     sharing: bool,
+    /// The track list: each page takes this long, fails while `items_down`, and carries this many
+    /// more made-up tracks. How many track pages were being answered at once, at most.
+    items_delay_ms: u64,
+    items_down: bool,
+    extra_tracks: usize,
+    pages_in_flight: usize,
+    most_pages_at_once: usize,
 }
 
 type Shared = Arc<Mutex<Seen>>;
@@ -98,8 +105,30 @@ async fn items(
     if !authorized(&headers) || user != "flux-user" {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let all = if query.get("IncludeItemTypes").map(String::as_str) == Some("MusicAlbum") { albums() } else { tracks() };
-    let all = all.as_array().unwrap().clone();
+    let albums_asked = query.get("IncludeItemTypes").map(String::as_str) == Some("MusicAlbum");
+    let (delay, down, extra) = {
+        let mut seen = seen.lock().unwrap();
+        if !albums_asked {
+            seen.pages_in_flight += 1;
+            seen.most_pages_at_once = seen.most_pages_at_once.max(seen.pages_in_flight);
+        }
+        (seen.items_delay_ms, seen.items_down, seen.extra_tracks)
+    };
+    tokio::time::sleep(Duration::from_millis(delay)).await;
+    if !albums_asked {
+        seen.lock().unwrap().pages_in_flight -= 1;
+    }
+    if down {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    let mut all = if albums_asked { albums() } else { tracks() }.as_array().unwrap().clone();
+    if !albums_asked {
+        all.extend((0..extra).map(|i| json!({
+            "Id": format!("x{i}"), "Name": format!("Song {i}"), "Artists": ["Many"], "AlbumArtist": "Many",
+            "Album": "Lots", "AlbumId": "alx", "RunTimeTicks": 1_800_000_000u64, "Container": "flac",
+            "MediaStreams": [{ "Type": "Audio", "Codec": "flac", "BitDepth": 16, "SampleRate": 44100, "Channels": 2 }],
+        })));
+    }
     let start: usize = query.get("StartIndex").and_then(|s| s.parse().ok()).unwrap_or(0);
     let limit: usize = query.get("Limit").and_then(|s| s.parse().ok()).unwrap_or(100);
     let page: Vec<Value> = all.iter().skip(start).take(limit).cloned().collect();
@@ -367,15 +396,21 @@ impl World {
 }
 
 async fn world_with(budget_kbps: u32) -> World {
-    world_of(budget_kbps, false).await
+    world_of(budget_kbps, false, None).await
+}
+
+/// A world whose server starts without having read the library: its first read runs as it
+/// starts, against a Jellyfin set up by `setup`.
+async fn world_unread(setup: fn(&mut Seen)) -> World {
+    world_of(10_000, false, Some(setup)).await
 }
 
 /// A world whose server makes copies (Opus for everyone, CD-quality for lossless listeners).
 async fn world_with_copies(budget_kbps: u32) -> World {
-    world_of(budget_kbps, true).await
+    world_of(budget_kbps, true, None).await
 }
 
-async fn world_of(budget_kbps: u32, copies: bool) -> World {
+async fn world_of(budget_kbps: u32, copies: bool, unread: Option<fn(&mut Seen)>) -> World {
     let (services, seen) = fake_services().await;
     let dir = std::env::temp_dir().join(format!("flux-music-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -406,8 +441,13 @@ async fn world_of(budget_kbps: u32, copies: bool) -> World {
     };
     let pool = common::setup_test_db().await;
     let state = common::test_state(pool.clone(), config);
-    if let Some(library) = &state.music.library {
-        library.refresh(Duration::ZERO).await.unwrap();
+    match unread {
+        Some(setup) => setup(&mut seen.lock().unwrap()),
+        None => {
+            if let Some(library) = &state.music.library {
+                library.refresh(Duration::ZERO).await.unwrap();
+            }
+        }
     }
     state.music.ffmpeg.check().await;
     flux_server::music::start(state.clone());
@@ -494,6 +534,65 @@ async fn search_finds_library_tracks_by_any_words_and_says_what_they_are() {
     // The index was read as the flux user, with the fields Volumes reads, a page at a time.
     let asked = w.seen.lock().unwrap().requests.clone();
     assert!(asked.iter().any(|r| r.starts_with("/Users/flux-user/Items?") && r.contains("IncludeItemTypes=Audio") && r.contains("Limit=1000") && r.contains("StartIndex=0")), "{asked:?}");
+}
+
+/// The library's answer to a search, once its status is `want` (within three seconds).
+async fn search_until(w: &World, want: &str) -> Value {
+    let path = format!("/music/rooms/{}/search?q=daft%20punk%20harder", w.voice);
+    for _ in 0..60 {
+        let (_, found) = w.get("maya", &path).await;
+        if found["status"] == want {
+            return found;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the library never said {want}");
+}
+
+#[tokio::test]
+async fn the_library_says_it_is_loading_until_its_first_read_is_done() {
+    let w = world_unread(|seen| seen.items_delay_ms = 600).await;
+    let _maya = w.join("maya").await;
+    let path = format!("/music/rooms/{}/search?q=daft%20punk%20harder", w.voice);
+    let (_, found) = w.get("maya", &path).await;
+    assert_eq!((found["status"].as_str(), found["tracks"].as_array().map(Vec::len)), (Some("loading"), Some(0)));
+    let found = search_until(&w, "ok").await;
+    assert_eq!(found["tracks"][0]["id"], "t1");
+}
+
+#[tokio::test]
+async fn a_library_that_cant_be_read_says_so_until_a_read_works() {
+    let w = world_unread(|seen| seen.items_down = true).await;
+    let _maya = w.join("maya").await;
+    search_until(&w, "unavailable").await;
+    w.seen.lock().unwrap().items_down = false;
+    w.state.music.library.as_ref().unwrap().refresh(Duration::ZERO).await.unwrap();
+    let found = search_until(&w, "ok").await;
+    assert_eq!(found["tracks"][0]["id"], "t1");
+}
+
+#[tokio::test]
+async fn pages_are_read_four_at_a_time_and_the_index_is_kept_for_the_next_start() {
+    let w = world_unread(|seen| {
+        seen.extra_tracks = 4_500;
+        seen.items_delay_ms = 100;
+    })
+    .await;
+    let _maya = w.join("maya").await;
+    search_until(&w, "ok").await;
+    let library = w.state.music.library.as_ref().unwrap();
+    assert_eq!(library.index().unwrap().tracks.len(), 4_504, "five pages, every track once");
+    assert_eq!(w.seen.lock().unwrap().most_pages_at_once, 4);
+
+    // A server started again has it at once, even with Jellyfin away, and reads it again later.
+    let kept = w.dir.join("uploads").join("music-cache").join("library.json");
+    let again = flux_server::music::library::Library::new(reqwest::Client::new(), "http://127.0.0.1:9", TOKEN, Some(kept));
+    let flux_server::music::library::Status::Ready(index) = again.status() else { panic!("not kept") };
+    assert_eq!(index.tracks.len(), 4_504);
+    assert_eq!(index.album_gain("al1"), Some(-7.0));
+    let found = index.search("daft punk harder", 5);
+    assert_eq!((found[0].id.as_str(), found[0].gain), ("t1", Some(-9.5)));
+    assert!(again.refresh(Duration::from_secs(60)).await.is_err(), "it reads again rather than trusting the copy");
 }
 
 #[tokio::test]

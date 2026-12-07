@@ -12,6 +12,9 @@ const LOSSLESS_KEY = "flux-music-lossless";
 /** Library results come as you type; YouTube's (seconds, and a process on the server) once you stop. */
 const LIBRARY_DELAY_MS = 120;
 const YOUTUBE_DELAY_MS = 700;
+/** A library still being read, or not answering, is asked again this often, for this long. */
+const LIBRARY_RETRY_MS = 2_000;
+const LIBRARY_RETRY_FOR_MS = 60_000;
 
 export interface MusicState {
   /** The voice room this computer is in. */
@@ -24,8 +27,11 @@ export interface MusicState {
 
   query: string;
   library: LibraryTrack[];
-  /** `off`: no library on this server; `unavailable`: it couldn't be read. */
-  libraryStatus: "ok" | "off" | "unavailable";
+  /**
+   * `off`: no library on this server; `loading`: the server is reading it for the first time;
+   * `unavailable`: it couldn't be read.
+   */
+  libraryStatus: "ok" | "off" | "loading" | "unavailable";
   youtube: YouTubeVideo[];
   youtubeSearching: boolean;
   youtubeError: string | null;
@@ -128,15 +134,26 @@ export const useMusicStore = create<MusicState>()((set, get) => {
     }
   }
 
-  async function searchLibrary(query: string, seq: number) {
+  /**
+   * The library's half of a search. One still being read, or not answering, is asked again by
+   * itself every LIBRARY_RETRY_MS while the query stands, for up to LIBRARY_RETRY_FOR_MS.
+   */
+  async function searchLibrary(query: string, seq: number, since = Date.now()) {
     const { channelId } = get();
     if (!channelId) return;
+    let status: MusicState["libraryStatus"];
     try {
-      const { tracks, status } = await api.searchLibrary(channelId, query);
-      if (seq === searchSeq) set({ library: tracks, libraryStatus: status });
+      const found = await api.searchLibrary(channelId, query);
+      status = found.status;
+      if (seq === searchSeq) set({ library: found.tracks, libraryStatus: found.status });
     } catch (e) {
       dbg("music", "Library search failed", e);
+      status = "unavailable";
       if (seq === searchSeq) set({ library: [], libraryStatus: "unavailable" });
+    }
+    const unanswered = status === "loading" || status === "unavailable";
+    if (unanswered && seq === searchSeq && Date.now() - since < LIBRARY_RETRY_FOR_MS) {
+      libraryTimer = setTimeout(() => void searchLibrary(query, seq, since), LIBRARY_RETRY_MS);
     }
   }
 

@@ -720,9 +720,14 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
   every route checks that the caller is one of its voice participants.
   - *The library.* The server reads Jellyfin (`JELLYFIN_URL`) as a user of its own (`JELLYFIN_TOKEN`:
     not an administrator, its access the Music library) and keeps an index of every track and album
-    in memory, with Jellyfin's normalization gains, read again every 10 minutes. Search runs on it (every word must start a word of the title, an
-    artist or the album), and so does matching: a YouTube video of a song the library has (the same
-    title once edition and upload noise is stripped, an artist in common, lengths within 3 s) is
+    in memory, with Jellyfin's normalization gains, read again every 10 minutes, four pages of 1,000
+    at a time (19 s for 14,250 tracks). It is also kept in `UPLOAD_DIR/music-cache/library.json`,
+    so after a restart search answers at once from the last read while the next one runs. Before
+    any index exists, search answers that the library is loading; once a read has failed with none
+    to fall back on, that it isn't answering (tried again every 30 s), and clients ask again by
+    themselves. Search runs on the index (every word must start a word of the title, an artist or
+    the album), and so does matching: a YouTube video of a song the library has (the same title
+    once edition and upload noise is stripped, an artist in common, lengths within 3 s) is
     answered by the library's track instead, unless its link was pasted.
   - *YouTube.* `yt-dlp` searches, and fetches each video's audio once into
     `UPLOAD_DIR/music-cache/youtube` (2 GB at most, files unplayed for 7 days deleted), trying the

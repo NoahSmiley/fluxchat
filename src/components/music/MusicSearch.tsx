@@ -67,7 +67,9 @@ export function MusicSearch() {
       {searched && s.libraryStatus !== "off" && (
         <div className="music-results" aria-label="In the library">
           <h3 className="music-section-label type-2xs music-search-label">In the library</h3>
-          {s.libraryStatus === "unavailable" ? (
+          {s.libraryStatus === "loading" ? (
+            <div className="music-search-status" role="status"><Spinner size={14} />Loading the library…</div>
+          ) : s.libraryStatus === "unavailable" ? (
             <p className="music-search-status music-search-error">The library isn't answering</p>
           ) : s.library.length === 0 ? (
             <p className="music-search-status">Not in the library</p>

@@ -11,7 +11,7 @@ export const getRoomMusic = (channelId: string) => get<RoomMusic>(room(channelId
 
 /** `off`: the server has no library; `unavailable`: it hasn't been able to read it yet. */
 export const searchLibrary = (channelId: string, query: string) =>
-  get<{ tracks: LibraryTrack[]; status: "ok" | "off" | "unavailable" }>(`${room(channelId)}/search${q(query)}`);
+  get<{ tracks: LibraryTrack[]; status: "ok" | "off" | "loading" | "unavailable" }>(`${room(channelId)}/search${q(query)}`);
 
 /** YouTube's videos; one of a song the library has comes back in `library` instead (unless linked). */
 export const searchYouTube = (channelId: string, query: string) =>

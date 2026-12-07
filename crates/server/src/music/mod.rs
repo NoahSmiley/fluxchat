@@ -117,15 +117,15 @@ pub fn now_ms() -> i64 {
 
 impl Music {
     pub fn new(http: reqwest::Client, db: sqlx::SqlitePool, config: &Config) -> Self {
+        let cache = Path::new(&config.upload_dir).join("music-cache");
         let library = match (&config.jellyfin_url, &config.jellyfin_token) {
-            (Some(url), Some(token)) => Some(Arc::new(Library::new(http.clone(), url, token))),
+            (Some(url), Some(token)) => Some(Arc::new(Library::new(http.clone(), url, token, Some(cache.join("library.json"))))),
             _ => None,
         };
         let requests = match (&config.athion_books_url, &config.jellyfin_token) {
             (Some(books), Some(token)) => Some(Requests::new(http.clone(), books, &config.musicbrainz_url, token)),
             _ => None,
         };
-        let cache = Path::new(&config.upload_dir).join("music-cache");
         let ffmpeg = Arc::new(Ffmpeg::new(config.ffmpeg.clone().unwrap_or_else(|| "ffmpeg".into()).into()));
         Self {
             library,
@@ -333,18 +333,15 @@ pub fn start(app: Arc<crate::AppState>) {
         }
     });
 
-    // The library index: at once, then every ten minutes.
-    if app.music.library.is_some() {
-        let reading = app.clone();
+    // The library index: at once, then every ten minutes; every 30 s while there is none at all.
+    if let Some(library) = app.music.library.clone() {
         tokio::spawn(async move {
-            let mut every = tokio::time::interval(library::REFRESH);
             loop {
-                every.tick().await;
-                if let Some(library) = &reading.music.library {
-                    if let Err(e) = library.refresh(Duration::from_secs(60)).await {
-                        tracing::warn!("Reading the music library: {e}");
-                    }
+                if let Err(e) = library.refresh(Duration::from_secs(60)).await {
+                    tracing::warn!("Reading the music library: {e}");
                 }
+                let wait = if library.index().is_some() { library::REFRESH } else { library::RETRY };
+                tokio::time::sleep(wait).await;
             }
         });
     }

@@ -3,11 +3,19 @@
 //! memory, rebuilt every [`REFRESH`], so search and matching never wait for Jellyfin; audio and
 //! covers are fetched from Jellyfin when a listener asks for them. Clients never see Jellyfin,
 //! its address or the token.
+//!
+//! The index is also kept on disk (`UPLOAD_DIR/music-cache/library.json`), so after a restart
+//! search answers at once from the last read while the next one runs. Without it (the first
+//! start), search says the library is loading until the first read is done: about 18 s for the
+//! owner's 14,250 tracks, read four pages at a time.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
+use futures::{StreamExt, TryStreamExt};
 use reqwest::header::{HeaderMap, HeaderValue, RANGE};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -16,8 +24,13 @@ use super::matching;
 
 /// How often the index is read again: new albums show up within this long.
 pub const REFRESH: Duration = Duration::from_secs(10 * 60);
+/// How soon a read is tried again when there is no index at all.
+pub const RETRY: Duration = Duration::from_secs(30);
 /// Tracks read per request, as Volumes reads them.
 const PAGE: usize = 1000;
+/// Pages read at once. Jellyfin answers about four at a time as fast as it can: on the owner's
+/// 14,250 tracks, one at a time took 27 s, four 18 s, eight 19 s.
+const PAGES_AT_ONCE: usize = 4;
 const TIMEOUT: Duration = Duration::from_secs(60);
 
 /// What the audio of a track is.
@@ -49,6 +62,27 @@ impl Quality {
     }
 }
 
+/// What a track is, as the index keeps it on disk.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Record {
+    id: String,
+    title: String,
+    artists: Vec<String>,
+    album: Option<String>,
+    duration_ms: Option<u64>,
+    quality: Quality,
+    image: Option<String>,
+    album_id: Option<String>,
+    gain: Option<f32>,
+}
+
+/// The index as kept on disk.
+#[derive(Serialize, Deserialize)]
+struct Snapshot {
+    tracks: Vec<Record>,
+    album_gains: HashMap<String, f32>,
+}
+
 /// One track of the library.
 #[derive(Clone, Debug)]
 pub struct Track {
@@ -71,6 +105,38 @@ pub struct Track {
 }
 
 impl Track {
+    fn from_record(r: Record) -> Track {
+        Track {
+            title_key: matching::title_key(&r.title),
+            search_title: matching::normalize(&r.title),
+            search_artists: matching::normalize(&r.artists.join(" ")),
+            search_album: matching::normalize(r.album.as_deref().unwrap_or("")),
+            id: r.id,
+            title: r.title,
+            artists: r.artists,
+            album: r.album,
+            duration_ms: r.duration_ms,
+            quality: r.quality,
+            image: r.image,
+            album_id: r.album_id,
+            gain: r.gain,
+        }
+    }
+
+    fn record(&self) -> Record {
+        Record {
+            id: self.id.clone(),
+            title: self.title.clone(),
+            artists: self.artists.clone(),
+            album: self.album.clone(),
+            duration_ms: self.duration_ms,
+            quality: self.quality.clone(),
+            image: self.image.clone(),
+            album_id: self.album_id.clone(),
+            gain: self.gain,
+        }
+    }
+
     /// The artist line: the track's own credit, else the album artist.
     pub fn artist(&self) -> String {
         self.artists.first().cloned().unwrap_or_default()
@@ -215,11 +281,7 @@ pub fn track_from_item(item: &Value) -> Option<Track> {
     let quality = quality_of(item["Container"].as_str(), Some(&item["MediaStreams"]), None);
     let album_id = item["AlbumId"].as_str().filter(|a| !a.is_empty()).map(String::from);
     let gain = item["NormalizationGain"].as_f64().map(|g| g as f32).filter(|g| g.is_finite());
-    Some(Track {
-        title_key: matching::title_key(&title),
-        search_title: matching::normalize(&title),
-        search_artists: matching::normalize(&artists.join(" ")),
-        search_album: matching::normalize(album.as_deref().unwrap_or("")),
+    Some(Track::from_record(Record {
         duration_ms: item["RunTimeTicks"].as_u64().map(|ticks| ticks / 10_000),
         id,
         title,
@@ -229,7 +291,17 @@ pub fn track_from_item(item: &Value) -> Option<Track> {
         image,
         album_id,
         gain,
-    })
+    }))
+}
+
+/// Writes the index to `path` whole: a new file put in place of the old.
+async fn keep(path: &std::path::Path, snapshot: &Snapshot) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        tokio::fs::create_dir_all(dir).await?;
+    }
+    let part = path.with_extension("json.part");
+    tokio::fs::write(&part, serde_json::to_vec(snapshot).map_err(std::io::Error::other)?).await?;
+    tokio::fs::rename(&part, path).await
 }
 
 /// Why the library can't answer right now.
@@ -259,26 +331,53 @@ impl From<reqwest::Error> for LibraryError {
     }
 }
 
+/// Where the index stands, for search.
+pub enum Status {
+    Ready(Arc<Index>),
+    /// The first read is under way.
+    Loading,
+    /// A read failed, and there is no index to fall back on.
+    Unavailable,
+}
+
 pub struct Library {
     http: reqwest::Client,
     base: String,
     token: String,
     user_id: tokio::sync::OnceCell<String>,
-    /// The last index read in full; search keeps using it while Jellyfin is away.
-    index: RwLock<Option<(Arc<Index>, Instant)>>,
+    /// The last index read in full, or kept from before a restart; search keeps using it while
+    /// Jellyfin is away.
+    index: RwLock<Option<Arc<Index>>>,
+    /// When the index was last read from Jellyfin (not at all yet when it came from disk).
+    read_at: RwLock<Option<Instant>>,
+    /// The last read failed.
+    failed: AtomicBool,
     /// One rebuild at a time.
     building: tokio::sync::Mutex<()>,
+    /// Where the index is kept between restarts.
+    snapshot: Option<PathBuf>,
 }
 
 impl Library {
-    pub fn new(http: reqwest::Client, base: &str, token: &str) -> Self {
+    /// The library at `base` as the user `token` belongs to, starting from the index kept at
+    /// `snapshot` when there is one.
+    pub fn new(http: reqwest::Client, base: &str, token: &str, snapshot: Option<PathBuf>) -> Self {
+        let kept = snapshot.as_ref().and_then(|path| {
+            let kept: Snapshot = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+            let tracks: Vec<Track> = kept.tracks.into_iter().map(Track::from_record).collect();
+            tracing::info!("Music library: {} tracks as last read, reading it again", tracks.len());
+            Some(Arc::new(Index::new(tracks, kept.album_gains)))
+        });
         Self {
             http,
             base: base.trim_end_matches('/').to_string(),
             token: token.to_string(),
             user_id: tokio::sync::OnceCell::new(),
-            index: RwLock::new(None),
+            index: RwLock::new(kept),
+            read_at: RwLock::new(None),
+            failed: AtomicBool::new(false),
             building: tokio::sync::Mutex::new(()),
+            snapshot,
         }
     }
 
@@ -319,45 +418,86 @@ impl Library {
 
     /// The index as last read, if it ever was.
     pub fn index(&self) -> Option<Arc<Index>> {
-        self.index.read().unwrap().as_ref().map(|(i, _)| i.clone())
+        self.index.read().unwrap().clone()
+    }
+
+    /// Where the index stands: there, still being read for the first time, or unreadable.
+    pub fn status(&self) -> Status {
+        match self.index() {
+            Some(index) => Status::Ready(index),
+            None if self.failed.load(Ordering::Relaxed) => Status::Unavailable,
+            None => Status::Loading,
+        }
     }
 
     /// Reads every track again, unless another read is under way or the index is younger than
     /// `fresh_for`. A failure keeps the last index.
     pub async fn refresh(&self, fresh_for: Duration) -> Result<(), LibraryError> {
         let _turn = self.building.lock().await;
-        if let Some((_, at)) = self.index.read().unwrap().as_ref() {
-            if at.elapsed() < fresh_for {
-                return Ok(());
+        if self.read_at.read().unwrap().is_some_and(|at| at.elapsed() < fresh_for) {
+            return Ok(());
+        }
+        let started = Instant::now();
+        let read = async {
+            let user = self.user().await?.to_string();
+            tokio::try_join!(self.tracks(&user), self.album_gains(&user))
+        };
+        let (tracks, album_gains) = match read.await {
+            Ok(read) => read,
+            Err(e) => {
+                self.failed.store(true, Ordering::Relaxed);
+                return Err(e);
+            }
+        };
+        let count = tracks.len();
+        let snapshot = Snapshot { tracks: tracks.iter().map(Track::record).collect(), album_gains: album_gains.clone() };
+        *self.index.write().unwrap() = Some(Arc::new(Index::new(tracks, album_gains)));
+        *self.read_at.write().unwrap() = Some(Instant::now());
+        self.failed.store(false, Ordering::Relaxed);
+        tracing::info!("Music library: {count} tracks, read in {:.1} s", started.elapsed().as_secs_f64());
+        if let Some(path) = &self.snapshot {
+            if let Err(e) = keep(path, &snapshot).await {
+                tracing::warn!("Keeping the music library's index: {e}");
             }
         }
-        let user = self.user().await?.to_string();
-        let mut tracks = Vec::new();
-        let mut start = 0;
-        loop {
-            let page = self
-                .get_json(&format!(
-                    "/Users/{user}/Items?IncludeItemTypes=Audio&Recursive=true&Fields=MediaStreams\
-                     &EnableImageTypes=Primary&ImageTypeLimit=1&SortBy=SortName&SortOrder=Ascending\
-                     &StartIndex={start}&Limit={PAGE}"
-                ))
-                .await?;
-            let items = page["Items"].as_array().cloned().unwrap_or_default();
-            tracks.extend(items.iter().filter_map(track_from_item));
-            let total = page["TotalRecordCount"].as_u64().unwrap_or(0) as usize;
-            start += PAGE;
-            if items.is_empty() || start >= total {
-                break;
-            }
-        }
-        // Albums' gains, for tracks played in album order.
+        Ok(())
+    }
+
+    /// Every track, its pages read PAGES_AT_ONCE at a time (in order, each track once).
+    async fn tracks(&self, user: &str) -> Result<Vec<Track>, LibraryError> {
+        let page = |start: usize| {
+            let path = format!(
+                "/Users/{user}/Items?IncludeItemTypes=Audio&Recursive=true&Fields=MediaStreams\
+                 &EnableImageTypes=Primary&ImageTypeLimit=1&EnableUserData=false\
+                 &SortBy=SortName&SortOrder=Ascending&StartIndex={start}&Limit={PAGE}"
+            );
+            async move { self.get_json(&path).await }
+        };
+        let first = page(0).await?;
+        let total = first["TotalRecordCount"].as_u64().unwrap_or(0) as usize;
+        let rest: Vec<Value> = futures::stream::iter((PAGE..total).step_by(PAGE))
+            .map(page)
+            .buffered(PAGES_AT_ONCE)
+            .try_collect()
+            .await?;
+        let mut seen = HashSet::new();
+        Ok(std::iter::once(&first)
+            .chain(&rest)
+            .flat_map(|page| page["Items"].as_array().into_iter().flatten())
+            .filter_map(track_from_item)
+            .filter(|track| seen.insert(track.id.clone()))
+            .collect())
+    }
+
+    /// Albums' gains, for tracks played in album order.
+    async fn album_gains(&self, user: &str) -> Result<HashMap<String, f32>, LibraryError> {
         let mut album_gains = HashMap::new();
         let mut start = 0;
         loop {
             let page = self
                 .get_json(&format!(
                     "/Users/{user}/Items?IncludeItemTypes=MusicAlbum&Recursive=true&EnableImageTypes=Primary\
-                     &ImageTypeLimit=0&StartIndex={start}&Limit={PAGE}"
+                     &ImageTypeLimit=0&EnableUserData=false&StartIndex={start}&Limit={PAGE}"
                 ))
                 .await?;
             let items = page["Items"].as_array().cloned().unwrap_or_default();
@@ -368,13 +508,9 @@ impl Library {
             let total = page["TotalRecordCount"].as_u64().unwrap_or(0) as usize;
             start += PAGE;
             if items.is_empty() || start >= total {
-                break;
+                return Ok(album_gains);
             }
         }
-        let count = tracks.len();
-        *self.index.write().unwrap() = Some((Arc::new(Index::new(tracks, album_gains)), Instant::now()));
-        tracing::info!("Music library: {count} tracks");
-        Ok(())
     }
 
     /// The file behind a track: its codec, depth, rate, bitrate and size.

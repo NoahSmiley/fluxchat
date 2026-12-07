@@ -90,6 +90,54 @@ describe("the music store", () => {
     expect(useMusicStore.getState().library.map((t) => t.id)).toEqual(["lib-everlong live"]);
   });
 
+  it("asks a library still being read again by itself, until it answers or a minute has passed", async () => {
+    useMusicStore.getState().attach("vc");
+    vi.mocked(api.searchYouTube).mockClear();
+    vi.mocked(api.searchYouTube).mockResolvedValue({ videos: [], library: [], fromLink: false });
+    vi.mocked(api.searchLibrary).mockClear();
+    vi.mocked(api.searchLibrary).mockResolvedValue({ tracks: [], status: "loading" });
+    useMusicStore.getState().setQuery("harder");
+    await vi.advanceTimersByTimeAsync(150);
+    expect(useMusicStore.getState().libraryStatus).toBe("loading");
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(api.searchLibrary).toHaveBeenCalledTimes(3);
+    // Read now: the next ask finds it, and nothing more is asked.
+    vi.mocked(api.searchLibrary).mockResolvedValue({ tracks: [track("lib-harder")], status: "ok" });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(useMusicStore.getState().libraryStatus).toBe("ok");
+    expect(useMusicStore.getState().library.map((t) => t.id)).toEqual(["lib-harder"]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(api.searchLibrary).toHaveBeenCalledTimes(4);
+    // YouTube's half was asked once.
+    expect(api.searchYouTube).toHaveBeenCalledTimes(1);
+
+    // One that isn't answering is asked again too, quietly, for a minute and no more.
+    vi.mocked(api.searchLibrary).mockClear();
+    vi.mocked(api.searchLibrary).mockRejectedValue(new Error("502"));
+    useMusicStore.getState().setQuery("everlong");
+    await vi.advanceTimersByTimeAsync(150);
+    expect(useMusicStore.getState().libraryStatus).toBe("unavailable");
+    await vi.advanceTimersByTimeAsync(70_000);
+    const asked = vi.mocked(api.searchLibrary).mock.calls.length;
+    expect(asked).toBeGreaterThanOrEqual(30);
+    expect(asked).toBeLessThanOrEqual(32);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(vi.mocked(api.searchLibrary).mock.calls.length).toBe(asked);
+  });
+
+  it("stops asking about a query once there is another", async () => {
+    useMusicStore.getState().attach("vc");
+    vi.mocked(api.searchYouTube).mockResolvedValue({ videos: [], library: [], fromLink: false });
+    vi.mocked(api.searchLibrary).mockClear();
+    vi.mocked(api.searchLibrary).mockResolvedValue({ tracks: [], status: "loading" });
+    useMusicStore.getState().setQuery("harder");
+    await vi.advanceTimersByTimeAsync(2_200);
+    useMusicStore.getState().setQuery("");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(vi.mocked(api.searchLibrary).mock.calls.every((c) => c[1] === "harder")).toBe(true);
+    expect(vi.mocked(api.searchLibrary).mock.calls.length).toBe(2);
+  });
+
   it("shows the server's word when an addition is turned down", async () => {
     useMusicStore.getState().attach("vc");
     vi.mocked(api.addToRoomQueue).mockRejectedValueOnce(new Error("You have 50 tracks waiting already"));
