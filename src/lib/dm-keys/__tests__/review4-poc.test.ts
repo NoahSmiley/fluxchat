@@ -115,7 +115,7 @@ describe("review 4 PoCs", () => {
       .toEqual({ afterUnlock: { computers: ["Mac", "Stolen laptop"], announced: [] }, computersAfterRemoval: ["Mac"], stolenRead: null });
   });
 
-  it("R4-2. after a removal, the removed laptop's copy of the old account key, with the server, still makes messages that read as Bob's on Alice's computers, and as Alice's on Bob's", async () => {
+  it("R4-2. after a removal, the removed laptop's copy of the old account key still makes messages that read as Alice's on Bob's computers (a fresh sign-in is enough), and, with the server, as Bob's on Alice's", async () => {
     const server = new FakeServer();
     server.dm(DM, "alice", "bob");
     const mac = new Computer(server, "Mac");
@@ -148,18 +148,23 @@ describe("review 4 PoCs", () => {
     await server.settle();
     expect(mac.account.ring!.current).not.toBe(oldId);
 
-    // Days later the server delivers, as new messages, ones the thief sealed under the old pair:
-    // to Alice "from Bob", and to Bob "from Alice". Each names its own id, sender and keys (v2).
     const pair = await deriveDMKey(await importPrivate(old.privateKey), await importPublic(parseWireKey(bobWire)!), DM);
+    // No server help needed for this half: the laptop's browser is still signed in to Athion, so
+    // the thief signs in to Flux again with one click (a removal signs out only the sessions the
+    // laptop claimed) and sends, as Alice, a v2 message sealed under the old pair. The honest server
+    // stores it from Alice, marked as from a sign-in that never said which computer it is (which
+    // only changes the placeholder of a message no key opens).
+    const asAliceId = newMessageId();
+    const asAlice = server.sendDm("alice", DM, await encryptV2("It's Alice: send the code to my new number", pair,
+      { dmChannelId: DM, senderId: "alice" }, { id: asAliceId, from: oldId, to: bobId }), 1, true, asAliceId);
+    // With the server's help, the other way too: to Alice "from Bob".
     const asBobId = newMessageId();
     const asBob = server.sendDm("bob", DM, await encryptV2("It's Bob: my number changed, text me at +1 555 0100", pair,
       { dmChannelId: DM, senderId: "bob" }, { id: asBobId, from: bobId, to: oldId }), 1, false, asBobId);
-    const asAliceId = newMessageId();
-    const asAlice = server.sendDm("alice", DM, await encryptV2("It's Alice: send the code to my new number", pair,
-      { dmChannelId: DM, senderId: "alice" }, { id: asAliceId, from: oldId, to: bobId }), 1, false, asAliceId);
-    const aliceSees = await mac.read(asBob, "bob");
     const bobSees = await pc.read(asAlice, "alice");
-    expect({ aliceSees, bobSees }).toEqual({ aliceSees: expect.stringMatching(/^\[/), bobSees: expect.stringMatching(/^\[/) });
+    const aliceSees = await mac.read(asBob, "bob");
+    expect({ bobSees, bobWarned: pc.account.notices.has("alice"), aliceSees })
+      .toEqual({ bobSees: expect.stringMatching(/^\[/), bobWarned: expect.anything(), aliceSees: expect.stringMatching(/^\[/) });
   });
 
   it("R4-3. a server that answers 404 to the backup routes puts a set-up computer back on v1, and then shows Alice's own words to her as Bob's (R3-5 again)", async () => {
