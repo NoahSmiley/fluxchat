@@ -458,3 +458,42 @@ async fn only_test_deployments_skip_athion() {
         .await
         .assert_status(StatusCode::NOT_FOUND);
 }
+
+/// Review 5 (R5-2). Approvals are counted per user, every session of the user together, and a
+/// start counts whatever becomes of it. So a session the person doesn't hold (the stolen laptop's,
+/// before it is removed, or a fresh one-click sign-in from its browser) that starts an approval
+/// now and then keeps the count full, and the person's own computer can never start the approval
+/// that removes the laptop. Fails today: Alice's start is answered 429.
+#[tokio::test]
+async fn review5_a_stolen_session_cant_hold_off_the_approval_that_removes_it() {
+    let athion = Athion::default();
+    // The limit as deployed (config.rs).
+    let per_minute = Config::default().approval_starts_per_minute;
+    let config = Config { approval_starts_per_minute: per_minute, ..common::test_config() };
+    let (server, pool) = setup(&athion, config).await;
+    let mac = set_up(&server, &pool).await;
+    let alice: String = sqlx::query_scalar(r#"SELECT id FROM "user" WHERE username = 'alice'"#)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let thief = flux_server::auth::create_session(&pool, &alice).await.unwrap();
+    let start = |token: &String, body: &Value| {
+        server
+            .post("/api/auth/sso/reauth/start")
+            .authorization_bearer(token.clone())
+            .json(&common::binding_for(body))
+    };
+    // The thief starts approvals it never finishes, a few a minute.
+    for _ in 0..per_minute {
+        start(&thief, &start_over(1, "a2")).await.assert_status_ok();
+    }
+    // On her Mac, Alice starts the approval to remove the stolen laptop.
+    let mut remove_laptop = backup(1, "a3");
+    remove_laptop["removeDevices"] = json!(["laptop"]);
+    let answer = start(&mac, &remove_laptop).await;
+    assert_eq!(
+        (answer.status_code(), answer.text()),
+        (StatusCode::OK, answer.text()),
+        "Alice's own approval to remove the laptop is refused"
+    );
+}
