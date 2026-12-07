@@ -89,7 +89,7 @@ process (relaunch) and notification plugins, plus these commands:
 | `detect_activity` | Matches running processes against known games and Spotify; the client polls it every 15 seconds while in a voice room and publishes the result as the user's activity |
 | `start_oauth_listener` | Receives the Spotify OAuth redirect on `127.0.0.1:29170` and forwards it to the server's callback |
 | `start_global_key_listen`, `stop_global_key_listen` | Windows only: low-level keyboard/mouse hook for push-to-talk and push-to-mute while Flux is unfocused; each press mutes or unmutes the native voice engine directly, then is reported as `global-key-down` / `global-key-up` |
-| `voice_*` | The native voice engine (next section): `voice_join`, `voice_leave`, `voice_set_muted`, `voice_set_deafened`, `voice_set_participant_volume`, `voice_set_bitrate`, `voice_configure` (devices, noise model, echo cancellation, gain control, gating, volumes), `voice_devices`, `voice_models`, `voice_mic_test`; everything it reports arrives as `voice-event` events |
+| `voice_*` | The native voice engine (next section): `voice_join`, `voice_leave`, `voice_set_muted`, `voice_set_deafened`, `voice_set_participant_volume`, `voice_set_bitrate`, `voice_configure` (devices, noise suppression, echo cancellation, gain control, gating, volumes), `voice_devices`, `voice_mic_test`; everything it reports arrives as `voice-event` events |
 
 `capabilities/default.json` grants the main and popout windows only what the client uses: window
 controls, zoom, opening URLs, relaunching and notifications. The webview sends
@@ -151,48 +151,49 @@ SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─
   which stops the packets (one every 400 ms) without the track looking muted. The last 80 ms of audio
   wait in a pre-roll buffer and go out first when the gate opens, so the first syllable is not cut by
   the detector's own delay; receivers absorb the 80 ms by skipping comfort noise.
-- **Noise models.** DPDFNet-2 is the default: on the full capture chain it scores DNSMOS OVRL 2.63
-  against 2.58 for DeepFilterNet3 on the DNS5 headset set, and keeps speech intact under keyboard
-  noise (typing 2.17 against 1.83, the raw microphone's 1.80). It costs about 2.4 ms per 10 ms frame
-  on an M4 Pro (one thread) and adds 50 ms of delay, against 0.30 ms and 30 ms for DeepFilterNet3.
-  On macOS tract runs its NEON matrix kernels rather than Apple AMX (`third_party/tract-linalg`):
-  for these small, one-frame-at-a-time matrices AMX was a third slower, with identical output.
-  Its weights (Apache-2.0, 10.5 MB) ship as a bundled resource; `src-tauri/build.rs` puts them in
-  `src-tauri/resources/models` at build time (copied from `$FLUX_AUDIO_MODELS_DIR` or downloaded once
-  from a pinned revision and checked by SHA-256). If they are missing the engine runs DeepFilterNet3. A
-  watchdog on the capture thread flags a model that cannot keep up (more than 1 % of frames over 7 ms
-  in a 2 s window, or any capture overflow); when that is the automatic default, the engine switches
-  to DeepFilterNet3 for the session and settings say so in plain words. A model the user picks is
-  never replaced. Settings list DPDFNet-2 (default), DeepFilterNet3 (light), RNNoise, WebRTC and Off,
-  each with its delay and processing cost; switches crossfade without clicks.
+- **Noise suppression.** DPDFNet-2 is the one noise model, and settings turn it on (the default) or
+  off. On the full capture chain it scores DNSMOS OVRL 2.63 on the DNS5 headset set and keeps speech
+  intact under keyboard noise (typing 2.17, the raw microphone's 1.80). It costs about 2.4 ms per
+  10 ms frame on an M4 Pro (one thread) and adds 50 ms of delay. On macOS tract runs its NEON matrix
+  kernels rather than Apple AMX (`third_party/tract-linalg`): for these small, one-frame-at-a-time
+  matrices AMX was a third slower, with identical output. Its weights (Apache-2.0, 10.5 MB) ship as a
+  bundled resource; `src-tauri/build.rs` puts them in `src-tauri/resources/models` at build time
+  (copied from `$FLUX_AUDIO_MODELS_DIR` or downloaded once from a pinned revision and checked by
+  SHA-256). Nothing stands in for it. When it cannot load (its file is missing or damaged), or a
+  watchdog on the capture thread finds that the computer cannot keep up with it (more than 1 % of
+  frames over 7 ms in two 2 s windows in a row, or any capture overflow), calls and the mic test go
+  on without noise suppression for the rest of the session: the first time a call or the mic test
+  runs that way a notice says so, once a run, and Settings, Voice says why under the switch. Turning
+  it off and on again tries again. Turning it on or off crossfades without clicks. Settings once
+  also offered DeepFilterNet3, RNNoise and WebRTC's statistical suppressor; a saved choice of any of
+  them means noise suppression on, and Off picked by hand stays off.
 - **Starts and switches.** A neural model that has not heard the stream yet starts too quiet: until
   its recurrent state and running feature normalization have settled it takes some speech for noise.
   On the DNS5 headset clips a new DPDFNet-2 is 14 to 26 dB under its steady speech level in the first
-  300 ms (60 dB on some clips until 500 ms) and DeepFilterNet3 18 to 32 dB. At the start of a call or
+  300 ms (60 dB on some clips until 500 ms). At the start of a call or
   the mic test the model is heard from its first frame all the same: noise is removed from the start,
   and the first words can come through quieter. An RNNoise stand-in heard until the model had settled
   kept the first words at their level but let more noise through (between words about -60 dBFS
   against DPDFNet-2's -90, median); it was taken out, full noise removal from the first frame coming
   first. Starting a model from a saved or kept state, or from a normalization estimated on the first
   frames, was measured and rejected: none became bit-identical (still up to -70 dBFS apart after a
-  minute), and a state from another recording left some clips 60 to 90 dB too quiet for seconds. A
-  switch during a call keeps the current, settled model heard until the new one has settled (2 s for
-  DPDFNet-2, 3 s for DeepFilterNet3; `ns/switcher.rs`), then crossfades; having run on every frame
-  since the switch, the new model sounds from then on exactly as if it had been heard all along.
-  When the watchdog replaces a model too slow for the computer, the light model is heard after
-  200 ms instead, settled or not, so the two do not run side by side for seconds.
+  minute), and a state from another recording left some clips 60 to 90 dB too quiet for seconds.
+  Turning noise suppression on during a call keeps the sound as it was until DPDFNet-2 has settled
+  (2 s; `ns/switcher.rs`), then crossfades; having run on every frame since, it sounds from then on
+  exactly as if it had been on all along. Turning it off, by hand or by the watchdog, crossfades
+  after 200 ms.
 - **The model is built at launch and stays loaded.** The web client sends its saved settings as it
-  starts; from then on the voice client keeps the user's noise model built (`voice_configure` calls
-  `prepare_noise_model`). It builds it on a thread of its own, off the UI and audio threads (about
-  0.5 s of one core for DPDFNet-2, 0.2 s for DeepFilterNet3), and a change of model before a call
-  builds the new one the same way. Nothing is built before the webview has loaded, by when the
+  starts; from then on, while noise suppression is on, the voice client keeps DPDFNet-2 built
+  (`voice_configure` calls `prepare_noise_model`). It builds it on a thread of its own, off the UI
+  and audio threads (about 0.5 s of one core), and turning noise suppression on before a call
+  builds it the same way. Nothing is built before the webview has loaded, by when the
   window is already up, so the app opens as fast as before. After a call or the mic test the engine
-  hands its model back, reset to its built state; either way the model stays loaded (DPDFNet-2
-  holds 15 MB, DeepFilterNet3 11 MB), and a call or mic test starts with it instead of building
+  hands its model back, reset to its built state; either way the model stays loaded (15 MB), and a
+  call or mic test starts with it instead of building
   one. So every join skips the build, the first one included: with DPDFNet-2 about 210 ms instead of
   560 (simulated devices, local LiveKit), the time a join takes with no noise model at all. A join
   that comes while the build is still running waits for the rest of it rather than building a
-  second copy. Choosing another model or leaving the app frees it.
+  second copy. Turning noise suppression off or leaving the app frees it.
 - **The web client's side.** In the desktop app the voice store gets tokens from the server, hands the
   voice-room token to `voice_join`, and joins only the screen room itself. Participants, speaking
   indicators and disconnects come from the engine's `voice-event` stream; mute, deafen, volumes,

@@ -207,7 +207,7 @@ fn engine_switches_between_all_models_mid_stream() {
 /// The models that start too quiet and need time to settle (built only when
 /// their weights are here).
 fn settling_models() -> Vec<NsModel> {
-    [NsModel::DpdfNet2, NsModel::DeepFilterNet3]
+    [NsModel::DpdfNet2]
         .into_iter()
         .filter(|m| m.is_available(&opts()))
         .collect()
@@ -346,42 +346,32 @@ fn a_switch_hands_over_a_settled_model() {
     }
 }
 
-/// A model the computer cannot keep up with is replaced after the shortest
-/// warm-up, settled or not: it stays heard for those 200 ms (not the seconds
-/// the new model needs to settle), then the new model's own output is.
+/// Turning noise suppression off hands over after the shortest warm-up
+/// (off has nothing to settle): the model stays heard for those 200 ms,
+/// then the input passes through untouched.
 #[test]
-fn a_model_too_slow_is_replaced_after_the_shortest_warm_up() {
+fn turning_noise_suppression_off_takes_the_shortest_warm_up() {
     let input = noisy_speech(3.0, 39);
     let at = 50;
     let cfg = CrossfadeConfig::default();
-    for m in settling_models() {
-        let mut slot = SuppressorSlot::new(Box::new(GainDelay::new(1.0, 0)), cfg);
-        let mut out = Vec::new();
-        for (k, chunk) in input.chunks_exact(FRAME_SIZE).enumerate() {
-            if k == at {
-                slot.replace(m.build(&opts()).unwrap());
-            }
-            let mut f: Frame = chunk.try_into().unwrap();
-            slot.process(&mut f);
-            out.extend_from_slice(&f);
-            let switching = (at..at + cfg.warmup_frames + cfg.fade_frames - 1).contains(&k);
-            assert_eq!(slot.is_switching(), switching, "{m}, frame {k}");
-            let heard = if k < at || switching { NsModel::Off } else { m };
-            assert_eq!(slot.active_model(), heard, "{m}, frame {k}");
+    let mut slot = SuppressorSlot::new(Box::new(GainDelay::new(0.5, 0)), cfg);
+    let mut out = Vec::new();
+    for (k, chunk) in input.chunks_exact(FRAME_SIZE).enumerate() {
+        if k == at {
+            slot.install(NsModel::Off.build(&opts()).unwrap());
         }
-        // The old model (a pass-through here) until the crossfade.
-        let fade_start = (at + cfg.warmup_frames) * FRAME_SIZE;
-        assert!(bit_identical(&out[..fade_start], &input[..fade_start]), "{m}");
-        let reference = run_suppressor(
-            m.build(&opts()).unwrap().as_mut(),
-            &input[at * FRAME_SIZE..],
-        );
-        let from = (cfg.warmup_frames + cfg.fade_frames) * FRAME_SIZE;
-        assert!(
-            bit_identical(&out[at * FRAME_SIZE + from..], &reference[from..]),
-            "{m}"
-        );
+        let mut f: Frame = chunk.try_into().unwrap();
+        slot.process(&mut f);
+        out.extend_from_slice(&f);
+        let switching = (at..at + cfg.warmup_frames + cfg.fade_frames - 1).contains(&k);
+        assert_eq!(slot.is_switching(), switching, "frame {k}");
     }
+    // The old model (half gain here) until the crossfade, then the input.
+    let fade_start = (at + cfg.warmup_frames) * FRAME_SIZE;
+    let halved: Vec<f32> = input[..fade_start].iter().map(|v| v * 0.5).collect();
+    assert!(bit_identical(&out[..fade_start], &halved));
+    let from = (at + cfg.warmup_frames + cfg.fade_frames) * FRAME_SIZE;
+    assert!(bit_identical(&out[from..], &input[from..out.len()]));
 }
 
 // ------------------------------------------------------ numerical safety
@@ -462,9 +452,9 @@ fn reported_latency_matches_measurement() {
             "{m}: instance and registry disagree"
         );
         let (lag, r, refined) = measured_latency(ns.as_mut());
-        // Cross-correlation is exact for models whose output tracks the input
-        // closely; the phase-slope refinement for suppressors that reshape
-        // the spectrum (WebRTC NS). Either must land within 3 samples.
+        // Cross-correlation is exact when the output tracks the input
+        // closely; the phase-slope refinement when the suppressor reshapes
+        // the spectrum. Either must land within 3 samples.
         let xcorr_ok = r >= 0.75 && lag.abs_diff(reported) <= 3;
         let refined_ok = refined.is_some_and(|v| (v - reported as f64).abs() <= 3.0);
         assert!(
@@ -621,26 +611,41 @@ fn aec_through_render_sink_from_another_thread() {
     assert!((30..=60).contains(&delay), "reported delay {delay} ms");
 }
 
+/// DPDFNet-2 is the default and nothing stands in for it: without its
+/// weights the engine and a build ahead fail and say why, and the caller
+/// decides what the stream does (the desktop app goes on without noise
+/// suppression). Ids of models that are gone no longer parse.
 #[test]
-fn default_model_is_dpdfnet2_with_a_fallback() {
-    assert_eq!(flux_audio::engine::default_model(), NsModel::DpdfNet2);
+fn dpdfnet2_is_the_default_with_no_stand_in() {
+    assert_eq!(EngineConfig::default().noise_model, NsModel::DpdfNet2);
     let missing = NsOptions {
         models_dir: Some("/nonexistent-flux-models".into()),
     };
-    // Without its weights the default engine still starts, on DeepFilterNet3.
-    let engine = VoiceEngine::new(EngineConfig {
-        ns_options: missing.clone(),
-        ..Default::default()
-    })
-    .unwrap();
-    assert_eq!(engine.noise_model(), NsModel::DeepFilterNet3);
-    // A model built ahead of the engine falls back the same way.
-    let ahead = VoiceEngine::build_model(&EngineConfig {
+    let config = EngineConfig {
         ns_options: missing,
         ..Default::default()
+    };
+    let missing_weights = |e: flux_audio::EngineError| {
+        matches!(
+            e,
+            flux_audio::EngineError::Ns(flux_audio::NsError::MissingWeights(_))
+        )
+    };
+    assert!(VoiceEngine::new(config.clone()).is_err_and(missing_weights));
+    assert!(VoiceEngine::build_model(&config).is_err_and(missing_weights));
+    // Off always builds.
+    let off = VoiceEngine::new(EngineConfig {
+        noise_model: NsModel::Off,
+        ..config
     })
     .unwrap();
-    assert_eq!(ahead.model(), NsModel::DeepFilterNet3);
+    assert_eq!(off.noise_model(), NsModel::Off);
+    assert_eq!(NsModel::ALL, [NsModel::Off, NsModel::DpdfNet2]);
+    assert_eq!("dpdfnet2".parse(), Ok(NsModel::DpdfNet2));
+    assert_eq!("none".parse(), Ok(NsModel::Off));
+    for gone in ["deepfilternet3", "dfn3", "rnnoise", "webrtc"] {
+        assert!(gone.parse::<NsModel>().is_err(), "{gone}");
+    }
 }
 
 #[test]

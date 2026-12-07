@@ -1,18 +1,22 @@
-import { DEFAULT_NOISE_MODEL, DEFAULT_SETTINGS, type AudioSettings } from "./types.js";
+import { DEFAULT_SETTINGS, type AudioSettings } from "./types.js";
 
 const STORAGE_KEY = "flux-audio-settings";
+
+/**
+ * Settings saved when the desktop app offered a choice of noise models: Off picked by hand stays
+ * off, and any model, one that is gone included, is noise suppression on (the default).
+ */
+function fromModelChoice(saved: Record<string, unknown>): Record<string, unknown> {
+  if (!("noiseModel" in saved || "noiseModelManual" in saved)) return saved;
+  const { noiseModel, noiseModelManual, ...rest } = saved;
+  return { noiseSuppression: !(noiseModelManual === true && noiseModel === "off"), ...rest };
+}
 
 export function loadAudioSettings(): AudioSettings {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (!saved) return { ...DEFAULT_SETTINGS };
-    const parsed = JSON.parse(saved);
-    // Until the user picks a noise model, the default is used, whatever was saved before.
-    if (parsed.noiseModelManual !== true) {
-      parsed.noiseModel = DEFAULT_NOISE_MODEL;
-      parsed.noiseModelManual = false;
-    }
-    return { ...DEFAULT_SETTINGS, ...parsed };
+    return { ...DEFAULT_SETTINGS, ...fromModelChoice(JSON.parse(saved)) };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }

@@ -39,7 +39,7 @@ describe("placeFloating", () => {
   });
 
   it("keeps a list inside the dialog it opens in, aligned to the control's end", () => {
-    // The noise model list: 360px wide from a 240px control near the settings sheet's right edge.
+    // A 360px list from a 240px control near the settings sheet's right edge.
     const sheet = { left: 100, top: 40, right: 900, bottom: 760 };
     const control = { left: 620, top: 300, right: 860, bottom: 332 };
     const list = { width: 360, height: 240 };

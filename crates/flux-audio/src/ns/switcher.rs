@@ -1,18 +1,16 @@
-//! Mid-stream model switching without clicks.
+//! Turning noise suppression on or off mid-stream without clicks.
 //!
 //! A newly installed suppressor first runs in the background on the same
-//! input for a warm-up period while the current model keeps producing the
-//! output. The warm-up lasts as long as the incoming model needs to settle
-//! ([`NoiseSuppressor::settle_frames`]: seconds for the neural models, whose
-//! running feature normalization and recurrent state adapt to the stream),
-//! and at least [`CrossfadeConfig::warmup_frames`]; a model the computer
-//! cannot keep up with is replaced after that shortest warm-up instead
-//! ([`SuppressorSlot::replace`]). Then the output crossfades from old to new
-//! with a raised-cosine ramp. Both streams are continuous, so the mix is
-//! continuous: no step, no click. Models with different latencies cannot be
-//! sample-aligned without time-stretching, so for the few milliseconds of
-//! the fade the listener hears both delays mixed, which is far less audible
-//! than a discontinuity.
+//! input for a warm-up period while the current one keeps producing the
+//! output. The warm-up lasts as long as the incoming suppressor needs to
+//! settle ([`NoiseSuppressor::settle_frames`]: 2 s for DPDFNet-2, whose
+//! running feature normalization and recurrent state adapt to the stream;
+//! nothing for off), and at least [`CrossfadeConfig::warmup_frames`]. Then
+//! the output crossfades from old to new with a raised-cosine ramp. Both
+//! streams are continuous, so the mix is continuous: no step, no click. The
+//! two have different latencies and cannot be sample-aligned without
+//! time-stretching, so for the few milliseconds of the fade the listener
+//! hears both delays mixed, which is far less audible than a discontinuity.
 
 use std::f32::consts::PI;
 
@@ -86,18 +84,6 @@ impl SuppressorSlot {
     /// toggling never stacks fades.
     pub fn install(&mut self, ns: Box<dyn NoiseSuppressor>) {
         let warmup = self.config.warmup_frames.max(ns.settle_frames());
-        self.switch_to(ns, warmup);
-    }
-
-    /// As [`Self::install`], for a current model the computer cannot keep
-    /// up with: `ns` is heard after the shortest warm-up
-    /// ([`CrossfadeConfig::warmup_frames`]), settled or not, so the two do
-    /// not run side by side for seconds.
-    pub fn replace(&mut self, ns: Box<dyn NoiseSuppressor>) {
-        self.switch_to(ns, self.config.warmup_frames);
-    }
-
-    fn switch_to(&mut self, ns: Box<dyn NoiseSuppressor>, warmup: usize) {
         if let Some(old) = self.pending.take() {
             self.retire(old.ns);
         }

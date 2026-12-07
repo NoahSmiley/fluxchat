@@ -28,6 +28,18 @@ pub struct Participant {
     pub deafened: bool,
 }
 
+/// Why noise suppression is off although the settings have it on. Calls
+/// and the mic test go on without it, for the rest of the session or until
+/// the user turns it off and on again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NoiseOff {
+    /// DPDFNet-2 could not load: its weights file is missing or damaged.
+    Unavailable,
+    /// This computer could not keep up with it in real time.
+    TooSlow,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EchoStats {
@@ -46,12 +58,12 @@ pub struct VoiceStats {
     pub input_dbfs: f32,
     pub processed_dbfs: f32,
     pub speech_probability: f32,
-    /// The model heard now, and whether a switch is crossfading.
+    /// The noise model heard now ("dpdfnet2" or "off"), and whether a
+    /// switch is crossfading.
     pub model: String,
     pub switching: bool,
-    /// Why the default model was replaced, in plain words, e.g. "Using
-    /// DeepFilterNet3: this computer is too slow for DPDFNet-2".
-    pub noise_fallback: Option<String>,
+    /// Why noise suppression is off although the settings have it on.
+    pub noise_off: Option<NoiseOff>,
     /// Algorithmic latency of the capture chain (AEC front end + model).
     pub capture_latency_ms: f32,
     /// Engine time per 10 ms frame on this machine: mean and recent peak.
@@ -107,15 +119,12 @@ pub enum VoiceEvent {
     },
     Devices {
         devices: DeviceList,
-        status: DeviceStatus,
+        status: Box<DeviceStatus>,
     },
-    /// The noise model changed (or failed to); `fallback` explains an
-    /// automatic replacement of the default.
-    #[serde(rename_all = "camelCase")]
-    Model {
-        model: String,
-        error: Option<String>,
-        fallback: Option<String>,
+    /// Noise suppression is off although the settings have it on (`off`
+    /// says why), or no longer is (`None`).
+    Noise {
+        off: Option<NoiseOff>,
     },
     /// Frame encryption changed state for a participant's audio: for
     /// ourselves, what our sender does (`missingKey`: nothing goes out until

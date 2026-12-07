@@ -41,7 +41,6 @@ pub fn run() -> tauri::Result<()> {
             voice::voice_join,
             voice::voice_leave,
             voice::voice_mic_test,
-            voice::voice_models,
             voice::voice_set_bitrate,
             voice::voice_set_deafened,
             voice::voice_set_e2ee_key,

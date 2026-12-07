@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { toggleDeafen, toggleMute, toggleScreenShare, setMuted } from "./controls.js";
 import { initVoiceEvents } from "./events.js";
 import { LOBBY_DEFAULT_VOLUME, rampLobbyMusic, stopLobbyMusic } from "./lobby.js";
-import { activeSession, applyAudioSetting, applyBitrate, chooseNoiseModel, joinVoiceChannel, leaveVoiceChannel } from "./session.js";
+import { activeSession, applyAudioSetting, applyBitrate, joinVoiceChannel, leaveVoiceChannel } from "./session.js";
 import { loadAudioSettings, saveAudioSettings } from "./settings.js";
 import type { VoiceState } from "./types.js";
 
@@ -57,8 +57,6 @@ export const useVoiceStore = create<VoiceState>()((set, get, store) => ({
     saveAudioSettings(audioSettings);
     applyAudioSetting(store, key);
   },
-
-  setNoiseModel: (model) => chooseNoiseModel(store, model),
 
   applyBitrate,
 

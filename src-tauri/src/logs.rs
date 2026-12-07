@@ -139,27 +139,31 @@ mod tests {
         assert_eq!(at(1_796_428_800 + 86_399, 0), "2026-12-05T23:59:59.000Z");
     }
 
-    /// The installed logger and the command: a warning the voice engine itself logs (its
-    /// default model's weights are missing, so it builds the light model) comes back through
-    /// `native_logs`.
+    /// The installed logger and the command: a warning the voice engine itself logs (the noise
+    /// model's weights are missing, so it cannot be built) comes back through `native_logs`.
     #[test]
     fn native_logs_returns_what_the_engine_logged() {
         install();
-        let missing = flux_audio::NsOptions {
-            models_dir: Some("/nonexistent-flux-models".into()),
+        let config = flux_voice::audio::AudioConfig {
+            input_device: None,
+            output_device: None,
+            noise_model: flux_audio::NsModel::DpdfNet2,
+            ns_options: flux_audio::NsOptions {
+                models_dir: Some("/nonexistent-flux-models".into()),
+            },
+            echo_cancellation: true,
+            auto_gain: true,
+            vad: flux_audio::VadConfig::default(),
+            voice_gating: false,
+            mic_gain: 1.0,
+            master_volume: 1.0,
         };
-        let model = flux_audio::VoiceEngine::build_model(&flux_audio::EngineConfig {
-            ns_options: missing,
-            ..Default::default()
-        })
-        .unwrap();
-        assert_eq!(model.model(), flux_audio::NsModel::DeepFilterNet3);
+        assert!(flux_voice::audio::build_noise_model(&config).is_err());
         let logs = native_logs();
         assert!(
-            logs.iter().any(
-                |l| l.contains(" WARN flux_audio::engine: flux-audio: dpdfnet2")
-                    && l.ends_with("using deepfilternet3")
-            ),
+            logs.iter().any(|l| l
+                .contains(" WARN flux_voice::audio: noise model dpdfnet2 could not be built:")
+                && l.contains("/nonexistent-flux-models")),
             "{logs:?}"
         );
     }

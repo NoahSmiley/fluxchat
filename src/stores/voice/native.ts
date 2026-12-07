@@ -5,7 +5,7 @@ import { create } from "zustand";
 /**
  * The desktop app's native voice engine (crates/flux-voice through src-tauri/src/voice.rs). In
  * the desktop app, voice never touches the webview: the engine captures, processes (echo
- * cancellation, the noise model, gain control), publishes, receives, mixes and plays, and the
+ * cancellation, noise suppression, gain control), publishes, receives, mixes and plays, and the
  * webview only drives it and shows its state. Screen share is published natively too (`nativeStream`
  * below: hardware capture and encoding); the webview only watches.
  */
@@ -46,18 +46,12 @@ interface NativeDeviceStatus {
   outputFallback: boolean;
 }
 
-export interface NativeModel {
-  id: string;
-  name: string;
-  latencyMs: number;
-  /** Reference cost per 10 ms frame (bench machine); `processMs` in the stats is this computer's. */
-  cpuMs: number;
-  description: string;
-  available: boolean;
-  isDefault: boolean;
-  isLight: boolean;
-  note: string | null;
-}
+/**
+ * Why noise suppression is off although it is on in settings: its model couldn't load, or this
+ * computer couldn't keep up with it. Calls and the mic test go on without it for the session, or
+ * until it is turned off and on again.
+ */
+export type NoiseOffReason = "unavailable" | "tooSlow";
 
 type NativeConnectionState = "connecting" | "connected" | "reconnecting" | "disconnected";
 
@@ -69,9 +63,10 @@ export interface NativeStats {
   inputDbfs: number;
   processedDbfs: number;
   speechProbability: number;
+  /** The noise model heard now: "dpdfnet2" or "off". */
   model: string;
   switching: boolean;
-  noiseFallback: string | null;
+  noiseOff: NoiseOffReason | null;
   captureLatencyMs: number;
   processMs: number;
   processMaxMs: number;
@@ -135,7 +130,7 @@ export type NativeVoiceEvent =
   | { type: "speaking"; identities: string[] }
   | { type: "stats"; stats: NativeStats }
   | { type: "devices"; devices: NativeDeviceList; status: NativeDeviceStatus }
-  | { type: "model"; model: string; error: string | null; fallback: string | null }
+  | { type: "noise"; off: NoiseOffReason | null }
   | NativeStreamEvent;
 
 // ---- The native stream (docs/STREAMING.md) ----
@@ -284,8 +279,7 @@ export const nativeStream = {
 export interface NativeSettings {
   inputDevice: string;
   outputDevice: string;
-  noiseModel: string;
-  noiseModelManual: boolean;
+  noiseSuppression: boolean;
   echoCancellation: boolean;
   autoGainControl: boolean;
   voiceGating: boolean;
@@ -314,7 +308,6 @@ export const nativeVoice = {
   setBitrate: (bitrate: number) => invoke<void>("voice_set_bitrate", { bitrate }),
   configure: (settings: Partial<NativeSettings>) => invoke<NativeSettings>("voice_configure", { settings }),
   devices: () => invoke<NativeDeviceList>("voice_devices"),
-  models: () => invoke<NativeModel[]>("voice_models"),
   micTest: (enabled: boolean) => invoke<void>("voice_mic_test", { enabled }),
   /**
    * Installs participant `identity`'s frame key (the 32-byte secret, docs/E2EE.md) at ring index
@@ -336,18 +329,24 @@ interface NativeVoiceState {
   stats: NativeStats | null;
   devices: NativeDeviceList | null;
   deviceStatus: NativeDeviceStatus | null;
-  /** Why the default noise model was replaced, as plain text. */
-  modelFallback: string | null;
-  modelError: string | null;
+  noiseOff: NoiseOffReason | null;
+  /** The notice that noise suppression is off, shown until dismissed. */
+  noiseNotice: NoiseOffReason | null;
+  /** The notice was given: once a run, the first time a call or the mic test goes on without it. */
+  noiseNoticed: boolean;
+  /** Turning noise suppression on or off failed. */
+  noiseError: string | null;
   micTest: boolean;
 }
 
-/** Native-only state for settings (devices, models, the mic test meter). */
+/** Native-only state for settings (devices, noise suppression, the mic test meter). */
 export const useNativeVoiceStore = create<NativeVoiceState>()(() => ({
   stats: null,
   devices: null,
   deviceStatus: null,
-  modelFallback: null,
-  modelError: null,
+  noiseOff: null,
+  noiseNotice: null,
+  noiseNoticed: false,
+  noiseError: null,
   micTest: false,
 }));

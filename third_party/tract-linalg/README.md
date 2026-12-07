@@ -1,15 +1,15 @@
 # tract-linalg
 
 > Vendored copy of tract-linalg 0.21.4 from crates.io (MIT OR Apache-2.0, see
-> LICENSE-MIT and LICENSE-APACHE), the version libDF pins, modified for Flux.
-> The workspace uses it through `[patch.crates-io]`. One change in behaviour:
-> the Apple AMX kernels (`arm64/apple_amx`, `src/arm64/apple_amx.rs`) are left
-> out, so tract runs its NEON matrix kernels on macOS instead. Flux's models
-> (DPDFNet-2, DeepFilterNet3, Silero VAD) multiply small matrices one 10 ms
-> frame at a time, where the AMX kernels spend most of their time storing
-> result tiles and starting and stopping the coprocessor. Measured on an M4
-> Pro, per frame: DPDFNet-2 3.70 to 2.37 ms, DeepFilterNet3 0.66 to 0.30 ms,
-> Silero VAD 0.042 to 0.029 ms, with bit-identical output.
+> LICENSE-MIT and LICENSE-APACHE), the version flux-audio pins, modified for
+> Flux. The workspace uses it through `[patch.crates-io]`. One change in
+> behaviour: the Apple AMX kernels (`arm64/apple_amx`, `src/arm64/apple_amx.rs`)
+> are left out, so tract runs its NEON matrix kernels on macOS instead. Flux's
+> models (DPDFNet-2, Silero VAD) multiply small matrices one 10 ms frame at a
+> time, where the AMX kernels spend most of their time storing result tiles and
+> starting and stopping the coprocessor. Measured on an M4 Pro, per frame:
+> DPDFNet-2 3.70 to 2.37 ms, Silero VAD 0.042 to 0.029 ms, with bit-identical
+> output.
 >
 > Also left out, as nothing Flux builds uses them: the 32-bit ARM kernels
 > (`arm32/`, `src/arm32`; such a build would run the generic kernels), the

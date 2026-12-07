@@ -1,5 +1,5 @@
-//! WebRTC Audio Processing Module (AEC3, AGC2, high-pass, classic noise
-//! suppression) from the prebuilt libwebrtc that LiveKit's Rust SDK links.
+//! WebRTC Audio Processing Module (AEC3, AGC2, high-pass) from the prebuilt
+//! libwebrtc that LiveKit's Rust SDK links.
 //!
 //! LiveKit's own binding (`libwebrtc::native::apm`) was evaluated first: it
 //! only exposes four on/off switches, converts audio to `i16`, and keeps
@@ -8,8 +8,8 @@
 //! -7 dB at 12-16 kHz, -78 dB above 16 kHz). That would throw away exactly
 //! what full-band 48 kHz noise models add. `csrc/flux_apm.cc` instead calls
 //! `webrtc::AudioProcessing` directly from the same library: 48 kHz
-//! three-band processing, float I/O and AEC statistics. The NS level and the
-//! AGC2 parameters are WebRTC's defaults.
+//! three-band processing, float I/O and AEC statistics. The AGC2 parameters
+//! are WebRTC's defaults.
 //!
 //! The engine runs separate instances for separate jobs so the neural noise
 //! suppressor sits between echo cancellation and gain control, which is
@@ -33,7 +33,6 @@ struct FfiSettings {
     sample_rate: i32,
     high_pass: i32,
     echo_cancellation: i32,
-    noise_suppression: i32,
     gain_control: i32,
 }
 
@@ -69,7 +68,6 @@ pub struct ApmConfig {
     pub echo_cancellation: bool,
     pub gain_control: bool,
     pub high_pass: bool,
-    pub noise_suppression: bool,
 }
 
 /// Echo canceller statistics (what WebRTC reports in `getStats`).
@@ -97,7 +95,6 @@ impl Apm {
             sample_rate: SAMPLE_RATE as i32,
             high_pass: config.high_pass as i32,
             echo_cancellation: config.echo_cancellation as i32,
-            noise_suppression: config.noise_suppression as i32,
             gain_control: config.gain_control as i32,
         };
         let ptr = NonNull::new(unsafe { flux_apm_new(&settings) })

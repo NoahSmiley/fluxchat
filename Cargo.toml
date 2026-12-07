@@ -14,16 +14,10 @@ exclude = ["third_party/webrtc-sys", "third_party/tract-linalg"]
 # The voice engine runs in real time even in development builds (`npm run tauri
 # dev`, debug tests), so its DSP and the neural model runtime are always
 # optimized. This also keeps tract's debug-only graph checks out: they reject
-# DeepFilterNet3's and DPDFNet's graphs, so in an unoptimized build no neural
-# noise model would load at all.
+# DPDFNet's graph, so in an unoptimized build the noise model would not load at
+# all.
 
 [profile.dev.package."flux-audio"]
-opt-level = 3
-debug = false
-debug-assertions = false
-overflow-checks = false
-
-[profile.dev.package.deep_filter]
 opt-level = 3
 debug = false
 debug-assertions = false
@@ -66,18 +60,6 @@ debug-assertions = false
 overflow-checks = false
 
 [profile.dev.package."tract-onnx-opl"]
-opt-level = 3
-debug = false
-debug-assertions = false
-overflow-checks = false
-
-[profile.dev.package."tract-pulse"]
-opt-level = 3
-debug = false
-debug-assertions = false
-overflow-checks = false
-
-[profile.dev.package."tract-pulse-opl"]
 opt-level = 3
 debug = false
 debug-assertions = false
@@ -222,7 +204,7 @@ panic = "abort"
 # prebuilt libwebrtc; only the glue is rebuilt.
 [patch.crates-io]
 webrtc-sys = { path = "third_party/webrtc-sys" }
-# tract-linalg 0.21.4 (the version libDF pins) with its NEON kernels on macOS instead of Apple
-# AMX, which is slower for the noise models' small matrices: on an M4 Pro DPDFNet-2 drops from
-# 3.70 to 2.37 ms a frame, with bit-identical output (third_party/tract-linalg/README.md).
+# tract-linalg 0.21.4 (the version flux-audio pins) with its NEON kernels on macOS instead of
+# Apple AMX, which is slower for the noise model's small matrices: on an M4 Pro DPDFNet-2 drops
+# from 3.70 to 2.37 ms a frame, with bit-identical output (third_party/tract-linalg/README.md).
 tract-linalg = { path = "third_party/tract-linalg" }

@@ -17,6 +17,7 @@ import { DMChatView } from "@/components/chat/DMChatView.js";
 import { VoiceChannelView } from "@/components/voice/VoiceChannelView.js";
 import { VoiceStatusBar } from "@/components/voice/VoiceStatusBar.js";
 import { RoomToasts } from "@/components/voice/RoomToasts.js";
+import { NoiseToast } from "@/components/voice/NoiseToast.js";
 import { FloatingStream } from "@/components/voice/FloatingStream.js";
 import { useMainFloor } from "./mainFloor.js";
 
@@ -178,6 +179,7 @@ export function MainLayout() {
       <main ref={setMain} className="app-main main-content"><MainView showingDMs={showingDMs} /></main>
       <Suspense fallback={null}><SettingsModal /></Suspense>
       <RoomToasts />
+      <NoiseToast />
       <FloatingStream viewingVoice={!showingDMs && viewingVoice} />
     </div>
   );

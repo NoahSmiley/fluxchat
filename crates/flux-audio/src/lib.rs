@@ -7,13 +7,13 @@
 //! * Signal format: 48 kHz mono `f32` in `[-1, 1]`, 10 ms frames of 480
 //!   samples (WebRTC's and Opus's native framing). See [`frame`].
 //! * Chain ([`engine::VoiceEngine`]): high-pass and AEC3 from the WebRTC
-//!   APM, a runtime-swappable noise suppressor ([`ns::NsModel`]), AGC2
-//!   from the APM, a zero-latency limiter, and Silero VAD on the result.
-//! * Models: Off, WebRTC NS, RNNoise, DeepFilterNet3, DPDFNet-2 (48 kHz).
-//!   All run locally; none needs a network connection or a paid SDK.
-//!   Switching crossfades without clicks. The default is DPDFNet-2
-//!   ([`engine::default_model`]), falling back to DeepFilterNet3 when its
-//!   weights file is missing.
+//!   APM, noise suppression ([`ns::NsModel`]), AGC2 from the APM, a
+//!   zero-latency limiter, and Silero VAD on the result.
+//! * Noise suppression: DPDFNet-2 (48 kHz), or off. It runs locally, with
+//!   no network connection or paid SDK; turning it on or off mid-stream
+//!   crossfades without clicks. Its weights load from a file
+//!   ([`ns::DPDFNET2_WEIGHTS`]); without them it cannot be built, and the
+//!   caller decides what the stream does instead.
 //!
 //! Everything here is independent of Tauri.
 
