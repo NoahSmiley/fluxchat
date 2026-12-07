@@ -56,12 +56,15 @@ Flux does not restrict who may join: anyone Athion lets through gets an account 
 `BETTER_AUTH_SECRET` starts with `test-` or `e2e-`; local development and the dev-only "Sign in
 locally" field on the login screen rely on it.
 
-Changing an account's DM key (starting over, removing a computer) needs a fresh approval through
-Athion, where the person enters their Athion password. The client names the change
+Changing an account's DM key (setting up, starting over, removing a computer) needs a fresh
+approval through Athion, where the person enters their Athion password. The client names the change
 (`POST /api/auth/sso/reauth/start`), the server starts Athion's approval for it and polls Athion
 (`POST /api/auth/sso/reauth`, by the signed-in client) until the person has approved; if Athion says
 the password was entered and the approving account has this user's email, the server gives a grant
-for that one change by that session, within five minutes. Starting over also signs out every other
+for that one change by that session, within five minutes. Only Flux's own server can start such an
+approval: it asks with its app secret (`ATHION_APP_SECRET`, Athion's `IDE_APP_SECRET_FLUX`), naming
+the change by its id on Athion's fixed list, and Athion answers about one only to that secret.
+Sign-in (`/api/auth/sso/poll`) refuses a code that confirms a change, so one is never a sign-in. Starting over also signs out every other
 session of the user; removing a computer signs out that computer's. The client sends the grant in
 the `x-flux-reauth` header, which CORS allows. `POST /api/auth/test-reauth` gives one without Athion
 on test deployments, as test-signup does. docs/E2EE.md, "A fresh sign-in", has the details.
