@@ -122,7 +122,10 @@ Icons are generated from `src-tauri/icons/flux-icon.svg` with `npx tauri icon sr
   Music library only (`.env.example` says how to get one), and optionally `ATHION_BOOKS_URL`, where
   admins' requests for missing albums go, and `MUSIC_UPLOAD_KBPS`, what lossless listeners may use
   of the home upload (10,000 by default);
-- keep `test` and `e2e` out of `BETTER_AUTH_SECRET`.
+- keep `test` and `e2e` out of `BETTER_AUTH_SECRET`;
+- optionally, for the iPhone app's notifications, set `APNS_KEY_PATH` (the .p8 key from Apple
+  Developer, mounted into the container), `APNS_KEY_ID` and `APNS_TEAM_ID`; `APNS_TOPIC` is the app's
+  bundle id, `me.athion.flux` by default. Without them push is off and the server says so at startup.
 
 ```sh
 docker compose up -d --build

@@ -11,11 +11,15 @@ pub mod limits;
 pub mod membership;
 pub mod models;
 pub mod music;
+pub mod notification_settings;
 pub mod polls;
 pub mod profile_images;
+pub mod push;
+pub mod read_states;
 pub mod reauth;
 pub mod rooms;
 pub mod routes;
+pub mod sending;
 pub mod threads;
 pub mod validation;
 pub mod ws;
@@ -53,6 +57,10 @@ pub struct AppState {
     pub key_announcements: routes::keys::Announcements,
     /// How often each user has lately done what is limited (crate::limits).
     pub limits: limits::Limits,
+    /// The nonces of the last two minutes' sends, with the message each stored (crate::sending).
+    pub sent_nonces: sending::Nonces,
+    /// Notifications to the iPhone app through Apple's push service (crate::push).
+    pub push: push::Push,
 }
 
 impl AppState {
@@ -72,6 +80,7 @@ impl AppState {
             music: music::Music::new(http.clone(), db.clone(), &config),
             db,
             gateway: Arc::new(GatewayState::new(config.e2ee)),
+            push: push::Push::new(config.apns.as_ref()),
             config,
             embeds,
             gifs,
@@ -80,6 +89,7 @@ impl AppState {
             reauth: reauth::Grants::default(),
             key_announcements: routes::keys::Announcements::default(),
             limits: limits::Limits::default(),
+            sent_nonces: sending::Nonces::default(),
         })
     }
 }

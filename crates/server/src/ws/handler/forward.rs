@@ -102,9 +102,12 @@ pub(super) async fn forward_message(
         return Ok(());
     }
 
+    // A forward notifies as any message does (its mentions were defused, so it pings nobody).
+    crate::push::Push::channel_message(state, &message);
     let event = ServerEvent::Message {
         message: Box::new(message),
         attachments: files,
+        nonce: None,
     };
     state
         .gateway

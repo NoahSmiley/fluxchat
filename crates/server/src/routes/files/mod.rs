@@ -6,14 +6,15 @@ pub use preview::{embed_media, link_preview};
 use axum::{
     body::Body,
     extract::{multipart::Field, Multipart, Path, State},
-    http::{header, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
 use serde::Serialize;
+use std::io::SeekFrom;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio_util::io::ReaderStream;
 
 use crate::auth::AuthUser;
@@ -249,9 +250,14 @@ pub async fn serve_profile_image(
 ///
 /// Unauthenticated: clients put these URLs straight into `<img>` and `<audio>`
 /// elements, so access rests on attachment ids being unguessable.
+///
+/// Answers a `Range` of one span of bytes with just those bytes (206): players
+/// built on AVFoundation (the iPhone app, and WebKit on a Mac) stream video only
+/// from servers that do.
 pub async fn serve_file(
     State(state): State<Arc<AppState>>,
     Path((id, _filename)): Path<(String, String)>,
+    headers: HeaderMap,
 ) -> AppResult<Response> {
     let attachment: Attachment = sqlx::query_as("SELECT * FROM attachments WHERE id = ?")
         .bind(&id)
@@ -260,9 +266,10 @@ pub async fn serve_file(
         .ok_or_else(|| AppError::not_found("File not found"))?;
 
     let path = stored_path(&state.config.upload_dir, &id, &attachment.filename);
-    let file = tokio::fs::File::open(&path)
+    let mut file = tokio::fs::File::open(&path)
         .await
         .map_err(|_| AppError::not_found("File not found on disk"))?;
+    let len = file.metadata().await?.len();
 
     let media = ["image/", "video/", "audio/"]
         .iter()
@@ -273,7 +280,39 @@ pub async fn serve_file(
         format!("attachment; filename=\"{}\"", attachment.filename)
     };
 
-    Ok((
+    let range = headers
+        .get(header::RANGE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| byte_range(value, len));
+    let (status, content_range, body) = match range {
+        None => (
+            StatusCode::OK,
+            None,
+            Body::from_stream(ReaderStream::with_capacity(file, READ_CHUNK)),
+        ),
+        Some(Ok((start, end))) => {
+            file.seek(SeekFrom::Start(start)).await?;
+            let part = file.take(end - start + 1);
+            (
+                StatusCode::PARTIAL_CONTENT,
+                Some(format!("bytes {start}-{end}/{len}")),
+                Body::from_stream(ReaderStream::with_capacity(part, READ_CHUNK)),
+            )
+        }
+        Some(Err(Unsatisfiable)) => (
+            StatusCode::RANGE_NOT_SATISFIABLE,
+            Some(format!("bytes */{len}")),
+            Body::empty(),
+        ),
+    };
+    let sent = match range {
+        None => len,
+        Some(Ok((start, end))) => end - start + 1,
+        Some(Err(Unsatisfiable)) => 0,
+    };
+
+    let mut response = (
+        status,
         [
             (header::CONTENT_TYPE, attachment.content_type),
             (header::CONTENT_DISPOSITION, disposition),
@@ -281,8 +320,88 @@ pub async fn serve_file(
                 header::CACHE_CONTROL,
                 "public, max-age=31536000, immutable".to_string(),
             ),
+            (header::ACCEPT_RANGES, "bytes".to_string()),
+            (header::CONTENT_LENGTH, sent.to_string()),
         ],
-        Body::from_stream(ReaderStream::with_capacity(file, READ_CHUNK)),
+        body,
     )
-        .into_response())
+        .into_response();
+    if let Some(content_range) = content_range {
+        response.headers_mut().insert(
+            header::CONTENT_RANGE,
+            content_range.parse().expect("a Content-Range is ASCII"),
+        );
+    }
+    Ok(response)
+}
+
+/// A range that starts past the end of the file.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+struct Unsatisfiable;
+
+/// The bytes a `Range` header asks for, as `(first, last)` inclusive, in a file of
+/// `len` bytes: `bytes=a-b`, `bytes=a-` or `bytes=-n` (the last n). None for what
+/// is served whole instead (several ranges, other units, nonsense), which RFC 9110
+/// allows a server to do with any range it would rather not answer.
+fn byte_range(header: &str, len: u64) -> Option<Result<(u64, u64), Unsatisfiable>> {
+    let spec = header.trim().strip_prefix("bytes=")?.trim();
+    if spec.contains(',') {
+        return None;
+    }
+    let (first, last) = spec.split_once('-')?;
+    let (first, last) = (first.trim(), last.trim());
+    if first.is_empty() {
+        // The last n bytes, or all of a shorter file.
+        let n: u64 = last.parse().ok()?;
+        if n == 0 || len == 0 {
+            return Some(Err(Unsatisfiable));
+        }
+        return Some(Ok((len.saturating_sub(n), len - 1)));
+    }
+    let first: u64 = first.parse().ok()?;
+    let last = if last.is_empty() {
+        u64::MAX
+    } else {
+        let last: u64 = last.parse().ok()?;
+        if last < first {
+            return None;
+        }
+        last
+    };
+    if first >= len {
+        return Some(Err(Unsatisfiable));
+    }
+    Some(Ok((first, last.min(len - 1))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{byte_range, Unsatisfiable};
+
+    #[test]
+    fn ranges_a_player_asks_for() {
+        assert_eq!(byte_range("bytes=0-1", 100), Some(Ok((0, 1))));
+        assert_eq!(byte_range("bytes=10-", 100), Some(Ok((10, 99))));
+        assert_eq!(byte_range("bytes=90-500", 100), Some(Ok((90, 99))));
+        assert_eq!(byte_range("bytes=-10", 100), Some(Ok((90, 99))));
+        assert_eq!(byte_range("bytes=-500", 100), Some(Ok((0, 99))));
+        assert_eq!(byte_range(" bytes= 5 - 6 ", 100), Some(Ok((5, 6))));
+    }
+
+    #[test]
+    fn ranges_past_the_end_cannot_be_met() {
+        assert_eq!(byte_range("bytes=100-", 100), Some(Err(Unsatisfiable)));
+        assert_eq!(byte_range("bytes=200-300", 100), Some(Err(Unsatisfiable)));
+        assert_eq!(byte_range("bytes=-0", 100), Some(Err(Unsatisfiable)));
+        assert_eq!(byte_range("bytes=0-", 0), Some(Err(Unsatisfiable)));
+    }
+
+    #[test]
+    fn anything_else_is_served_whole() {
+        assert_eq!(byte_range("bytes=0-1,5-6", 100), None);
+        assert_eq!(byte_range("items=0-1", 100), None);
+        assert_eq!(byte_range("bytes=5-1", 100), None);
+        assert_eq!(byte_range("bytes=a-b", 100), None);
+        assert_eq!(byte_range("bytes=-", 100), None);
+    }
 }

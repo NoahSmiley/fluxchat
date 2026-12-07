@@ -13,14 +13,26 @@ final class Session {
     let me: User
     let api: APIClient
     let chat: ChatStore
+    /// Embeds asked for links the server hasn't unfurled.
+    let previews: LinkPreviews
     @ObservationIgnored let gateway: Gateway
     @ObservationIgnored private let onExpired: () -> Void
     @ObservationIgnored private var network: NWPathMonitor?
     @ObservationIgnored private var lastPath: NWPath.Status?
+    @ObservationIgnored private var uploadQueues: [String: UploadQueue] = [:]
+
+    /// The files picked for a channel's next message; they wait there while you look elsewhere.
+    func uploads(for channelId: String) -> UploadQueue {
+        if let queue = uploadQueues[channelId] { return queue }
+        let queue = UploadQueue(api: api)
+        uploadQueues[channelId] = queue
+        return queue
+    }
 
     init(signedIn: SignedIn, serverURL: URL, onExpired: @escaping () -> Void) {
         me = signedIn.user
         api = APIClient(baseURL: serverURL, token: signedIn.token)
+        previews = LinkPreviews(api: api)
         let gateway = Gateway(url: api.gatewayURL, token: signedIn.token)
         let chat = ChatStore(me: signedIn.user, service: api, gateway: gateway)
         self.gateway = gateway
@@ -37,9 +49,28 @@ final class Session {
     }
 
     func start() {
+        // What was there last time shows at once, even offline; the server's answers replace it.
+        if let data = try? Data(contentsOf: snapshotFile),
+           let snapshot = try? JSONDecoder().decode(ChatSnapshot.self, from: data) {
+            chat.restore(snapshot)
+        }
         gateway.start()
         Task { await chat.load() }
         watchNetwork()
+    }
+
+    /// This account's own: deleted when it signs out (`forget`).
+    private var snapshotFile: URL { URL.cachesDirectory.appending(path: "flux-\(me.id).json") }
+
+    func saveSnapshot() {
+        guard let snapshot = chat.snapshot(), let data = try? JSONEncoder().encode(snapshot) else { return }
+        try? data.write(to: snapshotFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    /// Signing out leaves nothing of the account on the phone.
+    func forget() {
+        try? FileManager.default.removeItem(at: snapshotFile)
+        try? FileManager.default.removeItem(at: URL.cachesDirectory.appending(path: "files"))
     }
 
     func end() {
@@ -60,6 +91,7 @@ final class Session {
     /// Off screen the socket is closed cleanly, so the server knows at once; catching up happens
     /// on the way back.
     func enteredBackground() {
+        saveSnapshot()
         gateway.stop()
         chat.gatewayDisconnected()
     }

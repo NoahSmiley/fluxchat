@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use crate::ws::events::{E2eeAdd, ServerEvent};
-use crate::ws::gateway::{ClientId, Outbox};
+use crate::ws::gateway::{ClientId, Outbox, OutboxReceiver, DEFAULT_OUTBOX_LIMIT};
 
 /// The call protocol a voice join must declare (`e2ee` on `voice_state_update`).
 pub const PROTOCOL: u32 = 1;
@@ -152,16 +152,47 @@ impl E2eeRelay {
         outbox: Outbox,
     ) {
         self.with_call(channel_id, true, |call| {
-            call.joined(channel_id, user_id, Conn { client_id, outbox })
+            let conn = Conn {
+                client_id,
+                outbox,
+                held: None,
+            };
+            call.joined(channel_id, user_id, conn)
         });
     }
 
-    /// The gateway took `client_id` out of the call: a leave, a disconnect, a
-    /// move to another channel or an admin's move.
+    /// The gateway took `client_id` out of the call: a leave, a disconnect (once its
+    /// grace is over), a move to another channel or an admin's move.
     pub fn voice_left(&self, channel_id: &str, user_id: &str, client_id: ClientId) {
         self.with_call(channel_id, false, |call| {
             call.left(channel_id, user_id, client_id)
         });
+    }
+
+    /// The voice connection `client_id` dropped and the gateway holds its seat for
+    /// the grace period: it stays in the group, and what is sent to it meanwhile is
+    /// kept for the connection that resumes the seat.
+    pub fn voice_held(&self, channel_id: &str, user_id: &str, client_id: ClientId) {
+        self.with_call(channel_id, false, |call| call.hold(user_id, client_id));
+    }
+
+    /// A new connection of the user resumed the seat `from` had (`resume: true` on
+    /// the join): it takes over their leaf, the relay's messages go to it from now
+    /// on, after what `from` was sent while held. Nothing re-keys. False when `from`
+    /// isn't the user's voice connection in the call.
+    pub fn voice_resumed(
+        &self,
+        channel_id: &str,
+        user_id: &str,
+        from: ClientId,
+        to: ClientId,
+        outbox: Outbox,
+    ) -> bool {
+        let mut resumed = false;
+        self.with_call(channel_id, false, |call| {
+            resumed = call.resume(user_id, from, to, outbox);
+        });
+        resumed
     }
 
     /// The channel is gone (a deleted room): so is its call.
@@ -170,7 +201,7 @@ impl E2eeRelay {
     }
 
     /// The connection closed: it leaves any call the gateway hadn't already
-    /// taken it out of.
+    /// taken it out of, unless the gateway holds its seat.
     pub fn connection_closed(&self, client_id: ClientId) {
         let in_calls: Vec<(String, String)> = self
             .lock()
@@ -178,7 +209,7 @@ impl E2eeRelay {
             .flat_map(|(channel_id, call)| {
                 call.present
                     .iter()
-                    .filter(|(_, conn)| conn.client_id == client_id)
+                    .filter(|(_, conn)| conn.client_id == client_id && conn.held.is_none())
                     .map(|(user_id, _)| (channel_id.clone(), user_id.clone()))
             })
             .collect();
@@ -250,6 +281,9 @@ struct Conn {
     /// The connection's outgoing queue, so the relay sends without taking
     /// the gateway's locks.
     outbox: Outbox,
+    /// While the connection is gone and the gateway holds its seat: what was sent
+    /// to it since, for the connection that resumes the seat.
+    held: Option<OutboxReceiver>,
 }
 
 /// A key package waiting to be added, with the connection it came from: only
@@ -373,6 +407,52 @@ impl Call {
             self.left(channel_id, user_id, previous);
         }
         self.present.insert(user_id.to_string(), conn);
+    }
+
+    /// The user's voice connection `client_id` is gone but its seat held: what is
+    /// sent to it is kept from now on.
+    fn hold(&mut self, user_id: &str, client_id: ClientId) {
+        if let Some(conn) = self.present.get_mut(user_id) {
+            if conn.client_id == client_id {
+                let (outbox, kept) = Outbox::new(DEFAULT_OUTBOX_LIMIT);
+                conn.outbox = outbox;
+                conn.held = Some(kept);
+            }
+        }
+    }
+
+    /// Moves the user's place in the call from `from` to `to`: their voice
+    /// connection, their leaf, an add of theirs waiting or in flight. Then what was
+    /// kept while `from` was held goes to `to`, in order, before anything newer.
+    fn resume(&mut self, user_id: &str, from: ClientId, to: ClientId, outbox: Outbox) -> bool {
+        let kept = match self.present.get_mut(user_id) {
+            Some(conn) if conn.client_id == from => {
+                conn.client_id = to;
+                conn.outbox = outbox;
+                conn.held.take()
+            }
+            _ => return false,
+        };
+        if let Some(member) = self.members.get_mut(user_id) {
+            if *member == from {
+                *member = to;
+            }
+        }
+        let in_flight = match &mut self.in_flight {
+            Some(InFlight::Proposed { adds, .. }) => Some(adds),
+            _ => None,
+        };
+        for add in self.waiting_adds.iter_mut().chain(in_flight.into_iter().flatten()) {
+            if add.user_id == user_id && add.client_id == from {
+                add.client_id = to;
+            }
+        }
+        if let (Some(mut kept), Some(conn)) = (kept, self.present.get(user_id)) {
+            while let Ok(text) = kept.try_recv() {
+                conn.outbox.send(text);
+            }
+        }
+        true
     }
 
     fn left(&mut self, channel_id: &str, user_id: &str, client_id: ClientId) {
@@ -610,7 +690,6 @@ impl Call {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ws::gateway::{OutboxReceiver, DEFAULT_OUTBOX_LIMIT};
     use serde_json::Value;
 
     struct Client {
@@ -645,6 +724,7 @@ mod tests {
             Conn {
                 client_id: id,
                 outbox,
+                held: None,
             },
         );
         Client { id, rx }
@@ -747,6 +827,50 @@ mod tests {
         assert_eq!(call.members.keys().collect::<Vec<_>>(), ["bob"]);
         assert_eq!(call.epoch, 0);
         assert!(alice.events().is_empty());
+    }
+
+    #[test]
+    fn a_resumed_connection_takes_the_leaf_and_what_it_missed() {
+        let (mut call, mut alice, mut bob) = pair();
+        call.hold("bob", bob.id);
+        // Cara joins while bob's connection is gone: he is still a member, and what he is sent
+        // is kept.
+        let mut cara = join(&mut call, "cara", 3);
+        kp(&mut call, "cara", &cara, "kp-c");
+        assert_eq!(alice.types(), ["e2ee_proposals"]);
+        assert!(bob.events().is_empty());
+
+        let (outbox, rx) = Outbox::new(DEFAULT_OUTBOX_LIMIT);
+        let mut phone = Client { id: 9, rx };
+        assert!(call.resume("bob", bob.id, phone.id, outbox));
+        assert_eq!(phone.types(), ["e2ee_proposals"]);
+        assert_eq!(call.members["bob"], 9);
+        // Nothing was removed or re-added, and the new connection speaks for bob.
+        call.commit(CH, "bob", 1, "c2".into(), Some("w2".into()));
+        assert_eq!(phone.types(), ["e2ee_commit"]);
+        assert_eq!(alice.types(), ["e2ee_commit"]);
+        assert_eq!(cara.types(), ["e2ee_welcome"]);
+        assert_eq!(call.members.len(), 3);
+        // Only from the seat's connection.
+        assert!(!call.resume("bob", bob.id, 10, Outbox::new(DEFAULT_OUTBOX_LIMIT).0));
+    }
+
+    #[test]
+    fn a_resumed_joiner_is_welcomed_on_the_new_connection() {
+        let mut call = Call::default();
+        let mut alice = join(&mut call, "alice", 1);
+        kp(&mut call, "alice", &alice, "kp-a");
+        let bob = join(&mut call, "bob", 2);
+        kp(&mut call, "bob", &bob, "kp-b");
+        alice.events();
+        // His add is in flight when his connection drops; he resumes on another.
+        call.hold("bob", bob.id);
+        let (outbox, rx) = Outbox::new(DEFAULT_OUTBOX_LIMIT);
+        let mut phone = Client { id: 9, rx };
+        assert!(call.resume("bob", bob.id, phone.id, outbox));
+        call.commit(CH, "alice", 0, "c1".into(), Some("w1".into()));
+        assert_eq!(phone.types(), ["e2ee_welcome"]);
+        assert_eq!(call.members["bob"], 9);
     }
 
     #[test]

@@ -1,0 +1,16 @@
+{
+  "thread": {
+    "archived": false,
+    "archivedAt": null,
+    "createdAt": "2026-12-07T12:00:19.000000+00:00",
+    "creatorId": "00000000-0000-4000-8000-000000000002",
+    "id": "00000000-0000-4000-8000-000000000026",
+    "lastMessageAt": "2026-12-07T12:00:20.000000+00:00",
+    "messageCount": 1,
+    "name": "First light",
+    "parentChannelId": "00000000-0000-4000-8000-000000000004",
+    "serverId": "00000000-0000-4000-8000-000000000003",
+    "starterMessageId": "00000000-0000-4000-8000-000000000009"
+  },
+  "type": "thread_update"
+}

@@ -57,6 +57,10 @@ pub enum ClientEvent {
         /// A poll (crate::polls): the message's content is then its question.
         #[serde(default)]
         poll: Option<crate::polls::NewPoll>,
+        /// Names the send so it can be repeated safely (crate::sending): 1 to 64 of
+        /// `[A-Za-z0-9_-]`. Anything else is ignored, as if absent.
+        #[serde(default, deserialize_with = "crate::sending::lenient_nonce")]
+        nonce: Option<String>,
     },
     EditMessage {
         message_id: String,
@@ -89,6 +93,11 @@ pub enum ClientEvent {
         message_id: String,
         emoji: String,
     },
+    /// The user has read a text channel or DM up to this message (crate::read_states).
+    Ack {
+        channel_id: String,
+        message_id: String,
+    },
     JoinDm {
         dm_channel_id: String,
     },
@@ -105,12 +114,16 @@ pub enum ClientEvent {
         id: Option<String>,
     },
     /// `action` is `join` or `leave`. A join must carry `e2ee`, the call
-    /// protocol the client speaks (`crate::e2ee::PROTOCOL`).
+    /// protocol the client speaks (`crate::e2ee::PROTOCOL`). `resume` on a join
+    /// takes over the user's own seat in the channel, with its MLS leaf, after
+    /// their connection dropped (ws::gateway::voice).
     VoiceStateUpdate {
         channel_id: String,
         action: String,
         #[serde(default)]
         e2ee: u32,
+        #[serde(default)]
+        resume: bool,
     },
     PlaySound {
         channel_id: String,
@@ -197,6 +210,9 @@ pub enum ServerEvent {
         message: Box<Message>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<Attachment>,
+        /// The nonce the send carried, if it had one (crate::sending).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        nonce: Option<String>,
     },
     MessageEdit {
         message_id: String,
@@ -233,6 +249,17 @@ pub enum ServerEvent {
     },
     DmMessage {
         message: DmMessage,
+    },
+    /// The user's read point in a text channel or DM moved (crate::read_states), to all of their
+    /// connections.
+    ReadState {
+        channel_id: String,
+        last_read_at: String,
+        last_read_message_id: String,
+    },
+    /// The user saved their notification settings on another device (crate::notification_settings).
+    NotificationSettings {
+        settings: crate::notification_settings::NotificationSettings,
     },
     /// Other users see an `invisible` user as `offline`.
     Presence {
@@ -441,7 +468,20 @@ pub enum ServerEvent {
         server_id: String,
         starter_message_id: Option<String>,
     },
+    /// What the connection asked for was refused. A refused send carries its nonce, if it had one.
     Error {
         message: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        nonce: Option<String>,
     },
+}
+
+impl ServerEvent {
+    /// An error that answers no send.
+    pub fn error(message: impl Into<String>) -> Self {
+        Self::Error {
+            message: message.into(),
+            nonce: None,
+        }
+    }
 }

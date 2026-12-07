@@ -1,0 +1,17 @@
+{
+  "aps": {
+    "alert": {
+      "body": "New message",
+      "title": "Flux"
+    },
+    "badge": 4,
+    "mutable-content": 1,
+    "sound": "default",
+    "thread-id": "00000000-0000-4000-8000-000000000019"
+  },
+  "flux": {
+    "channelId": "00000000-0000-4000-8000-000000000019",
+    "kind": "dm",
+    "messageId": "00000000-0000-4000-8000-000000000023"
+  }
+}

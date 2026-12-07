@@ -199,6 +199,46 @@ CREATE TABLE IF NOT EXISTS "dm_key_shares" (
 );
 CREATE INDEX IF NOT EXISTS idx_dm_key_shares_recipient ON dm_key_shares(recipient_id, dm_channel_id);
 
+-- Read state (src/read_states.rs): how far each person has read each text channel and DM.
+-- channel_id is either kind of channel's id, so no foreign key reaches it. Acks move a read point
+-- forward only.
+CREATE TABLE IF NOT EXISTS "read_states" (
+    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    channel_id TEXT NOT NULL,
+    last_read_at TEXT NOT NULL,
+    last_read_message_id TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, channel_id)
+);
+
+-- When each person's read state began (the first time it was asked for or written): a channel
+-- with no read point reads as read up to it.
+CREATE TABLE IF NOT EXISTS "read_baselines" (
+    user_id TEXT PRIMARY KEY REFERENCES "user"(id) ON DELETE CASCADE,
+    at TEXT NOT NULL
+);
+
+-- Each person's notification settings (src/notification_settings.rs): the desktop's notification
+-- store as JSON, the whole document at once.
+CREATE TABLE IF NOT EXISTS "notification_settings" (
+    user_id TEXT PRIMARY KEY REFERENCES "user"(id) ON DELETE CASCADE,
+    settings TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+-- The iPhone app's APNs device tokens (src/push/), each bound to the session that registered it:
+-- signing out, or the session ending and being pruned, takes the device with it.
+CREATE TABLE IF NOT EXISTS "push_devices" (
+    token TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL REFERENCES "session"(id) ON DELETE CASCADE,
+    environment TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_push_devices_user ON push_devices(user_id);
+CREATE INDEX IF NOT EXISTS idx_push_devices_session ON push_devices(session_id);
+
 CREATE TABLE IF NOT EXISTS "attachments" (
     id TEXT PRIMARY KEY,
     message_id TEXT REFERENCES "messages"(id) ON DELETE CASCADE,

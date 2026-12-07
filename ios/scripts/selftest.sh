@@ -39,6 +39,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# The simulator plays through the Mac's speakers, so it runs without keyboard clicks or the lock
+# sound, and the app with -FluxSilent (the UI tests pass it): nothing it plays makes a sound.
+xcrun simctl boot "$simulator" 2>/dev/null || true
+xcrun simctl spawn "$simulator" defaults write com.apple.preferences.sounds keyboard -bool NO
+xcrun simctl spawn "$simulator" defaults write com.apple.preferences.sounds lock-sound -bool NO
+
 echo "== FluxKit"
 FLUX_TEST_SERVER=http://127.0.0.1:5250 swift test --package-path "$ios/FluxKit" --scratch-path "$build/spm" >"$build/fluxkit.log" 2>&1
 if grep -q "Test run with .* passed" "$build/fluxkit.log"; then

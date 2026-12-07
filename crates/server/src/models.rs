@@ -3,6 +3,8 @@ use sqlx::{sqlite::SqliteRow, FromRow, SqlitePool};
 
 /// Messages in a page.
 const PAGE_SIZE: usize = 50;
+/// Messages in a page of what came after a time (catching up).
+const CATCH_UP_SIZE: usize = 100;
 
 /// A page of a time-ordered list, oldest item first. `cursor` is the oldest
 /// item's timestamp; pass it back to fetch the page before this one.
@@ -50,6 +52,33 @@ impl<T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin> PaginatedResponse<T> {
         rows.reverse();
         Ok(Self {
             cursor: rows.first().map(|row| created_at(row).to_string()),
+            items: rows,
+            has_more,
+        })
+    }
+
+    /// The up to 100 of `table`'s rows whose `column` is `id` that are newer than `after`, oldest
+    /// first. `cursor` is then the newest one's timestamp, to pass as the next `after`, and
+    /// `has_more` says newer ones remain.
+    pub async fn load_after(
+        db: &SqlitePool,
+        (table, column, id): (&str, &str, &str),
+        after: &str,
+        created_at: impl Fn(&T) -> &str,
+    ) -> sqlx::Result<Self> {
+        let sql = format!(
+            "SELECT * FROM {table} WHERE {column} = ? AND created_at > ? ORDER BY created_at ASC LIMIT {}",
+            CATCH_UP_SIZE + 1
+        );
+        let mut rows: Vec<T> = sqlx::query_as(&sql)
+            .bind(id)
+            .bind(after)
+            .fetch_all(db)
+            .await?;
+        let has_more = rows.len() > CATCH_UP_SIZE;
+        rows.truncate(CATCH_UP_SIZE);
+        Ok(Self {
+            cursor: rows.last().map(|row| created_at(row).to_string()),
             items: rows,
             has_more,
         })
@@ -152,6 +181,69 @@ impl From<&Attachment> for ForwardedFile {
             height: a.height,
         }
     }
+}
+
+/// A channel message as history gives it: the message, with its attachments when it has any.
+#[derive(Debug, Serialize)]
+pub struct MessageWithAttachments {
+    #[serde(flatten)]
+    pub message: Message,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
+    /// The thread it started (crate::threads), on history pages.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<crate::threads::Thread>,
+}
+
+/// Pairs each message with its attachments, loaded in one query.
+pub async fn with_attachments(
+    db: &SqlitePool,
+    messages: Vec<Message>,
+) -> sqlx::Result<Vec<MessageWithAttachments>> {
+    let mut by_message: std::collections::HashMap<String, Vec<Attachment>> =
+        std::collections::HashMap::new();
+    if !messages.is_empty() {
+        let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+            "SELECT * FROM attachments WHERE message_id IN (",
+        );
+        let mut ids = query.separated(", ");
+        for message in &messages {
+            ids.push_bind(&message.id);
+        }
+        ids.push_unseparated(")");
+        for attachment in query.build_query_as::<Attachment>().fetch_all(db).await? {
+            if let Some(message_id) = attachment.message_id.clone() {
+                by_message.entry(message_id).or_default().push(attachment);
+            }
+        }
+    }
+
+    Ok(messages
+        .into_iter()
+        .map(|message| MessageWithAttachments {
+            attachments: by_message.remove(&message.id).unwrap_or_default(),
+            message,
+            thread: None,
+        })
+        .collect())
+}
+
+/// One channel message with its attachments (and its poll, as `viewer` may see it), if it exists.
+pub async fn message_with_attachments(
+    db: &SqlitePool,
+    message_id: &str,
+    viewer: &str,
+) -> sqlx::Result<Option<MessageWithAttachments>> {
+    let message: Option<Message> = sqlx::query_as("SELECT * FROM messages WHERE id = ?")
+        .bind(message_id)
+        .fetch_optional(db)
+        .await?;
+    let Some(message) = message else {
+        return Ok(None);
+    };
+    let mut messages = vec![message];
+    crate::polls::attach(db, viewer, &mut messages).await?;
+    Ok(with_attachments(db, messages).await?.pop())
 }
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]

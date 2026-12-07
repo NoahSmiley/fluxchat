@@ -1,0 +1,7 @@
+{
+  "action": "leave",
+  "channelId": "00000000-0000-4000-8000-000000000007",
+  "type": "voice_join_leave",
+  "userId": "00000000-0000-4000-8000-000000000002",
+  "username": "maya"
+}
