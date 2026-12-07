@@ -50,6 +50,30 @@ pub fn wants_channel_message(
     }
 }
 
+/// Whether a message in a thread pushes to the candidate, as the desktop decides for a thread
+/// (`shouldNotifyThread`): `message` names the thread's channel (whose settings it follows) and
+/// that channel's category. Never while away is false or that channel or category is muted, nor
+/// at level `none`; then for every message of a thread they follow, else for a mention of them
+/// that isn't muted there.
+pub fn wants_thread_message(
+    candidate: &Candidate,
+    following: bool,
+    message: &ChannelMessage<'_>,
+    now_ms: i64,
+) -> bool {
+    let settings = &candidate.settings;
+    let (channel, category) = (message.channel_id, message.category_id);
+    if !away(candidate) || settings.muted(channel, category, now_ms) {
+        return false;
+    }
+    if settings.level(channel, category) == Level::None {
+        return false;
+    }
+    following
+        || (!settings.mentions_muted(channel, category)
+            && crate::read_states::mentions(message.content, &candidate.username))
+}
+
 /// Whether a DM pushes to the other person: whenever they are away and not on Do Not Disturb.
 pub fn wants_dm(candidate: &Candidate) -> bool {
     away(candidate)

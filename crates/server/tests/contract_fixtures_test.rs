@@ -899,6 +899,42 @@ async fn the_server_sends_what_the_iphone_apps_fixtures_say() {
     )
     .await;
     f.save("gateway-member_left", a.any("member_left").await);
+
+    // The kinds of message the chat features added (last, so what comes before keeps its ids and
+    // times): a poll and its votes, a forward, a pin, and a thread with a message in it.
+    a.send(json!({"type": "send_message", "channelId": general, "content": "Lunch?",
+                  "poll": {"question": "Lunch?", "answers": ["Tacos", "Ramen"], "durationHours": 4}}))
+        .await;
+    let poll = a
+        .next("message", |e| e["message"]["poll"].is_object())
+        .await;
+    f.save("gateway-message-poll", poll.clone());
+    a.send(json!({"type": "poll_vote", "messageId": poll["message"]["id"], "answers": [1]}))
+        .await;
+    f.save("gateway-poll_update", a.any("poll_update").await);
+    f.save("gateway-poll_results", a.any("poll_results").await);
+    a.send(json!({"type": "forward_message", "messageId": first_id, "channelId": builds}))
+        .await;
+    f.save(
+        "gateway-message-forward",
+        a.next("message", |e| e["message"]["forward"].is_object())
+            .await,
+    );
+    a.send(json!({"type": "pin_message", "messageId": first_id}))
+        .await;
+    f.save("gateway-message_pin", a.any("message_pin").await);
+    let thread = api
+        .ok(
+            Method::POST,
+            &format!("/api/channels/{general}/threads"),
+            Some(&maya_token),
+            Some(json!({"messageId": first_id, "name": "First light"})),
+        )
+        .await;
+    f.save("gateway-thread_created", a.any("thread_created").await);
+    a.send(json!({"type": "send_message", "channelId": thread["id"], "content": "In the thread"}))
+        .await;
+    f.save("gateway-thread_update", a.any("thread_update").await);
     std::fs::remove_file(key_path).unwrap();
 
     let origins = vec![(athion, "https://athion.example".to_string())];

@@ -10,6 +10,14 @@ import { useNotifStore } from "@/stores/notifications.js";
 // Join/leave cues and soundboard playback belong to the voice store.
 import { handleSoundboardPlay, handleVoiceJoinLeave } from "@/stores/voice/gateway-sounds.js";
 import { channelSnapshots, updateSnapshotMessages, useChatStore } from "./store.js";
+import { handleMessagePin } from "./pins.js";
+import { handlePollResults, handlePollUpdate, notificationText } from "./polls.js";
+import { handleStickersChanged } from "./stickers.js";
+import { withReaction } from "./reactions.js";
+import {
+  handleThreadCreated, handleThreadDeleted, handleThreadMessage, handleThreadUpdate, reactInThread, updateThreadMessages,
+} from "./threads.js";
+import { handleMemberLeft } from "./moderation.js";
 // Read state kept by the server: badges on connect, acks while reading (readState.ts).
 import { resetReadState } from "./readState.js";
 
@@ -46,7 +54,7 @@ function handleMessage({ message, attachments }: WSServerEventOf<"message">) {
   if (isFromSelf || (msg.channelId === state.activeChannelId && document.hasFocus())) return;
   if (shouldNotifyChannel(msg.channelId, msg.content, channel?.parentId, self?.username)) {
     playMessageSound();
-    showDesktopNotification(state.members.find((m) => m.userId === msg.senderId)?.username ?? "Someone", msg.content);
+    showDesktopNotification(state.members.find((m) => m.userId === msg.senderId)?.username ?? "Someone", notificationText(msg));
   }
 }
 
@@ -63,7 +71,7 @@ function trackUnread(msg: Message, parentId: string | null, selfUsername: string
   }));
 }
 
-/** Applies `update` to every list that shows the message: the channel, search results, snapshots. */
+/** Applies `update` to every list that shows the message: the channel, search results, snapshots, the open thread. */
 function updateLists(messageId: string, update: (messages: Message[]) => Message[]) {
   set((s) => {
     const inMessages = s.messages.some((m) => m.id === messageId);
@@ -75,22 +83,20 @@ function updateLists(messageId: string, update: (messages: Message[]) => Message
     };
   });
   updateSnapshotMessages(update);
+  updateThreadMessages(messageId, update);
 }
 
 function updateMessage(messageId: string, change: (m: Message) => Message) {
   updateLists(messageId, (messages) => messages.map((m) => (m.id === messageId ? change(m) : m)));
 }
 
-/** Adds or takes away `userId`'s `emoji` on a message; a reaction nobody is left in goes. */
+/** Adds or takes away `userId`'s `emoji` on a message, in the channel's list and the open thread's. */
 function react(messageId: string, emoji: string, userId: string, add: boolean) {
   set((s) => {
-    const groups = s.reactions[messageId] ?? [];
-    const group = groups.find((g) => g.emoji === emoji);
-    if (!!group?.userIds.includes(userId) === add) return s;
-    const userIds = add ? [...(group?.userIds ?? []), userId] : group!.userIds.filter((id) => id !== userId);
-    const next = group ? groups.map((g) => (g === group ? { ...g, userIds } : g)) : [...groups, { emoji, userIds }];
-    return { reactions: { ...s.reactions, [messageId]: next.filter((g) => g.userIds.length > 0) } };
+    const reactions = withReaction(s.reactions, messageId, emoji, userId, add);
+    return reactions === s.reactions ? s : { reactions };
   });
+  reactInThread(messageId, emoji, userId, add);
 }
 
 function handleTyping({ channelId, userId, active }: WSServerEventOf<"typing">) {
@@ -268,7 +274,8 @@ gateway.onConnect(() => {
 
 gateway.on((event) => {
   switch (event.type) {
-    case "message": return handleMessage(event);
+    // A thread's messages go to its own list and marks (threads.ts).
+    case "message": return void (handleThreadMessage(event) || handleMessage(event));
     case "typing": return handleTyping(event);
     // The old embeds were for the old text; the server sends new ones (until then, links are asked for).
     case "message_edit": return updateMessage(event.messageId, (m) => ({ ...m, content: event.content, editedAt: event.editedAt, embeds: undefined }));
@@ -281,9 +288,7 @@ gateway.on((event) => {
     case "presence": return handlePresence(event);
     case "activity_update": return handleActivityUpdate(event);
     case "member_joined": return handleMemberJoined(event);
-    case "member_left":
-      if (event.serverId === get().activeServerId) set((s) => ({ members: s.members.filter((m) => m.userId !== event.userId) }));
-      return;
+    case "member_left": return handleMemberLeft(event);
     case "member_role_updated": return handleMemberRoleUpdated(event);
     case "profile_update": return handleProfileUpdate(event);
     case "server_updated": return set((s) => ({ servers: s.servers.map((sv) => (sv.id === event.serverId ? { ...sv, name: event.name } : sv)) }));
@@ -303,8 +308,20 @@ gateway.on((event) => {
     case "room_force_move": return void voiceStore().then((voice) => voice.joinVoiceChannel(event.targetChannelId));
     case "soundboard_play": return handleSoundboardPlay(event);
     case "voice_join_leave": return handleVoiceJoinLeave(event);
+    // Pins
+    case "message_pin": return handleMessagePin(event);
+
+    // Polls.
+    case "poll_update": return handlePollUpdate(event);
+    case "poll_results": return handlePollResults(event);
+
+    // Threads (threads.ts).
+    case "thread_created": return handleThreadCreated(event);
+    case "thread_update": return handleThreadUpdate(event);
+    case "thread_deleted": return handleThreadDeleted(event);
 
     case "error": return dbg("chat", `Server error: ${event.message}`);
+    case "stickers_changed": return handleStickersChanged(event);
   }
 });
 

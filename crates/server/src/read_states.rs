@@ -48,10 +48,10 @@ pub struct ReadState {
     /// Null while only the baseline applies.
     pub last_read_at: Option<String>,
     pub last_read_message_id: Option<String>,
-    /// A message after the read point from someone else.
+    /// A message after the read point from someone else (in a thread, for someone who follows it).
     pub unread: bool,
-    /// In a text channel, how many of those mention the reader (among the newest 500); in a DM,
-    /// how many there are (a DM can't be read for mentions, and always counts).
+    /// In a text channel or thread, how many of those mention the reader (among the newest 500); in
+    /// a DM, how many there are (a DM can't be read for mentions, and always counts).
     pub mentions: i64,
 }
 
@@ -167,9 +167,10 @@ pub async fn ack(
         Acked::Stayed
     })
 }
-
-/// The read state of every text channel and DM the user can read: text channels (by server and
-/// position) first, then DMs (oldest first). `username` is theirs, for counting mentions.
+/// The read state of every text channel, active thread and DM the user can read: text channels
+/// (by server and position) first, then threads (oldest first), then DMs (oldest first).
+/// `username` is theirs, for counting mentions. A thread is unread only for someone who follows
+/// it, as the desktop shows threads; its mentions count either way.
 pub async fn list(db: &SqlitePool, user_id: &str, username: &str) -> sqlx::Result<Vec<ReadState>> {
     let baseline = baseline(db, user_id).await?;
     type Row = (String, Option<String>, Option<String>);
@@ -180,6 +181,19 @@ pub async fn list(db: &SqlitePool, user_id: &str, username: &str) -> sqlx::Resul
          LEFT JOIN read_states rs ON rs.user_id = ?1 AND rs.channel_id = c.id
          WHERE c.type = 'text'
          ORDER BY c.server_id, c.position, c.created_at",
+    )
+    .bind(user_id)
+    .fetch_all(db)
+    .await?;
+    let threads: Vec<(String, Option<String>, Option<String>, bool)> = sqlx::query_as(
+        "SELECT t.channel_id, rs.last_read_at, rs.last_read_message_id,
+                EXISTS(SELECT 1 FROM thread_members f WHERE f.thread_id = t.channel_id AND f.user_id = ?1)
+         FROM threads t
+         JOIN channels c ON c.id = t.channel_id
+         JOIN memberships m ON m.server_id = c.server_id AND m.user_id = ?1
+         LEFT JOIN read_states rs ON rs.user_id = ?1 AND rs.channel_id = t.channel_id
+         WHERE t.archived_at IS NULL
+         ORDER BY t.created_at",
     )
     .bind(user_id)
     .fetch_all(db)
@@ -195,8 +209,12 @@ pub async fn list(db: &SqlitePool, user_id: &str, username: &str) -> sqlx::Resul
     .fetch_all(db)
     .await?;
 
-    let mut states = Vec::with_capacity(texts.len() + dms.len());
-    for (channel_id, last_read_at, last_read_message_id) in texts {
+    let mut states = Vec::with_capacity(texts.len() + threads.len() + dms.len());
+    let channels = texts
+        .into_iter()
+        .map(|(id, at, message)| (id, at, message, true))
+        .chain(threads);
+    for (channel_id, last_read_at, last_read_message_id, counts_unread) in channels {
         let since = last_read_at.as_deref().unwrap_or(&baseline);
         let unread_contents: Vec<String> = sqlx::query_scalar(
             "SELECT content FROM messages
@@ -210,7 +228,7 @@ pub async fn list(db: &SqlitePool, user_id: &str, username: &str) -> sqlx::Resul
         .fetch_all(db)
         .await?;
         states.push(ReadState {
-            unread: !unread_contents.is_empty(),
+            unread: counts_unread && !unread_contents.is_empty(),
             mentions: unread_contents
                 .iter()
                 .filter(|content| mentions(content, username))

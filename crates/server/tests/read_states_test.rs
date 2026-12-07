@@ -440,3 +440,68 @@ async fn a_dm_counts_every_message_from_the_other_person() {
     // The DM is bob's too, but its read point isn't.
     assert_eq!(s.read_state(&s.bob.1, &dm).await["mentions"], 1);
 }
+
+/// A thread is read as a channel is: unread for whoever follows it (as the desktop shows threads),
+/// its mentions counted for everyone; an archived one drops out.
+#[tokio::test]
+async fn a_thread_is_read_as_a_channel_is_and_unread_for_its_followers() {
+    let s = Setup::new().await;
+    common::add_member(&s.pool, &s.carol.0, &s.server_id, "member").await;
+    for token in [&s.alice.1, &s.bob.1, &s.carol.1] {
+        s.read_states(token).await;
+    }
+    let starter = message(&s.pool, &s.chat, &s.alice.0, "plan", &from_now(1)).await;
+    let thread: Value = reqwest::Client::new()
+        .post(format!("{}/api/channels/{}/threads", s.base, s.chat))
+        .bearer_auth(&s.alice.1)
+        .json(&json!({"messageId": starter}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let thread = thread["id"].as_str().unwrap().to_string();
+    let first = message(&s.pool, &thread, &s.bob.0, "first", &from_now(2)).await;
+    message(
+        &s.pool,
+        &thread,
+        &s.bob.0,
+        "@alice @carol look",
+        &from_now(3),
+    )
+    .await;
+
+    // Alice started it, so follows it; Carol doesn't, but her mention counts.
+    let alice = s.read_state(&s.alice.1, &thread).await;
+    assert_eq!(
+        (&alice["unread"], &alice["mentions"]),
+        (&json!(true), &json!(1))
+    );
+    let carol = s.read_state(&s.carol.1, &thread).await;
+    assert_eq!(
+        (&carol["unread"], &carol["mentions"]),
+        (&json!(false), &json!(1))
+    );
+
+    // Read in the thread as in a channel.
+    assert_eq!(
+        s.ack(&s.alice.1, &thread, json!({"messageId": first}))
+            .await,
+        204
+    );
+    assert_eq!(
+        s.read_state(&s.alice.1, &thread).await["lastReadMessageId"],
+        json!(first)
+    );
+    assert_eq!(s.read_state(&s.alice.1, &thread).await["mentions"], 1);
+
+    sqlx::query("UPDATE threads SET archived_at = ? WHERE channel_id = ?")
+        .bind(from_now(4))
+        .bind(&thread)
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    let listed = s.read_states(&s.alice.1).await;
+    assert!(!listed.iter().any(|st| st["channelId"] == json!(thread)));
+}

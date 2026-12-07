@@ -81,7 +81,12 @@ CREATE TABLE IF NOT EXISTS "messages" (
     -- JSON array of the link embeds, once unfurled (NULL until then).
     embeds TEXT,
     -- The author removed the embeds.
-    suppress_embeds INTEGER NOT NULL DEFAULT 0
+    suppress_embeds INTEGER NOT NULL DEFAULT 0,
+    -- Pins: when and by which admin, NULL while it is not pinned.
+    pinned_at TEXT,
+    pinned_by TEXT REFERENCES "user"(id),
+    -- A forward: JSON of the original as it was (models::Forward), NULL for other messages.
+    forward TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_messages_channel_time ON messages(channel_id, created_at);
 -- Server search returns the newest matches: one sender's (from:), and for filters
@@ -352,4 +357,101 @@ CREATE TABLE IF NOT EXISTS "session_queue" (
     position INTEGER NOT NULL,
     created_at TEXT NOT NULL,
     source TEXT NOT NULL DEFAULT 'spotify'
-)
+);
+
+-- Polls (crate::polls), in channels only: the message's content is the question. answers is a
+-- JSON array of the answer texts, multi allows more than one answer each. ends_at is when it
+-- closes on its own, ended_at when it closed (on time, or ended early by its author or an admin).
+CREATE TABLE IF NOT EXISTS "polls" (
+    message_id TEXT PRIMARY KEY REFERENCES "messages"(id) ON DELETE CASCADE,
+    question TEXT NOT NULL,
+    answers TEXT NOT NULL,
+    multi INTEGER NOT NULL DEFAULT 0,
+    ends_at TEXT NOT NULL,
+    ended_at TEXT
+);
+
+-- One row per answer a voter chose (one for a single-choice poll), by index into the answers.
+CREATE TABLE IF NOT EXISTS "poll_votes" (
+    message_id TEXT NOT NULL REFERENCES "polls"(message_id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    answer INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (message_id, user_id, answer)
+);
+
+-- Stickers: each server's set (routes::stickers), uploaded by its admins. Each is an image upload,
+-- PNG (APNG too), GIF or WebP judged by its bytes, with the type and pixel size read from them.
+-- Names are unique in a server whatever their case. Listed in upload order.
+CREATE TABLE IF NOT EXISTS "stickers" (
+    id TEXT PRIMARY KEY,
+    server_id TEXT NOT NULL REFERENCES "servers"(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    attachment_id TEXT NOT NULL REFERENCES "attachments"(id) ON DELETE CASCADE,
+    filename TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    width INTEGER NOT NULL,
+    height INTEGER NOT NULL,
+    uploader_id TEXT NOT NULL REFERENCES "user"(id),
+    created_at TEXT NOT NULL,
+    UNIQUE(server_id, name COLLATE NOCASE)
+);
+CREATE INDEX IF NOT EXISTS idx_stickers_server_time ON stickers(server_id, created_at);
+
+-- GIF favorites (crate::gifs): each person's, as the provider's id only (KLIPY's slug), looked up
+-- again to show them, newest first.
+CREATE TABLE IF NOT EXISTS "gif_favorites" (
+    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL,
+    gif_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, provider, gif_id)
+);
+
+-- Threads (crate::threads): a thread is a channel of type 'thread' whose parent_id is the text
+-- channel it started in. This says what it started from and how busy it is: the count and the
+-- last message time change in the same write as each message, and archived_at is set by the
+-- archive sweep after a while without one (cleared by the next message).
+CREATE TABLE IF NOT EXISTS "threads" (
+    channel_id TEXT PRIMARY KEY REFERENCES "channels"(id) ON DELETE CASCADE,
+    parent_channel_id TEXT NOT NULL REFERENCES "channels"(id) ON DELETE CASCADE,
+    starter_message_id TEXT UNIQUE REFERENCES "messages"(id) ON DELETE SET NULL,
+    creator_id TEXT NOT NULL REFERENCES "user"(id),
+    created_at TEXT NOT NULL,
+    last_message_at TEXT NOT NULL,
+    message_count INTEGER NOT NULL DEFAULT 0,
+    archived_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_threads_parent ON threads(parent_channel_id);
+-- The archive sweep starts at the active threads that have been quiet longest.
+CREATE INDEX IF NOT EXISTS idx_threads_activity ON threads(archived_at, last_message_at);
+
+-- Who follows each thread: whoever started it or posted in it, and whoever chose to.
+CREATE TABLE IF NOT EXISTS "thread_members" (
+    thread_id TEXT NOT NULL REFERENCES "threads"(channel_id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    joined_at TEXT NOT NULL,
+    PRIMARY KEY (thread_id, user_id)
+);
+
+-- The audit log: what the owner and admins did to a server (crate::audit). target_name is the
+-- target's name at the time, so an entry still reads after a rename or a deletion, and details
+-- is JSON (old and new values, say). created_at is UTC with microseconds, all one width, so text
+-- order is time order. Entries older than 90 days are swept.
+CREATE TABLE IF NOT EXISTS "audit_log" (
+    id INTEGER PRIMARY KEY,
+    server_id TEXT NOT NULL REFERENCES "servers"(id) ON DELETE CASCADE,
+    actor_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target_type TEXT NOT NULL,
+    target_id TEXT,
+    target_name TEXT,
+    details TEXT,
+    created_at TEXT NOT NULL
+);
+-- A server's entries newest first: all of them, by who acted, and by action. Each index ends in
+-- the row id, which orders entries made in the same instant. The sweep reads the first from each
+-- server's oldest entry.
+CREATE INDEX IF NOT EXISTS idx_audit_log_server_time ON audit_log(server_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_audit_log_server_actor_time ON audit_log(server_id, actor_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_audit_log_server_action_time ON audit_log(server_id, action, created_at)

@@ -50,6 +50,19 @@ pub struct E2eeAdd {
     pub key_package: String,
 }
 
+/// A direct message as the forwarder's app shows it (ws::handler::forward): its text, who wrote it,
+/// where and when. Nothing here is checked; the forward says it is the forwarder's word.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForwardSnapshot {
+    pub author_name: String,
+    /// The channel it was first written in, if it is a forward of a channel message.
+    #[serde(default)]
+    pub place: Option<String>,
+    pub content: String,
+    pub created_at: String,
+}
+
 /// Events sent by clients over the gateway.
 #[derive(Debug, Deserialize)]
 #[serde(
@@ -63,6 +76,9 @@ pub enum ClientEvent {
         content: String,
         #[serde(default)]
         attachment_ids: Vec<String>,
+        /// A poll (crate::polls): the message's content is then its question.
+        #[serde(default)]
+        poll: Option<crate::polls::NewPoll>,
         /// Names the send so it can be repeated safely (crate::sending): 1 to 64 of
         /// `[A-Za-z0-9_-]`. Anything else is ignored, as if absent.
         #[serde(default, deserialize_with = "crate::sending::lenient_nonce")]
@@ -173,6 +189,33 @@ pub enum ClientEvent {
         to: Option<u64>,
         payload: serde_json::Value,
     },
+    // Pins: admins pin and unpin channel messages.
+    PinMessage {
+        message_id: String,
+    },
+    UnpinMessage {
+        message_id: String,
+    },
+    // Forwarding: a channel message into `channel_id`, a text channel of the same server; or a
+    // direct message, with the `snapshot` of it the forwarder's app gives (the server can't read it).
+    ForwardMessage {
+        message_id: String,
+        channel_id: String,
+        #[serde(default)]
+        snapshot: Option<ForwardSnapshot>,
+    },
+    // Polls (crate::polls).
+    /// `answers` are indexes into the poll's answers and replace the voter's earlier ones; none
+    /// takes the vote back.
+    PollVote {
+        message_id: String,
+        #[serde(default)]
+        answers: Vec<usize>,
+    },
+    /// The poll's author or an admin ends it before its time.
+    PollEnd {
+        message_id: String,
+    },
     Ping,
 }
 
@@ -185,7 +228,9 @@ pub enum ClientEvent {
 )]
 pub enum ServerEvent {
     Message {
-        message: Message,
+        /// Boxed: a message (with its pin, forward and poll) is several times larger than any
+        /// other event, which every event would otherwise be sized for.
+        message: Box<Message>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<Attachment>,
         /// The nonce the send carried, if it had one (crate::sending).
@@ -410,6 +455,55 @@ pub enum ServerEvent {
     DmLink {
         from: u64,
         payload: serde_json::Value,
+    },
+    // Pins: a message was pinned, or unpinned (`pinned_at` and `pinned_by` null).
+    MessagePin {
+        message_id: String,
+        channel_id: String,
+        pinned_at: Option<String>,
+        pinned_by: Option<String>,
+    },
+    // Polls (crate::polls).
+    /// How many people have voted in a poll, to everyone in its channel. With `voted: false`,
+    /// only to the connections of someone who took their vote back: its results go from there.
+    PollUpdate {
+        message_id: String,
+        channel_id: String,
+        voter_count: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        voted: Option<bool>,
+    },
+    /// Each answer's votes, in the answers' order: to the poll's voters after every vote, and to
+    /// everyone in its channel when it ends.
+    PollResults {
+        message_id: String,
+        channel_id: String,
+        voter_count: usize,
+        results: Vec<crate::polls::Tally>,
+        ended: bool,
+    },
+    // Stickers: the server's set changed (an upload, a rename or a delete); its members' apps
+    // load it again.
+    StickersChanged {
+        server_id: String,
+    },
+    // Threads (crate::threads).
+    /// A thread was started, to the server's members.
+    ThreadCreated {
+        thread: crate::threads::Thread,
+    },
+    /// A thread's name, count, last message time, starter or archived state changed: to the
+    /// server's members, or for a new message (its count and time) to the parent channel's
+    /// subscribers, who show it under the starter message.
+    ThreadUpdate {
+        thread: crate::threads::Thread,
+    },
+    /// An admin deleted a thread, to the server's members.
+    ThreadDeleted {
+        thread_id: String,
+        parent_channel_id: String,
+        server_id: String,
+        starter_message_id: Option<String>,
     },
     /// What the connection asked for was refused. A refused send carries its nonce, if it had one.
     Error {

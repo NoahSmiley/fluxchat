@@ -1,5 +1,8 @@
 mod chat;
 mod dm;
+mod forward;
+mod pins;
+mod polls;
 mod presence;
 mod spotify;
 mod voice;
@@ -20,6 +23,7 @@ use std::time::Duration;
 
 use crate::auth::{self, AuthUser};
 use crate::read_states;
+use crate::sending::Outgoing;
 use crate::ws::events::ClientEvent;
 use crate::ws::gateway::{ClientId, Outbox, OutboxReceiver};
 use crate::AppState;
@@ -243,13 +247,21 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
             state.gateway.dm_subs.remove(&dm_channel_id, conn.id).await;
             Ok(())
         }
+        // Text or a poll, through one send path (crate::sending).
         ClientEvent::SendMessage {
             channel_id,
             content,
             attachment_ids,
+            poll,
             nonce,
         } => {
-            chat::send_message(state, conn, channel_id, content, attachment_ids, nonce).await;
+            let outgoing = Outgoing {
+                channel_id,
+                content,
+                attachment_ids,
+                poll,
+            };
+            chat::send_message(state, conn, outgoing, nonce).await;
             Ok(())
         }
         ClientEvent::EditMessage {
@@ -345,6 +357,25 @@ async fn dispatch(state: &Arc<AppState>, conn: &Connection, event: ClientEvent) 
             dm::relay_link(state, conn, to, payload).await;
             Ok(())
         }
+        // Pins
+        ClientEvent::PinMessage { message_id } => {
+            pins::set_pinned(state, conn, message_id, true).await
+        }
+        ClientEvent::UnpinMessage { message_id } => {
+            pins::set_pinned(state, conn, message_id, false).await
+        }
+        // Forwarding
+        ClientEvent::ForwardMessage {
+            message_id,
+            channel_id,
+            snapshot,
+        } => forward::forward_message(state, conn, message_id, channel_id, snapshot).await,
+        // Polls.
+        ClientEvent::PollVote {
+            message_id,
+            answers,
+        } => polls::vote(state, conn, message_id, answers).await,
+        ClientEvent::PollEnd { message_id } => polls::end(state, conn, message_id).await,
         ClientEvent::Ping => Ok(()),
     };
     if let Err(e) = result {

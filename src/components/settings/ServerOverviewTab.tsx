@@ -1,7 +1,9 @@
 import { useId, useRef, useState } from "react";
 import type { ServerWithRole } from "@/types/shared.js";
+import * as api from "@/lib/api/index.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/index.js";
+import { leftServer } from "@/stores/chat/moderation.js";
 import { useUIStore } from "@/stores/ui.js";
 import { Button, Input } from "@/components/ui/index.js";
 import { SettingsError, SettingsRow, SettingsSection, useEscapeToCancel } from "./SettingsSection.js";
@@ -37,8 +39,10 @@ export function ServerOverviewTab({ server }: { server: ServerWithRole }) {
   async function leave() {
     setLeaving(true);
     try {
-      await useChatStore.getState().leaveServer(server.id);
+      await api.leaveServer(server.id);
+      // Closed first, so the sheet leaves showing this page.
       useUIStore.getState().closeSettings();
+      leftServer(server.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to leave server");
       setLeaving(false);
@@ -78,7 +82,7 @@ export function ServerOverviewTab({ server }: { server: ServerWithRole }) {
 
       {!isOwner && (
         <SettingsSection label="Membership">
-          <SettingsRow label="Leave server" description="You can rejoin with an invite code.">
+          <SettingsRow label="Leave server" description="There are no invites, so you can't rejoin.">
             <Button variant="danger" onClick={leave} loading={leaving}>Leave server</Button>
           </SettingsRow>
         </SettingsSection>

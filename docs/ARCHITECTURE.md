@@ -18,7 +18,7 @@ signs the tokens that admit them to a room.
 
 - **Stack.** Axum 0.8 on Tokio, SQLx over a bundled SQLite build (bundled so FTS5 is always present).
   Shared state is one `AppState`: the connection pool, the config read from the environment at startup,
-  the gateway, pending Spotify PKCE verifiers and a YouTube stream URL cache.
+  the gateway, the GIF provider, pending Spotify PKCE verifiers and a YouTube stream URL cache.
 - **Storage.** A single SQLite file in WAL mode. `src/db/schema.sql` creates every table and index with
   `IF NOT EXISTS` on each start, and `src/db/mod.rs` follows with the changes made since (`ALTER TABLE`,
   new indexes, dropped tables), each safe to repeat, then with one-time repairs of existing data, which
@@ -28,13 +28,16 @@ signs the tokens that admit them to a room.
   channel removes its rows there by hand). Uploaded files live on disk under `UPLOAD_DIR`, referenced from
   the `attachments` table.
 - **Routes.** `src/routes/` holds one module per area (servers and channels, rooms, messages and search,
-  DMs, users, DM keys, voice, files and link previews, Spotify, YouTube, soundboard, emoji, SSO). Every
-  handler that needs a user takes the `AuthUser` extractor (`src/middleware/auth.rs`), which accepts the
-  session token as `Authorization: Bearer`, or as the `better-auth.session_token` cookie (the name dates
-  from the Better Auth days). CORS mirrors the request origin, with credentials. JSON answers go out
-  brotli-compressed to clients that ask for it, as the desktop webviews do over TLS (`src/routes/mod.rs`).
-- **Startup.** Rooms are deleted on boot, because their cleanup timers only live in memory, and the
-  server logs whether `yt-dlp` is available.
+  threads, DMs, users, DM keys, voice, files and link previews, Spotify, YouTube, soundboard, emoji,
+  stickers, SSO, the audit log). Every handler that needs a user takes the `AuthUser` extractor
+  (`src/middleware/auth.rs`), which accepts the session token as `Authorization: Bearer`, or as the
+  `better-auth.session_token` cookie (the name dates from the Better Auth days). CORS mirrors the
+  request origin, with credentials. JSON answers go out brotli-compressed to clients that ask for it,
+  as the desktop webviews do over TLS (`src/routes/mod.rs`).
+- **Startup.** Rooms are deleted on boot, because their cleanup timers only live in memory, open
+  polls get their end timers again ("Polls", below), the archive sweep for threads starts, audit log
+  entries older than 90 days are swept (and every six hours after), and the server logs whether
+  `yt-dlp` is available.
 
 ## Authentication
 
@@ -95,6 +98,18 @@ on test deployments, as test-signup does. docs/E2EE.md, "A fresh sign-in", has t
   measured; spacers stand in for the rows out of view at those heights, so the list lays out exactly
   as it would with every row mounted, and the page holds about the same number of elements however
   far back the reader has scrolled. Search results, at most 50, are all mounted.
+- Message text is stored and sent as typed. `src/lib/markdown.ts` parses Discord's formatting (bold,
+  italics, underline, strikethrough, spoilers, headings, lists, quotes, code, masked links) in linear
+  time, and gives the plain text that notifications, reply quotes and previews show (`plainTextOf`:
+  no marks, each spoiler as "Spoiler"). `src/components/chat/renderMessage.ts` draws it as HTML,
+  everything escaped, once per message, for channels, DMs and search results alike.
+- Masked links (`[text](https://...)`) carry no `target`, so the shell's own link handler, which
+  opens `target="_blank"` http links from a click on the page, leaves them alone. One capturing guard
+  for the window, `MessageGuard` (`src/components/chat/formatting/`, mounted in MainLayout), takes
+  every click, Enter, middle click and drag on one before anything else hears it: the webview never
+  follows it, and the "Open link" dialog shows the whole address before `openExternal` opens it.
+  The same guard reveals spoilers; what was revealed is kept per message for the session
+  (`formatting/spoilers.ts`), so rows the list mounts again keep it.
 - Popout windows load the bundle with `?popout=<kind>` (`screenshare`, from a stream tile) and stay in
   sync with the main window over Tauri events and a `BroadcastChannel` (`src/lib/broadcast.ts`).
 - Unread badges follow the server's read state (`src/stores/chat/readState.ts`). On each connect the
@@ -349,17 +364,25 @@ SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─
 The gateway is one WebSocket per client at `/gateway`. Messages are JSON objects tagged by a snake_case
 `type`; the client-side union is in `src/types/shared.ts`, the server side in `ws/events/`.
 
-- **Client to server:** sending, editing and deleting channel messages, typing, reactions, channel
-  subscriptions (`join_channel`/`leave_channel`), read points (`ack`), DMs, voice room join/leave,
-  status and activity updates, room knocks, soundboard plays, Spotify playback control, the calls' MLS
-  messages (`e2ee_*`, see `docs/E2EE.md`), linking a computer to an account (`dm_link`), and `ping`.
+- **Client to server:** sending, editing and deleting channel messages (a poll is sent as a message),
+  typing, reactions, channel subscriptions (`join_channel`/`leave_channel`), read points (`ack`), DMs,
+  voice room join/leave, status and activity updates, room knocks, soundboard plays, Spotify playback
+  control, the calls' MLS messages (`e2ee_*`, see `docs/E2EE.md`), linking a computer to an account
+  (`dm_link`), pinning (`pin_message`/`unpin_message`), forwarding (`forward_message`), poll votes
+  and ending a poll (`poll_vote`, `poll_end`), and `ping`.
 - **Server to client:** the resulting messages, edits, deletions, reactions and typing; the user's own
   read points (`read_state`) and notification settings saved on another device
   (`notification_settings`); presence; room
   occupancy (`voice_state`) and room events (created, deleted, locked, knock, invite, forced move);
-  member, profile, channel and server updates; Spotify queue and playback sync; soundboard plays; the
-  calls' MLS messages, relayed in order; DM key changes (`dm_key_changed`, `dm_key_backup_changed`,
-  `dm_key_share`) and linking messages (`dm_link`), relayed between one user's own connections only.
+  member, profile, channel and server updates; threads started, changed and deleted (`thread_*`, see
+  "Threads"); sticker set changes (`stickers_changed`); Spotify queue and playback sync; soundboard
+  plays; the calls' MLS messages, relayed in order; DM key changes (`dm_key_changed`,
+  `dm_key_backup_changed`, `dm_key_share`) and linking messages (`dm_link`), relayed between one
+  user's own connections only; pins (`message_pin`); polls' voter counts and results (`poll_update`,
+  `poll_results`, to whom in "Polls").
+- **Refusals** come back as an `error` event with a plain sentence and nothing else. The client logs
+  them, except after a request the user should hear the answer to (pinning, forwarding): the next
+  error within five seconds shows as a notice over the messages (`src/stores/chat/notice.ts`).
 - **State.** `GatewayState` holds the connected clients, which channels each one subscribes to, who is
   in which voice room, and room cleanup timers. All of it is in memory and resets with the process.
 - **Keepalive.** The server sends every connection a WebSocket ping every 30 seconds and closes one it
@@ -387,9 +410,38 @@ at once store one message; the second waits for the first and gets it back.
   with SQLite FTS5 (`messages_fts`), with filters for sender, channel, content type, mentions and dates.
   History pages are 50 messages, by cursor. A client catching up after a gap asks for what came
   after a time instead (`?after=<createdAt>`): up to 100 newer messages, oldest first, in the same
-  page shape, `cursor` then being the newest one's `createdAt` for the next `after` (`after` and
-  `cursor` together are a 400). `GET /api/messages/{id}` gives one message as history does, with its
-  reactions, its channel's name and its sender, to members of its channel only (404 to anyone else).
+  page shape (polls as the reader may see them, the threads messages started), `cursor` then being
+  the newest one's `createdAt` for the next `after` (`after` goes alone: with `cursor` or `back_to`
+  it is a 400). `GET /api/messages/{id}` gives one message as history does, with its reactions, its
+  channel's name and its sender, to members of its channel only (404 to anyone else).
+- **Jumping to a message** (from a pin or a search result) is `jumpToMessage` in the chat store
+  (`src/stores/chat/jump.ts`): it opens the channel, loads the history back to the message, and the
+  list brings it into view and flashes it. The history comes in one request,
+  `GET /api/channels/{channelId}/messages?cursor=<oldest held>&back_to=<the message's createdAt>`:
+  every message between the two and 25 before the target, at most 1000 (the newest of them, so the
+  answer always joins on; a message further back takes another request). The list stays one
+  unbroken run down to the newest message. A message no longer there ends the jump with a notice.
+- **Pins.** The owner and admins pin up to 50 messages per channel; everyone in the channel sees
+  them. A pin is two columns on the message, `pinned_at` and `pinned_by`, so history pages and search
+  results carry it. `pin_message` and `unpin_message` go over the gateway (role and membership
+  checked there, in one statement against the limit); the channel's subscribers get `message_pin`
+  (`pinnedAt` and `pinnedBy`, both null on unpin). `GET /api/channels/{channelId}/pins` lists a
+  channel's pins with their attachments, the latest pin first, members only, from a partial index
+  (`idx_messages_pinned`). A deleted message leaves the list with its row. DMs have no pins yet.
+- **Forwarding.** Anyone who can read a channel message forwards it into a text channel of the same
+  server, that channel too (`forward_message`, both channels checked on the server). As in Discord,
+  the forward is a new message by the forwarder: its `forward` column holds a snapshot of the
+  original (id, channel, author, text, time, edit time, files and embeds; a forward of a forward
+  keeps the first original's), and its `content` the same text with every mention defused (a word
+  joiner after the `@`, as reply quotes have), so search finds it, older apps show it, and nobody
+  is pinged again. Apps show the snapshot. Its files are its own: new attachment rows whose files are
+  hard links to the original's under `UPLOAD_DIR` (copies where the file system can't link), so it
+  keeps them when the original is deleted. It goes to the destination's subscribers as an ordinary
+  `message` event, and can't be edited. Direct messages forward too (`docs/E2EE.md`, "Forwarding"): into
+  a DM, the forwarder's app seals the forward like any DM, as text in a form any app reads, which this
+  app shows as the frame (files stay behind); out of a DM into a channel, after a confirmation, with the
+  snapshot the forwarder's app gives, which the server stores as told (`told`: it checks only that the
+  message is in one of the forwarder's DMs) and apps show as the forwarder's word.
 - **Attachments** are uploaded as multipart to `POST /api/upload`, written under `UPLOAD_DIR`, and served
   from `GET /api/files/{id}/{filename}`. Serving needs no session: the random attachment ID acts as the
   capability.
@@ -401,7 +453,10 @@ at once store one message; the second waits for the first and gets it back.
   straight into `<img src>`). The server moves the data URLs an older database holds into files at
   startup.
 - **Link embeds** (`crates/server/src/embeds/`) are fetched by the server, from public addresses only, and cached in
-  `link_previews`, for channel messages; a DM's links never reach the server (docs/E2EE.md, "Links and search"). Their images go through the server's media proxy, `GET /api/embed-media/{id}?w=`:
+  `link_previews`, for channel messages; a DM's links never reach the server (docs/E2EE.md, "Links and search").
+  The server picks the links by `embeds::urls` (a masked link's address counts, `[text](<url>)`
+  doesn't) and knows nothing of formatting, so the client shows only the embeds of links it draws
+  outside a spoiler, before and after the server's embeds arrive (`visibleEmbeds`). Their images go through the server's media proxy, `GET /api/embed-media/{id}?w=`:
   each is fetched once and kept under `UPLOAD_DIR/embed-media`, and served at the width it is shown,
   which the client asks for in device pixels (rounded up to 64, 160, 320, 480, 640, 840, 1280, 1920 or
   2560; 840 without `w`). Each width is made on first request and kept beside the original: scaled
@@ -409,7 +464,9 @@ at once store one message; the second waits for the first and gets it back.
   has transparency or few colours. An image no wider than asked for never gets lossier (a PNG may
   only be recompressed). Animated images, formats the server can't decode, images over 50
   megapixels and anything re-encoding wouldn't make smaller are served as fetched. Files nobody has
-  rewritten in 30 days are deleted and fetched again when asked for. Videos stream through.
+  rewritten in 30 days are deleted and fetched again when asked for. Videos stream through, and so
+  do GIFs' media, which are never kept (GIFs, below). A GIF provider's links are read through its
+  API, and its site is never fetched as a page.
 - **Direct messages** reach the server only as ciphertext (next section). DM search therefore runs on the
   client: it fetches the newest 500 messages of the conversation, without the search words, decrypts them
   and filters locally.
@@ -466,6 +523,140 @@ The iPhone app is told of messages while it is away through Apple's push service
   (`me.athion.flux` by default), and `APNS_ORIGIN` replaces Apple's hosts for tests (which run a stand-in
   that speaks HTTP/2 without TLS, `tests/common/apns.rs`). Without the key settings push is off, and the
   server says so once at startup.
+
+## Polls
+
+A poll is a channel message (`crates/server/src/polls.rs`, the gateway side in
+`ws/handler/polls.rs`). DMs have none: the server can't read a DM, so it couldn't count one.
+
+- **Data.** The message's `content` is the question, so search, notifications and older apps read
+  it. `polls` holds the poll by its message (`message_id`, deleted with it): the question again,
+  the answers as a JSON array, `multi`, `ends_at`, and `ended_at` once it has closed. `poll_votes`
+  has a row per answer a voter chose (`message_id`, `user_id`, the answer's index, `created_at`),
+  one row for single choice.
+- **Posting.** `send_message` carries an optional `poll` (`question`, `answers`, `multi`,
+  `durationHours`). The server checks it as the Create poll dialog does: a question of up to 300
+  characters; 2 to 10 answers, trimmed, each 1 to 55 characters, none given twice (any case); a
+  duration of 1, 4, 8, 24 (the default), 72 or 168 hours; no files. The message, its search entry
+  and its poll are stored in one transaction and go out as the usual `message` event, the poll in
+  it with no results. Its links aren't unfurled, and its text can't be edited (it is the
+  question). Test deployments (as test-signup) also take `durationSeconds`, so tests can see a poll
+  end.
+- **Voting.** Anyone who can read the channel votes, with `poll_vote` (`messageId`, `answers` as
+  indexes; a new vote replaces the earlier one, none takes it back), until the poll ends: the check
+  that it is open and the write are one transaction, so no vote lands after the end, and a poll
+  whose time is up counts as ended before its timer has recorded it.
+- **Who sees what.** Each answer's count and who chose it go only to people who have voted, and
+  to everyone once the poll has ended; how many have voted goes to everyone. The server keeps to
+  this everywhere it hands out a poll:
+  - History pages and search attach each message's poll as its reader may see it (`question`,
+    `answers`, `multi`, `endsAt`, `ended`, `voterCount`, and `results` per answer, `count` and
+    `voterIds`, only for a voter or at the end), all of a page's polls from one query
+    (`polls::attach`). `GET /api/messages/{id}/poll` answers the same. A list that doesn't attach
+    polls shows a poll as its question, never its results.
+  - After a vote the voters' connections get `poll_results` (each answer's votes and the voter
+    count), only voters still in the server; then everyone subscribed to the channel gets
+    `poll_update` (`voterCount` alone). Someone who took their vote back gets `poll_update` with
+    `voted: false` on all their connections, which takes the results off their screens.
+  - At the end, early or on time, everyone subscribed gets `poll_results` with `ended: true`.
+- **Ending.** The author, or an admin, ends a poll early with `poll_end`. Each open poll has a
+  timer of its own that ends it at `ends_at` (a task asleep until then, not a polling loop); the
+  timers live in memory, so the server sets them again at startup, and one whose time passed while
+  it was down ends at once. The apps close a poll at its end themselves too, and ask
+  `GET /api/messages/{id}/poll` if the results haven't come over the gateway.
+
+## Threads
+
+A thread is a conversation started from a text channel's message (`crates/server/src/threads.rs`,
+routes in `src/routes/threads.rs`). Channels only: DMs are end-to-end encrypted and have none.
+
+- **Model.** A thread is a channel of its own, as in Discord: a `channels` row of type `thread` whose
+  `parent_id` is its text channel, so everything messages do (history pages, sending, editing,
+  deleting, reactions, attachments, typing, search and the full-text index, the gateway's channel
+  subscriptions and membership checks) works in it unchanged. The `threads` table adds what it
+  started from (`starter_message_id`, unique: one thread per message, cleared when that message is
+  deleted), who started it, when, its `message_count`, `last_message_at` and `archived_at`;
+  `thread_members` says who follows it: whoever started it or posted in it, and whoever chose to.
+  Deleting the parent channel deletes its threads with their messages and their rows in the search
+  index (`db::delete_channel` follows `parent_id` down).
+- **Routes.** `POST /api/channels/{channelId}/threads` (`messageId`, `name`) starts one: any member,
+  from a message in a text channel (not a thread's, and never a DM's), with a name of up to 100
+  characters, the start of the message by default (past a reply's quote). `GET
+  /api/servers/{serverId}/threads` lists the active ones with the caller's `following`, or, with
+  `archived=true`, a page of 25 archived ones (`cursor` for the next), either only one channel's
+  with `channel_id`. `GET /api/threads/{threadId}` gives one with its starter message, `PATCH` renames
+  it (its creator or an admin) and `DELETE` deletes it (admins); `PUT` and `DELETE
+  /api/threads/{threadId}/follow` follow and unfollow. `GET /api/servers/{serverId}/channels` never
+  lists threads (older apps would show them as channels), and the channel routes don't edit, delete
+  or reorder them.
+- **History pages** attach each starter message's thread (`thread`: its id, name, count, last
+  message time, archived and the rest), read per page in one query, as reactions are.
+- **Gateway.** `thread_created`, `thread_update` (the whole thread: name, count, last message time,
+  starter, archived) and `thread_deleted` go to the server's members. A message in a thread updates
+  the thread's count and last message time in the same write as the message, and the sender follows
+  it; the `thread_update` for that goes to the parent channel's subscribers, who show it under the
+  starter message, before the message goes out. Deleting a message counts it out the same way. A new
+  thread, and one a message brings back from the archive, gets the parent channel's subscribers as
+  its own at once, so they hear its messages before their own `join_channel` arrives.
+- **Archive.** A thread without a message for three days is archived: a sweep on the server
+  (`threads::spawn_archiver`) looks every quarter of that time, at most every ten minutes, and tells
+  the members with a `thread_update`. Posting in an archived thread reopens it. The time is
+  `THREAD_ARCHIVE_AFTER_SECS` (259200), which tests and test stacks shorten.
+- **The app.** `src/stores/chat/threads.ts` keeps the open server's threads, the ones the user
+  follows, and the side panel's own messages, reactions, paging and uploads, apart from the
+  channel's. `events.ts` hands it a thread's messages; edits, embeds, deletions and reactions reach
+  the panel through the same handlers as the channel's list. The panel is the same `MessageList` and
+  `MessageInput`, given the thread's conversation in place of the channel's, so its rows, grouping,
+  replies, reactions, editing and composer are the channel's own. The app subscribes to the active
+  threads as to text channels: when a server opens, on reconnect, and when one is started or reopened.
+- **Unread and notifications.** A thread's marks live with the channels' (`unreadChannels` and
+  `mentionCounts`, by thread id), never on its channel. A message marks a thread unread only if you
+  follow it, unless its channel or category is muted; a mention of you counts in any thread unless
+  mentions are muted there. Desktop notifications follow the same lines (any message in a thread you
+  follow, a mention in another), silenced by the channel's or category's mute, the channel set to
+  nothing, and do not disturb. Opening a thread marks it read.
+
+## Moderation
+
+"Admins" are a server's owner and its admins (`membership::is_admin`).
+
+- **Messages.** Authors delete their own messages, and admins delete anyone's in their server's
+  channels (`delete_message` in `ws/handler/chat.rs`); the deletion reaches the channel like any
+  other. Only the author edits a message.
+- **Removing members.** `DELETE /api/servers/{serverId}/members/{userId}`: the owner removes anyone
+  but themselves, admins remove members (not other admins or the owner). A removal and a leave
+  (`DELETE .../members/me`) end the same way (`depart` in `routes/servers/members.rs`): the
+  membership goes, the person is taken out of any of the server's rooms as if they had left it, and
+  their connections' subscriptions to its channels are dropped. A subscription is checked when it
+  is made and once more right after, so one made during a removal can't outlast it. Then everyone,
+  their own connections included, gets `member_left`; their app drops the server, hangs up its call
+  and opens their direct messages. Sign-in never adds an existing account to a server and there
+  are no invites, so nobody who left or was removed can come back on their own.
+- **The audit log** (`crate::audit`, table `audit_log`) records what admins do: role changes,
+  removals, moving someone into another room; creating, editing (name, bitrate, lock) and deleting
+  channels and categories, and reordering them (one entry per reorder); deleting someone else's
+  message, pinning and unpinning messages, and ending someone else's poll early (`poll_end`), each
+  by the message's author and channel or thread, never its text (a poll's question is its text);
+  custom emoji added and deleted; stickers added, renamed and deleted; soundboard sounds added,
+  edited and deleted; renaming the server. Each entry holds who acted, the action, the target's
+  kind, id and name at the time (so it still reads after a rename or a deletion) and details as
+  JSON (old and new values, a deleted category's channels, a thread's channel). A route calls
+  `audit::record` once its change has succeeded; recording never fails the action, it only logs.
+  What anyone may do, or what happens on its own, isn't recorded: a room's runner opening,
+  renaming, locking or closing it, empty rooms cleaned up, threads started, renamed by whoever
+  started them or archived when quiet, a poll's author ending it. An admin changing or deleting a
+  room someone else runs is, and an admin renaming or deleting a thread someone else started: a
+  thread is a channel, so those are `channel_update` and `channel_delete` with the target kind
+  `thread`.
+- **Reading it.** `GET /api/servers/{serverId}/audit-log`, for admins (403 for anyone else): newest
+  first, 50 at a time, `cursor` the last entry's id; `action` takes one action or several
+  (comma-separated) and `actor` a user id. Each entry comes with the actor's name and avatar
+  (absolute, like every profile image), and the page with everyone who appears in the log (for the
+  who filter) and `retentionDays`. Times are UTC with microseconds, all one width, so text order is
+  time order; entries made in the same instant are ordered by id. Indexes on (server, time),
+  (server, actor, time) and (server, action, time) keep each filter on an index from the cursor down.
+- **Retention.** Entries are kept for 90 days. One statement deletes older ones, reading the
+  (server, time) index from each server's oldest entry, at startup and every six hours.
 
 ## End-to-end encryption
 
@@ -546,7 +737,7 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
 - Push-to-talk and push-to-mute work from the app window everywhere, and globally through the
   shell's input hook (Windows) or event tap (macOS, with Input Monitoring).
 
-## Listening sessions, soundboard and emoji
+## Listening sessions, soundboard, emoji and stickers
 
 - **Spotify.** Linking an account uses PKCE. The client creates the verifier, and
   `POST /api/spotify/init-auth` keeps it under a state nonce. Spotify redirects to the server's callback,
@@ -561,6 +752,58 @@ share is H.264 up to 6 Mbps at 60 fps, with VP8 as the backup codec.
 - **Soundboard.** Owners and admins upload short clips to the community. Playing one broadcasts it to
   the room, and members can favorite sounds.
 - **Emoji.** Custom emoji are per community; both custom and standard emoji can be favorited.
+- **Stickers** (`src/routes/stickers.rs`). Each server has one set (`stickers`: the name, the upload,
+  the type and pixel size read from it, who uploaded it, in upload order), which its owner and admins
+  upload, rename and delete (`/api/servers/{id}/stickers`) and every member reads and sends. An upload
+  becomes a sticker only if its bytes are a PNG (APNG too), GIF or WebP, at most 512 KB and 1024
+  pixels on a side, whatever its name or declared type, and it is served as what it is from then on.
+  Names are 1 to 30 letters, numbers, spaces, - and _, unique in the server whatever their case. A
+  sticker is sent as a message whose text, after a reply quote if any, is exactly `<sticker:ID>`:
+  text is all a DM carries, so channels and DMs share one form, and anything around the token makes
+  it ordinary text. The gateway refuses a channel message (or an edit) that is another server's
+  sticker. Every change sends `stickers_changed` to the server's members, whose apps load the set
+  again, so open pickers and messages follow at once. A DM never asks the server for one sticker's
+  image (docs/E2EE.md, "Links and search").
+
+## GIFs (`crates/server/src/gifs`)
+
+The picker's GIFs come through the server, which holds the provider's key: KLIPY (`GIF_PROVIDER=klipy`
+with `GIF_API_KEY`), or a fake provider for tests and development (`GIF_PROVIDER=fake`: a fixed
+catalog over eight loops built into the server, no network). Without a provider, or KLIPY without a
+key, GIFs are off: `GET /api/gifs` says so (and to admins, that a key is missing), and the other
+routes answer 404.
+
+- **The provider** (`gifs::Provider`, an enum over `Klipy` and `Fake`): trending and search, a page at
+  a time in the provider's order; look-up by id (KLIPY's slug); the share trigger; a GIF's share
+  link (`https://klipy.com/gifs/{slug}`) and the id in one.
+- **Routes** (signed-in members): `GET /api/gifs` (on, the provider's name, where its share links
+  start), `GET /api/gifs/trending?page=`, `GET /api/gifs/search?q=&page=` (trimmed, at most 100
+  characters), `GET` and `POST /api/me/gif-favorites` and `DELETE /api/me/gif-favorites/{id}`
+  (`gif_favorites` keeps the provider's id only, at most 100 a person, looked up again to show
+  them), and `POST /api/gifs/share` (`id`, `q`).
+- **KLIPY** (`gifs/klipy.rs`, its native API v1): `gifs/trending`, `gifs/search`,
+  `gifs/items?slugs=` and `POST gifs/share/{slug}`, with the content filter (`GIF_CONTENT_FILTER`,
+  `low` by default: G to PG-13), the locale when set (`GIF_LOCALE`) and a `customer_id`: HMAC-SHA-256
+  of the user's id with the server's secret, never the id. The key is in every call's path, so no
+  log line or error carries an address. Answers aren't cached. Results keep KLIPY's order; what Flux
+  can't show is left out (an ad, which the key's settings keep off, or a GIF without media on KLIPY's
+  hosts).
+- **The media path.** A GIF reaches the app only as Flux media ids: its picker animation (KLIPY's
+  small WebP) and its message's video (the medium MP4), registered in `embed_media` (kind `stream`)
+  from the provider's answer without being fetched. `/api/embed-media/{id}` fetches one for the
+  request from the address exactly as given (public addresses only, every redirect kept on KLIPY's
+  media hosts, `static`, `static1` and `static2.klipy.com` over https), passes ranges along, refuses
+  anything that says or turns out to be over 15 MB, and keeps no copy (`Cache-Control: private`: only
+  the viewer's own cache may).
+- **Not an open proxy.** The app sends a search text, a page or an id (letters, digits, - and _),
+  never an address. Only media registered from a provider's answer are served, and only from its
+  media hosts. Each person's look-ups (search, trending, favorites, share) count against 30 a
+  minute, and identical ones under way share one call.
+- **Sending.** A GIF is sent as its share link. In a channel the app first calls the share route:
+  the server tells the provider and caches the GIF's embed (a `gifv`: its MP4, looping and muted,
+  the provider named) under the link in `link_previews`, so the message's embed follows at once.
+  Unfurling a share link looks the GIF up through the provider. A DM never calls the share route,
+  nor asks about the link until its reader chooses Show (docs/E2EE.md, "Links and search").
 
 ## iPhone app (`ios/`)
 

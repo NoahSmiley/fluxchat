@@ -1,5 +1,8 @@
+mod jump;
+mod pins;
 mod search;
 
+pub use pins::list_pins;
 pub use search::search_server_messages;
 
 use axum::{
@@ -14,12 +17,11 @@ use std::sync::Arc;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::membership;
-use crate::models::{
-    message_with_attachments, with_attachments, Message, MessageWithAttachments,
-    PaginatedResponse, Reaction,
-};
+use crate::models::{Message, PaginatedResponse, Reaction};
+// The history item and its loader live in models (crate::sending answers with them too).
+pub(crate) use crate::models::{with_attachments, MessageWithAttachments};
 use crate::profile_images;
-use crate::sending::{self, Sent};
+use crate::sending::{self, Outgoing, Sent};
 use crate::AppState;
 
 #[derive(Deserialize)]
@@ -51,16 +53,15 @@ pub async fn send_message(
     body: Result<Json<SendMessageRequest>, JsonRejection>,
 ) -> AppResult<(StatusCode, Json<MessageWithAttachments>)> {
     let Json(body) = body.map_err(|e| AppError::bad_request(e.body_text()))?;
-    let sent = sending::send(
-        &state,
-        &user.id,
+    let outgoing = Outgoing {
         channel_id,
-        body.content,
-        body.attachment_ids,
-        body.nonce,
-    )
-    .await
-    .map_err(|refused| AppError::new(refused.status, refused.message))?;
+        content: body.content,
+        attachment_ids: body.attachment_ids,
+        poll: None,
+    };
+    let sent = sending::send(&state, &user.id, outgoing, body.nonce)
+        .await
+        .map_err(|refused| AppError::new(refused.status, refused.message))?;
     Ok(match sent {
         Sent::New(message) => (StatusCode::CREATED, Json(message)),
         Sent::Again(message) => (StatusCode::OK, Json(message)),
@@ -92,42 +93,46 @@ async fn reactions_for(db: &SqlitePool, ids: &[&str]) -> sqlx::Result<Vec<Reacti
     sql.build_query_as().fetch_all(db).await
 }
 
-/// Which page of a channel's history: the newest, the one before `cursor`, or (catching up) the
-/// one after `after`.
-#[derive(Deserialize)]
-pub struct ChannelPageQuery {
-    cursor: Option<String>,
-    after: Option<String>,
-}
-
-/// GET /api/channels/{channelId}/messages[?cursor=|?after=]
+/// GET /api/channels/{channelId}/messages[?cursor=|?back_to=|?after=]
 ///
-/// Pages of 50, newest first by `cursor`; or with `after` (a `createdAt`), the up to 100 messages
+/// Pages of 50, newest first by `cursor`; with `back_to` the history back to a message
+/// (jump::load_back_to); or with `after` (a `createdAt`), catching up: the up to 100 messages
 /// newer than it, oldest first, `cursor` then being the newest one's `createdAt` to pass as the
-/// next `after`. Not both (400).
+/// next `after`. `after` goes alone (400 with `cursor` or `back_to`).
 pub async fn list_messages(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(channel_id): Path<String>,
-    Query(query): Query<ChannelPageQuery>,
+    Query(query): Query<jump::HistoryQuery>,
 ) -> AppResult<Json<MessagesPage>> {
     fn created_at(message: &Message) -> &str {
         &message.created_at
     }
     membership::require_channel_access(&state.db, &user.id, &channel_id).await?;
+    let cursor = query.cursor.as_deref();
+    if query.after.is_some() && (cursor.is_some() || query.back_to.is_some()) {
+        return Err(AppError::bad_request("Pass cursor or after, not both"));
+    }
     let table = ("messages", "channel_id", channel_id.as_str());
-    let page = match (query.cursor.as_deref(), query.after.as_deref()) {
-        (Some(_), Some(_)) => return Err(AppError::bad_request("Pass cursor or after, not both")),
-        (cursor, None) => PaginatedResponse::load(&state.db, table, cursor, created_at).await?,
-        (None, Some(after)) => {
-            PaginatedResponse::load_after(&state.db, table, after, created_at).await?
-        }
+    let mut page = if let Some(after) = query.after.as_deref() {
+        PaginatedResponse::load_after(&state.db, table, after, created_at).await?
+    } else if let Some(back_to) = query.back_to.as_deref() {
+        jump::load_back_to(&state.db, &channel_id, cursor, back_to).await?
+    } else {
+        PaginatedResponse::load(&state.db, table, cursor, created_at).await?
     };
+    crate::polls::attach(&state.db, &user.id, &mut page.items).await?;
     let ids: Vec<&str> = page.items.iter().map(|m| m.id.as_str()).collect();
     let reactions = reactions_for(&state.db, &ids).await?;
+    // The threads its messages started, for the line under each.
+    let mut threads = crate::threads::started_by(&state.db, &ids).await?;
+    let mut items = with_attachments(&state.db, page.items).await?;
+    for item in &mut items {
+        item.thread = threads.remove(&item.message.id);
+    }
     Ok(Json(MessagesPage {
         page: PaginatedResponse {
-            items: with_attachments(&state.db, page.items).await?,
+            items,
             cursor: page.cursor,
             has_more: page.has_more,
         },
@@ -159,21 +164,33 @@ pub struct MessageView {
 
 /// GET /api/messages/{messageId}
 ///
-/// The message as history gives it, its reactions, its channel's name and its sender. 404 for a
-/// message outside the caller's channels, as for one that doesn't exist.
+/// The message as history gives it (a poll as the caller may see it, the thread it started), its
+/// reactions, its channel's name and its sender. 404 for a message outside the caller's channels,
+/// as for one that doesn't exist.
 pub async fn get_message(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(message_id): Path<String>,
 ) -> AppResult<Json<MessageView>> {
     let not_found = || AppError::not_found("Message not found");
-    let message = message_with_attachments(&state.db, &message_id)
-        .await?
-        .ok_or_else(not_found)?;
-    let channel_id = &message.message.channel_id;
-    if membership::can_access_channel(&state.db, &user.id, channel_id).await? != Some(true) {
+    let found: Option<Message> = sqlx::query_as("SELECT * FROM messages WHERE id = ?")
+        .bind(&message_id)
+        .fetch_optional(&state.db)
+        .await?;
+    let found = found.ok_or_else(not_found)?;
+    if membership::can_access_channel(&state.db, &user.id, &found.channel_id).await? != Some(true) {
         return Err(not_found());
     }
+    let mut found = vec![found];
+    crate::polls::attach(&state.db, &user.id, &mut found).await?;
+    let mut message = with_attachments(&state.db, found)
+        .await?
+        .pop()
+        .ok_or_else(not_found)?;
+    message.thread = crate::threads::started_by(&state.db, &[message_id.as_str()])
+        .await?
+        .remove(&message_id);
+    let channel_id = &message.message.channel_id;
     let channel: ChannelName = sqlx::query_as("SELECT id, name FROM channels WHERE id = ?")
         .bind(channel_id)
         .fetch_optional(&state.db)

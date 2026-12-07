@@ -1,0 +1,293 @@
+/* ── Threads: the panel beside the channel, the line under a message that started one, the sidebar's
+   rows and the header's list (docs/DESIGN.md, "Threads") ── */
+
+/* The channel and its open thread side by side. Narrower than SIDE_BY_SIDE_MIN_PX (ThreadPanel.tsx)
+   the thread lies over the channel, which stays laid out under it, inert, and comes back as it was. */
+.chat-split {
+  --thread-panel-width: 400px;
+
+  position: relative;
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  isolation: isolate;
+}
+.chat-split > .chat-view {
+  flex: 1;
+  min-width: 0;
+}
+.chat-split > .thread-panel {
+  flex: none;
+  width: var(--thread-panel-width);
+  border-left: 1px solid var(--border);
+}
+.chat-split[data-thread="over"] > .thread-panel {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  border-left: none;
+}
+
+/* Its messages run nearly to its edge: the panel is narrow. */
+.thread-panel .msg {
+  padding-right: var(--space-4);
+}
+
+/* The header: the thread's name, where it is, and its actions. */
+.thread-header {
+  gap: var(--space-2);
+}
+.thread-header-back {
+  margin-left: calc(var(--space-2) * -1);
+}
+.thread-header .conv-header-title {
+  flex-shrink: 1;
+}
+.thread-header-where {
+  flex-shrink: 3;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+}
+
+.thread-header-archived {
+  flex: none;
+}
+
+/* The message it started from, at its top as it reads in the channel, without its actions. */
+.thread-starter {
+  padding-bottom: var(--space-2);
+}
+.thread-starter .msg,
+.thread-starter .msg:hover {
+  background: none;
+}
+.thread-starter-gone {
+  padding: var(--space-4) var(--msg-pad-x) var(--space-2);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+}
+
+/* Starting one: its name under the message it starts from. */
+.thread-new {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--msg-pad-x) var(--space-2);
+}
+.thread-new-label {
+  color: var(--text-muted);
+}
+.thread-new-error {
+  margin-top: var(--space-2);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--danger);
+}
+
+/* ── The line under a message that started a thread ── */
+.thread-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  margin: var(--space-1) 0 0 calc(var(--space-1-5) * -1);
+  padding: var(--space-0-5) var(--space-1-5);
+  font: inherit;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+.thread-line:hover {
+  background: var(--bg-modifier-hover);
+}
+.thread-line:focus-visible {
+  outline-offset: -2px;
+}
+.thread-line-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.thread-line-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+/* What you open: the accent, as a link. */
+.thread-line-count {
+  flex: none;
+  font-weight: var(--weight-medium);
+  color: var(--accent);
+}
+.thread-line:hover .thread-line-count {
+  color: var(--accent-hover);
+}
+.thread-line-time {
+  flex: none;
+}
+
+/* ── The sidebar: a channel's active threads under its row, indented and smaller ── */
+.thread-rows {
+  display: flex;
+  flex-direction: column;
+  padding-top: var(--space-0-5);
+}
+.thread-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 24px;
+  margin: 0 var(--space-2);
+  padding-left: calc(var(--channel-indent, 0px) + var(--space-4));
+  color: var(--text-muted);
+  border-radius: var(--radius-md);
+  transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+.thread-row + .thread-row {
+  margin-top: var(--space-0-5);
+}
+/* A channel being dragged leaves only its outlined gap; its threads go with it. */
+.channel-slot:has(> .channel-slot-clip > .channel-row[data-dragging]) .thread-rows {
+  visibility: hidden;
+}
+.thread-row:hover {
+  color: var(--text-secondary);
+  background: var(--bg-modifier-hover);
+}
+.thread-row-main {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 var(--space-2);
+  font: inherit;
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: inherit;
+  cursor: pointer;
+}
+.thread-row-main:focus-visible {
+  outline-offset: -2px;
+}
+.thread-row-name {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Unread: as a channel's, bold with the short pill on the column's edge. */
+.thread-row[data-unread] {
+  color: var(--text-primary);
+}
+.thread-row[data-unread] .thread-row-name {
+  font-weight: var(--weight-semibold);
+}
+.thread-row[data-unread]::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  left: calc(-1 * var(--space-2));
+  width: 4px;
+  height: 8px;
+  background: var(--text-primary);
+  border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+}
+
+/* Open beside its channel: the active tint. The accent bar on the column's edge stays its channel's,
+   the main view's, so one row has it. */
+.thread-row[data-active] {
+  color: var(--text-primary);
+  background: var(--bg-modifier-active);
+}
+.thread-row[data-active] .thread-row-name {
+  font-weight: var(--weight-medium);
+}
+
+/* ── The header's threads list ── */
+.threads-popover {
+  width: 320px;
+  max-height: min(440px, calc(100vh - var(--space-12) - var(--space-4)));
+}
+.threads-list {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-1) 0;
+}
+.threads-list-section + .threads-list-section {
+  margin-top: var(--space-1);
+}
+.threads-list-label {
+  padding: var(--space-2) var(--space-3) var(--space-1);
+  color: var(--text-muted);
+}
+.threads-list-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-0-5);
+  width: calc(100% - var(--space-2));
+  margin: 0 var(--space-1);
+  padding: var(--space-1-5) var(--space-2);
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.threads-list-row:hover {
+  background: var(--bg-hover);
+}
+.threads-list-row:focus-visible {
+  outline-offset: -2px;
+}
+.threads-list-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+.threads-list-meta {
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  color: var(--text-muted);
+}
+.threads-list-more {
+  padding: var(--space-1) var(--space-2) 0;
+}
+.threads-list-loading {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-4) 0;
+  color: var(--text-muted);
+}
+.threads-list-empty {
+  padding: var(--space-4);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-muted);
+}

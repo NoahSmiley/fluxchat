@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import type { Channel, Message, ReadState, WSServerEvent } from "@/types/shared.js";
+import type { Channel, Message, ReadState, Thread, WSServerEvent } from "@/types/shared.js";
 
 vi.mock("../../lib/api/index.js", () => ({
   getReadStates: vi.fn(),
@@ -25,6 +25,7 @@ vi.mock("../../lib/notifications.js", () => ({
   playMessageSound: vi.fn(),
   showDesktopNotification: vi.fn(),
   shouldNotifyChannel: vi.fn(() => false),
+  shouldNotifyThread: vi.fn(() => false),
 }));
 
 vi.mock("../crypto.js", () => ({
@@ -42,6 +43,7 @@ import { useAuthStore } from "@/stores/auth.js";
 import { markChannelsRead, useChatStore } from "@/stores/chat/index.js";
 import { channelSnapshots } from "@/stores/chat/store.js";
 import { resetReadState } from "@/stores/chat/readState.js";
+import { useThreadStore } from "@/stores/chat/threads.js";
 import { useNotifStore } from "@/stores/notifications.js";
 
 const mockedApi = vi.mocked(api);
@@ -56,6 +58,13 @@ function channel(id: string, overrides: Partial<Channel> = {}): Channel {
 
 function message(id: string, channelId: string, createdAt: string, senderId = "u2"): Message {
   return { id, channelId, senderId, content: "hi", createdAt };
+}
+
+function thread(id: string, parentChannelId: string): Thread {
+  return {
+    id, serverId: "s1", parentChannelId, name: id, starterMessageId: null, creatorId: "u2",
+    createdAt: "2026-12-07T10:00:00Z", lastMessageAt: "2026-12-07T10:00:00Z", messageCount: 1, archived: false, archivedAt: null,
+  };
 }
 
 function state(channelId: string, overrides: Partial<ReadState> = {}): ReadState {
@@ -99,6 +108,7 @@ beforeEach(() => {
   useChatStore.setState({
     channels: [], messages: [], activeChannelId: null, unreadChannels: new Set(), mentionCounts: {},
   });
+  useThreadStore.setState({ threads: {}, following: {}, panel: null, messages: [] });
 });
 
 afterEach(() => {
@@ -253,5 +263,37 @@ describe("read state from the server", () => {
       { type: "ack", channelId: "ch2", messageId: "m7" },
       { type: "ack", channelId: "ch3", messageId: "m2" },
     ]);
+  });
+
+  it("threads take their badges from the server too, by their channel's mutes", async () => {
+    useNotifStore.setState({ mutedChannels: { quiet: -1 } });
+    useChatStore.setState({ channels: [channel("general"), channel("quiet")] });
+    await connect([
+      // The server counts a thread unread only for its followers.
+      state("t-followed", { unread: true, mentions: 1 }),
+      state("t-other", { unread: false, mentions: 2 }),
+      state("t-quiet", { unread: true, mentions: 1 }),
+    ]);
+    useThreadStore.setState({
+      threads: {
+        "t-followed": thread("t-followed", "general"),
+        "t-other": thread("t-other", "general"),
+        "t-quiet": thread("t-quiet", "quiet"),
+      },
+    });
+    expect([...useChatStore.getState().unreadChannels].sort()).toEqual(["t-followed"]);
+    expect(useChatStore.getState().mentionCounts).toEqual({ "t-followed": 1, "t-other": 2, "t-quiet": 1 });
+  });
+
+  it("reading the open thread acks its newest message, beside its channel's", async () => {
+    await connect([state("general", { lastReadAt: T2, lastReadMessageId: "m2" }), state("t1")]);
+    useChatStore.setState({ channels: [channel("general")], activeChannelId: "general", messages: [message("m2", "general", T2)] });
+    useThreadStore.setState({
+      threads: { t1: thread("t1", "general") },
+      panel: { threadId: "t1" },
+      messages: [message("r1", "t1", T1), message("r2", "t1", T3)],
+    });
+    vi.advanceTimersByTime(1_000);
+    expect(acks()).toEqual([{ type: "ack", channelId: "t1", messageId: "r2" }]);
   });
 });

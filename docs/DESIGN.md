@@ -54,7 +54,8 @@ near-black tinted with the fill or white, whichever reads better.
 
 ## Type
 
-Inter (variable, bundled, never fetched). Numbers that update or align use `font-variant-numeric:
+Inter (variable, bundled, never fetched), with its own italic for italics in messages (bundled too,
+loaded the first time italic text shows). Numbers that update or align use `font-variant-numeric:
 tabular-nums` (timestamps, counters, latency, volumes).
 
 Emoji are Twemoji 15.0.3 images, bundled and never fetched: jdecked's maintained release that matches
@@ -140,19 +141,156 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
   Consecutive messages from one person within 5 minutes form a group: avatar, name and time once,
   follow-ups compact with the time in the gutter on hover. Day dividers. No card per message; hover
   tints the row and shows a floating toolbar (react, reply, edit, and More with the rest of the
-  right-click menu, when there is any). A message that is only a link shows its embed in the
+  right-click menu, when there is any). Admins can delete anyone's message (More, the right-click
+  menu, Backspace; not in search results), and the confirmation then names whose it is ("Delete
+  maya's message"). A message that is only a link shows its embed in the
   link's place when the embed can stand in for it (media, or a card with a title). Photos sent
   together share one gallery, as link embeds' do: one at its own shape up to 420 x 320 (its box
   kept from the size the server records, before it loads), two side by side, three as one and two,
-  four as a square, in a 400 x 300 box; more start another gallery. Mentions of you get a blue
-  bar and tint; your own messages never do, @here and @everyone included. Times read "3:41 PM",
-  with "Yesterday" and dates in dividers.
+  four as a square, in a 400 x 300 box; more start another gallery. A sticker stands alone: its
+  image 160px on its long side, at its own shape, no card, its name on hover (64px in search
+  results); one no longer in the server's set says "Sticker", muted. A GIF is its link, which its
+  embed replaces: a looping, muted video with a small GIF mark, the provider not named. In a DM
+  someone else's GIF is a quiet tile instead (a hairline card: the GIF mark, its title read from
+  the link, and Show), which loads nothing until Show; the GIF you sent shows the animation your
+  picker loaded. Mentions of you get a blue bar and tint; your own messages never do, @here and
+  @everyone included. Times read "3:41 PM", with "Yesterday" and dates in dividers.
+- **Message formatting** reads Discord's marks, since that is what people type, and draws them in
+  the app's type (`src/components/chat/formatting/formatting.css`). Code, fenced or inline, is never
+  formatted. A backslash keeps a mark as typed (`\*`).
+  - **Bold** is 600, not 700; *italics* (`*x*`, or `_x_` at word boundaries, so snake_case stays)
+    use Inter's italic; underline and strikethrough are 1px lines. They combine (`***x***`,
+    `__*x*__`, `~~**x**~~`). An @name is kept whole, so `_@noah_` stays as typed.
+  - **Headings** (`#`, `##`, `###` at the start of a line) are three steps above the 15px text:
+    22/28, 18/24 and 15/22, all 600, in the text's own color, 8px above and 4px below (none above
+    when a message opens with one). `-#` subtext is a 13px line in `--text-muted`.
+  - **Lists** (`- `, `* `, `1. `) nest by indentation. Their marks hang inside the text column in
+    `--text-secondary` (disc, circle, square by depth; numbers in tabular figures, from the number
+    the list starts at), the items 24px in (32px or more for numbers of two or more digits).
+  - **Quotes** (`> ` per line, `>>> ` to the end of the message) are the 2px bar at the text column
+    with the text in `--text-secondary`; they hold headings, lists and code, but no other quote.
+  - **Spoilers** (`||x||`) are a quiet graphite block, `--text-primary` at 16% (22% when pointed
+    at), with nothing inside showing or answering the pointer: no emoji's name, no link's address.
+    A click, or Enter or Space on one, reveals that one in place: the text fades in over `--dur-2`
+    and a faint tint (`--bg-modifier-hover`) stays. It stays revealed for the session, also when
+    the row scrolls out of view and back. A link inside one gets no embed.
+  - **Masked links** (`[text](https://...)`) look like any link. Pointing at one, or reaching it
+    from the keyboard, shows its whole address in a tooltip. A click, Enter, a middle click and the
+    menu's Open link all ask first, in the **Open link** dialog (sm): the host as the browser reads
+    it (punycode for a look-alike name) set apart above the whole address, both in mono so
+    look-alike characters stay apart, wrapped and never cut, on `--bg-input` with a hairline;
+    Cancel (ghost) and Open (primary). Copy link copies the real address. Only http and https make
+    a link, and link text that could pass for an address (a scheme, `www.`, a domain such as
+    paypal.com, an IP address), or that draws nothing, makes none: the source shows as typed, its
+    address a plain link to where it really goes. Direction controls are dropped from link text.
+  - Reply quotes, the reply bar, previews and notifications are plain text: the marks gone, a
+    masked link as its text, each spoiler as "Spoiler".
+- **Polls** (channels only) are a hairline card under the author's line, like an embed's and with
+  no color on its edge, up to 440px wide: the question (15px semibold, rendered like message text),
+  "Select one answer" or "Select one or more answers" in muted text, then the answers as 40px rows
+  with a radio or checkbox look (a picked row takes the accent line and a filled accent mark), and
+  the line under it: "12 votes · 3 hours left" in muted text, with End poll (ghost, for the
+  author and admins, after a confirmation) and Vote (primary, once an answer is picked). Before
+  you vote you see how many have voted, never the counts. After you vote, or at the end, each row
+  shows its share as a bar behind it, from the left (yours in `--accent-soft` with an accent
+  check after the answer, the others in `--bg-modifier-active`), its count (muted) and percentage
+  (tabular numbers, of the people who voted, so multiple choice can pass 100% in total), and on
+  hover who chose it ("You, tim and maya"); Vote becomes Remove vote. Ended, the line reads
+  "Ended · 12 votes" and nothing is left to press. Counts move live; a bar slides to its new
+  length. The card closes at its end on its own, keeping its height until the results come, so
+  the list never jumps. Notifications say "Poll: " and the question.
 - **Search** keeps what you searched for in its field (filters as tags), so the bar over the results
   says only how many there are ("No results" once, when there are none). Results mark the words
-  that matched in `--selection` and show photos as 64px thumbnails.
-- **Composer**: one field with attach on the left and emoji plus send inside on the right; send is an
-  icon that enables with text. Enter sends. The line above it says who is typing; while the gateway
-  is down it says "Reconnecting…" instead, and a message sent meanwhile stays in the field.
+  that matched in `--selection` and show photos as 64px thumbnails. "Jump to message" on a result
+  leaves the search for the message in its channel, however far back it is. A poll shows as its
+  question after a small poll mark (16px, muted), without its card.
+- **Threads** (channels only) open in a 400px panel to the right of the channel, inside the chat
+  view, the channel narrowing beside it. Its 48px header has the thread's name, "in" its channel
+  muted, "Archived" once it is, Follow or Unfollow (a ghost button saying what it does), More
+  (Rename for its creator and admins, Delete for admins, last) and close. Under it, the message it
+  started from as it reads in the channel, without its actions (a muted line once deleted), then
+  its own messages in the same rows, and the shared composer. Where the chat view is narrower than
+  880px (the 940px window at the default sidebar) the thread takes the channel's place, its close
+  becoming a back arrow before its name; the channel stays laid out under it and comes back as it
+  was. Create thread in a channel message's menu (Open thread once it has one) opens the panel on
+  that message with a name field, the start of the message as its placeholder; the first message
+  starts the thread. Under a message that started one, a quiet line: the icon, the name, its count
+  in the accent (the part you open, "4 messages", "No messages yet"), the time of its last message
+  (the clock today, else the day) and "Archived" once it is. In the sidebar a text channel's active
+  threads sit under it, oldest first, in its slot (they fold and move with it): 24px rows, 12px
+  text a step further in, muted at rest, with a channel row's marks (unread bold with the pill on
+  the column's edge, mention counts, quieter with the channel's mute). The open thread takes the
+  active tint; the accent bar on the column's edge stays its channel's, so one row has it. The
+  threads button in the channel header lists its active threads, the most recently active first,
+  then archived ones 25 at a time. A search result from a thread says the thread's name, and
+  opens it beside its channel.
+- **Jumping to a message** (a search result, a pin, a forward's line) opens its channel, loads the
+  history back to it (one request, the spinner at the top meanwhile) and brings it into view with
+  the flash a reply quote's jump gives. The list stays whole down to the newest message, so "Jump to
+  present" is the way back. A thread's message opens its thread beside its channel instead. If the
+  message is gone, one line says "That message was deleted." for a few seconds.
+- **Pins**: a pin icon button in the channel header, left of search, opens the channel's pinned
+  messages in a popover (420px) hanging from it, the latest pin first, hairlines between them, no
+  title (the button names it). Each is compact: a 32px avatar, the name, the date ("Dec 6, 2026,
+  9:12 AM"), the text as the list renders it at 14px, photos as 64px thumbnails and files as cards.
+  A click anywhere on one jumps to it; on hover (or focus) "Jump to message" and, for admins,
+  "Unpin" show at its top right. With none, one line: "No pinned messages in general." Admins pin
+  and unpin from the message menu (right-click and More, not the toolbar). A pinned message carries
+  a 12px muted pin after its text (after "(edited)"), after a poll's status line or beside a
+  sticker, "Pinned by noah" on hover; no system message announces it. A channel holds 50 pins; the
+  51st is refused in a notice line. A thread's messages aren't pinned: the list is the channel's.
+- **Forwarding**: Forward is in the message menu (right-click and More), in channels and DMs. Its
+  dialog, "Forward message" (520px): a search field over the destinations, under two 11px labels:
+  Channels (the server's text channels in the sidebar's order, each with its category in muted
+  text) and Direct messages (people, with their avatars). One is chosen: a ring at the row's end
+  fills with the accent and the row takes the accent tint; Enter in the search takes the first
+  match. Under them, what goes, framed as it will show (author, date, three lines, thumbnails), and
+  a field for a message sent right after it. Cancel, and Forward (primary) once one is chosen. A DM
+  takes only text: with a person chosen, a message with files says "Direct messages carry only text,
+  so its files aren't forwarded."; one with no text lists no people ("Direct messages carry only
+  text."). Out of a DM into a channel, Forward first puts one plain paragraph in the list's place,
+  "This message is end-to-end encrypted. If you forward it to clips, the server and everyone in clips
+  can read it.", over the preview, with Back and Forward. A forward shows in a list as a quiet
+  frame: a 2px hairline down its left, "Forwarded" with its icon (12px, muted), the original's text
+  through the normal renderer (mention pills, but it mentions no one), its files and embeds, and a
+  muted line, "noah in plans · Dec 5, 2026, 9:30 AM", that jumps to the original (the text takes the
+  body color on hover). A forward of a DM is the forwarder's word: its line names the place by what
+  they said ("in a direct message", or the channel's name) and ends "according to tim" when tim
+  forwarded someone else's message; it goes nowhere. A forward can't be edited. Forwarding somewhere
+  you aren't looking says "Forwarded to plans." in a notice.
+- **Notices** over the bottom of the messages ("That message was deleted.", a refused pin) are one
+  line on a raised pill for four seconds, above "Jump to present" when that shows.
+- **Composer**: one field with attach on the left and GIF, emoji and send inside on the right; send
+  is an icon that enables with text. Enter sends. The GIF button (a "GIF" mark drawn on lucide's
+  grid) opens the picker on GIFs, the emoji button on Emoji; members see the GIF button only while
+  GIFs are on, admins also while the server needs a key. The line above it says who is typing;
+  while the gateway is down it says "Reconnecting…" instead, and a message sent meanwhile stays in
+  the field. No
+  formatting toolbar: Mod+B, Mod+I and Mod+U put the selection between `**`, `*` or `__` and keep
+  it selected (again takes them out), or put the pair at the caret, which ends up between them. The
+  field shows the marks as typed; the webview's own rich-text bold and italics never apply. In a
+  channel, attach is a "+" that opens a menu, Upload a file and Create poll, rather than a second
+  button in the row: it keeps the field's left edge as it was, and the menu has room for what else
+  comes there. Dropping and pasting files still attach at once.
+- **Create poll** is a small dialog: Question, Answers (two fields to start; Add answer, a ghost
+  button, adds up to ten, and each from the third has a remove button, the fields keeping one
+  width), then Allow multiple answers (a toggle) and Duration (1 hour to 1 week, 24 hours chosen)
+  as rows between hairlines, and Cancel (ghost) and Post (primary). Post enables once the poll is
+  one the server takes; empty answer fields are left out. An answer given twice (any case) marks
+  its field in `--danger` and says "Each answer can be given only once."
+- **The composer's picker** has tabs along its top, a small segmented control: Emoji, Stickers and
+  GIFs (the reaction picker stays emoji only). Each tab's search field takes focus as it opens. Stickers
+  shows the server's set as a grid of 80px tiles, the ones you sent lately first (kept on this
+  computer), with the hovered one's name in the footer; picking one sends it at once, on its own,
+  with the reply quote when replying, and the draft stays in the field. An empty set says "No
+  stickers yet." (admins are told where to add them), a search with no match "No stickers match".
+  GIFs: "Search KLIPY" (the provider's name, which KLIPY requires), and below it your favorites then
+  trending, or a search's results (searched as you stop typing), as two columns of 156px, each
+  GIF at its own shape and in the shorter column, its size known before it loads, more as you
+  scroll. A star on a GIF's corner, on hover, keeps it as a favorite (the accent while kept).
+  Picking one sends it at once, as a sticker goes. A search with no match says "No GIFs match"; a
+  failure says so in one line with Retry. While GIFs are off, admins' tab says, in two lines, that
+  the server needs a KLIPY key and where it goes.
 - **Sidebar**: rooms live with the channels and show who is in them and who is speaking, not a card
   pinned to the bottom. When connected, the voice panel at the bottom shows the room, the
   connection's grade (the figures on hover), mute, deafen and disconnect. While your connected
@@ -161,7 +299,20 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
 - **Settings**: a centered sheet (up to 1000 x 760) over the scrim, not a full-window takeover. Left
   nav, page title, 11px section labels, rows with label and description on the left and the control
   on the right, hairlines between rows, no card per group. Small choice sets are segmented controls,
-  not big tiles.
+  not big tiles. The server's Stickers page is built as Emojis is: admins get an upload row (a 96px
+  preview, the name, taken from the file's name when it makes one, and Upload; a wrong file is
+  refused in one line before anything uploads), and everyone sees the set as a grid of 96px tiles
+  with the name and who uploaded it. Admins get Rename and Delete over a tile's corner on hover;
+  Rename edits the name in place (Enter or leaving the field saves, Escape cancels), Delete asks
+  first. Members shows what you may do to someone (Promote or Demote; Remove, in the danger color,
+  last) only on the row you point at or tab to, and only to those who may do it; Remove asks first
+  and says there is no way back, as Leave server does. Audit log, listed for admins only, is rows
+  on hairlines, newest first: the actor's 24px avatar, one plain sentence ("noah made tim an
+  admin", "noah deleted a message by tim in general") with the names in the body color and the
+  words between them a step quieter, and when it happened, today's time or else the date, in
+  tabular numbers, the full date on hover. Two Selects above narrow it (a kind of action, who
+  acted); Load more ends the list; when there is nothing, one line says so and whether the
+  filters are why; a footnote says how long entries are kept (90 days).
 - **Voice**: tiles on raised surfaces with the speaking ring, name, and mute and deafen state.
   Tiles shrink to 176px before the grid scrolls, so nine people fit the smallest window. Other
   people's mute and deafen marks are `--text-muted`; your own muted mic is the one in danger. A

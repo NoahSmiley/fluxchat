@@ -245,15 +245,25 @@ async fn candidate(
 }
 
 async fn notify_channel(state: &Arc<AppState>, message: &Message) -> sqlx::Result<()> {
+    // A thread's message follows its channel's settings (crate::threads): that channel's own, else
+    // its category's.
+    let thread_of: Option<String> =
+        sqlx::query_scalar("SELECT parent_channel_id FROM threads WHERE channel_id = ?")
+            .bind(&message.channel_id)
+            .fetch_optional(&state.db)
+            .await?;
+    let settings_channel = thread_of.as_deref().unwrap_or(&message.channel_id);
     let category: Option<String> =
         sqlx::query_scalar("SELECT parent_id FROM channels WHERE id = ?")
-            .bind(&message.channel_id)
+            .bind(settings_channel)
             .fetch_optional(&state.db)
             .await?
             .flatten();
-    // The channel's members but the sender, with a device on a live session.
-    let members: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
-        r#"SELECT u.id, u.username, u.status, ns.settings
+    // The channel's members but the sender, with a device on a live session, and whether each
+    // follows it (a thread).
+    let members: Vec<(String, String, String, Option<String>, bool)> = sqlx::query_as(
+        r#"SELECT u.id, u.username, u.status, ns.settings,
+                  EXISTS(SELECT 1 FROM thread_members f WHERE f.thread_id = ?1 AND f.user_id = u.id)
            FROM channels c
            JOIN memberships m ON m.server_id = c.server_id
            JOIN "user" u ON u.id = m.user_id
@@ -269,13 +279,18 @@ async fn notify_channel(state: &Arc<AppState>, message: &Message) -> sqlx::Resul
     .await?;
 
     let seen = ChannelMessage {
-        channel_id: &message.channel_id,
+        channel_id: settings_channel,
         category_id: category.as_deref(),
         content: &message.content,
     };
-    for (user_id, username, status, settings) in members {
+    for (user_id, username, status, settings, following) in members {
         let candidate = candidate(state, &user_id, username, status, settings).await;
-        if rules::wants_channel_message(&candidate, &seen, now_ms()) {
+        let wanted = if thread_of.is_some() {
+            rules::wants_thread_message(&candidate, following, &seen, now_ms())
+        } else {
+            rules::wants_channel_message(&candidate, &seen, now_ms())
+        };
+        if wanted {
             let at = (&message.channel_id, &message.id);
             deliver(state, &user_id, &candidate.username, Kind::Message, at).await?;
         }

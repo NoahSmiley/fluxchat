@@ -1,16 +1,18 @@
-import type { ReadState, WSServerEventOf } from "@/types/shared.js";
+import type { Message, ReadState, WSServerEventOf } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
 import { gateway } from "@/lib/ws.js";
 import { dbg } from "@/lib/debug.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useNotifStore } from "@/stores/notifications.js";
 import { channelSnapshots, useChatStore } from "./store.js";
+import { openThreadId, useThreadStore } from "./threads.js";
 
 /**
  * Read state as the server keeps it (docs/ARCHITECTURE.md, "Read state"), so reading on one device
- * clears unread on the others. On each connect the badges of the channels in the sidebar are set
- * from the server's read states; reading the open channel acks its newest message; a `read_state`
- * from another device clears the badges it covers. Live messages count as before (events.ts).
+ * clears unread on the others. On each connect the badges of the channels in the sidebar and of the
+ * threads are set from the server's read states; reading the open channel, or the open thread,
+ * acks its newest message; a `read_state` from another device clears the badges it covers. Live
+ * messages count as before (events.ts, threads.ts).
  */
 
 /** How long the open channel waits before acking its newest message, so a burst is acked once. */
@@ -45,28 +47,41 @@ function noteNewest(channelId: string, { id, createdAt }: Seen) {
 }
 
 /**
- * Sets the badges of the sidebar's text channels from the fetched read states, once per fetch, as
- * live messages set them: unread unless the channel or its category is muted, mentions unless
- * mentions are muted there. The open channel is being read, and is left to its ack.
+ * Sets the badges of the sidebar's text channels and the server's threads from the fetched read
+ * states, once per fetch, as live messages set them: unread unless the channel (a thread: its
+ * channel) or its category is muted, mentions unless mentions are muted there. A thread is unread
+ * only for its followers, as the server counts it. The open channel and the open thread are being
+ * read, and are left to their acks.
  */
 function seed() {
   if (!fetched) return;
   const { channels, activeChannelId, unreadChannels, mentionCounts } = useChatStore.getState();
+  const threadView = useThreadStore.getState();
+  const openThread = openThreadId(threadView);
+  const categoryOf = (channelId: string) => channels.find((c) => c.id === channelId)?.parentId ?? null;
+  // Each badge's id, with the channel and category whose mutes it follows.
+  const badges = [
+    ...channels
+      .filter((c) => c.type === "text" && c.id !== activeChannelId)
+      .map((c) => ({ id: c.id, channel: c.id, category: c.parentId })),
+    ...Object.values(threadView.threads)
+      .filter((t) => t.id !== openThread)
+      .map((t) => ({ id: t.id, channel: t.parentChannelId, category: categoryOf(t.parentChannelId) })),
+  ];
   const notif = useNotifStore.getState();
   const unread = new Set(unreadChannels);
   const mentions = { ...mentionCounts };
   let changed = false;
-  for (const channel of channels) {
-    const state = fetched.get(channel.id);
-    if (channel.type !== "text" || !state || seeded.has(channel.id) || channel.id === activeChannelId) continue;
-    seeded.add(channel.id);
-    const parent = channel.parentId;
-    const muted = notif.isChannelMuted(channel.id) || (!!parent && notif.isCategoryMuted(parent));
-    const mentionsMuted = notif.isChannelMentionMuted(channel.id) || (!!parent && notif.isCategoryMentionMuted(parent));
-    if (state.unread && !muted) unread.add(channel.id);
-    else unread.delete(channel.id);
-    if (state.mentions > 0 && !mentionsMuted) mentions[channel.id] = state.mentions;
-    else delete mentions[channel.id];
+  for (const { id, channel, category } of badges) {
+    const state = fetched.get(id);
+    if (!state || seeded.has(id)) continue;
+    seeded.add(id);
+    const muted = notif.isChannelMuted(channel) || (!!category && notif.isCategoryMuted(category));
+    const mentionsMuted = notif.isChannelMentionMuted(channel) || (!!category && notif.isCategoryMentionMuted(category));
+    if (state.unread && !muted) unread.add(id);
+    else unread.delete(id);
+    if (state.mentions > 0 && !mentionsMuted) mentions[id] = state.mentions;
+    else delete mentions[id];
     changed = true;
   }
   if (changed) useChatStore.setState({ unreadChannels: unread, mentionCounts: mentions });
@@ -97,18 +112,26 @@ function ack(channelId: string, { id, createdAt }: Seen) {
   }
 }
 
-function lastMessage() {
+/** The newest message of the open channel, and of the open thread beside it. */
+function lastMessages() {
   const { activeChannelId, messages } = useChatStore.getState();
-  const last = messages[messages.length - 1];
-  return activeChannelId && last?.channelId === activeChannelId ? last : undefined;
+  const threadView = useThreadStore.getState();
+  const openThread = openThreadId(threadView);
+  const lastIn = (list: Message[], open: string | null): Message | undefined => {
+    const last = list[list.length - 1];
+    return open && last?.channelId === open ? last : undefined;
+  };
+  return [lastIn(messages, activeChannelId), lastIn(threadView.messages, openThread)].filter(
+    (last): last is Message => last !== undefined,
+  );
 }
 
-/** Acks the open channel's newest message a moment from now, if the window then has focus. */
+/** Acks the open channel's and open thread's newest messages a moment from now, if the window then has focus. */
 function scheduleAck() {
   clearTimeout(ackTimer);
   ackTimer = setTimeout(() => {
-    const last = lastMessage();
-    if (last && document.hasFocus()) ack(last.channelId, last);
+    if (!document.hasFocus()) return;
+    for (const last of lastMessages()) ack(last.channelId, last);
   }, ACK_DELAY_MS);
 }
 
@@ -156,6 +179,15 @@ useChatStore.subscribe((state, previous) => {
   if (state.channels !== previous.channels) seed();
   const last = state.messages[state.messages.length - 1];
   if (last === previous.messages[previous.messages.length - 1] && state.activeChannelId === previous.activeChannelId) return;
+  if (last) noteNewest(last.channelId, last);
+  scheduleAck();
+});
+
+// The thread panel, as the open channel: the threads it knows get their badges, and the open one is read.
+useThreadStore.subscribe((state, previous) => {
+  if (state.threads !== previous.threads) seed();
+  const last = state.messages[state.messages.length - 1];
+  if (last === previous.messages[previous.messages.length - 1] && state.panel === previous.panel) return;
   if (last) noteNewest(last.channelId, last);
   scheduleAck();
 });

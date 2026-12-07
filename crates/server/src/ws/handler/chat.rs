@@ -2,13 +2,15 @@ use sqlx::{SqliteConnection, SqlitePool};
 use std::sync::Arc;
 
 use super::Connection;
+use crate::audit;
 use crate::membership;
-use crate::sending::{self, unfurl_in_background, Sent};
+use crate::routes::stickers;
+use crate::sending::{self, unfurl_in_background, Outgoing, Sent};
 use crate::validation::validate_message_content;
 use crate::ws::events::ServerEvent;
 use crate::AppState;
 
-async fn send_error(state: &AppState, conn: &Connection, message: impl Into<String>) {
+pub(super) async fn send_error(state: &AppState, conn: &Connection, message: impl Into<String>) {
     state
         .gateway
         .send_to(conn.id, &ServerEvent::error(message))
@@ -50,42 +52,60 @@ fn id_phrase(id: &str) -> Option<String> {
         .then(|| format!("message_id:\"{}\"", id.replace('"', "\"\"")))
 }
 
+// Stickers: a message that is one must be one of the channel's server's (routes::stickers).
+async fn sticker_usable(
+    state: &AppState,
+    conn: &Connection,
+    content: &str,
+    channel_id: &str,
+) -> sqlx::Result<bool> {
+    let Some(sticker) = stickers::sticker_in(content) else {
+        return Ok(true);
+    };
+    let usable = stickers::usable_in_channel(&state.db, sticker, channel_id).await?;
+    if !usable {
+        send_error(state, conn, "That sticker isn't in this server").await;
+    }
+    Ok(usable)
+}
+
 /// Subscribes to a channel's messages and typing, if the user belongs to its server.
 pub(super) async fn join_channel(
     state: &AppState,
     conn: &Connection,
     channel_id: String,
 ) -> sqlx::Result<()> {
-    if membership::can_access_channel(&state.db, &conn.user.id, &channel_id).await? == Some(true) {
-        state.gateway.channel_subs.add(&channel_id, conn.id).await;
+    let member = || membership::can_access_channel(&state.db, &conn.user.id, &channel_id);
+    if member().await? != Some(true) {
+        return Ok(());
+    }
+    state.gateway.channel_subs.add(&channel_id, conn.id).await;
+    // Leaving or removal drops the user's subscriptions after their membership: one added
+    // between that and the check above is caught here, so none outlasts the membership.
+    if member().await? != Some(true) {
+        state
+            .gateway
+            .channel_subs
+            .remove(&channel_id, conn.id)
+            .await;
     }
     Ok(())
 }
 
-/// Sends a channel message (crate::sending). The channel's subscribers get it, this connection
-/// among them if subscribed; a repeated nonce brings that message back to this connection alone,
-/// and a refusal comes back as an `error` with the nonce.
+/// Sends a channel message, text or a poll (crate::sending). The channel's subscribers get it,
+/// this connection among them if subscribed; a repeated nonce brings that message back to this
+/// connection alone, and a refusal comes back as an `error` with the nonce.
 pub(super) async fn send_message(
     state: &Arc<AppState>,
     conn: &Connection,
-    channel_id: String,
-    content: String,
-    attachment_ids: Vec<String>,
+    outgoing: Outgoing,
     nonce: Option<String>,
 ) {
-    let sent = sending::send(
-        state,
-        &conn.user.id,
-        channel_id,
-        content,
-        attachment_ids,
-        nonce.clone(),
-    )
-    .await;
+    let sent = sending::send(state, &conn.user.id, outgoing, nonce.clone()).await;
     let answer = match sent {
         Ok(Sent::New(_)) => return,
         Ok(Sent::Again(sent)) => ServerEvent::Message {
-            message: sent.message,
+            message: Box::new(sent.message),
             attachments: sent.attachments,
             nonce,
         },
@@ -112,6 +132,19 @@ pub(super) async fn edit_message(
     };
     if sender_id != conn.user.id {
         send_error(state, conn, "Not your message").await;
+        return Ok(());
+    }
+    // A forward shows the original as it was.
+    if super::forward::is_forward(&state.db, &message_id).await? {
+        send_error(state, conn, "A forwarded message can't be edited").await;
+        return Ok(());
+    }
+    // Polls: the text is the question, which votes were cast on.
+    if crate::polls::is_poll(&state.db, &message_id).await? {
+        send_error(state, conn, "A poll can't be edited").await;
+        return Ok(());
+    }
+    if !sticker_usable(state, conn, &content, &channel_id).await? {
         return Ok(());
     }
 
@@ -176,6 +209,7 @@ pub(super) async fn suppress_embeds(
     Ok(())
 }
 
+/// The author deletes their message; the owner and admins of its server delete anyone's.
 pub(super) async fn delete_message(
     state: &AppState,
     conn: &Connection,
@@ -184,18 +218,33 @@ pub(super) async fn delete_message(
     let Some((sender_id, channel_id)) = message_origin(&state.db, &message_id).await? else {
         return Ok(());
     };
-    if sender_id != conn.user.id {
+    let by_author = sender_id == conn.user.id;
+    if !by_author && !membership::is_channel_admin(&state.db, &conn.user.id, &channel_id).await? {
         send_error(state, conn, "Not your message").await;
         return Ok(());
     }
 
     let mut tx = state.db.begin().await?;
     unindex_message(&mut tx, &message_id).await?;
+    let threads = crate::threads::record_delete(&mut tx, &message_id, &channel_id).await?;
     sqlx::query("DELETE FROM messages WHERE id = ?")
         .bind(&message_id)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    if !by_author {
+        let action = audit::Action::MessageDelete;
+        let actor = &conn.user.id;
+        audit::record_message(
+            &state.db,
+            actor,
+            action,
+            &message_id,
+            &sender_id,
+            &channel_id,
+        )
+        .await;
+    }
 
     let event = ServerEvent::MessageDelete {
         message_id,
@@ -205,6 +254,7 @@ pub(super) async fn delete_message(
         .gateway
         .broadcast_channel(&channel_id, &event, None)
         .await;
+    crate::threads::announce_changed(state, &threads).await;
     Ok(())
 }
 

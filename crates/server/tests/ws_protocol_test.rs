@@ -34,6 +34,10 @@ fn server_events() {
         edited_at: None,
         embeds: None,
         suppress_embeds: false,
+        pinned_at: None,
+        pinned_by: None,
+        forward: None,
+        poll: None,
     };
     let attachment = Attachment {
         id: s("a1"),
@@ -48,7 +52,7 @@ fn server_events() {
     };
     assert_eq!(
         encode(ServerEvent::Message {
-            message: message.clone(),
+            message: Box::new(message.clone()),
             attachments: vec![attachment],
             nonce: None,
         }),
@@ -57,7 +61,7 @@ fn server_events() {
     );
     assert_eq!(
         encode(ServerEvent::Message {
-            message: message.clone(),
+            message: Box::new(message.clone()),
             attachments: vec![],
             nonce: None,
         }),
@@ -66,7 +70,7 @@ fn server_events() {
     // An acknowledged send's event carries its nonce.
     assert_eq!(
         encode(ServerEvent::Message {
-            message,
+            message: Box::new(message),
             attachments: vec![],
             nonce: Some(s("n-1")),
         }),
@@ -469,7 +473,7 @@ fn decode(value: Value) -> ClientEvent {
 fn client_events() {
     assert!(matches!(
         decode(json!({"type": "send_message", "channelId": "c1", "content": "x"})),
-        ClientEvent::SendMessage { channel_id, content, attachment_ids, nonce: None } if channel_id == "c1" && content == "x" && attachment_ids.is_empty()
+        ClientEvent::SendMessage { channel_id, content, attachment_ids, poll: None, nonce: None } if channel_id == "c1" && content == "x" && attachment_ids.is_empty()
     ));
     assert!(matches!(
         decode(json!({"type": "send_message", "channelId": "c1", "content": "x", "attachmentIds": ["a", "b"]})),

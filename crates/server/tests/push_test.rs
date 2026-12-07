@@ -7,7 +7,9 @@ use common::apns::{self, MockApns};
 use common::ws_helpers::{drain_messages, send_json, start_server_with, ws_connect};
 use flux_server::notification_settings::NotificationSettings;
 use flux_server::push::jwt::ProviderToken;
-use flux_server::push::rules::{wants_channel_message, wants_dm, Candidate, ChannelMessage};
+use flux_server::push::rules::{
+    wants_channel_message, wants_dm, wants_thread_message, Candidate, ChannelMessage,
+};
 use flux_server::push::{self as push, Kind};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
@@ -461,6 +463,131 @@ fn a_dm_pushes_to_the_other_person_unless_on_do_not_disturb() {
     assert!(!wants_dm(&candidate("online", true)));
 }
 
+/// A thread's message, by its channel's settings, as the desktop's `shouldNotifyThread`: every
+/// message of a thread you follow, else a mention of you.
+#[test]
+fn who_is_pushed_for_a_message_in_a_thread() {
+    let now = 1_000_000;
+    let away = |json: Value| Candidate {
+        username: "bob".into(),
+        status: "online".into(),
+        connected: false,
+        settings: settings(json),
+    };
+    // `ch` is the thread's channel, `cat` that channel's category.
+    let at = |content: &'static str| ChannelMessage {
+        channel_id: "ch",
+        category_id: Some("cat"),
+        content,
+    };
+    let cases: Vec<(&str, Candidate, bool, ChannelMessage, bool)> = vec![
+        (
+            "followed, any message",
+            away(json!({})),
+            true,
+            at("hello"),
+            true,
+        ),
+        (
+            "not followed, plain",
+            away(json!({})),
+            false,
+            at("hello"),
+            false,
+        ),
+        (
+            "not followed, @bob",
+            away(json!({})),
+            false,
+            at("hi @bob"),
+            true,
+        ),
+        (
+            "not followed, @everyone",
+            away(json!({})),
+            false,
+            at("@everyone"),
+            true,
+        ),
+        (
+            "followed, channel at none",
+            away(json!({"channelSettings": {"ch": "none"}})),
+            true,
+            at("hello"),
+            false,
+        ),
+        (
+            "followed, category at none",
+            away(json!({"categorySettings": {"cat": "none"}})),
+            true,
+            at("@bob"),
+            false,
+        ),
+        (
+            "followed, channel at all",
+            away(json!({"channelSettings": {"ch": "all"}})),
+            true,
+            at("hello"),
+            true,
+        ),
+        (
+            "channel muted",
+            away(json!({"mutedChannels": {"ch": -1}})),
+            true,
+            at("@bob"),
+            false,
+        ),
+        (
+            "category muted",
+            away(json!({"mutedCategories": {"cat": now + 1}})),
+            true,
+            at("@bob"),
+            false,
+        ),
+        (
+            "mentions muted, not followed",
+            away(json!({"mutedMentionChannels": {"ch": true}})),
+            false,
+            at("@bob"),
+            false,
+        ),
+        (
+            "mentions muted, followed",
+            away(json!({"mutedMentionChannels": {"ch": true}})),
+            true,
+            at("@bob"),
+            true,
+        ),
+        (
+            "connected",
+            Candidate {
+                connected: true,
+                ..away(json!({}))
+            },
+            true,
+            at("@bob"),
+            false,
+        ),
+        (
+            "do not disturb",
+            Candidate {
+                status: "dnd".into(),
+                ..away(json!({}))
+            },
+            true,
+            at("@bob"),
+            false,
+        ),
+    ];
+    for (case, candidate, following, message, wanted) in cases {
+        assert_eq!(
+            wants_thread_message(&candidate, following, &message, now),
+            wanted,
+            "{case}"
+        );
+    }
+}
+
 /// alice sends; bob is away with a phone; dave has a phone but is connected; erin has a phone but
 /// is on Do Not Disturb; frank has no phone.
 struct Room {
@@ -616,6 +743,93 @@ async fn a_mention_is_pushed_to_the_person_away_with_ids_only() {
     assert_eq!(acked.status(), 204);
     room.say("@bob after reading").await;
     assert_eq!(room.mock.wait_for(4).await[3].body["aps"]["badge"], 1);
+}
+
+impl Room {
+    /// alice sends `content` into `channel` over REST; the message's id.
+    async fn say_in(&self, channel: &str, content: &str) -> String {
+        let res = reqwest::Client::new()
+            .post(format!("{}/api/channels/{channel}/messages", self.base))
+            .bearer_auth(&self.alice.1)
+            .json(&json!({"content": content}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 201);
+        res.json::<Value>().await.unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+}
+
+#[tokio::test]
+async fn a_thread_pushes_to_its_followers_and_to_those_mentioned_in_it() {
+    let room = Room::new().await;
+    let starter = room.say("plan for friday").await;
+    let thread: Value = reqwest::Client::new()
+        .post(format!(
+            "{}/api/channels/{}/threads",
+            room.base, room.channel
+        ))
+        .bearer_auth(&room.alice.1)
+        .json(&json!({"messageId": starter}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let thread = thread["id"].as_str().unwrap().to_string();
+
+    // Bob doesn't follow it: a plain message there isn't his to hear of; a mention is.
+    room.say_in(&thread, "first thoughts").await;
+    room.mock.settled_at(0).await;
+    let mentioned = room.say_in(&thread, "@bob what do you think").await;
+    let pushes = room.mock.wait_for(1).await;
+    assert_eq!(pushes[0].body["aps"]["thread-id"], json!(thread));
+    assert_eq!(
+        pushes[0].body["flux"],
+        json!({"kind": "message", "channelId": thread, "messageId": mentioned})
+    );
+
+    // Once he follows it, every message is.
+    let followed = reqwest::Client::new()
+        .put(format!("{}/api/threads/{thread}/follow", room.base))
+        .bearer_auth(&room.bob.1)
+        .send()
+        .await
+        .unwrap();
+    assert!(followed.status().is_success());
+    room.say_in(&thread, "plain again").await;
+    room.mock.wait_for(2).await;
+}
+
+#[tokio::test]
+async fn a_forward_is_pushed_as_a_message_and_pings_nobody() {
+    let room = Room::new().await;
+    let server_id: String = sqlx::query_scalar("SELECT server_id FROM channels WHERE id = ?")
+        .bind(&room.channel)
+        .fetch_one(&room.pool)
+        .await
+        .unwrap();
+    let elsewhere = common::create_text_channel(&room.pool, &server_id, "elsewhere").await;
+    let original = room.say_in(&elsewhere, "@bob see this").await;
+    room.mock.wait_for(1).await;
+    let mut alice = ws_connect(&room.base, &room.alice.1).await;
+    drain_messages(&mut alice).await;
+    let forward =
+        json!({"type": "forward_message", "messageId": original, "channelId": room.channel});
+
+    // Its mention was defused: at bob's default (mentions only) it isn't pushed.
+    send_json(&mut alice, &forward).await;
+    room.mock.settled_at(1).await;
+    // At level all it is, as any message.
+    room.bob_settings(json!({"defaultChannelSetting": "all"}))
+        .await;
+    send_json(&mut alice, &forward).await;
+    let pushes = room.mock.wait_for(2).await;
+    assert_eq!(pushes[1].body["flux"]["channelId"], json!(room.channel));
 }
 
 #[tokio::test]

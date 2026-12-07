@@ -15,6 +15,7 @@ import { ChannelSidebar } from "@/components/sidebar/ChannelSidebar.js";
 import { DMSidebar } from "@/components/sidebar/DMSidebar.js";
 import { ChatView } from "@/components/chat/ChatView.js";
 import { DMChatView } from "@/components/chat/DMChatView.js";
+import { MessageGuard } from "@/components/chat/formatting/MessageGuard.js";
 import { VoiceChannelView } from "@/components/voice/VoiceChannelView.js";
 import { VoiceStatusBar } from "@/components/voice/VoiceStatusBar.js";
 import { RoomToasts } from "@/components/voice/RoomToasts.js";
@@ -187,6 +188,8 @@ export function MainLayout() {
       <NoiseToast />
       <DMKeysDialogs />
       <FloatingStream viewingVoice={!showingDMs && viewingVoice} />
+      {/* Masked links ask before they open, and spoilers reveal, wherever message text shows. */}
+      <MessageGuard />
     </div>
   );
 }

@@ -230,3 +230,75 @@ async fn a_message_outside_your_channels_is_not_found() {
         .await
         .assert_status_ok();
 }
+
+/// Catching up and one message show a poll as the reader may see it and the thread a message
+/// started, as history does.
+#[tokio::test]
+async fn catching_up_brings_polls_and_threads_as_history_does() {
+    let s = setup().await;
+    let starter = message_at(&s.pool, &s.channel, &s.alice.0, "plan", &at(1)).await;
+    let thread: Value = s
+        .server
+        .post(&format!("/api/channels/{}/threads", s.channel))
+        .authorization_bearer(&s.alice.1)
+        .json(&json!({"messageId": starter}))
+        .await
+        .json();
+    let poll = flux_server::polls::NewPoll {
+        question: "Lunch?".into(),
+        answers: vec!["Yes".into(), "No".into()],
+        multi: false,
+        duration_hours: Some(4),
+        duration_seconds: None,
+    }
+    .validate(false)
+    .unwrap();
+    let poll_id = uuid::Uuid::new_v4().to_string();
+    flux_server::polls::create(
+        &s.pool,
+        poll_id.clone(),
+        s.channel.clone(),
+        s.alice.0.clone(),
+        poll,
+    )
+    .await
+    .unwrap();
+    let path = format!("/api/channels/{}/messages", s.channel);
+
+    let page: Value = s
+        .server
+        .get(&path)
+        .add_query_param("after", at(0))
+        .authorization_bearer(&s.alice.1)
+        .await
+        .json();
+    let items = page["items"].as_array().unwrap();
+    let with_thread = items.iter().find(|m| m["id"] == json!(starter)).unwrap();
+    assert_eq!(with_thread["thread"]["id"], thread["id"]);
+    let polled = items.iter().find(|m| m["id"] == json!(poll_id)).unwrap();
+    assert_eq!(polled["poll"]["question"], "Lunch?");
+
+    let one: Value = s
+        .server
+        .get(&format!("/api/messages/{poll_id}"))
+        .authorization_bearer(&s.alice.1)
+        .await
+        .json();
+    assert_eq!(one["message"]["poll"]["answers"], json!(["Yes", "No"]));
+    let one: Value = s
+        .server
+        .get(&format!("/api/messages/{starter}"))
+        .authorization_bearer(&s.alice.1)
+        .await
+        .json();
+    assert_eq!(one["message"]["thread"]["id"], thread["id"]);
+
+    // Catching up goes alone: not with a jump back either.
+    s.server
+        .get(&path)
+        .add_query_param("after", at(0))
+        .add_query_param("back_to", at(1))
+        .authorization_bearer(&s.alice.1)
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+}

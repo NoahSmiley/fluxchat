@@ -364,3 +364,97 @@ async fn a_nonce_names_one_message_over_the_gateway_and_rest() {
     assert_eq!(a, b);
     assert_eq!(s.stored().await, 2);
 }
+
+fn poll_send(channel: &str, answers: &[&str], nonce: &str) -> Value {
+    json!({"type": "send_message", "channelId": channel, "content": "Lunch?", "nonce": nonce,
+           "poll": {"question": "Lunch?", "answers": answers, "durationHours": 4}})
+}
+
+/// Polls are sent with `send_message` too: a nonce names one, and a repeat brings it back.
+#[tokio::test]
+async fn a_poll_sent_with_a_nonce_is_stored_once() {
+    let s = Setup::default().await;
+    let mut alice = s.subscribed(&s.alice.1).await;
+    let mut bob = s.subscribed(&s.bob.1).await;
+
+    send_json(&mut alice, &poll_send(&s.channel, &["Yes", "No"], "poll-1")).await;
+    let echo = next(&mut alice, "message")
+        .await
+        .expect("the sender's echo");
+    assert_eq!(echo["nonce"], "poll-1");
+    assert_eq!(echo["message"]["poll"]["question"], "Lunch?");
+    let seen = next(&mut bob, "message").await.expect("bob's copy");
+    assert_eq!(seen["message"]["id"], echo["message"]["id"]);
+
+    send_json(&mut alice, &poll_send(&s.channel, &["Yes", "No"], "poll-1")).await;
+    let again = next(&mut alice, "message")
+        .await
+        .expect("acknowledged again");
+    assert_eq!(again["message"]["id"], echo["message"]["id"]);
+    assert_eq!(again["nonce"], "poll-1");
+    assert_eq!(again["message"]["poll"]["answers"], json!(["Yes", "No"]));
+    assert!(next(&mut bob, "message").await.is_none());
+    let polls: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM polls")
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+    assert_eq!((s.stored().await, polls), (1, 1));
+
+    // A poll that can't be posted answers with its nonce.
+    send_json(&mut alice, &poll_send(&s.channel, &["Only one"], "poll-2")).await;
+    let refused = next(&mut alice, "error").await.expect("refused");
+    assert_eq!(refused["nonce"], "poll-2");
+    assert_eq!(s.stored().await, 1);
+}
+
+/// A message sent into a thread, over REST too, counts there as one sent over the gateway does.
+#[tokio::test]
+async fn a_rest_send_into_a_thread_counts_in_it() {
+    let s = Setup::default().await;
+    let (_, starter) = s
+        .post(
+            &s.alice.1,
+            &s.channel,
+            json!({"content": "plan for friday"}),
+        )
+        .await;
+    let thread: Value = reqwest::Client::new()
+        .post(format!("{}/api/channels/{}/threads", s.base, s.channel))
+        .bearer_auth(&s.alice.1)
+        .json(&json!({"messageId": starter["id"]}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let thread_id = thread["id"].as_str().unwrap().to_string();
+    let mut watching = s.subscribed(&s.alice.1).await;
+
+    let body = json!({"content": "count me in", "nonce": "t-1"});
+    let (status, item) = s.post(&s.bob.1, &thread_id, body.clone()).await;
+    assert_eq!(status, 201);
+    assert_eq!(item["channelId"], json!(thread_id));
+    let update = next(&mut watching, "thread_update")
+        .await
+        .expect("the starter's line");
+    assert_eq!(update["thread"]["messageCount"], 1);
+
+    // Repeated: nothing new in the thread.
+    let (status, again) = s.post(&s.bob.1, &thread_id, body).await;
+    assert_eq!((status, &again["id"]), (200, &item["id"]));
+    let found: Value = reqwest::Client::new()
+        .get(format!("{}/api/threads/{thread_id}", s.base))
+        .bearer_auth(&s.bob.1)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    // Posting in a thread follows it.
+    assert_eq!(
+        (&found["messageCount"], &found["following"]),
+        (&json!(1), &json!(true))
+    );
+}

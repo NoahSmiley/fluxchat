@@ -1,6 +1,6 @@
-//! Sending a channel message, over the gateway (`send_message`) or REST
-//! (`POST /api/channels/{id}/messages`): the checks, storing it, sending it to the channel and
-//! unfurling its links.
+//! Sending a channel message, over the gateway (`send_message`, a poll included) or REST
+//! (`POST /api/channels/{id}/messages`): the checks, storing it, its thread's bookkeeping, sending
+//! it to the channel, pushing it, and unfurling its links (or timing its poll).
 //!
 //! A send may carry a nonce, which makes it safe to repeat (a phone resending what it never saw
 //! acknowledged): for two minutes the server remembers which message each user's nonce stored, and
@@ -17,6 +17,10 @@ use tokio::sync::OnceCell;
 use crate::embeds::urls::message_links;
 use crate::membership;
 use crate::models::{message_with_attachments, Message, MessageWithAttachments};
+use crate::polls::{self, NewPoll, ValidPoll};
+use crate::routes::auth::is_test_deployment;
+use crate::routes::stickers;
+use crate::threads;
 use crate::validation::validate_message_content;
 use crate::ws::events::ServerEvent;
 use crate::AppState;
@@ -112,19 +116,59 @@ impl Nonces {
     }
 }
 
-/// Sends `content` to the channel as `sender_id`, if they belong to its server: stored, indexed
-/// for search, with the sender's pending uploads among `attachment_ids` as its attachments, then
-/// sent to the channel's subscribers (with `nonce`) and its links unfurled. A nonce the sender
-/// used in the last two minutes stores nothing and gives back that message instead.
+/// What a send carries: text (with the sender's pending uploads), or a poll.
+pub struct Outgoing {
+    pub channel_id: String,
+    pub content: String,
+    pub attachment_ids: Vec<String>,
+    /// A poll (crate::polls): the message's content is then its question.
+    pub poll: Option<NewPoll>,
+}
+
+/// A message just stored, with what sending it out takes.
+struct Fresh {
+    sent: MessageWithAttachments,
+    /// What it did to its thread, if it is in one (crate::threads).
+    thread: Option<threads::Activity>,
+    /// A poll's end, to time (its links aren't unfurled: the card shows the question).
+    poll_ends: Option<String>,
+}
+
+/// Sends a message to the channel as `sender_id`, if they belong to its server: text (a sticker
+/// only from the channel's server's set) stored, indexed for search, with the sender's pending
+/// uploads among `attachment_ids` as its attachments; or a poll. Then it goes to the channel's
+/// subscribers (with `nonce`), its thread's line is updated, the members away are pushed
+/// (crate::push), and its links unfurled or its poll timed. A nonce the sender used in the last
+/// two minutes stores nothing and gives back that message instead.
 pub async fn send(
     state: &Arc<AppState>,
     sender_id: &str,
-    channel_id: String,
-    content: String,
-    attachment_ids: Vec<String>,
+    outgoing: Outgoing,
     nonce: Option<String>,
 ) -> Result<Sent, Refused> {
-    validate_message_content(&content).map_err(|e| Refused::new(StatusCode::BAD_REQUEST, e))?;
+    let Outgoing {
+        channel_id,
+        content,
+        attachment_ids,
+        poll,
+    } = outgoing;
+    let bad = |message: &str| Refused::new(StatusCode::BAD_REQUEST, message);
+    // Checked as a message is: a poll by its question and answers, which carry no files.
+    let poll = match poll {
+        Some(poll) => {
+            let poll = poll
+                .validate(is_test_deployment(&state.config.auth_secret))
+                .map_err(bad)?;
+            if !attachment_ids.is_empty() {
+                return Err(bad("A poll can't carry files"));
+            }
+            Some(poll)
+        }
+        None => {
+            validate_message_content(&content).map_err(|e| bad(&e))?;
+            None
+        }
+    };
     match membership::can_access_channel(&state.db, sender_id, &channel_id).await {
         Ok(Some(true)) => {}
         Ok(Some(false)) => {
@@ -139,23 +183,51 @@ pub async fn send(
             return Err(Refused::not_saved());
         }
     }
-    let message = Message {
-        id: uuid::Uuid::new_v4().to_string(),
-        channel_id,
-        sender_id: sender_id.to_string(),
-        content,
-        created_at: chrono::Utc::now().to_rfc3339(),
-        edited_at: None,
-        embeds: None,
-        suppress_embeds: false,
+    if let Some(sticker) = poll
+        .is_none()
+        .then(|| stickers::sticker_in(&content))
+        .flatten()
+    {
+        match stickers::usable_in_channel(&state.db, sticker, &channel_id).await {
+            Ok(true) => {}
+            Ok(false) => return Err(bad("That sticker isn't in this server")),
+            Err(e) => {
+                tracing::error!("Checking a sticker for {channel_id}: {e}");
+                return Err(Refused::not_saved());
+            }
+        }
+    }
+
+    let id = uuid::Uuid::new_v4().to_string();
+    let db = &state.db;
+    let sender = sender_id.to_string();
+    let make = || async move {
+        match poll {
+            Some(poll) => store_poll(db, id, channel_id, sender, poll).await,
+            None => {
+                let message = Message {
+                    id,
+                    channel_id,
+                    sender_id: sender,
+                    content,
+                    created_at: chrono::Utc::now().to_rfc3339(),
+                    edited_at: None,
+                    embeds: None,
+                    suppress_embeds: false,
+                    pinned_at: None,
+                    pinned_by: None,
+                    forward: None,
+                    poll: None,
+                };
+                store(db, message, &attachment_ids).await
+            }
+        }
     };
 
     let Some(nonce) = nonce else {
-        let sent = store(&state.db, message, &attachment_ids)
-            .await
-            .ok_or_else(Refused::not_saved)?;
-        deliver(state, &sent, None).await;
-        return Ok(Sent::New(sent));
+        let fresh = make().await.ok_or_else(Refused::not_saved)?;
+        deliver(state, &fresh, None).await;
+        return Ok(Sent::New(fresh.sent));
     };
 
     let stored = state
@@ -163,28 +235,27 @@ pub async fn send(
         .claim(sender_id, &nonce, state.config.send_nonce_ttl);
     let mut fresh = None;
     let fresh_slot = &mut fresh;
-    let db = &state.db;
     let id = stored
         .get_or_init(|| async move {
-            let sent = store(db, message, &attachment_ids).await?;
-            let id = sent.message.id.clone();
-            *fresh_slot = Some(sent);
+            let made = make().await?;
+            let id = made.sent.message.id.clone();
+            *fresh_slot = Some(made);
             Some(id)
         })
         .await
         .clone();
-    if let Some(sent) = fresh {
-        deliver(state, &sent, Some(nonce)).await;
-        return Ok(Sent::New(sent));
+    if let Some(fresh) = fresh {
+        deliver(state, &fresh, Some(nonce)).await;
+        return Ok(Sent::New(fresh.sent));
     }
 
     let Some(id) = id else {
         state.sent_nonces.forget(sender_id, &nonce, &stored);
         return Err(Refused::not_saved());
     };
-    match message_with_attachments(&state.db, &id).await {
+    match message_with_attachments(&state.db, &id, sender_id).await {
         Ok(Some(sent)) => Ok(Sent::Again(sent)),
-        // Deleted since by its author.
+        // Deleted since.
         Ok(None) => Err(Refused::new(StatusCode::NOT_FOUND, "Message not found")),
         Err(e) => {
             tracing::error!("Loading message {id} for a repeated send: {e}");
@@ -193,13 +264,16 @@ pub async fn send(
     }
 }
 
-/// Sends a message just stored to the channel's subscribers and pushes it to the members away
-/// (crate::push), then unfurls its links.
-async fn deliver(state: &Arc<AppState>, sent: &MessageWithAttachments, nonce: Option<String>) {
-    let message = &sent.message;
+/// Sends a message just stored to the channel's subscribers (its thread's line first) and pushes
+/// it to the members away (crate::push), then unfurls its links or times its poll.
+async fn deliver(state: &Arc<AppState>, fresh: &Fresh, nonce: Option<String>) {
+    let message = &fresh.sent.message;
+    if let Some(activity) = &fresh.thread {
+        threads::announce_message(state, activity).await;
+    }
     let event = ServerEvent::Message {
-        message: message.clone(),
-        attachments: sent.attachments.clone(),
+        message: Box::new(message.clone()),
+        attachments: fresh.sent.attachments.clone(),
         nonce,
     };
     state
@@ -207,29 +281,58 @@ async fn deliver(state: &Arc<AppState>, sent: &MessageWithAttachments, nonce: Op
         .broadcast_channel(&message.channel_id, &event, None)
         .await;
     crate::push::Push::channel_message(state, message);
-    unfurl_in_background(
-        state,
-        message.id.clone(),
-        message.channel_id.clone(),
-        message.content.clone(),
-    );
+    match &fresh.poll_ends {
+        Some(ends_at) => polls::schedule(state, message.id.clone(), ends_at.clone()),
+        None => unfurl_in_background(
+            state,
+            message.id.clone(),
+            message.channel_id.clone(),
+            message.content.clone(),
+        ),
+    }
 }
 
-/// Saves the message, indexes it for search and claims the sender's pending uploads as its
-/// attachments. A failure is logged and stores nothing.
-async fn store(
-    db: &SqlitePool,
-    message: Message,
-    attachment_ids: &[String],
-) -> Option<MessageWithAttachments> {
+/// Saves a text message, indexes it for search, claims the sender's pending uploads as its
+/// attachments and counts it in its thread. A failure is logged and stores nothing.
+async fn store(db: &SqlitePool, message: Message, attachment_ids: &[String]) -> Option<Fresh> {
     let stored = store_message(db, &message, attachment_ids).await;
     match stored {
-        Ok(attachments) => Some(MessageWithAttachments {
-            message,
-            attachments,
+        Ok((attachments, thread)) => Some(Fresh {
+            sent: MessageWithAttachments {
+                message,
+                attachments,
+                thread: None,
+            },
+            thread,
+            poll_ends: None,
         }),
         Err(e) => {
             tracing::error!("Saving message in {}: {e}", message.channel_id);
+            None
+        }
+    }
+}
+
+/// Saves a poll (crate::polls::create). A failure is logged and stores nothing.
+async fn store_poll(
+    db: &SqlitePool,
+    id: String,
+    channel_id: String,
+    sender_id: String,
+    poll: ValidPoll,
+) -> Option<Fresh> {
+    match polls::create(db, id, channel_id, sender_id, poll).await {
+        Ok(message) => Some(Fresh {
+            poll_ends: message.poll.as_ref().map(|p| p.ends_at.clone()),
+            sent: MessageWithAttachments {
+                message,
+                attachments: Vec::new(),
+                thread: None,
+            },
+            thread: None,
+        }),
+        Err(e) => {
+            tracing::error!("Saving a poll: {e}");
             None
         }
     }
@@ -239,7 +342,7 @@ async fn store_message(
     db: &SqlitePool,
     message: &Message,
     attachment_ids: &[String],
-) -> sqlx::Result<Vec<crate::models::Attachment>> {
+) -> sqlx::Result<(Vec<crate::models::Attachment>, Option<threads::Activity>)> {
     let mut tx = db.begin().await?;
     sqlx::query("INSERT INTO messages (id, channel_id, sender_id, content, created_at) VALUES (?, ?, ?, ?, ?)")
         .bind(&message.id)
@@ -272,8 +375,9 @@ async fn store_message(
             .fetch_all(&mut *tx)
             .await?;
     }
+    let thread = threads::record_message(&mut tx, message).await?;
     tx.commit().await?;
-    Ok(attachments)
+    Ok((attachments, thread))
 }
 
 /// Unfurls a message's links after it has gone out, then stores its embeds and
