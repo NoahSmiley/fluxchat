@@ -248,4 +248,27 @@ describe("review 3 PoCs", () => {
     const read = secret ? await readOrNull(secret.ciphertext, await conversationKey(evil, server.user("alice").current!)) : null;
     expect({ warned: mac.account.notices.has("bob"), read }).toEqual({ warned: true, read: null });
   });
+
+  it("R3-5. the server shows Alice's own words to her as Bob's, and replays them later: a message names neither its sender nor its place", async () => {
+    const server = new FakeServer();
+    server.dm(DM, "alice", "bob");
+    const mac = new Computer(server, "Mac");
+    const pc = new Computer(server, "Bob's PC");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    await pc.signIn("bob");
+    await pc.account.setUp(generateRecoveryKey());
+    const sent = await mac.send(DM, "bob", "I'll lend you the $500, and you pay me back on Friday");
+    await server.settle();
+
+    // The server stores Alice's ciphertext again, as sent by Bob, today; and again as Alice's, a
+    // week later. It can't make up text, but it can say who said it and when.
+    const asBob = server.sendDm("bob", DM, sent.ciphertext);
+    const replayed = server.sendDm("alice", DM, sent.ciphertext);
+    const aliceSeesFromBob = await mac.read(asBob, "bob");
+    const bobSeesFromHimself = await pc.read(asBob, "alice");
+    const aliceSeesAgain = await mac.read(replayed, "bob");
+    expect({ aliceSeesFromBob, bobSeesFromHimself, aliceSeesAgain })
+      .toEqual({ aliceSeesFromBob: expect.stringMatching(/^\[/), bobSeesFromHimself: expect.stringMatching(/^\[/), aliceSeesAgain: expect.stringMatching(/^\[/) });
+  });
 });
