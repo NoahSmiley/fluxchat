@@ -1913,7 +1913,9 @@ export class DMKeyAccount {
 
   /** A new backup version was written (dm_key_backup_changed). */
   backupChanged(version: number): Promise<void> {
-    if (this.local && this.mode === "ready" && version <= this.local.version) return Promise.resolve();
+    // An older number is news too while the server is off this computer's line (gone back):
+    // another computer put its version back, or changed the account key since.
+    if (this.local && this.mode === "ready" && version <= this.local.version && !this.serverBehind && this.alert !== "untrusted-backup") return Promise.resolve();
     return this.start();
   }
 
