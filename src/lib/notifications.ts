@@ -2,7 +2,8 @@ import { useAuthStore } from "@/stores/auth.js";
 import { useChatStore } from "@/stores/chat/store.js";
 import { useNotifStore } from "@/stores/notifications.js";
 import { dbg } from "./debug.js";
-import { EVERYONE_MENTION_RE, HERE_MENTION_RE, mentionPattern } from "./mention.js";
+import { EVERYONE_MENTION_RE, HERE_MENTION_RE, isUserMentioned, mentionPattern } from "./mention.js";
+import { stickerLabel } from "./stickers.js";
 
 function isDoNotDisturb(): boolean {
   const userId = useAuthStore.getState().user?.id;
@@ -35,8 +36,10 @@ export function playMessageSound() {
   }
 }
 
-export function showDesktopNotification(title: string, text: string) {
+export function showDesktopNotification(title: string, content: string) {
   if (isDoNotDisturb()) return;
+  // A sticker says "Sticker: wave", not its token.
+  const text = stickerLabel(content) ?? content;
   const body = text.length > 100 ? text.slice(0, 100) + "..." : text;
   import("@tauri-apps/plugin-notification")
     .then(async ({ isPermissionGranted, sendNotification }) => {
@@ -79,4 +82,23 @@ export function shouldNotifyChannel(
     : null;
   if (reason) dbg("notif", `shouldNotify=true reason=${reason} channel=${channelId}`);
   return reason !== null;
+}
+
+/**
+ * Whether a message in a thread should notify: any in a thread you follow, otherwise only one that
+ * mentions you. Its channel's and category's mutes, the channel set to nothing, and do not
+ * disturb silence it, as they do the channel.
+ */
+export function shouldNotifyThread(
+  channelId: string,
+  categoryId: string | null | undefined,
+  content: string,
+  followed: boolean,
+  selfUsername?: string,
+): boolean {
+  if (isDoNotDisturb()) return false;
+  const notif = useNotifStore.getState();
+  if (notif.isChannelMuted(channelId) || (categoryId && notif.isCategoryMuted(categoryId))) return false;
+  if (notif.getEffectiveChannelSetting(channelId, categoryId) === "none") return false;
+  return followed || (!!selfUsername && isUserMentioned(content, selfUsername));
 }

@@ -55,6 +55,14 @@ export function formatShortDateTime(date: Date | string, locale?: string): strin
   return formatter("short", locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(date));
 }
 
+/** "Dec 3", or "Dec 3, 2025" in another year: the day where a list has no dividers (the audit log). */
+export function formatShortDate(date: Date | string, now: Date = new Date(), locale?: string): string {
+  const d = new Date(date);
+  return (d.getFullYear() === now.getFullYear()
+    ? formatter("day", locale, { month: "short", day: "numeric" })
+    : formatter("day-year", locale, { month: "short", day: "numeric", year: "numeric" })).format(d);
+}
+
 /** A key for the local calendar day, e.g. "2026-12-03". */
 export function dayKey(date: Date | string): string {
   const d = new Date(date);

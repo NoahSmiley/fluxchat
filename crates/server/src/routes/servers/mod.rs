@@ -5,7 +5,7 @@ mod rooms;
 pub use channels::{
     create_channel, delete_channel, list_channels, reorder_channels, update_channel,
 };
-pub use members::{list_members, update_member_role};
+pub use members::{list_members, remove_member, update_member_role};
 pub use rooms::{accept_knock, invite_to_room, move_user};
 
 use axum::{
@@ -16,6 +16,7 @@ use axum::{
 use serde::Deserialize;
 use std::sync::Arc;
 
+use crate::audit::{self, Action, Target};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::membership;
@@ -62,12 +63,27 @@ pub async fn update_server(
 
     if let Some(name) = body.name {
         crate::validation::validate_server_name(&name).map_err(AppError::bad_request)?;
-        server.name = name.trim().to_string();
+        let old_name = std::mem::replace(&mut server.name, name.trim().to_string());
         sqlx::query("UPDATE servers SET name = ? WHERE id = ?")
             .bind(&server.name)
             .bind(&server_id)
             .execute(&state.db)
             .await?;
+        let mut changes = audit::Changes::new();
+        audit::change(&mut changes, "name", &*old_name, &*server.name);
+        if !changes.is_empty() {
+            let target = Target::new("server", &server_id, &old_name);
+            let action = Action::ServerUpdate;
+            audit::record(
+                &state.db,
+                &server_id,
+                &user.id,
+                action,
+                target,
+                Some(changes.into()),
+            )
+            .await;
+        }
     }
 
     state
@@ -93,18 +109,6 @@ pub async fn leave_server(
         ));
     }
 
-    sqlx::query("DELETE FROM memberships WHERE user_id = ? AND server_id = ?")
-        .bind(&user.id)
-        .bind(&server_id)
-        .execute(&state.db)
-        .await?;
-
-    state
-        .gateway
-        .broadcast_all(&ServerEvent::MemberLeft {
-            server_id,
-            user_id: user.id,
-        })
-        .await;
+    members::depart(&state, &server_id, &user.id).await?;
     Ok(StatusCode::NO_CONTENT)
 }

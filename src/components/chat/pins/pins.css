@@ -1,0 +1,145 @@
+/* ── Pins: the channel header's list of pinned messages ── */
+.ui-popover.pins-popover {
+  width: 420px;
+  max-width: calc(100vw - var(--space-4));
+  max-height: min(640px, calc(100vh - 96px));
+}
+
+.pins-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: var(--space-1) 0;
+  list-style: none;
+}
+
+/* One pin: avatar, then who and when, the text and the files. Hairlines between pins. */
+.pin {
+  position: relative;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  column-gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  cursor: pointer;
+}
+.pin + .pin {
+  border-top: 1px solid var(--border);
+}
+.pin:hover,
+.pin:focus-within {
+  background: var(--bg-hover);
+}
+
+.pin-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.pin-header {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  /* Room for the actions. */
+  padding-right: 64px;
+}
+
+.pin-author {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.pin-time {
+  flex-shrink: 0;
+  font-size: var(--font-xs);
+  line-height: var(--leading-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  cursor: default;
+}
+
+/* The message's own text, a step smaller than in the list. */
+.msg-body.pin-body {
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+}
+
+/* Jump, and Unpin for admins: on hover, or with focus inside. */
+.pin-actions {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  display: flex;
+  gap: var(--space-0-5);
+  opacity: 0;
+}
+.pin:hover .pin-actions,
+.pin:focus-within .pin-actions {
+  opacity: 1;
+}
+
+/* Loading, couldn't load, or nothing pinned: one line. */
+.pins-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  min-height: 88px;
+  margin: 0;
+  padding: var(--space-4);
+  font-size: var(--font-md);
+  line-height: var(--leading-md);
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+/* ── A pinned message's mark, after its text (and "edited") ── */
+.msg-pinned {
+  display: inline-flex;
+  margin-left: var(--space-1);
+  vertical-align: -1px;
+  color: var(--text-muted);
+  cursor: default;
+}
+.msg-pinned svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* ── A notice over the bottom of the messages (a jump that found nothing, a refusal) ── */
+.chat-notice {
+  position: absolute;
+  left: var(--msg-pad-x);
+  right: var(--msg-pad-x);
+  bottom: var(--space-2);
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  --ui-y: var(--travel-sm);
+  animation: ui-in var(--dur-2) var(--ease-out);
+}
+/* Above "Jump to present" (36px tall) when that shows. */
+.msg-jump ~ .chat-notice {
+  bottom: calc(var(--space-2) * 2 + 36px);
+}
+.chat-notice-text {
+  display: flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--bg-tertiary);
+  box-shadow: var(--shadow-popover);
+  font-size: var(--font-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-primary);
+  white-space: nowrap;
+}

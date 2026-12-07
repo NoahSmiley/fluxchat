@@ -34,6 +34,10 @@ const SCALERS: usize = 2;
 /// A scaled copy being made: its file, or `None` if it couldn't be.
 type Scaling = Shared<BoxFuture<'static, Option<PathBuf>>>;
 
+/// GIF media (crate::gifs): any image or video, registered from its provider's answer without
+/// being fetched, and streamed through from the address as given on request, never kept.
+pub const STREAM: &str = "stream";
+
 #[derive(sqlx::FromRow)]
 pub struct MediaRow {
     pub id: String,
@@ -246,6 +250,48 @@ impl MediaStore {
             return None;
         }
         mp4_size(&read_prefix(fetched.response, VIDEO_PROBE_BYTES).await)
+    }
+
+    /// Registers GIF media (`STREAM`) without fetching them: (address, type, width, height).
+    /// Returns each registered address's id; one that can't be recorded is left out.
+    pub async fn register_streams(
+        &self,
+        media: &[(&str, &str, u32, u32)],
+    ) -> HashMap<String, String> {
+        let mut ids = HashMap::new();
+        let Ok(mut tx) = self.db.begin().await else {
+            return ids;
+        };
+        let now = chrono::Utc::now().to_rfc3339();
+        for &(url, content_type, width, height) in media {
+            let fresh = uuid::Uuid::new_v4().simple().to_string();
+            let id: Option<String> = sqlx::query_scalar(
+                "INSERT INTO embed_media (id, url, kind, content_type, width, height, fetched_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT(url) DO UPDATE SET kind = excluded.kind, content_type = excluded.content_type,
+                    width = excluded.width, height = excluded.height, fetched_at = excluded.fetched_at
+                 RETURNING id",
+            )
+            .bind(&fresh)
+            .bind(url)
+            .bind(STREAM)
+            .bind(content_type)
+            .bind(width)
+            .bind(height)
+            .bind(&now)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| tracing::warn!("Registering GIF media: {e}"))
+            .ok();
+            if let Some(id) = id {
+                ids.insert(url.to_string(), id);
+            }
+        }
+        if let Err(e) = tx.commit().await {
+            tracing::warn!("Registering GIF media: {e}");
+            ids.clear();
+        }
+        ids
     }
 
     async fn upsert(

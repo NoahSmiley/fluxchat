@@ -99,26 +99,57 @@
   is (which a removed computer's fresh sign-in could otherwise use to send as the account). The 0.6
   app still shows them as sent, and its user isn't told. Everyone is to update.
 - Anyone with an Athion account can sign in and join; there is no invite or allow-list since the
-  whitelist routes were removed.
+  whitelist routes were removed. Someone who left or was removed can't come back at all, since
+  sign-in never re-adds an existing account.
+- Server-wide gateway events (presence, who is in which room, channel and room names, member and
+  role changes) go to every signed-in connection, so someone who left or was removed still gets
+  them. They should go to the server's members only. Channel messages already stop.
+- Messages from someone who left or was removed show the start of their id instead of a name: the
+  app names authors from the member list, which has only current members.
+- Someone who left or was removed while their app was closed opens it to the loading spinner, which
+  stays: with no server the main view has nothing to show until they open Direct messages. (With
+  the app open, they land in Direct messages.)
+- Message formatting is drawn by the app, so 0.6 apps show the marks as typed, a spoiler's text in
+  the open included (in the list, their notifications and the reply quotes they write; newer apps
+  hide a spoiler in such a quote when they show it).
+- A deleted sticker's upload stays on disk and at its address, as a deleted custom emoji's does.
+- GIFs through KLIPY wait for KLIPY's written approval: its terms forbid a server calling its API and
+  streaming its media, as Flux does, unless it approves (docs.klipy.com/integration-requirements).
+  The KLIPY client has only met a local server shaped like KLIPY's documented API, never KLIPY.
+  Then: a production key with ads left off, and `GIF_PROVIDER=klipy` and `GIF_API_KEY` on the server
+  (README, "GIFs").
+- A GIF sent in a DM shows its animation to its sender only in the app that sent it, until it
+  restarts (it is kept in memory); elsewhere the sender sees the tile, as the other person does.
 
 ## Features
 
+- Message formatting: Mod+B, Mod+I and Mod+U work in the composer only, not while editing a message
+  in place (`MessageEditor`).
 - Sessions page listing the devices an account is signed in on, with sign-out per device. Per-device
   settings such as soundboard volume could live there instead of in localStorage.
 - One voice connection per account: joining a room from a second device disconnects the first.
-- Pins for text channels and DMs. Replies exist, as a quote of the message; they could also link to
-  the original and jump to it.
+- Pins in DMs (text channels have them). Both people would pin; the server would keep which message
+  and when, never what it says, and the list would be decrypted in the app (`src/stores/dm`).
+- Replies exist, as a quote of the message; they could also link to the original and jump to it
+  (`jumpToMessage` in `src/stores/chat/jump.ts` does the jumping).
 - Links to channels and messages: copy one from the context menu, and pasted links render as tags
   that jump to the target.
 - Nicknames per community, which members can set for each other.
 - Richer profiles: join date, connected accounts, bio.
 - Context menus on people in the member list and on message authors (profile, call, nickname, and
-  ban for admins). Messages already have one (react, reply, copy, edit, delete), but no "Copy
+  Remove for admins, which is only in Settings, Members for now). Messages already have one (react, reply, copy, edit, delete), but no "Copy
   message link"; people in voice rooms have one (volume, and Move to for admins).
 - Admins can remove reactions.
 - DM calls, possibly group DMs as temporary end-to-end encrypted rooms.
 - Large files: expiring shares or owner approval above a size limit.
 - Uploaded audio files as a source in listening sessions, next to Spotify and YouTube.
-- Community events (polls, movie nights, drinking games) and small in-channel polls.
+- Community events (movie nights, drinking games). Polls exist in channels (docs/ARCHITECTURE.md,
+  "Polls"); DMs have none, since the server can't count what it can't read.
 - Recheck notification settings for channels nested in categories, which were reported as not
   inheriting correctly.
+- Threads: a search result or a forward from a thread opens the thread beside its channel
+  (`jumpToMessage`), but the panel doesn't yet bring the message into view; a thread can't be muted on its own (its channel's mute and
+  notification setting cover it); following or unfollowing on one computer reaches the user's
+  others when they reconnect; the message a thread started from shows in its panel without its
+  reactions. Threads in DMs would have to be end-to-end encrypted like the DMs, and the server
+  couldn't name or count them; threads are channels only for now.

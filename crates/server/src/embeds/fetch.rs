@@ -68,8 +68,22 @@ impl Fetcher {
     /// GETs `url`, following up to five redirects, each checked anew. `None` if
     /// any hop is refused or fails. Error statuses are returned, not refused.
     pub async fn get(&self, url: &url::Url, request: &Request<'_>) -> Option<Fetched> {
+        self.get_within(url, request, &|_| true).await
+    }
+
+    /// As `get`, but every hop, the first included, must also be one `allowed` takes: a redirect
+    /// anywhere else is refused (GIF media stay on their provider's media hosts, crate::gifs).
+    pub async fn get_within(
+        &self,
+        url: &url::Url,
+        request: &Request<'_>,
+        allowed: &(dyn Fn(&url::Url) -> bool + Sync),
+    ) -> Option<Fetched> {
         let mut url = url.clone();
         for _ in 0..=MAX_REDIRECTS {
+            if !allowed(&url) {
+                return None;
+            }
             let addr = self.public_address(&url).await?;
             let mut client = reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())

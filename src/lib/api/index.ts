@@ -1,9 +1,10 @@
 import type {
-  Attachment, Channel, CreateChannelRequest, CustomEmoji, DMChannel, DMMessage, Embed, EmojiFavorites,
-  ListeningSession, MemberRole, MemberWithUser, Message, MessagesPage, PaginatedResponse, ProfileUpdate, QueueItem, Reaction,
-  ReorderItem, Server, ServerWithRole, SessionUser, SoundboardSound, SpotifyAccount, SpotifyTrack,
+  Attachment, Channel, CreateChannelRequest, CustomEmoji, DMChannel, DMMessage, Embed, EmojiFavorites, Gif, GifPage, GifStatus,
+  ListeningSession, MemberRole, MemberWithUser, Message, MessagesPage, PaginatedResponse, Poll, ProfileUpdate, QueueItem, Reaction,
+  ReorderItem, Server, ServerWithRole, SessionUser, SoundboardSound, SpotifyAccount, SpotifyTrack, Sticker, Thread,
   UpdateChannelRequest, UpdateServerRequest, UserProfile, YouTubeTrack
 } from "@/types/shared.js";
+import type { AuditLogPage } from "@/types/shared.js";
 import { API_BASE } from "@/lib/serverUrl.js";
 import { authHeaders, cursorQuery, del, get, getStoredToken, patch, post, put, setStoredToken } from "./base.js";
 
@@ -257,3 +258,93 @@ export const favoriteSoundboardSound = (serverId: string, soundId: string) =>
 
 export const unfavoriteSoundboardSound = (serverId: string, soundId: string) =>
   del(`/servers/${serverId}/soundboard/${soundId}/favorite`);
+
+// ── Pins, and jumping to a message ──
+
+/** A channel's pinned messages, the latest pin first. */
+export const getPins = (channelId: string) => get<Message[]>(`/channels/${channelId}/pins`);
+
+/**
+ * Every message before `cursor` (the oldest one held, or none: from the newest) back to the time
+ * `backTo`, and a few before it, oldest first: at most 1000, the newest of them, so it always joins
+ * on to what is held. `cursor` and `hasMore` work as for a page.
+ */
+export function getMessagesBackTo(channelId: string, cursor: string | null, backTo: string) {
+  const params = new URLSearchParams({ back_to: backTo });
+  if (cursor) params.set("cursor", cursor);
+  return get<MessagesPage>(`/channels/${channelId}/messages?${params}`);
+}
+// Polls.
+
+/** A poll as you may see it now: asked for when its time is up and the results haven't come. */
+export const getPoll = (messageId: string) => get<Poll>(`/messages/${messageId}/poll`);
+
+// Stickers: the server's set, changed by its admins.
+
+export const getStickers = (serverId: string) => get<Sticker[]>(`/servers/${serverId}/stickers`);
+
+export const createSticker = (serverId: string, sticker: { name: string; attachmentId: string }) =>
+  post<Sticker>(`/servers/${serverId}/stickers`, sticker);
+
+export const renameSticker = (serverId: string, stickerId: string, name: string) =>
+  patch<Sticker>(`/servers/${serverId}/stickers/${stickerId}`, { name });
+
+export const deleteSticker = (serverId: string, stickerId: string) => del(`/servers/${serverId}/stickers/${stickerId}`);
+
+// GIFs: through the server's provider, which holds the key.
+
+export const getGifStatus = () => get<GifStatus>("/gifs");
+
+export const getTrendingGifs = (page = 1) => get<GifPage>(`/gifs/trending?page=${page}`);
+
+export const searchGifs = (q: string, page = 1) => get<GifPage>(`/gifs/search?q=${encodeURIComponent(q)}&page=${page}`);
+
+export const getGifFavorites = () => get<{ ids: string[]; gifs: Gif[] }>("/me/gif-favorites");
+
+export const addGifFavorite = (id: string) => post("/me/gif-favorites", { id });
+
+export const removeGifFavorite = (id: string) => del(`/me/gif-favorites/${encodeURIComponent(id)}`);
+
+/** As a GIF is sent in a channel (never a DM): the provider hears of it, and its embed is ready. */
+export const shareGif = (id: string, q: string) => post<{ url: string }>("/gifs/share", { id, q });
+
+// Threads (src/stores/chat/threads.ts).
+
+export const createThread = (channelId: string, messageId: string, name: string) =>
+  post<Thread>(`/channels/${channelId}/threads`, { messageId, name });
+
+/** The server's active threads, or with `archived` a page of its archived ones; one channel's with `channelId`. */
+export function getThreads(serverId: string, options: { channelId?: string; archived?: boolean; before?: string } = {}) {
+  const params = new URLSearchParams();
+  if (options.channelId) params.set("channel_id", options.channelId);
+  if (options.archived) params.set("archived", "true");
+  if (options.before) params.set("before", options.before);
+  const query = params.toString();
+  return get<PaginatedResponse<Thread>>(`/servers/${serverId}/threads${query ? `?${query}` : ""}`);
+}
+
+/** A thread, whether you follow it, and the message it started from (null once deleted). */
+export const getThread = (threadId: string) => get<Thread & { starterMessage: Message | null }>(`/threads/${threadId}`);
+
+export const renameThread = (threadId: string, name: string) => patch<Thread>(`/threads/${threadId}`, { name });
+
+export const deleteThread = (threadId: string) => del(`/threads/${threadId}`);
+
+export const followThread = (threadId: string) => put(`/threads/${threadId}/follow`);
+
+export const unfollowThread = (threadId: string) => del(`/threads/${threadId}/follow`);
+
+// ── Moderation ──
+
+/** An admin takes someone out of the server. */
+export const removeMember = (serverId: string, userId: string) => del(`/servers/${serverId}/members/${userId}`);
+
+/** A page of the server's audit log (admins only): `actions` narrows it to those, `actorId` to who acted. */
+export function getAuditLog(serverId: string, { actions, actorId, cursor }: { actions?: readonly string[]; actorId?: string; cursor?: number } = {}) {
+  const params = new URLSearchParams();
+  if (actions?.length) params.set("action", actions.join(","));
+  if (actorId) params.set("actor", actorId);
+  if (cursor !== undefined) params.set("cursor", String(cursor));
+  const query = params.toString();
+  return get<AuditLogPage>(`/servers/${serverId}/audit-log${query ? `?${query}` : ""}`);
+}

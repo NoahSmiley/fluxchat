@@ -4,9 +4,11 @@ use axum::{
     Json,
 };
 use serde::Deserialize;
+use serde_json::json;
 use std::sync::Arc;
 
 use super::channels::{can_manage, find_channel};
+use crate::audit::{self, Action, Target};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::membership;
@@ -122,31 +124,38 @@ pub async fn move_user(
 ) -> AppResult<StatusCode> {
     membership::require_admin(&state.db, &user.id, &server_id).await?;
 
-    if find_channel(&state.db, &server_id, &channel_id)
+    let source = find_channel(&state.db, &server_id, &channel_id)
         .await?
-        .is_none()
-    {
-        return Err(AppError::not_found("Source channel not found"));
-    }
+        .ok_or_else(|| AppError::not_found("Source channel not found"))?;
     let target = find_channel(&state.db, &server_id, &body.target_channel_id)
         .await?
         .ok_or_else(|| AppError::not_found("Target channel not found"))?;
 
-    let in_channel = state
+    let Some(moved) = state
         .gateway
         .voice_channel_participants(&channel_id)
         .await
-        .iter()
-        .any(|p| p.user_id == body.user_id);
-    if !in_channel {
+        .into_iter()
+        .find(|p| p.user_id == body.user_id)
+    else {
         return Err(AppError::bad_request("User is not in the source channel"));
-    }
+    };
     state
         .gateway
         .grant_room_pass(&target.id, &body.user_id)
         .await;
     if target.id != channel_id {
         crate::ws::handler::remove_from_voice(&state, &channel_id, &body.user_id).await;
+        let rooms = json!({ "fromId": source.id, "from": source.name, "toId": target.id, "to": target.name });
+        audit::record(
+            &state.db,
+            &server_id,
+            &user.id,
+            Action::MemberMove,
+            Target::new("member", &body.user_id, &moved.username),
+            Some(rooms),
+        )
+        .await;
     }
 
     state

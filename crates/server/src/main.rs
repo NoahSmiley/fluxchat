@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 use tower_http::set_header::SetResponseHeaderLayer;
 
-use flux_server::{config::Config, db, profile_images, routes, AppState};
+use flux_server::{audit, config::Config, db, polls, profile_images, routes, AppState};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -50,11 +50,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("Removed {stale_rooms} stale room(s)");
     }
 
+    // Audit log entries are kept for 90 days: swept now and every few hours.
+    audit::spawn_sweeper(db.clone());
+
     routes::youtube::log_yt_dlp_version().await;
 
     let addr = format!("{}:{}", config.host, config.port);
     let cors = flux_server::cors::layer(&config.cors_origins);
     let state = Arc::new(AppState::new(db, config)?);
+
+    // Polls end on timers that live in memory: the open ones get theirs again.
+    match polls::resume(&state).await {
+        Ok(0) => {}
+        Ok(open) => tracing::info!("Timing {open} open poll(s)"),
+        Err(e) => tracing::warn!("timing open polls: {e}"),
+    }
 
     // Embed images nobody has asked for in a month leave the disk; they are
     // fetched again if they are.
@@ -72,6 +82,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
+    // Threads without a message for a while are archived (crate::threads).
+    flux_server::threads::spawn_archiver(state.clone());
     let app = routes::build_router(state)
         .layer(cors)
         .layer(SetResponseHeaderLayer::overriding(

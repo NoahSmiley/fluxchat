@@ -1,19 +1,25 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { AtSign, ClipboardPaste, Paperclip, SendHorizontal, Smile, X } from "lucide-react";
-import type { PresenceStatus } from "@/types/shared.js";
+import { AtSign, ChartBarBig, ClipboardPaste, Paperclip, Plus, SendHorizontal, Smile, X } from "lucide-react";
+import type { Gif, PresenceStatus } from "@/types/shared.js";
 import { useChatStore } from "@/stores/chat/index.js";
 import { useUIStore } from "@/stores/ui.js";
 import { gateway } from "@/lib/ws.js";
-import { Avatar, ContextMenu, IconButton, Popover, type AvatarStatus } from "@/components/ui/index.js";
+import { Avatar, ContextMenu, DropdownMenu, IconButton, Popover, isMac, type AvatarStatus } from "@/components/ui/index.js";
 import {
   getCharOffset, getDivPlainText, getTextBeforeCursor, insertLineBreak, setCursorAtOffset, setEditableText, twemojifyKeepingCaret,
 } from "@/lib/contentEditable.js";
 import { EmojiGlyph } from "@/components/EmojiGrid.js";
+import type { PickerTab } from "@/components/picker/PickerTabs.js";
+import { stickerToken } from "@/lib/stickers.js";
+import { shareGif } from "@/lib/api/index.js";
+import { sentInDm, useGifStore } from "@/stores/gifs.js";
+import { GifIcon } from "./gifs/GifIcon.js";
 import { emojiSuggestions, findTrigger, type Trigger } from "./autocomplete.js";
 import { SuggestionList, type Suggestion } from "./SuggestionList.js";
 import { useChatUi } from "./chatUiStore.js";
 import { composeReply, snippetOf } from "./renderMessage.js";
+import { applyFormatShortcut } from "./formatting/composerShortcuts.js";
 
 const EmojiPicker = lazy(() => import("@/components/EmojiPicker.js"));
 
@@ -42,6 +48,8 @@ export interface ComposerProps {
   hasAttachments?: boolean;
   /** Enables the attach button and pasting files. */
   onAttach?: (files: File[]) => void;
+  /** Polls (channels only): the attach button becomes a "+" menu with Upload a file and Create poll. */
+  onCreatePoll?: () => void;
   /** People to @mention. Omit to turn mentions off. */
   mentionables?: Mentionable[];
   /** The conversation's people, so a quote of a reply quotes only the reply (renderMessage's parseReply). */
@@ -54,6 +62,13 @@ export interface ComposerProps {
   top?: ReactNode;
   /** The line above the composer: who is typing. While the gateway is down it says so instead. */
   status?: ReactNode;
+  /**
+   * The picker's Stickers and GIFs tabs: a sticker or GIF goes out at once, on its own (the draft
+   * stays), with the reply quote when replying. `where` it goes (a GIF sent in a channel is shared
+   * with the provider first; one sent in a DM never is); `send` when it can't go as onSend sends
+   * (a channel's onSend also takes the waiting uploads).
+   */
+  expressions?: { where: "channel" | "dm"; send?: (text: string) => boolean | void | Promise<boolean | void> };
 }
 
 const gatewayDown = () => gateway.getStatus() === "down";
@@ -71,11 +86,14 @@ const SPECIAL: { special: "everyone" | "here"; description: string }[] = [
  * the field, driven by the arrow keys while focus stays in the text.
  */
 export function Composer({
-  draftKey, placeholder, onSend, hasAttachments = false, onAttach, mentionables, memberNames, onTyping, onStopTyping, onEditLast, top, status,
+  draftKey, placeholder, onSend, hasAttachments = false, onAttach, onCreatePoll, mentionables, memberNames, onTyping, onStopTyping, onEditLast, top, status,
+  expressions,
 }: ComposerProps) {
   const customEmojis = useChatStore((s) => s.customEmojis);
   const { spellcheck, showSendButton } = useUIStore(useShallow((s) => ({ spellcheck: s.spellcheck, showSendButton: s.showSendButton })));
-  const { reply, replyPing, focusTick } = useChatUi(useShallow((s) => ({ reply: s.reply, replyPing: s.replyPing, focusTick: s.focusTick })));
+  const { reply, replyPing, focusTick, focusKey } = useChatUi(useShallow((s) => ({
+    reply: s.reply, replyPing: s.replyPing, focusTick: s.focusTick, focusKey: s.focusKey,
+  })));
   // The stores' actions never change, so they are read where they're used.
   const { setSpellcheck, setShowSendButton } = useUIStore.getState();
   const { cancelReply, setReplyPing } = useChatUi.getState();
@@ -91,7 +109,13 @@ export function Composer({
   /** What's being completed, and where its suggestions open: the composer's top edge. */
   const [trigger, setTrigger] = useState<{ trigger: Trigger; anchor: Pick<DOMRect, "left" | "top" | "right" | "bottom"> } | null>(null);
   const [active, setActive] = useState(0);
-  const [pickerAnchor, setPickerAnchor] = useState<HTMLElement | null>(null);
+  const [picker, setPicker] = useState<{ anchor: HTMLElement; tab: PickerTab } | null>(null);
+  // GIFs: members see them only while they are on; admins also while the server needs a key.
+  const gifStatus = useGifStore((s) => s.status);
+  const gifs = !!expressions && !!gifStatus && (gifStatus.enabled || !!gifStatus.keyMissing);
+  useEffect(() => {
+    if (expressions && !useGifStore.getState().status) void useGifStore.getState().loadStatus();
+  }, [expressions]);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [focused, setFocused] = useState(false);
   const [sending, setSending] = useState(false);
@@ -126,11 +150,14 @@ export function Composer({
   }, [draftKey, sync]);
 
   useEffect(() => {
-    if (!focusTick) return;
+    // Asked for another conversation's composer (an open thread's, or the channel's beside it).
+    if (!focusTick || (focusKey !== null && focusKey !== draftKey)) return;
     const field = fieldRef.current;
     if (!field) return;
     field.focus();
     setCursorAtOffset(field, getDivPlainText(field).length);
+    // Only when asked: switching conversations focuses the field on its own (above).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusTick]);
 
   // ── Suggestions ──
@@ -225,6 +252,28 @@ export function Composer({
     sync(next);
   }
 
+  /** A sticker, sent at once on its own, with the reply quote when replying; the draft stays. */
+  async function sendExpression(text: string) {
+    setPicker(null);
+    const send = expressions?.send ?? onSend;
+    const result = await send(replying ? composeReply(replying.author, replying.content, text, replyPing, memberNames) : text);
+    if (result === false) return;
+    if (replying) cancelReply();
+    fieldRef.current?.focus({ preventScroll: true });
+  }
+
+  /**
+   * A GIF is its link. In a channel the provider hears of it first, which also readies the
+   * message's embed (waiting a moment at most); in a DM nobody does, and this app remembers it to
+   * show it from what the picker loaded.
+   */
+  async function sendGif(gif: Gif, query: string) {
+    setPicker(null);
+    if (expressions?.where === "dm") sentInDm.set(gif.url, gif);
+    else await Promise.race([shareGif(gif.id, query).catch(() => {}), new Promise((done) => setTimeout(done, 1500))]);
+    await sendExpression(gif.url);
+  }
+
   async function submit() {
     const field = fieldRef.current;
     const text = textRef.current.replace(/\s+$/, "").replace(/^\n+/, "");
@@ -246,6 +295,14 @@ export function Composer({
 
   function onKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
     if (e.nativeEvent.isComposing) return;
+    // Mod+B, Mod+I, Mod+U mark the selection as Discord does (not the webview's own rich text).
+    const formatted = applyFormatShortcut(e.currentTarget, e, isMac);
+    if (formatted !== null) {
+      e.preventDefault();
+      sync(formatted);
+      if (formatted.trim()) onTyping?.();
+      return;
+    }
     if (suggestionsOpen) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
@@ -346,7 +403,18 @@ export function Composer({
         <div className="composer-row">
           {onAttach && (
             <>
-              <IconButton label="Attach files" icon={<Paperclip />} size="sm" className="composer-attach" onClick={() => fileRef.current?.click()} />
+              {onCreatePoll ? (
+                <DropdownMenu
+                  aria-label="Upload a file or create a poll"
+                  trigger={<IconButton label="Upload a file or create a poll" icon={<Plus />} size="sm" className="composer-attach" />}
+                  items={[
+                    { label: "Upload a file", icon: <Paperclip />, onClick: () => fileRef.current?.click() },
+                    { label: "Create poll", icon: <ChartBarBig />, onClick: onCreatePoll },
+                  ]}
+                />
+              ) : (
+                <IconButton label="Attach files" icon={<Paperclip />} size="sm" className="composer-attach" onClick={() => fileRef.current?.click()} />
+              )}
               <input
                 ref={fileRef}
                 type="file"
@@ -395,13 +463,23 @@ export function Composer({
             />
           </div>
           <div className="composer-actions">
+            {gifs && (
+              <IconButton
+                label="GIFs"
+                icon={<GifIcon />}
+                size="sm"
+                aria-haspopup="dialog"
+                aria-expanded={!!picker}
+                onClick={(e) => setPicker(picker ? null : { anchor: e.currentTarget, tab: "gifs" })}
+              />
+            )}
             <IconButton
               label="Emoji"
               icon={<Smile />}
               size="sm"
               aria-haspopup="dialog"
-              aria-expanded={!!pickerAnchor}
-              onClick={(e) => setPickerAnchor(pickerAnchor ? null : e.currentTarget)}
+              aria-expanded={!!picker}
+              onClick={(e) => setPicker(picker ? null : { anchor: e.currentTarget, tab: "emoji" })}
             />
             {showSendButton && (
               <IconButton
@@ -444,16 +522,22 @@ export function Composer({
         </Popover>
       )}
 
-      {pickerAnchor && (
+      {picker && (
         <Suspense fallback={null}>
           <EmojiPicker
+            key={picker.tab}
             placement="auto"
-            anchor={pickerAnchor}
+            anchor={picker.anchor}
+            extras={expressions && {
+              tab: picker.tab,
+              onSticker: (sticker) => void sendExpression(stickerToken(sticker.id)),
+              onGif: gifs ? (gif, query) => void sendGif(gif, query) : undefined,
+            }}
             onSelect={(emoji) => {
               insertAtCaret(emoji);
-              setPickerAnchor(null);
+              setPicker(null);
             }}
-            onClose={() => setPickerAnchor(null)}
+            onClose={() => setPicker(null)}
           />
         </Suspense>
       )}

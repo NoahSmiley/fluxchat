@@ -361,6 +361,40 @@ pressed; then the site sees the link, as it would if the person opened it. Other
 Channel messages, which the server reads anyway, keep its previews. Nor does a DM show embeds, files or
 an edit time that arrive with it: the server can't read the message, so it would have made them up.
 
+A sticker travels as text too (`<sticker:ID>`), and its image comes from the server, so a DM never
+asks for one sticker's image alone: the first time a DM view has a sticker to show, every image of
+the server's set is asked for at once, and only then is it shown; after that they come from the
+browser's cache. From then on a change to the set is loaded as it happens, so a sticker added later
+isn't first asked for when a DM shows it.
+
+A GIF is sent as its provider's link. Sent in a DM, the provider isn't told (the share call is for
+channels), and the app that sent it shows the animation its picker already loaded, from the
+browser's cache. Anyone else sees a tile with a title read from the link, and nothing about the GIF
+is asked for until they choose Show; then the server is asked for that one link, as a player loads
+only on Play.
+
+## Forwarding
+
+A forward into a DM is sealed by the forwarder's app like any DM (`sendDM` with the conversation to
+send to): the server sees one more DM. A DM carries only text, so a forward is text in a form any app
+reads as it is (`src/components/chat/forward/forwardText.ts`): a line, "Forwarded from noah in
+#general, 2026-12-06 17:41 UTC:", then the original's text quoted, its mentions defused so no app takes
+it as mentioning anyone. This app shows it as a forward's frame. Files stay behind, since a DM shows no
+server files: the dialog says so, and a message with no text can't go into a DM. Who wrote the original,
+where, when and what are the sender's word: the frame says "according to noah" when the sender isn't
+the author, and doesn't jump anywhere.
+
+A forward out of a DM into a channel gives the server what the DM said, so the app asks first: "This
+message is end-to-end encrypted. If you forward it to clips, the server and everyone in clips can read
+it." Then it sends the text it decrypted, with the author's name and where and when it was written, as
+the forward's snapshot (`forward_message` with `snapshot`). Nothing else of the conversation goes:
+no key, no other message. The server can't check any of it. It checks only that the message is in one
+of the forwarder's DMs (and keeps who sent that DM, which it knows), stores the snapshot as told
+(`told`, with the names), and apps show it as the forwarder's word ("according to tim"), with no jump.
+
+From one DM into another the forward stays end to end, and nothing is asked; whose message it was is
+still the forwarder's word.
+
 ## Modes
 
 Worked out on every gateway connection, per account and computer:

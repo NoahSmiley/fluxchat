@@ -45,6 +45,8 @@ pub struct Unfurler {
     fetcher: Fetcher,
     pub media: MediaStore,
     endpoints: Endpoints,
+    /// GIFs: their provider's share links are read through its API (crate::gifs).
+    gifs: Arc<crate::gifs::Gifs>,
     /// Unfurls under way, so links posted together are fetched once.
     pending: Mutex<HashMap<String, Pending>>,
 }
@@ -55,6 +57,7 @@ impl Unfurler {
         media_dir: PathBuf,
         allow: Vec<SocketAddr>,
         endpoints: Endpoints,
+        gifs: Arc<crate::gifs::Gifs>,
     ) -> Self {
         let fetcher = Fetcher::new(allow);
         Self {
@@ -62,6 +65,7 @@ impl Unfurler {
             db,
             fetcher,
             endpoints,
+            gifs,
             pending: Mutex::default(),
         }
     }
@@ -117,6 +121,11 @@ impl Unfurler {
             .collect()
     }
 
+    /// Caches `embed` as what `link` shows, as an unfurl would (a GIF's, as it is sent).
+    pub async fn remember(&self, link: &str, embed: &Embed) {
+        self.store(link.trim(), Some(embed)).await;
+    }
+
     /// `Some(result)` when a fresh result is cached.
     async fn cached(&self, key: &str) -> Option<Option<Embed>> {
         let (data, fetched_at): (Option<String>, String) =
@@ -162,9 +171,13 @@ impl Unfurler {
     }
 
     async fn build(&self, link: &str, url: &url::Url) -> Option<Embed> {
-        let draft = match self.provider(link, url).await {
-            Some(embed) => embed,
-            None => self.generic(url).await?,
+        // A GIF provider's links: read through its API, its pages never fetched.
+        let draft = match self.gifs.unfurl(&self.media, url).await {
+            Some(gif) => gif?,
+            None => match self.provider(link, url).await {
+                Some(embed) => embed,
+                None => self.generic(url).await?,
+            },
         };
         let mut embed = self.resolve_media(draft).await?;
         embed.url = link.to_string();

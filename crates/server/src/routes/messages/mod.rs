@@ -1,5 +1,8 @@
+mod jump;
+mod pins;
 mod search;
 
+pub use pins::list_pins;
 pub use search::search_server_messages;
 
 use axum::{
@@ -14,7 +17,7 @@ use std::sync::Arc;
 use crate::auth::AuthUser;
 use crate::error::AppResult;
 use crate::membership;
-use crate::models::{Attachment, Message, PageQuery, PaginatedResponse, Reaction};
+use crate::models::{Attachment, Message, PaginatedResponse, Reaction};
 use crate::AppState;
 
 #[derive(Serialize)]
@@ -23,6 +26,9 @@ pub struct MessageWithAttachments {
     message: Message,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     attachments: Vec<Attachment>,
+    /// The thread it started (crate::threads), on history pages.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thread: Option<crate::threads::Thread>,
 }
 
 #[derive(Deserialize)]
@@ -32,7 +38,7 @@ pub struct ReactionQuery {
 }
 
 /// Pairs each message with its attachments, loaded in one query.
-async fn with_attachments(
+pub(crate) async fn with_attachments(
     db: &SqlitePool,
     messages: Vec<Message>,
 ) -> sqlx::Result<Vec<MessageWithAttachments>> {
@@ -57,6 +63,7 @@ async fn with_attachments(
         .map(|message| MessageWithAttachments {
             attachments: by_message.remove(&message.id).unwrap_or_default(),
             message,
+            thread: None,
         })
         .collect())
 }
@@ -86,26 +93,40 @@ async fn reactions_for(db: &SqlitePool, ids: &[&str]) -> sqlx::Result<Vec<Reacti
     sql.build_query_as().fetch_all(db).await
 }
 
-/// GET /api/channels/{channelId}/messages
+/// GET /api/channels/{channelId}/messages: a page, or with `back_to` the history back to a
+/// message (jump::load_back_to).
 pub async fn list_messages(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
     Path(channel_id): Path<String>,
-    Query(query): Query<PageQuery>,
+    Query(query): Query<jump::HistoryQuery>,
 ) -> AppResult<Json<MessagesPage>> {
     membership::require_channel_access(&state.db, &user.id, &channel_id).await?;
-    let page = PaginatedResponse::load(
-        &state.db,
-        ("messages", "channel_id", &channel_id),
-        query.cursor.as_deref(),
-        |m: &Message| &m.created_at,
-    )
-    .await?;
+    let cursor = query.cursor.as_deref();
+    let mut page = match query.back_to.as_deref() {
+        Some(back_to) => jump::load_back_to(&state.db, &channel_id, cursor, back_to).await?,
+        None => {
+            PaginatedResponse::load(
+                &state.db,
+                ("messages", "channel_id", &channel_id),
+                cursor,
+                |m: &Message| &m.created_at,
+            )
+            .await?
+        }
+    };
+    crate::polls::attach(&state.db, &user.id, &mut page.items).await?;
     let ids: Vec<&str> = page.items.iter().map(|m| m.id.as_str()).collect();
     let reactions = reactions_for(&state.db, &ids).await?;
+    // The threads its messages started, for the line under each.
+    let mut threads = crate::threads::started_by(&state.db, &ids).await?;
+    let mut items = with_attachments(&state.db, page.items).await?;
+    for item in &mut items {
+        item.thread = threads.remove(&item.message.id);
+    }
     Ok(Json(MessagesPage {
         page: PaginatedResponse {
-            items: with_attachments(&state.db, page.items).await?,
+            items,
             cursor: page.cursor,
             has_more: page.has_more,
         },

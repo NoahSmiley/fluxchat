@@ -108,6 +108,86 @@ pub struct Message {
     /// The author removed the embeds.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub suppress_embeds: bool,
+    /// When an admin pinned it, and who; absent while it isn't pinned.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pinned_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pinned_by: Option<String>,
+    /// A forward's copy of the original; `content` then holds its text with the mentions defused.
+    #[sqlx(json(nullable))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forward: Option<Forward>,
+    /// The poll the message is, as the person it goes to may see it (crate::polls::attach).
+    /// Left out until attached, so a list that never attaches polls shows none, never results.
+    #[sqlx(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub poll: Option<crate::polls::PollView>,
+}
+
+/// The most messages a channel can have pinned.
+pub const MAX_PINS: i64 = 50;
+
+/// What a forward holds of the message it forwards (Discord's message snapshot): its text,
+/// files and embeds as they were, and where it came from. A forward of a forward holds the
+/// first original.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Forward {
+    pub message_id: String,
+    pub channel_id: String,
+    pub author_id: String,
+    pub content: String,
+    pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited_at: Option<String>,
+    /// The forward's own copies of the files, which outlive the original.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<ForwardedFile>,
+    /// Its link embeds; absent if none had been unfurled yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embeds: Option<Vec<serde_json::Value>>,
+    /// A message from a direct message, which the server can't read: the forwarder's app told it
+    /// what it said, who wrote it and where (`message_id` and `channel_id` are the DM's). Apps show
+    /// it as the forwarder's word.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told: Option<Told>,
+}
+
+/// Who wrote a forwarded direct message and where, as the forwarder's app gave it: names, not ids.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Told {
+    pub author_name: String,
+    /// The channel it was first written in, when it was a forward of a channel message itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+}
+
+/// A file in a forward: one of the forward's own attachments, as clients show it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForwardedFile {
+    pub id: String,
+    pub filename: String,
+    pub content_type: String,
+    pub size: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<i64>,
+}
+
+impl From<&Attachment> for ForwardedFile {
+    fn from(a: &Attachment) -> Self {
+        Self {
+            id: a.id.clone(),
+            filename: a.filename.clone(),
+            content_type: a.content_type.clone(),
+            size: a.size,
+            width: a.width,
+            height: a.height,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
