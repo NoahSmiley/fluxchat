@@ -19,7 +19,7 @@ import { ordinaryWrite } from "./hostile.js";
 const DM = "dm-ab";
 
 /** A small, fast, seeded generator (mulberry32). */
-export function prng(seed: number): () => number {
+function prng(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
@@ -36,7 +36,7 @@ const WEIGHTS = {
   wake: 5, failNextWrite: 3, loseNextAnswer: 2, snapshot: 3, restore: 2, putBack: 4, unlock: 3, bobSetsUp: 2,
   bobAdds: 1, steal: 2, hostileWrite: 5, thiefLinks: 2, lie: 1, startOver: 1, forge: 2,
 } as const;
-export type OpName = keyof typeof WEIGHTS;
+type OpName = keyof typeof WEIGHTS;
 export interface Step {
   op: OpName;
   a: number;
@@ -123,7 +123,7 @@ class SimComputer extends Computer {
   }
 }
 
-export class World {
+class World {
   readonly server = new FakeServer();
   readonly comps: Comp[] = [];
   readonly sent: Sent[] = [];
@@ -689,7 +689,7 @@ export class World {
 }
 
 /** Runs `steps` on a fresh world, checking as it goes; throws the first Violation. */
-export async function replay(steps: Step[]): Promise<World> {
+async function replay(steps: Step[]): Promise<World> {
   const world = new World();
   await world.start();
   for (let i = 0; i < steps.length; i++) {
