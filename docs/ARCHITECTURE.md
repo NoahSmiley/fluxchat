@@ -112,7 +112,9 @@ so pages are not cross-origin isolated and `SharedArrayBuffer` is unavailable; C
 because it broke the Spotify Web Playback SDK. On Windows the shell registers its AppUserModelID so
 toast notifications are attributed to Flux. On macOS, `Info.plist` adds the microphone and camera
 usage strings and allows plain-HTTP loads, which release builds need while the server URL is
-`http://`.
+`http://`. Release builds have no web inspector; a build made to diagnose a problem gets it back with
+the `devtools` feature (`npm run tauri build -- --features devtools`), and debug builds always have
+it.
 
 ### Commands and permissions
 

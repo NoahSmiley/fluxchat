@@ -84,8 +84,8 @@ pub fn run() -> tauri::Result<()> {
 
     let builder = builder.setup(|app| {
         voice::init(app.handle())?;
-        // Release builds keep the inspector one shortcut away through the `devtools` feature;
-        // only development builds open it on launch.
+        // Development builds open the inspector on launch. Release builds have none, unless built
+        // with the `devtools` feature (Cargo.toml) to diagnose one.
         #[cfg(debug_assertions)]
         {
             use tauri::Manager;
