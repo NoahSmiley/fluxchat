@@ -598,6 +598,10 @@ reactions; voice, DMs and push come later.
   `docker-compose.yml` runs it next to LiveKit with settings from `.env`. The image's dependency layer
   stays cached until a manifest changes; both containers keep at most five 10 MB log files and have
   health checks. The README lists the ports and required variables.
+- **TURN.** LiveKit runs without TURN: media needs UDP 50000-50060 or TCP 7881 to reach it. If phones
+  on networks that block both can't join calls, enable LiveKit's built-in TURN over TLS (`turn:` in
+  `livekit-server/livekit.yaml`: `enabled: true`, a `domain` with a certificate, `tls_port: 5349` or
+  443 behind Caddy's TLS passthrough) and open that port; clients then fall back to it on their own.
 - **Desktop app.** Pushing a `v*` tag runs `.github/workflows/release.yml`. It builds the Windows NSIS
   installer and the macOS DMG, signs the updater artifacts with the minisign key whose public half is in
   `tauri.conf.json`, and publishes a GitHub release with `latest.json`. Beta and RC tags become
