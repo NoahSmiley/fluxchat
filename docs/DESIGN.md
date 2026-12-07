@@ -348,9 +348,22 @@ only and portrait. It differs only where touch needs it:
 - Replying and editing put a bar over the field ("Replying to maya" with the mention toggle, or
   "Editing message"), as the desktop's composer does. Editing a reply changes its own text; the
   quote stays.
-- A spoiler is a block of the hover color until a tap on its message shows it.
+- A spoiler is a block of the hover color until a tap on it shows it; each opens on its own, as on
+  the desktop.
 - Navigation is a stack: the community's channels, then a channel. The bar is the page's graphite with
   a hairline under it, titled in 15pt semibold. Categories are quiet folder rows above their channels.
+  Search and Members are icons in the bar; the account avatar holds status, the default for
+  notifications and Sign out.
+- A channel with something new is brighter, with a 4pt mark at the left edge, and mentions waiting
+  are a red count on the right; a muted channel is quieter. A long press on a channel marks it read,
+  mutes it, or picks what it notifies about.
+- Attach is a paperclip at the left of the field (Photos, Camera, Files). Picked files wait in a tray
+  above the text with their progress, and Send lights up once they are up.
+- Typing @ or :name lists what it could be above the field, people with their presence and a status
+  hint, as the desktop's suggestions do.
+- Photos, galleries, file cards, embeds and polls take the desktop's boxes, no wider than the text
+  column. A photo opens full screen (pinch, double-tap, swipe down to close, share); a video opens in
+  the system player; a file in Quick Look. YouTube and Vimeo play in the message after a tap.
 - Emoji in messages and reactions are the system's for now; Twemoji comes with the emoji picker.
 
 ## Removed

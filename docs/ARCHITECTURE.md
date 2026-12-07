@@ -709,9 +709,10 @@ routes answer 404.
 ## iPhone app (`ios/`)
 
 SwiftUI for iOS 18 and later, generated with XcodeGen from `ios/project.yml` (bundle `me.athion.flux`,
-team 8656625Z2P). It has Athion sign-in, the channel list, history and live messages, formatting,
-sending, replies, editing and deleting, reactions, typing, presence and status; voice, DMs and push
-come later.
+team 8656625Z2P). It has Athion sign-in, the channel list with unread and mention counts, history and
+live messages, formatting, sending, uploads, link embeds, replies, editing and deleting, reactions,
+@ and :emoji: suggestions, search, typing, presence, status, notification settings, stickers,
+forwarded messages and polls; voice, DMs and push come later.
 
 - **FluxKit** (`ios/FluxKit`) is a Swift package whose tests run on the Mac with `swift test`.
   `FluxProtocol` holds the server's JSON (models, gateway events both ways, REST) and the gateway
@@ -730,14 +731,30 @@ come later.
     goes out every 20 seconds and must be answered within 10.
   - Reconnecting: with backoff from 0.5 to 30 seconds, and at once when the network changes or the app
     returns to the screen. The socket is closed cleanly when the app leaves the screen.
-  - On every connect the app joins every text channel, as the desktop does, and reloads the open
-    channel.
-- **Message text.** `Markup` in FluxChat turns it into blocks and inline runs. It follows the desktop's
-  rules for links, mentions, custom emoji, code, quotes and reply quotes, and the Discord syntax for
-  emphasis, spoilers, headings, subtext, lists and masked links. `Replies` and `Mentions` port
-  `renderMessage.ts`'s reply quotes and `mention.ts`. The cases are a JSON file
-  (`ios/FluxKit/Tests/FluxKitTests/Fixtures/markup-cases.json`) in a notation another client's tests
-  can read too.
+  - On every connect the app joins every text channel, as the desktop does, and the open channel
+    catches up from its newest message (`?after=`, a page at a time).
+  - Every send carries a nonce, so a repeat after a reconnect isn't stored twice. Events the app
+    doesn't know (threads, the audit log) decode as `.other` and are ignored, and a part of a message
+    in a shape it can't read (a forward, a poll) is dropped without losing the message.
+- **Read state** is the server's (`GET /api/me/read-states`, the `read_state` event and the `ack` the app
+  sends), so reading on the phone clears the desktop and the other way round. Notification settings
+  are the desktop's document, kept on the server (`/api/me/notification-settings`): what each channel
+  notifies about, and what is muted.
+- **Message text.** `Markdown` in FluxChat is a port of `src/lib/markdown.ts`, function for function and
+  by UTF-16 offset as JavaScript counts. It is held to cases written by the desktop's own parser:
+  `ios/scripts/markdown-cases.mjs` bundles it with esbuild, runs it over the desktop's formatting tests'
+  inputs and a corpus, and writes `Fixtures/markdown-cases.json`. When the desktop's rules change, run
+  the script and `swift test` names what moved. `Content` ports `renderMessageContent` (links,
+  mentions, custom emoji inside the formatting) and the rule that a link a spoiler hides gets no embed;
+  `Replies` and `Mentions` port the reply quotes and `mention.ts`.
+- **Files.** Picked photos, camera shots, videos and files upload at once (`POST /api/upload`, streamed
+  from disk) and Send names them. `UploadPrep` makes them readable everywhere: HEIC as JPEG, video as
+  H.264, and no location in either; its tests check both on real files. In messages they are laid
+  out as the desktop lays them out, and open full screen, in the system player or in Quick Look.
+- **Link embeds** follow the desktop's `layout.ts`: images through the server's media proxy at the
+  width shown, cards, GIFs muted on a loop, and YouTube, Vimeo, Spotify and SoundCloud players framed
+  from the server's origin as the desktop frames them. Links from before embeds are asked for one by
+  one (`/api/link-preview`).
 - **The message list** is a collection view drawn upside down, with rows in SwiftUI
   (`UIHostingConfiguration`). It opens at the newest message, and older pages load above it without
   moving what is on screen.
@@ -748,7 +765,9 @@ come later.
   - The app icon is the desktop's mark (`ios/scripts/app-icon.swift`).
 - **Checking it.** `ios/scripts/selftest.sh` regenerates the project and starts a private server with a
   fake Athion on 127.0.0.1:5250 and 5251 (`ios/scripts/devstack.sh`). It then runs FluxKit's tests and
-  the app's end-to-end UI test in a simulator, and prints `failures=0`. Debug builds talk to
+  the app's end-to-end UI tests in a simulator, and prints `failures=0`. Tests make no sound: the
+  simulator's keyboard clicks and lock sound are off, and the app runs with `-FluxSilent` (videos
+  muted, web players unable to start). Debug builds talk to
   127.0.0.1:5250 (`-FluxServerURL` points them elsewhere); release builds talk to flux.athion.me.
 
 ## Deployment and releases
