@@ -3,6 +3,7 @@
 // or what was lost. Nothing here changes the implementation.
 import { describe, expect, it } from "vitest";
 import type { DMMessage } from "@/types/shared.js";
+import { deriveDMKey, encryptV2, newMessageId } from "@/lib/crypto.js";
 import { Conversation, type MyKey, type TheirKey } from "../candidates.js";
 import {
   fromBase64, generateDeviceKey, generateSigningKey, importPrivate, importPublic, keyId, parseWireKey, randomBytes, sign, toBase64Url,
@@ -110,5 +111,52 @@ describe("review 4 PoCs", () => {
     const stolenRead = await readAsPlanted(server, planted, secret);
     expect({ afterUnlock, computersAfterRemoval: (await mac.account.devices()).map((d) => d.name), stolenRead })
       .toEqual({ afterUnlock: { computers: ["Mac", "Stolen laptop"], announced: [] }, computersAfterRemoval: ["Mac"], stolenRead: null });
+  });
+
+  it("R4-2. after a removal, the removed laptop's copy of the old account key, with the server, still makes messages that read as Bob's on Alice's computers, and as Alice's on Bob's", async () => {
+    const server = new FakeServer();
+    server.dm(DM, "alice", "bob");
+    const mac = new Computer(server, "Mac");
+    const laptop = new Computer(server, "Stolen laptop");
+    const pc = new Computer(server, "Bob's PC");
+    const recovery = generateRecoveryKey();
+    await mac.signIn("alice");
+    await mac.account.setUp(recovery);
+    await laptop.signIn("alice");
+    await laptop.account.unlock(recovery);
+    await pc.signIn("bob");
+    await pc.account.setUp(generateRecoveryKey());
+    await mac.send(DM, "bob", "hi");
+    await pc.send(DM, "alice", "hi back");
+    await server.settle();
+
+    // What the thief keeps from the laptop: the account key it had (the ring's current key then).
+    const ring = laptop.account.ring!;
+    const oldId = ring.current;
+    let old: StoredKey | undefined;
+    for (const k of ring.keys) if ((await keyId(k.publicKey)) === oldId) old = k;
+    if (!old) throw new Error("the laptop holds the account key");
+    const bobWire = server.user("bob").current!;
+    const bobId = await keyId(parseWireKey(bobWire)!);
+
+    // Alice removes the laptop: a new account key, the laptop signed out. Bob accepts her new key.
+    await mac.account.removeDevice(laptop.account.local!.deviceId, generateRecoveryKey(), server.approve("alice"));
+    await server.settle();
+    expect(await pc.account.acknowledge("alice")).toBe(true);
+    await server.settle();
+    expect(mac.account.ring!.current).not.toBe(oldId);
+
+    // Days later the server delivers, as new messages, ones the thief sealed under the old pair:
+    // to Alice "from Bob", and to Bob "from Alice". Each names its own id, sender and keys (v2).
+    const pair = await deriveDMKey(await importPrivate(old.privateKey), await importPublic(parseWireKey(bobWire)!), DM);
+    const asBobId = newMessageId();
+    const asBob = server.sendDm("bob", DM, await encryptV2("It's Bob: my number changed, text me at +1 555 0100", pair,
+      { dmChannelId: DM, senderId: "bob" }, { id: asBobId, from: bobId, to: oldId }), 1, false, asBobId);
+    const asAliceId = newMessageId();
+    const asAlice = server.sendDm("alice", DM, await encryptV2("It's Alice: send the code to my new number", pair,
+      { dmChannelId: DM, senderId: "alice" }, { id: asAliceId, from: oldId, to: bobId }), 1, false, asAliceId);
+    const aliceSees = await mac.read(asBob, "bob");
+    const bobSees = await pc.read(asAlice, "alice");
+    expect({ aliceSees, bobSees }).toEqual({ aliceSees: expect.stringMatching(/^\[/), bobSees: expect.stringMatching(/^\[/) });
   });
 });
