@@ -380,8 +380,9 @@ class World {
     }
     const sent: Sent = { message, text, from: from.user, removedWhenSent: this.removedNow() };
     this.sent.push(sent);
-    // A set-up Bob, known as such here, never gets a message sealed to a key the server swapped in.
-    if (knewSetUp && this.swap && (await this.sealedTo(this.swap.key, message))) {
+    // A set-up Bob, known as such here, never gets a message sealed to a key the server swapped in
+    // (unless the person accepted it here, perhaps while this was being sent: a race).
+    if (knewSetUp && !from.acceptedSwap && this.swap && (await this.sealedTo(this.swap.key, message))) {
       throw new Violation("sealed-to-swapped-key", `${from.name} knew Bob set up, yet sealed "${text}" to the server's key`);
     }
     // Nor to a key a stolen computer wrote into the backup as Bob's: the thief holds it.
@@ -750,9 +751,11 @@ class World {
     const c = this.pick(this.honest().filter((x) => x.online && x.c.account.notices.get("bob")?.kind === "changed"), a);
     const notice = c?.c.account.notices.get("bob");
     if (!c || !notice) return;
-    if (await c.c.account.acknowledge("bob", notice.contact.keyId).catch(() => false)) {
-      if (this.swap && notice.contact.keyId === this.swap.id) c.acceptedSwap = true;
-    }
+    // Accepted from the moment the person clicks: a message she sends meanwhile on that computer
+    // (a race) may go to the key she accepts.
+    const before = c.acceptedSwap;
+    if (this.swap && notice.contact.keyId === this.swap.id) c.acceptedSwap = true;
+    if (!(await c.c.account.acknowledge("bob", notice.contact.keyId).catch(() => false))) c.acceptedSwap = before;
   }
 
   /** Bob accepts, on one computer, the change of Alice's key its notice shows. */

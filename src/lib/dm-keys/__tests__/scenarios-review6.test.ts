@@ -120,6 +120,18 @@ describe("scenario simulator, review 6's reproductions", () => {
         { op: "startOver", a: 791, b: 351 }, { op: "reinstall", a: 549, b: 978 }, { op: "aliceSends", a: 523, b: 763 }, { op: "wake", a: 577, b: 166 },
       ],
     ],
+    [
+      // Found at scale (extended seed 100143, 60 steps): a simulator fix. The server swaps in a key
+      // for Bob; on the Mac the person accepts it while a message is being sent there (a race):
+      // the message goes to the key she accepted, which the invariant took for the swap's victory.
+      "a message sent on the computer where the person is just accepting the server's key for Bob",
+      [
+        { op: "remove", a: 103, b: 302 }, { op: "forge", a: 404, b: 203 }, { op: "lie", a: 791, b: 716 }, { op: "addByKey", a: 655, b: 437 },
+        { op: "steal", a: 809, b: 777 }, { op: "addByKey", a: 499, b: 839 }, { op: "remove", a: 283, b: 650 }, { op: "remove", a: 840, b: 270 },
+        { op: "addByKey", a: 760, b: 510 }, { op: "remove", a: 686, b: 47 }, { op: "unlock", a: 186, b: 843 }, { op: "unlock", a: 55, b: 73 },
+        { op: "sleep", a: 905, b: 870 }, { op: "race", a: 741, b: 948 },
+      ],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {
