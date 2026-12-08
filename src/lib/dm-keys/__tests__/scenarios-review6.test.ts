@@ -64,6 +64,18 @@ describe("scenario simulator, review 6's reproductions", () => {
       "a computer reinstalled before Put mine back still reads what it sent since the restore",
       [{ op: "snapshot", a: 784, b: 527 }, { op: "remove", a: 20, b: 703 }, { op: "restore", a: 632, b: 674 }, { op: "aliceSends", a: 64, b: 241 }, { op: "reinstall", a: 830, b: 948 }],
     ],
+    [
+      // Found at scale (extended seed 50, 30 steps). The laptop removes the Mac; a restore loses
+      // the removal and PC-4's joining; the laptop puts its version back, listing PC-4 but unable
+      // to seal it (the server's rule). A computer linked from the laptop then writes a version
+      // without PC-4 (it can't take in a computer nobody sealed): the laptop says its backup was
+      // tampered with, and so does the linked computer, for the PC listed and unsealed.
+      "a version that leaves out a computer the one before only listed, unsealed: no tamper alert",
+      [
+        { op: "snapshot", a: 109, b: 336 }, { op: "addByKey", a: 239, b: 129 }, { op: "sleep", a: 971, b: 898 }, { op: "remove", a: 999, b: 724 },
+        { op: "restore", a: 98, b: 328 }, { op: "putBack", a: 928, b: 193 }, { op: "addByLink", a: 529, b: 253 },
+      ],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {

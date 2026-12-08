@@ -530,9 +530,13 @@ doesn't offer the recovery key, which can't mend what it is about; Settings > Pr
 account that started over elsewhere ("Started over on another computer?"). Any other computer a version lists is left out, as is any version that changes a
 computer's keys; either raises "Your key backup was tampered with" (keys kept, nothing taken), and
 the computer writes the account's own version over it, so the server holds the account's ring again.
-A version whose ring leaves out a computer it seals for was tampered with too (every version a
-computer writes lists exactly the computers it seals): a computer joining starts from an older
-version its key opens, and walks to it.
+One a version lists but doesn't seal for, in a version a computer this one knows wrote and signed, is
+that computer's word (one waiting to write itself back in, its joining lost by a restore): it is left
+out, and raises nothing. A version whose ring leaves out a computer it seals for was tampered with
+too (every version a computer writes seals for no computer it doesn't list), as is one that leaves
+out, without a new account key, a computer the version before sealed for: one the version before
+only listed (as signed by a computer this one knows) may go, as a computer that doesn't know it
+writes it no more. A computer joining starts from an older version its key opens, and walks to it.
 
 If the newest version isn't trusted, the computer stays ready with the keys it has, says "Your key
 backup changed in a way this computer couldn't check, so it kept its keys" until the person dismisses

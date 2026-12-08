@@ -844,6 +844,8 @@ export class DMKeyAccount {
     wroteItselfIn?: (d: RingDevice) => Promise<boolean>,
     /** On a walk, the ring trusted before this version: what its removals are judged against. */
     previous?: Ring,
+    /** On a walk, the computers the version before sealed the backup key for, if known. */
+    previousSeals?: () => Promise<Record<string, string> | null>,
   ): Promise<{ ring: Ring; unverified: string[] }> {
     const devices: RingDevice[] = [];
     const unverified: string[] = [];
@@ -887,9 +889,21 @@ export class DMKeyAccount {
     for (const d of previous?.devices ?? []) {
       if (walk.removed.has(d.id) || devices.some((x) => x.id === d.id)) continue;
       // Still sealed for, but left out of the ring: it stays. No longer sealed for: it goes, as the
-      // version says, but only an approved change (a new account key) unseals one.
+      // version says, but only an approved change (a new account key) unseals one. One the version
+      // before only listed, unsealed (its joining lost by a restore, waiting to write itself back
+      // in), locks nobody out: a computer that doesn't know it writes it no more.
       if (sealed(d.id)) devices.push(d);
-      if (sealed(d.id) || !changesKey) walk.tampered = true;
+      const prior = !changesKey && !sealed(d.id) && previousSeals ? await previousSeals() : null;
+      const wasPending = !!prior && prior[d.id] === undefined;
+      if (sealed(d.id) || (!changesKey && !wasPending)) walk.tampered = true;
+    }
+    // A computer listed but neither sealed for nor known, in a version a computer of the account
+    // wrote and signed, is that computer's word: one waiting to write itself back in (its joining
+    // lost by a restore). It isn't taken in, and isn't tampering. Sealed for, or in a version nobody
+    // here can vouch for, it is.
+    const writer = backup.writer ? walk.known[backup.writer] : undefined;
+    if (unverified.some((id) => !sealed(id)) && writer?.signingKey && (await this.signedBy(backup, writer.signingKey))) {
+      return { ring: { ...ring, devices, removedDevices: [...walk.removed] }, unverified: unverified.filter(sealed) };
     }
     return { ring: { ...ring, devices, removedDevices: [...walk.removed] }, unverified };
   }
@@ -964,6 +978,19 @@ export class DMKeyAccount {
     const walk: Walk = { known: this.knownHere(), joined: [], tampered: false, firstLook, removed: this.removedHere(), replaced: {} };
     let trusted = from;
     let unverified: string[] = [];
+    // The computers the trusted version seals the backup key for: as walked, or, for the version
+    // the walk starts from, as the server keeps it, signed by a computer this one knows.
+    let seals: Record<string, string> | null = opened ? opened.deviceKeys : null;
+    const sealsOf = async (t: Trusted): Promise<Record<string, string> | null> => {
+      if (seals) return seals;
+      const kept = await this.fetchVersion(t.version).catch(() => null);
+      if (!kept) return null;
+      // The very version trusted: its data, or the hash of it this computer kept.
+      const same = t.data ? kept.data === t.data : t.version === this.state.version && !!this.state.versionData && (await this.sameVersion(kept));
+      const writer = kept.writer ? walk.known[kept.writer] : undefined;
+      if (!same || !writer?.signingKey || !(await this.signedBy(kept, writer.signingKey))) return null;
+      return (seals = kept.deviceKeys);
+    };
     if (opened) {
       const first = await this.screen(from.ring, opened, walk, firstLook, firstLook ? undefined : this.ownVersionFinder());
       trusted = { ...from, ring: first.ring };
@@ -981,8 +1008,10 @@ export class DMKeyAccount {
       if (verdict.kind === "excluded") return { latest, trusted, state: "excluded", replacedAt: backup.createdAt, ...walk };
       if (verdict.kind === "open") {
         if (verdict.ring.current !== trusted.ring.current) walk.replaced[trusted.ring.current] ??= backup.createdAt;
-        const screened = await this.screen(verdict.ring, backup, walk, false, undefined, trusted.ring);
+        const before = trusted;
+        const screened = await this.screen(verdict.ring, backup, walk, false, undefined, trusted.ring, () => sealsOf(before));
         trusted = { ring: screened.ring, backupKey: verdict.backupKey, sealedKey: backup.sealedKey, version: v, data: backup.data };
+        seals = backup.deviceKeys;
         unverified = screened.unverified;
         gap = false;
         replacedAt = undefined;
