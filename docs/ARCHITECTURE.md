@@ -1085,7 +1085,9 @@ notifications with the app badge; voice and DMs come later.
   fails until then). The art is drawn in `scripts/installer-art/draw.mjs`;
   `node scripts/installer-art/build.mjs` (macOS) rasterizes it into those files and refuses a mark whose
   tail doesn't end on the progress bar's pixels, and `scripts/installer-art/fonts.py` makes the static
-  Inter.
+  Inter. On every push to `next` the Build workflow also runs the new Windows installer on its runner
+  and photographs each window (`scripts/installer-art/windows-shots.ps1`, kept as the run's
+  `flux-installer-windows-shots` artifact); that step never fails the build.
 
 ## Security notes
 

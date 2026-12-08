@@ -81,6 +81,25 @@ jobs:
           FLUX_AUDIO_MODELS_DIR: ${{ github.workspace }}/src-tauri/resources/models
         run: cargo test --release --tests -p flux-audio -p flux-voice -p flux-e2ee -p flux-tauri
 
+      # Real Windows pictures of the installer just built: it is run on the runner (at 100%) and each
+      # window photographed (scripts/installer-art/windows-shots.ps1). A look, not a test: it never
+      # fails the build.
+      - name: Photograph the installer
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: pwsh
+        run: ./scripts/installer-art/windows-shots.ps1 -Setup (Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1).FullName -Out installer-shots
+
+      - name: Keep the photographs
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: flux-installer-windows-shots
+          path: installer-shots
+          if-no-files-found: warn
+          retention-days: 14
+
   server:
     runs-on: ubuntu-latest
 
