@@ -499,7 +499,10 @@ and `0` for a zero byte:
   computer joins from, if it no longer seals it. A computer taken in that a version still seals
   stays, whatever its ring says. A removal any other version lists (an ordinary write of a stolen
   computer, before its removal) is tampering and isn't taken: it would drop a computer still in the
-  account for good, and every write after would leave it out, which the server refuses.
+  account for good, and every write after would leave it out, which the server refuses. Unless it
+  names a computer that neither that version nor the one trusted before lists or seals: that drops
+  nobody the computer counts in (a removal that a start over elsewhere didn't know of, brought back
+  by a computer that did), and is kept.
 
 ## Trusting a version
 

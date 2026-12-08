@@ -140,6 +140,17 @@ describe("scenario simulator, review 6's reproductions", () => {
       "a restore that lost a removal, then the older recovery key on the removed computer: no tamper alert",
       [{ op: "snapshot", a: 856, b: 721 }, { op: "remove", a: 742, b: 667 }, { op: "restore", a: 58, b: 128 }, { op: "unlock", a: 756, b: 458 }],
     ],
+    [
+      // Found at scale (extended seed 360, 30 steps). The Mac removes the laptop; PC-4 joins and
+      // removes the Mac; the laptop, removed and locked, starts over: its ring doesn't carry the
+      // Mac's removal, which it never saw. PC-4 enters the new recovery key and writes the Mac's
+      // removal back in an ordinary version: the laptop took that for a stolen computer's removal.
+      "a start over that didn't know of a removal, then a computer that did joins: no tamper alert",
+      [
+        { op: "remove", a: 786, b: 913 }, { op: "addByKey", a: 140, b: 111 }, { op: "remove", a: 203, b: 398 }, { op: "snapshot", a: 15, b: 627 },
+        { op: "restore", a: 489, b: 696 }, { op: "startOver", a: 237, b: 885 },
+      ],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {
