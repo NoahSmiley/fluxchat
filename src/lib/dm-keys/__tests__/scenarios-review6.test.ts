@@ -7,7 +7,7 @@
 // loses the DMs stored since its backup. These FAIL today; each reproduction is one class found.
 // SIM_RUNS, SIM_STEPS and SIM_SEED run more.
 import { describe, expect, it } from "vitest";
-import { EXTENDED_WEIGHTS, generate, outcome, type Step } from "./simulator.js";
+import { EXTENDED_WEIGHTS, generate, outcome, trace, type Step } from "./simulator.js";
 
 const RUNS = Number(process.env.SIM_RUNS ?? 40);
 const STEPS = Number(process.env.SIM_STEPS ?? 25);
@@ -225,7 +225,9 @@ describe("scenario simulator, review 6's reproductions", () => {
   ];
   for (const [name, steps] of found) {
     it(name, async () => {
-      expect((await outcome(steps, { extended: true }))?.message ?? null).toBeNull();
+      // On a failure, the steps as they ran and the world's notes say what happened.
+      const { violation, log, notes } = await trace(steps, { extended: true });
+      expect(violation?.message ?? null, [...log, ...notes].join("\n")).toBeNull();
     }, 60_000);
   }
 });
