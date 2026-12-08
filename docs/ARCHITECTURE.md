@@ -429,6 +429,10 @@ at once store one message; the second waits for the first and gets it back.
   answer and gateway event gives it as an absolute URL on `PUBLIC_URL` (desktop 0.6.0 puts `image`
   straight into `<img src>`). The server moves the data URLs an older database holds into files at
   startup.
+- **The lobby music** (the loop the desktop app plays to someone alone in a room) is the server's,
+  not the app's: `GET /api/lobby-music.mp3`, without a session, cached for good
+  (`crates/server/assets/lobby-music.mp3`, built into the binary). The app fetches it the first
+  time it plays and keeps it in Cache Storage. A new recording gets a new address.
 - **Link embeds** (`crates/server/src/embeds/`) are fetched by the server, from public addresses only, and cached in
   `link_previews`, for channel messages; a DM's links never reach the server (docs/E2EE.md, "Links and search").
   The server picks the links by `embeds::urls` (a masked link's address counts, `[text](<url>)`
