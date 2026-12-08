@@ -53,6 +53,31 @@ async fn the_desktop_app_may_send_a_key_change_approval() {
     }
 }
 
+/// A webview keeps a preflight's answer for two hours (WebView2's most; WebKit's is ten
+/// minutes), not five seconds: reading a channel again doesn't ask again first.
+#[tokio::test]
+async fn a_preflight_is_kept_for_two_hours() {
+    let origins = Config::default().cors_origins;
+    let router = Router::new()
+        .route("/api/ping", get(|| async { "pong" }))
+        .layer(flux_server::cors::layer(&origins));
+    let app = TestServer::new(router).unwrap();
+    let res = app
+        .method(axum::http::Method::OPTIONS, "/api/ping")
+        .add_header("origin", "tauri://localhost")
+        .add_header("access-control-request-method", "GET")
+        .add_header("access-control-request-headers", "authorization")
+        .await;
+    assert_eq!(res.header("access-control-max-age"), "7200");
+    // Not for anyone else.
+    let res = app
+        .method(axum::http::Method::OPTIONS, "/api/ping")
+        .add_header("origin", "https://evil.example")
+        .add_header("access-control-request-method", "GET")
+        .await;
+    assert!(res.maybe_header("access-control-allow-origin").is_none());
+}
+
 /// JSON answers go out brotli-compressed to clients that accept it (the desktop
 /// webviews over TLS), and unchanged to those that don't.
 #[tokio::test]

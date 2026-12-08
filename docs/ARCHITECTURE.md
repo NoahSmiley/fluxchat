@@ -34,8 +34,12 @@ each listener ("Room music", below).
   stickers, SSO, the audit log). Every handler that needs a user takes the `AuthUser` extractor
   (`src/middleware/auth.rs`), which accepts the session token as `Authorization: Bearer`, or as the
   `better-auth.session_token` cookie (the name dates from the Better Auth days). CORS mirrors the
-  request origin, with credentials. JSON answers go out brotli-compressed to clients that ask for it,
-  as the desktop webviews do over TLS (`src/routes/mod.rs`).
+  request origin, with credentials (`src/cors.rs`). The session's header makes every request of the
+  desktop app one a webview asks about first (a preflight) for each address it hasn't asked about
+  lately; answers let it keep the permission two hours (WebView2's most; WebKit keeps ten minutes),
+  so reading a channel again or acking it again asks nothing first. JSON answers go out
+  brotli-compressed to clients that ask for it, as the desktop webviews do over TLS
+  (`src/routes/mod.rs`).
 - **Startup.** Rooms are deleted on boot, because their cleanup timers only live in memory, open
   polls get their end timers again ("Polls", below), the cleanup sweep for threads starts, audit log
   entries older than 90 days are swept (and every six hours after), the room music left in permanent
