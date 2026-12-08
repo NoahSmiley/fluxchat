@@ -4,8 +4,9 @@
 // the invariants that a send the app takes is one the real server stores, that no tamper alert
 // comes without a hostile version, that nothing is sealed to a planted key, that a thief's linked
 // computer is announced. The fake server keeps the versions the real one keeps, and a restore
-// loses the DMs stored since its backup. These FAIL today; each reproduction is one class found.
-// SIM_RUNS, SIM_STEPS and SIM_SEED run more.
+// loses the DMs stored since its backup. Each reproduction is one class found: review 6's first,
+// then the ones its runs at scale found ("Found at scale"); they failed until the commit each
+// names fixed them. SIM_RUNS, SIM_STEPS and SIM_SEED run more.
 import { describe, expect, it } from "vitest";
 import { EXTENDED_WEIGHTS, generate, outcome, trace, type Step } from "./simulator.js";
 
