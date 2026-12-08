@@ -375,7 +375,9 @@ describe("review PoCs", () => {
     const ms = Math.round(performance.now() - started);
     // One message: |her keys| x 2,000 ECDH + HKDF + AES-GCM tries.
     expect({ msToReadOneMessage: ms }).toEqual({ msToReadOneMessage: expect.any(Number) });
-    expect(ms).toBeLessThan(100);
+    // Thousands of tries took seconds; the few kept keys take milliseconds. 500 ms leaves room for a
+    // loaded CI runner (Windows took 138 ms once) and still catches a return of the flood.
+    expect(ms).toBeLessThan(500);
   }, 120_000);
 
   it("2b. even with the warning showing, the next message goes to the key nobody accepted", async () => {
