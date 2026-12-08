@@ -261,6 +261,11 @@ format in `src/lib/crypto.ts` and the store in `src/stores/crypto.ts`) and
   sealing what it sends with the old account key, which the removed computer holds, until it sees a
   newer version. With an honest server, a computer that missed versions it can't check sends nothing
   until the recovery key brings it up to date.
+- A removed computer that also controls the server can read what the account's contacts send it
+  after the removal too: the server never tells them the account's key changed (it goes on handing
+  out the key from before the removal, which the removed computer holds), so they seal to that key.
+  Nothing in the contacts' apps can tell: only comparing safety codes shows it, as the account's
+  computers work out the code from its new key.
 - The webview runs under a Content Security Policy. Each computer's device keys are CryptoKeys that
   can't be exported; the ring and the backup key are readable by script running in the page.
 
