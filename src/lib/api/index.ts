@@ -7,6 +7,7 @@ import type {
 import type { AuditLogPage } from "@/types/shared.js";
 import { API_BASE } from "@/lib/serverUrl.js";
 import { authHeaders, cursorQuery, del, get, getStoredToken, patch, post, put, setStoredToken } from "./base.js";
+import type { KeyChange } from "./dmKeys.js";
 
 export { getStoredToken } from "./base.js";
 export * from "./dmKeys.js";
@@ -32,6 +33,24 @@ export async function ssoPoll(code: string) {
   if (result.token) setStoredToken(result.token);
   return result;
 }
+
+/**
+ * Signs in with a setup code (src/lib/setup-code.ts): the code and the SHA-256 of the app's two
+ * secrets. `passwordToken` says whether Athion kept the password token's hash.
+ */
+export async function redeemSetupCode(body: { code: string; pass: string; passwordToken: string }) {
+  const result = await post<{ user: SessionUser; token: string; passwordToken: boolean }>("/auth/setup-code", body);
+  setStoredToken(result.token);
+  return result;
+}
+
+/** The setup code's approval for setting up DM keys: a grant, as an Athion approval gives. */
+export const approveWithSetupCode = (body: KeyChange & { pass: string }) =>
+  post<{ status: string; grant?: string }>("/auth/setup-code/approve", body);
+
+/** Whether Athion still takes the app's password token (its SHA-256): only until a password is chosen. */
+export const setupCodePasswordUsable = (passwordToken: string) =>
+  post<{ usable: boolean }>("/auth/setup-code/password", { passwordToken });
 
 /**
  * Development only: signs in through the server's test-signup route, which exists only when the

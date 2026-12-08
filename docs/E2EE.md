@@ -247,7 +247,8 @@ format in `src/lib/crypto.ts` and the store in `src/stores/crypto.ts`) and
   comparing the safety code catches that. Once a message of theirs says they set up (v2's flag, or the
   mark a set-up account puts in v1's text), that is kept, with the key that message was sealed with.
 - With a stolen Flux session token alone (or as the server), someone can't: change a set-up account's
-  key (that needs a fresh Athion approval, "A fresh sign-in"); hand its computers a backup key of their
+  key (that needs a fresh Athion approval, "A fresh sign-in", which says the one moment a server
+  could for someone who joined with a setup code); hand its computers a backup key of their
   choosing (a new backup key is only taken from a version a computer of the account signed, "Trusting a
   version"); put a key into its history that would open messages as the person's; or get a computer
   linked, or link one to an account of their making, without the person typing a code on each of the
@@ -754,6 +755,21 @@ key, the dialog asks for the approval again and then finishes by itself.
 Dev builds also offer Approve locally (dev), as the login page offers Sign in locally: it calls
 `POST /api/auth/test-reauth`, which exists only on servers with a `test-` or `e2e-` auth secret.
 
+Someone who joined with a setup code (docs/ARCHITECTURE.md, "Authentication") has no Athion
+password until they choose one. Setting up takes the code's pass instead of Athion's page:
+`POST /api/auth/setup-code/approve {action: "setup", keyId, pass}` gives the same grant, if the pass
+is the one the code kept for this session (the server has only its SHA-256), it is under 30 days
+old, and the account has no backup yet. It approves nothing else. The setup dialog asks for it by
+itself, so the person goes straight to their recovery key; if the server doesn't take it, the dialog
+says so and asks the usual way, opening nothing until the person does. For removing a computer and
+starting over, the app opens Athion's page with the password token in the address's fragment
+(`#first=<token>`), which the browser sends to no server. The page asks them to choose a password,
+sets it with the token (once, and only while the account has none, which also signs the browser in
+to Athion) and confirms through the same password check as anyone's. A stolen session token can do
+neither: the pass and the token live only on the computer that typed the code. A Flux server already
+compromised when the code is typed could keep their hashes for itself, and choose that member's
+first key or password; once they have a password, or that moment has passed, it can't.
+
 ## Key changes and the safety code
 
 For each person, the account keeps the key last accepted for them, whether they are set up, the keys
@@ -855,6 +871,7 @@ dm_channel_id, sender_id, recipient_id, data, created_at)`, the newest 16 per DM
 | `POST /api/auth/sso/reauth/start {action, deviceId?, keyId}` | `{code, expiresAt, loginUrl}` (the app opens Athion's page for the code, not `loginUrl`) for an Athion approval of that change (`setup`, `start-over`, or `remove` naming the computer; the new key's id), asked for with the server's app secret; 503 without one, 502 if Athion doesn't take it or can't ask for the password; at most 6 a minute per computer of the account, 6 per other session and 6 for all of those together, and 30 per user, except that a computer's first 2 a minute never wait on that (429). |
 | `POST /api/auth/sso/reauth {code}` | Athion's `{status}` until the person approves; then `{status: "complete", grant}` if the approving Athion account is the caller's, else 403. |
 | `POST /api/auth/test-reauth {action, deviceId?, keyId}` | `{status: "complete", grant}` for that change without Athion; test deployments only (404 otherwise). |
+| `POST /api/auth/setup-code/approve {action: "setup", keyId, pass}` | `{status: "complete", grant}` for setting up, from a setup code's pass: only the session the code started, under 30 days, and before the account has a backup (403 for another pass or session, 409 once set up, which deletes the pass, 400 for any other change; 10 a minute per session). |
 | `PUT /api/users/me/dm-devices/{id}` | This computer started; the session becomes its. 409 if the session is another computer's, 410 if this one was removed. |
 | `GET /api/users/me/dm-devices` | When each computer last started. |
 | `POST /api/dms/{id}/key-shares {data}`, `GET` | The DM's two people only; once the sender's account set up, `POST` only from one of its computers the latest version seals (403 else), as for sending; `GET` gives the shares kept for the caller, oldest first. |

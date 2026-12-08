@@ -60,8 +60,39 @@
   margin-top: 1px;
   color: var(--danger);
 }
-.auth-alert + .ui-btn {
+.auth-alert + .ui-btn,
+.auth-alert + .auth-code-form {
   margin-top: var(--space-4);
+}
+
+/* The code someone was given: one field as tall as the buttons, its digits in groups of four,
+   then Continue; Sign in with Athion right under, for everyone else. */
+.auth-code-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-8);
+}
+.auth-code-form + .ui-btn {
+  margin-top: var(--space-3);
+}
+.auth-code.ui-input {
+  --input-h: 40px;
+  width: 100%;
+}
+.auth-code .ui-input-field {
+  font-family: var(--font-mono);
+  font-size: var(--font-xl);
+  line-height: var(--leading-xl);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  text-align: center;
+}
+.auth-code .ui-input-field::placeholder {
+  font-family: var(--font-sans);
+  font-size: var(--font-md);
+  letter-spacing: 0;
+  color: var(--text-muted);
 }
 
 .auth-waiting {

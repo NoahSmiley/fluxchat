@@ -133,6 +133,12 @@ Badge. Icons are lucide at 16px in dense UI, 18px in toolbars, 20px in call cont
 
 ## Screens
 
+- **Sign in**: the mark, "Sign in to Flux", then one field for the code someone was given ("Enter
+  your code": 40px tall, digits in the mono face grouped in fours as they are typed, centered), with
+  Continue (primary) under it and Sign in with Athion (secondary) right below for everyone else. The
+  twelfth digit sends the code by itself; a code turned down marks the field and says what to do in
+  the line above it ("That code has expired. Ask for a new one."). While a browser sign-in is open,
+  both give way to the wait and Cancel.
 - **Chat**: messages sit on the composer and grow upward, opening with a channel-start header once
   the server has said there is nothing older: a graphite tile (`--bg-tertiary` with a hairline, the
   channel icon at 20px in `--text-muted`) and "Welcome to" the channel, said once. Until a channel's first page is
