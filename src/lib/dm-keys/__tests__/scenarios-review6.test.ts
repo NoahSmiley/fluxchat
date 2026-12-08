@@ -239,6 +239,19 @@ describe("scenario simulator, review 6's reproductions", () => {
       "a version that drops an old account key is written over, so a reinstall still reads what that key opens",
       [{ op: "remove", a: 814, b: 877 }, { op: "addByLink", a: 142, b: 84 }, { op: "steal", a: 201, b: 259 }, { op: "hostileWrite", a: 640, b: 154 }, { op: "reinstall", a: 996, b: 218 }],
     ],
+    [
+      // Found at scale (extended seed 1427, 30 steps). Linked-5 joins after the server's backup and
+      // sleeps; a restore loses its joining; Linked-4 puts its version back (listing Linked-5,
+      // unsealed) under Linked-5's version number; PC-6 joins and writes a version without it.
+      // Linked-5 wakes and walks that version from its own: it judged whether it had been only
+      // listed by the version it trusts, which isn't the server's under that number, and so took
+      // its being left out for tampering.
+      "a computer whose joining a restore lost, left out by a computer joining after: no tamper alert",
+      [
+        { op: "addByLink", a: 990, b: 838 }, { op: "snapshot", a: 6, b: 33 }, { op: "addByLink", a: 134, b: 959 }, { op: "sleep", a: 219, b: 331 },
+        { op: "restore", a: 503, b: 101 }, { op: "putBack", a: 479, b: 22 }, { op: "addByKey", a: 348, b: 848 },
+      ],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {

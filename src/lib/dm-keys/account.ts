@@ -1017,17 +1017,16 @@ export class DMKeyAccount {
     const walk: Walk = { known: this.knownHere(), joined: [], tampered: false, firstLook, removed: this.removedHere(), replaced: {} };
     let trusted = from;
     let unverified: string[] = [];
-    // The computers the trusted version seals the backup key for: as walked, or, for the version
-    // the walk starts from, as the server keeps it, signed by a computer this one knows.
+    // The computers the version before seals the backup key for: as walked, or, for the version
+    // the walk starts from, as the server keeps it under that number (this computer's own, or
+    // another computer's put back after a restore, which the walk goes on from), signed by a
+    // computer this one knows.
     let seals: Record<string, string> | null = opened ? opened.deviceKeys : null;
     const sealsOf = async (t: Trusted): Promise<Record<string, string> | null> => {
       if (seals) return seals;
       const kept = await this.fetchVersion(t.version).catch(() => null);
-      if (!kept) return null;
-      // The very version trusted: its data, or the hash of it this computer kept.
-      const same = t.data ? kept.data === t.data : t.version === this.state.version && !!this.state.versionData && (await this.sameVersion(kept));
-      const writer = kept.writer ? walk.known[kept.writer] : undefined;
-      if (!same || !writer?.signingKey || !(await this.signedBy(kept, writer.signingKey))) return null;
+      const writer = kept?.writer ? walk.known[kept.writer] : undefined;
+      if (!kept || !writer?.signingKey || !(await this.signedBy(kept, writer.signingKey))) return null;
       return (seals = kept.deviceKeys);
     };
     if (opened) {
