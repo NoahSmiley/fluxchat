@@ -1,4 +1,4 @@
-import type { MouseEvent } from "react";
+import { useCallback, useLayoutEffect, useState, type MouseEvent } from "react";
 import { SmilePlus } from "lucide-react";
 import type { CustomEmoji } from "@/types/shared.js";
 import type { ReactionGroup } from "@/stores/chat/types.js";
@@ -25,11 +25,29 @@ const REACTIONS_SETTLE_MS = 1500;
 /**
  * A message's chips come and go the way the sidebar's rooms do (src/lib/glideFlow.ts): a new one
  * fades in rising, one taken away fades where it was, and the rest slide over. The message row
- * carries this (MessageRow.tsx), since the first chip arrives with the row of chips, and the last
- * leaves with it. A message that mounts with its chips, or gets them as it loads, shows them as
- * they are.
+ * carries this, since the first chip arrives with the row of chips, and the last leaves with it.
+ * A message that mounts with its chips, or gets them as it loads, shows them as they are.
+ *
+ * Only rows with chips are watched: most messages have none, and a watched row pays for every
+ * change in it and every size it takes. A row gets the watch when its first chip comes, the chips
+ * a commit later, so even the first rises in; once watched, it stays so until it unmounts, so the
+ * last chip fades out as well.
+ *
+ * Returns the row's ref (null while unwatched) and whether to show its chips yet.
  */
-export const glideReactions = (message: HTMLElement | null) => (message ? glideFlow(message, { settle: REACTIONS_SETTLE_MS }) : undefined);
+export function useReactionGlide(hasReactions: boolean): { ref: ((row: HTMLElement | null) => (() => void) | undefined) | undefined; showChips: boolean } {
+  const [mountedAt] = useState(() => performance.now());
+  // 0: unwatched; 1: watched, its chips the next commit; 2: watched, chips shown.
+  const [stage, setStage] = useState(hasReactions ? 2 : 0);
+  useLayoutEffect(() => {
+    if (hasReactions && stage < 2) setStage(stage + 1);
+  }, [hasReactions, stage]);
+  // What arrives within REACTIONS_SETTLE_MS of the row mounting lands as it is, as before.
+  const ref = useCallback((row: HTMLElement | null) => (
+    row ? glideFlow(row, { settle: Math.max(0, mountedAt + REACTIONS_SETTLE_MS - performance.now()) }) : undefined
+  ), [mountedAt]);
+  return { ref: stage > 0 ? ref : undefined, showChips: stage === 2 };
+}
 
 /** Reaction chips under a message: tabular counts, an accent border on the ones you added. */
 export function Reactions({ reactions, customEmojis, selfId, nameOf, onToggle, onAdd }: {
