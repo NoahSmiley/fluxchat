@@ -5,12 +5,12 @@ pub use preview::{embed_media, link_preview};
 
 use axum::{
     body::Body,
-    extract::{multipart::Field, Multipart, Path, State},
+    extract::{multipart::Field, Multipart, Path, Query, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::io::SeekFrom;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,6 +18,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio_util::io::ReaderStream;
 
 use crate::auth::AuthUser;
+use crate::embeds::{media::image_mime, resize};
 use crate::error::{AppError, AppResult};
 use crate::models::Attachment;
 use crate::profile_images;
@@ -288,10 +289,38 @@ pub async fn serve_profile_image(
     Ok(response)
 }
 
-/// GET /api/files/{id}/{filename}
+#[derive(Deserialize)]
+pub struct FileQuery {
+    /// For a photo, the width it is shown at in device pixels: it is served as a copy scaled
+    /// to that width (rounded up to one in `embeds::resize::WIDTHS`), as the media proxy
+    /// serves embed images. Without it, the file itself. Other files ignore it.
+    w: Option<u32>,
+}
+
+/// Image types the scaler decodes. Others go out as uploaded, at any width.
+fn scalable(content_type: &str) -> bool {
+    matches!(
+        content_type,
+        "image/jpeg" | "image/png" | "image/gif" | "image/webp" | "image/bmp"
+    )
+}
+
+/// Where the copy of attachment `id` at `width` is kept: under `UPLOAD_DIR/scaled`, made on the
+/// first request and kept with the uploads.
+fn scaled_path(upload_dir: &str, id: &str, width: u32) -> PathBuf {
+    PathBuf::from(upload_dir)
+        .join("scaled")
+        .join(format!("{id}.w{width}"))
+}
+
+/// GET /api/files/{id}/{filename}[?w=]
 ///
 /// Unauthenticated: clients put these URLs straight into `<img>` and `<audio>`
 /// elements, so access rests on attachment ids being unguessable.
+///
+/// With `w`, a photo comes as a copy scaled to that width (`FileQuery`): JPEG at quality 80, or
+/// PNG for transparency and flat-colour graphics, never larger than the file itself; animated
+/// images and anything already that small come as they are (`embeds::resize`).
 ///
 /// Answers a `Range` of one span of bytes with just those bytes (206): players
 /// built on AVFoundation (the iPhone app, and WebKit on a Mac) stream video only
@@ -299,6 +328,7 @@ pub async fn serve_profile_image(
 pub async fn serve_file(
     State(state): State<Arc<AppState>>,
     Path((id, _filename)): Path<(String, String)>,
+    Query(query): Query<FileQuery>,
     headers: HeaderMap,
 ) -> AppResult<Response> {
     let attachment: Attachment = sqlx::query_as("SELECT * FROM attachments WHERE id = ?")
@@ -307,10 +337,34 @@ pub async fn serve_file(
         .await?
         .ok_or_else(|| AppError::not_found("File not found"))?;
 
-    let path = stored_path(&state.config.upload_dir, &id, &attachment.filename);
+    let not_on_disk = || AppError::not_found("File not found on disk");
+    let upload_dir = &state.config.upload_dir;
+    let mut path = stored_path(upload_dir, &id, &attachment.filename);
+    let mut content_type = attachment.content_type.clone();
+    if let Some(w) = query.w.filter(|_| scalable(&attachment.content_type)) {
+        if !tokio::fs::try_exists(&path).await.unwrap_or(false) {
+            return Err(not_on_disk());
+        }
+        let width = resize::served_width(Some(w));
+        let scaled = scaled_path(upload_dir, &id, width);
+        path = state
+            .embeds
+            .media
+            .scaler()
+            .copy(&path, &scaled, width)
+            .await;
+        // A copy may be of another type than the upload (a PNG photo becomes a JPEG).
+        let mut head = Vec::with_capacity(64);
+        if let Ok(file) = tokio::fs::File::open(&path).await {
+            let _ = file.take(64).read_to_end(&mut head).await;
+        }
+        if let Some(mime) = image_mime(&head) {
+            content_type = mime.to_string();
+        }
+    }
     let mut file = tokio::fs::File::open(&path)
         .await
-        .map_err(|_| AppError::not_found("File not found on disk"))?;
+        .map_err(|_| not_on_disk())?;
     let len = file.metadata().await?.len();
 
     let media = ["image/", "video/", "audio/"]
@@ -356,7 +410,7 @@ pub async fn serve_file(
     let mut response = (
         status,
         [
-            (header::CONTENT_TYPE, attachment.content_type),
+            (header::CONTENT_TYPE, content_type),
             (header::CONTENT_DISPOSITION, disposition),
             (
                 header::CACHE_CONTROL,

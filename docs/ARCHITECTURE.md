@@ -430,7 +430,14 @@ at once store one message; the second waits for the first and gets it back.
   message is in one of the forwarder's DMs) and apps show as the forwarder's word.
 - **Attachments** are uploaded as multipart to `POST /api/upload`, written under `UPLOAD_DIR`, and served
   from `GET /api/files/{id}/{filename}`. Serving needs no session: the random attachment ID acts as the
-  capability.
+  capability. Photos come at the size they are shown: with `?w=` (device pixels) a JPEG, PNG, WebP or
+  BMP is served as a copy at the next of the media proxy's widths, made by the proxy's scaler
+  (`embeds::resize`: JPEG at quality 80, PNG for transparency and flat graphics, never larger than
+  the file, animated images whole) on its first request and kept under `UPLOAD_DIR/scaled`. The
+  client lists those copies in `srcset`, with the photo's drawn width in `sizes`, so the browser
+  loads the one its screen needs; `src` stays the file itself, which the image viewer, Open
+  original, Open image and Save image take (`MessageAttachments.tsx`). A photo attached to the
+  next message shows the same way in its 36 px chip (`MessageInput.tsx`).
 - **Avatars and profile headers** come as data URLs in `PATCH /api/users/me` and are kept as files
   (`crates/server/src/profile_images.rs`): PNG, JPEG, GIF or WebP by their bytes, once per content,
   named by SHA-256 under `UPLOAD_DIR/profile-images`, served from `GET /api/profile-images/{name}`

@@ -4,7 +4,7 @@ import type { Attachment } from "@/types/shared.js";
 import { getFileUrl } from "@/lib/api/index.js";
 import { openExternal } from "@/lib/tauri.js";
 import { IconButton } from "@/components/ui/index.js";
-import { BARE_MEDIA, GALLERY, fit, galleryAreas } from "./embeds/layout.js";
+import { BARE_MEDIA, GALLERY, coverWidth, fit, galleryAreas, galleryCell, type Size } from "./embeds/layout.js";
 import { openImage } from "./ImageViewer.js";
 
 export function formatFileSize(bytes: number): string {
@@ -53,13 +53,42 @@ const isImage = (att: Attachment) => att.contentType.startsWith("image/");
 
 /** A gallery takes up to four photos; more make another gallery under it. */
 const GALLERY_MAX = 4;
+/** A search result's thumbnails. */
+const THUMB = { width: 64, height: 64 } as const;
+
+/**
+ * The widths the server makes scaled copies of photos at (`?w=` on /api/files, as for embed images:
+ * crates/server/src/embeds/resize.rs), up to 1280: a photo's 420 CSS pixels at 3x. Animated
+ * GIFs never get smaller, so they are always asked for whole.
+ */
+const SCALED_WIDTHS = [64, 160, 320, 480, 640, 840, 1280] as const;
+const SCALED_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/bmp"]);
+
+/**
+ * The photo's scaled copies, for `srcset`: the browser loads the smallest that is at least as wide
+ * as the box (`sizes`) at this display's pixel ratio. None wider than the photo itself (the server
+ * would send the file as it is). Undefined for a file the server doesn't scale.
+ */
+export function photoSrcSet(url: string, att: Pick<Attachment, "contentType" | "width">): string | undefined {
+  if (!SCALED_TYPES.has(att.contentType)) return undefined;
+  const own = att.width ?? Infinity;
+  const widths: number[] = [];
+  for (const w of SCALED_WIDTHS) {
+    widths.push(w);
+    if (w >= own) break;
+  }
+  return widths.map((w) => `${url}?w=${w} ${Math.min(w, own)}w`).join(", ");
+}
 
 /**
  * One photo, as a button: a click (with any modifier, or the middle button) only enlarges it. The
- * viewer's "Open original" is the way to the browser.
+ * viewer's "Open original" is the way to the browser. In the list it is a copy scaled to its box
+ * (`shownWidth`, CSS pixels: what `object-fit: cover` draws, crop included); its `src` stays the
+ * file itself, which the viewer, Open image and Save image take.
  */
-function Photo({ att, className, style }: { att: Attachment; className: string; style?: CSSProperties }) {
+function Photo({ att, className, shownWidth, style }: { att: Attachment; className: string; shownWidth: number; style?: CSSProperties }) {
   const url = getFileUrl(att.id, att.filename);
+  const srcSet = photoSrcSet(url, att);
   return (
     <button
       type="button"
@@ -71,10 +100,21 @@ function Photo({ att, className, style }: { att: Attachment; className: string; 
         openImage({ src: url, original: url, width: att.width ?? img?.naturalWidth, height: att.height ?? img?.naturalHeight, alt: att.filename });
       }}
     >
-      <img src={url} alt={att.filename} loading="lazy" decoding="async" draggable={false} />
+      <img
+        src={url}
+        srcSet={srcSet}
+        sizes={srcSet ? `${Math.ceil(shownWidth)}px` : undefined}
+        alt={att.filename}
+        loading="lazy"
+        decoding="async"
+        draggable={false}
+      />
     </button>
   );
 }
+
+/** The width a photo is drawn at to cover `box`. */
+const covering = (att: Attachment, box: Size) => coverWidth(att, box);
 
 /**
  * A message's photos, laid out like link embeds' galleries: one at its own shape (up to 420 x 320,
@@ -85,7 +125,7 @@ function Photos({ images, compact }: { images: Attachment[]; compact: boolean })
   if (compact) {
     return (
       <div className="msg-thumbs">
-        {images.map((att) => <Photo key={att.id} att={att} className="msg-thumb" />)}
+        {images.map((att) => <Photo key={att.id} att={att} className="msg-thumb" shownWidth={covering(att, THUMB)} />)}
       </div>
     );
   }
@@ -100,6 +140,7 @@ function Photos({ images, compact }: { images: Attachment[]; compact: boolean })
           key={att.id}
           att={att}
           className="msg-image"
+          shownWidth={size?.width ?? BARE_MEDIA.width}
           style={size ? { width: size.width, aspectRatio: `${size.width} / ${size.height}` } : undefined}
         />
       );
@@ -107,7 +148,15 @@ function Photos({ images, compact }: { images: Attachment[]; compact: boolean })
     const areas = galleryAreas(group.length);
     return (
       <div key={group[0].id} className="msg-gallery" style={{ width: GALLERY.width, aspectRatio: `${GALLERY.width} / ${GALLERY.height}` }}>
-        {group.map((att, i) => <Photo key={att.id} att={att} className="msg-gallery-cell" style={{ gridArea: areas[i] }} />)}
+        {group.map((att, i) => (
+          <Photo
+            key={att.id}
+            att={att}
+            className="msg-gallery-cell"
+            shownWidth={covering(att, galleryCell(group.length, i))}
+            style={{ gridArea: areas[i] }}
+          />
+        ))}
       </div>
     );
   });

@@ -212,6 +212,90 @@ async fn an_image_upload_records_the_size_it_is_shown_at() {
     }
 }
 
+/// A photo-like JPEG: gradients and noise, at quality 95.
+fn photo_jpeg(width: u32, height: u32) -> Vec<u8> {
+    let image = image::RgbImage::from_fn(width, height, |x, y| {
+        let noise = ((x * 7919 + y * 104_729) % 23) as u8;
+        image::Rgb([
+            (x * 255 / width) as u8 ^ noise,
+            (y * 255 / height) as u8,
+            ((x + y) % 256) as u8,
+        ])
+    });
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 95)
+        .encode_image(&image)
+        .unwrap();
+    out.into_inner()
+}
+
+/// Uploads `bytes` as `name` and returns the address it is served at.
+async fn uploaded(server: &TestServer, token: &str, name: &str, bytes: Vec<u8>) -> String {
+    let mime = match name.rsplit('.').next() {
+        Some("jpg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        _ => "text/plain",
+    };
+    let body: Value = upload(server, token, name, mime, bytes).await.json();
+    format!("/api/files/{}/{name}", body["id"].as_str().unwrap())
+}
+
+/// The body of a GET of `url`.
+async fn fetched(server: &TestServer, url: &str) -> Vec<u8> {
+    server.get(url).await.as_bytes().to_vec()
+}
+
+/// A photo in chat is asked for at the width it is shown (`?w=`, device pixels): it comes as a
+/// smaller JPEG, rounded up to a width the server serves, made once and kept. Without `w` (the
+/// image viewer, Open original, saving it) it is the file as uploaded.
+#[tokio::test]
+async fn a_photo_comes_at_the_width_it_is_shown() {
+    let (server, pool) = common::setup().await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
+    let original = photo_jpeg(1600, 1200);
+    let url = uploaded(&server, &token, "beach.jpg", original.clone()).await;
+
+    let res = server.get(&format!("{url}?w=400")).await;
+    res.assert_status_ok();
+    assert_eq!(res.header("content-type"), "image/jpeg");
+    let forever = "public, max-age=31536000, immutable";
+    assert_eq!(res.header("cache-control"), forever);
+    let scaled = res.as_bytes().to_vec();
+    assert!(scaled.len() * 4 < original.len(), "{}", scaled.len());
+    let shown = image::load_from_memory(&scaled).unwrap();
+    assert_eq!((shown.width(), shown.height()), (480, 360));
+    // Kept: the same copy again, and for any width that rounds to it.
+    assert_eq!(fetched(&server, &format!("{url}?w=480")).await, scaled);
+
+    assert_eq!(fetched(&server, &url).await, original);
+}
+
+/// What scaling can't make smaller or would spoil comes as it was uploaded: an animated GIF, a
+/// photo already narrower than asked, a file that isn't an image.
+#[tokio::test]
+async fn what_scaling_cant_shrink_comes_whole() {
+    let (server, pool) = common::setup().await;
+    let (_, token) = common::create_test_user(&pool, "alice").await;
+
+    // Two frames: header, screen (1x1, no table), two image blocks, trailer.
+    let frame = [0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x4C, 0x01, 0];
+    let mut gif = b"GIF89a\x01\0\x01\0\0\0\0".to_vec();
+    gif.extend_from_slice(&frame);
+    gif.extend_from_slice(&frame);
+    gif.push(0x3B);
+    // 300 wide, asked for at 300: rounded up to 320, wider than the photo.
+    for (name, bytes, w) in [
+        ("party.gif", gif, 64),
+        ("small.jpg", photo_jpeg(300, 200), 300),
+        ("notes.txt", b"not a picture".to_vec(), 64),
+    ] {
+        let url = uploaded(&server, &token, name, bytes.clone()).await;
+        let res = server.get(&format!("{url}?w={w}")).await;
+        res.assert_status_ok();
+        assert_eq!(res.as_bytes().to_vec(), bytes, "{name}");
+    }
+}
+
 /// `jpeg` with `segments` (marker byte and body) put just before its image data, after its
 /// frame header, as some cameras and editors write metadata.
 fn before_scan(jpeg: Vec<u8>, segments: &[(u8, Vec<u8>)]) -> Vec<u8> {

@@ -10,7 +10,8 @@ import { gateway } from "@/lib/ws.js";
 import { stickerLabel } from "@/lib/stickers.js";
 import { IconButton } from "@/components/ui/index.js";
 import { Composer, type Mentionable } from "./Composer.js";
-import { fileIcon, formatFileSize } from "./MessageAttachments.js";
+import { fileIcon, formatFileSize, photoSrcSet } from "./MessageAttachments.js";
+import { coverWidth } from "./embeds/layout.js";
 import { useChatUi } from "./chatUiStore.js";
 import { openCreatePoll } from "./polls/CreatePollDialog.js";
 
@@ -47,6 +48,15 @@ function TypingIndicator({ channelId }: { channelId: string | null }) {
   );
 }
 
+/** A chip's picture: 36 px square (chat-editing.css), a scaled copy of the photo where there is one. */
+const CHIP = { width: 36, height: 36 } as const;
+
+function ChipThumb({ att }: { att: Attachment }) {
+  const url = getFileUrl(att.id, att.filename);
+  const srcSet = photoSrcSet(url, att);
+  return <img className="upload-chip-thumb" src={url} srcSet={srcSet} sizes={srcSet ? `${coverWidth(att, CHIP)}px` : undefined} alt="" draggable={false} />;
+}
+
 /** Files attached to the next message, and the ones still uploading (progress 0-100 by file name). */
 function UploadChips({ attachments, progress, onRemove }: {
   attachments: Attachment[];
@@ -63,7 +73,7 @@ function UploadChips({ attachments, progress, onRemove }: {
         return (
           <div key={att.id} className="upload-chip">
             {att.contentType.startsWith("image/")
-              ? <img className="upload-chip-thumb" src={getFileUrl(att.id, att.filename)} alt="" draggable={false} />
+              ? <ChipThumb att={att} />
               : <span className="upload-chip-icon" aria-hidden="true"><Icon /></span>}
             <span className="upload-chip-text">
               <span className="upload-chip-name">{att.filename}</span>
