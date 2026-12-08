@@ -3,6 +3,7 @@ import { athionLoginUrl } from "@/lib/athion.js";
 import type { ProfileUpdate, SessionUser } from "@/types/shared.js";
 import * as api from "@/lib/api/index.js";
 import { dbg } from "@/lib/debug.js";
+import { signInWithCode } from "@/lib/setup-code.js";
 import { openExternal } from "@/lib/tauri.js";
 
 const SSO_POLL_INTERVAL_MS = 2_000;
@@ -16,7 +17,11 @@ interface AuthState {
   error: string | null;
   ssoPolling: boolean;
   ssoCode: string | null;
+  /** A setup code is being checked. */
+  redeeming: boolean;
   initialize: () => Promise<void>;
+  /** Signs in with the code someone was given (src/lib/setup-code.ts); whether it did. */
+  redeemCode: (code: string) => Promise<boolean>;
   startSSO: () => Promise<void>;
   cancelSSO: () => void;
   localSignIn: (username: string) => Promise<void>;
@@ -32,6 +37,20 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   error: null,
   ssoPolling: false,
   ssoCode: null,
+  redeeming: false,
+
+  redeemCode: async (code) => {
+    set({ error: null, redeeming: true });
+    try {
+      await signInWithCode(code);
+      set({ user: await api.getSession(), redeeming: false });
+      return true;
+    } catch (err) {
+      dbg("auth", "setup code failed", err);
+      set({ redeeming: false, error: err instanceof Error ? err.message : "That code didn't work. Try again." });
+      return false;
+    }
+  },
 
   // A server that takes the connection but never answers would keep the loading screen up for
   // good: after SESSION_CHECK_TIMEOUT_MS the app lands on sign-in and says why. A late answer is

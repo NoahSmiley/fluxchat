@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { CircleAlert } from "lucide-react";
 import { useAuthStore } from "@/stores/auth.js";
+import { codeDigits, groupCode } from "@/lib/setup-code.js";
 import { Button, Input, Spinner } from "@/components/ui/index.js";
 import { FluxLogo } from "@/components/FluxLogo.js";
 
@@ -33,6 +34,50 @@ function LocalSignIn() {
   );
 }
 
+/**
+ * The code someone was given when they were added (src/lib/setup-code.ts): 12 digits, grouped as
+ * they are typed, sent by themselves once the twelfth is in. It signs in with no browser.
+ */
+function CodeSignIn() {
+  const { redeeming, redeemCode } = useAuthStore();
+  const [digits, setDigits] = useState("");
+  const [failed, setFailed] = useState(false);
+
+  const send = async (code: string) => setFailed(!(await redeemCode(code)));
+
+  return (
+    <form
+      className="auth-code-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (digits.length === 12) void send(digits);
+      }}
+    >
+      <Input
+        className="auth-code"
+        aria-label="Your code"
+        placeholder="Enter your code"
+        inputMode="numeric"
+        autoComplete="one-time-code"
+        spellCheck={false}
+        autoFocus
+        value={groupCode(digits)}
+        invalid={failed}
+        disabled={redeeming}
+        onChange={(e) => {
+          const next = codeDigits(e.target.value);
+          setDigits(next);
+          setFailed(false);
+          if (next.length === 12 && digits.length < 12) void send(next);
+        }}
+      />
+      <Button type="submit" variant="primary" size="lg" fullWidth loading={redeeming} disabled={digits.length < 12}>
+        Continue
+      </Button>
+    </form>
+  );
+}
+
 export function LoginPage() {
   const { error, ssoPolling, startSSO, cancelSSO } = useAuthStore();
 
@@ -41,7 +86,6 @@ export function LoginPage() {
       <main className="auth-panel" aria-labelledby="auth-title">
         <FluxLogo size={44} className="auth-mark" />
         <h1 id="auth-title" className="auth-title type-3xl">Sign in to Flux</h1>
-        <p className="auth-subtitle">Use your Athion account to continue.</p>
 
         {error && (
           <p className="auth-alert" role="alert">
@@ -59,7 +103,10 @@ export function LoginPage() {
             <Button variant="secondary" size="lg" fullWidth onClick={cancelSSO}>Cancel</Button>
           </div>
         ) : (
-          <Button variant="primary" size="lg" fullWidth onClick={startSSO}>Sign in with Athion</Button>
+          <>
+            <CodeSignIn />
+            <Button variant="secondary" size="lg" fullWidth onClick={startSSO}>Sign in with Athion</Button>
+          </>
         )}
 
         {import.meta.env.DEV && !ssoPolling && <LocalSignIn />}

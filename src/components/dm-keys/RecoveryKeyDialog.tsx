@@ -1,6 +1,7 @@
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Check, Copy, Download } from "lucide-react";
 import { formatRecoveryKey, recoveryKeyGroups } from "@/lib/dm-keys/recovery-key.js";
+import { holdsPasswordToken, holdsSetupPass } from "@/lib/setup-code.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useCryptoStore, type RecoveryDialog, type RecoveryPurpose } from "@/stores/crypto.js";
 import { Button, Dialog, Input, Spinner } from "@/components/ui/index.js";
@@ -42,6 +43,8 @@ function intro(purpose: RecoveryPurpose): string {
 function Approve({ dialog }: { dialog: RecoveryDialog }) {
   const approval = dialog.approval;
   const purpose = dialog.purpose;
+  // Someone who joined with a code and has no password yet chooses one on Athion's page.
+  const asks = holdsPasswordToken(useAuthStore((s) => s.user?.id)) ? "asks you to choose a password" : "asks for your password";
   const what = purpose.kind === "remove"
     ? `Removing ${purpose.deviceName} gives your account a new encryption key`
     : purpose.kind === "setup"
@@ -50,7 +53,7 @@ function Approve({ dialog }: { dialog: RecoveryDialog }) {
   return (
     <div className="dm-keys-steps" aria-live="polite">
       <p className="dialog-text">
-        {what}, so Athion asks for your password to confirm it's you. Continue in your browser, then come back here.
+        {what}, so Athion {asks} to confirm it's you. Continue in your browser, then come back here.
       </p>
       {approval?.step === "waiting" && (
         <p className="dm-keys-waiting">
@@ -197,6 +200,24 @@ export function RecoveryKeyDialog() {
   const kind = dialog?.purpose.kind ?? "setup";
   const approving = !!dialog?.approval && dialog.approval.step !== "approved";
   const waiting = dialog?.approval?.step === "waiting";
+  // Joined with a code: it approves setting up (src/lib/setup-code.ts), so the key shows without
+  // "Confirm it's you". Once per key, and again if that approval runs out before the end; if
+  // the code can't, the usual approval asks, saying why.
+  const userId = useAuthStore((s) => s.user?.id);
+  const codeTried = useRef<string | null>(null);
+  const codeRunning = useRef(false);
+  const attempt = dialog ? `${dialog.digits}:${dialog.finishWhenApproved ? 1 : 0}` : null;
+  const codeApproves = kind === "setup" && dialog?.approval?.step === "ask" && holdsSetupPass(userId);
+  useEffect(() => {
+    if (!codeApproves || codeTried.current === attempt) return;
+    codeTried.current = attempt;
+    codeRunning.current = true;
+    void approve().finally(() => {
+      codeRunning.current = false;
+    });
+  }, [codeApproves, attempt, approve]);
+  // Nothing shows while the code approves, nor on the render before it starts to.
+  if ((waiting && codeRunning.current) || (codeApproves && codeTried.current !== attempt)) return null;
   if (dialog && approving) {
     return (
       <Dialog

@@ -14,3 +14,13 @@ export function athionLoginUrl(code: string): string {
   if (!CODE.test(code)) throw new Error("The Flux server answered with a code that isn't Athion's. Try again.");
   return `${ATHION}/auth/ide-login?code=${code}&app=flux`;
 }
+
+/**
+ * Athion's page where someone who joined with a setup code chooses their password, with the token
+ * this computer keeps for that (src/lib/setup-code.ts). The token goes in the fragment, which the
+ * browser never sends to a server. Throws for anything that isn't such a token.
+ */
+export function athionPasswordUrl(token: string): string {
+  if (!CODE.test(token)) throw new Error("That isn't a password token.");
+  return `${ATHION}/auth/password#t=${token}`;
+}
