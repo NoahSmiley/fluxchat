@@ -76,6 +76,22 @@ Sign-in is single sign-on through Athion (`ATHION_URL`); Flux has no passwords.
 
 Flux does not restrict who may join: anyone Athion lets through gets an account in the community.
 
+**A setup code** is the other way in, with no browser and no password. The owner adds a member on
+athion.me (Admin > Accounts), which makes their Athion account with no password and a code of 12
+digits, shown once, good once for seven days. The sign-in page opens on "Enter your code"; the
+twelfth digit sends it. The client makes two secrets of its own (32 random bytes each, kept in
+`localStorage` as `flux-setup-code`, beside the session token) and sends only their SHA-256 with the
+code: `POST /api/auth/setup-code {code, pass, passwordToken}`. The server takes 5 tries a minute and
+20 an hour per address, then asks Athion with its app secret (`POST /api/auth/setup-code/redeem`),
+which spends the code and names the account (Athion refuses every code past 100 failed tries an hour
+from anywhere, which bounds guessing). The server then signs that account in exactly as step 2 does
+(`routes/auth/provision.rs`, `sign_in`), and keeps the pass's hash for the new session
+(`setup_passes`, gone with the session or after 30 days). Athion keeps the password token's hash if
+the account has no password. The pass approves setting up the account's DM keys once, in place of
+Athion's page (`POST /api/auth/setup-code/approve`); the password token lets the member choose an
+Athion password later, on Athion's own page (docs/E2EE.md, "A fresh sign-in"; Settings > Profile >
+Athion password, shown while `POST /api/auth/setup-code/password` says Athion still takes it).
+
 `POST /api/auth/test-signup` creates a user and session without Athion. It only answers when
 `BETTER_AUTH_SECRET` starts with `test-` or `e2e-`; local development and the dev-only "Sign in
 locally" field on the login screen rely on it.
@@ -91,7 +107,9 @@ the change by its id on Athion's fixed list, and Athion answers about one only t
 Sign-in (`/api/auth/sso/poll`) refuses a code that confirms a change, so one is never a sign-in. Starting over also signs out every other
 session of the user; removing a computer signs out that computer's. The client sends the grant in
 the `x-flux-reauth` header, which CORS allows. `POST /api/auth/test-reauth` gives one without Athion
-on test deployments, as test-signup does. docs/E2EE.md, "A fresh sign-in", has the details.
+on test deployments, as test-signup does. Someone who joined with a setup code gets the setup grant
+from the code's pass instead (`POST /api/auth/setup-code/approve`), and chooses a password on
+Athion's page for the rest. docs/E2EE.md, "A fresh sign-in", has the details.
 
 ## Web client (`src/`)
 
@@ -1016,7 +1034,20 @@ notifications with the app badge; voice and DMs come later.
   installer and the macOS DMG, signs the updater artifacts with the minisign key whose public half is in
   `tauri.conf.json`, and publishes a GitHub release with `latest.json`. Beta and RC tags become
   prereleases and refresh the rolling `latest-beta` release, which clients on the beta channel follow.
-  Release builds bake in the server address from `.env.production`.
+  Release builds bake in the server address from `.env.production`. Every push to `next` runs
+  `.github/workflows/build.yml`, which builds both installers the same way but unsigned and keeps them
+  on the run for two weeks, to try on real machines before tagging.
+- **The installers' look** (docs/DESIGN.md, "Installers"). The DMG's window is `bundle.macOS.dmg` in
+  `tauri.conf.json` with its background in `src-tauri/dmg/background.tiff`. Tauri lays that window out
+  with Finder and skips the step whenever `CI` is set, so both workflows set
+  `TAURI_BUNDLER_DMG_IGNORE_CI=true`. The Windows installer is built from `src-tauri/windows/installer.nsi`
+  (`bundle.windows.nsis.template`): Tauri's own template from the pinned CLI with only its page layer
+  changed, each change marked "Flux:", and the pages in `src-tauri/windows/flux-ui.nsh` (the installer
+  hooks file), drawing `src-tauri/windows/art/*.bmp` and Inter from `src-tauri/windows/fonts`. A new
+  `@tauri-apps/cli` brings a new template: merge it into ours and move the version pin at its top
+  (`src/lib/__tests__/installers.test.ts` fails until then). The art is drawn in
+  `scripts/installer-art/draw.mjs`; `node scripts/installer-art/build.mjs` (macOS) rasterizes it into
+  those files, and `scripts/installer-art/fonts.py` makes the two static Inter fonts.
 
 ## Security notes
 

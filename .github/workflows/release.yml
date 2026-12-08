@@ -21,6 +21,10 @@ jobs:
     runs-on: ${{ matrix.platform }}
     permissions:
       contents: write
+    env:
+      # Tauri lays out the disk image's window (its background, the icons' places) with Finder, and
+      # skips that step whenever CI is set; this keeps it on GitHub's Mac runner. Windows ignores it.
+      TAURI_BUNDLER_DMG_IGNORE_CI: "true"
 
     steps:
       - uses: actions/checkout@v4

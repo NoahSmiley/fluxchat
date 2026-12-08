@@ -1,8 +1,10 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { ProfileUpdate } from "@/types/shared.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { bannerUrl } from "@/lib/banner.js";
+import { choosePasswordUrl, passwordTokenUsable } from "@/lib/setup-code.js";
+import { openExternal } from "@/lib/tauri.js";
 import { Avatar, Button, Input } from "@/components/ui/index.js";
 import { ImageCropModal, AVATAR_CROP, BANNER_CROP } from "@/components/modals/ImageCropModal.js";
 import { SettingsError, SettingsRow, SettingsSection, useEscapeToCancel } from "./SettingsSection.js";
@@ -35,6 +37,28 @@ function useImagePicker(onPicked: (dataUrl: string, file: File) => void, onError
 }
 
 type ErrorPlace = "avatar" | "header" | "username";
+
+/**
+ * Someone who joined with a code has no Athion password until they choose one: this opens
+ * Athion's page for it, while Athion still takes this computer's token (src/lib/setup-code.ts).
+ */
+function AthionPasswordRow({ userId }: { userId: string | undefined }) {
+  const [usable, setUsable] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void passwordTokenUsable(userId).then((u) => live && setUsable(u));
+    return () => {
+      live = false;
+    };
+  }, [userId]);
+  const url = usable ? choosePasswordUrl(userId) : null;
+  if (!url) return null;
+  return (
+    <SettingsRow label="Athion password" description="Choose one to sign in to athion.me, Volumes and Prime.">
+      <Button onClick={() => void openExternal(url)}>Choose a password</Button>
+    </SettingsRow>
+  );
+}
 
 /**
  * The username, with an inline editor: Enter saves, Escape cancels. The name itself shows in the
@@ -174,6 +198,7 @@ export function ProfileTab() {
       <SettingsSection label="Account">
         <UsernameRow username={username} saving={savingProfile} error={errorAt("username")} onSave={saveUsername} />
         <SettingsRow label="Email" description={user?.email} />
+        <AthionPasswordRow userId={user?.id} />
         <SettingsRow label="Sign out" description="Sign out of Flux on this device.">
           <Button onClick={logout}>Sign out</Button>
         </SettingsRow>

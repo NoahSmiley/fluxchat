@@ -3,7 +3,7 @@
 
 use axum::{
     extract::{ConnectInfo, State},
-    http::{header::SET_COOKIE, HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Extension, Json,
 };
@@ -16,11 +16,9 @@ use serde_json::json;
 use std::sync::Arc;
 
 use super::provision;
-use super::{SessionResponse, SessionUser};
 use crate::auth;
 use crate::error::{AppError, AppResult};
 use crate::reauth::Binding;
-use crate::ws::events::ServerEvent;
 use crate::AppState;
 
 #[derive(Deserialize)]
@@ -195,50 +193,7 @@ pub async fn sso_poll(
         return Ok(Json(json!({ "status": poll.status })).into_response());
     }
     let athion_user = polled_user(&state, poll).await?;
-    let email = athion_user.email.trim().to_lowercase();
-    let display_name = athion_user.display_name.trim();
-
-    let mut tx = state.db.begin().await?;
-    let (user, new_membership) = match provision::find_by_email(&mut tx, &email).await? {
-        Some(user) => (user, None),
-        None => {
-            let username = provision::unique_username(&mut tx, display_name).await?;
-            let user = provision::create_user(&mut tx, &email, display_name, &username).await?;
-            let (server_id, role) = provision::join_default_server(&mut tx, &user.id).await?;
-            if role == "owner" {
-                create_lobby(&mut tx, &server_id).await?;
-            }
-            (user, Some((server_id, role)))
-        }
-    };
-    link_athion_account(&mut tx, &user.id, &email).await?;
-    tx.commit().await?;
-
-    if let Some((server_id, role)) = new_membership {
-        state
-            .gateway
-            .broadcast_all(&ServerEvent::MemberJoined {
-                server_id,
-                user_id: user.id.clone(),
-                username: user.username.clone(),
-                image: None,
-                role: role.to_string(),
-            })
-            .await;
-    }
-
-    let token = auth::create_session(&state.db, &user.id).await?;
-    let cookie = auth::session_cookie(&token)?;
-    let body = SessionResponse {
-        user: SessionUser {
-            id: user.id,
-            email,
-            username: user.username,
-            image: crate::profile_images::public(&state.config.public_url, user.image),
-        },
-        token,
-    };
-    Ok(([(SET_COOKIE, cookie)], Json(body)).into_response())
+    provision::signed_in(provision::sign_in(&state, &athion_user.email, &athion_user.display_name).await?)
 }
 
 /// Whether `session` of `user_id` may start an approval now, counting it if so. Each computer (a
@@ -415,39 +370,4 @@ async fn athion_user(state: &AppState, token: &str) -> AppResult<AthionUser> {
         tracing::error!("Parsing Athion /ide/me response: {e}");
         invalid_response()
     })
-}
-
-/// The first server gets a Lobby room alongside #general.
-async fn create_lobby(conn: &mut sqlx::SqliteConnection, server_id: &str) -> sqlx::Result<()> {
-    sqlx::query(
-        "INSERT INTO channels (id, server_id, name, type, parent_id, position, is_room, created_at)
-         VALUES (?, ?, 'Lobby', 'voice', NULL, 1, 1, ?)",
-    )
-    .bind(uuid::Uuid::new_v4().to_string())
-    .bind(server_id)
-    .bind(chrono::Utc::now().to_rfc3339())
-    .execute(conn)
-    .await?;
-    Ok(())
-}
-
-/// Records that the user signs in through Athion, unless already recorded.
-async fn link_athion_account(
-    conn: &mut sqlx::SqliteConnection,
-    user_id: &str,
-    email: &str,
-) -> sqlx::Result<()> {
-    let now = chrono::Utc::now().to_rfc3339();
-    sqlx::query(
-        r#"INSERT INTO "account" (id, userId, accountId, providerId, createdAt, updatedAt)
-           SELECT ?1, ?2, ?3, 'athion', ?4, ?4
-           WHERE NOT EXISTS (SELECT 1 FROM "account" WHERE userId = ?2 AND providerId = 'athion')"#,
-    )
-    .bind(uuid::Uuid::new_v4().to_string())
-    .bind(user_id)
-    .bind(email)
-    .bind(&now)
-    .execute(conn)
-    .await?;
-    Ok(())
 }

@@ -440,4 +440,14 @@ CREATE TABLE IF NOT EXISTS "audit_log" (
 -- server's oldest entry.
 CREATE INDEX IF NOT EXISTS idx_audit_log_server_time ON audit_log(server_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_log_server_actor_time ON audit_log(server_id, actor_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_audit_log_server_action_time ON audit_log(server_id, action, created_at)
+CREATE INDEX IF NOT EXISTS idx_audit_log_server_action_time ON audit_log(server_id, action, created_at);
+
+-- A setup code's approval for setting up DM keys (routes::auth::setup_code): the SHA-256 of a
+-- secret only the app that redeemed the code holds, for the session the code started. It goes
+-- with the session, lapses after 30 days, and is no use once the account has a key backup.
+CREATE TABLE IF NOT EXISTS "setup_passes" (
+    session_id TEXT PRIMARY KEY REFERENCES "session"(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    pass_hash TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+)

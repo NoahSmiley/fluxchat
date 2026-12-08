@@ -150,9 +150,29 @@
     "resources": {
       "resources/models/dpdfnet/dpdfnet2_48khz_hr.onnx": "models/dpdfnet/dpdfnet2_48khz_hr.onnx"
     },
+    "macOS": {
+      "dmg": {
+        "background": "dmg/background.tiff",
+        "windowSize": {
+          "width": 660,
+          "height": 400
+        },
+        "appPosition": {
+          "x": 170,
+          "y": 176
+        },
+        "applicationFolderPosition": {
+          "x": 490,
+          "y": 176
+        }
+      }
+    },
     "windows": {
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "template": "windows/installer.nsi",
+        "installerHooks": "windows/flux-ui.nsh",
+        "installerIcon": "icons/icon.ico"
       }
     }
   },

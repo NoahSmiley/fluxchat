@@ -1,8 +1,10 @@
 mod provision;
 mod session;
+mod setup_code;
 mod sso;
 
 pub use session::{get_session, sign_out};
+pub use setup_code::{approve as setup_code_approve, password_token as setup_code_password, redeem as setup_code_redeem};
 pub use sso::{sso_initiate, sso_poll, sso_reauth, sso_reauth_start};
 
 use axum::{

@@ -1,8 +1,10 @@
 name: Build
 
-# Compiles the desktop app on both release platforms for every push to `next`, without signing or
-# publishing anything, so a release tag never finds a broken build first, and runs the tests: the
-# client's, the native crates' on both platforms and the server's on Linux, where it runs in production.
+# Builds the desktop app and its installers on both release platforms for every push to `next`, without
+# signing or publishing anything, so a release tag never finds a broken build first, and runs the tests:
+# the client's, the native crates' on both platforms and the server's on Linux, where it runs in
+# production. The Windows installer and the Mac disk image are kept on the run for two weeks, to try on a
+# real machine before a release.
 
 on:
   push:
@@ -19,7 +21,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [windows-latest, macos-latest]
+        include:
+          - platform: windows-latest
+            bundles: nsis
+          - platform: macos-latest
+            bundles: app,dmg
 
     runs-on: ${{ matrix.platform }}
 
@@ -48,8 +54,24 @@ jobs:
           npx tsc --noEmit -p .
           npx vitest run
 
-      - name: Build the app (release, not bundled)
-        run: npx tauri build --no-bundle
+      # The installers as the release makes them (Flux's NSIS template on Windows, the laid-out disk
+      # image on the Mac), but unsigned: the updater's packages need the release's signing key.
+      - name: Build the app and its installer (release, unsigned)
+        shell: bash
+        env:
+          # Tauri lays out the disk image's window with Finder, and skips that step when CI is set.
+          TAURI_BUNDLER_DMG_IGNORE_CI: "true"
+        run: npx tauri build --bundles ${{ matrix.bundles }} --config '{"bundle":{"createUpdaterArtifacts":false}}'
+
+      - name: Keep the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: flux-installer-${{ matrix.platform }}
+          path: |
+            target/release/bundle/nsis/*-setup.exe
+            target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 14
 
       # On the release build just made, whose build script fetched the noise model's weights.
       # flux-stream's tests need a hardware encoder and screen capture, which CI machines lack,

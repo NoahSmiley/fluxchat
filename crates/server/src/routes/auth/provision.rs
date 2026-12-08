@@ -1,7 +1,105 @@
 //! Local accounts for people signing in for the first time.
 
-use crate::validation::{is_username_char, MAX_USERNAME_LENGTH, MIN_USERNAME_LENGTH};
+use axum::{
+    http::header::SET_COOKIE,
+    response::{IntoResponse, Response},
+    Json,
+};
 use sqlx::SqliteConnection;
+
+use super::{SessionResponse, SessionUser};
+use crate::auth;
+use crate::error::AppResult;
+use crate::validation::{is_username_char, MAX_USERNAME_LENGTH, MIN_USERNAME_LENGTH};
+use crate::ws::events::ServerEvent;
+use crate::AppState;
+
+/// Signs in the Athion account with `email`, as both ways in end: Athion's sign-in in the
+/// browser (sso_poll) and a setup code (setup_code::redeem). Finds its user by email, or makes
+/// one (a username from `display_name`, a place in the first server, the Lobby if it founds
+/// that server, and news of the new member for everyone), records that it signs in through
+/// Athion, and starts a session.
+pub(super) async fn sign_in(state: &AppState, email: &str, display_name: &str) -> AppResult<SessionResponse> {
+    let email = email.trim().to_lowercase();
+    let display_name = display_name.trim();
+
+    let mut tx = state.db.begin().await?;
+    let (user, new_membership) = match find_by_email(&mut tx, &email).await? {
+        Some(user) => (user, None),
+        None => {
+            let username = unique_username(&mut tx, display_name).await?;
+            let user = create_user(&mut tx, &email, display_name, &username).await?;
+            let (server_id, role) = join_default_server(&mut tx, &user.id).await?;
+            if role == "owner" {
+                create_lobby(&mut tx, &server_id).await?;
+            }
+            (user, Some((server_id, role)))
+        }
+    };
+    link_athion_account(&mut tx, &user.id, &email).await?;
+    tx.commit().await?;
+
+    if let Some((server_id, role)) = new_membership {
+        state
+            .gateway
+            .broadcast_all(&ServerEvent::MemberJoined {
+                server_id,
+                user_id: user.id.clone(),
+                username: user.username.clone(),
+                image: None,
+                role: role.to_string(),
+            })
+            .await;
+    }
+
+    let token = auth::create_session(&state.db, &user.id).await?;
+    Ok(SessionResponse {
+        user: SessionUser {
+            id: user.id,
+            email,
+            username: user.username,
+            image: crate::profile_images::public(&state.config.public_url, user.image),
+        },
+        token,
+    })
+}
+
+/// The answer to a sign-in: the session, in a cookie and in the body.
+pub(super) fn signed_in(session: SessionResponse) -> AppResult<Response> {
+    let cookie = auth::session_cookie(&session.token)?;
+    Ok(([(SET_COOKIE, cookie)], Json(session)).into_response())
+}
+
+/// The first server gets a Lobby room alongside #general.
+async fn create_lobby(conn: &mut SqliteConnection, server_id: &str) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO channels (id, server_id, name, type, parent_id, position, is_room, created_at)
+         VALUES (?, ?, 'Lobby', 'voice', NULL, 1, 1, ?)",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(server_id)
+    .bind(chrono::Utc::now().to_rfc3339())
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Records that the user signs in through Athion, unless already recorded.
+async fn link_athion_account(conn: &mut SqliteConnection, user_id: &str, email: &str) -> sqlx::Result<()> {
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query(
+        r#"INSERT INTO "account" (id, userId, accountId, providerId, createdAt, updatedAt)
+           SELECT ?1, ?2, ?3, 'athion', ?4, ?4
+           WHERE NOT EXISTS (SELECT 1 FROM "account" WHERE userId = ?2 AND providerId = 'athion')"#,
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(user_id)
+    .bind(email)
+    .bind(&now)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
 
 #[derive(sqlx::FromRow)]
 pub(super) struct User {

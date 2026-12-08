@@ -586,6 +586,13 @@ async fn pages_are_read_four_at_a_time_and_the_index_is_kept_for_the_next_start(
 
     // A server started again has it at once, even with Jellyfin away, and reads it again later.
     let kept = w.dir.join("uploads").join("music-cache").join("library.json");
+    // The index is searchable before its copy reaches the disk (written beside it, then renamed).
+    for _ in 0..100 {
+        if kept.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     let again = flux_server::music::library::Library::new(reqwest::Client::new(), "http://127.0.0.1:9", TOKEN, Some(kept));
     let flux_server::music::library::Status::Ready(index) = again.status() else { panic!("not kept") };
     assert_eq!(index.tracks.len(), 4_504);
