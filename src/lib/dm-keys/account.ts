@@ -1479,10 +1479,11 @@ export class DMKeyAccount {
     // and this computer writes it back (write).
     const before = local.ring?.contacts ?? {};
     for (const id of new Set([...Object.keys(ring.contacts), ...Object.keys(before)])) {
-      // What a computer removed since kept for them is nobody's word any more: it stays only as
-      // this computer's own, and only while the server names that key as theirs.
+      // What a computer removed since kept for them is nobody's word any more. What this computer
+      // holds of it, it took (the server listed the key then): it stays, as this computer's own,
+      // so the keys of theirs it opened messages with stay too, whatever the server lists now.
       let mine: ContactKey | undefined = had[id];
-      if (mine?.by && mine.by !== local.deviceId && removed.has(mine.by)) mine = await this.ownIfCurrent(id, mine, listed);
+      if (mine?.by && mine.by !== local.deviceId && removed.has(mine.by)) mine = await this.signedContact(id, mine);
       const offered = ring.contacts[id] ?? mine;
       if (!offered) continue;
       // Another computer's entry is taken only if a computer of the account vouches for it (signed,
@@ -1574,14 +1575,16 @@ export class DMKeyAccount {
 
   /**
    * `ring` without what computer `deviceId` kept for people, as it is removed: each such entry
-   * becomes this computer's own where the server still names that key as theirs, else goes (a
-   * computer joining after takes nobody's word from a removed one).
+   * becomes this computer's own where it holds that key for them itself (it took it, when the
+   * server listed it) or the server still names that key as theirs, else goes (a computer joining
+   * after takes nobody's word from a removed one).
    */
   private async takeOverEntries(ring: Ring, deviceId: string): Promise<Ring> {
     const listed = this.serverListing();
+    const held = this.contacts();
     const contacts: Record<string, ContactKey> = {};
     for (const [id, c] of Object.entries(ring.contacts)) {
-      const kept = c.by === deviceId ? await this.ownIfCurrent(id, c, listed) : c;
+      const kept = c.by !== deviceId ? c : held[id]?.keyId === c.keyId ? await this.signedContact(id, c) : await this.ownIfCurrent(id, c, listed);
       if (kept) contacts[id] = kept;
     }
     return { ...ring, contacts };

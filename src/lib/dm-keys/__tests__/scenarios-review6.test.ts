@@ -76,6 +76,19 @@ describe("scenario simulator, review 6's reproductions", () => {
         { op: "restore", a: 98, b: 328 }, { op: "putBack", a: 928, b: 193 }, { op: "addByLink", a: 529, b: 253 },
       ],
     ],
+    [
+      // Found at scale (extended seed 100008, 60 steps). PC-5 accepts Bob's new key (Bob removed a
+      // computer), PC-7 joins and takes it, reads what Bob sends with it; a restore takes Bob's
+      // new key out of the server's list; PC-7 removes PC-5: PC-5's entry for Bob is dropped,
+      // as the server no longer names that key, and PC-7 no longer reads Bob's messages.
+      "removing the computer that accepted a contact's key, after a restore: its messages still open",
+      [
+        { op: "bobSetsUp", a: 750, b: 338 }, { op: "bobAdds", a: 265, b: 578 }, { op: "snapshot", a: 124, b: 719 }, { op: "addByKey", a: 911, b: 962 },
+        { op: "remove", a: 39, b: 364 }, { op: "bobRemoves", a: 925, b: 404 }, { op: "race", a: 633, b: 624 }, { op: "race", a: 392, b: 630 },
+        { op: "bobSends", a: 536, b: 251 }, { op: "addByKey", a: 951, b: 601 }, { op: "addByKey", a: 846, b: 214 }, { op: "unlock", a: 852, b: 449 },
+        { op: "restore", a: 399, b: 216 }, { op: "bobSends", a: 96, b: 226 }, { op: "remove", a: 199, b: 618 }, { op: "aliceSends", a: 14, b: 423 },
+      ],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {

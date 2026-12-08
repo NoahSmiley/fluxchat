@@ -809,8 +809,10 @@ waits for the person here, as any change does, so the notice's Accept new key an
 act on the same key, the one the server names and the code is worked out for. Accepting on one
 computer doesn't accept on the others, so a computer about to be removed can't leave behind a key
 that a server could hand out later. Once a computer is removed, what it kept for people is dropped:
-each computer keeps such an entry as its own only while the server names that key as theirs, else it
-meets them again from the server. A version that leaves someone out (a computer that couldn't take
+a computer that took such an entry (when the server listed its key) keeps it as its own, with the
+keys of theirs it opened messages with, whatever the server lists since (a restore can take their
+newer keys out of its list); one that never took it keeps it only while the server names that key
+as theirs, and a computer joining after takes it from nobody's word but the server's. A version that leaves someone out (a computer that couldn't take
 another's entry writes none) costs nobody what they keep: they write it back. Accepting a key here
 takes that computer's keys for them too ("Reading"). Neither computer writes its own view of that
 person over the other's until it has something new to write. Until it is removed, a stolen computer
