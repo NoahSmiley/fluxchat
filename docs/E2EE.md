@@ -318,8 +318,11 @@ leftover name; nothing else uses it), in one of two formats (`src/lib/crypto.ts`
 - **v1**, 0.6's: base64(12-byte IV || ciphertext || tag), with no associated data. Still read. Sent
   only to someone not set up, whose 0.6 apps read nothing else, and through a server from before key
   backups by a computer that never held the ring. A set-up account puts v2's set-up flag in the text
-  it seals: four invisible characters before it (U+2063 U+2060 U+2063 U+2060), which a 0.6 app shows
-  as nothing, and this app strips and takes as the flag. So a server that tells two set-up people
+  it seals: four invisible characters before it (U+2063 U+2060 U+2063 U+2060), then twelve more
+  (U+2060 to U+2063, two bits each) for 24 bits of SHA-256(`["flux-dm-setup-mark-v1", sender id]`),
+  all of which a 0.6 app shows as nothing. This app strips a mark at the start of a v1 message and
+  takes it as the flag only when it is the sender's own: a 0.6 contact who copies a set-up person's
+  message into a reply carries that person's mark, not his, and stays on v1. So a server that tells two set-up people
   each that the other isn't set up (keeping them on v1) doesn't keep the flag from travelling: the
   first message each reads from the other pins the other as set up, and from then on they send v2. The server could pass a v1 message off as the other
   person's, or show it twice. A computer that holds the ring never sends v1 to someone set up: if the

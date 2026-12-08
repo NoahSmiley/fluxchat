@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import { ApiError } from "@/lib/api/base.js";
 import { loadAccount, saveAccount } from "../local.js";
-import { AFTER_REPLACED, ApprovalNeeded, CantPutBack, COPIED, NotSealed, RemovalLost, SendHeld, ServerBehind, SET_UP_MARK, type DMKeysApi } from "../account.js";
+import { AFTER_REPLACED, ApprovalNeeded, CantPutBack, COPIED, NotSealed, RemovalLost, SendHeld, ServerBehind, setUpMark, type DMKeysApi } from "../account.js";
 import { decrypt, deriveDMKey, encrypt, encryptV2, messageHeader, newMessageId } from "@/lib/crypto.js";
 import {
   aad, exportPair, fromBase64, generateDeviceKey, generateEcdhPair, generateSigningKey, importAesKey, importPrivate, importPublic, keyId,
@@ -427,7 +427,7 @@ describe("DM keys, hardened", () => {
     // Carol's 0.6 app reads v1 only: the text, after the set-up mark (invisible characters).
     const toCarol = await mac.send("dm-ac", "carol", "to Carol");
     expect(messageHeader(toCarol.ciphertext)).toBeNull();
-    expect(await carol.read(toCarol, "alice")).toBe(`${SET_UP_MARK}to Carol`);
+    expect(await carol.read(toCarol, "alice")).toBe(`${await setUpMark("alice")}to Carol`);
     // Delivered under another id it is a copy; said to be from Bob, it doesn't open.
     expect(await pc.read({ ...toBob, id: "m-elsewhere" }, "alice")).toBe(COPIED);
     expect(await pc.read({ ...toBob, senderId: "bob" }, "alice")).toMatch(/^\[encrypted message/);
@@ -819,7 +819,7 @@ describe("DM keys, hardened", () => {
     let bobKey = pc.account.ring!.keys[0];
     for (const k of pc.account.ring!.keys) if ((await keyId(k.publicKey)) === pc.account.ring!.current) bobKey = k;
     const pair = await deriveDMKey(await importPrivate(bobKey.privateKey), await importPublic(parseWireKey(server.user("alice").current!)!), DM);
-    expect(await decrypt(fromBob.ciphertext, pair)).toBe(`${SET_UP_MARK}hi`);
+    expect(await decrypt(fromBob.ciphertext, pair)).toBe(`${await setUpMark("bob")}hi`);
     // Bob's computer learns from Alice's (v2) message that she set up; his next one is v2.
     expect(await pc.read(await mac.send(DM, "bob", "hello"), "alice")).toBe("hello");
     expect(pc.account.local!.contacts.alice ?? pc.account.ring!.contacts.alice).toMatchObject({ setUp: true });

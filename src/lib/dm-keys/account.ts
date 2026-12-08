@@ -96,9 +96,33 @@ export const AFTER_REPLACED = "[sealed with a key that was replaced before it wa
 /**
  * What a set-up sender puts before the text of a v1 message, under the encryption: v2's set-up
  * flag, for someone the server says isn't set up (docs/E2EE.md, "Messages"). Invisible characters
- * (INVISIBLE SEPARATOR, WORD JOINER), so a 0.6 app shows the text as it was written.
+ * (INVISIBLE SEPARATOR, WORD JOINER), so a 0.6 app shows the text as it was written, then the
+ * sender's tag (setUpMark): a 0.6 contact who pastes a message of theirs carries their tag, not his.
  */
 export const SET_UP_MARK = "\u2063\u2060\u2063\u2060";
+/** The invisible characters a sender's tag is written in, two bits each. */
+const TAG_SYMBOLS = ["\u2060", "\u2061", "\u2062", "\u2063"];
+const TAG_LENGTH = 12;
+
+/** The mark a set-up `senderId` puts before a v1 message's text: SET_UP_MARK, then 24 bits of a hash of who sends. */
+export async function setUpMark(senderId: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(JSON.stringify(["flux-dm-setup-mark-v1", senderId]))));
+  let tag = "";
+  for (let i = 0; i < TAG_LENGTH; i++) tag += TAG_SYMBOLS[(digest[i >> 2] >> ((i & 3) * 2)) & 3];
+  return SET_UP_MARK + tag;
+}
+
+/**
+ * A v1 message's text without a set-up mark at its start (whoever's it is: a 0.6 contact may paste
+ * one), and whether it is its sender's own.
+ */
+async function readMark(text: string, senderId: string): Promise<{ text: string; marked: boolean }> {
+  if (!text.startsWith(SET_UP_MARK)) return { text, marked: false };
+  const tag = text.slice(SET_UP_MARK.length, SET_UP_MARK.length + TAG_LENGTH);
+  if (tag.length !== TAG_LENGTH || [...tag].some((c) => !TAG_SYMBOLS.includes(c))) return { text: text.slice(SET_UP_MARK.length), marked: false };
+  const theirs = await setUpMark(senderId);
+  return { text: text.slice(SET_UP_MARK.length + TAG_LENGTH), marked: text.startsWith(theirs) };
+}
 const RESHARE = "flux-dm-reshare-v1";
 const WRITE_ATTEMPTS = 5;
 /** How soon a message no key opens may fetch the sender's keys again. */
@@ -1203,14 +1227,15 @@ export class DMKeyAccount {
     const vouched = !!header || message.senderId === this.userId || !!this.contacts()[otherUserId]?.setUp;
     if (replaced && message.createdAt > replaced && vouched) return AFTER_REPLACED;
     await this.keepOpened(dmChannelId, otherUserId).catch(() => {});
-    // They say, where the server can't change it, that they set up (v2's flag, or the mark in v1's
-    // text): from now on, for good, with the key their message was sealed with.
-    const marked = !header && opened.startsWith(SET_UP_MARK);
-    if (message.senderId === otherUserId && (header?.setUp || marked)) {
+    // They say, where the server can't change it, that they set up (v2's flag, or their own mark in
+    // v1's text): from now on, for good, with the key their message was sealed with. A mark that is
+    // someone else's (pasted from a message of theirs) says nothing, and isn't shown either.
+    const mark = header ? { text: opened, marked: false } : await readMark(opened, message.senderId);
+    if (message.senderId === otherUserId && (header?.setUp || mark.marked)) {
       const sealedWith = header ? header.from : (await this.conversation(dmChannelId, otherUserId)).openedWith();
       if (sealedWith) await this.setUpSeen(otherUserId, sealedWith).catch(() => {});
     }
-    return marked ? opened.slice(SET_UP_MARK.length) : opened;
+    return mark.text;
   }
 
   /**
@@ -1241,10 +1266,10 @@ export class DMKeyAccount {
     if (this.mode === "legacy" && setUp && this.state.ring) throw new ServerTooOld();
     const v2 = this.mode !== "legacy" && setUp;
     const header = { id: newMessageId(), from: mine.id, to: target.id, setUp: this.mode === "ready" };
-    // To someone the server says isn't set up, a set-up account says it is in v1's text (SET_UP_MARK).
+    // To someone the server says isn't set up, a set-up account says it is in v1's text (setUpMark).
     const sealed = v2
       ? await encryptV2(text, key, { dmChannelId, senderId: this.userId }, header)
-      : await sealMessage(this.mode === "ready" ? SET_UP_MARK + text : text, key);
+      : await sealMessage(this.mode === "ready" ? (await setUpMark(this.userId)) + text : text, key);
     await this.keep(otherUserId, target.wire);
     return sealed;
   }

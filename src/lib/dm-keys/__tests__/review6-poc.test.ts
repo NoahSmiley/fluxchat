@@ -332,7 +332,8 @@ describe("review 6 PoCs", () => {
     expect(await mac.read(reply, "bob")).toBe("lunch? -> yes, 12:30");
     // Bob never set up: he is on 0.6, whose app reads v1 only.
     const next = await mac.send(DM, "bob", "great, see you");
-    const bobReadsNext = await bob06.read(next, "alice");
+    // What Bob's 0.6 app shows: Alice's own set-up mark before her text is invisible, as it was before.
+    const bobReadsNext = (await bob06.read(next, "alice")).replace(/^[⁠-⁣]+/, "");
     expect({
       bobSawMark: bobSees.startsWith(SET_UP_MARK),
       format: messageHeader(next.ciphertext) ? "v2" : "v1",
