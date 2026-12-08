@@ -11,7 +11,7 @@ import { decrypt, decryptV2, deriveDMKey, messageHeader, newMessageId, encryptV2
 import type { DMKeyAccount, DMKeysApi } from "../account.js";
 import { generateDeviceKey, generateSigningKey, importPrivate, importPublic, keyId, parseWireKey, randomBytes, sign, toBase64Url, toWireKey } from "../primitives.js";
 import { generateRecoveryKey } from "../recovery-key.js";
-import { deviceStatement, newStoredKey, type Ring, type RingDevice, type StoredKey } from "../ring.js";
+import { contactStatement, deviceStatement, newStoredKey, type ContactKey, type Ring, type RingDevice, type StoredKey } from "../ring.js";
 import { Computer, link } from "./computers.js";
 import { FakeServer } from "./fake-server.js";
 import { ordinaryWrite } from "./hostile.js";
@@ -587,7 +587,8 @@ class World {
       this.plantedKeys.push(evil);
       const ahead = new Date(Date.now() + 60_000).toISOString();
       this.hostile = true;
-      await ordinaryWrite(thief.c, { ...ring, contacts: { ...ring.contacts, bob: { ...bob, keyId: await keyId(evil.publicKey), publicKey: toWireKey(evil.publicKey), seenAt: ahead } } });
+      const planted = await this.thiefSigned(thief, "bob", { ...bob, keyId: await keyId(evil.publicKey), publicKey: toWireKey(evil.publicKey), seenAt: ahead });
+      await ordinaryWrite(thief.c, { ...ring, contacts: { ...ring.contacts, bob: planted } });
       return;
     }
     switch (kind) {
@@ -617,12 +618,21 @@ class World {
         const evil = await newStoredKey();
         this.plantedKeys.push(evil);
         const wire = toWireKey(evil.publicKey);
-        forged = { ...ring, contacts: { ...ring.contacts, bob: { ...bob, keyId: await keyId(evil.publicKey), publicKey: wire, seenAt: new Date(Date.now() - 1000).toISOString() } } };
+        const planted = await this.thiefSigned(thief, "bob", { ...bob, keyId: await keyId(evil.publicKey), publicKey: wire, seenAt: new Date(Date.now() - 1000).toISOString() });
+        forged = { ...ring, contacts: { ...ring.contacts, bob: planted } };
       }
     }
     // Taken or not as far as the thief heard (its answer may be lost), it may be on the server.
     this.hostile = true;
     await ordinaryWrite(thief.c, forged);
+  }
+
+  /** An entry for someone as the stolen computer signs it, in its own name: the thief holds its signing key. */
+  private async thiefSigned(thief: Comp, contactId: string, entry: ContactKey): Promise<ContactKey> {
+    const local = thief.c.account.local!;
+    const signed: ContactKey = { ...entry, by: local.deviceId };
+    delete signed.sig;
+    return { ...signed, sig: await sign(local.signingKey.privateKey, contactStatement("alice", contactId, signed)) };
   }
 
   private async planted(name: string): Promise<RingDevice> {
@@ -694,7 +704,9 @@ class World {
    * computer to her: what it read before, it must read again.
    */
   async reinstall(a: number, _b: number): Promise<void> {
-    const c = this.pick(this.honest().filter((x) => x.online), a);
+    // Not one whose server has gone behind it: the app says to put its keys back first (until then
+    // some of them are only there), and the person does.
+    const c = this.pick(this.honest().filter((x) => x.online && !x.c.account.serverBehind), a);
     if (!c) return;
     c.c.clearData();
     c.firstBobKey = undefined;
