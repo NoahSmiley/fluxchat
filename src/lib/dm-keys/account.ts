@@ -485,6 +485,10 @@ export class DMKeyAccount {
     const trusted = caught.trusted.version > start.version ? await this.adoptVersion(caught.trusted) : caught.trusted;
     if (!listed(trusted.ring)) return this.lock();
     if (caught.state !== "current") this.raise("untrusted-backup");
+    // The changes it couldn't check are gone from the server (it is honest again, and nothing was
+    // written over them since): "couldn't check" no longer holds. Written over, they stay told, as
+    // a tamper alert does, until the person dismisses it.
+    else if (this.alert === "untrusted-backup" && latest.version <= (local.untrustedSince ?? -1)) this.dismissAlert();
     if (caught.state === "current") await this.noteLostRemoval(latest, trusted);
     await this.useRing(this.withPending(trusted.ring), "ready");
     // Bring in what only this computer has (its own keys, people's keys, itself), and write over
@@ -547,7 +551,7 @@ export class DMKeyAccount {
    * Whether the server's latest version seals again a computer this one removed (lostRemoval): the
    * person removes it again (an approved removal), which ordinary writes wait for (RemovalLost).
    */
-  private async noteLostRemoval(latest: KeyBackup, trusted: Trusted): Promise<void> {
+  private async noteLostRemoval(latest: KeyBackup, trusted: Trusted, checked = true): Promise<void> {
     const id = this.lostRemovals(latest, trusted.ring)[0];
     if (id) {
       const listed = (await this.openWith(latest, trusted.backupKey))?.devices.find((d) => d.id === id);
@@ -555,9 +559,11 @@ export class DMKeyAccount {
       this.alert = "removal-lost";
       // That computer holds the version's account key: this one never sends with it nor puts it
       // back (a server gone back again), whatever it trusts later; removing it again replaces it.
+      // Only from a version this computer checked: one it can't (its seals may be any bytes the
+      // server made) is removed again all the same, but marks no key for good.
       const key = await wireKeyId(latest.publicKey);
       const local = this.state;
-      if (key && !local.exposedKeys?.[key]) {
+      if (checked && key && !local.exposedKeys?.[key]) {
         (local.exposedKeys ??= {})[key] = this.lostRemoval;
         await this.save().catch(() => {});
       }
@@ -576,6 +582,7 @@ export class DMKeyAccount {
     this.alert = alert;
     if (this.local) {
       this.local.alert = alert;
+      if (alert === "untrusted-backup") this.local.untrustedSince = this.local.version;
       void this.save().catch(() => {});
     }
     this.changed();
@@ -1625,7 +1632,7 @@ export class DMKeyAccount {
       const adopted = caught.trusted.version > start.version ? await this.adoptVersion(caught.trusted) : caught.trusted;
       // A computer this one removed is sealed again (a lost removal): only its removal is written.
       if (!options.removeDevices?.length && this.lostRemovals(latest, adopted.ring).length) {
-        await this.noteLostRemoval(latest, adopted);
+        await this.noteLostRemoval(latest, adopted, caught.state === "current");
         throw new RemovalLost();
       }
       const base = await this.checkRing(adopted.ring);

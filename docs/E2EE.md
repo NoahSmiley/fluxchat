@@ -607,7 +607,9 @@ lost by a restore, then the server written to past it) says so ("A computer you 
 your key backup", with Remove it again) and writes nothing else until the person removes it again, an
 approved removal like any other. That computer holds the version's account key, so this one keeps
 the key's id (`exposedKeys`, on the computer only): it never sends with that key, and never puts it
-back. If the server goes back again while this computer trusts such a version, it says the same
+back. Only a version it checked marks a key so: one it can't check (its seals may be any bytes a
+server made) is removed again all the same, but marks nothing for good, and once the server's latest
+is again the version this computer trusted then, its "couldn't check" alert goes too. If the server goes back again while this computer trusts such a version, it says the same
 instead of offering Put mine back. A removal on a server gone back (that one, or any other the
 person makes then) writes the version this computer trusts back on the server without the removed
 computer, under the removal's new account key, backup key and recovery key, in its one approved
