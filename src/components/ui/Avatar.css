@@ -55,7 +55,9 @@
 /* Speaking: a ring drawn inside the avatar's own circle, over the edge of the face, with a thin
    cut between ring and face. Nothing grows, so a speaking face keeps its size and place and a
    column of faces stays evenly spaced. It paints over the face by coming after it (Avatar.tsx), not
-   by z-index. avatarLevel.ts sets --ring-w and drives the opacity. */
+   by z-index. avatarLevel.ts sets --ring-w, and the opacity once per change with data-ring saying
+   how to get there; the fade is this transition, run by the compositor: eased out, quick as a
+   ring comes on (rise), slow as speech ends (fall), none on a mute (cut). */
 .ui-avatar-ring {
   position: absolute;
   inset: 0;
@@ -65,10 +67,18 @@
     inset 0 0 0 calc(var(--ring-w, 2px) + var(--ring-gap)) var(--avatar-cutout, var(--bg-primary));
   opacity: 0;
   pointer-events: none;
+  transition: opacity 660ms cubic-bezier(0, 0, 0.2, 1);
+}
+.ui-avatar-ring[data-ring="rise"] {
+  transition-duration: 120ms;
+}
+.ui-avatar-ring[data-ring="cut"] {
+  transition: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ui-avatar-ring {
+  .ui-avatar-ring,
+  .ui-avatar-ring[data-ring] {
     transition: opacity var(--dur-1) linear;
   }
 }

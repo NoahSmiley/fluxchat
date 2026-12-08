@@ -31,32 +31,67 @@ describe("speaking rings and muting", () => {
     expect(speakingLevelOf("bob")()).toBeLessThan(0);
   });
 
-  it("drop the ring in one frame on a mute, but fade it when speech ends", () => {
+  it("drop the ring at once on a mute, but fade it when speech ends", () => {
     const frames: FrameRequestCallback[] = [];
     vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
     let t = 0;
     const step = () => { t += 16; frames.shift()?.(t); };
-    const ring = () => Number(el.style.opacity || 0);
+    // What the ring shows, and how it gets there: its CSS transition (Avatar.css) by data-ring.
+    const ring = () => [Number(el.style.opacity), el.dataset.ring];
 
     const el = document.createElement("span");
     let level = 0.8;
     const stop = trackLevel(el, () => level, 3);
-    for (let i = 0; i < 20; i++) step();
-    expect(ring()).toBeGreaterThan(0.9);
+    expect(ring()).toEqual([0, "cut"]);
+    step();
+    expect(ring()).toEqual([1, "rise"]);
 
-    // A level source says when it changes; the loop sleeps in between.
-    level = 0; // the sentence ended: the ring fades over a few frames
+    // A level source says when it changes; nothing runs in between.
+    level = 0; // the sentence ended: the ring fades out
     wakeLevels();
     step();
-    expect(ring()).toBeGreaterThan(0);
+    expect(ring()).toEqual([0, "fall"]);
 
     level = 0.8;
     wakeLevels();
-    for (let i = 0; i < 20; i++) step();
-    level = -1; // muted: gone on the next frame
+    step();
+    expect(ring()).toEqual([1, "rise"]);
+    level = -1; // muted: gone with no fade
     wakeLevels();
     step();
-    expect(ring()).toBe(0);
+    expect(ring()).toEqual([0, "cut"]);
+    stop();
+  });
+
+  it("write each ring once per change, the fade left to the compositor, not once a frame", () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+    let t = 0;
+    const drain = () => {
+      let ran = 0;
+      for (; ran < 200 && frames.length > 0; ran++) { t += 16; frames.shift()!(t); }
+      return ran;
+    };
+    const el = document.createElement("span");
+    const writes: string[] = [];
+    let level = 0.5;
+    const stop = trackLevel(el, () => level, 3);
+    const style = el.style;
+    const set = style.setProperty.bind(style);
+    Object.defineProperty(style, "opacity", { configurable: true, set: (v: string) => { writes.push(v); set("opacity", v); }, get: () => style.getPropertyValue("opacity") });
+
+    // Coming on, then a sentence ending: a frame and a write each, however long the fades run.
+    expect(drain()).toBe(1);
+    level = 0;
+    wakeLevels();
+    wakeLevels();
+    expect(drain()).toBe(1);
+    expect(writes.map(Number)).toEqual([0.831, 0]);
+
+    // Nothing changed: a wake reads the level and writes nothing.
+    wakeLevels();
+    expect(drain()).toBe(1);
+    expect(writes).toHaveLength(2);
     stop();
   });
 
