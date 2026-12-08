@@ -492,7 +492,10 @@ and `0` for a zero byte:
   brings nothing back there and raises "Your key backup was tampered with", and every ring it goes
   on with or writes carries the removals again. One that seals that computer again is from before
   the removal (the server seals no removed computer): a restore lost the removal, which the computer
-  says ("A computer you removed is back") rather than tampering, and removes again. So the computer the person removes can't undo an
+  says ("A computer you removed is back") rather than tampering, and removes again. One under an
+  account key new to the computer (an approved change it had no part in: a start over by a computer
+  that never knew of the removal) that drops a removal isn't tampering either: the removal stays
+  there all the same, and goes back with its next write. So the computer the person removes can't undo an
   earlier removal, nor block, by putting a removed computer back, the writes that remove it. A
   removal is taken only from the version that made it: one that changes the account key (only an
   approved change can) and no longer seals the backup key for that computer; from the version a

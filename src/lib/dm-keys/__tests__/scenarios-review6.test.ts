@@ -166,6 +166,19 @@ describe("scenario simulator, review 6's reproductions", () => {
         { op: "startOver", a: 791, b: 351 }, { op: "reinstall", a: 549, b: 978 }, { op: "lie", a: 537, b: 987 }, { op: "aliceSends", a: 523, b: 763 },
       ],
     ],
+    [
+      // Found at scale (extended seed 100124, 60 steps). The Mac removes the stolen linked
+      // computer; the laptop, removed before that, starts over, its ring without that removal;
+      // PC-6, which knew of it, enters the new recovery key: it took the start over's version,
+      // missing a removal it knew, for a stolen computer's dropping it.
+      "a start over that didn't know of a removal: the computer that did enters the new recovery key, no tamper alert",
+      [
+        { op: "addByLink", a: 40, b: 527 }, { op: "remove", a: 419, b: 171 }, { op: "steal", a: 965, b: 579 }, { op: "thiefLinks", a: 978, b: 971 },
+        { op: "addByKey", a: 927, b: 423 }, { op: "sleep", a: 205, b: 131 }, { op: "race", a: 842, b: 399 }, { op: "wake", a: 46, b: 97 },
+        { op: "startOver", a: 791, b: 351 }, { op: "reinstall", a: 549, b: 978 }, { op: "wake", a: 329, b: 121 }, { op: "snapshot", a: 670, b: 562 },
+        { op: "unlock", a: 304, b: 247 },
+      ],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {
