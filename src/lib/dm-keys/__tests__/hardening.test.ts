@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import { ApiError } from "@/lib/api/base.js";
 import { loadAccount, saveAccount } from "../local.js";
-import { AFTER_REPLACED, ApprovalNeeded, CantPutBack, COPIED, RemovalLost, SendHeld, ServerBehind, SET_UP_MARK, type DMKeysApi } from "../account.js";
+import { AFTER_REPLACED, ApprovalNeeded, CantPutBack, COPIED, NotSealed, RemovalLost, SendHeld, ServerBehind, SET_UP_MARK, type DMKeysApi } from "../account.js";
 import { decrypt, deriveDMKey, encrypt, encryptV2, messageHeader, newMessageId } from "@/lib/crypto.js";
 import {
   aad, exportPair, fromBase64, generateDeviceKey, generateEcdhPair, generateSigningKey, importAesKey, importPrivate, importPublic, keyId,
@@ -680,6 +680,40 @@ describe("DM keys, hardened", () => {
     expect(mac.account.local!.contacts.bob ?? mac.account.ring!.contacts.bob).toMatchObject({ keyId: bobKey, setUp: true });
     expect(mac.account.notices.get("bob")?.kind).toBe("changed");
     await expect(mac.send(DM, "bob", "the door code")).rejects.toBeInstanceOf(SendHeld);
+  });
+
+  it("puts back, with a start-over approval, a start over that a restore lost: the server named the key started over from, which this computer saw replaced", async () => {
+    const server = setting();
+    const mac = new Computer(server, "Mac");
+    const bob = new Computer(server, "Bob");
+    await mac.signIn("alice");
+    await mac.account.setUp(generateRecoveryKey());
+    await bob.signIn("bob");
+    await bob.account.setUp(generateRecoveryKey());
+    await mac.send(DM, "bob", "hi");
+    const alice = server.user("alice");
+    const before = { backups: [...alice.backups], current: alice.current, history: new Map(alice.history), verifiers: new Map(alice.verifiers) };
+    const sessions = server.saveSessions();
+    // The Mac is lost with its recovery key; Alice starts over on a new PC.
+    const pc = new Computer(server, "PC");
+    await pc.signIn("alice");
+    await pc.account.startOver(generateRecoveryKey(), server.approve("alice"));
+    const started = pc.account.ring!.current;
+    // The server's database goes back to before that; Alice signs in again.
+    Object.assign(alice, { ...before, backups: [...before.backups], history: new Map(before.history), verifiers: new Map(before.verifiers) });
+    server.restoreSessions(sessions);
+    await pc.signIn("alice");
+    expect(pc.account.alert).toBe("server-behind");
+    await expect(pc.send(DM, "bob", "lost?")).rejects.toBeInstanceOf(NotSealed);
+    // Put mine back, as the alert offers: a start-over approval, for the key it started over to.
+    const change = await pc.account.restoreChange();
+    expect(change).toEqual({ action: "start-over", keyId: started });
+    await pc.account.restoreServer(server.approve("alice", change!));
+    await server.settle();
+    expect({ alert: pc.account.alert, current: await keyId_(alice.current!) }).toEqual({ alert: null, current: started });
+    await bob.account.theirKeyChanged("alice");
+    await bob.account.acknowledge("alice");
+    expect(await bob.read(await pc.send(DM, "bob", "back"), "alice")).toBe("back");
   });
 
   it("keeps, when a computer joins, the keys of theirs it read and sent with before: it takes the account's key for them and still reads its own earlier message", async () => {

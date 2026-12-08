@@ -459,7 +459,7 @@ export class DMKeyAccount {
     // in a way it can't check (another computer put a newer version back): it keeps its keys,
     // sends nothing (the server's key isn't its own), and asks for the recovery key.
     const diverged = await this.diverged(latest, from);
-    this.serverBehind = diverged && (await this.holdsKey(from.ring, this.serverCurrent));
+    this.serverBehind = diverged && (await this.goneBack(from.ring, this.serverCurrent));
     // A computer is in the account once a version lists it: one whose joining never reached the
     // server (its write lost) asks for the recovery key again, as a new computer does. One refused
     // because the version seals a computer it removed goes on: it removes that one again.
@@ -516,6 +516,15 @@ export class DMKeyAccount {
     if (!this.state.versionData) return false;
     const ours = await this.fetchVersion(from.version).catch(() => null);
     return !!ours && !(await this.sameVersion(ours)) && !(await this.openWith(ours, from.backupKey));
+  }
+
+  /**
+   * Whether a server off this computer's line has gone back (rather than moved on): its account key
+   * is one this computer holds, or one it saw replaced, as by its own start over, which a restore
+   * lost (it never held the key it started over from).
+   */
+  private async goneBack(ring: Ring, serverKey: string | null): Promise<boolean> {
+    return (await this.holdsKey(ring, serverKey)) || (!!serverKey && !!this.state.replacedKeys?.[serverKey]);
   }
 
   /** Whether `latest` is the version this computer trusts, as far as it can tell (it kept its data's hash). */
@@ -1604,7 +1613,7 @@ export class DMKeyAccount {
       // or the account moved on under a key this computer never held (its recovery key brings it in).
       this.sealedHere = !!latest.deviceKeys[this.state.deviceId];
       if (await this.diverged(latest, from)) {
-        throw (await this.holdsKey(from.ring, await wireKeyId(latest.publicKey))) ? new ServerBehind() : new BackupUntrusted();
+        throw (await this.goneBack(from.ring, await wireKeyId(latest.publicKey))) ? new ServerBehind() : new BackupUntrusted();
       }
       const start = await this.walkFrom(latest, from);
       const caught = await this.catchUp(latest, start, true);
@@ -1907,17 +1916,34 @@ export class DMKeyAccount {
     return this.serial(async () => {
       // A removed computer has its new id first (touch).
       await this.claimed;
-      if (this.mode !== "locked") throw new Error("Only a computer that can't open the backup starts over");
+      if (this.mode !== "locked" && !(await this.cantOpenServer())) throw new Error("Only a computer that can't open the backup starts over");
       const account = this.pendingKey ?? (await newStoredKey());
       const backupKey = randomBytes(32);
       const sealedKey = await sealBackupKey(backupKey, digits, this.userId);
-      await this.writeOver(async () => {
+      let replaced: string | null = null;
+      await this.writeOver(async (latest) => {
+        replaced = latest ? await wireKeyId(latest.publicKey) : null;
         const ring = await this.mergeLocal(emptyRing(this.userId, account, await storedKeyId(account)), [this.state.ring]);
         return { ring: await this.withThisDevice({ ...ring, devices: [], removedDevices: [...this.removedHere(), ...ring.removedDevices] }), backupKey, sealedKey };
       }, { grant, signOutOthers: true });
+      // The key it started over from is replaced here too: a server restored to before this start
+      // over names it again, and Put mine back (with a start-over approval) mends that.
+      if (replaced && replaced !== (await storedKeyId(account))) this.keysReplaced({ [replaced]: nowIso() });
       this.pendingKey = null;
+      await this.save();
       this.touch();
     });
+  }
+
+  /** Whether none of the backup keys this computer holds opens the server's latest version. */
+  private async cantOpenServer(): Promise<boolean> {
+    const latest = (await this.api.getKeyBackup()).backup;
+    if (!latest) return false;
+    const local = this.state;
+    for (const key of [local.backupKey, ...(local.previousBackupKeys ?? [])]) {
+      if (key && (await this.openWith(latest, fromBase64(key)))) return false;
+    }
+    return true;
   }
 
   /**
@@ -1935,9 +1961,9 @@ export class DMKeyAccount {
     // Back to before the account set up: putting it back sets it up again, to the same key.
     if (!latest && from) return { action: "setup", keyId: from.ring.current };
     if (!latest || !from || !(await this.diverged(latest, from))) return null;
-    // A key this computer never held: nothing to put back (restoreServer refuses).
+    // A key this computer never held nor saw replaced: nothing to put back (restoreServer refuses).
     const serverKey = await wireKeyId(latest.publicKey);
-    if (serverKey === from.ring.current || !(await this.holdsKey(from.ring, serverKey))) return null;
+    if (serverKey === from.ring.current || !(await this.goneBack(from.ring, serverKey))) return null;
     const removing = this.lostRemovals(latest, from.ring)[0];
     return removing ? { action: "remove", deviceId: removing, keyId: from.ring.current } : { action: "start-over", keyId: from.ring.current };
   }
@@ -2007,7 +2033,7 @@ export class DMKeyAccount {
       return undefined;
     }
     const serverKey = await wireKeyId(latest.publicKey);
-    if (!(await this.holdsKey(from.ring, serverKey))) throw new CantPutBack();
+    if (!(await this.goneBack(from.ring, serverKey))) throw new CantPutBack();
     const sameKey = serverKey === from.ring.current;
     const removing = removal ? [removal.deviceId] : sameKey ? [] : this.lostRemovals(latest, from.ring).slice(0, 1);
     const base = await this.checkRing(from.ring);

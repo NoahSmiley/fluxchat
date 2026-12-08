@@ -596,7 +596,11 @@ version back) is walked like any newer one. Off its line, the computer takes not
   keeps its keys, sends nothing ("Your account has a newer encryption key"), writes nothing, never
   offers Put mine back (which would put back a key a removed computer holds), and says its backup
   changed in a way it couldn't check: its recovery key brings it in. Unlocking never takes a computer
-  back to an account key it saw replaced: that is a server gone back, which Put mine back mends.
+  back to an account key it saw replaced: that is a server gone back, which Put mine back mends. So is
+  a key it never held but saw replaced, as by its own start over (it records the key it started over
+  from): a restore from before the start over. It says the server is behind, sends nothing (the
+  server's copy doesn't seal it), and Put mine back writes its version back with a start-over approval
+  for its own key, signing the others out again.
 
 On its line, a computer whose server's latest version seals again a computer it removed (the removal
 lost by a restore, then the server written to past it) says so ("A computer you removed is back in
@@ -713,7 +717,8 @@ linked computer isn't removed with the one it was linked from: the person remove
 
 ## Starting over
 
-For someone with no recovery key and no other computer. On a locked computer, after a fresh sign-in,
+For someone with no recovery key and no other computer. On a locked computer (or one that can't open
+the server's copy with any backup key it holds), after a fresh sign-in,
 Start over writes a new ring over the latest version: a new account key, backup key and recovery key,
 plus this computer's own keys and the people's keys it knows. The version carries `signOutOthers`: the
 server signs out every other session of the account, the lost computers' and those of old apps that
