@@ -31,8 +31,26 @@ export interface Mentionable {
   userId: string;
   username: string;
   image?: string | null;
-  /** Presence, when known: a dot on the avatar and "Idle" or "Offline" on the right. */
-  status?: PresenceStatus;
+}
+
+/** Someone's presence as the mention list shows it; "offline" when the gateway hasn't said. */
+function usePresence(userId: string): PresenceStatus {
+  return useChatStore((s) => s.userStatuses[userId] ?? (s.onlineUsers.has(userId) ? "online" : "offline"));
+}
+
+/**
+ * A suggested person's face with their presence dot, and the status on the right ("Idle",
+ * "Offline"): each follows that one person's presence, and only while the list is open, so the
+ * composer itself never renders for anyone's.
+ */
+function MentionAvatar({ person }: { person: Mentionable }) {
+  const status = usePresence(person.userId);
+  return <span className="suggest-avatar"><Avatar name={person.username} src={person.image} size={20} status={status as AvatarStatus} decorative /></span>;
+}
+
+function MentionStatus({ userId }: { userId: string }) {
+  const label = STATUS_LABELS[usePresence(userId)];
+  return label ?? null;
 }
 
 /** Drafts survive switching channels (this window only). */
@@ -201,9 +219,9 @@ export function Composer({
         .map((m): Option => ({
           key: m.userId,
           value: `@${m.username}`,
-          leading: <span className="suggest-avatar"><Avatar name={m.username} src={m.image} size={20} status={(m.status ?? null) as AvatarStatus | null} decorative /></span>,
+          leading: <MentionAvatar person={m} />,
           label: m.username,
-          hint: m.status ? STATUS_LABELS[m.status] : undefined,
+          hint: <MentionStatus userId={m.userId} />,
         }));
       return [...people, ...special];
     }

@@ -68,9 +68,9 @@ export function VoiceParticipantGrid({ participants, members, screenSharerIds, o
                 isDeafened={user.isDeafened}
                 connecting={!!user.connecting}
                 streaming={screenSharerIds.has(user.userId)}
-                onWatch={() => onWatch(user.userId)}
+                onWatch={onWatch}
                 volume={isLocal || user.connecting ? undefined : (participantVolumes[user.userId] ?? 1)}
-                onVolumeChange={(volume) => setParticipantVolume(user.userId, volume)}
+                onVolumeChange={setParticipantVolume}
                 avatarSize={avatarSize}
               />
             </li>

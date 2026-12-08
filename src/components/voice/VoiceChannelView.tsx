@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { AlertTriangle } from "lucide-react";
 import { useVoiceStore } from "@/stores/voice/index.js";
@@ -85,11 +85,12 @@ export function VoiceChannelView() {
     return () => window.removeEventListener("keydown", onKey);
   }, [theatre]);
 
-  const showStreams = (participantId?: string) => {
+  // The same function from render to render: the tiles are memoized on it.
+  const showStreams = useCallback((participantId?: string) => {
     if (participantId) useVoiceStore.getState().pinScreenShare(participantId);
     setActiveTab("streams");
     useVoiceStore.setState({ floatingDismissed: false });
-  };
+  }, []);
 
   if (!isConnected) {
     return (

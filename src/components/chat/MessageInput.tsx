@@ -116,15 +116,19 @@ function replyInThread(text: string): boolean {
   return true;
 }
 
-/** The composer for a text channel, or with `thread` for the thread open beside it: uploads, mentions, typing. */
+/**
+ * The composer for a text channel, or with `thread` for the thread open beside it: uploads,
+ * mentions, typing. It follows no one's presence: the mention list reads each person's as it shows
+ * them (Composer.tsx), so people coming and going never render the composer.
+ */
 export function MessageInput({ thread }: { thread?: ThreadConversation } = {}) {
   const channel = useChatStore(useShallow((s) => ({
     activeChannelId: s.activeChannelId,
     channelName: s.channels.find((c) => c.id === s.activeChannelId)?.name,
-    members: s.members, userStatuses: s.userStatuses, onlineUsers: s.onlineUsers,
+    members: s.members,
     pendingAttachments: s.pendingAttachments, uploadProgress: s.uploadProgress,
   })));
-  const { members, userStatuses, onlineUsers } = channel;
+  const { members } = channel;
   const { activeChannelId, pendingAttachments, uploadProgress } = thread ?? channel;
   const channelName = thread ? thread.name : channel.channelName;
   // The store's actions never change, so they are read where they're used.
@@ -137,12 +141,7 @@ export function MessageInput({ thread }: { thread?: ThreadConversation } = {}) {
   const memberNames = useMemo(() => new Set(members.map((m) => m.username)), [members]);
   const mentionables = useMemo((): Mentionable[] => members
     .filter((m) => m.userId !== selfId)
-    .map((m) => ({
-      userId: m.userId,
-      username: m.username,
-      image: m.image,
-      status: userStatuses[m.userId] ?? (onlineUsers.has(m.userId) ? "online" : "offline"),
-    })), [members, selfId, userStatuses, onlineUsers]);
+    .map((m) => ({ userId: m.userId, username: m.username, image: m.image })), [members, selfId]);
 
   function stopTyping() {
     clearTimeout(typingTimer.current);

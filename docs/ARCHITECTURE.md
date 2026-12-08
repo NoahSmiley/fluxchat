@@ -104,7 +104,14 @@ on test deployments, as test-signup does. docs/E2EE.md, "A fresh sign-in", has t
   (`src/components/chat/useMessageWindow.ts`). Every message is rendered once when it arrives and
   measured; spacers stand in for the rows out of view at those heights, so the list lays out exactly
   as it would with every row mounted, and the page holds about the same number of elements however
-  far back the reader has scrolled. Search results, at most 50, are all mounted.
+  far back the reader has scrolled. Search results, at most 50, are all mounted. In a channel, a
+  message arriving costs the same however much history is loaded: the list's rows, which rows
+  need measuring and the summed heights are built on from the last ones when the list only grew at
+  its end (`buildListItems` in `messageGroups.ts`, `lookAt` and `sumSlots` in
+  `messageWindow.ts`), and nothing else walks the history per render. (The DM view's own list,
+  `DMChatView.tsx`, still maps its history per render.) Each message's rendering is remembered per
+  message object and per render context by value, so a list mounted again or a DM switched back
+  to renders nothing anew.
 - Message text is stored and sent as typed. `src/lib/markdown.ts` parses Discord's formatting (bold,
   italics, underline, strikethrough, spoilers, headings, lists, quotes, code, masked links) in linear
   time, and gives the plain text that notifications, reply quotes and previews show (`plainTextOf`:

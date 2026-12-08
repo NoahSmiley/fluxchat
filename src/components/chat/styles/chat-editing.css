@@ -311,6 +311,10 @@ img.suggest-emoji {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A person's status, empty while they are online (Composer.tsx MentionStatus): no gap for it then. */
+.suggest-hint:empty {
+  display: none;
+}
 .suggest-hint {
   flex-shrink: 0;
   max-width: 50%;

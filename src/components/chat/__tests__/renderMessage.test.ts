@@ -60,6 +60,17 @@ describe("renderMessage", () => {
     // A DM's text arrives decrypted later, on the same message.
     expect(renderMessageCached(message, "decrypted", ctx).html).toContain("decrypted");
   });
+
+  it("takes a context made again with the same values as the same one (a list mounted again, a DM switched back to)", () => {
+    const message = {};
+    const first = renderMessageCached(message, "hey @tim", ctx);
+    const again = { ...ctx, memberNames: new Set(["tim", "noah"]) };
+    expect(renderMessageCached(message, "hey @tim", again)).toBe(first);
+    // Other names, or other emoji, render anew.
+    const others = { ...ctx, memberNames: new Set(["noah"]) };
+    expect(renderMessageCached(message, "hey @tim", others)).not.toBe(first);
+    expect(renderMessageCached(message, "hey @tim", { ...ctx, customEmojis: [] })).not.toBe(first);
+  });
 });
 
 describe("replies", () => {
