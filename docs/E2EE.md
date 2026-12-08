@@ -718,7 +718,9 @@ signed in again, is unlocked with the new recovery key (it merges its keys in), 
 key is added in Settings > Privacy (its version's keys are merged in), or when the other person
 re-shares them. An old computer that wasn't locked keeps its keys and says it couldn't check the
 change; the new recovery key brings it in, entered from that alert or, any time, from Settings >
-Privacy.
+Privacy. A computer that was removed comes back under a new id (the server refuses the old one), and
+keeps its old id among the removals it knows, so the ring it starts over with carries that removal as
+every other computer's does (none takes it for tampered with).
 
 ## A fresh sign-in
 

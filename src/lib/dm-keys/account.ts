@@ -638,6 +638,17 @@ export class DMKeyAccount {
     await this.useKeys([...(local.ring?.keys ?? []), ...(local.installKey ? [local.installKey] : [])], null, "locked");
   }
 
+  /**
+   * A removed computer comes back as a new one. Its old id stays among the removals it knows, so
+   * what it writes next (starting over, say) keeps that removal, as every computer's ring does.
+   */
+  private async comeBackAsNew(): Promise<void> {
+    const local = this.state;
+    const old = local.deviceId;
+    Object.assign(local, await newDevice());
+    local.removedDevices = [...new Set([...(local.removedDevices ?? []), old])];
+  }
+
   /** Tells the server this computer started; one removed comes back as a new computer. */
   private touch(): void {
     const local = this.local;
@@ -646,7 +657,7 @@ export class DMKeyAccount {
     this.claimed = claim().catch(async (e: unknown) => {
       if (statusOf(e) !== 410) return;
       // Removed: this computer comes back as a new one, and says so.
-      Object.assign(local, await newDevice());
+      await this.comeBackAsNew();
       await this.save();
       await claim().catch(() => {});
     });
@@ -1792,7 +1803,7 @@ export class DMKeyAccount {
     const local = this.state;
     const trusted = caught.trusted;
     // A removed computer comes back as a new one.
-    if (trusted.ring.removedDevices.includes(local.deviceId)) Object.assign(local, await newDevice());
+    if (trusted.ring.removedDevices.includes(local.deviceId)) await this.comeBackAsNew();
     const inAccount = trusted.ring.devices.some((d) => d.id === local.deviceId);
     this.noteWalk(caught);
     // On its first look at the account, what this computer saw of people before (from the server
@@ -1869,6 +1880,8 @@ export class DMKeyAccount {
 
   startOver(digits: string, grant?: string): Promise<void> {
     return this.serial(async () => {
+      // A removed computer has its new id first (touch).
+      await this.claimed;
       if (this.mode !== "locked") throw new Error("Only a computer that can't open the backup starts over");
       const account = this.pendingKey ?? (await newStoredKey());
       const backupKey = randomBytes(32);
