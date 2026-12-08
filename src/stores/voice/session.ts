@@ -2,6 +2,7 @@ import { Room } from "livekit-client";
 import * as api from "@/lib/api/index.js";
 import { gateway } from "@/lib/ws.js";
 import { dbg } from "@/lib/debug.js";
+import { audioContext } from "@/lib/audioContext.js";
 import { playPresenceSound } from "@/lib/sounds.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { hasPushToTalk, useKeybindsStore } from "@/stores/keybinds.js";
@@ -31,7 +32,10 @@ const DEFAULT_BITRATE = 510_000;
  * encryption.
  */
 class VoiceSession {
+  /** The screen room, from when it starts connecting; null once it failed or dropped. */
   screenRoom: Room | null = null;
+  /** The screen room connected: the store has it from then on (while this call is the connected one). */
+  screenReady = false;
   /** The engine's latest participant list. */
   nativeParticipants: NativeParticipant[] = [];
   /** Screen share audio, which the webview plays. */
@@ -46,7 +50,7 @@ class VoiceSession {
   encryption: CallEncryption | null = null;
 
   constructor(readonly channelId: string, private readonly store: VoiceStore) {
-    this.remoteAudio = new RemoteAudio(store.getState().audioSettings.speakerVolume);
+    this.remoteAudio = new RemoteAudio(store.getState().audioSettings.speakerVolume, audioContext());
   }
 
   /** Joins the call's encryption group; the gateway must already have heard the voice join. */
@@ -55,22 +59,40 @@ class VoiceSession {
     void this.encryption.start();
   }
 
-  /** Joins the screen room; voice continues without screen share if that fails. */
+  /**
+   * Joins the screen room, alongside the voice join rather than before it: the call is on as soon
+   * as voice is, and screen shares show once this room is in. Voice continues without screen
+   * share if it fails. The room plays screen share audio through the app's one AudioContext
+   * (`webAudioMix`), so livekit-client makes no context of its own.
+   */
   async connectScreenRoom(url: string, token: string) {
-    const screenRoom = new Room({ adaptiveStream: false, e2ee: encryptedRoom(this.screenKeys, this.workers) });
+    const ctx = audioContext();
+    const screenRoom = new Room({
+      adaptiveStream: false,
+      e2ee: encryptedRoom(this.screenKeys, this.workers),
+      ...(ctx && { webAudioMix: { audioContext: ctx } }),
+    });
     this.screenRoom = screenRoom;
     const store = this.store;
     bindScreenRoom(screenRoom, store, this.remoteAudio, () => {
       if (this.screenRoom !== screenRoom) return;
       this.screenRoom = null;
+      this.screenReady = false;
       store.setState({ screenRoom: null, isScreenSharing: false, screenSharers: [], pinnedScreenShare: null });
     });
     try {
       await screenRoom.setE2EEEnabled(true);
       await screenRoom.connect(url, token);
+      if (this.disposed || this.screenRoom !== screenRoom) return;
+      this.screenReady = true;
+      if (store.getState().connectedChannelId === this.channelId) {
+        store.setState({ screenRoom });
+        syncScreenSharers(store);
+      }
       // What this client decodes in hardware, for the streamers' codec choice.
       void reportDecoders(screenRoom);
     } catch (e) {
+      if (this.disposed) return;
       dbg("voice", "Screen share room unavailable; voice continues without screen share", e);
       this.screenRoom = null;
       screenRoom.removeAllListeners();
@@ -168,10 +190,18 @@ export function refreshParticipants(store: VoiceStore) {
   if (active) applyNativeParticipants(store, active.nativeParticipants);
 }
 
-/** Voice through the native engine; the webview joins only the screen room. */
+/**
+ * Voice through the native engine; the webview joins only the screen room, at the same time, and
+ * the call counts as joined once the engine is in (connectScreenRoom).
+ */
 async function join(store: VoiceStore, session: VoiceSession, channelId: string) {
   const { token, url, screenToken, screenUrl } = await api.getVoiceToken(channelId);
   if (session.disposed) return null;
+  if (screenToken && screenUrl) {
+    void session.connectScreenRoom(screenUrl, screenToken);
+  } else {
+    dbg("voice", "This server has no screen room, so screen share is unavailable in the desktop app");
+  }
 
   chatStore ??= (await import("@/stores/chat/store.js")).useChatStore;
   const bitrate = chatStore.getState().channels.find((c) => c.id === channelId)?.bitrate ?? DEFAULT_BITRATE;
@@ -183,12 +213,6 @@ async function join(store: VoiceStore, session: VoiceSession, channelId: string)
     url, token, bitrate, dtx: audioSettings.dtx, muted, deafened: false, volumes: participantVolumes,
   });
   if (session.disposed) return null;
-  if (screenToken && screenUrl) {
-    await session.connectScreenRoom(screenUrl, screenToken);
-    if (session.disposed) return null;
-  } else {
-    dbg("voice", "This server has no screen room, so screen share is unavailable in the desktop app");
-  }
   return { identity, name, muted };
 }
 
@@ -215,7 +239,8 @@ export async function joinVoiceChannel(store: VoiceStore, channelId: string) {
     ];
     store.setState({
       ...disconnectedState(),
-      screenRoom: session.screenRoom,
+      // In already, or the store gets it when it is (connectScreenRoom).
+      screenRoom: session.screenReady ? session.screenRoom : null,
       connectedChannelId: channelId,
       localIdentity: identity,
       isMuted: muted,

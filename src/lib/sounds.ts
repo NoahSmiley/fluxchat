@@ -1,24 +1,15 @@
 import { API_BASE } from "@/lib/serverUrl.js";
+import { audioContextFor } from "@/lib/audioContext.js";
 
-/** Interface sounds, synthesized with Web Audio so no files ship for them. */
-
-let audioCtx: AudioContext | null = null;
-
-function getCtx(): AudioContext {
-  if (!audioCtx || audioCtx.state === "closed") {
-    audioCtx = new AudioContext();
-  }
-  if (audioCtx.state === "suspended") {
-    audioCtx.resume();
-  }
-  return audioCtx;
-}
+/** Interface sounds, synthesized with Web Audio (the app's one context) so no files ship for them. */
 
 /** Start (ms after the first), frequency (Hz), length (s), wave and volume of one tone. */
 type Tone = [at: number, frequency: number, duration: number, type: OscillatorType, volume: number];
 
 function playTone(frequency: number, duration: number, type: OscillatorType, volume: number) {
-  const ctx = getCtx();
+  // Held a little past the tone's end, so its tail isn't cut by the context going back to sleep.
+  const ctx = audioContextFor(duration * 1000 + 100);
+  if (!ctx) return;
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
   osc.type = type;

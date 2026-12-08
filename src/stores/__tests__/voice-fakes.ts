@@ -3,6 +3,7 @@
  * the screen room and the playback graph to run in jsdom.
  */
 import { vi } from "vitest";
+import { resetAudioContext } from "@/lib/audioContext.js";
 
 type Listener = (...args: unknown[]) => void;
 
@@ -42,6 +43,10 @@ class FakeParam {
     this.value = value;
     return this;
   }
+  exponentialRampToValueAtTime(value: number) {
+    this.value = value;
+    return this;
+  }
 }
 
 export class FakeNode {
@@ -64,15 +69,23 @@ export class FakeAudioContext {
   currentTime = 0;
   readonly destination = new FakeNode();
   readonly sources: FakeNode[] = [];
-  close = vi.fn(async () => {
-    this.state = "closed";
-  });
-  resume = vi.fn(async () => {
-    this.state = "running";
-  });
+  private readonly stateListeners = new Set<() => void>();
+  close = vi.fn(async () => this.become("closed"));
+  resume = vi.fn(async () => this.become("running"));
+  suspend = vi.fn(async () => this.become("suspended"));
 
   constructor() {
     FakeAudioContext.created.push(this);
+  }
+
+  addEventListener(type: string, listener: () => void) {
+    if (type === "statechange") this.stateListeners.add(listener);
+  }
+
+  private become(state: AudioContextState) {
+    if (this.state === state) return;
+    this.state = state;
+    for (const listener of this.stateListeners) listener();
   }
 
   createGain() {
@@ -92,9 +105,11 @@ export function routesTo(from: FakeNode, to: FakeNode): boolean {
   return [...from.outputs].some((next) => routesTo(next, to));
 }
 
+/** Fresh Web Audio fakes, and the app's shared AudioContext forgotten so the next use makes one of them. */
 export function installMediaFakes() {
   FakeAudioContext.created = [];
   vi.stubGlobal("AudioContext", FakeAudioContext);
+  resetAudioContext();
 }
 
 // ── LiveKit ──
@@ -109,8 +124,18 @@ export class FakeRemoteTrack {
   readonly element = new FakeMediaElement();
   /** The WebRTC receiver, as Chromium has it (WebKit has no jitterBufferTarget). */
   readonly receiver = { jitterBufferTarget: null as number | null };
+  /** The Web Audio nodes livekit-client routes the track through (with webAudioMix), as set. */
+  plugins: FakeNode[] = [];
+  /** The plugins in place when the track was attached (livekit-client builds the route then). */
+  pluginsAtAttach: FakeNode[] | null = null;
   constructor(public kind: "audio" | "video" = "audio") {}
-  attach = vi.fn(() => this.element);
+  setWebAudioPlugins = vi.fn((nodes: FakeNode[]) => {
+    this.plugins = nodes;
+  });
+  attach = vi.fn(() => {
+    this.pluginsAtAttach = [...this.plugins];
+    return this.element;
+  });
   detach = vi.fn();
 }
 

@@ -8,19 +8,20 @@ mod ffi;
 mod surface;
 pub mod thumbnails;
 
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 pub use capture::{list_targets, start_capture};
 use surface::Pool;
 pub use surface::Surface;
 
+use crate::caps::{self, Fit, Memo, Size};
 use crate::{
     Codec, ContentMode, EncodedSink, Encoder, EncoderCaps, EncoderConfig, Result, StreamError,
 };
 
 pub fn create_encoder(config: &EncoderConfig, out: EncodedSink) -> Result<Box<dyn Encoder>> {
-    let caps = encoder_caps();
+    let size = (config.width, config.height);
+    let caps = caps_covering(&[size]);
     let Some(cap) = caps.iter().find(|c| c.codec == config.codec) else {
         return Err(StreamError::NoHardwareEncoder(
             config.codec,
@@ -29,12 +30,10 @@ pub fn create_encoder(config: &EncoderConfig, out: EncodedSink) -> Result<Box<dy
             config.fps,
         ));
     };
-    // The probe finds the largest 16:9 size the engine encodes; other shapes fit by their
-    // pixel count and longer side (3456 x 2234 encodes in H.264 though 2234 > 2160).
-    let longest = cap.max_width.max(cap.max_height);
-    if config.width as u64 * config.height as u64 > cap.max_width as u64 * cap.max_height as u64
-        || config.width.max(config.height) > longest
-    {
+    // VideoToolbox opens sessions at sizes the engine then fails to encode: only sizes that fit
+    // what the probe saw encode, by pixel count and longer side (other shapes than the one
+    // measured fit that way: 3456 x 2234 encodes in H.264 though 2234 > 2160).
+    if !Fit::PixelsAndSide.fits(size, (cap.max_width, cap.max_height)) {
         return Err(StreamError::NoHardwareEncoder(
             config.codec,
             config.width,
@@ -47,11 +46,100 @@ pub fn create_encoder(config: &EncoderConfig, out: EncodedSink) -> Result<Box<dy
     Ok(Box::new(encoder::VtEncoder::new(config, out)?))
 }
 
+/// The sizes the probe falls back to when an engine refuses the size the displays need, largest
+/// first (crate::caps::plan_by_cover).
+const FALLBACK_SIZES: [Size; 6] = [
+    (8192, 4320),
+    (7680, 4320),
+    (4096, 2304),
+    (3840, 2160),
+    (2560, 1440),
+    (1920, 1080),
+];
+
+static CAPS: Memo = Memo::new();
+
 /// The hardware encoders this Mac has, as VideoToolbox lists them, with the largest size each
-/// takes and the frame rate it sustains there (measured once per process, about a second).
+/// takes up to what the attached displays stream at, and the frame rate it sustains there.
+/// Measured the first time (about a second), then kept for this Mac and macOS build, in the run
+/// and in the app's file (crate::caps); measured again when a display needs a larger size.
 pub fn encoder_caps() -> Vec<EncoderCaps> {
-    static CAPS: OnceLock<Vec<EncoderCaps>> = OnceLock::new();
-    CAPS.get_or_init(probe_caps).clone()
+    caps_covering(&[])
+}
+
+/// The encoders, measured up to the size every attached display streams at in the Source preset
+/// and every one of `sizes`.
+fn caps_covering(sizes: &[Size]) -> Vec<EncoderCaps> {
+    let mut needs: Vec<Size> = display_sizes()
+        .into_iter()
+        .map(|(w, h)| crate::source_size(w, h))
+        .collect();
+    needs.extend_from_slice(sizes);
+    let plan = caps::plan_by_cover(&needs, &FALLBACK_SIZES);
+    CAPS.caps(
+        machine_key().as_deref(),
+        &plan,
+        Fit::PixelsAndSide,
+        probe_caps,
+    )
+}
+
+/// Every attached display's size in pixels, from CoreGraphics: unlike the shareable content
+/// `list_targets` reads, it needs no Screen Recording permission.
+pub(crate) fn display_sizes() -> Vec<Size> {
+    use ffi::*;
+    const MAX: usize = 32;
+    let mut ids = [0u32; MAX];
+    let mut count = 0u32;
+    // SAFETY: the array holds MAX ids and `count` is a valid out-pointer.
+    if unsafe { CGGetActiveDisplayList(MAX as u32, ids.as_mut_ptr(), &mut count) } != 0 {
+        return Vec::new();
+    }
+    ids[..(count as usize).min(MAX)]
+        .iter()
+        .filter_map(|&id| {
+            // SAFETY: a display id CoreGraphics just listed; the mode is released after reading.
+            unsafe {
+                let mode = CGDisplayCopyDisplayMode(id);
+                if mode.is_null() {
+                    return None;
+                }
+                let size = (
+                    CGDisplayModeGetPixelWidth(mode) as u32,
+                    CGDisplayModeGetPixelHeight(mode) as u32,
+                );
+                CGDisplayModeRelease(mode);
+                (size.0 > 0 && size.1 > 0).then_some(size)
+            }
+        })
+        .collect()
+}
+
+/// This Mac as the probe's results depend on it: its model and macOS build ("Mac16,7 25E246"),
+/// or `None` if either can't be read.
+fn machine_key() -> Option<String> {
+    fn sysctl(name: &std::ffi::CStr) -> Option<String> {
+        let mut buf = [0u8; 128];
+        let mut len = buf.len();
+        // SAFETY: a NUL-terminated name, a buffer of `len` bytes, nothing written.
+        let ok = unsafe {
+            ffi::sysctlbyname(
+                name.as_ptr(),
+                buf.as_mut_ptr().cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        } == 0;
+        let text = std::str::from_utf8(buf.get(..len)?).ok()?;
+        let text = text.trim_end_matches('\0').trim();
+        (ok && !text.is_empty()).then(|| text.to_string())
+    }
+    Some(format!(
+        "{} {}",
+        sysctl(c"hw.model")?,
+        sysctl(c"kern.osversion")?
+    ))
 }
 
 /// Hardware encoders VideoToolbox lists: (codec, display name).
@@ -92,20 +180,13 @@ fn hardware_encoders() -> Vec<(Codec, String)> {
     out
 }
 
-fn probe_caps() -> Vec<EncoderCaps> {
-    const SIZES: [(u32, u32); 6] = [
-        (8192, 4320),
-        (7680, 4320),
-        (4096, 2304),
-        (3840, 2160),
-        (2560, 1440),
-        (1920, 1080),
-    ];
+/// Measures each hardware engine at the first of `plan` (sizes, largest first) it encodes.
+fn probe_caps(plan: &[Size]) -> Vec<EncoderCaps> {
     let mut caps = Vec::new();
     for (codec, name) in hardware_encoders() {
         // The largest size the engine really encodes (a session opens at sizes it then fails
         // to encode), and how fast it goes there.
-        let Some(&(w, h)) = SIZES.iter().find(|&&(w, h)| {
+        let Some(&(w, h)) = plan.iter().find(|&&(w, h)| {
             encode_run(codec, w, h, 2, 1, false, 20_000_000).is_some_and(|t| t.len() == 2)
         }) else {
             continue;
@@ -280,6 +361,21 @@ mod tests {
         }
         assert!(caps.iter().any(|c| c.codec == Codec::H264));
         assert!(caps.iter().all(|c| c.max_fps > 0 && c.max_width >= 1920));
+        // Measured at what the attached displays stream at, not from 8K down: a session at
+        // 8192 x 4320 cost a second and 340 MB.
+        let needs: Vec<Size> = display_sizes()
+            .into_iter()
+            .map(|(w, h)| crate::source_size(w, h))
+            .collect();
+        eprintln!("displays stream at {needs:?}");
+        let plan = caps::plan_by_cover(&needs, &FALLBACK_SIZES);
+        assert!(caps
+            .iter()
+            .all(|c| plan.contains(&(c.max_width, c.max_height))));
+        if let Some(cover) = caps::cover(&needs) {
+            assert_eq!(plan[0], cover);
+            assert!(caps.iter().all(|c| (c.max_width, c.max_height) != (8192, 4320)));
+        }
     }
 
     /// Captures the main display for two seconds (needs Screen Recording permission:

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { AtSign, ChartBarBig, ClipboardPaste, Paperclip, Plus, SendHorizontal, Smile, X } from "lucide-react";
 import type { Gif, PresenceStatus } from "@/types/shared.js";
@@ -9,7 +9,8 @@ import { Avatar, Button, ContextMenu, DropdownMenu, IconButton, Popover, isMac, 
 import {
   getCharOffset, getDivPlainText, getTextBeforeCursor, insertLineBreak, setCursorAtOffset, setEditableText, twemojifyKeepingCaret,
 } from "@/lib/contentEditable.js";
-import { EmojiGlyph } from "@/components/EmojiGrid.js";
+import { EmojiSprite } from "@/components/EmojiGrid.js";
+import EmojiPicker from "@/components/EmojiPicker.js";
 import type { PickerTab } from "@/components/picker/PickerTabs.js";
 import { stickerToken } from "@/lib/stickers.js";
 import { shareGif } from "@/lib/api/index.js";
@@ -22,8 +23,6 @@ import { composeReply, snippetOf } from "./renderMessage.js";
 import { applyFormatShortcut } from "./formatting/composerShortcuts.js";
 import { ThreadIcon } from "./threads/ThreadIcon.js";
 
-const EmojiPicker = lazy(() => import("@/components/EmojiPicker.js"));
-
 const MAX_MEMBER_SUGGESTIONS = 8;
 const SUGGESTION_WIDTH = 320;
 const STATUS_LABELS: Partial<Record<PresenceStatus, string>> = { idle: "Idle", dnd: "Do not disturb", offline: "Offline", invisible: "Offline" };
@@ -32,8 +31,26 @@ export interface Mentionable {
   userId: string;
   username: string;
   image?: string | null;
-  /** Presence, when known: a dot on the avatar and "Idle" or "Offline" on the right. */
-  status?: PresenceStatus;
+}
+
+/** Someone's presence as the mention list shows it; "offline" when the gateway hasn't said. */
+function usePresence(userId: string): PresenceStatus {
+  return useChatStore((s) => s.userStatuses[userId] ?? (s.onlineUsers.has(userId) ? "online" : "offline"));
+}
+
+/**
+ * A suggested person's face with their presence dot, and the status on the right ("Idle",
+ * "Offline"): each follows that one person's presence, and only while the list is open, so the
+ * composer itself never renders for anyone's.
+ */
+function MentionAvatar({ person }: { person: Mentionable }) {
+  const status = usePresence(person.userId);
+  return <span className="suggest-avatar"><Avatar name={person.username} src={person.image} size={20} status={status as AvatarStatus} decorative /></span>;
+}
+
+function MentionStatus({ userId }: { userId: string }) {
+  const label = STATUS_LABELS[usePresence(userId)];
+  return label ?? null;
 }
 
 /** Drafts survive switching channels (this window only). */
@@ -202,9 +219,9 @@ export function Composer({
         .map((m): Option => ({
           key: m.userId,
           value: `@${m.username}`,
-          leading: <span className="suggest-avatar"><Avatar name={m.username} src={m.image} size={20} status={(m.status ?? null) as AvatarStatus | null} decorative /></span>,
+          leading: <MentionAvatar person={m} />,
           label: m.username,
-          hint: m.status ? STATUS_LABELS[m.status] : undefined,
+          hint: <MentionStatus userId={m.userId} />,
         }));
       return [...people, ...special];
     }
@@ -212,7 +229,7 @@ export function Composer({
       return emojiSuggestions(query, customEmojis).map((cell): Option => ({
         key: cell.key,
         value: cell.value,
-        leading: <EmojiGlyph cell={cell} className="suggest-emoji" />,
+        leading: <EmojiSprite cell={cell} size={20} className="suggest-emoji" />,
         label: cell.name,
         hint: cell.shortcode,
       }));
@@ -560,23 +577,21 @@ export function Composer({
       )}
 
       {picker && (
-        <Suspense fallback={null}>
-          <EmojiPicker
-            key={picker.tab}
-            placement="auto"
-            anchor={picker.anchor}
-            extras={expressions && {
-              tab: picker.tab,
-              onSticker: (sticker) => void sendExpression(stickerToken(sticker.id)),
-              onGif: gifs ? (gif, query) => void sendGif(gif, query) : undefined,
-            }}
-            onSelect={(emoji) => {
-              insertAtCaret(emoji);
-              setPicker(null);
-            }}
-            onClose={() => setPicker(null)}
-          />
-        </Suspense>
+        <EmojiPicker
+          key={picker.tab}
+          placement="auto"
+          anchor={picker.anchor}
+          extras={expressions && {
+            tab: picker.tab,
+            onSticker: (sticker) => void sendExpression(stickerToken(sticker.id)),
+            onGif: gifs ? (gif, query) => void sendGif(gif, query) : undefined,
+          }}
+          onSelect={(emoji) => {
+            insertAtCaret(emoji);
+            setPicker(null);
+          }}
+          onClose={() => setPicker(null)}
+        />
       )}
 
       {menu && (

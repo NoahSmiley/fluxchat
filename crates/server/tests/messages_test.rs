@@ -208,6 +208,166 @@ async fn search_skips_index_rows_of_messages_that_are_gone() {
     );
 }
 
+/// Search looks at what a message says, never at its id, though the index holds both.
+#[tokio::test]
+async fn search_matches_the_text_not_the_id() {
+    let (server, pool, user_id, token, server_id, channel_id) = setup().await;
+    let id = "deadbeef-0000-4000-8000-000000000a11";
+    sqlx::query(
+        "INSERT INTO messages (id, channel_id, sender_id, content, created_at) VALUES (?, ?, ?, 'nothing to see', ?)",
+    )
+    .bind(id)
+    .bind(&channel_id)
+    .bind(&user_id)
+    .bind(chrono::Utc::now().to_rfc3339())
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO messages_fts (message_id, plaintext) VALUES (?, 'nothing to see')")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    message(&pool, &channel_id, &user_id, "dead air").await;
+
+    for q in ["dead", "deadbeef", "4000"] {
+        let path = format!("/api/servers/{server_id}/messages/search?q={q}");
+        let found = contents(&get(&server, &token, &path).await).join("|");
+        let expected = if q == "dead" { "dead air" } else { "" };
+        assert_eq!(found, expected, "q={q}");
+    }
+}
+
+/// `n` minutes into 2020 (minute 0 is midnight on January 1st).
+fn minute(n: usize) -> String {
+    let at = chrono::DateTime::parse_from_rfc3339("2020-01-01T00:00:00Z").unwrap()
+        + chrono::TimeDelta::minutes(n as i64);
+    at.to_rfc3339()
+}
+
+/// "needle `n`", sent `n` minutes into 2020.
+async fn needle(pool: &SqlitePool, channel_id: &str, sender_id: &str, n: usize) -> String {
+    let content = format!("needle {n}");
+    message_at(pool, channel_id, sender_id, &content, &minute(n)).await
+}
+
+/// A word in hundreds of messages: the newest 50, newest first.
+#[tokio::test]
+async fn a_common_word_finds_its_newest_messages() {
+    let (server, pool, user_id, token, server_id, channel_id) = setup().await;
+    for n in 0..450 {
+        needle(&pool, &channel_id, &user_id, n).await;
+    }
+    let path = format!("/api/servers/{server_id}/messages/search?q=needle");
+    let expected: Vec<String> = (400..450).rev().map(|n| format!("needle {n}")).collect();
+    assert_eq!(contents(&get(&server, &token, &path).await), expected);
+}
+
+/// Editing indexes a message anew, after messages sent since: hundreds of old messages edited
+/// late never hide a newer one from a search.
+#[tokio::test]
+async fn old_messages_edited_late_never_hide_a_newer_one() {
+    let (server, pool, user_id, token, server_id, channel_id) = setup().await;
+    let mut old = Vec::new();
+    for n in 0..420 {
+        old.push(needle(&pool, &channel_id, &user_id, n).await);
+    }
+    let later = "2026-01-01T00:00:00+00:00";
+    message_at(&pool, &channel_id, &user_id, "needle new", later).await;
+    // Each edited as ws::handler::chat edits: unindexed, indexed again, marked edited.
+    for (n, id) in old.iter().enumerate() {
+        let content = format!("needle {n} (edited)");
+        sqlx::query("UPDATE messages SET content = ?, edited_at = ? WHERE id = ?")
+            .bind(&content)
+            .bind("2026-02-01T00:00:00+00:00")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM messages_fts WHERE message_id = ?")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO messages_fts (message_id, plaintext) VALUES (?, ?)")
+            .bind(id)
+            .bind(&content)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    let path = format!("/api/servers/{server_id}/messages/search?q=needle");
+    let body = get(&server, &token, &path).await;
+    let found = contents(&body);
+    assert_eq!(found.len(), 50);
+    assert_eq!(found[0], "needle new");
+    assert_eq!(found[1], "needle 419 (edited)");
+    assert_eq!(found[49], "needle 371 (edited)");
+}
+
+/// A mention is `@name` anywhere in the text, in any case, even glued to more of it.
+#[tokio::test]
+async fn mentions_are_found_however_they_are_written() {
+    let (server, pool, user_id, token, server_id, channel_id) = setup().await;
+    let says = [
+        "hi @Rob_003!",
+        "mail rob@rob_003.example",
+        "@rob_003x is someone else",
+        "@rob_003_2 too",
+        "rob_003 without the at",
+        "@rob 003 apart",
+        "@robert",
+    ];
+    for (n, content) in says.iter().enumerate() {
+        message_at(&pool, &channel_id, &user_id, content, &minute(n)).await;
+    }
+    let found = |username: &'static str| {
+        let server = &server;
+        let token = &token;
+        let server_id = &server_id;
+        async move {
+            let res = server
+                .get(&format!("/api/servers/{server_id}/messages/search"))
+                .add_query_param("mentions_username", username)
+                .authorization_bearer(token)
+                .await;
+            let body: Value = res.json();
+            let found: Vec<String> = contents(&body).iter().map(|c| c.to_string()).collect();
+            found
+        }
+    };
+    assert_eq!(
+        found("rob_003").await,
+        [
+            "@rob_003_2 too",
+            "@rob_003x is someone else",
+            "mail rob@rob_003.example",
+            "hi @Rob_003!"
+        ]
+    );
+    assert_eq!(
+        found("rob").await,
+        [
+            "@robert",
+            "@rob 003 apart",
+            "@rob_003_2 too",
+            "@rob_003x is someone else",
+            "mail rob@rob_003.example",
+            "hi @Rob_003!"
+        ]
+    );
+    assert_eq!(found("ROBERT").await, ["@robert"]);
+    // With words to look for as well, both must be there.
+    let res = server
+        .get(&format!("/api/servers/{server_id}/messages/search"))
+        .add_query_param("q", "someone")
+        .add_query_param("mentions_username", "rob_003")
+        .authorization_bearer(&token)
+        .await;
+    assert_eq!(contents(&res.json()), ["@rob_003x is someone else"]);
+}
+
 /// The `_` in a username is no wildcard: mentions of rob_003 aren't mentions of robx003.
 #[tokio::test]
 async fn mentions_filter_takes_underscores_literally() {

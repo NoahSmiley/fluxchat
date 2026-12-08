@@ -195,13 +195,46 @@ export function renderMessage(content: string, ctx: RenderContext): RenderedMess
 
 const rendered = new WeakMap<object, { content: string; ctx: RenderContext; result: RenderedMessage }>();
 
+/** Whether two contexts render alike: the same emoji list and names, by value. */
+function sameContext(a: RenderContext, b: RenderContext): boolean {
+  if (a.customEmojis !== b.customEmojis || a.apiBase !== b.apiBase || a.selfUsername !== b.selfUsername) return false;
+  if (a.memberNames === b.memberNames) return true;
+  if (a.memberNames.size !== b.memberNames.size) return false;
+  for (const name of a.memberNames) if (!b.memberNames.has(name)) return false;
+  return true;
+}
+
+/** Each context made, by the one rendering went by: an equal one made earlier, or itself. */
+const canonical = new WeakMap<RenderContext, RenderContext>();
+/** The last few contexts rendering went by, newest first. */
+const recentContexts: RenderContext[] = [];
+
+/**
+ * The context to render by: a list mounted again, or a DM switched back to, makes a new context
+ * object with the same values, and is then the same as far as rendering goes. Compared once per
+ * context object, not once per message.
+ */
+function contextFor(ctx: RenderContext): RenderContext {
+  let known = canonical.get(ctx);
+  if (!known) {
+    known = recentContexts.find((c) => sameContext(c, ctx)) ?? ctx;
+    if (known === ctx) {
+      recentContexts.unshift(ctx);
+      if (recentContexts.length > 8) recentContexts.pop();
+    }
+    canonical.set(ctx, known);
+  }
+  return known;
+}
+
 /**
  * renderMessage, remembered for each message object: a list that grows by one message, or loads a
- * page of older ones, renders only the new ones. The same text with the same context (pass a
- * memoized `ctx`) gives back the very same object, so rows memoized on it stay put. Stores replace
- * a message object when it changes (an edit), which renders it again.
+ * page of older ones, renders only the new ones. The same text with the same context (equal by
+ * value) gives back the very same object, so rows memoized on it stay put. Stores replace a
+ * message object when it changes (an edit), which renders it again.
  */
-export function renderMessageCached(message: object, content: string, ctx: RenderContext): RenderedMessage {
+export function renderMessageCached(message: object, content: string, given: RenderContext): RenderedMessage {
+  const ctx = contextFor(given);
   const hit = rendered.get(message);
   if (hit && hit.content === content && hit.ctx === ctx) return hit.result;
   const result = renderMessage(content, ctx);

@@ -7,6 +7,7 @@ import { isPopout } from "./lib/broadcast.js";
 import { initThemeApplicator } from "./lib/themes.js";
 import { platform } from "./components/ui/index.js";
 import { prefetchServers } from "./stores/chat/index.js";
+import { prepareAudioContext } from "./lib/audioContext.js";
 // Inter, bundled (never fetched): weight and optical-size axes, so display sizes get the tighter cut.
 import "@fontsource-variable/inter/opsz.css";
 import "./styles/base.css";
@@ -46,7 +47,11 @@ import "./components/music/styles/soundboard-tab.css";
 document.documentElement.dataset.platform = platform;
 initThemeApplicator();
 // The main window's first screen needs the server list; ask for it alongside the session check.
-if (!isPopout()) prefetchServers();
+// Its one AudioContext is made once the first screen is up (lib/audioContext.ts).
+if (!isPopout()) {
+  prefetchServers();
+  prepareAudioContext();
+}
 
 // Prevent mouse back/forward buttons from navigating in the webview
 window.addEventListener("mouseup", (e) => {

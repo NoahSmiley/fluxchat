@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { HeadphoneOff, MicOff, Volume2, VolumeX } from "lucide-react";
 import { Avatar, Badge, IconButton, Popover } from "@/components/ui/index.js";
 import { PersonVolume } from "./PersonVolume.js";
@@ -15,18 +16,20 @@ interface ParticipantTileProps {
   connecting: boolean;
   /** Sharing their screen; the Live badge opens the stream. */
   streaming: boolean;
-  onWatch?: () => void;
+  onWatch?: (userId: string) => void;
   /** How loud we hear them (0..2), for everyone but ourselves. */
   volume?: number;
-  onVolumeChange?: (volume: number) => void;
+  onVolumeChange?: (userId: string, volume: number) => void;
   avatarSize: number;
 }
 
 /**
  * One person in the call: their avatar with a speaking ring that follows their measured level,
  * their name, and whether they are muted or deafened. The ring is the only thing that moves.
+ * Memoized (its callbacks are told whose tile it is): someone joining or speaking renders only
+ * the tiles that changed.
  */
-export function ParticipantTile({
+export const ParticipantTile = memo(function ParticipantTile({
   userId, username, image, isSelf, isMuted, isDeafened, connecting, streaming, onWatch, volume, onVolumeChange, avatarSize,
 }: ParticipantTileProps) {
   const adjusted = volume !== undefined && Math.round(volume * 100) !== 100;
@@ -52,7 +55,7 @@ export function ParticipantTile({
       </div>
 
       {streaming && (
-        <button type="button" className="call-tile-live" onClick={onWatch} aria-label={`Watch ${username}'s screen`}>
+        <button type="button" className="call-tile-live" onClick={() => onWatch?.(userId)} aria-label={`Watch ${username}'s screen`}>
           <Badge tone="accent" variant="solid">Live</Badge>
         </button>
       )}
@@ -73,10 +76,10 @@ export function ParticipantTile({
               />
             }
           >
-            <PersonVolume username={username} volume={volume} onChange={onVolumeChange} />
+            <PersonVolume username={username} volume={volume} onChange={(v) => onVolumeChange(userId, v)} />
           </Popover>
         </div>
       )}
     </div>
   );
-}
+});

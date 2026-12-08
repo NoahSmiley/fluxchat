@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { CornerDownRight, MessageSquareText, Paperclip } from "lucide-react";
 import type { Message } from "@/types/shared.js";
@@ -9,6 +9,7 @@ import { useThreadStore, type ThreadConversation } from "@/stores/chat/threads.j
 import { useUIStore } from "@/stores/ui.js";
 import { API_BASE } from "@/lib/serverUrl.js";
 import { Avatar, Button, ContextMenu, Dialog, IconButton, Spinner, TooltipBubble, isMac } from "@/components/ui/index.js";
+import EmojiPicker from "@/components/EmojiPicker.js";
 import { MessageRow, NO_REACTIONS } from "./MessageRow.js";
 import { MessageToolbar } from "./MessageToolbar.js";
 import { ImageViewer } from "./ImageViewer.js";
@@ -27,7 +28,18 @@ import { ForwardDialog, openForward } from "./forward/ForwardDialog.js";
 import { forwardBody } from "./forward/forwardBody.js";
 import { findReplyTarget, threadNudges } from "./threads/nudge.js";
 
-const EmojiPicker = lazy(() => import("@/components/EmojiPicker.js"));
+/** The index of message `id`, looked for from the newest back (what arrives, and what is read, is there). */
+function lastIndexOf(messages: readonly Message[], id: string): number {
+  for (let i = messages.length - 1; i >= 0; i--) if (messages[i].id === id) return i;
+  return -1;
+}
+
+/** Messages by id, the map made only once something asks. */
+function lazyIndex(list: readonly Message[]): Pick<Map<string, Message>, "get" | "has"> {
+  let map: Map<string, Message> | null = null;
+  const index = () => (map ??= new Map(list.map((m) => [m.id, m])));
+  return { get: (id) => index().get(id), has: (id) => index().has(id) };
+}
 
 /** A thread's list and search results offer no Continue in a thread. */
 const NO_NUDGES: ReadonlySet<string> = new Set();
@@ -108,14 +120,23 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
   const renderCtx = useMemo(() => ({ customEmojis, apiBase: API_BASE, memberNames, selfUsername }), [customEmojis, memberNames, selfUsername]);
   // Search results mark the words that matched.
   const terms = useMemo(() => (searching ? searchTerms(searchQuery) : []), [searching, searchQuery]);
-  const rendered = useMemo(
-    () => new Map(list.map((msg): [string, RenderedMessage] => {
+  // Each message's body, looked up through the renderer's own memory (by message object): nothing
+  // here walks the whole history when a message arrives. The same function while the context and
+  // search terms are, so what is built from it can build on what it built before.
+  const bodyOf = useMemo(() => {
+    const highlighted = new WeakMap<RenderedMessage, RenderedMessage>();
+    return (msg: Message): RenderedMessage => {
       // A forward shows its snapshot's text, not `content` (its mentions defused).
       const body = msg.forward ? forwardBody(msg.forward, renderCtx) : renderMessageCached(msg, msg.content, renderCtx);
-      return [msg.id, terms.length > 0 ? { ...body, html: highlightHtml(body.html, terms) } : body];
-    })),
-    [list, renderCtx, terms],
-  );
+      if (terms.length === 0) return body;
+      let shown = highlighted.get(body);
+      if (!shown) {
+        shown = { ...body, html: highlightHtml(body.html, terms) };
+        highlighted.set(body, shown);
+      }
+      return shown;
+    };
+  }, [renderCtx, terms]);
 
   const nameOf = useCallback((userId: string) => (
     membersById.get(userId)?.username ?? (userId === selfId ? (selfUsername ?? "You") : userId.slice(0, 8))
@@ -129,21 +150,29 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
     () => firstUnreadAfter(messages, view.entryLastSeen, selfId, view.shownAt),
     [messages, view.entryLastSeen, selfId, view.shownAt],
   );
+  const forceHead = useCallback((m: Message) => !!bodyOf(m).reply, [bodyOf]);
   const unreadFromId = searching || view.cleared ? null : (entryUnreadId ?? view.liveUnreadId);
 
   const items = useMemo(() => buildListItems(list, {
     unreadFromId,
     grouped: !searching,
-    forceHead: (m) => !!rendered.get(m.id)?.reply,
-  }), [list, unreadFromId, searching, rendered]);
+    forceHead,
+  }), [list, unreadFromId, searching, forceHead]);
 
   // Messages collecting replies in the channel offer Continue in a thread (a channel's list only).
-  const nudges = useMemo(() => (thread || searching ? NO_NUDGES : threadNudges(
-    messages,
-    (m) => rendered.get(m.id)?.reply,
-    (username) => membersByName.get(username)?.userId,
-    Date.now(),
-  )), [thread, searching, messages, rendered, membersByName]);
+  const lastNudges = useRef<ReadonlySet<string>>(NO_NUDGES);
+  const nudges = useMemo(() => {
+    const next = thread || searching ? NO_NUDGES : threadNudges(
+      messages,
+      (m) => bodyOf(m).reply,
+      (username) => membersByName.get(username)?.userId,
+      Date.now(),
+    );
+    // The same set as before stays the same object: the rows' heights depend on it.
+    const same = next.size === lastNudges.current.size && [...next].every((id) => lastNudges.current.has(id));
+    if (!same) lastNudges.current = next;
+    return lastNudges.current;
+  }, [thread, searching, messages, bodyOf, membersByName]);
 
   // ── Hover, menus, editing (and what the window keeps mounted for them) ──
 
@@ -152,7 +181,8 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
   const [keyboardId, setKeyboardId] = useState<string | null>(null);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
-  const byId = useMemo(() => new Map(list.map((m) => [m.id, m])), [list]);
+  // Looked up on an action or a keyboard focus, not on every render: made when first asked.
+  const byId = useMemo(() => lazyIndex(list), [list]);
   const lastMessageId = list[list.length - 1]?.id;
   const rovingId = focusId && byId.has(focusId) ? focusId : lastMessageId;
 
@@ -198,7 +228,7 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
     const before = previousLastId.current;
     previousLastId.current = last?.id;
     if (!last || searching || before === last.id) return;
-    const from = before ? messages.findIndex((m) => m.id === before) + 1 : messages.length - 1;
+    const from = before ? lastIndexOf(messages, before) + 1 : messages.length - 1;
     const arrivals = messages.slice(Math.max(0, from)).filter((m) => new Date(m.createdAt).getTime() > view.shownAt);
     if (arrivals.length === 0) return;
     if (last.senderId === selfId) {
@@ -241,10 +271,10 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
 
   const newCount = useMemo(() => {
     if (!view.liveUnreadId) return 0;
-    const from = messages.findIndex((m) => m.id === view.liveUnreadId);
+    const from = lastIndexOf(messages, view.liveUnreadId);
     return from < 0 ? 0 : messages.slice(from).filter((m) => m.senderId !== selfId).length;
   }, [messages, view.liveUnreadId, selfId]);
-  const liveUnread = messages.find((m) => m.id === view.liveUnreadId);
+  const liveUnread = view.liveUnreadId ? messages[lastIndexOf(messages, view.liveUnreadId)] : undefined;
 
   // ── Menus, editing ──
 
@@ -264,7 +294,7 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
   const capsFor = useCallback((msg: Message, extra?: Pick<MessageCapabilities, "link" | "linkMasked" | "imageSrc">): MessageCapabilities => {
     const own = msg.senderId === selfId;
     // A sticker has no text to edit or copy.
-    const sticker = !!rendered.get(msg.id)?.sticker;
+    const sticker = !!bodyOf(msg).sticker;
     return {
       canReact: !searching,
       canReply: !searching,
@@ -282,7 +312,7 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
       followingThread: !!msg.thread && !!followingThreads[msg.thread.id],
       ...extra,
     };
-  }, [selfId, searching, canPin, rendered, inThread, isAdmin, followingThreads]);
+  }, [selfId, searching, canPin, bodyOf, inThread, isAdmin, followingThreads]);
 
   // The row may be out of the window: it is mounted first, then brought into view.
   const flash = useCallback((id: string) => {
@@ -392,13 +422,13 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
 
   const replyClick = useCallback((id: string) => {
     const msg = byId.get(id);
-    const reply = msg && rendered.get(id)?.reply;
+    const reply = msg && bodyOf(msg).reply;
     if (!msg || !reply) return;
     // The quote holds the author and the first line: the latest such message before this one.
     const index = messages.findIndex((m) => m.id === id);
     const target = findReplyTarget(messages, index, reply, membersByName.get(reply.author)?.userId);
     if (target) flash(target.id);
-  }, [byId, rendered, messages, membersByName, flash]);
+  }, [byId, bodyOf, messages, membersByName, flash]);
 
   /** The message `delta` rows from `id` (in search results, the result), past any divider. */
   const neighbor = useCallback((id: string, delta: number) => {
@@ -492,7 +522,7 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
             if (item.kind === "day") return <Divider key={item.key} label={item.label} />;
             if (item.kind === "unread") return <Divider key={item.key} label="New" unread />;
             const msg = item.message;
-            const body = rendered.get(msg.id)!;
+            const body = bodyOf(msg);
             const own = msg.senderId === selfId;
             const editing = editingId === msg.id;
             const showToolbar = toolbarFor === msg.id && !editing;
@@ -617,19 +647,17 @@ export function MessageList({ thread }: { thread?: ThreadConversation } = {}) {
       )}
 
       {overlay?.kind === "picker" && (
-        <Suspense fallback={null}>
-          <EmojiPicker
-            placement="auto"
-            anchor={overlay.anchor}
-            onSelect={(emoji) => {
-              const groups = reactions[overlay.messageId] ?? [];
-              const mine = groups.some((g) => g.emoji === emoji && !!selfId && g.userIds.includes(selfId));
-              if (!mine) addReaction(overlay.messageId, emoji);
-              setOverlay(null);
-            }}
-            onClose={() => setOverlay(null)}
-          />
-        </Suspense>
+        <EmojiPicker
+          placement="auto"
+          anchor={overlay.anchor}
+          onSelect={(emoji) => {
+            const groups = reactions[overlay.messageId] ?? [];
+            const mine = groups.some((g) => g.emoji === emoji && !!selfId && g.userIds.includes(selfId));
+            if (!mine) addReaction(overlay.messageId, emoji);
+            setOverlay(null);
+          }}
+          onClose={() => setOverlay(null)}
+        />
       )}
 
       {/* Shift-clicking the remove control skips this. */}

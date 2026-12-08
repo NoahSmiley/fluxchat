@@ -34,8 +34,12 @@ each listener ("Room music", below).
   stickers, SSO, the audit log). Every handler that needs a user takes the `AuthUser` extractor
   (`src/middleware/auth.rs`), which accepts the session token as `Authorization: Bearer`, or as the
   `better-auth.session_token` cookie (the name dates from the Better Auth days). CORS mirrors the
-  request origin, with credentials. JSON answers go out brotli-compressed to clients that ask for it,
-  as the desktop webviews do over TLS (`src/routes/mod.rs`).
+  request origin, with credentials (`src/cors.rs`). The session's header makes every request of the
+  desktop app one a webview asks about first (a preflight) for each address it hasn't asked about
+  lately; answers let it keep the permission two hours (WebView2's most; WebKit keeps ten minutes),
+  so reading a channel again or acking it again asks nothing first. JSON answers go out
+  brotli-compressed to clients that ask for it, as the desktop webviews do over TLS
+  (`src/routes/mod.rs`).
 - **Startup.** Rooms are deleted on boot, because their cleanup timers only live in memory, open
   polls get their end timers again ("Polls", below), the cleanup sweep for threads starts, audit log
   entries older than 90 days are swept (and every six hours after), the room music left in permanent
@@ -122,7 +126,14 @@ Athion's page for the rest. docs/E2EE.md, "A fresh sign-in", has the details.
   (`src/components/chat/useMessageWindow.ts`). Every message is rendered once when it arrives and
   measured; spacers stand in for the rows out of view at those heights, so the list lays out exactly
   as it would with every row mounted, and the page holds about the same number of elements however
-  far back the reader has scrolled. Search results, at most 50, are all mounted.
+  far back the reader has scrolled. Search results, at most 50, are all mounted. In a channel, a
+  message arriving costs the same however much history is loaded: the list's rows, which rows
+  need measuring and the summed heights are built on from the last ones when the list only grew at
+  its end (`buildListItems` in `messageGroups.ts`, `lookAt` and `sumSlots` in
+  `messageWindow.ts`), and nothing else walks the history per render. (The DM view's own list,
+  `DMChatView.tsx`, still maps its history per render.) Each message's rendering is remembered per
+  message object and per render context by value, so a list mounted again or a DM switched back
+  to renders nothing anew.
 - Message text is stored and sent as typed. `src/lib/markdown.ts` parses Discord's formatting (bold,
   italics, underline, strikethrough, spoilers, headings, lists, quotes, code, masked links) in linear
   time, and gives the plain text that notifications, reply quotes and previews show (`plainTextOf`:
@@ -214,7 +225,7 @@ runtime, with these capabilities) that pop-outs and players' frames are refused.
 | `default-src` | `'self'` | Anything not named below. |
 | `script-src` | `'self' 'wasm-unsafe-eval'` | The app's own modules; compiling the call encryption's WebAssembly (`crates/flux-e2ee`). No `eval`, no inline or remote script. |
 | `style-src` | `'self' 'unsafe-inline'` | The stylesheets, and React's `style` attributes. The built pages have no `<style>` element, so Tauri adds no nonce that would void `'unsafe-inline'`. |
-| `img-src` | `'self' data: blob:`, the server, `i.ytimg.com` | The emoji images, which ship with the app (`public/emoji`); attachments, avatars, custom emoji, embed media and the library's covers (all through the server); YouTube thumbnails; upload previews. |
+| `img-src` | `'self' data: blob:`, the server, `i.ytimg.com` | The emoji images and the picker's sprite sheets, which ship with the app (`public/emoji`, `public/emoji-sprites`); attachments, avatars, custom emoji, embed media and the library's covers (all through the server); YouTube thumbnails; upload previews. |
 | `media-src` | `'self' blob:`, the server | Video and GIF attachments and embeds, sounds, room music. |
 | `font-src` | `'self' data:` | The bundled fonts. |
 | `connect-src` | `'self' ipc: http://ipc.localhost`, the server over https and wss | The API, the gateway and LiveKit (`/rtc` on the same name), Tauri's IPC (`ipc:` on macOS and Linux, `http://ipc.localhost` on Windows). |
@@ -329,9 +340,18 @@ SFU ─► libwebrtc (NetEq, Opus) ─► NativeAudioStream per remote track ─
   that comes while the build is still running waits for the rest of it rather than building a
   second copy. Turning noise suppression off or leaving the app frees it.
 - **The web client's side.** In the desktop app the voice store gets tokens from the server, hands the
-  voice-room token to `voice_join`, and joins only the screen room itself. Participants, speaking
-  indicators and disconnects come from the engine's `voice-event` stream; mute, deafen, volumes,
-  bitrate and audio settings go to it as commands.
+  voice-room token to `voice_join`, and joins only the screen room itself, at the same time: the
+  call is on once the engine's join returns, and screen shares show once the screen room is in.
+  Participants, speaking indicators and disconnects come from the engine's `voice-event` stream;
+  mute, deafen, volumes, bitrate and audio settings go to it as commands.
+- **One AudioContext in the webview** (`src/lib/audioContext.ts`), made once the app is idle after
+  starting (a context costs Chromium's main thread about 100 ms to make): interface sounds and
+  chimes, the lobby music, the sound previews in settings and screen share audio all play through
+  it. The screen room gets it as `webAudioMix`, so livekit-client makes no context of its own and
+  plays each screen share audio track through it, by way of a gain of the webview's that carries
+  that person's volume times the speaker volume (0 while deafened). Whatever plays holds the
+  context; with nothing held it is suspended, and its audio thread sleeps. Room music plays
+  through its own elements.
 - **Verification.** `cargo test -p flux-audio` and `-p flux-voice` cover the capture chain and the
   playout. The end-to-end harnesses the measurements here came from (two native clients through a
   LiveKit server with simulated real-time devices, a Chromium receiver, the mic test on the real
@@ -386,8 +406,13 @@ at once store one message; the second waits for the first and gets it back.
 ## Messages, files and search
 
 - **Text channels** are stored in plaintext. That is deliberate: it enables server-side full-text search
-  with SQLite FTS5 (`messages_fts`), with filters for sender, channel, content type, mentions and dates.
-  History pages are 50 messages, by cursor. A client catching up after a gap asks for what came
+  with SQLite FTS5 (`messages_fts`), with filters for sender, channel, content type, mentions and dates
+  (`src/routes/messages/search.rs`). Words match what messages say; the index also holds each message's
+  id, which deleting a message finds its row by, and search never matches those. A search for words
+  alone looks first at the newest 400 index rows that match: those hold the newest 50 results whenever
+  at least 50 of them are of messages never edited (an edit indexes its message anew), and otherwise
+  every match is read. A mentions filter is narrowed by the index to the messages with the name's words,
+  then `@name` is matched in their text. History pages are 50 messages, by cursor. A client catching up after a gap asks for what came
   after a time instead (`?after=<createdAt>`): up to 100 newer messages, oldest first, in the same
   page shape (polls as the reader may see them, the threads messages started), `cursor` then being
   the newest one's `createdAt` for the next `after` (`after` goes alone: with `cursor` or `back_to`
@@ -423,7 +448,14 @@ at once store one message; the second waits for the first and gets it back.
   message is in one of the forwarder's DMs) and apps show as the forwarder's word.
 - **Attachments** are uploaded as multipart to `POST /api/upload`, written under `UPLOAD_DIR`, and served
   from `GET /api/files/{id}/{filename}`. Serving needs no session: the random attachment ID acts as the
-  capability.
+  capability. Photos come at the size they are shown: with `?w=` (device pixels) a JPEG, PNG, WebP or
+  BMP is served as a copy at the next of the media proxy's widths, made by the proxy's scaler
+  (`embeds::resize`: JPEG at quality 80, PNG for transparency and flat graphics, never larger than
+  the file, animated images whole) on its first request and kept under `UPLOAD_DIR/scaled`. The
+  client lists those copies in `srcset`, with the photo's drawn width in `sizes`, so the browser
+  loads the one its screen needs; `src` stays the file itself, which the image viewer, Open
+  original, Open image and Save image take (`MessageAttachments.tsx`). A photo attached to the
+  next message shows the same way in its 36 px chip (`MessageInput.tsx`).
 - **Avatars and profile headers** come as data URLs in `PATCH /api/users/me` and are kept as files
   (`crates/server/src/profile_images.rs`): PNG, JPEG, GIF or WebP by their bytes, once per content,
   named by SHA-256 under `UPLOAD_DIR/profile-images`, served from `GET /api/profile-images/{name}`
@@ -431,6 +463,10 @@ at once store one message; the second waits for the first and gets it back.
   answer and gateway event gives it as an absolute URL on `PUBLIC_URL` (desktop 0.6.0 puts `image`
   straight into `<img src>`). The server moves the data URLs an older database holds into files at
   startup.
+- **The lobby music** (the loop the desktop app plays to someone alone in a room) is the server's,
+  not the app's: `GET /api/lobby-music.mp3`, without a session, cached for good
+  (`crates/server/assets/lobby-music.mp3`, built into the binary). The app fetches it the first
+  time it plays and keeps it in Cache Storage. A new recording gets a new address.
 - **Link embeds** (`crates/server/src/embeds/`) are fetched by the server, from public addresses only, and cached in
   `link_previews`, for channel messages; a DM's links never reach the server (docs/E2EE.md, "Links and search").
   The server picks the links by `embeds::urls` (a masked link's address counts, `[text](<url>)`

@@ -365,4 +365,21 @@ extern "C" {
     pub fn CGDisplayIsBuiltin(display: u32) -> Boolean;
     pub fn CGMainDisplayID() -> u32;
     pub fn CGPreflightScreenCaptureAccess() -> bool;
+    /// The displays drawing now (needs no Screen Recording permission). Returns a CGError.
+    pub fn CGGetActiveDisplayList(
+        max_displays: u32,
+        active_displays: *mut u32,
+        display_count: *mut u32,
+    ) -> i32;
+}
+
+// libSystem.
+extern "C" {
+    pub fn sysctlbyname(
+        name: *const c_char,
+        oldp: *mut c_void,
+        oldlenp: *mut usize,
+        newp: *mut c_void,
+        newlen: usize,
+    ) -> i32;
 }

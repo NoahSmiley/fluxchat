@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 import { customEmojiUrl, emojiImageUrl } from "@/lib/emoji.js";
+import { spriteOf, spriteStyle } from "@/lib/emojiSprite.js";
 import { CELL_SIZE, GRID_COLUMNS, type PickerCell, type PickerSection } from "./emojiPickerData.js";
 
 export function cellId(pickerId: string, key: string) {
@@ -11,6 +12,21 @@ export function EmojiGlyph({ cell, className }: { cell: PickerCell; className?: 
   const [kind, src] = cell.custom ? ["custom-emoji", customEmojiUrl(cell.custom)] : ["emoji", emojiImageUrl(cell.icon!)];
   return <img className={className ? `${kind} ${className}` : kind} src={src} alt={cell.custom ? cell.shortcode : cell.value} draggable={false} />;
 }
+
+/**
+ * The emoji in a list of many, `size` px square: a standard one from its category's sprite sheet
+ * (lib/emojiSprite.ts), one decoded picture for the whole category, where an image of each would
+ * be a document of its own to load, lay out and paint; a custom one as its uploaded image. What it
+ * shows is named by the row it sits in, so the picture itself is hidden from screen readers.
+ */
+export function EmojiSprite({ cell, size, className }: { cell: PickerCell; size: number; className?: string }) {
+  const place = cell.custom ? null : spriteOf(cell.icon!);
+  if (!place) return <EmojiGlyph cell={cell} className={className} />;
+  return <span className={className ? `emoji-sprite ${className}` : "emoji-sprite"} style={spriteStyle(place, size)} aria-hidden="true" />;
+}
+
+/** An emoji's size in its 32 px cell (emoji-grid.css). */
+const EMOJI_SIZE = 22;
 
 const Cell = memo(function Cell({ cell, id, active, onPick, onHover, onMenu }: {
   cell: PickerCell;
@@ -38,7 +54,7 @@ const Cell = memo(function Cell({ cell, id, active, onPick, onHover, onMenu }: {
         onMenu(e, cell);
       }}
     >
-      <EmojiGlyph cell={cell} />
+      <EmojiSprite cell={cell} size={EMOJI_SIZE} />
     </button>
   );
 });

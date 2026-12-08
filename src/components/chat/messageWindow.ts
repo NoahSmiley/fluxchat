@@ -83,3 +83,114 @@ export function planWindow(
   if (at < n) out.push({ space: prefix[n] - prefix[at], key: at === 0 ? "space-top" : "space-end" });
   return out;
 }
+
+// ── Looking again as messages arrive ──
+//
+// A long history and a new message: the items before it are the same as at the last look, so
+// only the new ones (and those still waiting to be measured) are looked at, and the slots summed
+// before them stand. What a new message costs then doesn't grow with the history above it.
+
+/** Which items need measuring, and where each one is. */
+export interface Checked {
+  keyIndex: Map<string, number>;
+  /** Ascending. */
+  unmeasured: number[];
+  /** The first item this look found new: 0 when it looked at them all. */
+  from: number;
+  /** The look this one built on: its items are the first `from` of this one's. */
+  base: Checked | null;
+}
+
+/** A look, with what it was taken over. */
+export interface Look<T extends { key: string }> {
+  items: readonly T[];
+  count: number;
+  /** What the items' heights depend on besides the items, compared one by one. */
+  deps: readonly unknown[];
+  checked: Checked;
+}
+
+/**
+ * Looks over `items`: their places by key, and which are `waiting` to be measured. Builds on `last`
+ * when the items only grew at the end (the first ones the very same objects) and `deps` are the
+ * same: the last look's places stand (its map takes the new keys), and of its items only the ones
+ * still waiting are asked about again.
+ */
+export function lookAt<T extends { key: string }>(
+  last: Look<T> | null,
+  items: readonly T[],
+  deps: readonly unknown[],
+  waiting: (index: number) => boolean,
+): Look<T> {
+  const grew = !!last && last.count <= items.length && last.deps.length === deps.length
+    && last.deps.every((dep, i) => dep === deps[i]) && sameStart(last.items, last.count, items);
+  const from = grew ? last.count : 0;
+  const keyIndex = grew ? last.checked.keyIndex : new Map<string, number>();
+  const unmeasured = grew ? last.checked.unmeasured.filter(waiting) : [];
+  for (let i = from; i < items.length; i++) {
+    keyIndex.set(items[i].key, i);
+    if (waiting(i)) unmeasured.push(i);
+  }
+  return { items, count: items.length, deps, checked: { keyIndex, unmeasured, from, base: grew ? last.checked : null } };
+}
+
+/** Every item's slot, and their sums, for one look. */
+export interface Sums {
+  n: number;
+  slots: Float64Array;
+  prefix: Float64Array;
+  /** 1 where the slot is the estimate: the item isn't measured. */
+  estimated: Uint8Array;
+  /** Of the measured slots before each item: their sum, and how many there are. */
+  measuredPrefix: Float64Array;
+  measuredCount: Uint32Array;
+  /** What an item not measured takes: the average of the measured ones. */
+  estimate: number;
+  checked: Checked;
+}
+
+/**
+ * The items' slots and their sums: each measured item's own (`slotOf`), the average of those for
+ * the rest. Built on `last` when its look is this one or the one this built on: the slots before
+ * `changedFrom` (the first item measured again since) and before the new items stand, and only
+ * those are asked for. Should the average move with estimates among them, their sums are added up
+ * again from the slots kept, without asking.
+ */
+export function sumSlots(last: Sums | null, checked: Checked, n: number, changedFrom: number, slotOf: (index: number) => number | undefined): Sums {
+  const same = !!last && (checked === last.checked || checked.base === last.checked);
+  const from = last && same ? Math.min(changedFrom, checked === last.checked ? n : checked.from, last.n, n) : 0;
+  if (last && same && from === n && last.n === n) return { ...last, checked };
+  const slots = new Float64Array(n);
+  const estimated = new Uint8Array(n);
+  const measuredPrefix = new Float64Array(n + 1);
+  const measuredCount = new Uint32Array(n + 1);
+  if (last && from > 0) {
+    slots.set(last.slots.subarray(0, from));
+    estimated.set(last.estimated.subarray(0, from));
+    measuredPrefix.set(last.measuredPrefix.subarray(0, from + 1));
+    measuredCount.set(last.measuredCount.subarray(0, from + 1));
+  }
+  for (let i = from; i < n; i++) {
+    const slot = slotOf(i);
+    slots[i] = slot ?? 0;
+    estimated[i] = slot === undefined ? 1 : 0;
+    measuredPrefix[i + 1] = measuredPrefix[i] + (slot ?? 0);
+    measuredCount[i + 1] = measuredCount[i] + (slot === undefined ? 0 : 1);
+  }
+  const estimate = measuredCount[n] > 0 ? measuredPrefix[n] / measuredCount[n] : 48;
+  const prefix = new Float64Array(n + 1);
+  // The sums before `from` stand, unless the average moved and some of those slots are it.
+  const kept = last && from > 0 && (estimate === last.estimate || last.measuredCount[from] === from) ? from : 0;
+  if (last && kept > 0) prefix.set(last.prefix.subarray(0, kept + 1));
+  for (let i = kept; i < n; i++) {
+    if (estimated[i]) slots[i] = estimate;
+    prefix[i + 1] = prefix[i] + slots[i];
+  }
+  return { n, slots, prefix, estimated, measuredPrefix, measuredCount, estimate, checked };
+}
+
+/** Whether `longer` starts with the very items of the first `count` of `shorter`. */
+function sameStart(shorter: readonly object[], count: number, longer: readonly object[]): boolean {
+  for (let i = count - 1; i >= 0; i--) if (shorter[i] !== longer[i]) return false;
+  return true;
+}

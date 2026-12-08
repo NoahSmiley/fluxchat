@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
-import { itemAt, planWindow, prefixSums, rangeFor, type WindowEntry } from "./messageWindow.js";
+import { itemAt, lookAt, planWindow, rangeFor, sumSlots, type Look, type Sums, type WindowEntry } from "./messageWindow.js";
 
 /** Within this many px of the bottom counts as at the bottom. */
 const PIN_SLOP = 4;
@@ -47,11 +47,16 @@ function remember(item: WindowItem, measure: Measure) {
     messageMeasures.set(item.message, measure);
     return;
   }
-  if (dividerMeasures.size >= MAX_DIVIDER_MEASURES) dividerMeasures.clear();
+  if (dividerMeasures.size >= MAX_DIVIDER_MEASURES) {
+    dividerMeasures.clear();
+    dividerEpoch++;
+  }
   dividerMeasures.set(`${item.key} ${measure.prev}`, measure);
 }
 /** Bumped whenever a measurement changes, so slots are summed again. */
 let measuresVersion = 0;
+/** Bumped when the dividers' measurements are let go: every item gets a fresh look then. */
+let dividerEpoch = 0;
 
 function sameSig(a: readonly unknown[], b: readonly unknown[]): boolean {
   if (a.length !== b.length) return false;
@@ -187,38 +192,39 @@ export function useMessageWindow({ scrollRef, contentRef, items, sigOf, sigDeps,
   // Items measured since the last look stay mounted until the next one (the trim, shortly after),
   // so a commit never mounts rows only to unmount them before they are drawn.
   const [trims, setTrims] = useState(0);
+  /**
+   * The last look and sums, to build on (messageWindow.ts lookAt, sumSlots): messages arriving
+   * only add items at the end, and then only the new ones are looked at and summed, not the whole
+   * history again. `changedFrom` is the first item measured again since the last sums.
+   */
+  const lastLook = useRef<Look<WindowItem> | null>(null);
+  const lastSums = useRef<Sums | null>(null);
+  const changedFrom = useRef(Infinity);
   const checked = useMemo(() => {
-    const keyIndex = new Map<string, number>();
-    const unmeasured: number[] = [];
-    for (let i = 0; i < items.length; i++) {
-      keyIndex.set(items[i].key, i);
-      if (!enabled) continue;
+    // Not trims: a trim's look has the same items, and of them asks only about the ones that were
+    // waiting (a measured item stays so while the items and these stay the same).
+    const deps = [enabled, dividerEpoch, ...sigDeps.filter((dep) => dep !== items)];
+    const look = lookAt(lastLook.current, items, deps, (i) => {
+      if (!enabled) return false;
       const prev = i > 0 ? items[i - 1].key : "";
       const m = measureOf(items[i], prev);
-      if (!m || m.prev !== prev || !sameSig(m.sig, sigOf(i))) unmeasured.push(i);
-    }
-    return { keyIndex, unmeasured };
-    // sigOf is read through sigDeps; trims asks for a fresh look.
+      return !m || m.prev !== prev || !sameSig(m.sig, sigOf(i));
+    });
+    lastLook.current = look;
+    return look.checked;
+    // sigOf is read through sigDeps; trims asks for another look.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items, enabled, trims, ...sigDeps]);
 
   const version = measuresVersion;
   const model = useMemo(() => {
-    const n = items.length;
-    const slots = new Float64Array(n);
-    let sum = 0;
-    let count = 0;
-    for (let i = 0; i < n; i++) {
+    const sums = sumSlots(lastSums.current, checked, items.length, changedFrom.current, (i) => {
       const m = enabled ? measureOf(items[i], i > 0 ? items[i - 1].key : "") : undefined;
-      slots[i] = m ? m.gap + m.height : NaN;
-      if (m) {
-        sum += slots[i];
-        count++;
-      }
-    }
-    const estimate = count > 0 ? sum / count : 48;
-    for (let i = 0; i < n; i++) if (Number.isNaN(slots[i])) slots[i] = estimate;
-    return { n, prefix: prefixSums(slots), keyIndex: checked.keyIndex, unmeasured: checked.unmeasured };
+      return m ? m.gap + m.height : undefined;
+    });
+    lastSums.current = sums;
+    changedFrom.current = Infinity;
+    return { ...sums, keyIndex: checked.keyIndex, unmeasured: checked.unmeasured };
     // items arrive through checked; the versions mark new measurements.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [checked, version, win.version]);
@@ -478,6 +484,7 @@ export function useMessageWindow({ scrollRef, contentRef, items, sigOf, sigDeps,
         if (remounted && target === undefined) settling.current.set(item.key, old.gap + old.height);
       }
       remember(item, { gap, height, prev, sig });
+      changedFrom.current = Math.min(changedFrom.current, i);
       changed = true;
     }
     for (const key of settling.current.keys()) if (!now.has(key)) settling.current.delete(key);

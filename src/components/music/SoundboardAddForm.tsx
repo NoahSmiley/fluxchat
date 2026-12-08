@@ -3,10 +3,31 @@ import { ArrowLeft, Play, Square, Upload, X } from "lucide-react";
 import * as api from "@/lib/api/index.js";
 import type { SoundboardSound, CustomEmoji } from "@/types/shared.js";
 import { Button, IconButton } from "@/components/ui/index.js";
+import { audioContext, holdAudio } from "@/lib/audioContext.js";
 import { audioBufferToWav, decodeAudioFile, trimAudioBuffer, WaveformCanvas } from "./SoundboardWaveform.js";
 import { SoundboardFields, SoundboardRow } from "./SoundboardFields.js";
 
 const MAX_DURATION_S = 10;
+
+/** A preview playing through the app's one AudioContext, holding it awake. */
+interface Preview {
+  source: AudioBufferSourceNode;
+  gain: GainNode;
+  release: () => void;
+}
+
+function endPreview(preview: Preview | null) {
+  if (!preview) return;
+  preview.source.onended = null;
+  try {
+    preview.source.stop();
+  } catch {
+    // Already ended.
+  }
+  preview.source.disconnect();
+  preview.gain.disconnect();
+  preview.release();
+}
 
 interface SoundboardAddFormProps {
   serverId: string;
@@ -26,10 +47,10 @@ export function SoundboardAddForm({ serverId, customEmojis, onSave, onCancel }: 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [previewing, setPreviewing] = useState(false);
-  const previewCtxRef = useRef<AudioContext | null>(null);
+  const previewRef = useRef<Preview | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => () => { previewCtxRef.current?.close(); }, []);
+  useEffect(() => () => endPreview(previewRef.current), []);
 
   const duration = audioBuffer?.duration ?? 0;
   const selection = endSec - startSec;
@@ -57,8 +78,8 @@ export function SoundboardAddForm({ serverId, customEmojis, onSave, onCancel }: 
   }
 
   function stopPreview() {
-    previewCtxRef.current?.close();
-    previewCtxRef.current = null;
+    endPreview(previewRef.current);
+    previewRef.current = null;
     setPreviewing(false);
   }
 
@@ -68,16 +89,18 @@ export function SoundboardAddForm({ serverId, customEmojis, onSave, onCancel }: 
       stopPreview();
       return;
     }
-    const ctx = new AudioContext();
+    const ctx = audioContext();
+    if (!ctx) return;
     const gain = ctx.createGain();
     gain.gain.value = volume;
     gain.connect(ctx.destination);
     const source = ctx.createBufferSource();
     source.buffer = audioBuffer;
     source.connect(gain);
-    source.onended = () => { if (previewCtxRef.current === ctx) stopPreview(); };
+    const preview: Preview = { source, gain, release: holdAudio() };
+    source.onended = () => { if (previewRef.current === preview) stopPreview(); };
     source.start(0, startSec, selection);
-    previewCtxRef.current = ctx;
+    previewRef.current = preview;
     setPreviewing(true);
   }
 

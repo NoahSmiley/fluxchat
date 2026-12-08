@@ -7,7 +7,7 @@ import { MessageEditor } from "./MessageEditor.js";
 import { MessageEmbeds } from "./embeds/MessageEmbeds.js";
 import { PollCard, PollMark } from "./polls/PollCard.js";
 import { StickerMessage } from "./stickers/StickerMessage.js";
-import { glideReactions, Reactions } from "./Reactions.js";
+import { Reactions, useReactionGlide } from "./Reactions.js";
 import { visibleEmbeds, type RenderedMessage } from "./renderMessage.js";
 import { restoreSpoilers } from "./formatting/spoilers.js";
 import { ThreadLine } from "./threads/ThreadLine.js";
@@ -118,9 +118,11 @@ export const MessageRow = memo(function MessageRow({
   const showText = useCallback((el: HTMLSpanElement | null) => {
     if (el && body.html) restoreSpoilers(el, id);
   }, [id, body.html]);
+  // The chips' motion watches only rows with chips (Reactions.tsx).
+  const glide = useReactionGlide(!!reactions?.length);
   return (
     <div
-      ref={glideReactions}
+      ref={glide.ref}
       className="msg"
       role="listitem"
       tabIndex={focusTarget ? 0 : -1}
@@ -211,7 +213,7 @@ export const MessageRow = memo(function MessageRow({
           onRemove={own && !searchResult && onRemoveEmbeds ? (skip) => onRemoveEmbeds(id, skip) : undefined}
         />
       )}
-      {!!reactions?.length && nameOf && onToggleReaction && (
+      {!!reactions?.length && glide.showChips && nameOf && onToggleReaction && (
         <Reactions
           reactions={reactions}
           customEmojis={customEmojis}
