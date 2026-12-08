@@ -1468,6 +1468,21 @@ export class DMKeyAccount {
     return (await listed(contactId))?.current === c.keyId ? this.signedContact(contactId, c) : undefined;
   }
 
+  /**
+   * `ring` without what computer `deviceId` kept for people, as it is removed: each such entry
+   * becomes this computer's own where the server still names that key as theirs, else goes (a
+   * computer joining after takes nobody's word from a removed one).
+   */
+  private async takeOverEntries(ring: Ring, deviceId: string): Promise<Ring> {
+    const listed = this.serverListing();
+    const contacts: Record<string, ContactKey> = {};
+    for (const [id, c] of Object.entries(ring.contacts)) {
+      const kept = c.by === deviceId ? await this.ownIfCurrent(id, c, listed) : c;
+      if (kept) contacts[id] = kept;
+    }
+    return { ...ring, contacts };
+  }
+
   /** `c` as this computer's view of `contactId`, signed by it. */
   private async signedContact(contactId: string, c: ContactKey): Promise<ContactKey> {
     const local = this.state;
@@ -2006,7 +2021,7 @@ export class DMKeyAccount {
     // A removal: the computers that joined while that one was in are told from its entry.
     const entry = removal && [...(theirs?.devices ?? []), ...from.ring.devices, ...(this.local?.ring?.devices ?? [])].find((d) => d.id === removal.deviceId);
     const next: Written = removal
-      ? { ring: await withoutDevice(ring, removal.account, removal.deviceId), backupKey: removal.backupKey, sealedKey: removal.sealedKey }
+      ? { ring: await withoutDevice(await this.takeOverEntries(ring, removal.deviceId), removal.account, removal.deviceId), backupKey: removal.backupKey, sealedKey: removal.sealedKey }
       : { ring, backupKey: from.backupKey, sealedKey: from.sealedKey };
     const written = await this.put(latest.version, next, {
       grant, removeDevices: removing, signOutOthers: !sameKey && removing.length === 0, replacing: held ?? from.backupKey, sealFor,
@@ -2042,7 +2057,8 @@ export class DMKeyAccount {
       try {
         await this.write(async (base) => {
           removed = base.ring.devices.find((d) => d.id === deviceId);
-          return { ring: await withoutDevice(await this.mergeLocal(base.ring), account, deviceId), backupKey, sealedKey };
+          const ring = await this.takeOverEntries(await this.mergeLocal(base.ring), deviceId);
+          return { ring: await withoutDevice(ring, account, deviceId), backupKey, sealedKey };
         }, { grant, removeDevices: [deviceId] });
       } catch (e) {
         if (!(e instanceof ServerBehind)) throw e;
