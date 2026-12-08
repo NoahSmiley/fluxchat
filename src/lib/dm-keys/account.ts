@@ -1033,6 +1033,13 @@ export class DMKeyAccount {
       const first = await this.screen(from.ring, opened, walk, firstLook, firstLook ? undefined : this.ownVersionFinder());
       trusted = { ...from, ring: first.ring };
       unverified = first.unverified;
+      // A key of the account's the version it opens doesn't send with was replaced no later than
+      // that version (by the server's clock): a message sealed with it and dated after is a removed
+      // computer's, or the server's, as a computer that saw the replacement knows it is.
+      for (const key of from.ring.keys) {
+        const id = await storedKeyId(key);
+        if (id !== from.ring.current) walk.replaced[id] ??= opened.createdAt;
+      }
     }
     // A computer a version seals that wrote itself in in one the walk doesn't open (one before the
     // walk's start: another's under this computer's number, after a restore), the server keeping it.

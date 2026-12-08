@@ -383,7 +383,8 @@ computer signs out its sessions, but a browser still signed in to Athion signs i
 one click; the removal dialog says to sign out of Athion there too. And a computer doesn't show a
 message sealed with one of its account's keys dated after a version replaced that key (it records when
 each was replaced, by the server's clock, which dates messages too: from the versions it saw, the
-version it wrote, or the version that removed it): "[sealed with a key that was replaced before it was sent,
+version it wrote, or the version that removed it; a key already replaced in the version it joins
+from, no later than that version's date): "[sealed with a key that was replaced before it was sent,
 so it isn't shown]": a v2 message, or a v1 message from someone set up or from this account. A 0.6
 contact's app seals v1 to the key it fetched until it restarts, so a v1 message from someone not set
 up is shown all the same (the server can pass any v1 message off as theirs anyway). The server dates

@@ -252,6 +252,18 @@ describe("scenario simulator, review 6's reproductions", () => {
         { op: "restore", a: 503, b: 101 }, { op: "putBack", a: 479, b: 22 }, { op: "addByKey", a: 348, b: 848 },
       ],
     ],
+    [
+      // Found at scale (extended seed 200132, 45 steps). The Mac removes the linked computer (a new
+      // account key); the server swaps in a key for Bob, who isn't set up; Linked-5 joins; the
+      // server, holding the removed computer's keys, makes a message "from Bob" (v2, set up)
+      // sealed with the replaced key. Linked-5, which never saw that key replaced, showed it and
+      // took Bob as set up from it; accepting the swapped key there then had the laptop seal to it.
+      "a computer joining after a removal doesn't take a message sealed with the replaced key as Bob's",
+      [
+        { op: "addByLink", a: 71, b: 514 }, { op: "race", a: 315, b: 117 }, { op: "lie", a: 795, b: 100 }, { op: "addByLink", a: 912, b: 651 },
+        { op: "forge", a: 794, b: 465 }, { op: "aliceAccepts", a: 85, b: 752 }, { op: "aliceSends", a: 526, b: 895 },
+      ],
+    ],
   ];
   for (const [name, steps] of found) {
     it(name, async () => {
