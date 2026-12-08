@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { AccountDevice } from "@/lib/dm-keys/account.js";
 import { useCryptoStore } from "@/stores/crypto.js";
 import { Badge, Button, Dialog } from "@/components/ui/index.js";
-import { NoRecoveryKeyDialog } from "@/components/dm-keys/DMKeysGate.js";
+import { NoRecoveryKeyDialog, RemoveAgain } from "@/components/dm-keys/DMKeysGate.js";
 import { RecoveryKeyField, unlockError } from "@/components/dm-keys/RecoveryKeyField.js";
 import { SettingsRow, SettingsSection } from "./SettingsSection.js";
 
@@ -171,6 +171,28 @@ function Locked() {
   );
 }
 
+/**
+ * Your keys on the server: putting this computer's back on a server gone behind, or removing again
+ * a computer whose removal the server lost. Shown while either is needed, alert dismissed or not.
+ */
+function KeysOnServer() {
+  const lost = useCryptoStore((s) => s.lostRemoval);
+  const behind = useCryptoStore((s) => s.serverBehind);
+  if (lost) {
+    return (
+      <SettingsRow label={`${lost.name} is back`} description="A computer you removed is in your key backup again, as after your Flux server is restored from a backup. Nothing is sent until you remove it again.">
+        <RemoveAgain />
+      </SettingsRow>
+    );
+  }
+  if (!behind) return null;
+  return (
+    <SettingsRow label="Your keys on the server" description="Your Flux server has an older copy of your keys than this computer. Put yours back on it before you reinstall Flux or clear its data here.">
+      <Button onClick={useCryptoStore.getState().openRestore}>Put mine back</Button>
+    </SettingsRow>
+  );
+}
+
 /** Settings > Privacy: the recovery key, the account's computers, and starting over. */
 export function PrivacyTab() {
   const mode = useCryptoStore((s) => s.mode);
@@ -207,6 +229,7 @@ export function PrivacyTab() {
             >
               <Button onClick={() => openRecovery({ kind: "replace" })}>Make a new one</Button>
             </SettingsRow>
+            <KeysOnServer />
             <OlderKey />
             <NewRecoveryKey />
           </>

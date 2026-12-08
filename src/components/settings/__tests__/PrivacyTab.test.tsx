@@ -20,6 +20,19 @@ beforeEach(() => {
 });
 
 describe("Settings, Privacy", () => {
+  it("offers Put mine back while the server is behind, and removing again a computer whose removal it lost", async () => {
+    const openRestore = vi.fn();
+    const openRecovery = vi.fn();
+    useCryptoStore.setState({ mode: "ready", alert: null, serverBehind: true, lostRemoval: null, openRestore, openRecovery });
+    render(<PrivacyTab />);
+    await act(async () => button("Put mine back")!.click());
+    expect(openRestore).toHaveBeenCalled();
+    act(() => useCryptoStore.setState({ lostRemoval: { id: "d-old", name: "Old laptop" } }));
+    expect(button("Put mine back")).toBeUndefined();
+    await act(async () => button("Remove Old laptop again")!.click());
+    expect(openRecovery).toHaveBeenCalledWith({ kind: "remove", deviceId: "d-old", deviceName: "Old laptop" });
+  });
+
   it("takes a new recovery key any time, after the alert that asked for it was dismissed", async () => {
     const unlock = vi.fn(async () => ({ ok: true as const }));
     useCryptoStore.setState({ mode: "ready", alert: null, unlock });
